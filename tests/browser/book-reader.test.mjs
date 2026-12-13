@@ -105,6 +105,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await page.getByLabel('Server URL').fill('http://127.0.0.1:' + library.address().port + '/media');
   await page.getByLabel('Username').fill('Reader');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'Books', exact: true }).click();
   const open = title => page.getByRole('button', { name: title, exact: true }).click();
   const next = () => page.getByRole('button', { name: 'Next page', exact: true }).click();

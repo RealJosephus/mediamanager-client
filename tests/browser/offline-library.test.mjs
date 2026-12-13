@@ -83,13 +83,15 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   async function library() {
     const page = await context.newPage();
     await page.goto(origin);
-    await button(page, 'Media library').click();
     return page;
   }
   const page = await library();
+  await page.getByRole('button', { name: 'Media library', exact: true }).click();
   await page.getByLabel('Server URL').fill('http://127.0.0.1:' + server.address().port + '/sub');
   await page.getByLabel('Username').fill('Viewer');
   await button(page, 'Sign in').click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await button(page, item.Name).click();
   const versions = page.getByRole('group', { name: 'Version' });
   await versions.getByRole('button').click();
@@ -109,7 +111,6 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await button(second, 'Resume download').waitFor();
   if (!page.isClosed()) await page.close();
   await second.reload();
-  await button(second, 'Media library').click();
   await button(second, 'Downloads').click();
   await button(second, 'Resume download').click();
   if (decoder) {
@@ -137,6 +138,7 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await button(offline, 'Stop playback').waitFor();
   await context.setOffline(false);
   const account = await library();
+  await account.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await button(account, 'Sign out').click();
   await button(offline, 'Sign in').waitFor();
   assert.equal(await offline.locator('video').count(), 0);

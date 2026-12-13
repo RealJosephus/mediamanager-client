@@ -133,6 +133,8 @@ for (const split of [false, true]) test(split
   await page.getByLabel('Server URL').fill(origin + '/source');
   await page.getByLabel('Username').fill('Viewer');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: sidecarTitle, exact: true }).click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   if (split) {

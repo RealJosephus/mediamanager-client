@@ -97,11 +97,12 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
   if (!signal.aborted && delays.subtitle) await player.captions?.delay(delays.subtitle);
 }
 
-export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped, playback = browserPlayback, group, groupControls }: {
+export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group, groupControls }: {
   movie: LibraryMovie | (Omit<LibraryMovie, 'type'> & { type: 'recording' }) | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<(() => Promise<boolean>) | null>;
   disabled: boolean;
+  autoplay?: boolean;
   onStopped(): void;
   playback?: LibraryPlaybackBackend;
   group?: GroupPlayback;
@@ -166,7 +167,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     window.addEventListener('pagehide', leaving);
     window.addEventListener('keydown', escape);
     let active = true;
-    if (live || group || movie.type === 'recording') queueMicrotask(() => { if (active) void start(); });
+    if (autoplay || live || group || movie.type === 'recording') queueMicrotask(() => { if (active) void start(); });
     return () => {
       active = false;
       mounted.current = false;

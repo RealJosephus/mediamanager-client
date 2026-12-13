@@ -1,3 +1,4 @@
+import type { CatalogCard } from '@mediamanager/app-state/home';
 import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
 import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -9,8 +10,9 @@ import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import './library-music.css';
 
-export default function LibraryMusic({ source, slots, currentSlot, playback, expanded, expand, occupied }: {
+export default function LibraryMusic({ source, target, consumed, slots, currentSlot, playback, expanded, expand, occupied }: {
   source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string;
+  target?: CatalogCard; consumed(): void;
   playback?: LibraryPlaybackBackend; expanded: boolean; expand(value: boolean): void; occupied: boolean;
 }) {
   const t = useMessages(), heading = useRef<HTMLHeadingElement>(null);
@@ -39,6 +41,20 @@ export default function LibraryMusic({ source, slots, currentSlot, playback, exp
   const { route } = library;
   const cover = route.album?.posterUrl ?? route.artist?.posterUrl;
   useEffect(() => { if (expanded) heading.current?.focus(); }, [expanded, route, library.slot.slotId, listening.readingLyrics, library.queueReady]);
+
+  useEffect(() => {
+    if (!expanded || !target || !library.queueReady) return;
+    if (library.slot.slotId !== target.slot.slotId) {
+      if (slots.some(slot => slot.slotId === target.slot.slotId)) library.chooseSource(target.slot.slotId);
+      else consumed();
+      return;
+    }
+    const { card } = target;
+    if (card.kind === 'artist') library.open({ ...card, kind: 'artist' });
+    else if (card.kind === 'album') library.open({ ...card, kind: 'album' });
+    else library.enqueue([{ ...card, isAudiobook: card.kind === 'audiobook' }], 0);
+    consumed();
+  }, [expanded, target, library.slot.slotId, library.queueReady]);
 
   if (occupied || (!expanded && !current)) return null;
   return <>

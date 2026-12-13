@@ -64,6 +64,7 @@ for (const quality of [false, true]) test(quality
   await page.getByLabel('Server URL').fill(origin + '/music-source');
   await page.getByLabel('Username').fill('Listener');
   await button('Sign in').click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
   await button('Music').click();
   await button('The Quartet').click();
   await page.getByRole('button', { name: /Two Sides/ }).click();
@@ -269,7 +270,6 @@ for (const quality of [false, true]) test(quality
 
   await Promise.all([stopped(), button('Local playback').click()]);
   await page.reload();
-  await button('Media library').click();
   await page.locator('.music-player.compact').waitFor();
   await button('Queue (2)').click();
   assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Prelude', 'Finale']);

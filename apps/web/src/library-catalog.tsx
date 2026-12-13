@@ -1,0 +1,217 @@
+import { libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { cardKey, type LibraryHome } from '@mediamanager/app-state/home';
+import { mediaGrid } from '@mediamanager/design-tokens';
+import { useMessages } from '@mediamanager/i18n/react';
+import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceLibraryTab, SourceSearchGroup } from '@mediamanager/plugin-sdk';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { CardButton, type CatalogActions } from './catalog-card';
+import { Icon } from './icon';
+import { Modal } from './modal';
+import { ChoiceMenu, SettingSwitch } from './selection-controls';
+export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
+
+type Filters = NonNullable<SourceLibraryRequest['filters']>;
+const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+const sizes = ['large', 'medium', 'small'] as const;
+
+export function CatalogScreen({ route, home, actions, pinned, back }: {
+  route: CatalogRoute; home: LibraryHome; actions: CatalogActions; pinned: boolean; back(): void;
+}) {
+  const t = useMessages(), search = route.type === 'search';
+  const views = routeViews(route, home), tabs = libraryTabs(views), first = views[0]?.view;
+  const [picked, setTab] = useState<SourceLibraryTab>();
+  const initial = route.type === 'library' && route.tab || first?.defaultLandingTab;
+  const tab = picked && tabs.includes(picked) ? picked : first && initial ? normalizedTab(initial, first.kind) : undefined;
+  const [draft, type] = useState(''), [term, commit] = useState(''), [group, choose] = useState<SourceSearchGroup>();
+  const [sort, order] = useState<SourceLibrarySort>(first?.defaultSort ?? 'title');
+  const [descending, reverse] = useState(false), [filters, filter] = useState<Filters>({});
+  const [style, changeShape] = useState<SourceCardShape>();
+  const shape = style ?? (tab === 'episodes' || tab === 'videos' || tab === 'photos' ? 'landscape' : first?.defaultViewShape ?? 'poster');
+  const [size, resize] = useState<-1 | 0 | 1>(0), [letter, jump] = useState<string>();
+  const [popup, open] = useState<'view' | 'filters' | 'alphabet'>();
+  const [dimensions, measure] = useState(() => ({ width: innerWidth, height: innerHeight }));
+  const [failed, setFailed] = useState(false);
+  const items = useRef<HTMLDivElement>(null), next = useRef<HTMLButtonElement>(null), input = useRef<HTMLInputElement>(null);
+  const timer = useRef<number>(undefined), composing = useRef(false), anchor = useRef<{ id: string; top: number }>(undefined);
+  const invalidLink = search && /(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(term);
+  const groups = [...new Set(home.accounts.flatMap(a => a.model.search?.groups ?? []))];
+  const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group, text: term, limit: 48, letter });
+  const singular = pages.single;
+  const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && dimensions.height > 500 &&
+    !!singular?.alphabet && ((singular.total ?? 0) > 30 || !!letter);
+  const geometry = mediaGrid(dimensions.width, shape === 'banner' || shape === 'list' ? 'landscape' : shape,
+    { pinned, adjust: size, indexRail: indexVisible && dimensions.height > alphabet.length * 24 + 120 ? 32 : 0 });
+  const columns = shape === 'list' ? 1 : geometry.columns;
+  const loading = pages.pending.length > 0;
+  const canFilter = tab && ['movies', 'series', 'episodes', 'videos', 'books', 'songs', 'albums', 'music-videos', 'mixed', 'audiobooks'].includes(tab);
+  const film = !!tab && ['movies', 'episodes', 'videos', 'music-videos', 'mixed'].includes(tab);
+  const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const) : route.title ?? first?.name;
+  const history = home.accounts.filter(account => account.model.search?.empty === 'recent');
+  useEffect(() => {
+    const onResize = () => measure({ width: innerWidth, height: innerHeight });
+    window.addEventListener('resize', onResize);
+    if (search) input.current?.focus();
+    return () => { clearTimeout(timer.current); window.removeEventListener('resize', onResize); };
+  }, []);
+  useEffect(() => {
+    const end = next.current;
+    if (!end || loading || pages.mixed) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting && end.getClientRects().length) pages.loadMore();
+    }, { rootMargin: '0px 0px 300px' });
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [pages.entries.length, pages.key, loading, pages.mixed, pages.more.length]);
+  function rememberAnchor() {
+    const card = [...items.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []].find(item => item.getBoundingClientRect().bottom > 80);
+    if (card?.dataset.card) anchor.current = { id: card.dataset.card, top: card.getBoundingClientRect().top };
+  }
+  useLayoutEffect(() => {
+    if (!anchor.current || loading) return;
+    const card = [...items.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []].find(item => item.dataset.card === anchor.current?.id);
+    if (card) window.scrollBy(0, card.getBoundingClientRect().top - anchor.current.top);
+    anchor.current = undefined;
+  }, [size, shape, loading]);
+  function submit(value: string) {
+    clearTimeout(timer.current);
+    const text = value.trim();
+    commit(text);
+    if (!text) choose(undefined);
+  }
+  function update(value: string) {
+    type(value); clearTimeout(timer.current);
+    if (!value) submit('');
+    else if (!composing.current) timer.current = window.setTimeout(() => submit(value), 250);
+  }
+  async function clearHistory() {
+    setFailed(false);
+    try {
+      await Promise.all(history.map(({ model, slot }) => {
+        const ids = pages.entries.filter(entry => entry.slot.slotId === slot.slotId).map(entry => entry.card.id);
+        return ids.length ? actions.source.home.recordSearch(slot.slotId, model.revision, ids, false) : undefined;
+      }));
+      pages.reload();
+    } catch { setFailed(true); }
+  }
+  const cardActions: CatalogActions = { ...actions, refresh() { pages.reload(); actions.refresh(); },
+    openCard(entry, action, trigger) {
+      const account = history.find(row => row.slot.slotId === entry.slot.slotId);
+      if (search && term && account && action !== 'download') {
+        void actions.source.home.recordSearch(entry.slot.slotId, account.model.revision, [entry.card.id], true).catch(() => setFailed(true));
+      }
+      actions.openCard(entry, action, trigger);
+    } };
+  const pickLetter = (value: string) => {
+    jump(value); open(undefined); items.current?.scrollIntoView({ block: 'start' });
+  };
+  return <section className="catalog-view">
+    <div className="catalog-heading">
+      <button onClick={back} aria-label={t('library:musicBack')}><Icon name="back" /></button><h1 dir="auto">{title}</h1>
+    </div>
+    {search ? <>
+      <form className="catalog-search" role="search" onSubmit={event => {
+        event.preventDefault(); if (!composing.current) submit(draft);
+      }}>
+        <input ref={input} type="search" value={draft} aria-label={t('catalog:query')} placeholder={t('catalog:query')}
+          onCompositionStart={() => { composing.current = true; clearTimeout(timer.current); }}
+          onCompositionEnd={event => { composing.current = false; update(event.currentTarget.value); }}
+          onChange={event => update(event.target.value)} />
+        <button className="primary" aria-label={t('library:search')}><Icon name="search" /></button>
+      </form>
+      {term && !invalidLink && <nav className="catalog-tabs">
+        <button aria-pressed={!group} onClick={() => choose(undefined)}>{t('catalog:all')}</button>
+        {groups.map(key => <button key={key} aria-pressed={group === key} onClick={() => choose(key)}>{t(`catalog:${key}` as const)}</button>)}
+      </nav>}
+      {!term && history.length > 0 && pages.entries.length > 0 && <div className="library-nav">
+        <h2>{t('catalog:recentSearch')}</h2><button className="secondary" onClick={() => void clearHistory()}>{t('catalog:clearHistory')}</button>
+      </div>}
+      {failed && <p role="alert">{t('library:requestError')}</p>}
+    </> : <>
+      {!(route.type === 'library' && (route.parentId || route.filters)) && <nav className="catalog-tabs">
+        {tabs.map(value => <button key={value} aria-pressed={tab === value} onClick={() => {
+          setTab(value); filter({}); order('title'); reverse(false); jump(undefined);
+        }}>{t(`catalog:${value}` as const)}</button>)}
+      </nav>}
+      <div className="catalog-tools">
+        <span>{t('catalog:shown', { count: pages.entries.length })}</span>
+        {tab !== 'suggestions' && tab !== 'upcoming' && <>
+          <ChoiceMenu<SourceLibrarySort> label={t('catalog:sort')} hideLabel value={pages.mixed ? 'random' : sort}
+            choices={(['title', 'date-added', 'release', 'year', 'rating', 'recent', 'duration', 'random'] as const)
+              .map(value => ({ value, label: t(`catalog:${value}` as const), disabled: value === 'random' && (loading || !pages.entries.length) }))}
+            onChange={value => {
+              if (value === 'random') { pages.shuffle(); return; }
+              if (pages.mixed) pages.shuffle();
+              order(value); jump(undefined);
+            }} />
+          {!pages.mixed && <button aria-label={t('catalog:descending')} aria-pressed={descending} onClick={() => { reverse(!descending); jump(undefined); }}>
+            <Icon name="down" /></button>}
+        </>}
+        {canFilter && <button aria-label={t('catalog:filter')} onClick={() => open('filters')}>
+          <Icon name="filter" />{Object.values(filters).filter(value => value !== undefined).length || ''}</button>}
+        <button aria-label={t('catalog:view')} onClick={() => open('view')}><Icon name="library" /></button>
+        {indexVisible && !geometry.indexRail && <button onClick={() => open('alphabet')}>A–Z</button>}
+      </div>
+      {letter && singular?.alphabet === 'filter' && <button className="secondary" onClick={() => jump(undefined)}>{letter}<Icon name="close" /></button>}
+      {indexVisible && !!geometry.indexRail && <nav className="catalog-alphabet" aria-label={t('catalog:alphabet')}>
+        {alphabet.map(value => <button key={value} aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>)}
+      </nav>}
+    </>}
+    {pages.previous.length > 0 && <button className="secondary" onClick={() => { rememberAnchor(); pages.loadPrevious(); }}>{t('home:previous')}</button>}
+    {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" ref={items} style={{
+      '--columns': columns, '--user-cards-size-adjust': size, paddingInlineEnd: geometry.indexRail,
+    } as CSSProperties}>
+      {pages.entries.map(entry => <div data-card={cardKey(entry)} key={cardKey(entry)}>
+        <CardButton actions={cardActions} entry={entry} shape={shape} /></div>)}
+      {pages.pending.map(target => <div className="skeleton-card media-card" key={target.id} data-shape={shape} aria-hidden="true">
+        <div className="card-art" /></div>)}
+    </div>}
+    {!invalidLink && !loading && !pages.entries.length && !pages.failed.length && !home.pending.length && <p role="status">
+      {t(search && !groups.length ? 'catalog:noSource' : search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint)
+        ? 'catalog:shortTerm' : term ? 'home:noResults' : 'home:empty')}</p>}
+    {pages.failed.map(target => <div role="alert" key={target.id} className="catalog-notice">
+      {t('library:sourceUnavailable', { names: target.slot.serverName })}
+      <button className="secondary" onClick={() => pages.retry(target)}>{t('common:retry')}</button>
+    </div>)}
+    {!pages.mixed && pages.more.length > 0 && <button ref={next} className="secondary" onClick={() => pages.loadMore()}>{t('home:more')}</button>}
+    {popup === 'alphabet' && <Modal title={t('catalog:alphabet')} onCancel={() => open(undefined)}>
+      <div className="alphabet-grid">{alphabet.map(value => <button key={value} onClick={() => pickLetter(value)}>{value}</button>)}</div>
+    </Modal>}
+    {popup === 'view' && <Modal title={t('catalog:view')} className="catalog-actions" onCancel={() => open(undefined)}>
+      <ChoiceMenu<SourceCardShape> label={t('catalog:view')} value={shape}
+        choices={(['poster', 'landscape', 'square', 'banner', 'list'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+        onChange={value => { rememberAnchor(); changeShape(value); }} />
+      <ChoiceMenu<number> label={t('catalog:size')} value={size}
+        choices={sizes.map((id, i) => ({ value: i - 1, label: t(`catalog:${id}` as const) }))}
+        onChange={value => { rememberAnchor(); resize(value as -1 | 0 | 1); }} />
+      <button className="secondary" onClick={() => open(undefined)}>{t('common:close')}</button>
+    </Modal>}
+    {popup === 'filters' && <FilterPanel initial={filters} film={film} hdr={views.every(item => item.view.canFilterHdr)}
+      group={tab === 'movies' && views.every(item => item.view.collectionGrouping === 'optional')}
+      close={() => open(undefined)} apply={next => { filter(next); jump(undefined); open(undefined); }} />}
+  </section>;
+}
+
+function FilterPanel({ initial, film, group, hdr, close, apply }: { initial: Filters; film: boolean; group: boolean; hdr: boolean;
+  close(): void; apply(filters: Filters): void }) {
+  const t = useMessages(), [values, change] = useState(initial);
+  return <Modal title={t('catalog:filter')} className="catalog-actions" onCancel={close}>
+    <ChoiceMenu<string> label={t('catalog:state')} value={values.resumable ? 'progress' : values.played === undefined ? 'all' : values.played ? 'played' : 'unplayed'}
+      choices={(['all', 'played', 'unplayed', 'progress'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+      onChange={value => change({ ...values, played: value === 'all' || value === 'progress' ? undefined : value === 'played',
+        resumable: value === 'progress' || undefined })} />
+    <SettingSwitch label={t('catalog:favorites')} checked={!!values.favorite} onChange={value => change({ ...values, favorite: value || undefined })} />
+    <label>{t('catalog:year')}<input type="number" value={values.year ?? ''} min="1" max="9999"
+      onChange={event => change({ ...values, year: Number(event.target.value) || undefined })} /></label>
+    {film && <>
+      <label>{t('catalog:parental')}<input value={values.rating ?? ''} onChange={event => change({ ...values, rating: event.target.value || undefined })} /></label>
+      <SettingSwitch label={t('catalog:ultra')} checked={!!values.ultraHd} onChange={value => change({ ...values, ultraHd: value || undefined })} />
+      {hdr && <SettingSwitch label={t('catalog:hdr')} checked={!!values.hdr} onChange={value => change({ ...values, hdr: value || undefined })} />}
+    </>}
+    {group && <SettingSwitch label={t('catalog:group')} checked={!!values.groupCollections} onChange={groupCollections => change({ ...values, groupCollections })} />}
+    <div className="library-nav">
+      <button className="secondary" onClick={() => change({})}>{t('catalog:reset')}</button>
+      <button className="secondary" onClick={close}>{t('common:cancel')}</button>
+      <button className="primary" onClick={() => apply(values)}>{t('common:apply')}</button>
+    </div>
+  </Modal>;
+}

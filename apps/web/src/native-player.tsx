@@ -53,7 +53,7 @@ function openNativeLibrary() { return openLibrarySource(nativeHost); }
 
 export function NativePlayerApp() {
   const t = useMessages();
-  const [libraryOpen, setLibraryOpen] = useState(false), [switching, setSwitching] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState<boolean>(), [switching, setSwitching] = useState(false);
   const [state, setState] = useState<Status>({ title: null, time: 0, duration: 0, paused: true, ended: false });
   const [trackList, setTrackList] = useState<PlaybackTracks>();
   const maskSource = useMemo(() => nativeMaskSource(state.trackRevision, state.videoMaskProviders),
@@ -82,8 +82,13 @@ export function NativePlayerApp() {
     let active = true;
     let timer: number;
     const poll = async () => {
-      try { const next = await readPanelStatus<Status>(); if (active && next) setState(next); }
-      catch (reason) { if (active) setError(String(reason)); }
+      try {
+        const next = await readPanelStatus<Status>();
+        if (active && next) setState(next);
+        if (active && libraryOpen === undefined) setLibraryOpen(!next?.title);
+      } catch (reason) {
+        if (active) { setError(String(reason)); if (libraryOpen === undefined) setLibraryOpen(true); }
+      }
       if (active) timer = window.setTimeout(poll, 200);
     };
     void poll();
@@ -128,11 +133,25 @@ export function NativePlayerApp() {
   }
   if (workspace && catalog) return <WorkspaceStage catalog={catalog} pluginId={workspace} style={safeArea}
     onLeave={() => setWorkspace(undefined)} />;
+  if (libraryOpen === undefined) return <main className="native-stage" aria-busy="true"><Brand /></main>;
   if (libraryOpen) return <main className="app native-library" style={safeArea}>
-    <header className="top"><Brand />
+    <header className="top" data-shell="true"><Brand />
       <button className="secondary" onClick={() => setLibraryOpen(false)}>{t('player:localPlayback')}</button>
     </header>
-    <ServerLibrary openSource={openNativeLibrary} playback={nativeLibraryPlayback} />
+    <ServerLibrary openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
+      spaces={catalog && entries.some(entry => entry.enabled) ? <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
+        open={setWorkspace} onChange={setEntries} onError={setError} /> : undefined}
+      quickStart={<section><Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('home:local')}</p>
+        <button className="primary" disabled={switching} onClick={async () => {
+          setSwitching(true);
+          try {
+            const next = await panelCommand<Status>('choose_file');
+            if (next.title) { setState(next); setLibraryOpen(false); }
+          } catch (reason) { setError(String(reason)); }
+          finally { setSwitching(false); }
+        }}>{t('player:openFile')}</button>
+        {error && <p role="alert" className="error">{error}</p>}
+      </section>} />
   </main>;
   return <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>

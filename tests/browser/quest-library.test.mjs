@@ -146,6 +146,8 @@ for (const renewal of [false, true]) test(renewal
   await page.getByLabel('Server URL').fill(origin + '/media');
   await page.getByLabel('Username').fill('Viewer');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Gallery', exact: true }).click();
   const play = page.locator('.stage button.start'), panel = page.getByText('Headset playback', { exact: true });
   await play.click();

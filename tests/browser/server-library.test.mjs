@@ -111,6 +111,8 @@ test('previews indexed library video with one bounded Range and leaves the pause
   await page.getByLabel('Server URL').fill(origin + '/media');
   await page.getByLabel('Username').fill('Viewer');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   const title = page.getByRole('button', { name: movie.Name, exact: true });
   await title.click();
   const start = page.getByRole('button', { name: 'Start playback', exact: true });
@@ -259,9 +261,12 @@ test('cancels a device code and restores the account paired with a new code', as
   await page.getByRole('button', { name: 'Use a sign-in code' }).click();
   await page.getByText('100002', { exact: true }).waitFor();
   approved = true;
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Paired library' }).waitFor();
   await page.reload();
-  await page.getByRole('button', { name: 'Media library' }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Paired library' }).waitFor();
   assert.equal(issued, 2);
   assert.equal(redeems, 1);
@@ -655,6 +660,8 @@ test('switches between movie versions with independent resume positions and chap
   await page.getByLabel('Server URL').fill(api + '/media');
   await page.getByLabel('Username').fill('Version viewer');
   await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Dual Cut 2026', exact: true }).click();
   await page.getByText('Two cuts.').waitFor();
   assert.equal(await page.locator('select').count(), 0);
@@ -704,6 +711,8 @@ test('switches between movie versions with independent resume positions and chap
     [primaryId, extendedId],
     [primaryId, primaryId],
   ]);
+  await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
+  await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
 });
@@ -844,6 +853,8 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await page.getByLabel('Server URL').fill(api + '/media');
   await page.getByLabel('Username').fill('HLS viewer');
   await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Adaptive Film 2026', exact: true }).click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   const pause = page.getByRole('button', { name: 'Pause', exact: true });
@@ -908,6 +919,8 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   const deletes = requests.filter(({ method, url }) => method === 'DELETE' && url.pathname === '/media/Videos/ActiveEncodings');
   assert.equal(deletes.length, 1);
   assert.equal(deletes[0].url.searchParams.get('playSessionId'), stops[1].body.PlaySessionId);
+  await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
+  await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
 });
@@ -1004,6 +1017,8 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   await page.getByLabel('Server URL').fill(api + '/media');
   await page.getByLabel('Username').fill('Caption viewer');
   await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Captioned Film 2026', exact: true }).click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
@@ -1043,6 +1058,8 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   assert.ok(progress.some(({ body }) => body.SubtitleStreamIndex === 5));
   const stopped = requests.find(({ url }) => url.pathname.endsWith('/Stopped'));
   assert.equal(stopped.body.SubtitleStreamIndex, -1);
+  await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
+  await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
 });
@@ -1147,6 +1164,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.getByLabel('Server URL').fill(api + '/media');
   await page.getByLabel('Username').fill('Series viewer');
   await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'TV shows' }).click();
   await page.getByRole('button', { name: 'Starlight 2026', exact: true }).click();
   assert.equal(requests.find(({ url }) => url.pathname === '/media/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Series')?.url.searchParams.get('Limit'), '40');
@@ -1174,6 +1192,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.getByRole('button', { name: /^Starlight · S1E3 · Drift 0:/ }).waitFor();
   const stops = requests.filter(({ url }) => url.pathname.endsWith('/Stopped'));
   assert.deepEqual(stops.map(({ body }) => body.ItemId), [ep1Id, ep2Id]);
+  await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
 });
@@ -1284,13 +1303,15 @@ async function playFromLibrary(t, engine, format) {
   await page.getByText('The server did not accept the username or password.').waitFor();
   await page.getByLabel('Password').fill('');
   await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Film 40 2026', exact: true }).waitFor();
-  assert.equal(requests.length, 3);
+  assert.deepEqual(requests.map(r => r.url.pathname).sort(), ['/media/Users/AuthenticateByName', '/media/Users/AuthenticateByName', '/media/Users/' + user, '/media/UserViews', '/media/Users/' + user + '/Items'].sort());
   assert.equal(requests[0].method, 'POST');
   assert.match(requests[0].auth, /^MediaBrowser .*DeviceId="[0-9a-f]{32}"/);
   assert.equal(requests[0].auth, requests[1].auth);
   assert.deepEqual(requests[1].body, { Username: 'Movie viewer', Pw: '' });
-  const query = requests[2].url.searchParams;
+  const query = requests.find(r => r.url.pathname.endsWith('/Items')).url.searchParams;
   assert.equal(query.get('Limit'), '40');
   assert.equal(query.get('IncludeItemTypes'), 'Movie');
   assert.equal(query.get('SortBy'), 'PremiereDate,SortName');
@@ -1299,7 +1320,7 @@ async function playFromLibrary(t, engine, format) {
   const last = page.getByRole('button', { name: 'Film 41 2026', exact: true });
   await last.click();
   await page.getByText('The final film in the library.').waitFor();
-  assert.equal(requests[3].url.searchParams.get('StartIndex'), '40');
+  assert.equal(requests.filter(r => r.url.pathname.endsWith('/Items'))[1].url.searchParams.get('StartIndex'), '40');
   assert.deepEqual(await page.locator('.library-detail dd').allTextContents(), ['0:30', '0:12']);
   assert.equal(negotiations, 0);
   assert.equal(await page.evaluate(() => typeof window.AVPlayer), 'undefined');
@@ -1326,6 +1347,7 @@ async function playFromLibrary(t, engine, format) {
     await outputTone(page, 480);
     await page.getByRole('button', { name: 'Back to movies' }).click();
     await last.waitFor();
+    await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('button', { name: 'Sign in' }).waitFor();
     assert.equal(byPath('/Sessions/Playing')[0].body.AudioStreamIndex, 2);
@@ -1490,6 +1512,7 @@ async function playFromLibrary(t, engine, format) {
     assert.ok(requests.indexOf(start) < requests.indexOf(stops[i]));
   }
   assert.ok(byPath('/Progress').some(({ body }) => body.PlaySessionId === starts[0].body.PlaySessionId && body.IsPaused));
+  await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
   assert.equal(requests.at(-1).url.pathname, '/media/Sessions/Logout');
@@ -1499,3 +1522,88 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Local playback' }).click();
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
+
+test('restores a filtered home, browses the selected library and renews an expired identity without deleting it', { timeout: 90000 }, async t => {
+  const player = await listen(t, await createPlayerServer());
+  const user = '1'.repeat(32), movie = '2'.repeat(32), library = '3'.repeat(32), hidden = '4'.repeat(32);
+  const prefs = Object.fromEntries(Array.from({ length: 10 }, (_, index) => ['homesection' + index, ['smalllibrarytiles', 'resume', 'latestmedia'][index] ?? 'none']));
+  const views = [{ Id: library, Name: 'Cinema', CollectionType: 'movies' }, { Id: hidden, Name: 'Archive', CollectionType: 'movies' }];
+  const item = { Id: movie, Name: 'A rainy afternoon', Type: 'Movie', RunTimeTicks: 1e9, UserData: { PlaybackPositionTicks: 4e8 } };
+  const reads = [], devices = [];
+  let login = 0, expired = false, logouts = 0;
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/Users/AuthenticateByName') {
+      devices.push(/DeviceId="([^"]+)"/.exec(req.headers.authorization)?.[1]);
+      expired = false;
+      return json(200, { User: { Id: user, Name: 'Ava' }, ServerId: 'film-server', AccessToken: 'login-' + ++login });
+    }
+    if (path === '/Sessions/Logout') { ++logouts; return res.writeHead(204).end(); }
+    if (expired || !req.headers.authorization?.includes('Token="login-' + login + '"')) return json(401, {});
+    reads.push(url);
+    if (path === '/Users/' + user) return json(200, { Id: user, Configuration: { LatestItemsExcludes: [hidden] } });
+    if (path === '/UserViews') return json(200, { Items: views });
+    if (path === '/DisplayPreferences/usersettings') {
+      if (req.method === 'POST') {
+        const parts = [];
+        for await (const part of req) parts.push(part);
+        Object.assign(prefs, JSON.parse(Buffer.concat(parts)).CustomPrefs);
+        return res.writeHead(204).end();
+      }
+      return json(200, { CustomPrefs: prefs, Client: 'emby' });
+    }
+    if (path.endsWith('/Latest')) return json(200, []);
+    if (path.endsWith('/Items/Resume')) return json(200, { Items: [item], TotalRecordCount: 1 });
+    if (path.endsWith('/Items')) return json(200, { Items: [item], TotalRecordCount: 1 });
+    return json(404, {});
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByLabel('Username').fill('Ava');
+  await button('Sign in').click();
+  await page.getByRole('heading', { name: 'Continue watching' }).waitFor();
+  await button('Cinema').waitFor();
+  assert.equal(await page.locator('.home-spotlight').count(), 0);
+  assert.equal(await page.locator('.card-progress').evaluate(node => node.style.width), '40%');
+  assert.equal(reads.some(url => url.pathname.endsWith('/Items')), false);
+  assert.deepEqual(reads.filter(url => url.pathname.endsWith('/Latest')).map(url => url.searchParams.get('ParentId')), [library]);
+  await button('More actions for A rainy afternoon').click();
+  assert.equal(await button('Remove from Continue Watching').count(), 0);
+  await page.keyboard.press('Escape');
+  await button('Cinema').click();
+  await page.locator('.catalog-grid .card-link').waitFor();
+  assert.equal(reads.at(-1).searchParams.get('ParentId'), library);
+  await button('Home').click();
+  await button('Customize home').click();
+  const dialog = page.getByRole('dialog', { name: 'Customize home' });
+  await dialog.locator('.editor-row').nth(1).getByRole('button', { name: 'Move down' }).click();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await dialog.getByText('Saved', { exact: true }).waitFor();
+  assert.equal(prefs.homesection2, 'resume');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.reload();
+  await button('Cinema').waitFor();
+  assert.equal(login, 1);
+  await page.setViewportSize({ width: 360, height: 760 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  expired = true;
+  await page.reload();
+  await button('Sign in again').click();
+  const panel = page.getByRole('dialog', { name: 'Sources' });
+  await panel.locator('.server-login').getByRole('button', { name: 'Sign in again' }).click();
+  await button('Cinema').waitFor();
+  assert.equal(logouts, 0);
+  assert.equal(login, 2);
+  assert.ok(devices[0] && devices[0] === devices[1]);
+  await button('Sources (1)').waitFor();
+});

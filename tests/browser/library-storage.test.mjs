@@ -88,17 +88,17 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
     async function openLibrary(page) {
       await page.goto(origin);
       assert.equal(await page.evaluate(() => isSecureContext), secure);
-      await page.getByRole('button', { name: 'Media library' }).click();
     }
     const pages = await Promise.all([context.newPage(), context.newPage()]);
     await Promise.all(pages.map(openLibrary));
+    await Promise.all(pages.map(page => page.getByRole('button', { name: 'Media library', exact: true }).click()));
     await Promise.all(pages.map(async (page, index) => {
       await page.getByLabel('Server URL').fill(`${origin}/media`);
       await page.getByLabel('Username').fill(index === 0 ? 'Alice' : 'Bob');
       await page.getByLabel('Password').fill('library-fixture-password');
     }));
     await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign in', exact: true }).click()));
-    await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign out', exact: true }).waitFor()));
+    await Promise.all(pages.map(page => page.getByRole('button', { name: /^Sources \(\d+\)$/ }).waitFor()));
     assert.equal(signIns.length, 2);
     assert.equal(new Set(signIns.map(item => item.deviceId)).size, 2);
     const chooseQuality = page => page.getByText('Playback quality defaults', { exact: true }).click();
@@ -113,6 +113,8 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
     const reopened = await context.newPage();
     await openLibrary(reopened);
     await reopened.getByRole('button', { name: 'Sources (2)', exact: true }).waitFor();
+    await reopened.getByRole('button', { name: 'Library', exact: true }).click();
+    await reopened.getByRole('button', { name: 'All movies', exact: true }).click();
     await reopened.getByText(accounts.Alice.title, { exact: true }).waitFor();
     await reopened.getByText(accounts.Bob.title, { exact: true }).waitFor();
     await reopened.getByRole('button', { name: 'Sources (2)', exact: true }).click();
@@ -145,6 +147,7 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
     }
     assert.deepEqual(logouts.sort(), [accounts.Alice.id, accounts.Bob.id]);
     await openLibrary(reopened);
+    await reopened.getByRole('button', { name: 'Media library', exact: true }).click();
     await reopened.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
     assert.equal(await reopened.getByLabel('Password').inputValue(), '');
   });

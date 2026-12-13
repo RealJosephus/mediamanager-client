@@ -37,7 +37,7 @@ function PlayerApp() {
   const folder = useRef<HTMLInputElement>(null);
   const session = useRef<FilePlayback | null>(null), operation = useRef<AbortController | null>(null);
   const selection = useRef(0);
-  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(true);
   const [titles, setTitles] = useState<ReturnType<typeof groupLocalMedia>>([]), [index, setIndex] = useState(0);
   const [audioIndex, setAudioIndex] = useState(0), [delay, setDelay] = useState(0);
   const [loadingAudioTracks, setLoadingAudioTracks] = useState(false);
@@ -190,7 +190,7 @@ function PlayerApp() {
   return <div className={'app' + (dragging ? ' dragging' : '')} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
     onDrop={e => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files); }}>
-    <header className="top"><Brand />
+    <header className="top" data-shell={libraryOpen}><Brand />
       <div className="file-actions"><button className="secondary" onClick={() => {
         if (!libraryOpen) void stop();
         setLibraryOpen(!libraryOpen);
@@ -202,7 +202,13 @@ function PlayerApp() {
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
     <main>
-      {libraryOpen && <ServerLibrary />}
+      {libraryOpen && <ServerLibrary files={() => setLibraryOpen(false)} quickStart={<section>
+        <Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('player:dropMedia')}</p>
+        <button className="primary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
+        <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
+        {file && <button className="secondary" onClick={() => setLibraryOpen(false)} dir="auto">{file.name}</button>}
+        {error && <p role="alert" className="error">{error}</p>}
+      </section>} />}
       {!libraryOpen && !file && <section className="empty">
         <div className="empty-symbol"><Icon name="film" /></div>
         <h1>{t('player:localPlayback')}</h1>

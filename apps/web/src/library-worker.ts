@@ -106,6 +106,8 @@ async function execute(command: LibraryRequest) {
     case 'presentation': return hub.presentation(...command.args);
     case 'fetchPage': return hub.fetchPage(...command.args);
     case 'libraryPage': return hub.libraryPage(...command.args);
+    case 'searchCatalog': return hub.searchCatalog(...command.args);
+    case 'recordSearch': return hub.recordSearch(...command.args);
     case 'homeEditor': return hub.homeEditor(...command.args);
     case 'editHome': return hub.editHome(...command.args);
     case 'updatePresentation': return hub.updatePresentation(...command.args);

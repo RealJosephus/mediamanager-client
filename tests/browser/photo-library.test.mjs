@@ -53,6 +53,7 @@ for (const engine of [chromium, webkit]) {
     await page.getByLabel('Server URL').fill(`${origin}/photo-server`);
     await page.getByLabel('Username').fill('Gallery viewer');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
     await page.getByRole('button', { name: 'Photos', exact: true }).click();
     await page.getByRole('button', { name: 'Spring album Album' }).click();
     await page.getByRole('heading', { name: 'Spring album' }).waitFor();

@@ -78,17 +78,21 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       if (forceFallback) await page.addInitScript(() => { window.SharedWorker = undefined; });
       await page.goto(origin);
       if (lan) assert.equal(await page.evaluate(() => !isSecureContext && !navigator.locks), true);
-      await page.getByRole('button', { name: 'Media library' }).click();
       return page;
     }
 
     const first = await open(mode === 'locked' || mode === 'lan-fallback');
+    await first.getByRole('button', { name: 'Media library', exact: true }).click();
     await first.getByLabel('Server URL').fill(origin + '/media');
     await first.getByLabel('Username').fill('Viewer');
     await first.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await first.getByRole('button', { name: 'Library', exact: true }).click();
+    await first.getByRole('button', { name: 'All movies', exact: true }).click();
     await first.getByText(title, { exact: true }).waitFor();
     await until(() => upgrades.length === 1 && heartbeats.includes('KeepAlive'), 'The socket did not answer KeepAlive');
     const second = await open(mode !== 'shared');
+    await second.getByRole('button', { name: 'Library', exact: true }).click();
+    await second.getByRole('button', { name: 'All movies', exact: true }).click();
     await second.getByText(title, { exact: true }).waitFor();
     for (const page of [first, second]) {
       await page.bringToFront();
@@ -121,6 +125,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     title = 'Final movie';
     [...sockets.clients][0].send(JSON.stringify({ MessageType: 'UserDataChanged' }));
     await second.getByText(title, { exact: true }).waitFor();
+    await second.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
     await second.getByRole('button', { name: 'Sign out', exact: true }).click();
     await until(() => logouts === 1 && sockets.clients.size === 0, 'Signing out must close the socket');
     assert.equal(peak, 1, 'A saved connection slot never has overlapping WebSockets');

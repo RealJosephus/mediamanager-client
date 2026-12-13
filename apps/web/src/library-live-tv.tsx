@@ -1,6 +1,6 @@
 import { adjacentProgram, channelLabel, guideSections, programTags, programTime, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
+import type { SourceMediaCard, SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
@@ -9,7 +9,7 @@ import { ChoiceMenu } from './selection-controls';
 import './library-live-tv.css';
 
 type Props = { source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string;
-  playback?: LibraryPlaybackBackend; locale: string; close(): void };
+  target?: SourceMediaCard; playback?: LibraryPlaybackBackend; locale: string; close(): void };
 
 export default function LibraryLiveTv(props: Props) {
   const [chosen, choose] = useState(props.currentSlot);
@@ -18,7 +18,7 @@ export default function LibraryLiveTv(props: Props) {
   return <Guide key={slot.slotId} {...props} slot={slot} choose={choose} />;
 }
 
-function Guide({ source, slots, slot, playback, locale, choose, close }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
+function Guide({ source, target, slots, slot, playback, locale, choose, close }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
   const t = useMessages();
   const api = useMemo<LiveTvLibrary>(() => ({
     liveChannels: (...args) => source.call('liveChannels', ...args),
@@ -30,14 +30,17 @@ function Guide({ source, slots, slot, playback, locale, choose, close }: Props &
     cancelRecordingTimer: (...args) => source.call('cancelRecordingTimer', ...args),
   }), [source]);
   const guide = useLiveGuide(api, slot.slotId, locale);
-  const [watching, watch] = useState<SourceChannelEntry>();
-  const [recording, play] = useState<SourceRecordingEntry>();
+  const [watching, watch] = useState<SourceChannelEntry | undefined>(() => target?.kind === 'channel' || target?.channelId ?
+    { id: target.channelId ?? target.id, name: target.title } : undefined);
+  const [recording, play] = useState<SourceRecordingEntry | undefined>(() => target?.kind === 'recording' ?
+    { ...target, inProgress: true, canPlay: target.playable } : undefined);
   const release = useRef<(() => Promise<boolean>) | null>(null);
   const [confirm, setConfirm] = useState(false);
   const canRecord = slot.capabilities.includes('manageRecordings');
   const { program, timer, channel } = guide;
   const detail = program ?? timer;
   const back = () => {
+    if (target && (recording || watching)) { close(); return; }
     if (recording) { play(undefined); guide.refresh(); }
     else if (watching) watch(undefined);
     else if (confirm) setConfirm(false);

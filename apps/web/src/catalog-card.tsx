@@ -1,0 +1,108 @@
+import type { CatalogCard } from '@mediamanager/app-state/home';
+import { formatPlaybackTime } from '@mediamanager/i18n';
+import { useMessages } from '@mediamanager/i18n/react';
+import type { SourceCardShape, SourceHomeView, SourceMediaCard } from '@mediamanager/plugin-sdk';
+import { useRef, useState } from 'react';
+import { Icon } from './icon';
+import { Modal } from './modal';
+import type { openLibrarySource } from './library-source';
+
+export type OpenCard = (entry: CatalogCard, action: 'open' | 'series' | 'play' | 'download', trigger: HTMLButtonElement) => void;
+
+export interface CatalogActions {
+  source: ReturnType<typeof openLibrarySource>;
+  openCard: OpenCard;
+  download?: () => void;
+  busy: boolean;
+  merged: boolean;
+  refresh(): void;
+  preview?(entry?: CatalogCard): void;
+}
+
+export function shapeOf(view: SourceHomeView): SourceCardShape {
+  return view === 'square-cards' ? 'square' : view === 'poster-cards' ? 'poster' : view === 'list' ? 'list' : 'landscape';
+}
+
+export function artwork(card: SourceMediaCard, shape: SourceCardShape) {
+  return shape === 'poster' || shape === 'square' ? card.posterUrl ?? card.thumbUrl : card.thumbUrl ?? card.backdropUrl ?? card.posterUrl;
+}
+
+export function CardButton({ entry, actions, shape, compact }: {
+  entry: CatalogCard; actions: CatalogActions; shape: SourceCardShape; compact?: boolean;
+}) {
+  const { card, slot } = entry, { source, busy, merged, openCard, preview } = actions;
+  const t = useMessages(), trigger = useRef<HTMLButtonElement>(null);
+  const [dialog, setDialog] = useState<'actions' | 'remove'>();
+  const [saving, setSaving] = useState(false), [error, setError] = useState(false);
+  const url = artwork(card, shape);
+  const [broken, setBroken] = useState<string>();
+  const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
+  const film = ['episode', 'movie', 'trailer', 'video'].includes(card.kind);
+  const downloadable = film && actions.download && slot.capabilities.includes('offlineDownload') && card.canDownload;
+  const options = card.playable || card.seriesId || card.canSetPlayed || card.canHideFromResume || downloadable;
+  const episode = card.kind === 'episode' && card.seasonNumber !== undefined && card.episodeNumber !== undefined ?
+    t('library:episodeCode', { season: card.seasonNumber, episode: card.episodeNumber }) : undefined;
+  const context = [episode ? card.seriesName : undefined, episode ?? card.year, card.duration ? formatPlaybackTime(card.duration) : undefined]
+    .filter(Boolean).join(' · ');
+  function show() { setError(false); setDialog('actions'); }
+  function activate(action: Parameters<OpenCard>[1]) {
+    setDialog(undefined);
+    if (trigger.current) openCard(entry, action, trigger.current);
+  }
+  async function mutate(remove: boolean) {
+    if (saving) return;
+    setSaving(true); setError(false);
+    try {
+      if (remove) await source.home.hideFromResume(slot.slotId, card.id, true);
+      else await source.home.setPlayed(slot.slotId, card.id, !card.played);
+      setDialog(undefined);
+      actions.refresh();
+    } catch { setError(true); }
+    finally { setSaving(false); }
+  }
+  return <article className="media-card" data-shape={shape} data-compact={compact || undefined}
+    onContextMenu={event => {
+      if (!options || dialog || busy) return;
+      event.preventDefault(); trigger.current?.focus(); show();
+    }}>
+    <button className="card-link" type="button" ref={trigger} disabled={busy}
+      onFocus={() => preview?.(entry)} onBlur={() => preview?.()} onPointerEnter={event => {
+        if (event.pointerType === 'mouse') preview?.(entry);
+      }} onPointerLeave={() => preview?.()} onClick={() => activate('open')}>
+      {!compact && <span className="card-art">
+        {url && broken !== url ? <img src={url} loading="lazy" decoding="async" alt="" referrerPolicy="no-referrer"
+          onError={() => setBroken(url)} /> : <Icon size={32} name={card.kind === 'library' ? 'library'
+            : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />}
+        {merged && <bdi className="card-source">{slot.serverName}</bdi>}
+        {card.played && <span className="card-flag"><Icon name="check" size={16} /></span>}
+        {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
+      </span>}
+      <span className="card-caption"><bdi>{card.title}</bdi>
+        {context && <small dir="auto">{context}</small>}
+        {compact && merged && <small dir="auto">{slot.serverName}</small>}
+      </span>
+    </button>
+    {options && <button className="card-actions" aria-label={t('home:moreActions', { name: card.title })} disabled={busy}
+      aria-haspopup="dialog" type="button" onClick={show}><Icon name="more" /></button>}
+    {dialog && <Modal title={dialog === 'remove' ? t('home:removeResume') : card.title} onCancel={() => { if (!saving) setDialog(undefined); }}
+      className="catalog-actions" alert={dialog === 'remove'}>
+      {dialog === 'remove' ? <>
+        <p dir="auto">{card.title}</p><p>{t('home:removeWarning')}</p>
+        <button className="secondary" disabled={saving} onClick={() => setDialog(undefined)}>{t('common:cancel')}</button>
+        <button className="primary" disabled={saving} onClick={() => void mutate(true)}>{t('home:removeResume')}</button>
+      </> : <>
+        {card.playable && <button className="primary" disabled={saving} onClick={() => activate('play')}><Icon name="play" />{t('common:play')}</button>}
+        <button className="secondary" disabled={saving} onClick={() => activate('open')}>{t('home:details')}</button>
+        {card.seriesId && <button className="secondary" disabled={saving} onClick={() => activate('series')}>{t('home:seriesDetail')}</button>}
+        {card.canSetPlayed && <button className="secondary" disabled={saving} onClick={() => void mutate(false)}>
+          {t(card.played ? 'home:markUnplayed' : 'home:markPlayed')}</button>}
+        {card.canHideFromResume && <button className="secondary" disabled={saving}
+          onClick={() => { setError(false); setDialog('remove'); }}>{t('home:removeResume')}</button>}
+        {downloadable && <button className="secondary" disabled={saving} onClick={() => activate('download')}>
+          <Icon name="download" />{t('library:saveOffline')}</button>}
+        <button className="secondary" disabled={saving} onClick={() => setDialog(undefined)}>{t('common:cancel')}</button>
+      </>}
+      {error && <p role="alert">{t('library:requestError')}</p>}
+    </Modal>}
+  </article>;
+}

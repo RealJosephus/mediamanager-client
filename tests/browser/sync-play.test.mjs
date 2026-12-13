@@ -100,13 +100,15 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
     const page = await context.newPage();
     page.on('pageerror', reason => t.diagnostic(reason.message));
     await page.goto(origin);
-    await page.getByRole('button', { name: 'Media library' }).click();
     return page;
   };
   const page = await open(), button = name => page.getByRole('button', { name, exact: true });
+  await page.getByRole('button', { name: 'Media library', exact: true }).click();
   await page.getByLabel('Server URL').fill(origin + '/films');
   await page.getByLabel('Username').fill('Alice');
   await button('Sign in').click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await button(movie.Name).click();
   await page.getByRole('heading', { name: movie.Name, exact: true }).waitFor({ timeout: 8000 }).catch(async error => {
     t.diagnostic(await page.locator('body').innerText()); throw error;
@@ -142,6 +144,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   assert.equal(await element.evaluate(v => v.currentTime), 12);
 
   const other = await open();
+  await other.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await other.getByRole('button', { name: 'Watch together' }).click();
   await other.getByRole('button', { name: 'Join Screening' }).click();
   await other.getByText('Another tab is using group playback for this account.').waitFor();
@@ -158,6 +161,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await button('Leave group').click();
   await until(() => count('Leave') === 1);
   const reader = await open();
+  await reader.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await reader.getByRole('button', { name: 'Watch together' }).click();
   await reader.getByRole('button', { name: 'Join Screening' }).waitFor();
   await page.bringToFront();

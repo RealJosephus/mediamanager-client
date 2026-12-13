@@ -170,6 +170,8 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await page.getByLabel('Server URL').fill(origin + '/media');
   await page.getByLabel('Username').fill('Viewer');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Filtered Original', exact: true }).click();
   if (denyPlayback) {
     await page.getByRole('button', { name: 'Start playback', exact: true }).click();
