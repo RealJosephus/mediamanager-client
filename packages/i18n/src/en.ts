@@ -60,6 +60,8 @@ export const messageFields = {
   'player:milliseconds': ["value"],
   'player:serverDirectStream': ["format"],
   'player:serverTranscode': ["format"],
+  'player:backSeconds': ["value"],
+  'player:forwardSeconds': ["value"],
   'player:outputMode': ["mode"],
   'vr:automaticLayout': ["layout"],
   'vr:spatialDepth': ["name"],

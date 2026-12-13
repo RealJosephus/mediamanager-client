@@ -21,5 +21,5 @@ export function useTvOverlay(owner?: string) {
     fade.start();
     return () => fade.stop();
   }, [inactive, reduce, opacity]);
-  return { opacity, wake };
+  return { opacity, wake, inactive };
 }
