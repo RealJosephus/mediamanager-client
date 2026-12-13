@@ -38,7 +38,7 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
   async function message(action) {
     await page.evaluate(() => { window.messages.length = 0; });
     await action();
-    const event = await (await page.waitForFunction(() => window.messages[0], null, { timeout: 8000 })).jsonValue();
+    const event = await (await page.waitForFunction(() => window.messages.find(message => ['page', 'password', 'error'].includes(message.kind)), null, { timeout: 8000 })).jsonValue();
     assert.notEqual(event.kind, 'error');
     return event;
   }
@@ -52,7 +52,7 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
     id = (16 + index).toString(16).repeat(16);
     async function open(position) {
       await page.goto('http://127.0.0.1:' + server.address().port + '/index.html');
-      let event = await message(() => page.evaluate(([f, p]) => window.tvBook.start(f, p), [format, position]));
+      let event = await message(() => page.evaluate(([f, p]) => window.tvBook.start(f, p, JSON.stringify({ paper: 'light', paired: false })), [format, position]));
       if (index === 6) {
         assert.deepEqual(event, { kind: 'password', wrong: false });
         assert.deepEqual(await message(() => page.evaluate(() => window.tvBook.unlock('wrong'))), { kind: 'password', wrong: true });
@@ -69,7 +69,7 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
     }
     if (format === 'epub' || format === 'pdf') {
       for (const [theme, background] of [['sepia', 'rgb(246, 244, 238)'], ['dark', 'rgb(10, 10, 10)'], ['light', 'rgb(255, 255, 255)']]) {
-        const painted = await message(() => page.evaluate(value => window.tvBook.paper(value), theme));
+        const painted = await message(() => page.evaluate(value => window.tvBook.configure(JSON.stringify({ paper: value, paired: false })), theme));
         assert.deepEqual(painted, first);
         assert.equal(await page.locator('main').evaluate(el => getComputedStyle(el).backgroundColor), background);
         if (index === 0) {
@@ -78,6 +78,18 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
         }
       }
       if (index === 5) await color([0, 255, 0]);
+    }
+    if (format === 'cbz') {
+      const pair = await message(() => page.evaluate(() =>
+        window.tvBook.configure(JSON.stringify({ paper: 'light', paired: true, direction: 'rtl' }))));
+      assert.deepEqual(pair.location, first.location);
+      assert.equal(await page.locator('main img').count(), 2);
+      const positions = await page.locator('main img').evaluateAll(elements => elements.map(image => image.getBoundingClientRect().left));
+      assert.ok(positions[0] > positions[1], 'The first leaf is on the right');
+      await message(() => page.evaluate(() => window.tvBook.configure(JSON.stringify({ paper: 'light', paired: false }))));
+      const selected = await message(() => page.evaluate(() => window.tvBook.go(JSON.stringify({ kind: 'chapter', value: 1 }))));
+      assert.equal(selected.location.page, 1);
+      assert.deepEqual(await message(() => page.evaluate(() => window.tvBook.turn(-1))), first);
     }
     const second = await message(() => page.evaluate(() => window.tvBook.turn(1)));
     if (index === 0) {
