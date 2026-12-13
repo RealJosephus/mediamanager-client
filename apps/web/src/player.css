@@ -129,7 +129,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .start svg { width: 32px; height: 32px; }
 .controls { --edge-gap: 12px; position: absolute; z-index: 1; bottom: max(var(--edge-gap), var(--safe-bottom)); left: max(var(--edge-gap), var(--safe-left)); right: max(var(--edge-gap), var(--safe-right)); container: transport / inline-size; border-radius: 16px; padding: 3px 6px; background: #0a0a0ad9; }
 .timeline-row, .transport-row { display: flex; align-items: center; gap: .5rem; }
-.timeline-row { padding-inline: 8px; }
+.timeline-row { position: relative; padding-inline: 8px; }
 .transport-row > button:hover { background: #333336; }
 .transport-spacer { flex: 1 1 0; min-width: 0; }
 .transport-row .choice-menu { flex: none; min-width: 0; width: auto; }

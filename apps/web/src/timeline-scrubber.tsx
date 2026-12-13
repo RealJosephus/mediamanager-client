@@ -149,7 +149,7 @@ export function TimelineScrubber({ state, mediaId, video, chapters, timelinePrev
   function show(input: HTMLInputElement, seconds: number, touch = false, dragging = false) {
     if (!canSeek) return;
     const bounds = input.getBoundingClientRect();
-    const parent = input.closest('.controls') ?? input.parentElement;
+    const parent = input.closest('.timeline-row') ?? input.parentElement;
     const rtl = getComputedStyle(input).direction === 'rtl';
     const x = bounds.left - (parent?.getBoundingClientRect().left ?? 0) + (rtl ? 1 - seconds / duration : seconds / duration) * bounds.width;
     let url = frames.current?.at(seconds);
