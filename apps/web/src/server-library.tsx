@@ -158,7 +158,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const group = syncState?.group, groupPlaying = !!syncState?.playback;
   const groupLabel = group ? t('library:groupStatus', { name: group.name, count: group.participants.length })
     : sync.canRejoin ? t('library:groupRejoin') : syncState?.rejoinId ? t('library:groupDisconnected') : undefined;
-  const roomStatus = groupLabel && <button className="room-status" aria-label={groupLabel} disabled={syncState?.pending}
+  const roomStatus = !sync.visible && groupLabel && <button className="room-status" aria-label={groupLabel} disabled={syncState?.pending}
     onClick={sync.resume}><Icon name="people" /><bdi>{groupLabel}</bdi></button>;
   const accountLabel = activeSlot?.username || activeSlot?.serverName || null;
   const mediaSlots = slots.filter(slot => !slot.isApiKeyAdmin);

@@ -197,11 +197,11 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await other.close();
   await page.bringToFront();
   for (const socket of sockets.clients) socket.terminate();
-  await button('Rejoin group').waitFor();
+  await drawer.getByRole('button', { name: 'Rejoin group', exact: true }).waitFor();
   await until(() => connections === 2);
   assert.equal(await element.count(), 0);
   assert.equal(count('Join'), 0);
-  await button('Rejoin group').click();
+  await drawer.getByRole('button', { name: 'Rejoin group', exact: true }).click();
   await until(() => count('Join') === 1 && count('Ready') >= 3);
   await button('Leave group').click();
   await until(() => count('Leave') === 1);
