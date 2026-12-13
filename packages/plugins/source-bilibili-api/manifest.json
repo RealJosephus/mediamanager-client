@@ -5,7 +5,7 @@
   "slot": "source",
   "entry": "catalog.mjs",
   "defaultEnabled": false,
-  "sourceCapabilities": ["catalog", "metadata", "search", "playback", "qualitySelection", "deviceSignIn"],
+  "sourceCapabilities": ["catalog", "metadata", "search", "onlineVideo", "playback", "qualitySelection", "deviceSignIn"],
   "requiredHostCapabilities": ["rawHttpHeaders", "tvRemote"],
   "requestHeaders": ["user-agent"],
   "networkOrigins": ["https://api.bilibili.com", "https://passport.bilibili.com", "https://www.bilibili.com"],

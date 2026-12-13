@@ -60,7 +60,7 @@ def color(magenta=False):
         return None
     data = subprocess.check_output(["grim", "-t", "png", "-"])
     with Image.open(io.BytesIO(data)) as image:
-        x, y = frame["x"] + frame["width"] // 2, frame["y"] + frame["height"] // 2
+        x, y = frame["x"] + frame["width"] // 4, frame["y"] + frame["height"] // 2
         red, green, blue = rgb = image.convert("RGB").getpixel((x, y))
     return rgb if (min(red, blue) > 160 and green < 65 if magenta else green > 170 and max(red, blue) < 65) else None
 

@@ -57,7 +57,7 @@ func sample(_ id: CGWindowID) throws -> [Int] {
     capture.waitUntilExit()
     guard capture.terminationStatus == 0,
           let bitmap = NSBitmapImageRep(data: try Data(contentsOf: screenshot)),
-          let rgb = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB)
+          let rgb = bitmap.colorAt(x: bitmap.pixelsWide / 4, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB)
     else { throw TestFailure("Cannot read the native window pixels") }
     return [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map { Int(($0 * 255).rounded()) }
 }

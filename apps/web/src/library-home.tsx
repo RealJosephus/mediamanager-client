@@ -228,7 +228,7 @@ export function LibraryHomeScreen(props: Props) {
           <button aria-current={active && !props.capsule?.inStartHub && path.length && path[0]?.type !== 'search' ? 'page' : undefined}
             onClick={libraryButton}><Icon name="library" size={18} />{t('home:library')}</button>
         </>}
-        {searchable && <button aria-current={active && !props.capsule?.inStartHub && path.at(-1)?.type === 'search' ? 'page' : undefined}
+        {searchable && (active || props.capsule?.inStartHub) && <button aria-current={active && !props.capsule?.inStartHub && path.at(-1)?.type === 'search' ? 'page' : undefined}
           onClick={search}><Icon name="search" size={18} />{t('library:search')}</button>}
         {live && <button onClick={live}><Icon name="tv" size={18} />{t('library:liveTv')}</button>}
         {files && <button onClick={files}><Icon name="folder" size={18} />{t('home:files')}</button>}

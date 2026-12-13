@@ -235,6 +235,7 @@ function PlayerApp() {
 
   const shellActions = {
     activeLocalLabel: activeMediaName ?? undefined,
+    localError: error || undefined,
     onChooseFiles: () => picker.current?.click(),
     onOpenFolder: () => folder.current?.click(),
     onOpenStreamModal: () => setStreamModalOpen(true),

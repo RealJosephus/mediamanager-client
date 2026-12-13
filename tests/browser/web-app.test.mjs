@@ -1552,10 +1552,10 @@ test('opens local media online and offline and loads the pinned engine only for 
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('video').paused);
     await page.getByRole('slider', { name: 'Seek' }).press('End');
-    await page.getByRole('slider', { name: 'Seek' }).press('ArrowLeft');
+    await page.getByRole('slider', { name: 'Seek' }).press('Shift+ArrowLeft');
     await page.waitForFunction(() => {
       const video = document.querySelector('video');
-      return Math.abs(video.currentTime - Math.max(0, video.duration - 5)) < 0.2 && video.paused;
+      return Math.abs(video.currentTime - Math.max(0, video.duration - 3)) < 0.2 && video.paused;
     });
     await page.getByRole('button', { name: 'Enter immersive view' }).click();
     const bounds = await page.locator('.stage').boundingBox();

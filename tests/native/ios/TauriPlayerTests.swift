@@ -12,10 +12,14 @@ final class TauriPlayerTests: XCTestCase {
         selectMovie(in: app, folderName: "MediaManager")
         let pause = app.buttons["Pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 15), app.debugDescription)
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         pause.tap()
+        if !app.buttons["Play"].waitForExistence(timeout: 2) {
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
+            pause.tap()
+        }
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 8), app.debugDescription)
-        try waitForPixel("Tauri document frame") { $0[1] > 170 && max($0[0], $0[2]) < 65 }
+        let sample = CGPoint(x: 0.15, y: 0.5)
+        try waitForPixel("Tauri document frame", at: sample) { $0[1] > 170 && max($0[0], $0[2]) < 65 }
         let web = app.webViews.firstMatch
         let elements = web.descendants(matching: .any)
         func control(_ label: String) -> XCUIElement {
@@ -25,9 +29,9 @@ final class TauriPlayerTests: XCTestCase {
             XCTAssertTrue(element.waitForExistence(timeout: 5), app.debugDescription)
             element.tap()
         }
-        let settings = web.buttons["Playback settings"].firstMatch
+        let settings = control("Playback settings")
         if settings.exists { settings.tap() }
-        let tracks = web.buttons["Audio and subtitles"].firstMatch
+        let tracks = control("Audio and subtitles")
         XCTAssertTrue(tracks.waitForExistence(timeout: 8), app.debugDescription)
         tracks.tap()
         let expand = web.buttons["Expand panel"].firstMatch
@@ -61,9 +65,9 @@ final class TauriPlayerTests: XCTestCase {
         XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
         // WebKit exposes the HTML range as a slider without UIKit scrubber endpoint attributes.
         slider.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
-        try waitForPixel("Tauri paused seek") { min($0[0], $0[2]) > 160 && $0[1] < 65 }
+        try waitForPixel("Tauri paused seek", at: sample) { min($0[0], $0[2]) > 160 && $0[1] < 65 }
         slider.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
-        try waitForPixel("Tauri backward seek") { $0[1] > 170 && max($0[0], $0[2]) < 65 }
+        try waitForPixel("Tauri backward seek", at: sample) { $0[1] > 170 && max($0[0], $0[2]) < 65 }
         XCTAssertTrue(app.buttons["Play"].exists)
         app.buttons["Enter immersive view"].tap()
         let exit = app.buttons["Exit immersive view"]

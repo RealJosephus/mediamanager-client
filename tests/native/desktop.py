@@ -59,7 +59,8 @@ def geometry():
 
 def pixel():
     x, y, w, h = geometry()
-    return ImageGrab.grab().getpixel((x + w // 2, y + h // 2))[:3]
+    # Sample the decoded frame beside the play and seek buttons.
+    return ImageGrab.grab().getpixel((x + w // 4, y + h // 2))[:3]
 
 def green_pixel():
     p = pixel()

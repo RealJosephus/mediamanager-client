@@ -604,8 +604,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       return;
     }
     if (Number(event.eventKeyAction) !== 1) return;
-    if (['playPause', 'play', 'pause'].includes(key) ||
-        (inactive || scrubbing) && ['fastForward', 'rewind'].includes(key)) returnToPlay();
+    if ((inactive || scrubbing || preferTransport) && ['playPause', 'play', 'pause', 'fastForward', 'rewind'].includes(key)) returnToPlay();
     switch (key) {
       case "playPause": setPaused(null); break;
       case "play": setPaused(false); break;

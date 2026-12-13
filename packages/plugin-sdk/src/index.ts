@@ -24,6 +24,7 @@ export type SourceDomainCapability =
   | 'catalog'
   | 'metadata'
   | 'search'
+  | 'onlineVideo'
   | 'playback'
   | 'vfs'
   | 'urlResolver'
@@ -1359,7 +1360,7 @@ const VALID_HOST_CAPS = new Set<string>([
 const VALID_SOURCE_CAPS = new Set<string>([
   'offlineDownload',
   'manageRecordings',
-  'catalog', 'metadata', 'search', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
+  'catalog', 'metadata', 'search', 'onlineVideo', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
   'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'audiobooks',
   'syncPlay', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
 ]);

@@ -190,14 +190,24 @@ fn check_preference(name: &str, value: Option<&str>) -> Result<()> {
     let mut is_locale_token = false;
     let allowed: &[&str] = match name {
         "preferred_slot" => &[],
-        "ui_locale" | "format_locale" | "metadata_locale" | "audio_language_pref"
-        | "subtitle_language_pref" | "collator_locale" => {
+        "ui_locale"
+        | "format_locale"
+        | "metadata_locale"
+        | "audio_language_pref"
+        | "subtitle_language_pref"
+        | "collator_locale" => {
             is_locale_token = true;
             &[]
         }
         "view_scope" => &["all", "single"],
-        "drawer_pinned" | "hero_enabled" | "cinema_mode" | "detail_poster" | "detail_poster_tv"
-        | "detail_end_time" | "detail_media_info" | "spoiler_blur_synopsis" => &["true", "false"],
+        "drawer_pinned"
+        | "hero_enabled"
+        | "cinema_mode"
+        | "detail_poster"
+        | "detail_poster_tv"
+        | "detail_end_time"
+        | "detail_media_info"
+        | "spoiler_blur_synopsis" => &["true", "false"],
         "admin_theme" | "settings_theme" => &["light", "dark"],
         "reader_theme" => &["light", "sepia", "dark"],
         "reader_spread" => &["auto", "single", "paired"],

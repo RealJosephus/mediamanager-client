@@ -49,9 +49,9 @@ def rectangle(node):
     return tuple(map(int, re.findall(r"-?\d+", node.get("bounds"))))
 
 
-def tap(node, fraction=0.5):
+def tap(node, fraction=0.5, vertical=0.5):
     left, top, right, bottom = rectangle(node)
-    adb("shell", "input", "tap", round(left + (right - left) * fraction), (top + bottom) // 2)
+    adb("shell", "input", "tap", round(left + (right - left) * fraction), round(top + (bottom - top) * vertical))
 
 
 def find(name, seconds=25, reveal_controls=False, foreground_player=False):
@@ -83,13 +83,35 @@ def find(name, seconds=25, reveal_controls=False, foreground_player=False):
                 raise AssertionError("Android reported an unresponsive player after restoration")
             player = next((n for n in nodes if n.get("package") == package and n.get("class") == "android.webkit.WebView"), None)
             if player is not None and any(n.get("package") == package and label(n) in ("Open file", filename) for n in nodes):
-                # The accessibility tree can include Pause while its transparent controls ignore touches.
-                tap(player)
+                # Tap the empty stage above the centered transport button so an already-visible Pause video button is not double-toggled.
                 if target is not None:
                     return target
+                tap(player, vertical=0.35)
         if time.monotonic() >= deadline:
             raise AssertionError(f"Cannot find {name}: {[label(n) for n in nodes if label(n)]}")
         time.sleep(0.25)
+
+
+def pause_playback(seconds=25):
+    deadline = time.monotonic() + seconds
+    attempt = 0
+    while True:
+        nodes = screen()
+        if any(label(n) == "Play" for n in nodes):
+            return
+        if any(n.get("package") == "android" and n.get("resource-id") == "android:id/aerr_close" for n in nodes):
+            raise AssertionError("Android reported an unresponsive player after restoration")
+        target = next((n for n in nodes if label(n) == "Pause"
+                       for left, top, right, bottom in [rectangle(n)] if right > left and bottom > top), None)
+        player = next((n for n in nodes if n.get("package") == package and n.get("class") == "android.webkit.WebView"), None)
+        if target is not None and attempt % 2 == 0:
+            tap(target)
+        elif player is not None and any(n.get("package") == package and label(n) in ("Open file", filename) for n in nodes):
+            tap(player, vertical=0.35)
+        attempt += 1
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Cannot pause playback: {[label(n) for n in nodes if label(n)]}")
+        time.sleep(0.35)
 
 
 def current_renderer():
@@ -425,14 +447,14 @@ try:
     player_pid = adb("shell", "pidof", "-s", package).decode().strip()
     assert player_pid.isdecimal() and player_pid != original_pid, (original_pid, player_pid)
     print(f"Recovered the system document in a recreated player process ({original_pid} -> {player_pid})", flush=True)
-    tap(find("Pause", seconds=45, reveal_controls=True))
+    pause_playback(seconds=45)
     find("Play")
     find(filename)
     color((0, 255, 0))
     stop_by_touch("fresh")
 
     assert choose() == player_pid, "The player process changed between documents"
-    tap(find("Pause", reveal_controls=True))
+    pause_playback()
     find("Play")
     find(filename)
     color((0, 255, 0))

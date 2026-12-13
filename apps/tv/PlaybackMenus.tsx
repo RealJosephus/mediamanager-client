@@ -45,12 +45,14 @@ function TrackDelay({ kind, revision, surface, delays }: {
   const units = (amount: number) => t('player:milliseconds', { value: amount > 0 ? '+' + amount : String(amount) });
   return <View className="gap-2 py-2">
     <Text accessibilityRole="header" className="text-osd text-lg">{label}</Text>
-    <View className="flex-row flex-wrap items-center gap-3">
+    <View className="flex-row items-center gap-3">
       <TextInput accessibilityLabel={label} value={input.text} onChangeText={value => input.edit(value)}
         onSubmitEditing={() => input.submit()} autoCorrect={false} selectTextOnFocus returnKeyType="done"
         style={{ minWidth: 140, fontVariant: ['tabular-nums'] }}
         className="bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl" />
       <Action overlay label={t('common:apply')} disabled={input.value === undefined} press={() => input.submit()} />
+    </View>
+    <View className="flex-row flex-wrap items-center gap-3">
       <Action overlay label={units(-10)} accessibilityLabel={label + ' · ' + units(-10)} disabled={input.value === -delayLimitMs} press={() => input.step(-10)} />
       <Action overlay label={units(10)} accessibilityLabel={label + ' · ' + units(10)} disabled={input.value === delayLimitMs} press={() => input.step(10)} />
       <Action overlay label={t('player:resetDelay')} accessibilityLabel={label + ' · ' + t('player:resetDelay')} press={() => input.submit(0)} />

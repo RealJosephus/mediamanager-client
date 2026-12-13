@@ -55,7 +55,7 @@ def pixel():
     x, y, width, height = geometry()
     handle = dc(None)
     try:
-        value = get_pixel(handle, x + width // 2, y + height // 2)
+        value = get_pixel(handle, x + width // 4, y + height // 2)
         return [value & 255, (value >> 8) & 255, (value >> 16) & 255]
     finally:
         release(None, handle)

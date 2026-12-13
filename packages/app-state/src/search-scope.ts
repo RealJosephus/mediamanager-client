@@ -44,7 +44,7 @@ export function useSearchScope(store: SearchGroupStore, slots: readonly Connecti
   const revision = useRef(0);
   async function load() {
     const serial = ++revision.current;
-    try { const result = await store.searchGroups(); if (serial === revision.current) { setCustom(result); fail(false); } }
+    try { const result = await store.searchGroups(); if (serial === revision.current) { setCustom(Array.isArray(result) ? result : []); fail(false); } }
     catch { if (serial === revision.current) fail(true); }
   }
   useEffect(() => {
@@ -52,9 +52,8 @@ export function useSearchScope(store: SearchGroupStore, slots: readonly Connecti
     return () => { revision.current++; };
   }, [store, enabled]);
   const searchable = slots.filter(s => s.enabled && s.playable && !s.isApiKeyAdmin && s.capabilities.includes('search'));
-  const isLibraryServer = (slot: ConnectionSlot) => Boolean(slot.address) || slot.capabilities.includes('userState');
-  const libraries = searchable.filter(isLibraryServer).map(s => s.slotId);
-  const online = searchable.filter(s => !isLibraryServer(s)).map(s => s.slotId);
+  const libraries = searchable.filter(s => !s.capabilities.includes('onlineVideo')).map(s => s.slotId);
+  const online = searchable.filter(s => s.capabilities.includes('onlineVideo')).map(s => s.slotId);
   const available = [...searchable.map(s => s.slotId), ...(local ? [localSearchId] : [])];
   const groups = [{ id: 'libraries', name: '', members: libraries }, { id: 'online', name: '', members: online },
     ...custom.map(group => ({ ...group, members: group.members.filter(id => available.includes(id)) })),

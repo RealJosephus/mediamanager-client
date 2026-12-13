@@ -169,17 +169,30 @@ export function ClientSettingsModal({
               <span>{item.label}</span>
             </button>
           ))}
-          {adminSlots.length === 1 && (
+          {(adminSlots.length === 1 || slots.length > 0) && (
             <div className="mm-settings-sidebar-foot">
-              <button
-                type="button"
-                className="mm-settings-tab"
-                disabled={busy}
-                onClick={() => onManageServer(adminSlots[0]!.slotId)}
-              >
-                <Icon name="server" size={17} />
-                <span>{t('admin:title')}</span>
-              </button>
+              {adminSlots.length === 1 && (
+                <button
+                  type="button"
+                  className="mm-settings-tab"
+                  disabled={busy}
+                  onClick={() => onManageServer(adminSlots[0]!.slotId)}
+                >
+                  <Icon name="server" size={17} />
+                  <span>{t('admin:title')}</span>
+                </button>
+              )}
+              {slots.length > 0 && (
+                <button
+                  type="button"
+                  className="mm-settings-tab"
+                  disabled={busy}
+                  onClick={onSignOut}
+                >
+                  <Icon name="user" size={17} />
+                  <span>{t('library:signOut')}</span>
+                </button>
+              )}
             </div>
           )}
         </nav>
@@ -208,11 +221,6 @@ export function ClientSettingsModal({
                     <button type="button" className="primary" disabled={busy} onClick={onStartAddSource}>
                       <Icon name="plus" size={16} />{t('library:addSource')}
                     </button>
-                    {slots.length > 0 && (
-                      <button type="button" className="secondary" disabled={busy} onClick={onSignOut}>
-                        {t('library:signOut')}
-                      </button>
-                    )}
                   </div>
                 </div>
 

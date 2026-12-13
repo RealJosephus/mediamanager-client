@@ -182,6 +182,7 @@ export function NativePlayerApp() {
   const nativeShellActions = {
     isNative: true,
     activeLocalLabel: state.title ?? undefined,
+    localError: error || undefined,
     workspaces: entries,
     onOpenWorkspace: (id: string) => setWorkspace(id),
     onToggleWorkspacePlugin: catalog ? async (id: string, enabled: boolean) => {

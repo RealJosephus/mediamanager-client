@@ -14,6 +14,7 @@ export { parseDirectStreamUrl, type ParsedDirectStream } from './direct-stream';
 export interface ShellActionsContextValue {
   readonly isNative?: boolean;
   readonly activeLocalLabel?: string;
+  readonly localError?: string;
   readonly workspaces?: readonly RegisteredPluginStatus[];
   readonly extraQuickActions?: ReactNode;
   onChooseFiles?(): void;
@@ -404,7 +405,7 @@ export function StartHubView({
     featureTiles.push({
       key: 'ws-' + workspace.id,
       icon: workspace.slot === 'workspace' ? 'globe' : 'online-video',
-      title: workspace.name,
+      title: workspace.slot === 'workspace' ? t('home:bentoBrowser') : workspace.name,
       onClick: () => shell.onOpenWorkspace?.(workspace.id),
     });
   }
@@ -480,7 +481,7 @@ export function StartHubView({
           )}
         </div>
         {!hasShellQuickOpen && fallbackQuickStart}
-        {localError && <p role="alert" className="error">{localError}</p>}
+        {(localError ?? shell.localError) && <p role="alert" className="error">{localError ?? shell.localError}</p>}
         <BentoTileGrid items={featureTiles} />
       </section>
 
