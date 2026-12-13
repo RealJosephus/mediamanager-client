@@ -873,6 +873,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     </Suspense>);
 
     if (downloadSlot && source.current) return (<LibraryDownloads playback={playback} key={downloadSlot.slotId} source={source.current}
+      settings={home.accounts.find(row => row.slot.slotId === downloadSlot.slotId)?.model.settings}
       slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} startFailed={failedDownloadSlot === downloadSlot.slotId}
       close={() => { setDownloadSlotId(undefined); setFailedDownloadSlot(undefined); }} />);
 

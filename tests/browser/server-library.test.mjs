@@ -639,7 +639,8 @@ test('switches between movie versions with independent resume positions and chap
         ],
       });
     } else if (url.pathname === '/media/MediaSegments/' + extendedId) {
-      json(200, { Items: [{ Type: 'Intro', StartTicks: 150000000, EndTicks: 210000000 }] });
+      json(200, { Items: [{ Type: 'Intro', StartTicks: 150000000, EndTicks: 210000000 },
+        { Type: 'Outro', StartTicks: 150000000, EndTicks: 200000000 }] });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + extendedId) {
       json(200, {
         Id: extendedId, Type: 'Movie', Name: 'Dual Cut', RunTimeTicks: 350000000,
@@ -685,7 +686,11 @@ test('switches between movie versions with independent resume positions and chap
   await outputTone(page, 960);
   const slider = page.getByRole('slider', { name: 'Seek' });
   assert.equal(requests.some(({ url }) => url.pathname.includes('/Trickplay/')), false);
-  await page.getByRole('button', { name: 'Skip intro' }).click();
+  await page.getByRole('button', { name: 'Skip credits' }).waitFor();
+  await page.getByRole('button', { name: 'Dismiss skip prompt' }).press('Enter');
+  assert.equal(await slider.evaluate(input => input === document.activeElement), true);
+  await page.getByRole('button', { name: 'Skip intro' }).press('Enter');
+  assert.equal(await slider.evaluate(input => input === document.activeElement), true);
   await page.waitForFunction(() => Number(document.querySelector('input[type=range]')?.value) >= 21);
   await slider.press('PageUp');
   await page.waitForFunction(() => document.querySelector('input[type=range]')?.getAttribute('aria-valuetext')?.includes('Epilogue'));

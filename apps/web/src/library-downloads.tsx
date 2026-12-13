@@ -15,10 +15,14 @@ export function downloadableEdition(movie: LibraryMovie): DownloadItem | undefin
   if (!movie.slotId || movie.missing || movie.protectedContent || version?.downloadable !== true) return;
   const container = version.container?.split(',')[0]?.trim().toLowerCase();
   // Persist display and playback metadata only. Catalog details can also contain signed image/preview URLs.
+  const settings = movie.playbackSettings;
   return { slotId: movie.slotId, itemId: movie.id, versionId: version.id, title: movie.title, edition: version.name, spoilerHidden: movie.spoilerHidden,
+    playbackSettings: settings && { skipBackSeconds: settings.skipBackSeconds, skipForwardSeconds: settings.skipForwardSeconds,
+      introSkip: settings.introSkip, outroSkip: settings.outroSkip, previewSkip: settings.previewSkip, recapSkip: settings.recapSkip,
+      commercialSkip: settings.commercialSkip, showSubtitlesOnSkipBack: settings.showSubtitlesOnSkipBack },
     extension: container === 'matroska' ? 'mkv' : container && /^[a-z0-9]+$/.test(container) ? container : undefined,
     type: movie.type, duration: version.duration, position: version.position,
-    segments: (version.segments ?? movie.segments)?.map(({ kind, start, end, label }) => ({ kind, start, end, label })),
+    segments: (version.segments ?? movie.segments)?.map(({ kind, start, end, label, inferredEnd }) => ({ kind, start, end, label, inferredEnd })),
     chapters: version.chapters.map(({ start, title }) => ({ start, title })) };
 }
 
@@ -28,7 +32,8 @@ function byteSize(bytes: number) {
   return new Intl.NumberFormat(i18n.language, { style: 'unit', unit, maximumFractionDigits: 1 }).format(bytes / scale);
 }
 
-export function LibraryDownloads({ source, playback, slots, slot, choose, close, startFailed }: {
+export function LibraryDownloads({ source, playback, slots, slot, choose, close, startFailed, settings }: {
+  settings?: DownloadItem['playbackSettings'];
   source: Source; playback?: LibraryPlaybackBackend; slots: readonly ConnectionSlot[]; slot: ConnectionSlot; choose(slotId: string): void; close(): void; startFailed: boolean;
 }) {
   const t = useMessages();
@@ -81,7 +86,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     void work.catch(() => { if (active.current) setError(true); }).finally(() => { if (active.current) void refresh(); });
   }
   useBackAction('page', close);
-  if (playing) return <OfflinePlayback playback={playback} file={playing.file} item={playing.item} source={source} back={() => setPlaying(undefined)} />;
+  if (playing) return <OfflinePlayback playback={playback} file={playing.file} item={{ ...playing.item, playbackSettings: settings ?? playing.item.playbackSettings }} source={source} back={() => setPlaying(undefined)} />;
   const status = { downloading: 'library:downloading', preparing: 'library:downloadPreparing', paused: 'library:downloadPaused',
     ready: 'library:downloadReady', failed: 'library:downloadFailed' } as const;
   const failure = { space: 'library:downloadSpace', missing: 'library:downloadMissing', decoder: 'library:downloadDecoder', forbidden: 'library:downloadForbidden',

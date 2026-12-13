@@ -102,6 +102,7 @@ function GroupVideo({ hub, movie, group, insets }: Pick<Props, 'hub' | 'insets'>
       if (!active || !group.active) { void stop(current); return; }
       stream = current;
       setNetwork({ stream: current, refreshStream: hub.refreshStream, position: group.position, group, failed: () => group.failed(), comments: libraryCommentMedia(hub, movie),
+        playbackSettings: movie.playbackSettings,
         segments: current.mediaSourceId === movie.versionId ? movie.segments : undefined,
         timelinePreview: current.mediaSourceId === movie.versionId ? movie.timelinePreview : undefined,
         observe(state, tracks) {

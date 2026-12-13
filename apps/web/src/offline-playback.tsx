@@ -1,6 +1,7 @@
 import { hostSafeArea, useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
+import { SkipSegment } from './skip-segment';
+import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
@@ -24,13 +25,14 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
   const active = useRef<{ controller: AbortController; player?: LibraryPlayer } | null>(null);
   const position = useRef(item.position);
   const [prepared, setPrepared] = useState<{ file: File; probe: Awaited<ReturnType<typeof inspectLocalMedia>> }>();
-  const [state, setState] = useState({ time: item.position, duration: item.duration, paused: true, ended: false });
+  const [state, setState] = useState<import('./transport').TransportState>({ time: item.position, duration: item.duration, paused: true, ended: false });
   const [opening, setOpening] = useState(false), [error, setError] = useState('');
   const [immersive, setImmersive] = useState(false);
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
   const { stage, inactive, wake } = useIdleControls(!state.paused && !state.ended ? item.title : null);
   const player = active.current?.player;
-  const segment = activeMediaSegment(item.segments, state.time, state.duration);
+  const prompt = useSegmentSkip(player, player ? item.segments : undefined, state, item.playbackSettings,
+    seconds => { if (player && player === active.current?.player) void control(() => player.seek(seconds)); });
   useForegroundPlayback(opening || !!player);
   useBackAction('stage', back);
   useBackAction('immersive', immersive ? () => { active.current?.player?.setImmersive(false); setImmersive(false); } : undefined);
@@ -142,10 +144,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
         {opening && <button className="secondary" onClick={back}>{t('player:stop')}</button>}</header>}
       {!player && !native && <button className="start" disabled={opening || (file ? prepared?.file !== file : !playback?.openOffline)}
         aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')} onClick={() => void start()}><Icon name="play" /></button>}
-      {player && segment && <button className="skip-media-segment" type="button" onClick={event => {
-        if (!event.detail) stage.current?.querySelector<HTMLInputElement>('.controls input[type="range"]')?.focus();
-        void control(() => player.seek(Math.min(state.duration, segment.end)));
-      }}>{segment.label || t(skipSegmentLabel[segment.kind])}</button>}
+      {prompt && <SkipSegment prompt={prompt} />}
       {player && <Transport wake={wake} state={state} video={player.video} hidePreviews={item.spoilerHidden} chapters={item.chapters.length ? item.chapters : player.chapters}
         immersive={immersive} onToggle={() => void control(() => state.paused ? player.play() : player.pause())}
         onSeek={seconds => void control(() => player.seek(seconds))} onFull={() => {

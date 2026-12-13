@@ -165,10 +165,16 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .seek-preview-tile { position: relative; display: block; overflow: hidden; }
 .seek-preview-tile img { position: absolute; max-width: none; max-height: none; object-fit: fill; }
 .skip-media-segment {
-  position: absolute; z-index: 3; inset-inline-end: 1.5rem; inset-block-end: 5.5rem;
-  min-height: 40px; padding-inline: 22px; border-radius: 999px;
-  color: #0a0a0a; background: #ffffff; font-weight: 600;
+  position: absolute; z-index: 3; inset-inline-end: max(1.5rem, var(--safe-right)); inset-block-end: calc(5.5rem + var(--safe-bottom));
+  display: flex; align-items: center; color: #0a0a0a; font-weight: 600; isolation: isolate;
 }
+.skip-media-segment::before { content: ''; position: absolute; inset: 50% 0 auto; transform: translateY(-50%);
+  height: 40px; border-radius: 999px; background: #fff; z-index: -1; }
+.skip-media-segment button { display: inline-flex; gap: 8px; align-items: center; justify-content: center;
+  background: transparent; color: inherit; border: 0; min-height: 44px; min-width: 44px; padding: 0 8px; }
+.skip-media-segment button:first-child { padding-inline-start: 20px; }
+.skip-media-segment button:last-child { padding-inline-end: 14px; }
+.skip-media-segment button:hover { color: #505054; }
 .seek-preview .chapter { display: block; padding: 2px 6px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .seek-preview .time { display: block; padding: 2px 6px; }
 .time { font-variant-numeric: tabular-nums; font-size: 12px; }

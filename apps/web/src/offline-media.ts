@@ -12,6 +12,7 @@ export interface DownloadItem extends DownloadKey {
   duration: number;
   position: number;
   spoilerHidden?: boolean;
+  playbackSettings?: SourceVideoDetail['playbackSettings'];
   chapters: SourceVideoDetail['chapters'];
   segments?: SourceVideoDetail['segments'];
 }

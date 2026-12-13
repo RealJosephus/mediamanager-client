@@ -379,6 +379,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
               subtitleStreamIndex: selected?.subtitle, paused: state.paused, audioDelay: delay, quality,
             });
           },
+          playbackSettings: target.playbackSettings,
           segments: stream.mediaSourceId === target.versionId ? target.segments : undefined,
           timelinePreview: stream.mediaSourceId === target.versionId ? target.timelinePreview : undefined,
           observe(state, tracks) {

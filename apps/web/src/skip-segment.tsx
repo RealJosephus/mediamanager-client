@@ -1,0 +1,23 @@
+import { skipSegmentLabel, type useSegmentSkip } from '@mediamanager/app-state/timeline';
+import { useMessages } from '@mediamanager/i18n/react';
+import type { MouseEvent } from 'react';
+import { Icon } from './icon';
+
+export function SkipSegment({ prompt }: { prompt: NonNullable<ReturnType<typeof useSegmentSkip>> }) {
+  const t = useMessages();
+  function activate(event: MouseEvent, run: () => void) {
+    if (!event.detail) {
+      event.currentTarget.closest('.stage, .native-stage')?.querySelector<HTMLInputElement>('.timeline-scrubber input')
+        ?.focus({ preventScroll: true });
+    }
+    run();
+  }
+  return <div className="skip-media-segment">
+    <button type="button" onClick={event => activate(event, prompt.skip)}>
+      {prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}<Icon name="next" size={18} />
+    </button>
+    <button type="button" aria-label={t('player:dismissSkip')} onClick={event => activate(event, prompt.dismiss)}>
+      <Icon name="close" size={18} />
+    </button>
+  </div>;
+}

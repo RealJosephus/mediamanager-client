@@ -2,7 +2,7 @@ import type { LibraryStream } from '@mediamanager/app-state/library';
 import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { alignMusicDecoder, musicTrackClock, type MusicOutput } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
-import { activeMediaSegment, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
+import { useSegmentSkip, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
 import { nativeRenditions, qualityMenu, retainVideoQuality, separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
@@ -90,6 +90,7 @@ export interface NetworkPlayback {
   chapters?: readonly SourceChapter[];
   reposition?(position: number): void;
   segments?: readonly SourceMediaSegment[];
+  playbackSettings?: import('@mediamanager/plugin-sdk').SourcePlaybackSettings;
   timelinePreview?: SourceTimelinePreview;
   observe(state: PlaybackState, tracks: () => Promise<{ audio?: number; subtitle?: number }>): void;
 }
@@ -505,7 +506,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   const output = state?.outputMode;
   const duration = state && Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
   const rawTime = state && Number.isFinite(state.time) && state.time > 0 ? state.time : 0;
-  const segment = canSeek && !state?.ended ? activeMediaSegment(network?.segments, rawTime, duration) : undefined;
+  const prompt = useSegmentSkip(network?.segments, canSeek && (!group || group.active) ? network?.segments : undefined,
+    state && { ...state, seekable: canSeek }, network?.playbackSettings, seekTo);
   const preview = previewTime !== undefined ? timelineFrame(network?.timelinePreview, previewTime) : undefined;
   const previewWidth = 160;
   const previewHeight = preview ? previewWidth / preview.aspectRatio : 90;
@@ -557,11 +559,10 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     {comments && state?.trackRevision && !pollError && (maskTarget || !(pendingSeek.current && Date.now() < pendingSeek.current.expiresAt
       && Math.abs(state.time - pendingSeek.current.target) > 1))
       ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} mask={maskTarget} /> : null}
-    {segment && <View className="absolute z-10 items-end" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
-      <Action primary onFocus={wakeOsd} label={segment.label || t(skipSegmentLabel[segment.kind])} press={() => {
-        setPreferTransport(true);
-        seekTo(Math.min(duration, segment.end));
-      }} />
+    {prompt && <View className="absolute z-10 flex-row items-center gap-3" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
+      <Action primary onFocus={wakeOsd} label={prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}
+        press={() => { setPreferTransport(true); prompt.skip(); }} />
+      <Action onFocus={wakeOsd} label={t('player:dismissSkip')} press={() => { setPreferTransport(true); prompt.dismiss(); }} />
     </View>}
     <Animated.View pointerEvents="box-none" style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
       <TVFocusGuideView autoFocus style={styles.headerRow}>

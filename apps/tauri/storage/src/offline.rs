@@ -44,13 +44,42 @@ struct Chapter {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Segment {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inferred_end: Option<bool>,
     kind: String,
     start: f64,
     end: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum SegmentAction {
+    Never,
+    Ask,
+    Automatic,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PlaybackSettings {
+    skip_back_seconds: f64,
+    skip_forward_seconds: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    show_subtitles_on_skip_back: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    intro_skip: Option<SegmentAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outro_skip: Option<SegmentAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recap_skip: Option<SegmentAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preview_skip: Option<SegmentAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commercial_skip: Option<SegmentAction>,
 }
 
 // Only the selected edition and its playback metadata cross the persistence boundary.
@@ -71,6 +100,8 @@ pub struct DownloadItem {
     pub position: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     spoiler_hidden: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    playback_settings: Option<PlaybackSettings>,
     chapters: Vec<Chapter>,
     #[serde(default)]
     segments: Vec<Segment>,

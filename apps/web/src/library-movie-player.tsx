@@ -1,7 +1,8 @@
 import { hostSafeArea, useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
-import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
+import { SkipSegment } from './skip-segment';
+import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import type { QualityOption } from '@mediamanager/plugin-sdk';
@@ -115,6 +116,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const t = useMessages(), surface = useRef<HTMLDivElement>(null);
   const attempt = useRef<Attempt | null>(null);
   const mounted = useRef(false);
+  const [round, newRound] = useState(0);
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing' | 'stopping'>('idle');
   useForegroundPlayback(phase !== 'idle');
   const [state, setState] = useState<TransportState>(idle), [immersive, setImmersive] = useState(false);
@@ -192,6 +194,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     const active: Attempt = attempt.current ?? { controller: new AbortController() };
     attempt.current = active;
     const signal = active.controller.signal;
+    if (!active.resume && !allowBusy) newRound(value => value + 1);
     const startPosition = options.position ?? group?.position ?? position;
     setPhase('opening'); setError(undefined);
     if (!group && !allowBusy && frame.closest('.detail-sheet')) {
@@ -416,8 +419,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const controls = group && groupTransport(group);
   const stopFromControls = () => group ? control(group.request({ type: 'stop' })) : void finish();
   const matchingVersion = !live && stream?.mediaSourceId === movie.versionId;
-  const segment = matchingVersion && state.seekable !== false && !state.ended
-    ? activeMediaSegment(movie.segments, state.time, state.duration) : undefined;
+  const prompt = useSegmentSkip(JSON.stringify([movie.slotId, movie.id, version, round, group?.revision]),
+    matchingVersion && phase === 'playing' && !player?.nativeDisplay?.immersiveActive && (!group || group.active)
+      ? movie.segments : undefined, state, live ? undefined : movie.playbackSettings,
+    seconds => { if (player && active === attempt.current) control(Promise.resolve((controls ?? player).seek(seconds))); });
   function control(operation: Promise<void>) {
     void operation.then(() => active?.sample?.()).catch(() => { if (active === attempt.current) setError('library:playError'); });
   }
@@ -491,10 +496,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       </header>}
       {phase === 'idle' && (!group || error === 'library:tapToPlay') && <button className="start" disabled={disabled} onClick={() => void start()}
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
-      {phase === 'playing' && !inHeadset && player && segment && <button className="skip-media-segment" type="button" onClick={event => {
-        if (event.detail === 0) stage.current?.querySelector<HTMLInputElement>('.controls input[type="range"]')?.focus();
-        control(Promise.resolve((controls ?? player).seek(Math.min(state.duration, segment.end))));
-      }}>{segment.label || t(skipSegmentLabel[segment.kind])}</button>}
+      {prompt && <SkipSegment prompt={prompt} />}
       {phase === 'playing' && !inHeadset && player && <Transport wake={wake} state={live ? { ...state, seekable: false } : state} video={player.video}
         cuePreview={player.cuePreview} hidePreviews={!live && movie.spoilerHidden} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}

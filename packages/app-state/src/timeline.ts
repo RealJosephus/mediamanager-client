@@ -1,9 +1,55 @@
-import type { SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
+import type { SegmentSettings, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
+import { useEffect, useMemo, useReducer } from 'react';
 
-export function activeMediaSegment(segments: readonly SourceMediaSegment[] | undefined, time: number, duration: number) {
+interface SegmentCandidate {
+  key: string;
+  segment: SourceMediaSegment;
+  end: number;
+  automatic: boolean;
+}
+
+export function segmentAt(segments: readonly SourceMediaSegment[] | undefined, time: number, duration: number,
+  settings?: SegmentSettings, used?: ReadonlySet<string>) {
   if (!segments || !Number.isFinite(time) || !Number.isFinite(duration) || duration <= time) return;
-  return segments.find(segment => Number.isFinite(segment.start) && Number.isFinite(segment.end)
-    && segment.start >= 0 && segment.start <= time && time < Math.min(duration, segment.end));
+  let result: SegmentCandidate | undefined;
+  for (const segment of segments) {
+    const { start, kind } = segment, end = Math.min(duration, segment.end);
+    if (!Number.isFinite(start) || !Number.isFinite(segment.end) || start < 0 || time < start || time >= end) continue;
+    const action = settings?.[`${kind}Skip`] ?? (kind === 'intro' || kind === 'outro' ? 'ask' : 'never');
+    const key = JSON.stringify([kind, start, segment.end]);
+    if (action === 'never' || used?.has(key)) continue;
+    if (result && (end > result.end || end === result.end && start <= result.segment.start)) continue;
+    result = { key, segment, end, automatic: action === 'automatic' && !segment.inferredEnd };
+  }
+  return result;
+}
+
+export function useSegmentSkip(owner: unknown, segments: readonly SourceMediaSegment[] | undefined,
+  state: { time: number; duration: number; paused: boolean; ended: boolean; seekable?: boolean } | undefined,
+  settings: SegmentSettings | undefined, seek: (time: number) => void) {
+  const run = useMemo(() => ({ used: new Set<string>(), pending: undefined as number | undefined }), [owner]);
+  const [, update] = useReducer(value => value + 1, 0);
+  const time = state?.time ?? NaN;
+  const candidate = state && state.seekable !== false && !state.ended ?
+    segmentAt(segments, time, state.duration, settings, run.used) : undefined;
+  function consume(skip: boolean) {
+    if (!candidate || run.used.has(candidate.key)) return;
+    run.used.add(candidate.key);
+    if (skip) {
+      // Ignore overlapping intervals while a decoder or the room still reports the old clock.
+      run.pending = time;
+      seek(candidate.end);
+    }
+    update();
+  }
+  const pending = run.pending === time;
+  useEffect(() => {
+    if (pending) return;
+    run.pending = undefined;
+    if (candidate?.automatic && !state?.paused) consume(true);
+  }, [run, pending, candidate?.key, candidate?.automatic, state?.paused]);
+  if (!candidate || pending || candidate.automatic && !state?.paused) return;
+  return { segment: candidate.segment, skip: () => consume(true), dismiss: () => consume(false) };
 }
 
 export const skipSegmentLabel = {
