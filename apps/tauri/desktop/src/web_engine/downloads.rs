@@ -123,6 +123,34 @@ pub(super) fn files(root: &Path, ids: Vec<String>) -> Reply {
     Ok(serde_json::json!({"items":items}))
 }
 
+pub(super) fn read_book(
+    root: &Path,
+    id: &str,
+    name: &str,
+    size: u64,
+    offset: u64,
+    length: u32,
+) -> Reply {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use std::io::{Read, Seek, SeekFrom};
+    let path = resolve(root, id, false)?;
+    if !readable(&path)
+        || path.file_name().and_then(|n| n.to_str()) != Some(name)
+        || !(1..=262_144).contains(&length)
+        || size.saturating_sub(offset) < u64::from(length)
+    {
+        return Err("Invalid book range".into());
+    }
+    let mut file = fs::File::open(path).map_err(error)?;
+    if file.metadata().map_err(error)?.len() != size {
+        return Err("Download changed".into());
+    }
+    let mut bytes = vec![0; length as usize];
+    file.seek(SeekFrom::Start(offset)).map_err(error)?;
+    file.read_exact(&mut bytes).map_err(error)?;
+    Ok(serde_json::json!({"data": STANDARD.encode(bytes)}))
+}
+
 pub(super) fn target_support() -> Option<&'static str> {
     #[cfg(target_os = "macos")]
     unsafe {
@@ -443,6 +471,37 @@ pub(super) fn resolve(root: &Path, id: &str, media_only: bool) -> Result<PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_only_bounded_slices_from_completed_books_in_the_original_profile() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let id = Uuid::new_v4().simple().to_string();
+        let dir = root.join(&id);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("book.CBZ");
+        fs::write(&path, [1, 2, 3, 4]).unwrap();
+        assert_eq!(
+            read_book(&root, &id, "book.CBZ", 4, 1, 2).unwrap()["data"],
+            "AgM="
+        );
+        for (size, offset, length) in [
+            (4, 0, 0),
+            (4, 3, 2),
+            (5, 0, 1),
+            (4, u64::MAX, 1),
+            (262_145, 0, 262_145),
+        ] {
+            assert!(read_book(&root, &id, "book.CBZ", size, offset, length).is_err());
+        }
+        assert!(read_book(&root, "..", "book.CBZ", 4, 0, 1).is_err());
+        assert!(read_book(&root, &id, "other.CBZ", 4, 0, 1).is_err());
+        let movie = dir.join("movie.mp4");
+        fs::rename(path, &movie).unwrap();
+        assert!(read_book(&root, &id, "movie.mp4", 4, 0, 1).is_err());
+        fs::remove_file(movie).unwrap();
+        fs::remove_dir(dir).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn commits_private_transfers_without_exporting_paths_or_request_credentials() {

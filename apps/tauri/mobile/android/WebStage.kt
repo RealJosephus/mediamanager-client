@@ -632,6 +632,22 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 val cookies = if (multipleProfiles) WebViewCompat.getProfile(source.view).cookieManager else CookieManager.getInstance()
                 files(source.profile).start(source.view, cookies, address, null, null, null, -1L)
             }
+            "readBookRange" -> {
+                check(visible == null)
+                val book = files(profile).resolve(id)
+                val size = data.getLong("expectedBytes")
+                val offset = data.getLong("offset")
+                val length = data.getInt("length")
+                require(WebTransfers.readable(book) && book.name == data.getString("fileName") &&
+                    length in 1..262144 && size >= length && offset >= 0L && offset <= size - length)
+                val section = ByteArray(length)
+                java.io.RandomAccessFile(book, "r").use { file ->
+                    check(file.length() == size)
+                    file.seek(offset)
+                    file.readFully(section)
+                }
+                response.put("data", android.util.Base64.encodeToString(section, android.util.Base64.NO_WRAP))
+            }
             "downloadFiles" -> {
                 val ids = data.getJSONArray("ids")
                 require(ids.length() <= 128)

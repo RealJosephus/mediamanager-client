@@ -11,7 +11,8 @@ struct WebStageRequest: Decodable {
     let scope, profileId, id, tabId, url, text: String?
     let kind, site: String?
     let hosts, ids: [String]?
-    let page: String?
+    let page, fileName: String?
+    let offset, expectedBytes, length: Int?
     let compiled: String?
     let initialization: String?
     let siteHosts: [String]?
@@ -614,6 +615,22 @@ private func siteOrigin(_ url: URL?) -> String? {
                 self.receive(download, profile: item.profile)
                 completion(.success([:]))
             }
+            return
+        case "readBookRange":
+            let file = try finished(profile: profile, id: id)
+            guard visible == nil, Self.readable(file.lastPathComponent), file.lastPathComponent == request.fileName,
+                  let offset = request.offset, let size = request.expectedBytes, let length = request.length,
+                  (1...262144).contains(length), size >= length, offset >= 0, offset <= size - length else {
+                throw NativePlaybackError("Invalid book range")
+            }
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            guard try handle.seekToEnd() == UInt64(size) else { throw NativePlaybackError("Download changed") }
+            try handle.seek(toOffset: UInt64(offset))
+            guard let data = try handle.read(upToCount: length), data.count == length else {
+                throw NativePlaybackError("Incomplete book")
+            }
+            completion(.success(["data": data.base64EncodedString()]))
             return
         case "downloadFiles":
             guard let ids = request.ids, ids.count <= 128 else { throw NativePlaybackError("Invalid download selection") }

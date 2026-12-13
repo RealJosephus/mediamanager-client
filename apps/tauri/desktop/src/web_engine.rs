@@ -161,6 +161,14 @@ pub(super) enum Request {
         url: String,
         page: String,
     },
+    ReadBookRange {
+        profile_id: String,
+        id: String,
+        file_name: String,
+        expected_bytes: u64,
+        offset: u64,
+        length: u32,
+    },
     DownloadFiles {
         profile_id: String,
         ids: Vec<String>,
@@ -996,6 +1004,27 @@ impl SystemWebViewBackend {
                     .get(&tab.profile)
                     .ok_or("Profile closed")?
                     .download_target(tab, &root, rules, &page, &url)?;
+            }
+            ReadBookRange {
+                profile_id,
+                id,
+                file_name,
+                expected_bytes,
+                offset,
+                length,
+            } => {
+                if self.visible.is_some() {
+                    return Err("Suspend the web page before reading".into());
+                }
+                let root = downloads::directory(window, &self.key(&profile_id)?)?;
+                return downloads::read_book(
+                    &root,
+                    &id,
+                    &file_name,
+                    expected_bytes,
+                    offset,
+                    length,
+                );
             }
             DownloadFiles { profile_id, ids } => {
                 let root = downloads::directory(window, &self.key(&profile_id)?)?;
