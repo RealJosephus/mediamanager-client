@@ -8,7 +8,6 @@ import { tileColumns, breakpoints } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeView } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Brand } from './brand';
 import { CardButton, artwork, shapeOf, type CatalogActions } from './catalog-card';
 import { CatalogRail } from './catalog-rail';
 import { CatalogScreen, catalogTarget, type CatalogRoute } from './library-catalog';
@@ -16,10 +15,12 @@ import { HomeSettings } from './home-settings';
 import { Icon } from './icon';
 import { Modal } from './modal';
 import type { ConnectionSlot } from './library-source';
+import { BrandScopeCapsule, type ScopeCapsuleProps } from './shell-bar';
 import './library-home.css';
 
 type Props = Omit<CatalogActions, 'refresh'> & {
   home: LibraryHome; active: boolean; covered: boolean; tools: ReactNode; roomStatus?: ReactNode; spaces?: ReactNode; profile: string; count: number;
+  capsule?: ScopeCapsuleProps;
   files?(): void; live?(): void; onHome(): void; retry(): void; sources(): void;
   manage(id: string): void; reconnect(slot: ConnectionSlot): void;
 };
@@ -213,27 +214,33 @@ export function LibraryHomeScreen(props: Props) {
       restoreThumbnail(photo.row, key, index); viewPhoto(undefined);
     }} />}
     <div ref={root} className="home-sentinel" />
-    <header className="home-bar">
-      {canBrowse && <button className="drawer-toggle" aria-label={t('home:openLibrary')} onClick={libraryButton}><Icon name="menu" /></button>}
-      <Brand />
+    <header className="home-bar mm-topbar">
+      {props.capsule ? <BrandScopeCapsule {...props.capsule} /> : <BrandScopeCapsule
+        scopeLabel={merged ? t('library:allSources') : props.profile}
+        onStartHub={() => { props.onHome(); setPath([]); }}
+        onLocalMedia={files}
+        onOpenSettings={sources}
+      />}
       <nav aria-label={t('home:navigation')}>
         {canBrowse && <>
-          <button aria-current={active && !path.length ? 'page' : undefined} onClick={() => { props.onHome(); setPath([]); }}>
-            <Icon name="home" />{t('home:home')}</button>
-          <button aria-current={active && path.length && path[0]?.type !== 'search' ? 'page' : undefined}
-            onClick={libraryButton}><Icon name="library" />{t('home:library')}</button>
+          <button aria-current={active && !props.capsule?.inStartHub && !path.length ? 'page' : undefined} onClick={() => { props.onHome(); setPath([]); }}>
+            <Icon name="home" size={18} />{t('home:home')}</button>
+          <button aria-current={active && !props.capsule?.inStartHub && path.length && path[0]?.type !== 'search' ? 'page' : undefined}
+            onClick={libraryButton}><Icon name="library" size={18} />{t('home:library')}</button>
         </>}
-        {searchable && <button aria-current={active && path.at(-1)?.type === 'search' ? 'page' : undefined}
-          onClick={search}><Icon name="search" />{t('library:search')}</button>}
-        {live && <button onClick={live}><Icon name="desktop" />{t('library:liveTv')}</button>}
-        {files && <button onClick={files}><Icon name="folder" />{t('home:files')}</button>}
+        {searchable && <button aria-current={active && !props.capsule?.inStartHub && path.at(-1)?.type === 'search' ? 'page' : undefined}
+          onClick={search}><Icon name="search" size={18} />{t('library:search')}</button>}
+        {live && <button onClick={live}><Icon name="tv" size={18} />{t('library:liveTv')}</button>}
+        {files && <button onClick={files}><Icon name="folder" size={18} />{t('home:files')}</button>}
       </nav>
-      {props.roomStatus}
-      {spaces}
-      {props.download && <button aria-label={t('library:downloads')} onClick={props.download}><Icon name="download" /></button>}
-      <button className="profile-pill" aria-label={t('library:sources') + ' (' + props.count + ')'} onClick={sources}>
-        <Icon name="user" /><bdi>{merged ? t('library:allSources') : props.profile}</bdi><Icon name="down" size={16} />
-      </button>
+      <div className="mm-topbar-end">
+        {props.roomStatus}
+        {spaces}
+        {props.download && <button className="mm-pill-btn mm-pill-btn--icon" aria-label={t('library:downloads')} onClick={props.download}><Icon name="download" size={17} /></button>}
+        <button className="profile-pill mm-pill-btn" aria-label={t('library:sources') + ' (' + props.count + ')'} onClick={sources}>
+          <Icon name="sliders" size={16} /><bdi>{merged ? t('library:allSources') : props.profile}</bdi>
+        </button>
+      </div>
     </header>
     {drawer && !docked && <Modal title={t('library:library')} className="drawer-dialog" onCancel={() => showDrawer(false)}>
       {drawerBody}<button className="secondary" onClick={() => showDrawer(false)}>{t('common:close')}</button>

@@ -30,6 +30,7 @@ import { firstSeasonId, editionFor, hasWatchHistory, resolveEpisodeSource, follo
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { StartHubView, type ScopeCapsuleProps } from './shell-bar';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
@@ -108,6 +109,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const [autoplay, setAutoplay] = useState(false);
   const [addingSource, setAddingSource] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [startHubOpen, setStartHubOpen] = useState(false);
   const [adminSlotId, setAdminSlotId] = useState<string>();
   const [section, setSection] = useState<LibrarySection>('home');
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
@@ -192,6 +194,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     setMergedMode(saved.merged);
   }
   function returnHome() {
+    setStartHubOpen(false);
     setTrail([]); setSection('home'); setMovie(undefined); setSeries(undefined); setBook(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
     setPage(undefined); setMergedPage(undefined); setBookPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined);
@@ -424,6 +427,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     setDownloadSlotId(undefined);
     setLiveOpen(false);
     setSlots([]); setActiveSlotId(undefined); setMergedMode(false); setAddingSource(false); setSourcesOpen(false);
+    setStartHubOpen(false);
     setShowForm(true); setUnavailable([]); setPreferredSlotId(undefined); setNotice('');
     setSection('home'); setPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined); setMergedPage(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
@@ -685,6 +689,16 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     }, list => { applyOverview(list); returnHome(); setSourcesOpen(false); });
   }
 
+  function selectCapsuleScope(nextScope: string) {
+    setStartHubOpen(false);
+    const targetSlot = slots.find(slot => slot.slotId === nextScope);
+    if (targetSlot?.isApiKeyAdmin && targetSlot.capabilities.includes('declarativeAdmin')) {
+      setAdminSlotId(targetSlot.slotId);
+      return;
+    }
+    changeScope(nextScope);
+  }
+
   function prefer(slotId: string) {
     void run(async active => {
       await active.writePreference('preferred_slot', slotId);
@@ -808,7 +822,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   </section>;
 
   const challenge = deviceSignIn.challenge;
-  useBackAction('library', !foreground ? undefined : connected && hasPlayableSlot && section !== 'home' ? returnHome
+  useBackAction('library', !foreground ? undefined : connected && startHubOpen ? () => setStartHubOpen(false)
+    : connected && hasPlayableSlot && section !== 'home' ? returnHome
     : !connected && (pluginsPanelOpen || showForm && quickStart) ? () => {
       if (pluginsPanelOpen) setPluginsPanelOpen(false);
       else if (!busy) { setShowForm(false); resetForm(); }
@@ -916,24 +931,39 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     {photoSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setPhotosOpen(true)}>{t('player:photos')}</button>}
     {musicSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setMusicOpen(true)}>{t('library:music')}</button>}
   </div>;
-  const downloads = !groupPlaying && downloadSlots.length ? () => setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId) : undefined;
+  const downloads = !groupPlaying && downloadSlots.length ? () => { setStartHubOpen(false); setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId); } : undefined;
   const detail = !!movie || !!series || !!metadataOnlyItem;
   const inHome = section === 'home' && hasPlayableSlot;
-  return withMusic(<section className={'server-library' + (connected && !detail && !covered ? ' catalog-shell' : '')} aria-busy={busy}>
-    {!connected && !showForm ? <div className="welcome">
-      {!busy && <h1>{t('home:welcome')}</h1>}
-      <div className="welcome-options">{quickStart}
-        {!busy && <section>
-          <Icon name="library" size={40} /><h2>{t('library:connect')}</h2><p>{t('home:connect')}</p>
-          <button type="button" className="primary" onClick={() => setShowForm(true)}>{t('library:library')}</button>
-          <button type="button" className="secondary" disabled={busy}
-            onClick={() => setPluginsPanelOpen(open => !open)}>{t('library:managePlugins')}</button>
-        </section>}
-      </div>
-      {!busy && spaces}
-      {pluginsPanelOpen && pluginTogglePanel}
+  const capsuleProps: ScopeCapsuleProps = {
+    scopeLabel: startHubOpen ? t('home:start') : mergedMode ? t('library:allSources') : (activeSlot?.serverName ?? accountLabel ?? t('home:start')),
+    inStartHub: startHubOpen,
+    slots,
+    activeSlotId,
+    preferredSlotId,
+    mergedMode,
+    onStartHub: () => setStartHubOpen(open => !open),
+    onLocalMedia: files,
+    onSelectScope: selectCapsuleScope,
+    onAddSource: () => { setStartHubOpen(false); resetForm(); setAddingSource(true); setSourcesOpen(true); },
+    onOpenSettings: () => { setSourcesOpen(true); setAddingSource(false); resetForm(); },
+  };
+  return withMusic(<section className={'server-library' + (connected && !detail && !covered ? ' catalog-shell' : !connected && !showForm ? ' start-shell' : '')} aria-busy={busy}>
+    {!connected && !showForm ? <>
+      <StartHubView
+        connected={false}
+        busy={busy}
+        slots={slots}
+        preferredSlotId={preferredSlotId}
+        spaces={!busy ? spaces : undefined}
+        fallbackQuickStart={quickStart}
+        pluginsPanel={pluginsPanelOpen ? pluginTogglePanel : undefined}
+        onConnect={() => setShowForm(true)}
+        onTogglePlugins={() => setPluginsPanelOpen(open => !open)}
+        onSelectScope={selectCapsuleScope}
+        onLocalMedia={files}
+      />
       {busy && <HomeSkeleton />}
-    </div> : !connected ? <>
+    </> : !connected ? <>
       {quickStart && <button type="button" className="secondary" onClick={() => { setShowForm(false); resetForm(); }}>
         <Icon name="back" />{t('home:home')}</button>}
       <div className="library-heading">
@@ -945,15 +975,33 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       {connectForm}
     </> : <>
       {source.current && <div hidden={detail}>
-        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome} busy={busy} tools={tools}
+        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome && !startHubOpen} busy={busy} tools={tools}
+          capsule={capsuleProps}
           openCard={openCard} download={downloads} files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
             open: item => void run(active => active.call('openDownloadedFile', item), setLocalResult) } : undefined}
-          spaces={spaces} live={!groupPlaying && liveSlots.length ? () => setLiveOpen(true) : undefined}
+          spaces={spaces} live={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}
           reconnect={reauthenticate} retry={() => void run(async active => {
             await active.call('restorePersistedState'); return active.call('connectionOverview');
           }, list => { applyOverview(list); home.refresh(); })}
-          manage={id => setAdminSlotId(id)} profile={accountLabel ?? ''} count={slots.length} onHome={returnHome}
+          manage={id => { setStartHubOpen(false); setAdminSlotId(id); }} profile={accountLabel ?? ''} count={slots.length} onHome={returnHome}
           sources={() => { setSourcesOpen(open => !open); setAddingSource(false); resetForm(); }} />
+        {startHubOpen && !covered && (
+          <StartHubView
+            connected
+            busy={busy}
+            slots={slots}
+            preferredSlotId={preferredSlotId}
+            spaces={spaces}
+            onConnect={() => { setStartHubOpen(false); resetForm(); setAddingSource(true); setSourcesOpen(true); }}
+            onOpenSettings={() => { setStartHubOpen(false); setSourcesOpen(true); setAddingSource(false); resetForm(); }}
+            onSelectScope={selectCapsuleScope}
+            onLocalMedia={files}
+            onOpenMusic={musicSlots.length ? () => { setStartHubOpen(false); setMusicOpen(true); } : undefined}
+            onOpenBooks={readerSlots.length ? () => { setStartHubOpen(false); browseBooks(bookSearch); } : undefined}
+            onOpenPhotos={photoSlots.length ? () => { setStartHubOpen(false); setPhotosOpen(true); } : undefined}
+            onOpenDownloads={downloads}
+          />
+        )}
       </div>}
       {notice && <p role="status">{notice}</p>}
       {!covered && sourcesOpen && <Modal title={t('library:sources')} className="profile-modal"
@@ -1019,7 +1067,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         {pluginTogglePanel}
         {error && <p role="alert" className="error">{t(error)}</p>}
       </section></Modal>}
-      <div hidden={detail || inHome || !mediaSlots.length}>
+      <div hidden={detail || inHome || startHubOpen || !mediaSlots.length}>
         <div className="library-heading">
           <h1 ref={listHeading} tabIndex={-1}>{t(headingKey)}</h1>
           {tools}
@@ -1042,14 +1090,16 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
             <label>{t('library:searchBooks')}<input type="search" value={bookDraft} onChange={event => setBookDraft(event.target.value)} /></label>
             <button className="secondary" disabled={busy}>{t('library:search')}</button>
           </form>
-          {bookPage.entries.length ? <ul className="library-movies">{bookPage.entries.map(entry => <li key={entry.id}>
-            <button disabled={busy} onClick={event => {
+          {bookPage.entries.length ? <ul className="mm-discovery-grid">{bookPage.entries.map(entry => <li key={entry.id}>
+            <button className="mm-discovery-card" disabled={busy} onClick={event => {
               selected.current = event.currentTarget;
               void run(active => active.call('bookManifest', entry.id, bookPage.slotId), setBook);
             }}>
-              <span className="library-item-title">
-                {entry.posterUrl && <img className="library-poster" src={entry.posterUrl} alt="" loading="lazy" />}
-                <span dir="auto">{entry.title}</span>
+              <span className="mm-discovery-art">
+                {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="book-open" size={28} />}
+              </span>
+              <span className="mm-discovery-caption">
+                <span className="mm-discovery-title" dir="auto">{entry.title}</span>
               </span>
             </button>
           </li>)}</ul> : <p>{t('library:noBooks')}</p>}
@@ -1058,57 +1108,90 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         </>}
         {showMergedList && mergedPage && <>
           {mergedPage.warnings.length > 0 && <p role="status">{t('library:sourceUnavailable', { names: mergedPage.warnings.join(', ') })}</p>}
-          {mergedPage.entries.length ? <ul className="library-movies">{mergedPage.entries.map(entry => <li key={entry.key}>
-            <button disabled={busy} onClick={event => {
-              if (entry.domain === 'series') selectedSeries.current = event.currentTarget;
-              else selected.current = event.currentTarget;
-              openMergedEntry(entry);
-            }}>
-              <span className="library-item-title">
-                {entry.posterUrl && <img className="library-poster" src={entry.posterUrl} alt="" loading="lazy" />}
-                <span dir="auto">{entry.title}</span>
-              </span>
-              <span>{[entry.year, entry.metadataOnlyFallback ? t('library:metadataOnlyBadge') : entry.cardServerName].filter(Boolean).join(' · ')}</span>
-            </button>
-          </li>)}</ul> : <p>{t(section === 'shows' ? 'library:noShows' : 'library:empty')}</p>}
+          {mergedPage.entries.length ? <ul className="mm-discovery-grid">{mergedPage.entries.map(entry => {
+            const sub = [entry.year, entry.metadataOnlyFallback ? t('library:metadataOnlyBadge') : entry.cardServerName].filter(Boolean).join(' · ');
+            return <li key={entry.key}>
+              <button className="mm-discovery-card" disabled={busy} onClick={event => {
+                if (entry.domain === 'series') selectedSeries.current = event.currentTarget;
+                else selected.current = event.currentTarget;
+                openMergedEntry(entry);
+              }}>
+                <span className="mm-discovery-art">
+                  {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
+                </span>
+                <span className="mm-discovery-caption">
+                  <span className="mm-discovery-title" dir="auto">{entry.title}</span>
+                  {sub && <>{' '}<span className="mm-discovery-sub">{sub}</span></>}
+                </span>
+              </button>
+            </li>;
+          })}</ul> : <p>{t(section === 'shows' ? 'library:noShows' : 'library:empty')}</p>}
           {mergedPage.nextOffset != null && <button className="secondary" disabled={busy}
             onClick={() => section === 'shows' ? browseShows(seriesSearch, mergedPage.nextOffset!) : browseMovies(search, mergedPage.nextOffset!, false)}>
             {t(section === 'shows' ? 'library:loadMoreShows' : 'library:loadMore')}
           </button>}
         </>}
-        {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <ul className="library-movies">{page.entries.map(entry => <li key={entry.id}>
-          <button disabled={busy} onClick={event => {
-            selected.current = event.currentTarget;
-            setActiveMergedEntry(undefined);
-            void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
-          }}>
-            <span className="library-item-title">
-              {entry.posterUrl && <img className="library-poster" src={entry.posterUrl} alt="" loading="lazy" />}
-              <span dir="auto">{entry.title}</span>
-            </span>
-            <span>{section === 'resume' ? formatPlaybackTime(entry.position) : entry.year}</span>
-          </button>
-        </li>)}</ul> : <p>{t(section === 'resume' ? 'library:noResume' : 'library:empty')}</p>)}
-        {!showMergedList && (section === 'movies' || section === 'resume') && page?.next != null && <button className="secondary" disabled={busy}
-          onClick={() => browseMovies(search, page.next!, section === 'resume')}>{t('library:loadMore')}</button>}
-        {!showMergedList && section === 'shows' && seriesPage && (seriesPage.entries.length ? <ul className="library-movies">{seriesPage.entries.map(entry => <li key={entry.id}>
-          <button disabled={busy} onClick={event => {
-            selectedSeries.current = event.currentTarget;
-            setActiveMergedEntry(undefined);
-            openSeries(entry.id, activeSlotId);
-          }}><span dir="auto">{entry.title}</span><span>{entry.year}</span></button>
-        </li>)}</ul> : <p>{t('library:noShows')}</p>)}
-        {!showMergedList && section === 'shows' && seriesPage?.next != null && <button className="secondary" disabled={busy}
-          onClick={() => browseShows(seriesSearch, seriesPage.next!)}>{t('library:loadMoreShows')}</button>}
-        {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <ul className="library-movies">{nextUpPage.entries.map(entry => {
-          const code = formatEpisodeTag(t, entry);
-          const subtitle = [entry.seriesName, code, entry.title].filter(Boolean).join(' · ');
+        {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <ul className="mm-discovery-grid" data-shape={section === 'resume' ? 'landscape' : undefined}>{page.entries.map(entry => {
+          const sub = section === 'resume' ? formatPlaybackTime(entry.position) : (entry.year !== undefined ? String(entry.year) : '');
+          const progress = section === 'resume' && entry.duration > 0 && entry.position > 0
+            ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
           return <li key={entry.id}>
-            <button disabled={busy} onClick={event => {
+            <button className="mm-discovery-card" disabled={busy} onClick={event => {
               selected.current = event.currentTarget;
               setActiveMergedEntry(undefined);
               void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
-            }}><span dir="auto">{subtitle}</span><span>{entry.position > 0 ? formatPlaybackTime(entry.position) : entry.duration > 0 ? formatPlaybackTime(entry.duration) : ''}</span></button>
+            }}>
+              <span className="mm-discovery-art">
+                {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
+                {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
+              </span>
+              <span className="mm-discovery-caption">
+                <span className="mm-discovery-title" dir="auto">{entry.title}</span>
+                {sub && <>{' '}<span className="mm-discovery-sub">{sub}</span></>}
+              </span>
+            </button>
+          </li>;
+        })}</ul> : <p>{t(section === 'resume' ? 'library:noResume' : 'library:empty')}</p>)}
+        {!showMergedList && (section === 'movies' || section === 'resume') && page?.next != null && <button className="secondary" disabled={busy}
+          onClick={() => browseMovies(search, page.next!, section === 'resume')}>{t('library:loadMore')}</button>}
+        {!showMergedList && section === 'shows' && seriesPage && (seriesPage.entries.length ? <ul className="mm-discovery-grid">{seriesPage.entries.map(entry => <li key={entry.id}>
+          <button className="mm-discovery-card" disabled={busy} onClick={event => {
+            selectedSeries.current = event.currentTarget;
+            setActiveMergedEntry(undefined);
+            openSeries(entry.id, activeSlotId);
+          }}>
+            <span className="mm-discovery-art">
+              {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="tv" size={28} />}
+            </span>
+            <span className="mm-discovery-caption">
+              <span className="mm-discovery-title" dir="auto">{entry.title}</span>
+              {entry.year !== undefined && <>{' '}<span className="mm-discovery-sub">{entry.year}</span></>}
+            </span>
+          </button>
+        </li>)}</ul> : <p>{t('library:noShows')}</p>)}
+        {!showMergedList && section === 'shows' && seriesPage?.next != null && <button className="secondary" disabled={busy}
+          onClick={() => browseShows(seriesSearch, seriesPage.next!)}>{t('library:loadMoreShows')}</button>}
+        {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <ul className="mm-discovery-grid" data-shape="landscape">{nextUpPage.entries.map(entry => {
+          const code = formatEpisodeTag(t, entry);
+          const subtitle = [entry.seriesName, code, entry.title].filter(Boolean).join(' · ');
+          const timeText = entry.position > 0 ? formatPlaybackTime(entry.position) : entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
+          const progress = entry.duration > 0 && entry.position > 0
+            ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
+          return <li key={entry.id}>
+            <button className="mm-discovery-card" disabled={busy} onClick={event => {
+              selected.current = event.currentTarget;
+              setActiveMergedEntry(undefined);
+              void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
+            }}>
+              <span className="mm-discovery-art">
+                {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
+                {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
+              </span>
+              <span className="mm-discovery-caption">
+                <span className="mm-discovery-title" dir="auto">{subtitle}</span>
+                {timeText && <>{' '}<span className="mm-discovery-sub">{timeText}</span></>}
+              </span>
+            </button>
           </li>;
         })}</ul> : <p>{t('library:noNextUp')}</p>)}
         {section === 'nextUp' && nextUpPage?.next != null && <button className="secondary" disabled={busy}

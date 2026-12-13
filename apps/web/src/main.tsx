@@ -10,9 +10,8 @@ import { createRoot } from 'react-dom/client';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { groupLocalMedia } from '@mediamanager/libmedia-custom/local-library';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
-import { loadPlaybackDecoder, playFile, type FilePlayback } from './file-player';
+import { loadPlaybackDecoder, playFile, playNetworkMovie, type FilePlayback } from './file-player';
 import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
-import { Brand } from './brand';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
@@ -22,6 +21,7 @@ import { VideoShaderControls } from './video-shader-controls';
 import { bookFormat } from '@mediamanager/app-state/reading';
 import { LocalReader, readerExtensions } from './local-reader';
 import { ServerLibrary } from './server-library';
+import { BrandScopeCapsule, NetworkStreamModal, ShellActionsProvider, type ParsedDirectStream } from './shell-bar';
 import './player.css';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
@@ -52,10 +52,13 @@ function PlayerApp() {
   const [loadingAudioTracks, setLoadingAudioTracks] = useState(false);
   const [subtitleDelay, setSubtitleDelay] = useState(0);
   const [prepared, setPrepared] = useState<{ file: File; probe: Probe }>(), [state, setState] = useState(empty);
+  const [networkStream, setNetworkStream] = useState<ParsedDirectStream>();
+  const [streamModalOpen, setStreamModalOpen] = useState(false);
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing'>('idle'), [error, setError] = useState('');
   const [dragging, setDragging] = useState(false), [immersive, setImmersive] = useState(false);
   const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
-  const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !error && !state.paused && !state.ended ? file?.name : null);
+  const activeMediaName = file?.name ?? networkStream?.title ?? null;
+  const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !error && !state.paused && !state.ended ? activeMediaName : null);
   const audio = session.current?.audio;
   const hasUnlistedAudio = session.current?.hasUnlistedAudioTracks?.();
   const captions = session.current?.captions;
@@ -72,17 +75,17 @@ function PlayerApp() {
     const readable = files.filter(item => bookFormat(item.name));
     const selected = groupLocalMedia(files.filter(item => !bookFormat(item.name)), directory);
     if (readable.length && !selected.length && !directory && readable.length === 1) {
-      void stop(); setError(''); setReading(readable[0]); return;
+      void stop(); setNetworkStream(undefined); setError(''); setReading(readable[0]); return;
     }
     setBooks(readable);
     if (readable.length && !selected.length) {
-      void stop(); setError(''); setLibraryOpen(false); setTitles([]); setPrepared(undefined); return;
+      void stop(); setNetworkStream(undefined); setError(''); setLibraryOpen(false); setTitles([]); setPrepared(undefined); return;
     }
     if (!selected.length) {
       if (directory || items.length) setError(t(directory ? 'player:emptyFolder' : 'player:subtitlesWithoutVideo'));
       return;
     }
-    void stop(); setLibraryOpen(false); setPrepared(undefined); setError(''); setTitles(selected); setIndex(0); setAudioIndex(0); setDelay(0); setSubtitleDelay(0);
+    void stop(); setNetworkStream(undefined); setLibraryOpen(false); setPrepared(undefined); setError(''); setTitles(selected); setIndex(0); setAudioIndex(0); setDelay(0); setSubtitleDelay(0);
   }
   function select(next: number) {
     if (next === index) return;
@@ -114,14 +117,28 @@ function PlayerApp() {
   async function start(source?: AssociatedAudioFile<File>, resume?: ReturnType<typeof resumeState>, allAudioTracks = false,
     previous?: PreviousAudioSource) {
     const container = surface.current, frame = stage.current;
-    if (!file || prepared?.file !== file || !container || !frame) return;
+    if (!container || !frame) return;
+    if (!file && !networkStream) return;
+    if (file && prepared?.file !== file) return;
     if (operation.current) return;
     const controller = new AbortController();
     operation.current = controller; setError(''); setPhase('opening');
     try {
       const open = (audio: AssociatedAudioFile<File> | undefined, allTracks: boolean) =>
-        playFile(container, frame, file, prepared.probe, controller.signal,
-          message => { if (!controller.signal.aborted) setError(message); }, audio, title?.captions, allTracks);
+        file
+          ? playFile(container, frame, file, prepared!.probe, controller.signal,
+            message => { if (!controller.signal.aborted) setError(message); }, audio, title?.captions, allTracks)
+          : playNetworkMovie(container, frame, {
+            url: networkStream!.url,
+            title: networkStream!.title,
+            hasAudio: true,
+            contentType: networkStream!.contentType,
+            extension: networkStream!.extension,
+            startTime: 0,
+            audioIndices: [],
+            isHls: networkStream!.isHls,
+            playMethod: 'DirectPlay',
+          }, controller.signal, message => { if (!controller.signal.aborted) setError(message); });
       let player: FilePlayback, restoreTrack = -1;
       try { player = await open(source, allAudioTracks); }
       catch (reason) {
@@ -210,16 +227,46 @@ function PlayerApp() {
     if (!session.current) return;
     session.current.setImmersive(!immersive); setImmersive(!immersive);
   }
-  return <div className={'app' + (dragging ? ' dragging' : '')} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+  useEffect(() => {
+    if (!libraryOpen && !reading && !file && networkStream && phase === 'idle' && !error) {
+      void start();
+    }
+  }, [libraryOpen, reading, file, networkStream]);
+
+  const shellActions = {
+    activeLocalLabel: activeMediaName ?? undefined,
+    onChooseFiles: () => picker.current?.click(),
+    onOpenFolder: () => folder.current?.click(),
+    onOpenStreamModal: () => setStreamModalOpen(true),
+    onOpenLocalStage: () => setLibraryOpen(false),
+  };
+
+  return <ShellActionsProvider value={shellActions}><div className={'app' + (dragging ? ' dragging' : '')} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
     onDrop={e => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files); }}>
-    <header className="top" data-shell={libraryOpen} hidden={!!reading}><Brand />
-      <div className="file-actions"><button className="secondary" onClick={() => {
-        if (!libraryOpen) { setConnectOnEntry(true); void stop(); }
-        setLibraryOpen(!libraryOpen);
-      }}>{t(libraryOpen ? 'player:localPlayback' : 'library:library')}</button>
-        {file && !libraryOpen && <><button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
-          <button className="secondary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:openFiles')}</button></>}</div></header>
+    {dragging && <div className="mm-drop-veil" aria-hidden="true"><Icon name="folder" size={36} /><strong>{t('home:quick')}</strong><span>{t('player:dropMedia')}</span></div>}
+    <NetworkStreamModal open={streamModalOpen} onClose={() => setStreamModalOpen(false)} onPlay={stream => {
+      void stop(); setError(''); setReading(undefined); setTitles([]); setPrepared(undefined);
+      setNetworkStream(stream); setLibraryOpen(false);
+    }} />
+    <header className="top mm-topbar" data-shell={libraryOpen} hidden={!!reading}>
+      <BrandScopeCapsule
+        scopeLabel={libraryOpen ? t('home:start') : t('home:localMedia')}
+        inStartHub={libraryOpen && !connectOnEntry}
+        inLocalMedia={!libraryOpen}
+        onStartHub={() => { void stop(); setConnectOnEntry(false); setLibraryOpen(true); }}
+        onLocalMedia={() => setLibraryOpen(false)}
+      />
+      <div className="file-actions">
+        <button className="mm-pill-btn" onClick={() => setStreamModalOpen(true)}><Icon name="link" size={16} />{t('home:openNetworkUrl')}</button>
+        <button className="mm-pill-btn" onClick={() => {
+          if (!libraryOpen) { setConnectOnEntry(true); void stop(); }
+          setLibraryOpen(!libraryOpen);
+        }}>{t(libraryOpen ? 'player:localPlayback' : 'library:library')}</button>
+        {(file || networkStream) && !libraryOpen && <><button className="mm-pill-btn" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
+          <button className="mm-pill-btn" onClick={() => picker.current?.click()}><Icon name="folder" size={16} />{t('player:openFiles')}</button></>}
+      </div>
+    </header>
     <input ref={picker} type="file" multiple accept={readerExtensions + ",video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ssif,.ts,.dts,.truehd,.aac,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml"} className="hidden"
       aria-label={t('player:mediaFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
@@ -232,7 +279,7 @@ function PlayerApp() {
         <Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('player:dropMedia')}</p>
         <button className="primary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
         <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
-        {file && <button className="secondary" onClick={() => setLibraryOpen(false)} dir="auto">{file.name}</button>}
+        {activeMediaName && <button className="secondary" onClick={() => setLibraryOpen(false)} dir="auto">{activeMediaName}</button>}
         {error && <p role="alert" className="error">{error}</p>}
       </section>} />
       {!libraryOpen && !reading && books.length > 0 && <section aria-label={t('reader:collection')} className="book-files">
@@ -240,22 +287,23 @@ function PlayerApp() {
         {books.map((item, index) => <button key={index} className="secondary"
           onClick={() => { void stop(); setReading(item); }}><Icon name="book-open" /><bdi>{item.name}</bdi></button>)}
       </section>}
-      {!libraryOpen && !reading && !file && <section className="empty">
+      {!libraryOpen && !reading && !file && !networkStream && <section className="empty">
         <div className="empty-symbol"><Icon name="film" /></div>
         <h1>{t('player:localPlayback')}</h1>
         <p>{t('player:dropMedia')}</p>
         <button className="primary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:chooseFiles')}</button>
         <button className="secondary folder-action" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
+        <button className="secondary folder-action" onClick={() => setStreamModalOpen(true)}><Icon name="link" />{t('home:openNetworkUrl')}</button>
         {error && <p role="alert" className="error">{error}</p>}
       </section>}
-      {!libraryOpen && !reading && file && <div className="content"><section className="now">
+      {!libraryOpen && !reading && (file || networkStream) && <div className="content"><section className="now">
         <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
           <div className="surface" ref={surface} />
-          <PlayerPanels stage={stage} wake={wake} title={file.name} chapters={session.current?.chapters}
+          <PlayerPanels stage={stage} wake={wake} title={activeMediaName ?? ''} chapters={session.current?.chapters}
             time={state.time} seek={phase === 'playing' && state.duration > 0 ? seconds => {
               void session.current?.seek(seconds).catch(reason => setError(String(reason)));
             } : undefined}
-            comments={phase === 'playing' && <DanmakuPanel stage={stage} media={file} sidecars={title.commentFiles}
+            comments={phase === 'playing' && file && <DanmakuPanel stage={stage} media={file} sidecars={title!.commentFiles}
             maskSource={session.current?.maskSource}
             fingerprint={{ title: file.name.replace(/\.[^.]+$/, ''), fileName: file.name, durationSeconds: state.duration }}
             clock={() => session.current?.state().time ?? 0} />}
@@ -268,7 +316,7 @@ function PlayerApp() {
               <VideoShaderControls target={session.current?.shaderTarget} />
             </>}
             tracks={<>
-              {!!title.companions.length && <fieldset className="audio-options" disabled={phase === 'opening' || loadingAudioTracks}
+              {!!title?.companions.length && <fieldset className="audio-options" disabled={phase === 'opening' || loadingAudioTracks}
                 aria-busy={loadingAudioTracks}><legend>{t('player:audioSource')}</legend>
                 <ChoiceMenu<number> label={t('player:audioSource')} hideLabel value={audioIndex}
                   choices={[{ value: -1, label: t('player:originalAudio') }, ...title.companions.map((item, i) => ({ value: i, label: item.input.name }))]}
@@ -277,11 +325,11 @@ function PlayerApp() {
               <AudioTracks audio={audio} select={changeTrack} delay={delay} onDelay={setDelay} disabled={phase === 'opening'}
                 more={hasUnlistedAudio ? { loading: loadingAudioTracks, open: () => void reopen(audioIndex, true) } : undefined} />
             </>}
-            queue={<aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item }, i) => <li key={i}>
+            queue={titles.length > 0 ? <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item }, i) => <li key={i}>
               <button aria-current={i === index ? 'true' : undefined} onClick={() => select(i)}>
                 <Icon name={i === index ? 'play' : 'film'} /><span>{item.name}</span></button>
-            </li>)}</ol></aside>} />
-          {phase !== 'playing' && <button className="start" disabled={phase === 'opening' || prepared?.file !== file}
+            </li>)}</ol></aside> : undefined} />
+          {phase !== 'playing' && <button className="start" disabled={phase === 'opening' || (!!file && prepared?.file !== file)}
             aria-label={phase === 'opening' ? t('player:opening') : t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
           {phase === 'playing' && <Transport wake={wake} hide={hide} state={state} levels={session.current?.levels} video={session.current?.video} chapters={session.current?.chapters}
             immersive={immersive} onToggle={() => void toggle()} onFull={full} onStop={stop}
@@ -292,7 +340,7 @@ function PlayerApp() {
         </section>
         {error && <p role="alert" className="error">{error}</p>}</section></div>}
     </main>
-  </div>;
+  </div></ShellActionsProvider>;
 }
 
 const themeStyles = document.createElement('style');

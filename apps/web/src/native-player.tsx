@@ -19,6 +19,7 @@ import { nativePlaybackFilters, nativeShaderTarget } from './native-library-play
 import { VideoShaderControls } from './video-shader-controls';
 import { BookPicker, LocalReader, type DownloadBook } from './local-reader';
 import { ServerLibrary } from './server-library';
+import { BrandScopeCapsule, NetworkStreamModal, ShellActionsProvider } from './shell-bar';
 import { HeadsetOptions } from './headset-options';
 import { NativeTrackMenus } from './native-tracks';
 import { nativeWorkspaces, type WorkspaceCatalog } from './native-workspace';
@@ -86,6 +87,7 @@ export function NativePlayerApp() {
   const [workspace, setWorkspace] = useState<string>();
   const [download, setDownload] = useState<{ resume(): Promise<void> }>();
   const [reading, setReading] = useState<File | DownloadBook>();
+  const [streamModalOpen, setStreamModalOpen] = useState(false);
   const workspaceVisible = !!workspace && !download && !reading;
   useEffect(() => {
     let active = true;
@@ -169,23 +171,53 @@ export function NativePlayerApp() {
       <button className="secondary" aria-label={t('player:openFile')} disabled={switching} onClick={() => void command('choose_file')}>
         <Icon name="folder" /><span>{t('player:openFile')}</span></button>
       {!state.title && <BookPicker select={setReading} disabled={switching} />}</>}</>;
-  return <>
+  const chooseNativeFile = async () => {
+    setSwitching(true);
+    try {
+      const next = await panelCommand<Status>('choose_file');
+      if (next.title) { setState(next); setLibraryOpen(false); }
+    } catch (reason) { setError(String(reason)); }
+    finally { setSwitching(false); }
+  };
+  const nativeShellActions = {
+    isNative: true,
+    activeLocalLabel: state.title ?? undefined,
+    workspaces: entries,
+    onOpenWorkspace: (id: string) => setWorkspace(id),
+    onChooseFiles: () => void chooseNativeFile(),
+    onOpenStreamModal: () => setStreamModalOpen(true),
+    onOpenLocalStage: () => setLibraryOpen(false),
+    extraQuickActions: <BookPicker select={setReading} disabled={switching} />,
+  };
+  return <ShellActionsProvider value={nativeShellActions}>
+  <NetworkStreamModal open={streamModalOpen} onClose={() => setStreamModalOpen(false)} onPlay={async stream => {
+    setSwitching(true);
+    try {
+      await invoke('open_network', { media: { url: stream.url, title: stream.title, seconds: 0, paused: false } });
+      const next = await readPanelStatus<Status>();
+      if (next) setState(next);
+      setLibraryOpen(false);
+    } catch (reason) { setError(String(reason)); }
+    finally { setSwitching(false); }
+  }} />
   <main className="app native-library" hidden={!libraryActive} inert={!libraryActive} style={libraryActive ? safeArea : { display: 'none' }}>
-    <header className="top" data-shell="true"><Brand />
-      <button className="secondary" onClick={() => setLibraryOpen(false)}>{t('player:localPlayback')}</button>
+    <header className="top mm-topbar" data-shell="true">
+      <BrandScopeCapsule
+        scopeLabel={t('home:start')}
+        inStartHub={!connectOnEntry}
+        onStartHub={() => setConnectOnEntry(false)}
+        onLocalMedia={() => setLibraryOpen(false)}
+      />
+      <div className="file-actions">
+        <button className="mm-pill-btn" onClick={() => setStreamModalOpen(true)}><Icon name="link" size={16} />{t('home:openNetworkUrl')}</button>
+        <button className="mm-pill-btn" onClick={() => setLibraryOpen(false)}>{t('player:localPlayback')}</button>
+      </div>
     </header>
     <ServerLibrary foreground={libraryActive} connectOnEntry={connectOnEntry} openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
       spaces={catalog && entries.length ? <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
         open={setWorkspace} onChange={setEntries} onError={setError} /> : undefined}
       quickStart={<section><Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('home:local')}</p>
-        <button className="primary" disabled={switching} onClick={async () => {
-          setSwitching(true);
-          try {
-            const next = await panelCommand<Status>('choose_file');
-            if (next.title) { setState(next); setLibraryOpen(false); }
-          } catch (reason) { setError(String(reason)); }
-          finally { setSwitching(false); }
-        }}>{t('player:openFile')}</button>
+        <button className="primary" disabled={switching} onClick={chooseNativeFile}>{t('player:openFile')}</button>
         <BookPicker select={setReading} disabled={switching} />
         {error && <p role="alert" className="error">{error}</p>}
       </section>} />
@@ -228,5 +260,5 @@ export function NativePlayerApp() {
       chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void stopOrReturn()} />}
   </main>}
-  </>;
+  </ShellActionsProvider>;
 }
