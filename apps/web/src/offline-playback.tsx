@@ -146,7 +146,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
         if (!event.detail) stage.current?.querySelector<HTMLInputElement>('.controls input[type="range"]')?.focus();
         void control(() => player.seek(Math.min(state.duration, segment.end)));
       }}>{segment.label || t(skipSegmentLabel[segment.kind])}</button>}
-      {player && <Transport wake={wake} state={state} video={player.video} chapters={item.chapters.length ? item.chapters : player.chapters}
+      {player && <Transport wake={wake} state={state} video={player.video} hidePreviews={item.spoilerHidden} chapters={item.chapters.length ? item.chapters : player.chapters}
         immersive={immersive} onToggle={() => void control(() => state.paused ? player.play() : player.pause())}
         onSeek={seconds => void control(() => player.seek(seconds))} onFull={() => {
           player.setImmersive(!immersive); setImmersive(!immersive);

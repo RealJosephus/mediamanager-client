@@ -69,6 +69,8 @@ pub struct DownloadItem {
     media_type: String,
     duration: f64,
     pub position: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spoiler_hidden: Option<bool>,
     chapters: Vec<Chapter>,
     #[serde(default)]
     segments: Vec<Segment>,

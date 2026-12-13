@@ -236,9 +236,10 @@ export function videoLibrary(options) {
       const duration = (ticks(row?.RunTimeTicks) || ticks(source.RunTimeTicks) || ticks(item.RunTimeTicks) || 0) / 10000000;
       const streams = Array.isArray(source.MediaStreams) && source.MediaStreams.length ? source : row ?? source;
       /** @type {Edition} */
-      const version = { id, name: label(source.Name) ?? value.title, duration, position: (position ?? 0) / 10000000,
+      const version = { id, name: value.spoilerHidden ? value.title : label(source.Name) ?? value.title, duration, position: (position ?? 0) / 10000000,
         positionKnown: position !== undefined, downloadable: native && row?.CanDownload === true && policy.EnableContentDownloading !== false,
-        chapters: options.chapters(source.Chapters ?? row?.Chapters, duration), container: label(source.Container ?? row?.Container),
+        chapters: options.chapters(source.Chapters ?? row?.Chapters, duration)
+          .map(chapter => value.spoilerHidden ? { start: chapter.start, title: '' } : chapter), container: label(source.Container ?? row?.Container),
         bitrate: count(source.Bitrate), partCount: count(source.PartCount ?? row?.PartCount ?? item.PartCount), ...summary(streams) };
       return { source, row, version };
     }));
@@ -257,13 +258,13 @@ export function videoLibrary(options) {
       try { segments = options.segments(await get('MediaSegments/' + pathId(id)), duration); }
       catch (reason) { optional(reason); }
     }
-    if (variant && (source.HasThumbnailSet || row?.HasThumbnailSet)) {
+    if (!value.spoilerHidden && variant && (source.HasThumbnailSet || row?.HasThumbnailSet)) {
       try {
         const query = new URLSearchParams({ MediaSourceId: id, Width: '320' });
         const data = await get('Items/' + pathId(value.id) + '/ThumbnailSet?' + query);
         timelinePreview = options.preview(data, value.id, id, String(root), options.token());
       } catch (reason) { optional(reason); }
-    } else if (!variant) timelinePreview = options.preview(row?.Trickplay ?? item.Trickplay, value.id, id, String(root), options.token());
+    } else if (!value.spoilerHidden && !variant) timelinePreview = options.preview(row?.Trickplay ?? item.Trickplay, value.id, id, String(root), options.token());
     return { ...value, ...metadata(item, value, root), ...options.spatial(source, row ?? (sources.length === 1 ? item : undefined)),
       type: value.kind === 'episode' ? 'episode' : 'movie', versionId: id, duration, position, positionKnown,
       chapters, segments, timelinePreview, versions: candidates.map(entry => entry === active && segments

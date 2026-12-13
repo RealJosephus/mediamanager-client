@@ -1,0 +1,249 @@
+import { timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
+import { formatPlaybackTime } from '@mediamanager/i18n';
+import { useMessages } from '@mediamanager/i18n/react';
+import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
+import { watchMatroskaPreviews, type MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
+import type { SourceTimelinePreview } from '@mediamanager/plugin-sdk';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { watchPlayedFrames } from './played-frames';
+
+export interface TimelineProps {
+  state: { time: number; duration: number; seekable?: boolean };
+  mediaId?: string | number;
+  video?: HTMLVideoElement;
+  chapters?: readonly PlaybackChapter[];
+  timelinePreview?: SourceTimelinePreview;
+  cuePreview?: MatroskaPreviewSource;
+  hidePreviews?: boolean;
+  onSeek(seconds: number): void;
+}
+
+type Source = TimelineProps['mediaId'] | HTMLVideoElement;
+type Preview = { source: Source; seconds: number; x: number; url?: string; touch: boolean; dragging: boolean };
+
+export function seekTarget(key: string, base: number, duration: number, chapters: TimelineProps['chapters'],
+  rtl: boolean, shift: boolean) {
+  let seconds: number;
+  switch (key) {
+    case 'home': return 0;
+    case 'end': return duration;
+    case 'pageup': case 'pagedown': case 'mediatracknext': case 'mediatrackprevious': {
+      const forward = key === 'pageup' || key === 'mediatracknext';
+      if (!chapters?.length) seconds = base + (forward ? 30 : -30);
+      else if (forward) seconds = chapters.find(chapter => chapter.start > base)?.start ?? duration;
+      else {
+        seconds = 0;
+        for (let i = chapters.length - 1; i >= 0; i--) {
+          if (chapters[i]!.start < base) { seconds = chapters[i]!.start; break; }
+        }
+      }
+      break;
+    }
+    case 'j': case 'l': seconds = base + (key === 'l' ? 10 : -10); break;
+    case 'arrowright': case 'arrowleft':
+      seconds = base + ((key === 'arrowright') !== rtl ? 1 : -1) * (shift ? 30 : 5);
+      break;
+    default:
+      if (!/^[0-9]$/.test(key)) return;
+      seconds = duration * Number(key) / 10;
+  }
+  return Math.max(0, Math.min(duration, seconds));
+}
+
+function buffered(video: HTMLVideoElement | undefined, seconds: number) {
+  const ranges = video?.buffered;
+  for (let i = 0; ranges && i < ranges.length; i++) {
+    if (ranges.start(i) <= seconds && seconds < ranges.end(i)) return true;
+  }
+  return false;
+}
+
+function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolean; sheets: Map<string, boolean> }) {
+  const [target, setTarget] = useState<string>();
+  const [loaded, setLoaded] = useState<string>();
+  const { url, columns, rows, column, row, aspectRatio } = tile;
+  const image = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const cached = sheets.get(url);
+    if (cached === false) return;
+    if (cached || eager) { setTarget(url); return; }
+    const timer = setTimeout(() => setTarget(url), 220);
+    return () => clearTimeout(timer);
+  }, [url, eager, sheets]);
+  const active = target === url && sheets.get(url) !== false;
+  useEffect(() => {
+    if (!active || loaded === url) return;
+    const element = image.current;
+    const timer = setTimeout(() => {
+      if (element?.complete && element.naturalWidth) return;
+      sheets.set(url, false);
+      setTarget(undefined);
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [active, url, loaded, sheets]);
+  if (!active) return null;
+  const ratio = aspectRatio > 0 && Number.isFinite(aspectRatio) ? aspectRatio : 16 / 9;
+  return <span className="seek-preview-frame" hidden={loaded !== url}>
+    <span className="seek-preview-tile" style={{ aspectRatio: ratio, width: Math.min(1, ratio * 9 / 16) * 100 + '%' }}>
+      <img key={url} ref={image} crossOrigin="anonymous" src={url} alt="" referrerPolicy="no-referrer"
+        onLoad={() => {
+          if (sheets.size >= 64) sheets.delete(sheets.keys().next().value!);
+          sheets.set(url, true);
+          setLoaded(url);
+        }}
+        onError={() => { sheets.set(url, false); setTarget(undefined); }}
+        style={{ width: columns * 100 + '%', height: rows * 100 + '%', left: -column * 100 + '%', top: -row * 100 + '%' }} />
+    </span>
+  </span>;
+}
+
+export function TimelineScrubber({ state, mediaId, video, chapters, timelinePreview, cuePreview, hidePreviews, onSeek }: TimelineProps) {
+  const t = useMessages();
+  const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
+  const cues = useRef<ReturnType<typeof watchMatroskaPreviews> | undefined>(undefined);
+  const source = mediaId ?? video;
+  const [sheets, setSheets] = useState(() => new Map<string, boolean>());
+  const keyboard = useRef<{ source: Source; from: number; to: number; until: number } | null>(null);
+  const pointer = useRef<{ id: number; source: Source; input: HTMLInputElement } | null>(null);
+  const [preview, setPreview] = useState<Preview>();
+  const duration = Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
+  const canSeek = duration > 0 && state.seekable !== false;
+  const current = Number.isFinite(state.time) ? Math.min(duration, Math.max(0, state.time)) : 0;
+  useLayoutEffect(() => {
+    setPreview(undefined);
+    setSheets(new Map());
+    keyboard.current = null;
+    if (!canSeek) return;
+    const cache = video && !hidePreviews ? watchPlayedFrames(video, (start, end, url) => {
+      setPreview(p => p && p.source === source && p.seconds >= start && p.seconds < end ? { ...p, url } : p);
+    }) : null;
+    frames.current = cache;
+    if (cuePreview && !timelinePreview && !hidePreviews) {
+      cues.current = watchMatroskaPreviews(cuePreview, seconds => !!cache?.at(seconds) || buffered(video, seconds),
+        (seconds, url) => setPreview(p => p && p.source === source && p.seconds === seconds && !p.url ? { ...p, url } : p));
+    }
+    function cancel() {
+      const drag = pointer.current;
+      pointer.current = null;
+      if (drag?.input.hasPointerCapture(drag.id)) drag.input.releasePointerCapture(drag.id);
+      keyboard.current = null;
+      cues.current?.cancel();
+      setPreview(undefined);
+    }
+    function another(event: globalThis.PointerEvent) {
+      if (pointer.current && pointer.current.id !== event.pointerId) cancel();
+    }
+    window.addEventListener('pointerdown', another, true);
+    window.addEventListener('blur', cancel);
+    document.addEventListener('visibilitychange', cancel);
+    return () => {
+      window.removeEventListener('pointerdown', another, true);
+      window.removeEventListener('blur', cancel);
+      document.removeEventListener('visibilitychange', cancel);
+      cancel();
+      frames.current = null; cache?.close();
+      cues.current?.close(); cues.current = undefined;
+    };
+  }, [source, video, canSeek, cuePreview, timelinePreview, hidePreviews]);
+  const hide = () => { cues.current?.cancel(); setPreview(undefined); };
+  function show(input: HTMLInputElement, seconds: number, touch = false, dragging = false) {
+    if (!canSeek) return;
+    const bounds = input.getBoundingClientRect();
+    const parent = input.closest('.controls') ?? input.parentElement;
+    const rtl = getComputedStyle(input).direction === 'rtl';
+    const x = bounds.left - (parent?.getBoundingClientRect().left ?? 0) + (rtl ? 1 - seconds / duration : seconds / duration) * bounds.width;
+    let url = frames.current?.at(seconds);
+    if (!url) url = cues.current?.hover(seconds);
+    else cues.current?.cancel();
+    setPreview({ source, seconds, x, url, touch, dragging });
+  }
+  function position(event: PointerEvent<HTMLInputElement>) {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const view = window.visualViewport;
+    const top = view?.offsetTop ?? 0, bottom = top + (view?.height ?? window.innerHeight);
+    if (!bounds.width || event.clientY <= top || event.clientY >= bottom) return;
+    const x = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+    return (getComputedStyle(event.currentTarget).direction === 'rtl' ? 1 - x : x) * duration;
+  }
+  function move(event: PointerEvent<HTMLInputElement>) {
+    const drag = pointer.current;
+    if (!canSeek || drag && drag.id !== event.pointerId) return;
+    if (!drag && (event.pointerType === 'touch' || event.buttons)) return;
+    const time = position(event);
+    if (time === undefined) { hide(); return; }
+    show(event.currentTarget, time, event.pointerType !== 'mouse', !!drag);
+  }
+  const visible = preview && preview.source === source && canSeek ? preview : undefined;
+  const display = visible?.dragging ? visible.seconds : current;
+  const currentChapter = !hidePreviews && chapterTitleAt(chapters, display);
+  const previewChapter = !hidePreviews && visible && chapterTitleAt(chapters, visible.seconds);
+  const tile = !hidePreviews && visible && timelineFrame(timelinePreview, visible.seconds);
+  const times = { position: formatPlaybackTime(display), duration: formatPlaybackTime(duration) };
+  const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
+  const progress = canSeek ? display / duration : 0;
+  return <>
+    <span className="timeline-scrubber" data-dragging={visible?.dragging || undefined} data-disabled={!canSeek || undefined}
+      style={{ '--ratio': progress, '--percent': progress * 100 + '%' } as CSSProperties}>
+      <input aria-label={t('player:seek')} type="range" min="0" max={duration} step="any" value={display} disabled={!canSeek}
+        aria-keyshortcuts="Home End PageUp PageDown ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight J L"
+        aria-valuetext={duration > 0 ? valueText : undefined}
+        aria-description={canSeek ? t(chapters?.length ? 'player:seekChapterKeys' : 'player:seekTimeKeys') : undefined}
+        onKeyDown={event => {
+          if (!canSeek || pointer.current || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+          const previous = keyboard.current, now = performance.now();
+          const base = previous && previous.source === source && previous.until > now &&
+            (Math.abs(current - previous.from) < 1 || Math.abs(current - previous.to) < 0.1) ? previous.to : current;
+          const key = event.key.toLowerCase();
+          const next = key === 'arrowup' || key === 'arrowdown' ? Math.min(duration, Math.max(0, base + (key === 'arrowup' ? 5 : -5))) :
+            seekTarget(key, base, duration, chapters, getComputedStyle(event.currentTarget).direction === 'rtl', event.shiftKey);
+          if (next === undefined) return;
+          event.preventDefault();
+          keyboard.current = { source, from: current, to: next, until: now + 1000 };
+          show(event.currentTarget, next);
+          onSeek(next);
+        }}
+        onPointerMove={move}
+        onPointerDown={event => {
+          if (!canSeek || !event.isPrimary || event.button !== 0 || pointer.current) return;
+          event.preventDefault();
+          const input = event.currentTarget;
+          if (event.pointerType === 'mouse') input.focus({ preventScroll: true });
+          input.setPointerCapture(event.pointerId);
+          keyboard.current = null;
+          pointer.current = { id: event.pointerId, source, input };
+          move(event);
+        }}
+        onPointerLeave={() => { if (!pointer.current) hide(); }}
+        onPointerCancel={() => { pointer.current = null; hide(); }}
+        onLostPointerCapture={event => {
+          if (pointer.current?.id === event.pointerId) { pointer.current = null; hide(); }
+        }}
+        onPointerUp={event => {
+          const drag = pointer.current;
+          if (!drag || drag.id !== event.pointerId) return;
+          pointer.current = null;
+          const next = position(event);
+          if (!canSeek || drag.source !== source || next === undefined) { hide(); return; }
+          if (event.pointerType === 'mouse') show(event.currentTarget, next);
+          else hide();
+          onSeek(next);
+        }}
+        onBlur={() => { keyboard.current = null; if (!pointer.current) hide(); }}
+        onFocus={event => { if (event.currentTarget.matches(':focus-visible')) show(event.currentTarget, current); }}
+        onChange={event => {
+          // Native accessibility actions can change a range without any pointer or key event.
+          if (pointer.current || !canSeek) return;
+          const next = event.currentTarget.valueAsNumber;
+          if (Number.isFinite(next) && next !== current) { show(event.currentTarget, next); onSeek(next); }
+        }} />
+      <span className="timeline-band" aria-hidden="true"><span className="timeline-rail" /><span className="timeline-handle" /></span>
+    </span>
+    {visible && <div className="seek-preview" data-touch={visible.touch || undefined} aria-hidden="true"
+      style={{ '--preview-x': visible.x + 'px' } as CSSProperties}>
+      {tile ? <Thumbnail tile={tile} eager={buffered(video, visible.seconds)} sheets={sheets} /> :
+        visible.url && !hidePreviews && <span className="seek-preview-frame"><img src={visible.url} alt="" /></span>}
+      {previewChapter && <span className="chapter" dir="auto">{previewChapter}</span>}
+      <span className="time">{formatPlaybackTime(visible.seconds)}</span>
+    </div>}
+  </>;
+}

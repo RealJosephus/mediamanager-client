@@ -411,42 +411,56 @@ export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSched
     const canFetch = () => reachable && !tripped && cached !== null && !options.isBuffered?.(targetSeconds) && !options.isBuffered?.(key);
     if (!options.readBuffered && !canFetch()) return;
 
-    timer = schedule(async () => {
-      timer = undefined;
-      if (closed) return;
-      const controller = active = new AbortController();
-      const { signal } = controller;
-      try {
-        let frame: TFrame | null | undefined = options.readBuffered ? await options.readBuffered(range, signal) : undefined;
-        if (signal.aborted || frame === null) return;
-        if (frame === undefined) {
-          // Both sampling and playback prefetch can advance during the debounce or the demuxer read.
-          if (!canFetch()) return;
+    const controller = active = new AbortController();
+    const { signal } = controller;
+    const dispatchAfter = Math.max(now() + debounceMs, lastRequest + minIntervalMs);
+    function done() {
+      if (active !== controller) return;
+      if (deadline !== undefined) cancelSchedule(deadline);
+      deadline = undefined;
+      active = undefined;
+    }
+    function deliver(frame: TFrame | null) {
+      cache.delete(key);
+      if (cache.size >= maxCache) {
+        const oldest = cache.keys().next();
+        if (!oldest.done) cache.delete(oldest.value);
+      }
+      cache.set(key, frame);
+      if (frame !== null) options.onFrame(key, frame, targetSeconds);
+    }
+    function remote() {
+      if (signal.aborted || !canFetch()) { done(); return; }
+      timer = schedule(async () => {
+        timer = undefined;
+        try {
+          if (signal.aborted || !canFetch()) return;
           lastRequest = now();
           requestCount++;
           deadline = schedule(() => { tripped = true; controller.abort(); }, maxLatencyMs);
           const result = await options.fetchRange(range, signal);
           if (signal.aborted) return;
           if (result.status !== 206 || now() - lastRequest > maxLatencyMs) { tripped = true; return; }
-          frame = result.frame;
-        }
-        cache.delete(key);
-        if (cache.size >= maxCache) {
-          const oldest = cache.keys().next();
-          if (!oldest.done) cache.delete(oldest.value);
-        }
-        cache.set(key, frame);
-        if (frame !== null) options.onFrame(key, frame, targetSeconds);
-      } catch {
-        if (!signal.aborted) tripped = true;
-      } finally {
-        if (active === controller) {
-          if (deadline !== undefined) cancelSchedule(deadline);
-          deadline = undefined;
-          active = undefined;
-        }
-      }
-    }, Math.max(debounceMs, lastRequest + minIntervalMs - now()));
+          deliver(result.frame);
+        } catch {
+          if (!signal.aborted) tripped = true;
+        } finally { done(); }
+      }, Math.max(0, dispatchAfter - now()));
+    }
+    // A cached packet never waits behind the remote debounce or its rate limiter.
+    if (!options.readBuffered) remote();
+    else {
+      deadline = schedule(() => { controller.abort(); done(); }, maxLatencyMs);
+      void options.readBuffered(range, signal).then(frame => {
+        if (signal.aborted) return;
+        if (deadline !== undefined) cancelSchedule(deadline);
+        deadline = undefined;
+        if (frame === undefined) { remote(); return; }
+        // A null packet means this cluster is cached but has no decodable frame.
+        if (frame !== null) deliver(frame);
+        done();
+      }).catch(done);
+    }
     return undefined;
   }
 

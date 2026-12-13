@@ -235,11 +235,13 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
 
 test('specials and multi-episode files retain their order and spoilers require explicit per-request consent', async () => {
   const special = { ...showCard, Id: song, ParentIndexNumber: 0, IndexNumber: 4, AirsBeforeSeasonNumber: 1, AirsBeforeEpisodeNumber: 1 };
-  const entry = { ...showCard, ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2 };
+  const entry = { ...showCard, ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2,
+    Chapters: [{ StartPositionTicks: 0, Name: 'secret ending' }], HasThumbnailSet: true };
   let preordered = false;
   const { session } = await fixture(emby, { prefs: { hideEpisodeSpoilerInfo: 'true' },
     config: { DisplaySpecialsWithinSeasons: true }, pager(path, query) {
       if (path.endsWith('/' + episode)) return Response.json(entry);
+      if (path.endsWith('/ThumbnailSet')) return Response.json({});
       if (path.endsWith('/' + show)) return Response.json({ Id: show, Type: 'Series', Name: 'Show' });
       assert.match(query.get('EnableImageTypes')!, /Thumb/);
       assert.equal(query.get('EnableImages'), 'true');

@@ -128,16 +128,41 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 }
 .stage.inactive, .native-stage.inactive { cursor: none; }
 .stage.inactive .controls:not(:has(:focus-visible, :active)) { opacity: 0; pointer-events: none; }
-.controls input { min-width: 16px; flex: 1; accent-color: white; cursor: pointer; }
-.controls input:disabled { cursor: default; }
+.timeline-scrubber { position: relative; flex: 1 1 0; min-width: 44px; height: 44px; display: grid; align-items: center; }
+.timeline-scrubber input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; z-index: 1; cursor: pointer;
+  opacity: 0; appearance: none; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.timeline-band { display: grid; position: relative; height: 36px; align-items: center; pointer-events: none; }
+.timeline-rail { height: 8px; border-radius: 4px; background: #ffffff52; transform: scaleY(.5); overflow: hidden; }
+.timeline-rail::before { content: ''; display: block; height: 100%; background: #fff; transform-origin: left center; transform: scaleX(var(--ratio)); }
+.timeline-rail:dir(rtl)::before { transform-origin: right center; }
+.timeline-handle { position: absolute; inset-inline-start: clamp(0px, calc(var(--percent) - 7px), calc(100% - 14px));
+  top: 11px; height: 14px; width: 14px; background: #fff; border-radius: 50%; transform: scale(0); }
+.timeline-scrubber input:focus-visible + .timeline-band { outline: 2px solid #fff; outline-offset: 2px; border-radius: 8px; }
+.timeline-scrubber:not([data-disabled]):is(:hover, :focus-within, [data-dragging]) .timeline-rail { transform: scaleY(1); }
+.timeline-scrubber:not([data-disabled]):is(:hover, :focus-within, [data-dragging]) .timeline-handle { transform: scale(1); }
+.timeline-scrubber[data-disabled] .timeline-band { visibility: hidden; }
+.timeline-scrubber input:disabled { cursor: default; }
+.controls > .time, .seek-preview .time { white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .timeline-rail, .timeline-handle { transition: transform 140ms ease-out; }
+}
+@media (max-width: 340px) { .controls > .timeline-scrubber + .time { display: none; } }
+@media (forced-colors: active) {
+  .timeline-rail { background: GrayText; forced-color-adjust: none; }
+  .timeline-rail::before, .timeline-handle { background: Highlight; forced-color-adjust: none; }
+}
 .seek-preview {
-  --half-width: min(72px, 15vw, 50%);
-  position: absolute; bottom: calc(100% + 4px); left: clamp(var(--half-width), var(--preview-x), calc(100% - var(--half-width)));
-  transform: translateX(-50%); width: max-content; max-width: min(144px, 30vw, 100%);
+  --half-width: min(80px, 22vw, 50%);
+  position: absolute; z-index: 3; bottom: calc(100% + 4px); left: clamp(var(--half-width), var(--preview-x), calc(100% - var(--half-width)));
+  transform: translateX(-50%); width: max-content; max-width: min(160px, 44vw, 100%);
   pointer-events: none; overflow: hidden; border-radius: 8px; background: #171719; text-align: center;
 }
-.seek-preview img { width: min(144px, 30vw); height: auto; max-height: 90px; object-fit: contain; }
-.seek-preview-tile { position: relative; display: block; width: min(144px, 30vw); overflow: hidden; }
+.seek-preview[data-touch] { bottom: calc(50% + 48px); }
+.seek-preview:not(:has(.seek-preview-frame:not([hidden]))) { padding: 3px 8px; border-radius: 20px; }
+.seek-preview-frame:not([hidden]) { display: grid; place-items: center; width: min(160px, 44vw); max-width: 100%;
+  aspect-ratio: 16 / 9; background: black; overflow: hidden; }
+.seek-preview-frame > img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
+.seek-preview-tile { position: relative; display: block; overflow: hidden; }
 .seek-preview-tile img { position: absolute; max-width: none; max-height: none; object-fit: fill; }
 .skip-media-segment {
   position: absolute; z-index: 3; inset-inline-end: 1.5rem; inset-block-end: 5.5rem;

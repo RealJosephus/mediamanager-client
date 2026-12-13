@@ -145,7 +145,7 @@ test('navigates chapters and unchaptered recordings from the native seek bar', a
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ hasTouch: true });
   await page.addInitScript(() => {
     window.clockState = { time: 12, duration: 96, trackRevision: 1 };
     window.seeks = [];
@@ -195,6 +195,46 @@ test('navigates chapters and unchaptered recordings from the native seek bar', a
   await page.waitForFunction(() => !document.querySelector('input[type=range]').disabled);
   await slider.press('PageUp');
   assert.equal(await page.evaluate(() => window.seeks.at(-1)), 66.25);
+  await slider.press('ArrowLeft');
+  await slider.press('Shift+ArrowRight');
+  assert.deepEqual(await page.evaluate(() => window.seeks.slice(-2)), [71.25, 41.25]);
+
+  const box = await slider.boundingBox();
+  assert.ok(box.height >= 44 && box.width >= 44);
+  const x = fraction => box.x + fraction * box.width, y = box.y + box.height / 2;
+  const before = await page.evaluate(() => window.seeks.length);
+  await page.mouse.move(x(.1), y);
+  await page.mouse.down();
+  await page.mouse.move(x(.75), y, { steps: 12 });
+  assert.equal(await page.evaluate(() => window.seeks.length), before);
+  assert.match(await slider.getAttribute('aria-valuetext'), /0:2[34]/);
+  await page.mouse.up();
+  await page.waitForFunction(count => window.seeks.length > count, before);
+  assert.equal(await page.evaluate(() => window.seeks.length), before + 1);
+  assert.ok(Math.abs((await page.evaluate(() => window.seeks.at(-1))) - 24) < .2);
+  await page.mouse.down();
+  await page.mouse.move(x(.2), 0);
+  await page.mouse.up();
+  await page.locator('.seek-preview').waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.seeks.length), before + 1);
+
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, ...xs) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: xs.map((point, id) => ({ id, x: x(point), y })) });
+  await touch('touchStart', .15);
+  await touch('touchMove', .6);
+  await page.locator('.seek-preview[data-touch]').waitFor();
+  const bubble = await page.locator('.seek-preview[data-touch]').boundingBox();
+  assert.ok(bubble.y + bubble.height <= y - 47);
+  await touch('touchStart', .6, .7);
+  await touch('touchEnd');
+  await page.locator('.seek-preview').waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.seeks.length), before + 1);
+  await touch('touchStart', .2);
+  await touch('touchMove', .5);
+  await touch('touchEnd');
+  await page.waitForFunction(count => window.seeks.length > count + 1, before);
+  assert.equal(await page.evaluate(() => window.seeks.length), before + 2);
+  assert.ok(Math.abs((await page.evaluate(() => window.seeks.at(-1))) - 48) < .2);
 });
 
 test('desktop transport keys respect editing, focus, delayed clocks, live media and command ownership', async t => {
@@ -1323,7 +1363,7 @@ test('opens local media online and offline and loads the pinned engine only for 
     await page.getByRole('slider', { name: 'Seek' }).press('ArrowLeft');
     await page.waitForFunction(() => {
       const video = document.querySelector('video');
-      return Math.abs(video.currentTime - video.duration) < 0.2;
+      return Math.abs(video.currentTime - Math.max(0, video.duration - 5)) < 0.2 && video.paused;
     });
     await page.getByRole('button', { name: 'Enter immersive view' }).click();
     const bounds = await page.locator('.stage').boundingBox();

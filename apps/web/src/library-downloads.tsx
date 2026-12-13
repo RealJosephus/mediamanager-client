@@ -15,7 +15,7 @@ export function downloadableEdition(movie: LibraryMovie): DownloadItem | undefin
   if (!movie.slotId || movie.missing || movie.protectedContent || version?.downloadable !== true) return;
   const container = version.container?.split(',')[0]?.trim().toLowerCase();
   // Persist display and playback metadata only. Catalog details can also contain signed image/preview URLs.
-  return { slotId: movie.slotId, itemId: movie.id, versionId: version.id, title: movie.title, edition: version.name,
+  return { slotId: movie.slotId, itemId: movie.id, versionId: version.id, title: movie.title, edition: version.name, spoilerHidden: movie.spoilerHidden,
     extension: container === 'matroska' ? 'mkv' : container && /^[a-z0-9]+$/.test(container) ? container : undefined,
     type: movie.type, duration: version.duration, position: version.position,
     segments: (version.segments ?? movie.segments)?.map(({ kind, start, end, label }) => ({ kind, start, end, label })),

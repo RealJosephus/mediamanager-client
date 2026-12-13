@@ -625,3 +625,31 @@ test('debounces hovers, skips buffered intervals, aborts superseded ranges and s
   assert.equal(scheduler.getRequestCount(), countBefore);
   scheduler.close();
 });
+
+test('local thumbnail lookup runs immediately and only an unbuffered miss waits for a remote probe', async () => {
+  let clock = 0;
+  let delay: number | undefined, fetches = 0;
+  const frames: number[] = [];
+  const scheduler = createCuesThumbnailScheduler<number>({
+    cues: [0, 5, 10].map(timeSeconds => ({ timeSeconds, trackNumber: 1, clusterOffset: 500 })),
+    fileSize: 1_000_000, now: () => clock,
+    schedule(fn, ms) { delay = ms; return fn; }, cancelSchedule() { delay = undefined; },
+    async readBuffered({ timeSeconds }) { clock += 35; return timeSeconds === 0 ? 1 : timeSeconds === 5 ? null : undefined; },
+    async fetchRange() { fetches++; return { status: 206, frame: 2 }; },
+    onFrame(_, frame) { frames.push(frame); },
+  });
+  scheduler.hover(2);
+  await Promise.resolve();
+  assert.deepEqual(frames, [1]);
+  assert.equal(delay, undefined);
+  scheduler.hover(6);
+  await Promise.resolve();
+  assert.equal(delay, undefined);
+  scheduler.hover(11);
+  await Promise.resolve();
+  assert.equal(delay, 185);
+  scheduler.cancel();
+  assert.equal(delay, undefined);
+  assert.equal(fetches, 0);
+  scheduler.close();
+});
