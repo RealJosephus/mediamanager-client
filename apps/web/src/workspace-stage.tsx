@@ -10,11 +10,11 @@ import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
 import { VideoShaderControls } from './video-shader-controls';
 import './workspace.css';
 
-type Execute = (action: WorkspaceAction, data?: Record<string, string>) => void;
+import { WorkspaceToolbar, type Execute } from './workspace-chrome';
 
 function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run: Execute }) {
   return actions?.map((action, index) => <button key={action.id + '-' + index} type="button" disabled={action.disabled}
-    aria-pressed={action.pressed} onClick={() => run(action)}>{action.copyAddress ? 'Copy address' : action.download
+    data-dismiss={action.id === 'panel' || undefined} aria-pressed={action.pressed} onClick={() => run(action)}>{action.copyAddress ? 'Copy address' : action.download
       ? action.download.operation === 'play' ? 'Play in player' : 'Delete file' : action.label}</button>);
 }
 
@@ -111,6 +111,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
     function enqueue(action?: WorkspaceAction, data?: Record<string, string>) {
       clearTimeout(timer);
       if (paused.current) return;
+      let succeeded = false;
       pending = pending.then(async () => {
         const active = owner.current;
         if (!active || signal.aborted || paused.current) return;
@@ -126,6 +127,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
             }
             if (action) setError('');
             setSnapshot(next);
+            succeeded = true;
           }
         } catch (reason) {
           if (!signal.aborted && !paused.current) setError(String(reason));
@@ -135,6 +137,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
       void pending.then(() => {
         if (scheduled === pending && !signal.aborted && !paused.current) timer = window.setTimeout(() => enqueue(), 450);
       });
+      return scheduled.then(() => succeeded);
     }
     dispatch.current = enqueue;
     refresh.current = () => enqueue();
@@ -187,7 +190,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
       opener.current = document.activeElement as HTMLElement | null;
       setConfirm({ action: { ...action, confirmation }, data });
     } else if (action.confirmation) setConfirm({ action, data });
-    else dispatch.current(action, data);
+    else return dispatch.current(action, data);
   };
   async function accept() {
     if (!confirm) return;
@@ -226,18 +229,32 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
     catch (reason) { setError(String(reason)); }
     finally { lifetime.current?.abort(); onLeave(); }
   }
-  useBackAction('workspace', !suspended && !leaving ? leave : undefined);
-  return <main className="workspace" hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style} onKeyDown={event => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
-      event.preventDefault();
-      event.currentTarget.querySelector('input')?.select();
-    }
-  }}>
-    <header>
-      <button className="workspace-exit" disabled={leaving} onClick={() => void leave()}>Player</button>
-      {ui && !question && <><Controls actions={ui.leading} run={run} />
-        {ui.primary && <Fields key={ui.primary.key} form={ui.primary} run={run} />}</>}
-    </header>
+  const chrome = ui?.chrome;
+  useBackAction('workspace', !suspended && !leaving ? () => chrome?.back ? run(chrome.back) : leave() : undefined);
+  const panelBody = panel && <>
+    <div className="workspace-actions"><Controls actions={panel.actions} run={run} /></div>
+    {panel.forms?.map(form => <Fields key={form.key} form={form} run={run} />)}
+    {panel.rows.map(row => <div key={row.key} className="workspace-row" style={{ paddingInlineStart: Math.min(row.depth ?? 0, 3) * 16 }}>
+      <div><h3 title={row.title}>{row.title}</h3>{row.detail && <p title={row.detail}>{row.detail}</p>}</div>
+      <Controls actions={row.actions} run={run} />
+    </div>)}
+    {!panel.rows.length && panel.empty && <p>{panel.empty}</p>}
+  </>;
+  return <main className="workspace" hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}>
+    {snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={() => void leave()}
+      panelBody={panelBody} error={error} suspended={suspended} viewport={viewport}
+      openShader={() => { if (chrome.mediaAccessory) void run(chrome.mediaAccessory.action); }} /> :
+      <>
+        <header>
+          <button className="workspace-exit" disabled={leaving} onClick={() => void leave()}>Player</button>
+          {ui && !question && <><Controls actions={ui.leading} run={run} />
+            {ui.primary && <Fields key={ui.primary.key} form={ui.primary} run={run} />}</>}
+        </header>
+        {ui && <nav><Controls actions={ui.actions} run={run} /></nav>}
+        {ui?.tools && <Fields key={ui.tools.key} form={ui.tools} run={run} />}
+        {panel ? <section><h2>{panel.title}</h2>{panelBody}</section> :
+          <div className="workspace-surface" aria-label={tab?.title || tab?.url} aria-busy={!!tab?.loading} ref={viewport} />}
+      </>}
     {error && <p role="alert">{error}</p>}
     {airspace.failed && <p role="alert">Could not restore the page. <button onClick={airspace.retry}>Retry</button></p>}
     {tabId && blockedMedia === tabId && !panel && <button onClick={() => {
@@ -267,21 +284,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
       <button onClick={() => setConfirm(undefined)} autoFocus>Cancel</button>
       <button onClick={() => void accept()}>Confirm</button>
     </Modal>}
-    <>
-      {ui && <nav><Controls actions={ui.actions} run={run} /></nav>}
-      {ui?.tools && <Fields key={ui.tools.key} form={ui.tools} run={run} />}
-      {shaderTarget && <VideoShaderControls expanded key={tabId} host={owner.current?.host}
-        target={shaderTarget} scope={pluginId + '-' + tab?.profileId} />}
-      {panel ? <section>
-        <h2>{panel.title}</h2>
-        <div className="workspace-actions"><Controls actions={panel.actions} run={run} /></div>
-        {panel.forms?.map(form => <Fields key={form.key} form={form} run={run} />)}
-        {panel.rows.map(row => <div key={row.key} className="workspace-row" style={{ paddingInlineStart: Math.min(row.depth ?? 0, 10) * 16 }}>
-          <div><h3 title={row.title}>{row.title}</h3>{row.detail && <p title={row.detail}>{row.detail}</p>}</div>
-          <Controls actions={row.actions} run={run} />
-        </div>)}
-        {!panel.rows.length && panel.empty && <p>{panel.empty}</p>}
-      </section> : <div className="workspace-surface" aria-label={tab?.title || tab?.url} aria-busy={!!tab?.loading} ref={viewport} />}
-    </>
+    {shaderTarget && <VideoShaderControls expanded key={tabId} host={owner.current?.host}
+      target={shaderTarget} scope={pluginId + '-' + tab?.profileId} />}
   </main>;
 }

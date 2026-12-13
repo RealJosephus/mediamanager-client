@@ -179,7 +179,7 @@ class Page(BaseHTTPRequestHandler):
 def workspace_ready():
     x, y, w, _ = geometry()
     screen = ImageGrab.grab()
-    return sum(min(screen.getpixel((x + w - 32, y + dy))[:3]) > 200 for dy in range(10, 43)) > 16
+    return sum(min(screen.getpixel((x + w - 32, y + dy))[:3]) > 200 for dy in range(102, 140)) > 16
 
 
 def exercise_workspace():
@@ -243,10 +243,11 @@ window.scriptDone = GM.xmlHttpRequest({url: '/events', onprogress(event) {
             assert server.first.is_set(), "The page did not receive streaming script events"
             assert "control" in server.scripts and "advert" not in server.scripts, server.scripts
             command("xdotool", "mousemove", str(x + w // 4), str(y + h // 2), "click", "3")
-            wait_for("Right click did not replace the child surface with the plugin menu",
-                     lambda: workspace_ready() and not magenta_pixel())
-            command("xdotool", "mousemove", str(x + 40), str(y + 26), "click", "1")
-            wait_for("The workspace menu did not release the stage", lambda: not workspace_ready())
+            wait_for("Right click did not cover the child surface", lambda: not magenta_pixel())
+            command("xdotool", "key", "Escape")
+            wait_for("Dismissal did not resume the same child surface", magenta_pixel)
+            command("xdotool", "mousemove", str(x + 24), str(y + 26), "click", "1")
+            wait_for("The workspace did not release the stage", lambda: not magenta_pixel())
         finally:
             server.shutdown()
 

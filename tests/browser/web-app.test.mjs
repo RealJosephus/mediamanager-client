@@ -1597,7 +1597,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
     const values = new Map(), pages = new Map(), entries = window.operations = [];
-    let title = null;
+    let title = null, matches;
     window.__TAURI_INTERNALS__ = { invoke: async (method, { request: r } = {}) => {
       if (method === 'playback_status') return { title, time: 0, duration: 60, ended: false, paused: true };
       if (method === 'stop') { entries.push({ operation: 'stop' }); title = null; return; }
@@ -1613,7 +1613,9 @@ test('native workspace covers a playing tab and restores its downloads after an 
       switch (r.operation) {
         case 'capabilities': return { namedProfiles: true, privateProfiles: false };
         case 'open': pages.set(r.tabId, r.url); return;
-        case 'read': return { url: pages.get(r.tabId), title: 'The current page', loading: false,
+        case 'find': matches = r.backwards ? { query: r.text, found: true } : { query: r.text, total: 3, current: 1 }; return;
+        case 'clearMatches': matches = undefined; return;
+        case 'read': return { url: pages.get(r.tabId), title: 'The current page', loading: false, matches,
           canGoBack: false, canGoForward: false, popups: [] };
         case 'close': pages.delete(r.tabId); return;
         case 'playDownload': title = 'Sample.mp4'; return;
@@ -1635,9 +1637,52 @@ test('native workspace covers a playing tab and restores its downloads after an 
   const open = await presentation();
   assert.ok(open.tabId && !open.occluded && !open.pauseMedia);
   assert.equal(open.bounds.width, 585);
+  assert.equal(open.bounds.height, 1128);
+  assert.equal((await page.locator('.space-bar').boundingBox()).y, 752);
+  assert.equal(await button('Edit address').innerText(), 'video.example');
+  await page.keyboard.press('Control+l');
+  const omnibox = page.getByRole('dialog', { name: 'Address and search' });
+  await omnibox.waitFor();
+  assert.equal(await address.evaluate(node => document.activeElement === node), true);
+  assert.equal(await address.inputValue(), 'https://video.example/watch');
+  await address.fill('https://user:password@wrong.example');
+  await address.press('Enter');
+  await omnibox.getByRole('alert').waitFor();
+  await button('Clear').click();
+  await omnibox.getByRole('radio', { name: 'Bing' }).click();
+  await omnibox.getByText('Search with Bing').waitFor();
+  await omnibox.getByText('The current page').first().waitFor();
+  await page.keyboard.press('Escape');
+  await omnibox.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+f');
+  const find = page.getByRole('textbox', { name: 'Find in page' });
+  await find.fill('news');
+  await find.press('Enter');
+  await page.locator('.space-find').getByText('1 / 3').waitFor();
+  await find.press('Shift+Enter');
+  await page.locator('.space-find').getByText('Match found').waitFor();
+  await page.keyboard.press('Escape');
+  await find.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.operations.filter(call => call.operation === 'clearMatches').length), 1);
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.waitForFunction(() => document.querySelector('.workspace-surface').getBoundingClientRect().y === 44);
+  await button('More').click();
+  await button('Show tab strip').click();
+  await page.waitForFunction(() => document.querySelector('.workspace-surface').getBoundingClientRect().y === 80);
+  await page.setViewportSize({ width: 250, height: 800 });
+  await button('Tabs (1)').waitFor({ state: 'detached' });
+  assert.ok((await button('Edit address').boundingBox()).width >= 120);
+  await button('More').click();
+  assert.equal(await button('New private profile').count(), 0);
+  await page.getByRole('dialog').getByRole('button', { name: 'Tabs (1)', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Open tabs' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds?.height === 1128);
   await page.evaluate(() => document.querySelector('.workspace-surface').style.transform = 'translateY(12px)');
   await page.waitForFunction(y => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds?.y === y, open.bounds.y + 18);
   await page.evaluate(() => document.querySelector('.workspace-surface').style.removeProperty('transform'));
+  await button('More').click();
   await button('Downloads (1)').click();
   const play = button('Play in player');
   await play.waitFor();
