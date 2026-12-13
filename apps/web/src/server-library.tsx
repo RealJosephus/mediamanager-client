@@ -25,7 +25,7 @@ import { downloadableEdition, LibraryDownloads } from './library-downloads';
 import { OfflinePlayback } from './offline-playback';
 import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import { firstSeasonId, editionFor, hasWatchHistory, resolveEpisodeSource, followingEpisode as nextPlayable, type Preselection } from '@mediamanager/app-state/video';
+import { firstSeasonId, editionFor, hasWatchHistory, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type Preselection } from '@mediamanager/app-state/video';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
@@ -84,6 +84,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const source = useRef<Source | null>(null);
   const localePrefs = useLocalePreferences(source.current);
   const locales = useAppliedLocales(localePrefs.values);
+  const videoPrefs = useVideoPreferences(source.current, false);
   const locale = locales.uiLocale;
   const release = useRef<(() => Promise<boolean>) | null>(null);
   const pendingDeviceId = useRef<string | undefined>(undefined);
@@ -1205,6 +1206,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         </fieldset>}
         {episodes && (episodes.length ? <ul className="episode-list">{episodes.map(entry => <Episode
           key={entry.id} entry={entry} code={formatEpisodeTag(t, entry)} busy={busy}
+          spoilerBlur={videoPrefs.spoilerBlur.value === 'true'}
           reveal={() => source.current!.call('details', entry.id, undefined, series.slotId, true)}
           open={trigger => {
             selected.current = trigger;

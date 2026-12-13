@@ -87,8 +87,11 @@ export function CatalogRail({ shape, children, count }: { shape: SourceCardShape
     const first = element.querySelector<HTMLElement>('.card-art') ?? element.firstElementChild;
     function measure() {
       const offset = Math.abs(element.scrollLeft);
-      previous.current!.hidden = offset < 1;
-      next.current!.hidden = element.scrollWidth - element.clientWidth - offset < 1;
+      const hasPrev = offset >= 1;
+      const hasNext = element.scrollWidth - element.clientWidth - offset >= 1;
+      previous.current!.hidden = !hasPrev;
+      next.current!.hidden = !hasNext;
+      element.dataset.feather = hasPrev && hasNext ? 'both' : hasPrev ? 'start' : hasNext ? 'end' : 'none';
       if (first) {
         const box = first.getBoundingClientRect();
         element.parentElement!.style.setProperty('--art-center', (box.top + box.height / 2 - element.parentElement!.getBoundingClientRect().top) + 'px');

@@ -6,6 +6,7 @@ import type { SourceCardShape, SourceHomeView, SourceMediaCard } from '@mediaman
 import { useRef, useState } from 'react';
 import { Icon } from './icon';
 import { Modal } from './modal';
+import { AnchoredPopover } from './selection-controls';
 import type { openLibrarySource } from './library-source';
 
 export type OpenCard = (entry: CatalogCard, action: 'open' | 'series' | 'play' | 'download', trigger: HTMLButtonElement) => void;
@@ -35,7 +36,7 @@ export function CardButton({ entry, actions, shape, compact }: {
   entry: CatalogCard; actions: CatalogActions; shape: SourceCardShape; compact?: boolean;
 }) {
   const { card, slot } = entry, { source, busy, merged, openCard, preview } = actions;
-  const t = useMessages(), trigger = useRef<HTMLButtonElement>(null);
+  const t = useMessages(), trigger = useRef<HTMLButtonElement>(null), moreTrigger = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<'actions' | 'remove'>();
   const [saving, setSaving] = useState(false), [error, setError] = useState(false);
   const url = artwork(card, shape);
@@ -79,39 +80,81 @@ export function CardButton({ entry, actions, shape, compact }: {
           onError={() => setBroken(url)} /> : <Icon size={32} name={card.kind === 'library' ? 'library'
             : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />}
         {merged && <bdi className="card-source">{slot.serverName}</bdi>}
-        {card.played && <span className="card-flag"><Icon name="check" size={16} /></span>}
+        {card.played && <span className="card-flag"><Icon name="check" size={14} /></span>}
         {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
       </span>}
-      {compact && <Icon name={card.kind === 'library' ? 'library' : 'folder'} />}
+      {compact && <span className="tile-icon-box"><Icon name={card.kind === 'library' ? 'library' : 'folder'} size={18} /></span>}
       <span className="card-caption"><bdi>{card.title}</bdi>
         {context && <small dir="auto">{context}</small>}
         {compact && merged && <small dir="auto">{slot.serverName}</small>}
       </span>
-      {compact && !options && <Icon name="chevron-right" size={16} />}
+      {compact && !options && <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>}
     </button>
-    {options && <button className="card-actions" aria-label={t('home:moreActions', { name: card.title })} disabled={busy}
-      aria-haspopup="dialog" type="button" onClick={show}><Icon name="more" /></button>}
-    {dialog && <Modal title={dialog === 'remove' ? t('home:removeResume') : card.title} onCancel={() => { if (!saving) setDialog(undefined); }}
-      className="catalog-actions" alert={dialog === 'remove'}>
-      {dialog === 'remove' ? <>
-        <p dir="auto">{card.title}</p><p>{t('home:removeWarning')}</p>
+    {options && <button ref={moreTrigger} className="card-actions" aria-label={t('home:moreActions', { name: card.title })} disabled={busy}
+      aria-haspopup="dialog" type="button" onClick={show}><Icon name="more-v" size={18} /></button>}
+    {dialog === 'actions' && (
+      <AnchoredPopover
+        title={card.title}
+        trigger={moreTrigger.current ? moreTrigger : trigger}
+        align="end"
+        width={260}
+        onClose={() => { if (!saving) setDialog(undefined); }}
+      >
+        <div className="mm-scope-menu">
+          {card.playable && (
+            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('play')}>
+              <Icon name="play" size={17} />
+              <span className="mm-scope-item-title">{t('common:play')}</span>
+            </button>
+          )}
+          <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('open')}>
+            <Icon name="film" size={17} />
+            <span className="mm-scope-item-title">{t('home:details')}</span>
+          </button>
+          {card.seriesId && (
+            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('series')}>
+              <Icon name="tv" size={17} />
+              <span className="mm-scope-item-title">{t('home:seriesDetail')}</span>
+            </button>
+          )}
+          {card.canSetPlayed && (
+            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => void mutate(false)}>
+              <Icon name="check" size={17} />
+              <span className="mm-scope-item-title">{t(card.played ? 'home:markUnplayed' : 'home:markPlayed')}</span>
+            </button>
+          )}
+          {addable && (
+            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => {
+              setDialog(undefined); actions.lists?.add(slot.slotId, [card.id], card.title);
+            }}>
+              <Icon name="plus" size={17} />
+              <span className="mm-scope-item-title">{t('catalog:addToPlaylist')}</span>
+            </button>
+          )}
+          {downloadable && (
+            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('download')}>
+              <Icon name="download" size={17} />
+              <span className="mm-scope-item-title">{t('library:saveOffline')}</span>
+            </button>
+          )}
+          {card.canHideFromResume && (
+            <button type="button" className="mm-scope-item" disabled={saving}
+              onClick={() => { setError(false); setDialog('remove'); }}>
+              <Icon name="close" size={17} />
+              <span className="mm-scope-item-title">{t('home:removeResume')}</span>
+            </button>
+          )}
+          {error && <p role="alert" className="error">{t('library:requestError')}</p>}
+        </div>
+      </AnchoredPopover>
+    )}
+    {dialog === 'remove' && <Modal title={t('home:removeResume')} onCancel={() => { if (!saving) setDialog(undefined); }}
+      className="catalog-actions" alert>
+      <p dir="auto">{card.title}</p><p>{t('home:removeWarning')}</p>
+      <div className="library-detail-actions">
         <button className="secondary" disabled={saving} onClick={() => setDialog(undefined)}>{t('common:cancel')}</button>
         <button className="primary" disabled={saving} onClick={() => void mutate(true)}>{t('home:removeResume')}</button>
-      </> : <>
-        {card.playable && <button className="primary" disabled={saving} onClick={() => activate('play')}><Icon name="play" />{t('common:play')}</button>}
-        <button className="secondary" disabled={saving} onClick={() => activate('open')}>{t('home:details')}</button>
-        {card.seriesId && <button className="secondary" disabled={saving} onClick={() => activate('series')}>{t('home:seriesDetail')}</button>}
-        {card.canSetPlayed && <button className="secondary" disabled={saving} onClick={() => void mutate(false)}>
-          {t(card.played ? 'home:markUnplayed' : 'home:markPlayed')}</button>}
-        {card.canHideFromResume && <button className="secondary" disabled={saving}
-          onClick={() => { setError(false); setDialog('remove'); }}>{t('home:removeResume')}</button>}
-        {addable && <button className="secondary" disabled={saving} onClick={() => {
-          setDialog(undefined); actions.lists?.add(slot.slotId, [card.id], card.title);
-        }}>{t('catalog:addToPlaylist')}</button>}
-        {downloadable && <button className="secondary" disabled={saving} onClick={() => activate('download')}>
-          <Icon name="download" />{t('library:saveOffline')}</button>}
-        <button className="secondary" disabled={saving} onClick={() => setDialog(undefined)}>{t('common:cancel')}</button>
-      </>}
+      </div>
       {error && <p role="alert">{t('library:requestError')}</p>}
     </Modal>}
   </article>;

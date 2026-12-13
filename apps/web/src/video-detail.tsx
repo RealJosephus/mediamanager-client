@@ -63,7 +63,7 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
         <Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} alt={item.title} fallback={item.title} />
       </h1>
       {info && <p dir="auto">{info}</p>}
-      {movie && <div className="technical-badges">{mediaBadges(editionFor(movie)).map(badge => <span key={badge}>{badge}</span>)}</div>}
+      {movie && <div className="technical-badges">{mediaBadges(editionFor(movie)).map(badge => <span key={badge} className="mm-spec-tag">{badge}</span>)}</div>}
     </div>
   </header>;
 }
@@ -87,23 +87,35 @@ export function Synopsis({ text }: { text: string }) {
   </div> : null;
 }
 
-export function Episode({ entry, code, busy, open, reveal }: {
-  entry: LibraryEpisode; code: string; busy: boolean; open(trigger: HTMLButtonElement): void; reveal(): Promise<LibraryMovie>;
+export function Episode({ entry, code, busy, spoilerBlur = false, open, reveal }: {
+  entry: LibraryEpisode; code: string; busy: boolean; spoilerBlur?: boolean; open(trigger: HTMLButtonElement): void; reveal(): Promise<LibraryMovie>;
 }) {
   const t = useMessages(), [visible, show] = useState<LibraryMovie>();
+  const [unblurred, setUnblurred] = useState(false);
   const [error, fail] = useState(false), [pending, load] = useState(false);
   const name = (entry.seasonNumber === 0 ? t('library:special') + ' · ' : '') + (code ? code + ' · ' : '') + entry.title;
   const time = entry.position > 0 ? formatPlaybackTime(entry.position) : entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
   const row = visible ?? entry;
+  const shouldBlurSynopsis = spoilerBlur && !unblurred && !entry.played && !entry.spoilerHidden && Boolean(row.overview);
   return <li className="detail-episode">
     <button className="episode-link" disabled={busy || entry.missing} aria-label={[name, time].filter(Boolean).join(' ')}
       onClick={event => open(event.currentTarget)}>
       <span className="episode-image"><Artwork url={row.thumbUrl ?? row.posterUrl} fallback={<Icon name="film" />} />
         {entry.duration > 0 && entry.position > 0 && <span className="card-progress"
           style={{ width: Math.min(100, 100 * entry.position / entry.duration) + '%' }} />}</span>
-      <span><strong dir="auto">{name}</strong> {entry.played && <Icon name="check" size={16} />}
+      <span className="episode-body"><strong dir="auto">{name}</strong> {entry.played && <Icon name="check" size={16} />}
         <small>{entry.missing ? t('library:missing') : time}</small>
-        {row.overview && <span className="clamped" dir="auto">{row.overview}</span>}</span>
+        {row.overview && <span
+          className="clamped episode-synopsis"
+          data-spoiler-blurred={shouldBlurSynopsis ? 'true' : undefined}
+          title={shouldBlurSynopsis ? t('home:clickToReveal') : undefined}
+          onClick={shouldBlurSynopsis ? event => {
+            event.preventDefault();
+            event.stopPropagation();
+            setUnblurred(true);
+          } : undefined}
+          dir="auto"
+        >{row.overview}</span>}</span>
     </button>
     {entry.spoilerHidden && <button className="secondary" disabled={busy || pending} onClick={() => {
       if (visible) { show(undefined); return; }

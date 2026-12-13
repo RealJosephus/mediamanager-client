@@ -5,7 +5,7 @@ import { usePreference, type PreferenceStore } from './preferences.ts';
 
 export type VideoClient = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'videoExtras'>;
 export type Preselection = { audio?: number; subtitle?: number };
-export function useVideoPreferences(store: PreferenceStore, television: boolean) {
+export function useVideoPreferences(store: PreferenceStore | null | undefined, television: boolean) {
   const cinema = usePreference(store, 'cinema_mode', 'false');
   const poster = usePreference(store, television ? 'detail_poster_tv' : 'detail_poster', television ? 'false' : 'true');
   const showFinish = usePreference(store, 'detail_end_time', 'true');
