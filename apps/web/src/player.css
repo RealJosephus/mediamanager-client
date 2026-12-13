@@ -247,9 +247,9 @@ aside button[aria-current] { background: #1d1d1f; }
   .native-header:has(.brand) { column-gap: 6px; }
   .native-header button { padding: 0; width: 44px; height: 44px; justify-content: center; }
   .native-header button > span { display: none; }
-  .native-stage > .native-settings-toggle { display: inline-flex; flex: none; }
+  .native-header .native-settings-toggle { display: inline-flex; flex: none; }
   .native-stage > .native-statistics[data-expanded="false"] { display: none; }
-  .native-stage.inactive:not(:has(:focus-visible, :active)) > .native-settings-toggle[aria-expanded="false"] { opacity: 0; pointer-events: none; }
+  .native-header { column-gap: 6px; }
 }
 .native-library:not(:has(.catalog-shell)) .top { padding-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px)); }
 .native-library:not(:has(.catalog-shell)):has(.admin-panel, .book-reader) { padding-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px)); }
@@ -268,8 +268,8 @@ aside button[aria-current] { background: #1d1d1f; }
 .headset-options output { min-width: 3rem; font-variant-numeric: tabular-nums; }
 .headset-options label { display: flex; align-items: center; gap: .6rem; margin-block: .65rem; }
 .native-statistics { min-height: 0; max-width: 100%; overflow: auto; background: #0a0a0ae8; padding-inline: 12px; }
-.native-stage.inactive .native-statistics:not(:focus-within):not(:has(details[open])) { opacity: 0; pointer-events: none; }
-.native-stage.inactive:not(:has(:focus-visible, :active, details[open], [role=listbox])) :is(.native-header, .controls) { opacity: 0; pointer-events: none; }
+.native-stage.inactive .native-statistics:not([data-expanded="true"]):not(:focus-within):not(:has(details[open])) { opacity: 0; pointer-events: none; }
+.native-stage.inactive:not(:has(:focus-visible, :active, details[open], [role=listbox], [data-expanded="true"])) :is(.native-header, .controls) { opacity: 0; pointer-events: none; }
 .native-error { max-width: 100%; max-height: 35%; overflow: auto; overflow-wrap: anywhere; color: #fca5a5; }
 .sources-panel { margin-block: 12px 18px; padding: 12px 14px; border: 1px solid var(--color-line); border-radius: 10px; background: #141416; }
 .sources-panel-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }

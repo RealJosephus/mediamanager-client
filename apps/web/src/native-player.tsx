@@ -201,10 +201,11 @@ export function NativePlayerApp() {
       <button className="secondary" aria-label={t('player:openFile')} disabled={switching} onClick={() => void command('choose_file')}>
         <Icon name="folder" /><span>{t('player:openFile')}</span></button>
       {!state.title && <BookPicker select={setReading} disabled={switching} />}</>}
+      {state.title && <button className="secondary native-settings-toggle" id="native-settings-toggle" aria-controls="native-settings"
+        aria-label={t('player:playbackSettings')} aria-expanded={settingsOpen} onClick={() => setSettingsOpen(open => !open)}>
+        <Icon name="settings" /></button>}
     </header>
     {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
-    {state.title && <button className="secondary native-settings-toggle" id="native-settings-toggle" aria-controls="native-settings"
-      aria-expanded={settingsOpen} onClick={() => setSettingsOpen(open => !open)}>{t('player:playbackSettings')}</button>}
     {state.title && <div className="native-statistics" id="native-settings" data-expanded={settingsOpen} onKeyDown={event => {
       if (event.key === 'Escape' && !event.defaultPrevented && settingsOpen) {
         event.preventDefault(); setSettingsOpen(false); document.getElementById('native-settings-toggle')?.focus();

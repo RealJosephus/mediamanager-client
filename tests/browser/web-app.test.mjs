@@ -622,6 +622,10 @@ test('keeps native controls reachable with a long title and a track list on a na
     await sheet.waitFor({ state: 'detached' });
     assert.equal(await track.evaluate(element => document.activeElement === element), true);
   }
+  const sub = await page.getByRole('button', { name: 'Subtitle track Off' }).boundingBox();
+  assert.ok(sub && await page.evaluate(({ x, y, width, height }) =>
+    document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button')?.getAttribute('aria-label')?.includes('Subtitle track'),
+    sub));
   await page.setViewportSize({ width: 820, height: 900 });
   const button = page.getByRole('button', { name: 'Subtitle track Off' });
   await button.evaluate(node => { node.style.cssText = 'position:fixed;bottom:4px;left:40px'; });
