@@ -234,6 +234,8 @@ export function controls(state, ui) {
         const options = [];
         if (status === 'completed' && item.playableInClient) options.push(button('play', 'Play', {},
           { download: { id, profileId, operation: 'play' } }));
+        if (status === 'completed' && item.readableInClient) options.push(button('read', 'Read', {},
+          { download: { id, profileId, operation: 'read' } }));
         if (status !== 'downloading') options.push(button('forgetDownload', 'Remove from list', { id }));
         if (status === 'completed') options.push(button('forgetDownload', 'Delete file', { id },
           { download: { id, profileId, operation: 'delete' } }));

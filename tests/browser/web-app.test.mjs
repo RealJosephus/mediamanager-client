@@ -1595,7 +1595,11 @@ test('native workspace covers a playing tab and restores its downloads after an 
   const page = await browser.newPage({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 1.5 });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(() => {
+  const protectedPdf = await readFile(new URL('./fixtures/password-protected.pdf', import.meta.url));
+  await page.addInitScript(encoded => {
+    const pdf = atob(encoded);
+    const book = { id: '2'.repeat(32), profileId: 'default', fileName: 'Sample.pdf', receivedBytes: pdf.length,
+      status: 'completed', playableInClient: false, readableInClient: true, url: 'https://downloads.test/Sample.pdf' };
     const values = new Map(), pages = new Map(), entries = window.operations = [];
     let title = null, matches;
     const shader = window.shader = { document: '4-3-2-1', media: 1, video: 'available', tier: 'fast', starts: 0 };
@@ -1615,7 +1619,13 @@ test('native workspace covers a playing tab and restores its downloads after an 
       entries.push(r);
       switch (r.operation) {
         case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true, downloadTargets: 'http' };
-        case 'downloadFiles': return { items: r.ids.map(id => ({ id, fileName: 'Sample.mp4', receivedBytes: 1200, playableInClient: true })) };
+        case 'downloadFiles': return { items: r.ids.map(id => id === book.id ? book : { id, fileName: 'Sample.mp4', receivedBytes: 1200, playableInClient: true }) };
+        case 'readBookRange': {
+          if (r.id !== book.id || r.profileId !== book.profileId || r.fileName !== book.fileName ||
+              r.expectedBytes !== pdf.length || r.offset < 0 || r.length > 262144 ||
+              !entries.filter(call => call.operation === 'present').at(-1).pauseMedia) throw Error('Invalid read');
+          return { data: btoa(pdf.slice(r.offset, r.offset + r.length)) };
+        }
         case 'scriptExchange': {
           if (!r.text.startsWith('typeof _video')) return {};
           const input = r.text.match(/\((\{.*\})\):null$/)?.[1];
@@ -1636,11 +1646,11 @@ test('native workspace covers a playing tab and restores its downloads after an 
         case 'close': pages.delete(r.tabId); return;
         case 'playDownload': title = 'Sample.mp4'; return;
         case 'downloads': return [{ id: '1'.repeat(32), profileId: 'default', fileName: 'Sample.mp4', receivedBytes: 1200,
-          status: 'completed', playableInClient: true, url: 'https://downloads.test/Sample.mp4' }];
+          status: 'completed', playableInClient: true, url: 'https://downloads.test/Sample.mp4' }, book];
         case 'shutdown': pages.clear(); return;
       }
     } };
-  });
+  }, protectedPdf.toString('base64'));
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
   const button = name => page.getByRole('button', { name, exact: true });
   await button('Spaces').click();
@@ -1734,7 +1744,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
     'https://downloads.test/Sample.mp4');
   await page.keyboard.press('Escape');
   await button('More').click();
-  await button('Downloads (1)').click();
+  await button('Downloads (2)').click();
   const play = button('Play in player');
   await play.waitFor();
   await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.occluded);
@@ -1750,6 +1760,25 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
   await play.waitFor();
   assert.equal(await play.evaluate(node => document.activeElement === node), true);
+  const read = button('Open in reader');
+  async function openDownloadedBook() {
+    await read.click();
+    await button('Confirm').click();
+    await page.getByLabel('PDF password', { exact: true }).fill('reader-fixture');
+    await button('Open PDF').click();
+  }
+  await openDownloadedBook();
+  await page.getByText('The first protected page').waitFor();
+  await button('Next page').click();
+  await page.getByText('The second protected page').waitFor();
+  await button('Mark as read').click();
+  await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
+  await read.waitFor();
+  assert.equal(await read.evaluate(node => document.activeElement === node), true);
+  await openDownloadedBook();
+  await button('Marked as read').waitFor();
+  await page.keyboard.press('Escape');
+  await read.waitFor();
   await page.getByRole('dialog', { name: 'Downloads' }).getByRole('button', { name: 'Return to page' }).click();
   await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds);
   assert.equal((await presentation()).tabId, open.tabId);

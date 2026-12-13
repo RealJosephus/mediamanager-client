@@ -630,6 +630,13 @@ test('frame consent is a host-only profile setting and cannot survive profile de
   await api.readTab(tabId);
   const video = () => api.setFrameCaptureTarget!(tabId, 'webgpu-canvas');
   const normal = host.shaderPreferences(id), temporary = host.shaderPreferences(secret);
+  const bookId = 'c'.repeat(32);
+  const persistentBook = host.readerStorage(id, bookId), privateBook = host.readerStorage(secret, bookId);
+  await persistentBook.set('position', '{"page":1}');
+  await privateBook.set('position', '{"page":4}');
+  assert.equal(await privateBook.get('position'), '{"page":4}');
+  assert.equal(await persistentBook.get('position'), '{"page":1}');
+  await assert.rejects(api.getProfileValue(id, '@host/reader/' + bookId + '/position'), /profile key/);
   const choice = { provider: 'color', preset: 'scale', values: { sharpness: 0.4 }, allowSdr: true };
   await assert.rejects(api.setProfileValue(id, '@host/video-shaders', JSON.stringify(choice)), /profile key/);
   await assert.rejects(api.getProfileValue(id, '@host/video-shaders'), /profile key/);
@@ -645,6 +652,8 @@ test('frame consent is a host-only profile setting and cannot survive profile de
   assert.ok(active.has(tabId));
   const reopened = await createWebEngine(transport);
   assert.deepEqual(await reopened.shaderPreferences(id).read(), choice);
+  assert.equal(await reopened.readerStorage(id, bookId).get('position'), '{"page":1}');
+  await assert.rejects(reopened.readerStorage(secret, bookId).get('position'), /closed/);
   assert.equal((await reopened.shaderPreferences('default').read()).allowSdr, false);
   await assert.rejects(reopened.shaderPreferences(secret).read(), /closed/);
   await normal.write({ ...choice, allowSdr: false });
@@ -655,6 +664,7 @@ test('frame consent is a host-only profile setting and cannot survive profile de
   assert.deepEqual(await storage('web-' + id).listKeys(), []);
   await api.ensureProfile(id, { label: 'New profile' });
   await assert.rejects(normal.write(choice), /closed/);
+  await assert.rejects(persistentBook.set('position', '{"page":8}'), /closed/);
   assert.equal((await host.shaderPreferences(id).read()).allowSdr, false);
   await api.deleteProfile(secret);
   await assert.rejects(temporary.read(), /closed/);

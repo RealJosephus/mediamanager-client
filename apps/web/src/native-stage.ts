@@ -60,6 +60,7 @@ export function leaveLocalStage() {
 
 export function nativeWebStage(scope: string) {
   let suspended = false;
+  let reading: StageBackend | undefined;
   const request = <T>(command: Record<string, unknown>) => invoke<T>('web_engine', { request: command });
   const owner: StageBackend = {
     kind: 'web-engine',
@@ -82,6 +83,29 @@ export function nativeWebStage(scope: string) {
       const { message } = await request<{ message?: string }>({ operation: 'scriptExchange', tabId, text });
       return message;
     },
+    readBook: (profileId: string, id: string, fileName: string, expectedBytes: number) => runNative(async () => {
+      if (stages.active !== owner || suspended) throw Error('This stage has closed');
+      const reader: StageBackend = { kind: 'web-media' };
+      suspended = true;
+      reading = reader;
+      await stages.synchronize(reader);
+      return {
+        size: expectedBytes,
+        read: (offset: number, length: number, signal: AbortSignal) => runNative(async () => {
+          signal.throwIfAborted();
+          if (reading !== reader || stages.active !== reader) throw Error('Book closed');
+          const { data } = await request<{ data: string }>({
+            operation: 'readBookRange', profileId, id, fileName, expectedBytes, offset, length,
+          });
+          signal.throwIfAborted();
+          const raw = atob(data);
+          if (raw.length !== length) throw Error('Incomplete file');
+          const result = new Uint8Array(length);
+          for (let i = 0; i < length; i++) result[i] = raw.charCodeAt(i);
+          return result;
+        }),
+      };
+    }),
     playDownload: (profileId: string, id: string) => runNative(async () => {
       if (stages.active !== owner) throw Error('This stage has closed');
       try { await request({ operation: 'playDownload', profileId, id }); }
@@ -94,16 +118,19 @@ export function nativeWebStage(scope: string) {
       await stages.synchronize(local);
     }),
     resume: () => runNative(async () => {
-      if (!suspended || !panelOwnsStage()) throw Error('This stage has closed');
+      if (!suspended || (!panelOwnsStage() && stages.active !== reading)) throw Error('This stage has closed');
       if (stages.active === headset && (await observe()).immersiveActive) throw Error('Return from headset view first');
       if (stages.active === local) await stages.release(local);
       // Verify that the retained native owner is still there before switching the React surface.
       await request({ operation: 'present', pauseMedia: true, occluded: true });
       await stages.synchronize(owner);
+      reading = undefined;
       suspended = false;
     }),
     close: () => runNative(async () => {
-      if (suspended && panelOwnsStage()) {
+      if (suspended && (panelOwnsStage() || stages.active === reading)) {
+        if (reading) await stages.release(reading);
+        reading = undefined;
         suspended = false;
         await request({ operation: 'shutdown' });
       } else await stages.release(owner);

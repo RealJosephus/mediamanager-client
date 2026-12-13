@@ -73,6 +73,10 @@ async function execute(command: LibraryRequest) {
     case 'loadDanmaku': return (await danmaku()).loadDanmaku(...command.args);
     case 'filterDanmaku': return (await danmaku()).filterDanmaku(...command.args);
   }
+  // A file-only worker never needs provider sessions, network access or download polling.
+  if (!hubReady && command.method === 'localBookState') {
+    hubReady = (servicesReady ??= openServices(false)).then(({ store }) => createLibraryHub([], version, { mediaStore: store }));
+  }
   const hub = await (hubReady ??= initialize());
   async function offline(slotId: string) {
     const manager = native ?? downloads;

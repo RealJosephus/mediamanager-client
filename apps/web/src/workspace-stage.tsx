@@ -1,4 +1,5 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
+import type { DownloadBook } from './local-reader';
 import { Icon } from './transport';
 import { Modal } from './modal';
 import { useHostAirspace } from './host-airspace';
@@ -15,7 +16,7 @@ import { WorkspaceToolbar, type Execute } from './workspace-chrome';
 function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run: Execute }) {
   return actions?.map((action, index) => <button key={action.id + '-' + index} type="button" disabled={action.disabled}
     data-dismiss={action.id === 'panel' || undefined} aria-pressed={action.pressed} onClick={() => run(action)}>{action.copyAddress ? 'Copy address' : action.download
-      ? action.download.operation === 'play' ? 'Play in player' : 'Delete file' : action.label}</button>);
+      ? action.download.operation === 'play' ? 'Play in player' : action.download.operation === 'read' ? 'Open in reader' : 'Delete file' : action.label}</button>);
 }
 
 function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
@@ -85,7 +86,8 @@ export function WorkspaceMenu({ catalog, entries, disabled, open, onChange, onEr
   </>;
 }
 
-export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, suspended }: {
+export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, onRead, suspended }: {
+  onRead(file: DownloadBook): void;
   onPlay(resume: () => Promise<void>): void; suspended: boolean;
   catalog: WorkspaceCatalog; pluginId: string; style?: CSSProperties; onLeave(): void;
 }) {
@@ -192,7 +194,8 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
       setConfirm({ action: { ...action, confirmation: 'Download this file to your device? ' + transfer.url }, data });
     } else if (action.download) {
       const confirmation = action.download.operation === 'delete'
-        ? 'Permanently delete this downloaded file from the device?' : 'Pause this page and play the downloaded file?';
+        ? 'Permanently delete this downloaded file from the device?' : action.download.operation === 'read'
+          ? 'Pause this page and read the downloaded book?' : 'Pause this page and play the downloaded file?';
       opener.current = document.activeElement as HTMLElement | null;
       setConfirm({ action: { ...action, confirmation }, data });
     } else if (action.confirmation) setConfirm({ action, data });
@@ -219,8 +222,10 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
       try {
         const active = owner.current;
         if (!active) return;
-        paused.current = file.operation === 'play';
-        await active.download(file.profileId, file.id, file.operation);
+        paused.current = file.operation !== 'delete';
+        const book = await active.download(file.profileId, file.id, file.operation);
+        if (active !== owner.current) return;
+        if (book) { onRead(book); return; }
         if (file.operation === 'play') {
           onPlay(async () => { await active.resume(); });
           return;

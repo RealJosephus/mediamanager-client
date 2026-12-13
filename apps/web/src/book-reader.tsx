@@ -279,7 +279,9 @@ export default function BookReader({ book, source, release, back }: {
   const finishLabel = t(progress.finished ? 'library:readerFinished' : 'library:readerMarkFinished');
   return <article ref={stage} className={'book-reader' + (expanded ? ' expanded' : '') + (inactive ? ' inactive' : '')}
     data-paper={theme} data-theme={expanded ? theme : 'dark'} style={{ '--paper': paper, '--paper-ink': ink } as CSSProperties}
-    aria-busy={busy} onKeyDown={event => keyboard.current(event.nativeEvent)}>
+    aria-busy={busy} onPointerDownCapture={event => { event.currentTarget.dataset.input = 'pointer'; }}
+    onKeyDownCapture={event => { event.currentTarget.dataset.input = 'keyboard'; }}
+    onKeyDown={event => keyboard.current(event.nativeEvent)}>
     <header className="library-heading">
       <button className="secondary" disabled={exiting} aria-label={closeLabel} title={closeLabel} onClick={() => void exit()}>
         <Icon name="back" /><span>{closeLabel}</span></button>

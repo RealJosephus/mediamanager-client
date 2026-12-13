@@ -1,3 +1,4 @@
+import { bookFormat, bookPreferences } from '@mediamanager/app-state/reading';
 import { invoke } from '@tauri-apps/api/core';
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
 import { viewportMedia } from './viewport-media';
@@ -199,8 +200,22 @@ export async function nativeWorkspaces(host: LibraryHost) {
               if (video.target(tabId) === target) video.frames.close(tabId);
             } };
           },
-          async download(profileId: string, id: string, operation: 'play' | 'delete') {
+          async download(profileId: string, id: string, operation: 'play' | 'read' | 'delete') {
             if (!stage || !engine?.ownsProfile(profileId) || !/^[0-9a-f]{32}$/.test(id)) throw Error('Invalid download');
+            if (operation === 'read') {
+              const files = await engine.controller.downloadFiles?.(profileId, [id]);
+              const file = files?.find(row => row.id === id);
+              const format = file && bookFormat(file.fileName);
+              if (!file?.readableInClient || !format || !Number.isSafeInteger(file.receivedBytes) || file.receivedBytes <= 0) {
+                throw Error('Book no longer available');
+              }
+              const state = bookPreferences(engine.readerStorage(profileId, id), 'position');
+              signal.throwIfAborted();
+              if (media) await media.present({ pauseMedia: true, occluded: true }, () => engine.present());
+              else await engine.present();
+              const bytes = await stage.readBook(profileId, id, file.fileName, file.receivedBytes);
+              return { id, name: file.fileName, format, bytes, state, resume: stage.resume };
+            }
             if (operation === 'play') {
               if (media) await media.present({ pauseMedia: true, occluded: true }, () => engine.present());
               else await engine.present();
@@ -208,6 +223,8 @@ export async function nativeWorkspaces(host: LibraryHost) {
             }
             if (operation !== 'delete') throw Error('Operation unavailable');
             await stage.request({ operation: 'deleteDownload', profileId, id });
+            const state = bookPreferences(engine.readerStorage(profileId, id), 'position');
+            await Promise.all([state.clear(), state.direction(undefined)]);
           },
           async close() {
             try { await session?.dispose(); }

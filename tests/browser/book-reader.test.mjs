@@ -290,3 +290,37 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     assert.ok(reads.filter(entry => entry.format === 'pdf').every(entry => entry.range && entry.method === 'GET'));
   }
 });
+
+test('local books use the same six decoders and restore a file position after a cold launch', { timeout: 90000 }, async t => {
+  const server = await createPlayerServer(process.env.MM_WEB_DIST);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.on('pageerror', error => t.diagnostic(error.stack));
+  page.setDefaultTimeout(15000);
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const open = file => page.getByLabel('Media files').setInputFiles(join(process.env.MM_BOOK_FIXTURES ?? '.test-input/books', file));
+  const content = page.locator('.reader-surface');
+  for (const [format, , file, encrypted] of samples) {
+    if (encrypted) continue;
+    await open(file);
+    if (format === 'epub') await page.getByRole('button', { name: 'Table of contents' }).waitFor();
+    else if (format === 'pdf') await content.getByText('The first PDF page').waitFor();
+    else {
+      await content.getByRole('img', { name: 'Page 1', exact: true }).waitFor();
+      assert.equal(await content.evaluate(el => getComputedStyle(el).paddingLeft), '20px');
+      await page.getByRole('button', { name: 'Next page' }).click();
+      await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
+    }
+    await page.getByRole('button', { name: 'Close book' }).click();
+    await content.waitFor({ state: 'detached' });
+  }
+  await page.reload();
+  await open('pages.cbz');
+  await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await content.waitFor({ state: 'detached' });
+});

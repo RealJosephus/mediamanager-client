@@ -15,6 +15,7 @@ import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { nativePlaybackFilters, nativeShaderTarget } from './native-library-playback';
 import { VideoShaderControls } from './video-shader-controls';
+import { BookPicker, LocalReader, type DownloadBook } from './local-reader';
 import { ServerLibrary } from './server-library';
 import { HeadsetOptions } from './headset-options';
 import { NativeTrackMenus } from './native-tracks';
@@ -72,7 +73,8 @@ export function NativePlayerApp() {
   const [entries, setEntries] = useState<ReturnType<WorkspaceCatalog['list']>>([]);
   const [workspace, setWorkspace] = useState<string>();
   const [download, setDownload] = useState<{ resume(): Promise<void> }>();
-  const workspaceVisible = !!workspace && !download;
+  const [reading, setReading] = useState<File | DownloadBook>();
+  const workspaceVisible = !!workspace && !download && !reading;
   useEffect(() => {
     let active = true;
     void nativeWorkspaces(nativeHost).then(result => {
@@ -84,7 +86,7 @@ export function NativePlayerApp() {
   useEffect(() => { if (!state.title) { setSettingsOpen(false); setImmersive(false); } }, [state.title]);
   const { stage, inactive, wake } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
-    if (workspaceVisible) return;
+    if (workspaceVisible || reading) return;
     let active = true;
     let timer: number;
     const poll = async () => {
@@ -103,7 +105,7 @@ export function NativePlayerApp() {
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [libraryOpen, workspaceVisible, download]);
+  }, [libraryOpen, workspaceVisible, download, reading]);
 
   async function command(name: string, args?: Record<string, unknown>) {
     try { setError(''); setState(await panelCommand<Status>(name, args)); return true; }
@@ -148,7 +150,7 @@ export function NativePlayerApp() {
     finally { setSwitching(false); }
   }
   if (libraryOpen === undefined) return <main className="native-stage" aria-busy="true"><Brand /></main>;
-  const libraryActive = libraryOpen && !workspace;
+  const libraryActive = libraryOpen && !workspace && !reading;
   return <>
   <main className="app native-library" hidden={!libraryActive} inert={!libraryActive} style={libraryActive ? safeArea : { display: 'none' }}>
     <header className="top" data-shell="true"><Brand />
@@ -166,13 +168,15 @@ export function NativePlayerApp() {
           } catch (reason) { setError(String(reason)); }
           finally { setSwitching(false); }
         }}>{t('player:openFile')}</button>
+        <BookPicker select={setReading} disabled={switching} />
         {error && <p role="alert" className="error">{error}</p>}
       </section>} />
   </main>
   {workspace && catalog && <BackScope active={workspaceVisible}><WorkspaceStage catalog={catalog} pluginId={workspace} style={safeArea}
-    suspended={!!download} onPlay={resume => { setError(''); setDownload({ resume }); }}
+    suspended={!!download || !!reading} onRead={setReading} onPlay={resume => { setError(''); setDownload({ resume }); }}
     onLeave={() => setWorkspace(undefined)} /></BackScope>}
-  {(download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
+  {reading && <LocalReader host={nativeHost} file={reading} back={() => setReading(undefined)} />}
+  {!reading && (download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     <header className="native-header">
       {state.title ? <h1 title={state.title}>{state.title}</h1> : <Brand />}
@@ -183,7 +187,8 @@ export function NativePlayerApp() {
       <button className="secondary" aria-label={t('library:library')} disabled={switching} onClick={() => void enterLibrary()}>
         <Icon name="film" /><span>{t('library:library')}</span></button>
       <button className="secondary" aria-label={t('player:openFile')} disabled={switching} onClick={() => void command('choose_file')}>
-        <Icon name="folder" /><span>{t('player:openFile')}</span></button></>}
+        <Icon name="folder" /><span>{t('player:openFile')}</span></button>
+      {!state.title && <BookPicker select={setReading} disabled={switching} />}</>}
     </header>
     {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
     {state.title && <button className="secondary native-settings-toggle" id="native-settings-toggle" aria-controls="native-settings"

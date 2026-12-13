@@ -1,4 +1,4 @@
-import type { SourceBookProgressInput } from '@mediamanager/plugin-sdk';
+import type { ScopedStorage, SourceBookManifest, SourceBookProgressInput } from '@mediamanager/plugin-sdk';
 import { colors, type ThemePolarity } from '@mediamanager/design-tokens';
 
 export const readingThemes = ['light', 'sepia', 'dark'] as const;
@@ -89,4 +89,37 @@ export function bookFormat(name: string) {
 
 export function comicChapters(names: readonly string[]): Chapter[] {
   return names.map((name, target) => ({ label: name.replaceAll('\\', '/'), target }));
+}
+
+export function bookPreferences(store: Pick<ScopedStorage, 'get' | 'set' | 'delete'>, key: string, remote = false) {
+  const direction = key + ':direction';
+  return {
+    async read(format: SourceBookManifest['format']): Promise<BookState> {
+      const [position, override] = await Promise.all([store.get(key), store.get(direction)]);
+      const state: BookState = { directionOverride: readDirection(override) };
+      if (position) {
+        const value = JSON.parse(position) as SourceBookProgressInput;
+        const saved = format === 'epub' ? value?.fraction : value?.page;
+        if (typeof saved === 'number' && saved >= 0 && (format === 'epub' ? saved <= 1 : Number.isSafeInteger(saved))) {
+          state.position = saved;
+          state.pendingSync = remote;
+          if (value.finished === true) state.finished = true;
+        }
+      }
+      return state;
+    },
+    direction(value: ReadingDirection | undefined) {
+      if (value === undefined) return store.delete(direction);
+      if (!readDirection(value)) throw Error('Invalid reading direction');
+      return store.set(direction, value);
+    },
+    write(progress: SourceBookProgressInput) {
+      if (progress.fraction !== undefined ? (progress.page !== undefined || !Number.isFinite(progress.fraction) ||
+          progress.fraction < 0 || progress.fraction > 1) :
+          !Number.isSafeInteger(progress.page) || progress.page! < 0) throw Error('Invalid reading position');
+      return store.set(key, JSON.stringify({ page: progress.page, fraction: progress.fraction,
+        finished: !remote && progress.finished === true }));
+    },
+    clear: () => store.delete(key),
+  };
 }

@@ -39,5 +39,7 @@
   "bookmarkError": "The table of contents could not be opened.",
   "search": "Find a chapter",
   "more": "Show more",
-  "noResults": "No matching chapters."
+  "noResults": "No matching chapters.",
+  "file": "Book file",
+  "collection": "Selected books"
 }

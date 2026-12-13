@@ -18,6 +18,8 @@ import { ChoiceMenu } from './selection-controls';
 import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
+import { bookFormat } from '@mediamanager/app-state/reading';
+import { LocalReader, readerExtensions } from './local-reader';
 import { ServerLibrary } from './server-library';
 import './player.css';
 
@@ -41,6 +43,8 @@ function PlayerApp() {
   const session = useRef<FilePlayback | null>(null), operation = useRef<AbortController | null>(null);
   const selection = useRef(0);
   const [connectOnEntry, setConnectOnEntry] = useState(false);
+  const [reading, setReading] = useState<File>();
+  const [books, setBooks] = useState<File[]>([]);
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [titles, setTitles] = useState<ReturnType<typeof groupLocalMedia>>([]), [index, setIndex] = useState(0);
   const [audioIndex, setAudioIndex] = useState(0), [delay, setDelay] = useState(0);
@@ -62,7 +66,17 @@ function PlayerApp() {
     return previous?.destroy().catch(e => setError(String(e)));
   }
   function choose(items: FileList | File[], directory = false) {
-    const selected = groupLocalMedia([...items], directory);
+    if (reading || document.querySelector('dialog[open], .book-reader')) return;
+    const files = Array.from(items);
+    const readable = files.filter(item => bookFormat(item.name));
+    const selected = groupLocalMedia(files.filter(item => !bookFormat(item.name)), directory);
+    if (readable.length && !selected.length && !directory && readable.length === 1) {
+      void stop(); setError(''); setReading(readable[0]); return;
+    }
+    setBooks(readable);
+    if (readable.length && !selected.length) {
+      void stop(); setError(''); setLibraryOpen(false); setTitles([]); setPrepared(undefined); return;
+    }
     if (!selected.length) {
       if (directory || items.length) setError(t(directory ? 'player:emptyFolder' : 'player:subtitlesWithoutVideo'));
       return;
@@ -197,26 +211,32 @@ function PlayerApp() {
   return <div className={'app' + (dragging ? ' dragging' : '')} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
     onDrop={e => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files); }}>
-    <header className="top" data-shell={libraryOpen}><Brand />
+    <header className="top" data-shell={libraryOpen} hidden={!!reading}><Brand />
       <div className="file-actions"><button className="secondary" onClick={() => {
         if (!libraryOpen) { setConnectOnEntry(true); void stop(); }
         setLibraryOpen(!libraryOpen);
       }}>{t(libraryOpen ? 'player:localPlayback' : 'library:library')}</button>
         {file && !libraryOpen && <><button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
           <button className="secondary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:openFiles')}</button></>}</div></header>
-    <input ref={picker} type="file" multiple accept="video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ssif,.ts,.dts,.truehd,.aac,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml" className="hidden"
+    <input ref={picker} type="file" multiple accept={readerExtensions + ",video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ssif,.ts,.dts,.truehd,.aac,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml"} className="hidden"
       aria-label={t('player:mediaFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
     <main>
-      <ServerLibrary foreground={libraryOpen} connectOnEntry={connectOnEntry} files={() => setLibraryOpen(false)} quickStart={<section>
+      {reading && <LocalReader file={reading} back={() => setReading(undefined)} />}
+      <ServerLibrary foreground={libraryOpen && !reading} connectOnEntry={connectOnEntry} files={() => setLibraryOpen(false)} quickStart={<section>
         <Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('player:dropMedia')}</p>
         <button className="primary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
         <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
         {file && <button className="secondary" onClick={() => setLibraryOpen(false)} dir="auto">{file.name}</button>}
         {error && <p role="alert" className="error">{error}</p>}
       </section>} />
-      {!libraryOpen && !file && <section className="empty">
+      {!libraryOpen && !reading && books.length > 0 && <section aria-label={t('reader:collection')} className="book-files">
+        <h2>{t('reader:collection')}</h2>
+        {books.map((item, index) => <button key={index} className="secondary"
+          onClick={() => { void stop(); setReading(item); }}><Icon name="book-open" /><bdi>{item.name}</bdi></button>)}
+      </section>}
+      {!libraryOpen && !reading && !file && <section className="empty">
         <div className="empty-symbol"><Icon name="film" /></div>
         <h1>{t('player:localPlayback')}</h1>
         <p>{t('player:dropMedia')}</p>
@@ -224,7 +244,7 @@ function PlayerApp() {
         <button className="secondary folder-action" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
         {error && <p role="alert" className="error">{error}</p>}
       </section>}
-      {!libraryOpen && file && <div className="content"><section className="now"><h1>{file.name}</h1>
+      {!libraryOpen && !reading && file && <div className="content"><section className="now"><h1>{file.name}</h1>
         <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
           <div className="surface" ref={surface} />
           {phase === 'playing' && <DanmakuPanel stage={stage} media={file} sidecars={title.commentFiles}

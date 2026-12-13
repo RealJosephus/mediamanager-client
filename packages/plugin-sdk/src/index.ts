@@ -1116,7 +1116,7 @@ export interface WorkspaceAction {
   /** A host-confirmed native download, restricted to the last hit in the current document. */
   pageDownload?: { tabId: string; url: string };
   /** Resolved by the host on a user gesture, never by a worker RPC. */
-  download?: { profileId: string; id: string; operation: 'play' | 'delete' };
+  download?: { profileId: string; id: string; operation: 'play' | 'read' | 'delete' };
 }
 
 export interface WorkspaceForm {

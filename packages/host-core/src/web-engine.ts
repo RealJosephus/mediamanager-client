@@ -164,9 +164,45 @@ export async function createWebEngine(transport: WebEngineTransport) {
     if (!data || typeof name !== 'string' || !name || name.startsWith('@host/') || name.length > 512) throw Error('Invalid profile key');
     return data;
   }
-  const shaderWrites = new Map<string, Promise<void>>();
+  const profileWrites = new Map<string, Promise<void>>();
   const removalPending = new Set<string>();
   const revoked = new Set<string>();
+  function readerStorage(profileId: string, id: string) {
+    if (!validId(id)) throw Error('Invalid download');
+    const data = stores.get(profileId);
+    function current() {
+      if (!data || stores.get(profileId) !== data || removalPending.has(profileId)) throw Error('Profile closed');
+      return data;
+    }
+    const key = (part: string) => {
+      if (part !== 'position' && part !== 'position:direction') throw Error('Invalid reader preference');
+      return '@host/reader/' + id + '/' + part;
+    };
+    async function write(name: string, value: string | null) {
+      current();
+      const entry = key(name);
+      if (value && value.length > 512) throw Error('Reader preference too large');
+      const pending = (profileWrites.get(profileId) ?? Promise.resolve()).then(async () => {
+        if (value === null) await current().delete(entry);
+        else await current().set(entry, value);
+        current();
+      });
+      const complete = pending.catch(() => {});
+      profileWrites.set(profileId, complete);
+      try { await pending; }
+      finally { if (complete === profileWrites.get(profileId)) profileWrites.delete(profileId); }
+    }
+    return {
+      async get(name: string) {
+        await profileWrites.get(profileId);
+        const value = await current().get(key(name));
+        current();
+        return value;
+      },
+      set: (name: string, value: string) => write(name, value),
+      delete: (name: string) => write(name, null),
+    };
+  }
   function shaderPreferences(profileId: string) {
     const data = stores.get(profileId);
     function current() {
@@ -175,7 +211,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
     }
     return {
       async read() {
-        await shaderWrites.get(profileId);
+        await profileWrites.get(profileId);
         const text = await current().get(shaderKey);
         current();
         return shaderSettings(text && !revoked.has(profileId) ? JSON.parse(text) : undefined);
@@ -189,18 +225,18 @@ export async function createWebEngine(transport: WebEngineTransport) {
         }
         const text = JSON.stringify(unique);
         if (text.length > 65536) throw Error('Shader settings too large');
-        const pending = (shaderWrites.get(profileId) ?? Promise.resolve()).then(async () => {
+        const pending = (profileWrites.get(profileId) ?? Promise.resolve()).then(async () => {
           if (unique.allowSdr) await current().set(shaderKey, text);
           else await current().delete(shaderKey);
           current();
         });
         const complete = pending.catch(() => {});
-        shaderWrites.set(profileId, complete);
+        profileWrites.set(profileId, complete);
         try {
           await pending;
-          if (unique.allowSdr && complete === shaderWrites.get(profileId)) revoked.delete(profileId);
+          if (unique.allowSdr && complete === profileWrites.get(profileId)) revoked.delete(profileId);
         } finally {
-          if (complete === shaderWrites.get(profileId)) shaderWrites.delete(profileId);
+          if (complete === profileWrites.get(profileId)) profileWrites.delete(profileId);
         }
       },
     };
@@ -291,7 +327,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       if (!profile || profile.builtInDefault) throw Error('Cannot remove this profile');
       removalPending.add(profileId);
       try {
-        await shaderWrites.get(profileId);
+        await profileWrites.get(profileId);
         await transport.request({ operation: 'deleteProfile', profileId });
         for (const [id, view] of tabs) if (view.profileId === profileId) {
           transport.frames?.close(id);
@@ -483,6 +519,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
   return {
     controller: Object.freeze(controller),
     shaderPreferences,
+    readerStorage,
     async downloadTarget(tabId: string, url: string) {
       const current = tab(tabId), hit = hits.get(tabId), address = target(url);
       const permissions = deniedDownloads.get(current.profileId);
