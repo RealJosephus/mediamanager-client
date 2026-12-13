@@ -68,7 +68,7 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
       if (index !== 6) await color(index === 5 ? [0, 255, 0] : [16, 240, 16]);
     }
     if (format === 'epub' || format === 'pdf') {
-      for (const [theme, background] of [['sepia', 'rgb(236, 232, 223)'], ['dark', 'rgb(10, 10, 10)'], ['light', 'rgb(255, 255, 255)']]) {
+      for (const [theme, background] of [['sepia', 'rgb(246, 244, 238)'], ['dark', 'rgb(10, 10, 10)'], ['light', 'rgb(255, 255, 255)']]) {
         const painted = await message(() => page.evaluate(value => window.tvBook.paper(value), theme));
         assert.deepEqual(painted, first);
         assert.equal(await page.locator('main').evaluate(el => getComputedStyle(el).backgroundColor), background);

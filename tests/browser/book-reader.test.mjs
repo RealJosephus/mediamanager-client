@@ -141,10 +141,11 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   assert.match(await first.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /script-src 'none'/u);
   await appearance('Sepia');
   await first.locator('body').evaluate(body => {
-    if (getComputedStyle(body).backgroundColor !== 'rgb(236, 232, 223)') throw new Error('Unstyled chapter');
+    if (getComputedStyle(body).backgroundColor !== 'rgb(246, 244, 238)') throw new Error('Unstyled chapter');
   });
   await page.getByRole('button', { name: 'Full screen', exact: true }).click();
   await page.locator('.book-reader.expanded').waitFor();
+  assert.equal(await page.locator('.reader-controls').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(236, 232, 223)');
   await page.waitForFunction(() => ['.reader-controls', '.book-reader > header'].every(name =>
     getComputedStyle(document.querySelector(name)).opacity === '0'));
   assert.equal(await content.evaluate(el => getComputedStyle(el).cursor), 'none');
@@ -157,7 +158,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await page.locator('.book-reader:not(.expanded)').waitFor();
   await next();
   const second = await chapter('The second chapter');
-  assert.equal(await second.locator('body').evaluate(body => getComputedStyle(body).backgroundColor), 'rgb(236, 232, 223)');
+  assert.equal(await second.locator('body').evaluate(body => getComputedStyle(body).backgroundColor), 'rgb(246, 244, 238)');
   await page.getByText(/^[1-9]\d*% read$/).waitFor();
   await back();
   assert.ok(saves.some(entry => entry.format === 'epub' && entry.body.PlaybackPositionTicks > 0 && entry.body.PlaybackPositionTicks <= 10000000));
