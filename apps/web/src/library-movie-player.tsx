@@ -496,7 +496,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         control(Promise.resolve((controls ?? player).seek(Math.min(state.duration, segment.end))));
       }}>{segment.label || t(skipSegmentLabel[segment.kind])}</button>}
       {phase === 'playing' && !inHeadset && player && <Transport wake={wake} state={live ? { ...state, seekable: false } : state} video={player.video}
-        cuePreview={player.cuePreview} hidePreviews={movie.spoilerHidden} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
+        cuePreview={player.cuePreview} hidePreviews={!live && movie.spoilerHidden} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}
         onSeek={seconds => control(Promise.resolve((controls ?? player).seek(seconds)))}
