@@ -1,0 +1,255 @@
+// @ts-check
+import { checkedId, included, key, libraryView, mediaCard, record, validId } from './presentation-cards.mjs';
+import { fetchSection, fixedBlocks, homeChoices, homePlan, serverBlock, storedType } from './home-layout.mjs';
+import { changes, completeSlots, readSettings } from './presentation-settings.mjs';
+import { fetchLibrary } from './library-query.mjs';
+
+/** @typedef {import('../plugin-sdk/src/index.ts').SourcePresentationContract} Contract */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourcePresentationRequest} Options */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourcePresentation} Presentation */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceMediaCard} Card */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryView} View */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceHomeBlock} Block */
+/** @typedef {Record<string, any>} Row */
+
+/** @param {unknown} version @param {string} minimum */
+function atLeast(version, minimum) {
+  if (typeof version !== 'string' || !/^\d+\.\d+/.test(version)) throw new Error('response');
+  const actual = version.split(/[+-]/)[0]?.split('.').map(Number) ?? [];
+  for (const [index, minor] of minimum.split('.').map(Number).entries()) {
+    const value = actual[index] ?? 0;
+    if (!Number.isSafeInteger(value)) throw new Error('response');
+    if (value !== minor) return value > minor;
+  }
+  return true;
+}
+
+/** @param {unknown} input @returns {Row[]} */
+function list(input) {
+  if (!Array.isArray(input)) throw new Error('response');
+  return input.map(record);
+}
+
+/**
+ * All provider DTOs, including policy, PIN and unknown preference fields, stay inside this instance.
+ * @param {{request(path: string, options?: RequestInit): Promise<Response>; root: URL | string;
+ *   userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
+ * @returns {Omit<Contract, 'hideFromResume'> & Partial<Pick<Contract, 'hideFromResume'>>}
+ */
+export function presentationMethods({ request, userId, root, variant, native, providerIds }) {
+  const accountPath = 'Users/' + encodeURIComponent(checkedId(userId));
+  const homePath = accountPath + '/HomeSections';
+  const displayPath = 'DisplayPreferences/usersettings?' + new URLSearchParams({ UserId: userId, Client: 'emby' });
+  const dictionaryPath = 'usersettings/' + encodeURIComponent(userId);
+  let generation = 0;
+  /** @type {Awaited<ReturnType<typeof load>> | undefined} */
+  let active;
+  /** @type {{revision: string; sources: Row[]; views: View[]; blocks: Row[]; readOnly: boolean} | undefined} */
+  let editor;
+  /** @param {string} path */
+  const get = async path => (await request(path)).json();
+  /** @param {string} path @param {unknown} value */
+  const post = (path, value) => request(path, { method: 'POST', body: JSON.stringify(value) });
+  /** @param {boolean} hidden */
+  async function getViews(hidden) {
+    const params = new URLSearchParams({ UserId: userId, EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop', ImageTypeLimit: '1' });
+    if (hidden) params.set('IncludeHidden', 'true');
+    const page = await get((variant ? accountPath + '/Views' : 'UserViews') + '?' + params);
+    return list(record(page).Items);
+  }
+  async function readAccount() {
+    const user = record(await get(accountPath));
+    if (key(user.Id) !== key(userId)) throw new Error('unauthorized');
+    return { config: record(user.Configuration), policy: record(user.Policy ?? {}) };
+  }
+  /** @param {boolean} dictionary */
+  async function readDisplay(dictionary) {
+    const data = record(await get(dictionary ? dictionaryPath : displayPath));
+    return { data, prefs: dictionary ? data : record(data.CustomPrefs ?? {}) };
+  }
+  /** @param {Row[]} sources @param {Row} config @param {Row} prefs @param {boolean} hidden */
+  function mapViews(sources, config, prefs, hidden) {
+    return sources.flatMap(source => {
+      const view = libraryView(source, config, prefs, variant, root);
+      return view && (hidden || !view.hidden) ? [view] : [];
+    });
+  }
+
+  /** @param {Options} options @param {number} epoch */
+  async function load(options, epoch) {
+    const [{ config, policy }, sources, version] = await Promise.all([
+      readAccount(), getViews(false), native ? undefined : get('System/Info/Public').then(info => record(info).Version),
+    ]);
+    if (epoch !== generation) throw new Error('configuration-changed');
+    const dictionary = variant && atLeast(version, '4.9.0.23');
+    const server = variant && atLeast(version, '4.10.0.4');
+    const supportsNextUpOptions = native || !variant && atLeast(version, '10.9');
+    const [{ prefs }, dynamicRows] = await Promise.all([
+      readDisplay(dictionary),
+      server ? get(homePath + '?' + new URLSearchParams({ displayMode: options.television ? 'tv' : 'mobile,desktop' })).then(list) : [],
+    ]);
+    const views = mapViews(sources, config, prefs, false);
+    const live = policy.EnableLiveTvAccess !== false || policy.IsAdministrator === true;
+    const plan = homePlan({ server, sources, views, variant, options, dynamicRows, prefs, live });
+    const settings = readSettings(config, prefs, variant);
+    /** @type {Presentation} */
+    const model = {
+      revision: String(epoch), administrator: policy.IsAdministrator === true,
+      home: { format: server ? 'dynamic' : 'fixed', sections: plan.sections, allDisabled: plan.allDisabled },
+      library: { views, inlineSpecials: config.DisplaySpecialsWithinSeasons === true,
+        spoilerPolicy: settings.hideSpoilers ? 'hide-unplayed-media-and-overview' : 'none',
+        autoJumpSingleFolder: variant && prefs.enableAutoFolderJumpThrough !== 'false',
+        seriesDisplay: settings.seriesDisplay ?? 'seasons', hideMissingEpisodes: config.DisplayMissingEpisodes !== true },
+      settings,
+    };
+    /** @param {Row} row @param {Card['kind']} [kind] @param {boolean} [canHide] @param {boolean} [episodeImages] */
+    function map(row, kind, canHide = false, episodeImages = true) {
+      const card = mediaCard(row, { root, providerIds, hideSpoilers: settings.hideSpoilers, kind, episodeImages,
+        canDownload: native && policy.EnableContentDownloading !== false, canHide });
+      if (!card || card.missing && model.library.hideMissingEpisodes) return;
+      if (policy.EnableMediaPlayback === false) card.playable = false;
+      return card;
+    }
+    return { model, dictionary, config, prefs, sources, views, settings, server, options, supportsNextUpOptions, plan, map };
+  }
+  /** @param {string} revision */
+  function check(revision) {
+    if (!active || active.model.revision !== revision || revision !== String(generation)) throw new Error('configuration-changed');
+    return active;
+  }
+  /** @type {Contract['presentation']} */
+  async function presentation(options) {
+    const epoch = ++generation;
+    editor = undefined; active = undefined;
+    const result = await load(options, epoch);
+    if (epoch !== generation) throw new Error('configuration-changed');
+    active = result;
+    return result.model;
+  }
+
+  /** @type {Contract['fetchPage']} */
+  const fetchPage = async (revision, sectionId, offset) => {
+    const state = check(revision);
+    const page = await fetchSection({ ...state, root, sectionId, offset, userId, variant, get, map: (row, section) => {
+      const parent = row.TopParentId ?? row.CollectionFolderId;
+      if (parent && state.sources.some(view => included(view, [parent]) && included(view, state.config.LatestItemsExcludes))) return;
+      const resume = ['resume-video', 'resume-audio', 'next-up'].includes(section.kind);
+      const episodeImages = resume ? section.imagePreference === 'primary' ||
+        section.imagePreference === 'auto' && state.settings.useEpisodeImages === true : true;
+      return state.map(row, section.kind === 'active-recordings' ? 'recording' : undefined, variant && resume, episodeImages);
+    } });
+    check(revision);
+    return page;
+  };
+
+  /** @type {Contract['libraryPage']} */
+  const libraryPage = async (revision, query) => {
+    const state = check(revision);
+    const page = await fetchLibrary({ variant, userId, query, get, views: state.views, map: state.map,
+      hideMissing: state.model.library.hideMissingEpisodes, hidePlayed: state.config.HidePlayedInSuggestions === true });
+    check(revision);
+    return page;
+  };
+
+  /** @type {Contract['homeEditor']} */
+  const homeEditor = async revision => {
+    const state = check(revision);
+    const [sources, raw] = await Promise.all([getViews(true), state.server ? get(homePath + '?isEditMode=true').then(list) : []]);
+    const views = mapViews(sources, state.config, state.prefs, true);
+    const fixed = fixedBlocks(state.prefs, variant);
+    const unsafe = raw.some(row => !validId(row.Id)) || new Set(raw.map(row => row.Id)).size !== raw.length;
+    const blocks = state.server ? raw.map((row, i) => serverBlock(validId(row.Id) ? row : { ...row, Id: 'invalid-' + i }, sources))
+      : fixed.rows.map(({ id, value, defaultValue }) => ({ id, value, defaultValue }));
+    const readOnly = state.server ? unsafe : fixed.unsafe;
+    check(revision);
+    editor = { revision, sources, views, blocks: raw, readOnly };
+    return { revision, views, blocks, readOnly, resetsWhenEmpty: state.server, choices: homeChoices(variant, state.server) };
+  };
+
+  /** @param {string} revision @param {Row} updates @param {boolean} [layout] */
+  async function saveDisplay(revision, updates, layout = false) {
+    const state = check(revision), { data, prefs } = await readDisplay(state.dictionary);
+    check(revision);
+    if (Object.keys(updates).some(id => prefs[id] !== state.prefs[id])) throw new Error('configuration-changed');
+    if (state.dictionary) await post(dictionaryPath + '/Partial', updates);
+    else {
+      const slots = !variant && !layout ? completeSlots(prefs, false) : {};
+      await post(displayPath, { ...data, Client: 'emby', CustomPrefs: { ...prefs, ...slots, ...updates } });
+    }
+  }
+
+  /** @type {Contract['editHome']} */
+  const editHome = async (revision, change) => {
+    const state = check(revision), current = editor;
+    if (!current || current.revision !== revision || current.readOnly) throw new Error('configuration-changed');
+    if (!state.server) {
+      if (change.action !== 'replace') throw new Error('unsupported');
+      await saveDisplay(revision, completeSlots(state.prefs, variant, change.values), true);
+    } else {
+      if (change.action === 'replace') throw new Error('unsupported');
+      const raw = list(await get(homePath + '?isEditMode=true'));
+      check(revision);
+      if (JSON.stringify(raw) !== JSON.stringify(current.blocks)) throw new Error('configuration-changed');
+      const id = change.action === 'save' ? change.block.id : change.id;
+      const index = raw.findIndex(row => row.Id === id);
+      if (index < 0 && (change.action !== 'save' || id)) throw new Error('forbidden');
+      if (change.action === 'move') {
+        if (!Number.isInteger(change.index) || change.index < 0 || change.index >= raw.length) throw new Error('request');
+        await post(homePath + '/Move', { Ids: [id], NewIndex: change.index > index ? change.index + 1 : change.index });
+      } else if (change.action === 'delete') await post(homePath + '/Delete', { Ids: [id] });
+      else {
+        const block = change.block, prior = raw[index] ?? {};
+        if (block.value === 'unknown' || !homeChoices(true, true).includes(block.value)) throw new Error('unsupported');
+        const excluded = block.excludedLibraries?.map(value => {
+          const view = current.views.find(item => item.id === value);
+          if (!view) throw new Error('forbidden');
+          return view.id;
+        });
+        const retained = Array.isArray(prior.ExcludedFolders) ? prior.ExcludedFolders.filter((/** @type {string} */ value) =>
+          !current.sources.some(item => included(item, [value]))) : [];
+        const mode = block.viewType === 'spotlight' || block.viewType === 'list' || block.viewType === 'buttons' ? block.viewType : 'cards';
+        await post(homePath, { ...prior, Id: id || null, SectionType: storedType(block.value, true),
+          CustomName: block.title ?? null, ViewType: mode,
+          ImageType: block.imagePreference === 'primary' ? 'Primary' : block.imagePreference === 'thumb' ? 'Thumb' : null,
+          ScrollDirection: block.direction === 'vertical' ? 'Vertical' : block.direction === 'horizontal' ? 'Horizontal' : null,
+          DisplayMode: block.display === 'television' ? 'tv' : block.display === 'standard' ? 'mobile,desktop' : null,
+          IncludeNextUpInResume: block.includeNextUp ?? prior.IncludeNextUpInResume ?? true,
+          ParentId: block.parentId ? checkedId(block.parentId) : null,
+          ExcludedFolders: excluded ? [...excluded, ...retained] : prior.ExcludedFolders ?? [] });
+      }
+    }
+    check(revision);
+    return presentation(state.options);
+  };
+
+  /** @type {Contract['updatePresentation']} */
+  const updatePresentation = async (revision, patch) => {
+    const state = check(revision);
+    const { account, display } = changes({ config: state.config, variant, settings: state.settings, patch,
+      sources: editor?.sources ?? state.sources, views: editor?.views ?? state.views });
+    if (Object.keys(account).length) {
+      const { config } = await readAccount();
+      check(revision);
+      if (Object.keys(account).some(id => JSON.stringify(config[id]) !== JSON.stringify(state.config[id]))) throw new Error('configuration-changed');
+      await post(accountPath + '/Configuration', { ...config, ...account });
+    }
+    if (Object.keys(display).length) await saveDisplay(revision, display);
+    check(revision);
+    const refreshed = await presentation(state.options);
+    if (Object.entries(patch.settings ?? {}).some(([id, value]) => /** @type {Row} */ (refreshed.settings)[id] !== value)) {
+      throw new Error('configuration-changed');
+    }
+    return refreshed;
+  };
+
+  /** @type {Contract['setPlayed']} */
+  const setPlayed = async (itemId, played) => {
+    const path = accountPath + '/PlayedItems/' + encodeURIComponent(checkedId(itemId));
+    await request(path + (variant && !played ? '/Delete' : ''), { method: variant || played ? 'POST' : 'DELETE' });
+  };
+  /** @type {Contract['hideFromResume']} */
+  const hideFromResume = async (itemId, hide) => {
+    await request(accountPath + '/Items/' + encodeURIComponent(checkedId(itemId)) + '/HideFromResume?Hide=' + String(hide), { method: 'POST' });
+  };
+  return { presentation, fetchPage, libraryPage, homeEditor, editHome, updatePresentation, setPlayed, ...variant ? { hideFromResume } : {} };
+}

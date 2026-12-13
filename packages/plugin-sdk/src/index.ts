@@ -1,6 +1,8 @@
 import { fieldValueError, isInputField } from './ui-values.ts';
 
 export type * from './playback-filters.ts';
+import type { SourcePresentationContract } from './presentation.ts';
+export type * from './presentation.ts';
 
 export type PluginSlot = 'source' | 'danmaku' | 'video-mask' | 'spatial-depth' | 'video-shader' | 'playback-filter' | 'workspace';
 
@@ -632,7 +634,7 @@ export interface SourceRealtimeConnection {
   };
 }
 
-export interface SourceSession {
+export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Exposed only when this connection is configured to read comment sidecars. */
   readDanmakuSidecar?(itemId: string, signal?: AbortSignal): Promise<string>;
   readonly serverId: string;

@@ -20,6 +20,7 @@ import {
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
 import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
+import type { SourcePresentationRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest } from '@mediamanager/plugin-sdk';
 import type { SourceRecordingEdit, SourceRecordingScheduleRequest } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
@@ -688,6 +689,46 @@ export function createLibraryHub(
       if (mediaStore) await mediaStore.writeQualityDefaults(encoded);
       else await storageBackend.set('library.quality_defaults_v1', encoded);
       return defaults;
+    },
+    async presentation(slotId: string, options: SourcePresentationRequest) {
+      const session = requirePlayable(slotId).session;
+      if (!session.presentation || !session.fetchPage) throw new Error('unsupported');
+      return session.presentation(options);
+    },
+    async fetchPage(slotId: string, revision: string, sectionId: string, offset: number) {
+      const session = requirePlayable(slotId).session;
+      if (!session.fetchPage) throw new Error('unsupported');
+      return session.fetchPage(revision, sectionId, offset);
+    },
+    async libraryPage(slotId: string, revision: string, query: SourceLibraryRequest) {
+      const session = requirePlayable(slotId).session;
+      if (!session.libraryPage) throw new Error('unsupported');
+      return session.libraryPage(revision, query);
+    },
+    async homeEditor(slotId: string, revision: string) {
+      const session = requirePlayable(slotId).session;
+      if (!session.homeEditor) throw new Error('unsupported');
+      return session.homeEditor(revision);
+    },
+    async editHome(slotId: string, revision: string, change: SourceHomeEdit) {
+      const session = requirePlayable(slotId).session;
+      if (!session.editHome) throw new Error('unsupported');
+      return session.editHome(revision, change);
+    },
+    async updatePresentation(slotId: string, revision: string, patch: SourcePresentationPatch) {
+      const session = requirePlayable(slotId).session;
+      if (!session.updatePresentation) throw new Error('unsupported');
+      return session.updatePresentation(revision, patch);
+    },
+    async setPlayed(slotId: string, itemId: string, played: boolean) {
+      const session = requirePlayable(slotId).session;
+      if (!session.setPlayed) throw new Error('unsupported');
+      await session.setPlayed(itemId, played);
+    },
+    async hideFromResume(slotId: string, itemId: string, hidden: boolean) {
+      const session = requirePlayable(slotId).session;
+      if (!session.hideFromResume) throw new Error('unsupported');
+      await session.hideFromResume(itemId, hidden);
     },
     async liveChannels(slotId: string, offset = 0) {
       const session = liveSession(slotId);

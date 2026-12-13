@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createMemoryBackend, createScopedStorage, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
+import { connectSource as mediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
+import { connectSource as emby } from '../../packages/plugins/source-emby/catalog.mjs';
+
+const user = '1'.repeat(32), a = '2'.repeat(32), b = '3'.repeat(32), song = '4'.repeat(32), set = '5'.repeat(32);
+const show = '6'.repeat(32), episode = '7'.repeat(32);
+const showCard = { Type: 'Episode', Id: episode, Name: 'A new beginning', SeriesId: show, Overview: 'The secret ending.',
+  ParentThumbItemId: show, ParentThumbImageTag: 'safe-show', ImageTags: { Primary: 'ending-frame' }, UserData: { Played: false } };
+type Row = Record<string, any>;
+const defaults = [{ Id: b, Name: 'B', CollectionType: 'movies' }, { Id: a, Name: 'A', CollectionType: 'movies' },
+  { Id: song, Name: 'Sound', CollectionType: 'music' }, { Id: set, Name: 'Sets', CollectionType: 'boxsets' }];
+
+async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof emby, initial: {
+  views?: Row[]; prefs?: Row; config?: Row; version?: string; sections?: Row[];
+  pager?: (path: string, query: URLSearchParams) => Promise<Response> | Response;
+} = {}) {
+  const calls: { path: string; query: URLSearchParams; method: string; body: Row }[] = [];
+  const config: Row = { LatestItemsExcludes: [b], HidePlayedInLatest: true, ProfilePin: 'private-value', ...initial.config };
+  const views = initial.views ?? defaults;
+  const prefs: Row = { ...initial.prefs };
+  const prefix = connect === emby ? '/base/emby/' : '/base/';
+  const session: SourceSession = await connect({ address: 'https://home.invalid/base', username: 'viewer', password: 'pass' },
+    { deviceId: 'home-test', appVersion: '1', locale: 'en-US',
+      storage: createScopedStorage(createMemoryBackend(), 'source-test', 'one'),
+      async fetch(input, init) {
+        const url = new URL(String(input)), path = url.pathname.substring(prefix.length);
+        assert.ok(url.pathname.startsWith(prefix));
+        const query = url.searchParams, body = JSON.parse(String(init?.body || '{}')), method = init?.method ?? 'GET';
+        calls.push({ path, query, method, body });
+        if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'test-token', ServerId: 'server',
+          User: { Id: user, Name: 'Viewer' } });
+        if (method === 'POST' || method === 'DELETE') {
+          if (path === 'DisplayPreferences/usersettings') Object.assign(prefs, body.CustomPrefs);
+          if (path === 'usersettings/' + user + '/Partial') Object.assign(prefs, body);
+          if (path === 'Users/' + user + '/Configuration') Object.assign(config, body);
+          return new Response(null, { status: 204 });
+        }
+        if (path === 'Users/' + user) return Response.json({ Id: user, Configuration: config });
+        if (path === 'System/Info/Public') return Response.json({ Version: initial.version ?? (connect === emby ? '4.9.5.0' : '10.11.0') });
+        if (path === 'UserViews' || path === 'Users/' + user + '/Views') return Response.json({ Items: views });
+        if (path === 'DisplayPreferences/usersettings') return Response.json({ Id: 'display', CustomPrefs: prefs, Client: 'emby' });
+        if (path === 'usersettings/' + user) return Response.json(prefs);
+        if (path.endsWith('/HomeSections')) return Response.json(initial.sections);
+        if (initial.pager) return initial.pager(path, query);
+        if (path.endsWith('/Latest')) return Response.json([{ Id: episode, Type: 'Movie', Name: 'Feature' }]);
+        return Response.json({ Items: [showCard], TotalRecordCount: 1 });
+      } });
+  return { session, calls, prefs, config };
+}
+
+for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin]] as const) {
+  test(name + ' separates ordered navigation, incomplete items, next up and explicit latest parents', async () => {
+    const { session, calls } = await fixture(connect);
+    const model = await session.presentation!({ television: false, maxDaysForNextUp: 0 });
+    assert.deepEqual(model.library.views.map(v => v.id), [b, a, song, set]);
+    assert.deepEqual(model.home.sections.filter(s => s.kind === 'latest').map(s => s.libraryId), [a, song]);
+    assert.equal(calls.some(req => req.path.endsWith('/Items')), false);
+    assert.ok(!JSON.stringify(model).includes('private-value'));
+    for (const section of model.home.sections) {
+      const page = await session.fetchPage!(model.revision, section.id, 0);
+      const { path, query } = calls.at(-1)!;
+      if (section.kind === 'resume-video' || section.kind === 'resume-audio' || section.kind === 'resume-book') {
+        assert.ok(path.endsWith('/Items/Resume'));
+        assert.equal(query.get('MediaTypes'), { 'resume-video': 'Video', 'resume-audio': 'Audio', 'resume-book': 'Book' }[section.kind]);
+        assert.equal(query.has('IncludeItemTypes'), false);
+        assert.match(query.get('EnableImageTypes')!, /Thumb/);
+        if (section.kind === 'resume-video') assert.match(page.entries[0]!.thumbUrl!, /safe-show/);
+      } else if (section.kind === 'next-up') {
+        assert.equal(query.get('EnableResumable'), 'false');
+        assert.equal(query.get('EnableRewatching'), 'false');
+        assert.ok(Math.abs(Date.parse(query.get('NextUpDateCutoff')!) - Date.now()) < 10000);
+      } else if (section.kind === 'latest') {
+        assert.equal(page.entries[0]?.title, 'Feature');
+        assert.equal(query.get('ParentId'), section.libraryId);
+        assert.equal(query.get('IsPlayed'), section.libraryId === a ? 'false' : null);
+      }
+    }
+    await session.libraryPage!(model.revision, { viewId: b, tab: 'movies', offset: 0, limit: 0 });
+    assert.equal(calls.at(-1)?.query.get('ParentId'), b);
+    assert.equal(calls.at(-1)?.query.has('Limit'), false);
+    assert.equal(session.hideFromResume, undefined);
+  });
+
+  test(name + ' preserves custom values and all ten slots when editing a single option', async () => {
+    const { session, calls, prefs } = await fixture(connect, { prefs: {
+      homesection0: 'resume', homesection1: 'resume', homesection3: 'unknown', skipBackLength: 'bad', skipForwardLength: '23500', extra: 'retain',
+    } });
+    const model = await session.presentation!({ television: true });
+    assert.equal(model.settings.skipBackSeconds, 10);
+    assert.equal(model.settings.skipForwardSeconds, 23.5);
+    assert.equal(model.home.sections[0]?.temporary, true);
+    const changed = await session.updatePresentation!(model.revision, { settings: { skipBackSeconds: 12.5 } });
+    assert.equal(changed.settings.skipBackSeconds, 12.5);
+    assert.equal(prefs.skipBackLength, '12500');
+    assert.equal(prefs.skipForwardLength, '23500');
+    assert.equal(Object.keys(prefs).filter(key => key.startsWith('homesection')).length, 10);
+    assert.equal(prefs.homesection3, 'unknown');
+    assert.equal(prefs.extra, 'retain');
+    assert.equal(calls.filter(r => r.method === 'POST' && !r.path.includes('Authenticate')).length, 1);
+    const edit = await session.homeEditor!(changed.revision);
+    assert.equal(edit.blocks.length, 10);
+    assert.equal(edit.blocks[3]?.value, 'unknown');
+    const output = await session.editHome!(edit.revision, { action: 'replace', values: edit.blocks.map(() => 'none') });
+    assert.ok(output.home.allDisabled);
+    assert.equal(output.home.sections.length, 1);
+    assert.equal(prefs.homesection0, 'none');
+    await assert.rejects(session.fetchPage!(model.revision, model.home.sections[0]!.id, 0), /configuration-changed/);
+  });
+}
+
+test('older layouts honor aliases and enabled tabs without leaking unplayed episode art or overwriting other preferences', async () => {
+  const { session, calls, config } = await fixture(emby, { views: [
+    { Id: '8', Guid: b, Name: 'Hidden from latest', CollectionType: 'movies', Subviews: ['movies', 'tags'] },
+    { Id: '7', Guid: a, Name: 'Series', CollectionType: 'tvshows', Subviews: ['series', 'episodes'] },
+  ], prefs: { ['landing-' + b]: 'studios', 'landing-8': 'tags', ['landing-' + a]: 'shows',
+    hideEpisodeSpoilerInfo: 'true', homesection4: 'nextup' } });
+  const result = await session.presentation!({ television: false });
+  assert.equal(result.home.format, 'fixed');
+  assert.equal(result.settings.skipForwardSeconds, 10);
+  assert.deepEqual(result.library.views.map(row => row.defaultLandingTab), ['tags', 'series']);
+  assert.deepEqual(result.home.sections.filter(row => row.kind === 'latest').map(row => row.libraryId), ['7']);
+  const resume = result.home.sections.find(row => row.kind === 'resume-video')!;
+  const cards = await session.fetchPage!(result.revision, resume.id, 0);
+  assert.equal(calls.at(-1)?.query.get('IncludeNextUp'), 'false');
+  assert.doesNotMatch(JSON.stringify(cards), /secret ending|ending-frame/);
+  assert.match(cards.entries[0]?.thumbUrl ?? '', /safe-show/);
+  assert.equal(cards.entries[0]?.canHideFromResume, true);
+  await session.hideFromResume!(episode, true);
+  assert.ok(calls.at(-1)?.path.endsWith('/' + episode + '/HideFromResume'));
+  assert.equal(calls.at(-1)?.query.get('Hide'), 'true');
+  const next = result.home.sections.find(row => row.kind === 'next-up')!;
+  await session.fetchPage!(result.revision, next.id, 0);
+  assert.equal(calls.at(-1)?.query.get('LegacyNextUp'), 'true');
+  const edit = await session.homeEditor!(result.revision);
+  assert.equal(edit.blocks.length, 7);
+  await session.updatePresentation!(result.revision, { excludedViews: ['7'], landing: { '8': 'videos' } });
+  assert.deepEqual(config.LatestItemsExcludes, [a]);
+  assert.deepEqual(calls.find(row => row.path.endsWith('/Partial'))?.body, { ['landing-' + b]: 'videos' });
+});
+
+test('server sections keep stable paging seeds, omit unknown queries and edit only original blocks', async () => {
+  const { session, calls } = await fixture(emby, { version: '4.10.0.4', sections: [
+    { Id: '0', SectionType: 'items', ViewType: 'spotlight', ScrollDirection: 'Vertical' },
+    { Id: '1', SectionType: 'future', ViewType: 'text', TextInfo: { Text: 'Maintenance' } },
+    { Id: '2', SectionType: 'future' }, { Id: '3', SectionType: 'latestmedia', ParentId: b },
+  ] });
+  const result = await session.presentation!({ television: false });
+  assert.equal(result.home.format, 'dynamic');
+  assert.deepEqual(result.home.sections.map(row => row.viewType), ['spotlight', 'text']);
+  assert.equal(calls.at(-1)?.query.get('displayMode'), 'mobile,desktop');
+  const first = result.home.sections[0]!;
+  assert.equal(first.direction, 'vertical');
+  await session.fetchPage!(result.revision, first.id, 0);
+  await session.fetchPage!(result.revision, first.id, 12);
+  await session.fetchPage!(result.revision, result.home.sections[1]!.id, 0);
+  const pages = calls.filter(req => req.path.includes('/Sections/'));
+  assert.equal(pages.length, 2);
+  assert.equal(pages[0]?.query.get('RandomSeed'), pages[1]?.query.get('RandomSeed'));
+  const edit = await session.homeEditor!(result.revision);
+  assert.equal(edit.blocks.length, 4);
+  await session.editHome!(result.revision, { action: 'move', id: '0', index: 2 });
+  assert.deepEqual(calls.find(req => req.path.endsWith('/Move'))?.body, { Ids: ['0'], NewIndex: 3 });
+});
+
+test('late row responses cannot cross a layout revision even when the row ID is reused', async () => {
+  const delayed = Promise.withResolvers<Response>();
+  const { session } = await fixture(mediaManager, { pager: () => delayed.promise });
+  const layout = await session.presentation!({ television: false });
+  const first = session.fetchPage!(layout.revision, layout.home.sections[1]!.id, 0);
+  await session.presentation!({ television: true });
+  delayed.resolve(Response.json({ Items: [showCard] }));
+  await assert.rejects(first, /configuration-changed/);
+});

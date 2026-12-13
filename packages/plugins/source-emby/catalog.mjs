@@ -1,4 +1,5 @@
 // @ts-check
+import { presentationMethods } from '../presentation.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
@@ -657,6 +658,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
             EnableAudioPlaybackTranscoding: policy?.EnableAudioPlaybackTranscoding,
             EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
     })),
+    presentation: presentationMethods({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
+      variant: true, native: false }),
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
       ...liveTv.guide,
       /** @param {string} id */
@@ -1278,6 +1281,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...client.admin,
     realtime: client.realtime,
     ...client.liveTv,
+    ...client.presentation,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     browseMovies: (search, offset, resumeOnly = false) => client.browseMovies(search, offset, resumeOnly),
     /** @param {string} search @param {number} offset */

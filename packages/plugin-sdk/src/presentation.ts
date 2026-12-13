@@ -1,0 +1,192 @@
+import type { SourceCatalogEntry, SourceMediaSegment } from './index.ts';
+
+export type SourceCardKind = 'movie' | 'series' | 'episode' | 'season' | 'video' | 'trailer' | 'collection' | 'playlist'
+  | 'artist' | 'album' | 'track' | 'audiobook' | 'book' | 'photo' | 'photo-album' | 'folder' | 'library' | 'channel' | 'program'
+  | 'recording' | 'genre' | 'tag' | 'studio' | 'person' | 'author';
+export type SourceCardShape = 'poster' | 'landscape' | 'square' | 'list' | 'banner';
+export type SourceLibraryTab = 'movies' | 'series' | 'episodes' | 'suggestions' | 'favorites' | 'collections' | 'genres' | 'studios'
+  | 'playlists' | 'persons' | 'upcoming' | 'tags' | 'albums' | 'album-artists' | 'artists' | 'songs' | 'folders' | 'books'
+  | 'authors' | 'photos' | 'photo-albums' | 'videos' | 'music-videos' | 'mixed' | 'on-now' | 'guide' | 'channels' | 'recordings'
+  | 'schedule' | 'series-timers' | 'audiobooks' | 'trailers';
+export type SourceLibraryKind = 'movies' | 'series' | 'music' | 'books' | 'audiobooks' | 'photos' | 'home-videos' | 'music-videos'
+  | 'collections' | 'playlists' | 'live-tv' | 'folders' | 'mixed';
+export type SourceLibrarySort = 'title' | 'date-added' | 'release' | 'year' | 'rating' | 'recent' | 'duration' | 'random' | 'order';
+
+export interface SourceMediaCard extends SourceCatalogEntry {
+  kind: SourceCardKind;
+  versionId?: string;
+  parentId?: string;
+  seriesId?: string;
+  seriesName?: string;
+  seasonId?: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  episodeNumberEnd?: number;
+  channelId?: string;
+  thumbUrl?: string;
+  backdropUrl?: string;
+  logoUrl?: string;
+  played?: boolean;
+  favorite?: boolean;
+  activityAt?: string;
+  missing?: boolean;
+  spoilerHidden?: boolean;
+  playable: boolean;
+  canDownload?: boolean;
+  canSetPlayed?: boolean;
+  canHideFromResume?: boolean;
+  segments?: readonly SourceMediaSegment[];
+}
+export interface SourceCardPage {
+  entries: readonly SourceMediaCard[];
+  next: number | null;
+  total?: number;
+  start?: number;
+  alphabet?: 'filter' | 'jump';
+}
+
+export interface SourceLibraryView {
+  id: string;
+  name: string;
+  kind: SourceLibraryKind;
+  tabs: readonly SourceLibraryTab[];
+  defaultLandingTab: SourceLibraryTab;
+  defaultSort: SourceLibrarySort;
+  defaultViewShape: SourceCardShape;
+  collectionGrouping: 'server' | 'optional' | 'none';
+  posterUrl?: string;
+  thumbUrl?: string;
+  excludeFromHome: boolean;
+  canHide?: boolean;
+  canGroup?: boolean;
+  hidden?: boolean;
+  grouped?: boolean;
+}
+export interface SourceLibraryViewConfig {
+  views: readonly SourceLibraryView[];
+  spoilerPolicy: 'none' | 'hide-unplayed-media-and-overview';
+  inlineSpecials: boolean;
+  autoJumpSingleFolder: boolean;
+  seriesDisplay: 'episodes' | 'single-season' | 'seasons';
+  hideMissingEpisodes: boolean;
+}
+
+export type SourceHomeKind = 'libraries' | 'resume-video' | 'resume-audio' | 'resume-book' | 'latest' | 'next-up'
+  | 'on-now' | 'active-recordings' | 'collections' | 'playlists' | 'collection' | 'playlist' | 'items'
+  | 'movie-releases' | 'episode-releases' | 'downloads' | 'information';
+export type SourceHomeView = 'spotlight' | 'tiles' | 'buttons' | 'landscape-cards' | 'poster-cards' | 'square-cards'
+  | 'list' | 'text' | 'content' | 'notice';
+export interface SourceHomeSection {
+  id: string;
+  originId: string;
+  kind: SourceHomeKind;
+  title?: string;
+  text?: string;
+  viewType: SourceHomeView;
+  imagePreference: 'auto' | 'thumb' | 'primary';
+  direction: 'auto' | 'horizontal' | 'vertical';
+  libraryId?: string;
+  libraryName?: string;
+  temporary?: boolean;
+}
+export interface SourceHomeLayout {
+  sections: readonly SourceHomeSection[];
+  format: 'fixed' | 'dynamic';
+  allDisabled: boolean;
+}
+export type SourceHomeChoice = SourceHomeKind | 'library-buttons' | 'none' | 'default';
+export interface SourceHomeBlock {
+  id: string;
+  title?: string;
+  value: SourceHomeChoice | 'unknown';
+  defaultValue?: SourceHomeChoice;
+  viewType?: SourceHomeView;
+  imagePreference?: SourceHomeSection['imagePreference'];
+  direction?: SourceHomeSection['direction'];
+  display?: 'always' | 'television' | 'standard';
+  excludedLibraries?: readonly string[];
+  parentId?: string;
+  includeNextUp?: boolean;
+}
+export interface SourceHomeEditor {
+  revision: string;
+  blocks: readonly SourceHomeBlock[];
+  choices: readonly SourceHomeChoice[];
+  views: readonly SourceLibraryView[];
+  readOnly: boolean;
+  resetsWhenEmpty: boolean;
+}
+export type SourceHomeEdit = { action: 'replace'; values: readonly SourceHomeBlock['value'][] }
+  | { action: 'move'; id: string; index: number } | { action: 'delete'; id: string }
+  | { action: 'save'; block: SourceHomeBlock };
+
+export interface SourceDisplaySettings {
+  skipBackSeconds: number;
+  skipForwardSeconds: number;
+  autoplayNext: boolean;
+  hidePlayedInLatest: boolean;
+  useEpisodeImages?: boolean;
+  hideSpoilers?: boolean;
+  showSubtitlesOnSkipBack?: boolean;
+  resumeRewindSeconds?: number;
+  enableFocusPreviews?: boolean;
+  showGuideChannelNumber?: boolean;
+  guideChannelStyle?: 'image' | 'name' | 'both';
+  guideOrder?: 'default' | 'number' | 'recent' | 'name' | 'favorites' | 'favorite-number' | 'favorite-name';
+  audioLanguage?: string;
+  subtitleLanguage?: string;
+  subtitleMode?: 'Default' | 'Always' | 'OnlyForced' | 'None' | 'Smart';
+  playDefaultAudio?: boolean;
+  rememberAudio?: boolean;
+  rememberSubtitles?: boolean;
+  seriesDisplay?: SourceLibraryViewConfig['seriesDisplay'];
+}
+export interface SourcePresentation {
+  revision: string;
+  home: SourceHomeLayout;
+  library: SourceLibraryViewConfig;
+  settings: SourceDisplaySettings;
+  administrator: boolean;
+}
+export interface SourcePresentationRequest {
+  television: boolean;
+  maxDaysForNextUp?: number;
+  enableRewatching?: boolean;
+  overflow?: boolean;
+  locale?: string;
+}
+export interface SourceLibraryRequest {
+  viewId: string;
+  tab: SourceLibraryTab;
+  parentId?: string;
+  offset: number;
+  limit: number;
+  sort?: SourceLibrarySort;
+  descending?: boolean;
+  filters?: {
+    played?: boolean; favorite?: boolean; resumable?: boolean; groupCollections?: boolean;
+    genreId?: string; studioId?: string; tagId?: string; personId?: string; artistId?: string; year?: number; rating?: string; ultraHd?: boolean; hdr?: boolean;
+  };
+  search?: string;
+  letter?: string;
+}
+export interface SourcePresentationPatch {
+  settings?: Partial<SourceDisplaySettings>;
+  orderedViews?: readonly string[];
+  hiddenViews?: readonly string[];
+  excludedViews?: readonly string[];
+  groupedViews?: readonly string[];
+  landing?: Readonly<Record<string, SourceLibraryTab>>;
+}
+
+/** Only data crosses the source boundary. Page plans and authorization remain in the session that issued the revision. */
+export interface SourcePresentationContract {
+  presentation(request: SourcePresentationRequest): Promise<SourcePresentation>;
+  fetchPage(revision: string, sectionId: string, offset: number): Promise<SourceCardPage>;
+  libraryPage(revision: string, query: SourceLibraryRequest): Promise<SourceCardPage>;
+  homeEditor(revision: string): Promise<SourceHomeEditor>;
+  editHome(revision: string, change: SourceHomeEdit): Promise<SourcePresentation>;
+  updatePresentation(revision: string, patch: SourcePresentationPatch): Promise<SourcePresentation>;
+  setPlayed(itemId: string, played: boolean): Promise<void>;
+  hideFromResume(itemId: string, hide: boolean): Promise<void>;
+}

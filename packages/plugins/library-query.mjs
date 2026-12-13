@@ -1,0 +1,104 @@
+// @ts-check
+import { cardPage, checkedId, record } from './presentation-cards.mjs';
+
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryRequest} Query */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryView} View */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceMediaCard} Card */
+/** @typedef {Record<string, any>} Row */
+
+/** @type {Record<View['kind'], string>} */
+const contents = {
+  movies: 'Movie', series: 'Series', music: 'MusicAlbum,MusicArtist,Audio', books: 'Book', audiobooks: 'AudioBook',
+  photos: 'Photo,PhotoAlbum', 'home-videos': 'Video,Photo,PhotoAlbum', 'music-videos': 'MusicVideo',
+  collections: 'BoxSet', playlists: 'Playlist', 'live-tv': 'TvChannel', mixed: '', folders: '',
+};
+/** @type {Partial<Record<Query['tab'], string>>} */
+const itemTypes = {
+  movies: 'Movie', series: 'Series', episodes: 'Episode', collections: 'BoxSet', playlists: 'Playlist', albums: 'MusicAlbum',
+  songs: 'Audio', books: 'Book', photos: 'Photo', 'photo-albums': 'PhotoAlbum', videos: 'Video', 'music-videos': 'MusicVideo',
+  audiobooks: 'AudioBook', trailers: 'Trailer', mixed: 'Movie,Series',
+};
+/** @type {Partial<Record<Query['tab'], [string, Card['kind']]>>} */
+const named = {
+  genres: ['Genres', 'genre'], persons: ['Persons', 'person'], artists: ['Artists', 'artist'],
+  'album-artists': ['Artists/AlbumArtists', 'artist'], authors: ['Persons', 'author'], studios: ['Studios', 'studio'], tags: ['Tags', 'tag'],
+};
+const sorts = { title: 'SortName', 'date-added': 'DateCreated', release: 'PremiereDate', year: 'ProductionYear',
+  rating: 'CommunityRating', recent: 'DatePlayed', duration: 'Runtime', random: 'Random', order: 'IndexNumber' };
+
+/**
+ * @param {{variant: boolean; userId: string; views: View[]; hideMissing: boolean; hidePlayed: boolean;
+ *   query: Query; get(path: string): Promise<any>; map(row: Row, kind?: Card['kind']): Card | undefined}} input
+ * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceCardPage>}
+ */
+export async function fetchLibrary({ variant, userId, views, hideMissing, hidePlayed, query, get, map }) {
+  const view = views.find(row => row.id === query.viewId);
+  if (!view || !view.tabs.includes(query.tab)) throw new Error('forbidden');
+  const { tab, limit, filters = {}, offset, search, letter, descending } = query;
+  const sort = query.sort ?? view.defaultSort;
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 0 ||
+      !Object.hasOwn(sorts, sort) || letter && (sort !== 'title' || !/^[#A-Z]$/.test(letter))) throw new Error('request');
+  const params = new URLSearchParams({
+    UserId: userId, ParentId: checkedId(query.parentId ?? view.id), StartIndex: String(offset),
+    Fields: 'Overview,ProviderIds,ParentId,CanDownload', EnableTotalRecordCount: 'true', EnableUserData: 'true',
+    EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop,Logo', ImageTypeLimit: '1',
+    SortBy: sorts[sort], SortOrder: descending ? 'Descending' : 'Ascending',
+  });
+  if (limit) params.set('Limit', String(limit));
+  if (tab !== 'folders') params.set('Recursive', 'true');
+  if (search?.trim()) params.set('SearchTerm', search.trim());
+  let path = 'Users/' + encodeURIComponent(userId) + '/Items';
+  const group = named[tab];
+  let types = tab === 'videos' && view.kind === 'movies' ? 'Movie' : itemTypes[tab] ?? contents[view.kind];
+  if (group) {
+    path = group[0];
+    if (tab === 'genres' && view.kind === 'music') path = 'MusicGenres';
+    if (tab === 'authors') params.set('PersonTypes', 'Author');
+    if (tab === 'artists' || tab === 'album-artists') types = 'Audio,MusicAlbum';
+    params.set('Fields', 'ItemCounts');
+  } else if (tab === 'folders') types = '';
+  else if (tab === 'upcoming') { path = 'Shows/Upcoming'; types = ''; }
+  else if (tab === 'favorites') params.set('IsFavorite', 'true');
+  else if (tab === 'suggestions') {
+    params.set('SortBy', 'Random');
+    if (hidePlayed) params.set('IsPlayed', 'false');
+  }
+  if (types) params.set('IncludeItemTypes', types);
+  if (hideMissing && types === 'Episode') params.set('IsMissing', 'false');
+  for (const [field, name] of Object.entries({ genreId: 'GenreIds', studioId: 'StudioIds', tagId: 'TagIds', personId: 'PersonIds', artistId: 'ArtistIds' })) {
+    const id = filters[/** @type {keyof typeof filters} */ (field)];
+    if (id !== undefined) params.set(name, checkedId(id));
+  }
+  if (typeof filters.played === 'boolean') params.set('IsPlayed', String(filters.played));
+  if (typeof filters.favorite === 'boolean') params.set('IsFavorite', String(filters.favorite));
+  if (filters.resumable) params.set('Filters', 'IsResumable');
+  if (filters.year !== undefined && Number.isInteger(filters.year)) params.set('Years', String(filters.year));
+  if (filters.rating) params.set('OfficialRatings', filters.rating);
+  if (filters.ultraHd) params.set('Is4K', 'true');
+  if (filters.hdr && variant) params.set('IsHDR', 'true');
+  if (view.collectionGrouping === 'optional' && typeof filters.groupCollections === 'boolean') {
+    params.set('GroupItemsIntoCollections', String(filters.groupCollections));
+  }
+  const alphabetical = sort === 'title' && !['suggestions', 'upcoming'].includes(tab);
+  let start = offset;
+  if (letter && alphabetical) {
+    if (variant) {
+      // A prefix jump changes the window in the full list. The count requests never load a second page of media.
+      const count = async (prefix = '') => {
+        const sizeQuery = new URLSearchParams(params.toString());
+        sizeQuery.set('StartIndex', '0'); sizeQuery.set('Limit', '0');
+        if (prefix) sizeQuery.set('NameStartsWithOrGreater', prefix);
+        const total = record(await get(path + '?' + sizeQuery)).TotalRecordCount;
+        if (!Number.isSafeInteger(total) || total < 0) throw new Error('response');
+        return Number(total);
+      };
+      const total = await count(), rest = letter === '#' || !total ? total : await count(letter);
+      start = Math.max(0, Math.min(total - 1, descending ? rest : total - rest));
+      params.set('StartIndex', String(start));
+    } else if (letter === '#') params.set('NameLessThan', 'A');
+    else params.set('NameStartsWith', letter);
+  }
+  const page = cardPage(await get(path + '?' + params), start, limit, row => map(row, group?.[1]));
+  return { ...page, start, alphabet: alphabetical ? variant ? 'jump' : 'filter' : undefined,
+    next: tab === 'suggestions' || sort === 'random' ? null : page.next };
+}

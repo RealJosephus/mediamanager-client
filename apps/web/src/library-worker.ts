@@ -101,6 +101,14 @@ async function execute(command: LibraryRequest) {
     case 'syncClock': return hub.syncClock(...command.args);
     case 'sendSyncAction': return hub.sendSyncAction(...command.args);
     case 'decodeSyncEvent': return hub.decodeSyncEvent(...command.args);
+    case 'presentation': return hub.presentation(...command.args);
+    case 'fetchPage': return hub.fetchPage(...command.args);
+    case 'libraryPage': return hub.libraryPage(...command.args);
+    case 'homeEditor': return hub.homeEditor(...command.args);
+    case 'editHome': return hub.editHome(...command.args);
+    case 'updatePresentation': return hub.updatePresentation(...command.args);
+    case 'setPlayed': return hub.setPlayed(...command.args);
+    case 'hideFromResume': return hub.hideFromResume(...command.args);
     case 'liveChannels': return hub.liveChannels(...command.args);
     case 'livePrograms': return hub.livePrograms(...command.args);
     case 'prepareLiveChannel': return hub.prepareLiveChannel(...command.args);

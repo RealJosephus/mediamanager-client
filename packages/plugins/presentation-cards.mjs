@@ -1,0 +1,189 @@
+// @ts-check
+
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceMediaCard} Card */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryView} View */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryTab} Tab */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceCardPage} Page */
+/** @typedef {Record<string, any>} Row */
+
+/** @param {unknown} id @returns {id is string} */
+export function validId(id) {
+  return typeof id === 'string' && id.length > 0 && id.length <= 512 && !/[/\\?#\s\x00-\x1f]/.test(id) && id !== '.' && id !== '..';
+}
+/** @param {unknown} id */
+export function checkedId(id) {
+  if (validId(id)) return id;
+  throw new Error('response');
+}
+/** @param {unknown} value */
+export function key(value) {
+  return typeof value === 'string' && /^[a-f\d-]{32,36}$/i.test(value) ? value.replaceAll('-', '').toLowerCase() : value;
+}
+/** @param {Row} row @param {unknown} list */
+export function included(row, list) {
+  return Array.isArray(list) && list.some(id => validId(id) && [row.Id, row.Guid, row.DisplayParentId].some(value => key(id) === key(value)));
+}
+/** @param {unknown} value */
+export function record(value) {
+  if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error('response');
+  return /** @type {Row} */ (value);
+}
+
+/** @type {Record<string, View['kind']>} */
+const libraries = { movies: 'movies', tvshows: 'series', music: 'music', books: 'books', audiobooks: 'audiobooks',
+  photos: 'photos', homevideos: 'home-videos', musicvideos: 'music-videos', boxsets: 'collections', playlists: 'playlists',
+  livetv: 'live-tv', folders: 'folders', mixed: 'mixed' };
+
+/** @type {Record<View['kind'], Tab[]>} */
+const tabs = {
+  movies: ['movies', 'suggestions', 'favorites', 'collections', 'genres', 'studios', 'playlists', 'persons'],
+  series: ['series', 'suggestions', 'upcoming', 'genres', 'studios', 'episodes', 'collections', 'playlists', 'persons'],
+  music: ['albums', 'suggestions', 'album-artists', 'artists', 'playlists', 'songs', 'genres', 'collections'],
+  books: ['folders', 'books', 'authors', 'suggestions', 'genres', 'collections', 'favorites'],
+  audiobooks: ['audiobooks', 'authors', 'genres', 'folders'],
+  photos: ['folders', 'photos', 'photo-albums'], 'home-videos': ['folders', 'photos', 'photo-albums', 'videos'],
+  'music-videos': ['folders', 'suggestions', 'music-videos', 'playlists'],
+  collections: ['collections', 'favorites', 'genres'], playlists: ['playlists', 'favorites'],
+  mixed: ['folders', 'suggestions', 'mixed', 'collections', 'playlists'], folders: ['folders'],
+  'live-tv': ['on-now', 'guide', 'channels', 'recordings', 'schedule', 'series-timers'],
+};
+/** @type {Partial<Record<View['kind'], Tab[]>>} */
+const variantTabs = {
+  movies: ['videos', 'suggestions', 'trailers', 'favorites', 'collections', 'genres', 'tags', 'studios', 'playlists', 'folders', 'persons'],
+  series: ['series', 'suggestions', 'upcoming', 'favorites', 'collections', 'genres', 'tags', 'studios', 'episodes', 'folders', 'playlists'],
+  music: ['albums', 'suggestions', 'album-artists', 'artists', 'playlists', 'songs', 'genres', 'tags', 'collections', 'folders'],
+  books: ['books', 'collections', 'genres', 'tags', 'folders'],
+  mixed: ['mixed', 'videos', 'series', 'photos', 'favorites', 'collections', 'genres', 'tags', 'studios', 'playlists', 'folders'],
+};
+
+/** @param {Tab} tab @param {boolean} variant */
+export function tabName(tab, variant) {
+  return tab === 'on-now' ? variant ? 'suggestions' : 'programs' : tab === 'series-timers' ? variant ? 'series' : 'seriestimers'
+    : tab === 'mixed' && variant ? 'moviesshows' : tab.replaceAll('-', '');
+}
+
+/** @param {Row} row @param {boolean} variant @returns {Tab[]} */
+function enabledTabs(row, variant) {
+  const kind = Object.hasOwn(libraries, row.CollectionType) ? libraries[row.CollectionType] : 'mixed';
+  const options = variant ? variantTabs[kind ?? 'mixed'] ?? tabs[kind ?? 'mixed'] : tabs[kind ?? 'mixed'];
+  if (!variant || !Array.isArray(row.Subviews)) return options;
+  const available = new Set(row.Subviews.map((/** @type {unknown} */ value) => String(value).toLowerCase()));
+  return options.filter(tab => {
+    if (kind === 'series' && ['suggestions', 'upcoming', 'favorites'].includes(tab)) return true;
+    if (kind === 'movies' && ['suggestions', 'trailers'].includes(tab)) return true;
+    if (tab === 'mixed') return available.has('movies') && available.has('series');
+    if (tab === 'series' && available.has('movies')) return false;
+    if (tab === 'videos' && available.has('movies')) return !available.has('series') || kind === 'movies';
+    return available.has(tabName(tab, variant));
+  });
+}
+
+/** @param {URL | string} root @param {unknown} id @param {string} type @param {unknown} tag @param {number} width */
+function image(root, id, type, tag, width) {
+  if (!validId(id) || typeof tag !== 'string' || !tag.trim()) return;
+  const path = 'Items/' + encodeURIComponent(id) + '/Images/' + type + (type === 'Backdrop' ? '/0' : '');
+  const url = new URL(path, root);
+  url.searchParams.set('tag', tag);
+  url.searchParams.set('maxWidth', String(width));
+  return url.href;
+}
+
+/** @param {Row} row @param {Row} config @param {Row} prefs @param {boolean} variant @param {URL | string} root @returns {View | undefined} */
+export function libraryView(row, config, prefs, variant, root) {
+  const id = checkedId(row.Id);
+  if (typeof row.Name !== 'string') throw new Error('response');
+  const kind = (Object.hasOwn(libraries, row.CollectionType) && libraries[row.CollectionType]) || 'mixed';
+  const available = enabledTabs(row, variant);
+  if (!available.length) return;
+  const prefIds = kind === 'live-tv' ? ['livetv'] : variant && validId(row.Guid) ? [row.Guid, id] : [id];
+  const landing = prefIds.map(raw => {
+    const saved = prefs['landing-' + raw] ?? prefs['landing-' + key(raw)];
+    const candidate = saved === 'shows' ? 'series' : kind === 'movies' && variant && saved === 'movies' ? 'videos' : saved;
+    return available.find(tab => tabName(tab, variant) === candidate);
+  }).find(Boolean);
+  return { id, kind, name: row.Name, tabs: available, defaultLandingTab: landing ?? /** @type {Tab} */ (available[0]),
+    defaultSort: 'title', defaultViewShape: kind === 'music' || kind === 'audiobooks' ? 'square'
+      : ['home-videos', 'photos', 'live-tv', 'music-videos'].includes(kind) ? 'landscape' : 'poster',
+    collectionGrouping: ['movies', 'series', 'mixed'].includes(kind) ? variant ? 'optional' : 'server' : 'none',
+    posterUrl: image(root, id, 'Primary', row.ImageTags?.Primary, 720),
+    thumbUrl: image(root, id, 'Thumb', row.ImageTags?.Thumb, 720) ?? image(root, id, 'Backdrop', row.BackdropImageTags?.[0], 720),
+    excludeFromHome: included(row, config.LatestItemsExcludes),
+    canHide: variant || row.Type === 'Channel' || ['collections', 'playlists'].includes(kind),
+    canGroup: !variant && ['movies', 'series', 'mixed'].includes(kind), grouped: included(row, config.GroupedFolders),
+    hidden: included(row, config.MyMediaExcludes) };
+}
+
+/** @type {Record<string, Card['kind']>} */
+export const cardKinds = {
+  Movie: 'movie', Series: 'series', Episode: 'episode', Season: 'season', Video: 'video', Trailer: 'trailer', MusicVideo: 'video',
+  BoxSet: 'collection', Playlist: 'playlist', MusicArtist: 'artist', MusicAlbum: 'album', Audio: 'track', AudioBook: 'audiobook',
+  Book: 'book', Photo: 'photo', PhotoAlbum: 'photo-album', Folder: 'folder', CollectionFolder: 'library', UserView: 'library',
+  TvChannel: 'channel', LiveTvChannel: 'channel', Program: 'program', LiveTvProgram: 'program', Recording: 'recording',
+  Genre: 'genre', MusicGenre: 'genre', Tag: 'tag', Studio: 'studio', Person: 'person', Author: 'author',
+};
+/** @param {unknown} ticks */
+function seconds(ticks) { return typeof ticks === 'number' && Number.isFinite(ticks) && ticks > 0 ? ticks / 10000000 : 0; }
+/** @param {unknown} id */
+function optionalId(id) { return validId(id) ? id : undefined; }
+/** @param {unknown} value */
+function integer(value) { return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined; }
+
+/**
+ * Remove spoilers before serializing the result, including images used by previews and accessibility summaries.
+ * @param {Row} row
+ * @param {{ root: URL | string; hideSpoilers?: boolean; episodeImages?: boolean; canHide?: boolean; canDownload?: boolean;
+ *   kind?: Card['kind']; providerIds?: (raw: Row | undefined) => Card['providerIds'] }} options
+ * @returns {Card | undefined}
+ */
+export function mediaCard(row, options) {
+  if (!row || row.PlayAccess === 'None' || row.IsPlaceHolder && !row.IsMissing) return;
+  const id = checkedId(row.Id), { root } = options;
+  const kind = options.kind ?? (Object.hasOwn(cardKinds, row.Type) ? cardKinds[row.Type] : row.IsFolder ? 'folder' : undefined);
+  if (!kind) return;
+  const played = row.UserData?.Played, hide = !!options.hideSpoilers && kind === 'episode' && played !== true;
+  const wide = image(root, row.ParentThumbItemId, 'Thumb', row.ParentThumbImageTag, 960)
+    ?? image(root, row.ParentBackdropItemId, 'Backdrop', row.ParentBackdropImageTags?.[0], 960)
+    ?? image(root, row.SeriesId, 'Primary', row.SeriesPrimaryImageTag, 560);
+  const own = hide ? undefined : image(root, id, 'Primary', row.ImageTags?.Primary, 560);
+  const backdrop = hide ? undefined : image(root, id, 'Backdrop', row.BackdropImageTags?.[0], 1600);
+  const thumb = hide ? undefined : image(root, id, 'Thumb', row.ImageTags?.Thumb, 960) ?? backdrop ?? own;
+  const video = ['movie', 'episode', 'video', 'trailer', 'recording'].includes(kind);
+  const missing = row.IsMissing === true || row.LocationType === 'Virtual';
+  const activity = row.UserData?.LastPlayedDate ?? row.DatePlayed;
+  const name = typeof row.Name === 'string' && row.Name.trim() ? row.Name : undefined;
+  const episodeNumber = integer(row.IndexNumber), seasonNumber = integer(row.ParentIndexNumber);
+  if (!name && (kind !== 'episode' || episodeNumber === undefined)) return;
+  const seriesId = optionalId(row.SeriesId);
+  return {
+    id, kind, title: name ?? 'S' + String(seasonNumber ?? 0).padStart(2, '0') + 'E' + String(episodeNumber).padStart(2, '0'),
+    overview: !hide && typeof row.Overview === 'string' ? row.Overview : '',
+    position: seconds(row.UserData?.PlaybackPositionTicks), duration: seconds(row.RunTimeTicks),
+    activityAt: typeof activity === 'string' && Number.isFinite(Date.parse(activity)) ? new Date(activity).toISOString() : undefined,
+    year: integer(row.ProductionYear), premiereDate: typeof row.PremiereDate === 'string' ? row.PremiereDate : undefined,
+    versionId: optionalId(row.MediaSourceId ?? row.UserData?.MediaSourceId ?? row.MediaSources?.[0]?.Id),
+    parentId: optionalId(row.ParentId), seriesId, seasonId: optionalId(row.SeasonId), channelId: optionalId(row.ChannelId),
+    seriesName: typeof row.SeriesName === 'string' ? row.SeriesName : undefined,
+    seasonNumber, episodeNumber, episodeNumberEnd: integer(row.IndexNumberEnd),
+    unplayedCount: integer(row.UserData?.UnplayedItemCount), played: typeof played === 'boolean' ? played : undefined,
+    favorite: typeof row.UserData?.IsFavorite === 'boolean' ? row.UserData.IsFavorite : undefined,
+    posterUrl: own ?? wide, thumbUrl: kind === 'episode' && !options.episodeImages ? wide ?? thumb : thumb ?? wide,
+    backdropUrl: backdrop ?? wide, logoUrl: hide ? undefined : image(root, id, 'Logo', row.ImageTags?.Logo, 800),
+    spoilerHidden: hide, missing, providerIds: options.providerIds?.(row.ProviderIds),
+    playable: !missing && !row.IsFolder && (video || ['track', 'audiobook', 'channel'].includes(kind)),
+    canDownload: !!options.canDownload && !missing && row.CanDownload !== false && (video || ['track', 'audiobook', 'book'].includes(kind)),
+    canSetPlayed: !missing && (video || ['series', 'season', 'track', 'audiobook'].includes(kind)), canHideFromResume: options.canHide === true,
+  };
+}
+
+/** @param {unknown} response @param {number} offset @param {number} limit @param {(row: Row) => Card | undefined} map @returns {Page} */
+export function cardPage(response, offset, limit, map) {
+  const page = record(response);
+  if (!Array.isArray(page.Items)) throw new Error('response');
+  const total = integer(page.TotalRecordCount), count = page.Items.length, end = offset + count;
+  const entries = page.Items.flatMap(row => {
+    const item = map(row);
+    return item ? [item] : [];
+  });
+  const more = total !== undefined ? end < total : limit > 0 && count >= limit;
+  return { entries, next: count && more ? end : null, total };
+}
