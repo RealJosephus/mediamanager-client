@@ -122,15 +122,20 @@ export type SourceHomeEdit = { action: 'replace'; values: readonly SourceHomeBlo
   | { action: 'move'; id: string; index: number } | { action: 'delete'; id: string }
   | { action: 'save'; block: SourceHomeBlock };
 
-export interface SourceDisplaySettings {
+export type SegmentAction = 'never' | 'ask' | 'automatic';
+export type SegmentSettings = Partial<Record<`${SourceMediaSegment['kind']}Skip`, SegmentAction>>;
+export interface SourcePlaybackSettings extends SegmentSettings {
   skipBackSeconds: number;
   skipForwardSeconds: number;
+  showSubtitlesOnSkipBack?: boolean;
+}
+export interface SourceDisplaySettings extends SourcePlaybackSettings {
   autoplayNext: boolean;
   hidePlayedInLatest: boolean;
   useEpisodeImages?: boolean;
   hideSpoilers?: boolean;
   logoAsTitle?: boolean;
-  showSubtitlesOnSkipBack?: boolean;
+  segmentStorage?: 'account' | 'device';
   resumeRewindSeconds?: number;
   enableFocusPreviews?: boolean;
   showGuideChannelNumber?: boolean;

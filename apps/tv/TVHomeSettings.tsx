@@ -1,6 +1,6 @@
 import { useVideoPreferences, deviceVideoOptions } from '@mediamanager/app-state/video';
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
-import { displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved,
+import { segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved,
   useHomeEditor, viewChanges } from '@mediamanager/app-state/home-editor';
 import type { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -122,6 +122,10 @@ function SettingsPanel({ account, editor, controller, panel, dirty, changed, ask
           <TextInput className="text-ink bg-stage rounded-lg p-3 text-xl border-2 border-transparent focus:border-white"
             accessibilityLabel={t(`catalog:${name}` as const)} value={values[name]} onChangeText={value => display({ [name]: value })} />
         </View>)}
+        {values.segmentStorage && <Text className="text-ink text-xl">{t(values.segmentStorage === 'account' ? 'catalog:accountSegments' : 'catalog:deviceSegments')}</Text>}
+        {segmentFields.map(name => values[name] && <TVChoices key={name} label={t(`catalog:${name}` as const)}
+          disabled={saving} selected={[String(values[name])]} choices={segmentActions.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+          choose={value => display({ [name]: value })} />)}
         {durationFields.map(name => values[name] !== undefined && <TVChoices key={name} label={t(`catalog:${name}` as const)} disabled={saving}
           selected={[String(values[name])]} choices={durationOptions(name, values[name]!).map(n => ({ value: String(n), label: String(n) }))}
           choose={value => display({ [name]: Number(value) })} />)}

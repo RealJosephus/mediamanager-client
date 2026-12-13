@@ -200,9 +200,10 @@ function readMarkers(entries, duration) {
       if (marker.type === chapter.type) break;
       if (marker.type === rule.end && marker.time > chapter.time) { end = marker.time; break; }
     }
+    const inferredEnd = end === undefined;
     end = end ?? chapters[index + 1]?.time ?? duration;
     if (duration > 0) end = Math.min(end, duration);
-    return end > chapter.time ? [{ kind: rule.kind, start: chapter.time, end }] : [];
+    return end > chapter.time ? [{ kind: rule.kind, start: chapter.time, end, ...(inferredEnd && { inferredEnd }) }] : [];
   });
 }
 

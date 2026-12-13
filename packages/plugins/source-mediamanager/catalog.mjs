@@ -235,7 +235,7 @@ function readMediaSegments(payload, duration) {
     if (!kind || row.StartTicks == null || !Number.isSafeInteger(rawStart) || rawStart < 0 || !Number.isSafeInteger(rawEnd)) return [];
     const start = seconds(rawStart), end = duration > 0 ? Math.min(duration, seconds(rawEnd)) : seconds(rawEnd);
     return end > start ? [{ kind, start, end }] : [];
-  }).sort((a, b) => a.start - b.start);
+  });
 }
 
 /**
@@ -301,9 +301,9 @@ function createRequest(root, authorization, transport, currentToken = () => '') 
 
 /**
  * A signed-in source owns one server, one user's token and the reverse proxy base path.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, version: string, transport?: typeof fetch }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, version: string, deviceStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, transport?: typeof fetch }} input
  */
-export async function connectCatalog({ address, username, password, deviceId, version, loginSnapshot, transport = fetch }) {
+export async function connectCatalog({ address, username, password, deviceId, version, loginSnapshot, transport = fetch, deviceStorage }) {
   const root = serverRoot(address);
   let token = '';
   const request = createRequest(root, authorizationHeader(deviceId, version), transport, () => token);
@@ -558,7 +558,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     const url = new URL('Items/' + encodeURIComponent(versionId) + '/Download', root);
     return { url: url.href, headers: { authorization: authorizationHeader(deviceId, version) + ', Token="' + token + '"' } };
   }
-  const videos = videoLibrary({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
+  const videos = videoLibrary({ request, deviceStorage: deviceStorage, userId: String(login.User.Id), root, providerIds: extractProviderIds,
       variant: false, native: true, token: () => token,
     isId: id => guid.test(id), chapters: movieChapters, spatial: videoMetadata,
     segments: readMediaSegments, preview: readTrickplay });
@@ -1590,7 +1590,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
-  const client = await connectCatalog({ address, username, password, deviceId: context.deviceId, version: context.appVersion, loginSnapshot, transport: context.fetch });
+  const client = await connectCatalog({ address, username, password, deviceId: context.deviceId, version: context.appVersion, loginSnapshot, transport: context.fetch, deviceStorage: context.storage });
   if (!restored) {
     try { await client.persistSession(context.storage); }
     catch (error) { await client.signOut().catch(() => undefined); throw error; }

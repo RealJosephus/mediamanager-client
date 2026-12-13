@@ -1,6 +1,6 @@
 import { useVideoPreferences, deviceVideoOptions } from '@mediamanager/app-state/video';
 import type { AccountHome, LibraryHome } from '@mediamanager/app-state/home';
-import { displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved, useHomeEditor, viewChanges } from '@mediamanager/app-state/home-editor';
+import { segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved, useHomeEditor, viewChanges } from '@mediamanager/app-state/home-editor';
 import type { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
@@ -172,6 +172,9 @@ export function DisplaySettings({ values, change }: { values: SourceDisplaySetti
         <SettingSwitch key={name} label={t(`catalog:${name}` as const)} checked={!!values[name]} onChange={value => change({ [name]: value })} />)}
     {(['audioLanguage', 'subtitleLanguage'] as const).map(name => values[name] !== undefined && <label key={name}>{t(`catalog:${name}` as const)}
       <input value={values[name]} onChange={event => change({ [name]: event.target.value })} /></label>)}
+    {values.segmentStorage && <h3>{t(values.segmentStorage === 'account' ? 'catalog:accountSegments' : 'catalog:deviceSegments')}</h3>}
+    {segmentFields.map(name => values[name] && <ChoiceMenu<string> key={name} label={t(`catalog:${name}` as const)} value={values[name]}
+      choices={segmentActions.map(value => ({ value, label: t(`catalog:${value}` as const) }))} onChange={value => change({ [name]: value })} />)}
     {durationFields.map(name => values[name] !== undefined &&
       <ChoiceMenu<number> key={name} label={t(`catalog:${name}` as const)} value={values[name]}
         choices={durationOptions(name, values[name]!).map(value => ({ value, label: String(value) }))} onChange={value => change({ [name]: value })} />)}

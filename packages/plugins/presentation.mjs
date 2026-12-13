@@ -1,6 +1,7 @@
 // @ts-check
 import { checkedId, included, key, libraryView, mediaCard, record, validId } from './presentation-cards.mjs';
 import { fetchSection, fixedBlocks, homeChoices, homePlan, serverBlock, storedType } from './home-layout.mjs';
+import { actionChanges, readActions, saveActions } from './segment-preferences.mjs';
 import { changes, completeSlots, readSettings } from './presentation-settings.mjs';
 import { searchable, searchItems } from './search-query.mjs';
 import { playlistMethods } from './playlists.mjs';
@@ -35,10 +36,11 @@ function list(input) {
 /**
  * All provider DTOs, including policy, PIN and unknown preference fields, stay inside this instance.
  * @param {{request(path: string, options?: RequestInit): Promise<Response>; root: URL | string;
+ *   deviceStorage?: import('../plugin-sdk/src/index.ts').ScopedStorage;
  *   onModel?(model: Presentation, config: Row, policy: Row): void; userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
  * @returns {Omit<Contract, 'hideFromResume'> & Partial<Pick<Contract, 'hideFromResume'>>}
  */
-export function presentationMethods({ request, userId, root, variant, native, providerIds, onModel }) {
+export function presentationMethods({ request, userId, root, variant, native, providerIds, onModel, deviceStorage }) {
   const accountPath = 'Users/' + encodeURIComponent(checkedId(userId));
   const homePath = accountPath + '/HomeSections';
   const displayPath = 'DisplayPreferences/usersettings?' + new URLSearchParams({ UserId: userId, Client: 'emby' });
@@ -94,6 +96,10 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const live = policy.EnableLiveTvAccess !== false || policy.IsAdministrator === true;
     const plan = homePlan({ server, sources, views, variant, options, dynamicRows, prefs, live });
     const settings = readSettings(config, prefs, variant, options.locale);
+    if (variant || deviceStorage) {
+      Object.assign(settings, await readActions(config, variant, deviceStorage));
+      settings.segmentStorage = variant ? 'account' : 'device';
+    }
     /** @type {Presentation} */
     const model = {
       playlists: policy.IsDisabled !== true,
@@ -249,8 +255,13 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   /** @type {Contract['updatePresentation']} */
   const updatePresentation = async (revision, patch) => {
     const state = check(revision);
-    const { account, display } = changes({ config: state.config, variant, settings: state.settings, patch,
+    const settings = { ...patch.settings };
+    /** @type {Row} */
+    const modes = {};
+    const device = actionChanges(state.settings, settings, modes);
+    const { account, display } = changes({ config: state.config, variant, settings: state.settings, patch: { ...patch, settings },
       sources: editor?.sources ?? state.sources, views: editor?.views ?? state.views });
+    Object.assign(account, modes);
     if (Object.keys(account).length) {
       const { config } = await readAccount();
       check(revision);
@@ -258,6 +269,11 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       await post(accountPath + '/Configuration', { ...config, ...account });
     }
     if (Object.keys(display).length) await saveDisplay(revision, display);
+    if (Object.keys(device).length) {
+      check(revision);
+      if (!deviceStorage) throw Error('unsupported');
+      await saveActions(state.settings, device, deviceStorage);
+    }
     check(revision);
     const refreshed = await presentation(state.options);
     if (Object.entries(patch.settings ?? {}).some(([id, value]) => /** @type {Row} */ (refreshed.settings)[id] !== value)) {

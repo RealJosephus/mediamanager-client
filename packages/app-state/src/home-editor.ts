@@ -67,6 +67,8 @@ export function useHomeEditor(client: HomeClient, home: LibraryHome, account: Ac
 
 export const displayToggles = ['autoplayNext', 'hidePlayedInLatest', 'useEpisodeImages', 'hideSpoilers', 'logoAsTitle', 'enableFocusPreviews',
   'showSubtitlesOnSkipBack', 'playDefaultAudio', 'rememberAudio', 'rememberSubtitles', 'showGuideChannelNumber'] as const;
+export const segmentFields = ['introSkip', 'outroSkip', 'recapSkip', 'previewSkip', 'commercialSkip'] as const;
+export const segmentActions = ['never', 'ask', 'automatic'] as const;
 export const displayMenus = {
   seriesDisplay: ['episodes', 'single-season', 'seasons'], guideChannelStyle: ['image', 'name', 'both'],
   guideOrder: ['default', 'number', 'recent', 'name', 'favorites', 'favorite-number', 'favorite-name'],

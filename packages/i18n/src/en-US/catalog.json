@@ -171,5 +171,15 @@
   "itemPosition": "Playlist position",
   "playlistUnavailable": "This item cannot be opened here.",
   "showingOne": "Showing 1 item",
-  "playlistPermission": "You do not have permission to change this playlist."
+  "playlistPermission": "You do not have permission to change this playlist.",
+  "introSkip": "Intros",
+  "outroSkip": "Credits",
+  "commercialSkip": "Commercials",
+  "previewSkip": "Previews",
+  "recapSkip": "Recaps",
+  "never": "Off",
+  "ask": "Show skip button",
+  "automatic": "Skip automatically",
+  "accountSegments": "Skip segments for this account",
+  "deviceSegments": "Skip segments on this device for this account"
 }

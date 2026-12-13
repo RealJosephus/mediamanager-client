@@ -380,3 +380,39 @@ test('native transfer credentials target the selected backing original and never
   const other = await fixture(jellyfin);
   assert.equal(other.session.downloadSource, undefined);
 });
+
+for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
+  test(label + ' applies segment choices at the correct scope and binds them to the selected edition', async () => {
+    const { session, calls, config } = await fixture(connect, {
+      pager(path) {
+        if (path === 'Users/' + user + '/Items/' + a) return Response.json({ Id: a, Name: 'Film', Type: 'Movie', RunTimeTicks: 1e9,
+          HasSegments: true, MediaSources: [{ Id: a }], Chapters: [
+            { MarkerType: 'IntroStart', StartPositionTicks: 1e7 }, { MarkerType: 'IntroEnd', StartPositionTicks: 6e7 },
+            { MarkerType: 'CreditsStart', StartPositionTicks: 7e8 },
+          ] });
+        if (path.includes('/MediaSegments/') || path.startsWith('MediaSegments/')) return Response.json({ Items: [
+          { Type: 'Intro', StartTicks: 1e7, EndTicks: 6e7 }, { Type: 'Outro', StartTicks: 7e8, EndTicks: 12e8 },
+        ] });
+        throw Error(path);
+      },
+    });
+    const first = await session.presentation!({ television: false });
+    const server = connect === emby;
+    assert.equal(first.settings.segmentStorage, server ? 'account' : 'device');
+    assert.equal(first.settings.introSkip, 'ask');
+    assert.equal(first.settings.outroSkip, server ? 'never' : 'ask');
+    assert.equal(first.settings.previewSkip, server ? undefined : 'never');
+    await assert.rejects(session.updatePresentation!(first.revision, { settings: { introSkip: 'invalid' as 'never' } }), /request/);
+    const updated = await session.updatePresentation!(first.revision, { settings: { introSkip: 'automatic', commercialSkip: 'ask' } });
+    assert.equal(updated.settings.introSkip, 'automatic');
+    assert.equal(config.IntroSkipMode, server ? 'AutoSkip' : undefined);
+    assert.equal(config.CommercialsSkipMode, server ? 'ShowButton' : undefined);
+    assert.equal(config.CreditsSkipMode, undefined);
+    assert.deepEqual(calls.filter(call => call.method === 'POST' && !call.path.includes('Authenticate')).map(call => call.path),
+      server ? ['Users/' + user + '/Configuration'] : []);
+    const detail = await session.details!(a);
+    assert.equal(detail.playbackSettings?.introSkip, 'automatic');
+    assert.deepEqual(detail.segments, [{ kind: 'intro', start: 1, end: 6 },
+      { kind: 'outro', start: 70, end: 100, ...(server && { inferredEnd: true }) }]);
+  });
+}

@@ -130,5 +130,6 @@
   "photoAlbum": "Album",
   "emptyPhotos": "No photos or albums found.",
   "photoControls": "Toggle photo controls",
-  "openExisting": "Open existing file"
+  "openExisting": "Open existing file",
+  "dismissSkip": "Dismiss skip prompt"
 }

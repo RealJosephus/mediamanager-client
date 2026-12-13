@@ -182,7 +182,7 @@ function readMediaSegments(payload, duration) {
     if (!kind || row.StartTicks == null || !Number.isSafeInteger(rawStart) || rawStart < 0 || !Number.isSafeInteger(rawEnd)) return [];
     const start = seconds(rawStart), end = duration > 0 ? Math.min(duration, seconds(rawEnd)) : seconds(rawEnd);
     return end > start ? [{ kind, start, end }] : [];
-  }).sort((a, b) => a.start - b.start);
+  });
 }
 
 /**
@@ -605,7 +605,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     });
   }
 
-  const videos = videoLibrary({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
+  const videos = videoLibrary({ request, deviceStorage: proxyStorage, userId: String(login.User.Id), root, providerIds: extractProviderIds,
       variant: false, native: false, token: () => token,
     isId: id => guid.test(id), chapters: extractChapters, spatial: videoMetadata,
     segments: readMediaSegments, preview: readTrickplay });

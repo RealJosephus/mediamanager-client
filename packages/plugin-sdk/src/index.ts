@@ -99,6 +99,7 @@ export interface SourceChapter {
 }
 
 export interface SourceMediaSegment {
+  inferredEnd?: boolean;
   kind: 'intro' | 'outro' | 'recap' | 'preview' | 'commercial';
   start: number;
   end: number;
@@ -230,6 +231,7 @@ export interface SourceSpatialVideo {
 }
 
 export interface SourceVideoDetail extends SourceVideoMetadata {
+  playbackSettings?: import('./presentation.ts').SourcePlaybackSettings;
   positionKnown?: boolean;
   spatialVideo?: SourceSpatialVideo;
   protectedContent?: boolean;
