@@ -66,3 +66,30 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(errors, []);
   });
 }
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' keeps the hybrid feed touch sized and restores the page on watch routes', async t => {
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    const main = '<main class="feed-card-list"><a href="bilibili://video/123?p=4" class="feed-card">Video</a>' +
+      '<a class="feed-card" href="bilibili://unknown/2">Community</a></main>';
+    await page.route('**/*', route => route.fulfill({ contentType: 'text/html',
+      body: '<!doctype html><meta name="viewport" content="width=1000"><div class="open-app">Banner</div>' + main }));
+    await page.addInitScript({ content: policy.program('hybrid-watch') });
+    await page.goto('https://www.bilibili.com/');
+    const link = page.locator('.feed-card').first();
+    await page.waitForFunction(() => document.querySelector('.feed-card')?.href.startsWith('https:'));
+    assert.equal(await link.getAttribute('href'), 'https://www.bilibili.com/video/av123/?p=4');
+    assert.equal(await page.locator('.feed-card').last().getAttribute('href'), 'bilibili://unknown/2');
+    assert.equal(await page.locator('.open-app').isVisible(), false);
+    assert.equal((await link.boundingBox()).width, (await page.locator('main').boundingBox()).width - 28);
+    await page.setViewportSize({ width: 560, height: 800 });
+    assert.equal((await link.boundingBox()).y, (await page.locator('.feed-card').last().boundingBox()).y);
+    await page.evaluate(() => history.pushState({}, '', '/video/av123/'));
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-mm-browse'));
+    assert.equal(await link.getAttribute('href'), 'bilibili://video/123?p=4');
+    assert.equal(await page.locator('meta[name=viewport]').getAttribute('content'), 'width=1000');
+    assert.equal(await page.locator('.open-app').isVisible(), true);
+  });
+}

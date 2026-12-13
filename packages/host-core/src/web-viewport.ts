@@ -1,10 +1,11 @@
-import type { WebAuthProbe, WebViewportMatchRule } from '@mediamanager/plugin-sdk';
+import type { WebAuthProbe, WebContentMode, WebViewportMatchRule } from '@mediamanager/plugin-sdk';
 import { matchesPage, pattern, validateBody } from './userscript-metadata.ts';
 
 export interface ViewportPolicy {
   hosts: string[];
   authProbe?: WebAuthProbe;
   initialization: string;
+  program?(mode: WebContentMode): string;
   accepts(address: string): boolean;
 }
 
@@ -13,7 +14,7 @@ export interface ViewportPolicy {
 export async function compileViewportPolicy(rules: readonly WebViewportMatchRule[], read: (path: string) => Promise<string>,
   authProbe?: WebAuthProbe): Promise<ViewportPolicy> {
   const hosts = new Set<string>();
-  const programs: string[] = [];
+  const programs: { code: string; modes: WebViewportMatchRule['contentModes'] }[] = [];
   for (const rule of rules) {
     const matches = rule.matches.map(pattern);
     for (const match of matches) {
@@ -34,18 +35,22 @@ export async function compileViewportPolicy(rules: readonly WebViewportMatchRule
       '}',
     ].join('\n') : '';
     const action = 'function(){\n' + css + '\n' + scripts.map(code => '(function(){\n' + code + '\n}).call(window);').join('\n') + '\n}';
-    programs.push('if (' + JSON.stringify(matches) + '.some(rule => matches(rule, address))) {'
+    programs.push({ modes: rule.contentModes, code: 'if (' + JSON.stringify(matches) + '.some(rule => matches(rule, address))) {'
       + (rule.runAt === 'document-end' ? 'document.addEventListener("DOMContentLoaded", ' + action + ', {once:true});'
-        : '(' + action + ')();') + '}');
+        : '(' + action + ')();') + '}' });
   }
   if (!hosts.size) throw Error('Empty site policy');
-  const initialization = '(function(matches){\n'
+  const compile = (mode: Exclude<WebContentMode, 'auto'>) => '(function(matches){\n'
     + 'if (window !== window.top || location.protocol !== "https:" || location.port) return;\n'
-    + 'const address = new URL(location.href);\n' + programs.join('\n') + '\n})(' + matchesPage.toString() + ');';
-  validateBody(initialization);
+    + 'const address = new URL(location.href);\n' + programs.filter(item => !item.modes || item.modes.includes(mode)).map(item => item.code).join('\n') + '\n})(' + matchesPage.toString() + ');';
+  const initialization = compile('desktop');
+  const mobile = compile('mobile');
+  const hybrid = compile('hybrid-watch');
+  for (const body of new Set([initialization, mobile, hybrid])) validateBody(body);
   const policy: ViewportPolicy = {
     hosts: [...hosts],
     initialization,
+    program: mode => mode === 'mobile' ? mobile : mode === 'hybrid-watch' ? hybrid : initialization,
     accepts(address) {
       const url = new URL(address);
       if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;

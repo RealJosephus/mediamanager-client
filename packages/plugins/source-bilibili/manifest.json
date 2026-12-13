@@ -6,9 +6,17 @@
   "entry": "site.mjs",
   "defaultEnabled": false,
   "requiredHostCapabilities": ["webEngine"],
-  "assets": ["theater.css", "theater.js"],
+  "networkOrigins": ["https://easylist.to", "https://raw.githubusercontent.com"],
+  "authProbe": { "origin": "https://www.bilibili.com", "cookieNames": ["SESSDATA"] },
+  "assets": ["theater.css", "theater.js", "browse.css", "browse.js"],
   "webMatches": [
     { "matches": ["https://*.bilibili.com/*", "https://b23.tv/*"] },
+    {
+      "matches": ["https://www.bilibili.com/*", "https://m.bilibili.com/*", "https://t.bilibili.com/*", "https://search.bilibili.com/*"],
+      "contentModes": ["hybrid-watch"],
+      "cssAssets": ["browse.css"],
+      "jsAssets": ["browse.js"]
+    },
     {
       "matches": ["https://www.bilibili.com/*", "https://m.bilibili.com/*", "https://live.bilibili.com/*"],
       "cssAssets": ["theater.css"],

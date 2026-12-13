@@ -1,0 +1,65 @@
+html[data-mm-browse] {
+  --mm-columns: 2;
+  --mm-gap: 14px;
+  color-scheme: dark light;
+}
+@media (max-width: 479px) { html[data-mm-browse] { --mm-columns: 1; } }
+html[data-mm-browse] :is(body, #app, #i_cecream, main, .bili-feed4-layout, .bili-search, .search-page,
+  .history-wrap, .history-list, .bili-dyn-home--member, .bili-dyn-list, .bili-dyn-item, .video-list, .container) {
+  min-width: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  margin-inline: 0 !important;
+}
+html[data-mm-browse] :is(.open-app, .openapp, .open-app-banner, .open-app-guide, .app-download-banner,
+  .bili-header .left-entry, .bili-header .right-entry, .bili-dyn-home--member > aside, .bili-dyn-sidebar) {
+  display: none !important;
+}
+html[data-mm-browse] :is(.recommended-container_floor-aside > .container, .recommend-container__2-line > .container,
+  .video-list.row, .video-list .row, .feed-card-list, .recommend-list, .bili-video-card-list) {
+  display: grid !important;
+  grid-template-columns: repeat(var(--mm-columns), minmax(0, 1fr)) !important;
+  gap: var(--mm-gap) !important;
+  padding-inline: var(--mm-gap) !important;
+  align-items: start !important;
+}
+html[data-mm-browse] :is(.feed-card, .bili-video-card, .video-list .col_3, .video-list .col_4, .video-list .col_6,
+  .video-list [class*="col_"], .video-list-item, .recommend-item) {
+  min-width: 0 !important;
+  max-width: none !important;
+  width: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+  grid-column: auto !important;
+}
+html[data-mm-browse] :is(.bili-video-card__image, .bili-video-card__image img, .bili-video-card__cover,
+ .video-list-item img, .feed-card .cover img, .recommend-item .cover img) {
+  width: 100% !important;
+  object-fit: cover !important;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+}
+html[data-mm-browse] :is(.bili-video-card__info--tit, .video-list-item .title, .feed-card .title,
+  .recommend-item .title, .bili-dyn-card-video__title) {
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: 16px !important;
+  line-height: 22px !important;
+  height: auto !important;
+  max-height: 44px !important;
+  overflow: hidden;
+  white-space: normal !important;
+}
+html[data-mm-browse] :is(.bili-video-card__info--bottom, .bili-header .center-search-container, .history-record a) {
+  min-height: 44px !important;
+}
+html[data-mm-browse] [data-mm-day]::before {
+  content: attr(data-mm-day);
+  display: block;
+  font: 600 18px/44px system-ui, sans-serif;
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+}

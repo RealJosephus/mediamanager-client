@@ -1,0 +1,14 @@
+{
+  "id": "source-youtube",
+  "name": "YouTube",
+  "version": "1.0.0",
+  "slot": "workspace",
+  "entry": "site.mjs",
+  "defaultEnabled": false,
+  "requiredHostCapabilities": ["webEngine"],
+  "networkOrigins": ["https://easylist.to", "https://raw.githubusercontent.com"],
+  "authProbe": { "origin": "https://www.youtube.com", "cookieNames": ["LOGIN_INFO"] },
+  "webMatches": [
+    { "matches": ["https://*.youtube.com/*", "https://youtu.be/*", "https://accounts.google.com/*", "https://consent.google.com/*"] }
+  ]
+}

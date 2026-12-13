@@ -5,8 +5,20 @@
   button.type = 'button';
   button.setAttribute('data-mm-theater-toggle', '');
   let player, route, active = false;
+  const ancestors = new Set();
+  function reset() {
+    for (const ancestor of ancestors) ancestor.removeAttribute('data-mm-player-parent');
+    ancestors.clear();
+  }
   function show() {
     if (!player) return;
+    reset();
+    if (active) {
+      for (let parent = player.parentElement; parent && parent !== document.documentElement; parent = parent.parentElement) {
+        ancestors.add(parent);
+        parent.setAttribute('data-mm-player-parent', '');
+      }
+    }
     player.toggleAttribute('data-mm-theater', active);
     document.documentElement.toggleAttribute('data-mm-theater-page', active);
     button.textContent = active ? 'Show page' : 'Theater';
@@ -24,10 +36,11 @@
     const watch = /^\/(video\/|bangumi\/play\/|festival\/|list\/|medialist\/play\/)/.test(current)
       || (location.hostname === 'live.bilibili.com' && /^\/\d+/.test(current));
     const video = watch && document.querySelector('#bilibili-player video, .bpx-player-container video, '
-      + '#live-player video, .live-player-mounter video, #bofqi video, .m-video-player video');
-    const next = video && (video.closest('.bpx-player-container, #live-player, .live-player-mounter, .m-video-player')
-      || video.closest('#bilibili-player, #bofqi'));
+      + '#live-player video, .live-player-mounter video, #bofqi video, .m-video-player video, .m-player video, #playerWrap video');
+    const next = video && (video.closest('.bpx-player-container, #live-player, .live-player-mounter, .m-video-player, .m-player')
+      || video.closest('#bilibili-player, #bofqi, #playerWrap'));
     if (route === current && player === next && (!player || button.isConnected)) return;
+    reset();
     if (player) player.removeAttribute('data-mm-theater');
     if (route !== current) active = false;
     route = current;

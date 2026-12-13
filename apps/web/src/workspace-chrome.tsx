@@ -17,7 +17,7 @@ function Action({ item, run, text, label }: {
   const toggle = item.input === 'switch' || item.input === 'radio';
   const icon = item.icon && workspaceIconIds.includes(item.icon) && isIconName(item.icon) ? item.icon : undefined;
   return <button type="button" className="space-action" title={item.disabledReason || name} aria-label={name}
-    data-danger={item.danger || undefined} aria-description={item.disabledReason} data-symbol={icon}
+    data-emphasis={item.emphasis || undefined} data-danger={item.danger || undefined} aria-description={item.disabledReason} data-symbol={icon}
     role={toggle ? item.input : undefined} aria-checked={toggle ? item.pressed : undefined}
     aria-pressed={!toggle ? item.pressed : undefined} disabled={item.disabled} onClick={() => void run(item)}>
     {icon && <Icon name={icon} />}

@@ -817,3 +817,78 @@ test('browser remembers each site layout in its own profile across renderer chan
   assert.equal(automatic.controls?.chrome?.contentMode, 'mobile');
   assert.equal(await storage('web-default').get('site-modes'), '[]');
 });
+
+test('phone site workspaces use the site player, independent profiles and opt-in site filters', async () => {
+  for (const [id, home, phone, title] of [
+    ['source-bilibili', 'https://www.bilibili.com/', 'hybrid-watch', 'Bilibili'],
+    ['source-youtube', 'https://m.youtube.com/', 'mobile', 'YouTube'],
+  ] as const) {
+    const program = await portablePlugin('packages/plugins/' + id + '/manifest.json');
+    const { manifest } = program;
+    const { transport, pages, storage, commands } = environment(id);
+    const send = transport.request;
+    let authenticated: boolean | undefined;
+    transport.defaultContentMode = 'mobile';
+    transport.viewportPolicy = await compileViewportPolicy(manifest.webMatches!,
+      async name => program.pageAssets.get(name)!.source, manifest.authProbe);
+    transport.request = async <T>(cmd: Record<string, unknown>) => {
+      if (cmd.operation === 'authentication') return { authenticated } as T;
+      if (cmd.operation === 'setFilterRules') return { ruleCount: cmd.text ? 12 : 0 } as T;
+      return send<T>(cmd);
+    };
+    const module: WorkspacePlugin = await import('data:text/javascript;base64,' + Buffer.from(program.code).toString('base64'));
+    const { controller } = await createWebEngine(transport);
+    let fetches = 0;
+    const registry = createPluginRuntimeRegistry([{ manifest, loadModule: async () => module }], {
+      scopedWebEngine: () => controller, scopedStorage: (_plugin, slot) => storage(slot),
+      availableHostCapabilities: new Set(['webEngine']),
+      fetchSource: () => async () => { fetches++; return new Response('! Title: EasyList\n||tracker.example^'); },
+    });
+    assert.equal(registry.listPlugins('workspace')[0]?.enabled, false);
+    await registry.setPluginEnabled(id, true);
+    const session = await registry.openWorkspace(id);
+    const first = await session.getSnapshot();
+    assert.equal(first.tabs[0]!.url, home);
+    assert.equal(first.controls?.chrome?.contentMode, phone);
+    assert.equal(first.controls?.chrome?.title, title);
+    assert.equal(first.controls?.chrome?.omnibox, undefined);
+    assert.equal(first.controls?.chrome?.tabs, undefined);
+    assert.equal(first.controls?.chrome?.overflowSections[0]?.actions[0]?.label, 'Account');
+    assert.equal(fetches, 0);
+    authenticated = false;
+    await session.executeAction('history');
+    const signedOut = await session.getSnapshot();
+    assert.equal(signedOut.controls?.chrome?.overflowSections[0]?.actions[0]?.emphasis, true);
+    authenticated = true;
+    await session.executeAction('home');
+    const signedIn = await session.getSnapshot();
+    assert.equal(signedIn.controls?.chrome?.overflowSections[0]?.actions[0]?.id, 'profiles');
+    if (id === 'source-youtube') {
+      const shared = await session.executeAction('go', { query: 'https://youtu.be/XYZ01234567?t=21' });
+      assert.equal(shared.tabs[0]?.url, 'https://m.youtube.com/watch?t=21&v=XYZ01234567');
+      await assert.rejects(session.executeAction('go', { query: 'https://youtube.com.example.org/watch' }));
+      assert.equal((await session.executeAction('signIn')).tabs[0]?.url, home + 'signin');
+      await session.executeAction('home');
+    }
+    const desktop = await session.executeAction('contentMode', { mode: 'desktop', tabId: first.activeTabId });
+    assert.equal(desktop.controls?.chrome?.contentMode, 'desktop');
+    assert.equal(await storage('web-default').get('site-mode'), 'desktop');
+    assert.equal(pages.size, 1);
+    const plain = await session.executeAction('original', { tabId: desktop.activeTabId, original: true });
+    assert.equal(commands.findLast(c => c.operation === 'open')?.initialization, undefined);
+    await session.executeAction('filters');
+    await session.executeAction('subscription', { id: 'easylist' });
+    assert.equal(fetches, 1);
+    await session.executeAction('dismiss');
+    const host = new URL(plain.tabs[0]!.url).hostname;
+    const paused = await session.executeAction('toggleFilter', { tabId: plain.activeTabId, site: host });
+    assert.equal(paused.tabs[0]?.adblockPaused, true);
+    await session.executeAction('profiles');
+    const other = await session.executeAction('create', { label: 'My other profile' });
+    assert.equal(other.tabs[0]?.adblockPaused, false);
+    assert.equal(other.controls?.chrome?.contentMode, phone);
+    assert.equal(other.tabs[0]?.authenticated, 'unknown');
+    assert.equal(pages.size, 1);
+    await session.dispose();
+  }
+});

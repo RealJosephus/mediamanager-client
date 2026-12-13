@@ -1111,6 +1111,7 @@ export interface WorkspaceAction {
   icon?: WorkspaceIconId;
   badge?: number | string;
   danger?: boolean;
+  emphasis?: boolean;
   disabledReason?: string;
   input?: 'button' | 'switch' | 'radio';
   id: string;
@@ -1199,6 +1200,7 @@ export interface WorkspacePlugin {
 }
 
 export interface WebViewportMatchRule {
+  contentModes?: readonly Exclude<WebContentMode, 'auto'>[];
   matches: readonly string[];
   cssAssets?: readonly string[];
   jsAssets?: readonly string[];
@@ -1606,6 +1608,10 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
             || /\.localhost\//.test(pattern))) {
           errors.push('Each webMatches rule requires HTTPS domain match patterns.');
           continue;
+        }
+        if (rule.contentModes !== undefined && (!Array.isArray(rule.contentModes) || !rule.contentModes.length ||
+            rule.contentModes.some(mode => !['desktop', 'mobile', 'hybrid-watch'].includes(mode)))) {
+          errors.push('webMatches contentModes must list supported layouts.');
         }
         if (rule.runAt !== undefined && rule.runAt !== 'document-start' && rule.runAt !== 'document-end') {
           errors.push(`Unsupported webMatches runAt: ${String(rule.runAt)}`);

@@ -1790,3 +1790,88 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.deepEqual(await lifecycle(), ['begin', 'open', 'playDownload', 'stop', 'shutdown']);
   assert.deepEqual(errors, []);
 });
+
+test('phone site toolbar hosts a single account-aware page without an address bar', { timeout: 50000 }, async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, isMobile: true });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const values = new Map(), pages = new Map();
+    const operations = window.operations = [];
+    window.__TAURI_INTERNALS__ = { invoke: async (method, { request: r } = {}) => {
+      if (method === 'playback_status') return { title: null, paused: true, ended: false, time: 0, duration: 0 };
+      if (method === 'library_storage') {
+        const key = JSON.stringify([r.pluginId, r.slotId, r.key]);
+        if (r.operation === 'get') return values.get(key) ?? null;
+        if (r.operation === 'set') { values.set(key, r.value); return; }
+        if (r.operation === 'delete') { values.delete(key); return; }
+        if (['readPreference', 'activeSlot'].includes(r.operation)) return null;
+        return [];
+      }
+      if (method !== 'web_engine') throw Error('Unsupported ' + method);
+      operations.push(r);
+      switch (r.operation) {
+        case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true };
+        case 'open': case 'navigate': pages.set(r.tabId, r.url); return;
+        case 'authentication': return { authenticated: window.authenticated };
+        case 'scriptExchange': return {};
+        case 'read': return { url: pages.get(r.tabId), title: 'Current page', loading: false,
+          canGoBack: false, canGoForward: false, popups: [] };
+        case 'close': pages.delete(r.tabId); return;
+        case 'shutdown': pages.clear(); return;
+      }
+    } };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Spaces').click();
+  await button('Plugins').click();
+  const enable = page.getByRole('switch', { name: /YouTube/ });
+  assert.equal(await enable.getAttribute('aria-checked'), 'false');
+  await enable.click();
+  await page.locator('[role="switch"][aria-checked=true]').filter({ hasText: 'YouTube' }).waitFor();
+  await button('Done').click();
+  await button('YouTube').click();
+  const bar = page.getByRole('toolbar', { name: 'YouTube' });
+  await bar.waitFor();
+  await page.waitForFunction(() => window.operations.some(r => r.operation === 'authentication'));
+  const box = await bar.boundingBox();
+  assert.equal(box.height, 44);
+  assert.equal(box.y, 756);
+  assert.equal(await button('Edit address').count(), 0);
+  assert.equal(await bar.getByRole('button').count(), 4);
+  const last = op => page.evaluate(op => window.operations.filter(r => r.operation === op).at(-1), op);
+  assert.equal((await last('open')).url, 'https://m.youtube.com/');
+  await button('More').click();
+  await button('Account').waitFor();
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { window.authenticated = false; });
+  const search = 'Search YouTube or paste a video link';
+  await button(search).click();
+  const field = page.getByRole('textbox', { name: search });
+  await field.fill('concert & jazz');
+  await field.press('Enter');
+  await page.waitForFunction(() => window.operations.filter(r => r.operation === 'authentication').length >= 2);
+  assert.equal((await last('navigate')).url, 'https://m.youtube.com/results?search_query=concert%20%26%20jazz');
+  await button('More').click();
+  await page.getByRole('button', { name: /^Sign in for watch history/ }).waitFor();
+  await page.evaluate(() => { window.authenticated = true; });
+  await button('Request desktop site').click();
+  await page.waitForFunction(() => window.operations.some(r => r.operation === 'open' && r.contentMode === 'desktop'));
+  const desktop = await last('open');
+  assert.equal(desktop.url, 'https://www.youtube.com/results?search_query=concert%20%26%20jazz');
+  await page.waitForFunction(id => window.operations.some(r => r.operation === 'authentication' && r.tabId === id), desktop.tabId);
+  await button('More').click();
+  await button('Signed in · Switch profile').click();
+  await page.getByRole('dialog', { name: 'YouTube profiles' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await button('Spaces').waitFor();
+  assert.deepEqual(errors, []);
+});

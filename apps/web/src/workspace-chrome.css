@@ -111,3 +111,12 @@
 .workspace .space-shaders .setting-switch > span:first-child { text-align: start; }
 .workspace .space-shaders form { display: grid; }
 .workspace .space-shaders form .schema-section { margin: 0; }
+
+.workspace .space-grid button[data-emphasis=true] {
+  grid-column: 1 / -1;
+  background: #e5e5ea;
+  color: #0e0e10;
+  font-weight: 600;
+  min-height: 54px;
+}
+.workspace .space-bar[data-mode=site-workspace] .address-capsule { justify-content: center; background: transparent; }

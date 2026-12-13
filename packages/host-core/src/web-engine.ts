@@ -405,7 +405,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
           (!policy && (contentMode === 'hybrid-watch' || originalPage)) || typeof originalPage !== 'boolean') {
         throw Error('Unsupported viewport layout');
       }
-      const mode = contentMode === 'auto' ? controller.defaultContentMode : contentMode;
+      const mode = contentMode === 'auto' ? controller.defaultContentMode ?? 'desktop' : contentMode;
       const profile = profiles.get(profileId);
       if (!profile) throw Error('Unknown profile');
       await restoreExceptions(profileId);
@@ -418,7 +418,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       const program = owner?.prepare(tabId);
       await transport.request({ operation: 'open', tabId, profile: { id: profileId, ephemeral: profile.ephemeral },
         url: view.url, siteHosts: policy?.hosts, contentMode: mode, authProbe: policy?.authProbe,
-        initialization: [transport.frames?.initialization, program?.initialization, originalPage ? undefined : policy?.initialization].filter(Boolean).join('\n') || undefined });
+        initialization: [transport.frames?.initialization, program?.initialization, originalPage ? undefined : policy?.program?.(mode) ?? policy?.initialization].filter(Boolean).join('\n') || undefined });
       try { program?.start(); }
       catch (reason) { await transport.request({ operation: 'close', tabId }); throw reason; }
       tabs.set(tabId, view);
