@@ -1613,6 +1613,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     playable: true,
     realtime: client.realtime,
     ...client.syncPlay,
+    searchSyncItems: client.syncPlay ? client.searchSyncItems : undefined,
     ...client.liveTv,
     ...client.presentation,
     ...client.admin,
@@ -1796,8 +1797,15 @@ function groupPlayback(request, user) {
       case 'shuffle': await post('SetShuffleMode', { Mode: action.enabled ? 'Shuffle' : 'Sorted' }); break;
     }
   }
+  async function canCreateSyncGroup() {
+    const current = await (await request('Users/Me')).json();
+    if (syncId(current.Id) !== syncId(user.Id) || current.Policy?.EnableMediaPlayback === false) throw new Error('forbidden');
+    if (current.Policy?.IsAdministrator || current.Policy?.SyncPlayAccess === 'CreateAndJoinGroups') return true;
+    if (current.Policy?.SyncPlayAccess !== 'JoinGroups') throw new Error('forbidden');
+    return false;
+  }
   return {
-    decodeSyncEvent, sendSyncAction,
+    decodeSyncEvent, sendSyncAction, canCreateSyncGroup,
     async syncClock() {
       const clock = await (await request('GetUtcTime')).json();
       return { receivedMs: Date.parse(instant(clock.RequestReceptionTime)), sentMs: Date.parse(instant(clock.ResponseTransmissionTime)) };
@@ -1809,7 +1817,12 @@ function groupPlayback(request, user) {
     },
     /** @param {string} id */
     async getSyncGroup(id) { return syncGroup(await (await request('SyncPlay/' + syncId(id))).json()); },
-    createSyncGroup: canCreate ? /** @param {string} name */ async name => syncGroup(await (await post('New', { GroupName: name.trim() })).json()) : undefined,
+    /** @param {string} name */
+    async createSyncGroup(name) {
+      if (!name.trim() || name.trim().length > 200) throw new Error('request');
+      if (!await canCreateSyncGroup()) throw new Error('forbidden');
+      return syncGroup(await (await post('New', { GroupName: name.trim() })).json());
+    },
     /** @param {string} id */
     async joinSyncGroup(id) { await post('Join', { GroupId: syncId(id) }); },
     async leaveSyncGroup() { await post('Leave'); },

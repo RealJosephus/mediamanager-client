@@ -101,6 +101,7 @@ async function execute(command: LibraryRequest) {
     case 'connectionOverview': return hub.connectionOverview();
     case 'listSlots': return hub.listSlots();
     case 'realtimeSlots': return hub.realtimeSlots();
+    case 'searchSyncItems': return hub.searchSyncItems(...command.args);
     case 'listSyncGroups': return hub.listSyncGroups(...command.args);
     case 'getSyncGroup': return hub.getSyncGroup(...command.args);
     case 'createSyncGroup': return hub.createSyncGroup(...command.args);

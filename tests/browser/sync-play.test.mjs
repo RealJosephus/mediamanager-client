@@ -72,6 +72,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           for await (const chunk of req) chunks.push(chunk);
           const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
           requests.push({ route, body });
+          if (route === '/Users/Me') return json({ Id: user, Policy: { SyncPlayAccess: 'CreateAndJoinGroups' } });
           if (route === '/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
           if (route === '/Users/' + user + '/Items/' + item) return json(movie);
           if (route === '/Items/' + item + '/PlaybackInfo') return json({ PlaySessionId: (++serial).toString().padStart(32, 'f'),

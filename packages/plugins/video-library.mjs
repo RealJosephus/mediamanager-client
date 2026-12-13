@@ -140,6 +140,24 @@ export function videoLibrary(options) {
       EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize) });
     return cardPage(await get(items + '/Resume?' + query), offset, pageSize, row => card(row, false, true));
   }
+  /** @type {NonNullable<Session['searchSyncItems']>} */
+  async function searchSyncItems(term, offset, seriesId) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !seriesId && !term.trim()) throw new Error('request');
+    const query = new URLSearchParams({ UserId: userId, EnableTotalRecordCount: 'true', EnableUserData: 'true',
+      EnableImages: 'false', IsMissing: 'false', StartIndex: String(offset), Limit: String(pageSize) });
+    if (!seriesId) {
+      query.set('Recursive', 'true');
+      query.set('SearchTerm', term.trim());
+      query.set('IncludeItemTypes', 'Movie,Series,Episode');
+    }
+    const path = seriesId ? 'Shows/' + pathId(seriesId) + '/Episodes' : items;
+    return cardPage(await get(path + '?' + query), offset, pageSize, row => {
+      const value = card(row);
+      if (!value || !isId(value.id) || value.missing || row.IsPlaceHolder || row.IsPlaceholder) return;
+      if (seriesId && (value.kind !== 'episode' || value.seriesId && key(value.seriesId) !== key(seriesId))) return;
+      if (value.kind === 'series' || value.playable && (value.kind === 'movie' || value.kind === 'episode')) return value;
+    });
+  }
   /** @type {NonNullable<Session['nextUp']>} */
   async function nextUp(offset) {
     const query = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview,ProviderIds',
@@ -294,7 +312,7 @@ export function videoLibrary(options) {
     if (kind === 'parts' && (entries.length !== data.length || !entries.length)) throw new Error('parts-incomplete');
     return { entries, next: null, total: entries.length };
   }
-  return { ...photoLibrary({ ...options, get, items }), presentation, resume, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
+  return { ...photoLibrary({ ...options, get, items }), presentation, resume, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
 }
 
 /** @param {unknown} reason */

@@ -19,6 +19,7 @@ export const sourceMembers = {
   reportBookProgress: 'method', photo: 'method', browsePhotos: 'method', readDanmakuSidecar: 'method',
   listChannels: 'method', epgGrid: 'method', prepareLiveChannel: 'method', beginLiveStreamRead: 'method',
   scheduleRecording: 'method', listRecordings: 'method', listRecordingTimers: 'method', editRecordingTimer: 'method', cancelRecordingTimer: 'method',
+  searchSyncItems: 'method', canCreateSyncGroup: 'method',
   listSyncGroups: 'method', getSyncGroup: 'method', createSyncGroup: 'method', joinSyncGroup: 'method',
   leaveSyncGroup: 'method', syncClock: 'method', sendSyncAction: 'method', decodeSyncEvent: 'method',
   loadAdminState: 'method', browseAdminDirectory: 'method', readAdminResource: 'method', saveAdminState: 'method',

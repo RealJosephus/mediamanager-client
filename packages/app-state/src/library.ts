@@ -1104,15 +1104,26 @@ export function createLibraryHub(
       return { slots: orderedSlots(), activeSlotId };
     },
 
+    async searchSyncItems(slotId: string, term: string, offset: number, seriesId?: string) {
+      const session = groupSession(slotId);
+      if (!session.searchSyncItems) throw new Error('unsupported');
+      const results = await session.searchSyncItems(term, offset, seriesId);
+      if (groupSession(slotId) !== session) throw new Error('forbidden');
+      return results;
+    },
     async listSyncGroups(slotId: string) {
       const session = groupSession(slotId);
-      return { groups: await session.listSyncGroups(), canCreate: Boolean(session.createSyncGroup) };
+      const canCreate = Boolean(session.createSyncGroup) && (await session.canCreateSyncGroup?.() ?? true);
+      const groups = await session.listSyncGroups();
+      if (groupSession(slotId) !== session) throw new Error('forbidden');
+      return { groups, canCreate };
     },
     getSyncGroup(slotId: string, groupId: string) { return groupSession(slotId).getSyncGroup(groupId); },
     createSyncGroup(slotId: string, name: string) {
       const session = groupSession(slotId);
       if (!session.createSyncGroup) throw new Error('forbidden');
-      return session.createSyncGroup(name);
+      if (!name.trim() || name.trim().length > 200) throw new Error('request');
+      return session.createSyncGroup(name.trim());
     },
     joinSyncGroup(slotId: string, groupId: string) { return groupSession(slotId).joinSyncGroup(groupId); },
     leaveSyncGroup(slotId: string) { return groupSession(slotId).leaveSyncGroup(); },

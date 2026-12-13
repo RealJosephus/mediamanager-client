@@ -26,6 +26,19 @@ for (const [manifest, connect, restore] of [[managerManifest, manager, restoreMa
         calls.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined });
         if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'my-token', User: { Id: id, Policy: policy }, ServerId: 'server' });
         assert.match(authorization!, /Token="my-token"/);
+        if (path === 'Users/' + userId + '/Items' || path === 'Shows/' + a + '/Episodes') {
+          const series = path.startsWith('Shows');
+          assert.equal(url.searchParams.get('UserId'), userId);
+          assert.equal(url.searchParams.get('IncludeItemTypes'), series ? null : 'Movie,Series,Episode');
+          assert.equal(url.searchParams.get('SearchTerm'), series ? null : 'film & more');
+          assert.equal(url.searchParams.get('StartIndex'), series ? '40' : '0');
+          return Response.json({ Items: [
+            { Id: movie, Name: 'Film', Type: 'Movie' }, { Id: a, Name: 'Show', Type: 'Series' },
+            { Id: b, SeriesId: a, Name: 'Episode', Type: 'Episode' },
+            { Id: groupId, Name: 'Unavailable', IsMissing: true, Type: 'Episode' },
+            { Id: groupId, Name: 'Locked', PlayAccess: 'None', Type: 'Movie' },
+          ], TotalRecordCount: 45 });
+        }
         if (path === 'SyncPlay/List') return Response.json([info]);
         if (path === 'SyncPlay/New' || path === 'SyncPlay/' + groupId) return Response.json(info);
         if (path === 'GetUtcTime') return Response.json({ RequestReceptionTime: stamp, ResponseTransmissionTime: stamp });
@@ -50,20 +63,41 @@ for (const [manifest, connect, restore] of [[managerManifest, manager, restoreMa
         assert.equal(session.realtime, undefined);
       }
       assert.equal(session.listSyncGroups, undefined);
+      assert.equal(session.searchSyncItems, undefined);
       assert.equal(session.realtime?.syncMessageTypes, undefined);
     }
     const { session, ctx, calls } = await fixture({ SyncPlayAccess: 'JoinGroups' });
-    assert.equal(session.createSyncGroup, undefined);
+    assert.ok(session.canCreateSyncGroup);
     assert.ok(session.joinSyncGroup);
     const restored: SourceSession = await restore(ctx);
-    assert.equal(restored.createSyncGroup, undefined);
+    assert.ok(restored.canCreateSyncGroup);
     assert.ok(restored.joinSyncGroup);
     assert.deepEqual(calls.map(call => call.path), ['Users/AuthenticateByName']);
+    assert.equal(await session.canCreateSyncGroup!(), false);
+    await assert.rejects(restored.createSyncGroup!('Test'), /forbidden/);
+    assert.ok(!calls.some(call => call.path === 'SyncPlay/New'));
     const legacy = JSON.parse((await ctx.storage.get('session'))!);
     delete legacy.login.User.Policy.SyncPlayAccess;
     await ctx.storage.set('session', JSON.stringify(legacy));
     assert.ok((await restore(ctx)).joinSyncGroup);
     assert.equal(calls.at(-1)?.path, 'Users/Me');
+  });
+  test(manifest.name + ' rechecks group policy and searches playable episodes on the owning account', async () => {
+    const policy = { SyncPlayAccess: 'JoinGroups' };
+    const { session, calls } = await fixture(policy);
+    const results = await session.searchSyncItems!(' film & more ', 0);
+    assert.deepEqual(results.entries.map(entry => entry.kind), ['movie', 'series', 'episode']);
+    assert.equal(results.next, 5);
+    assert.deepEqual((await session.searchSyncItems!('', 40, a)).entries.map(entry => entry.id), [b]);
+    await assert.rejects(session.searchSyncItems!('', 0, '../'), /response/);
+    await assert.rejects(session.createSyncGroup!('  '), /request/);
+    policy.SyncPlayAccess = 'CreateAndJoinGroups';
+    assert.equal(await session.canCreateSyncGroup!(), true);
+    assert.equal((await session.createSyncGroup!('Test')).groupId, groupId);
+    policy.SyncPlayAccess = 'None';
+    await assert.rejects(session.canCreateSyncGroup!(), /forbidden/);
+    await assert.rejects(session.createSyncGroup!('Test'), /forbidden/);
+    assert.equal(calls.filter(call => call.path === 'SyncPlay/New').length, 1);
   });
   test(manifest.name + ' maps wire time, queue occurrences, membership errors and scoped actions', async () => {
     const { session, calls } = await fixture({ SyncPlayAccess: 'CreateAndJoinGroups' });
