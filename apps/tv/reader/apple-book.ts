@@ -66,7 +66,7 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
     event({ kind: 'contents', entries: toc });
     await resume();
   }
-  let running: Promise<void> | undefined;
+  let running = Promise.resolve();
 
   async function extract(name: string) {
     const entry = zip?.entries.get(name);
@@ -197,10 +197,14 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
     await resume();
   }
   function run(work: () => Promise<void>) {
-    if (running || signal.aborted) return;
-    running = work().catch(reason => {
+    if (signal.aborted) return;
+    // The view can acknowledge an image before the previous operation has
+    // resolved. A turn accepted at that point still needs a page or error.
+    running = running.then(() => {
+      if (!signal.aborted) return work();
+    }).catch(reason => {
       if (!signal.aborted) event({ kind: 'error', limit: reason instanceof Error && reason.message === 'archive-limit' });
-    }).finally(() => { running = undefined; });
+    });
   }
   return {
     open() { run(open); },

@@ -140,7 +140,8 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
     </Animated.View>
     <TVFocusGuideView trapFocusLeft trapFocusRight style={{ flex: 1 }}>
       <Pressable ref={pageButton} focusable={!prompt && !failed} accessible accessibilityRole="button"
-        accessibilityLabel={excerpt ? t('reader:excerpt', { excerpt }) : t('reader:reading')}
+        accessibilityState={{ busy }}
+        accessibilityLabel={busy ? t(`reader:${phase.stage}`) : excerpt ? t('reader:excerpt', { excerpt }) : t('reader:reading')}
         hasTVPreferredFocus={!prompt && !failed} onFocus={() => { pageFocused.current = true; setReading(true); }}
         onBlur={() => { pageFocused.current = false; setReading(false); }} nextFocusDown={footerEntry}
         onLayout={e => setAvailable(e.nativeEvent.layout.width)}
