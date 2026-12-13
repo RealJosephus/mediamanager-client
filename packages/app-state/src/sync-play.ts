@@ -13,6 +13,8 @@ type GroupError = 'missing' | 'denied' | 'not-member' | 'group-in-use' | 'reques
 export interface SyncRoomState {
   connected: boolean;
   pending: boolean;
+  awaiting?: SyncAction['type'];
+  rejoinAvailable?: boolean;
   group?: SourceSyncGroup;
   rejoinId?: string;
   error?: GroupError;
@@ -27,6 +29,35 @@ export interface SyncRoomState {
 const empty: SyncRoomState = { connected: false, pending: false, entries: [], repeat: 'none', shuffled: false, ignoreWait: false };
 const errorCode = (reason: unknown): GroupError => reason instanceof Error && ['forbidden', 'unauthorized'].includes(reason.message)
   ? 'denied' : reason instanceof Error && reason.message === 'group-in-use' ? 'group-in-use' : 'request';
+
+function confirms(action: SyncAction, before: SyncRoomState, event: SyncEvent) {
+  if (event.type === 'command') return action.type === event.operation;
+  if (event.type === 'state') {
+    return action.type === 'play' && event.state === 'playing' || action.type === 'pause' && event.state === 'paused'
+      || action.type === 'stop' && event.state === 'idle';
+  }
+  if (event.type !== 'queue') return false;
+  switch (action.type) {
+    case 'repeat': return event.repeat === action.mode;
+    case 'shuffle': return event.shuffled === action.enabled;
+    case 'select': return event.currentId === action.queueId && event.prepare;
+    case 'next': case 'previous': return event.prepare;
+    case 'move': return event.entries[action.index]?.queueId === action.queueId;
+    case 'remove': return !event.entries.some(item => item.queueId === action.queueId);
+    case 'setQueue': return event.prepare && event.entries.find(item => item.queueId === event.currentId)?.itemId === action.itemIds[action.index];
+    case 'append': {
+      const known = new Set(before.entries.map(entry => entry.queueId));
+      const ids = event.entries.filter(entry => !known.has(entry.queueId)).map(entry => entry.itemId);
+      return action.itemIds.every(id => {
+        const index = ids.indexOf(id);
+        if (index < 0) return false;
+        ids.splice(index, 1);
+        return true;
+      });
+    }
+    default: return false;
+  }
+}
 
 /** One local participant, bound to a single authenticated connection slot. */
 export class SyncPlayRoom {
@@ -51,6 +82,8 @@ export class SyncPlayRoom {
   #stopTimer?: ReturnType<typeof setTimeout>;
   #lastCommand = -Infinity;
   #rosterRevision = 0;
+  #directoryRevision = 0;
+  #confirmation?: { action: SyncAction; before: SyncRoomState; timer: ReturnType<typeof setTimeout> };
 
   constructor(slotId: string, api: SyncApi, claim: () => Promise<() => void>) {
     this.slotId = slotId;
@@ -84,8 +117,30 @@ export class SyncPlayRoom {
     if (this.#state.group) await this.request({ type: 'ping', milliseconds: this.#ping });
   }
 
-  list() { return this.#api.listSyncGroups(this.slotId); }
-  create(name: string) { return this.#enter(undefined, name); }
+  async list() {
+    const epoch = this.#epoch, revision = ++this.#directoryRevision;
+    try {
+      const list = await this.#api.listSyncGroups(this.slotId);
+      const id = this.#state.rejoinId;
+      if (this.#current(epoch) && revision === this.#directoryRevision && this.#state.connected && !this.#state.group) {
+        const available = !!id && list.groups.some(group => group.groupId === id);
+        if (id && !available) this.#set({ rejoinId: undefined, rejoinAvailable: false, error: 'missing' });
+        else this.#set({ rejoinAvailable: available, error: this.#state.error === 'request' ? undefined : this.#state.error });
+      }
+      return list;
+    } catch (reason) {
+      if (this.#current(epoch) && revision === this.#directoryRevision) {
+        const error = errorCode(reason);
+        if (error === 'denied') await this.#reset(true, error).catch(() => {});
+        else this.#set({ error, rejoinAvailable: false });
+      }
+      throw reason;
+    }
+  }
+  create(name: string) {
+    if (!name.trim() || name.trim().length > 200) return Promise.resolve();
+    return this.#enter(undefined, name.trim());
+  }
   join(id: string) { return this.#enter(id); }
   async #enter(id?: string, name?: string) {
     if (this.#closed || !this.#state.connected || this.#state.group || this.#state.pending) return;
@@ -120,18 +175,71 @@ export class SyncPlayRoom {
     }
   }
 
+  #clearConfirmation() {
+    clearTimeout(this.#confirmation?.timer);
+    this.#confirmation = undefined;
+    if (this.#state.awaiting) this.#set({ awaiting: undefined });
+  }
+  #track(action: SyncAction) {
+    this.#clearConfirmation();
+    const before = this.#state;
+    this.#confirmation = { action, before, timer: setTimeout(() => {
+      if (this.#confirmation?.action !== action) return;
+      this.#clearConfirmation();
+      this.#set({ error: 'request' });
+    }, 10000) };
+    this.#set({ awaiting: action.type, error: this.#state.error === 'request' ? undefined : this.#state.error });
+  }
+  async refresh() {
+    const group = this.#state.group;
+    if (!group || !this.#state.connected || this.#state.pending) return;
+    const epoch = this.#epoch;
+    this.#set({ pending: true });
+    try {
+      const { groups } = await this.list();
+      if (!this.#current(epoch)) return;
+      if (!groups.some(item => item.groupId === group.groupId)) { await this.#reset(false, 'missing'); return; }
+      // A room summary has no queue. Explicitly resubscribe to receive the authoritative queue and clock commands.
+      await this.#enqueue(async () => {
+        if (!this.#current(epoch)) return;
+        this.#expect = { id: group.groupId };
+        await this.#api.joinSyncGroup(this.slotId, group.groupId);
+      });
+      if (this.#current(epoch) && this.#expect) this.#ack = setTimeout(() => {
+        this.#expect = undefined;
+        this.#set({ error: 'request', pending: false });
+      }, 10000);
+    } catch (reason) {
+      if (this.#current(epoch) && this.#state.pending) {
+        this.#expect = undefined;
+        if (errorCode(reason) === 'denied') await this.#reset(true, 'denied').catch(() => {});
+        else this.#set({ error: 'request', pending: false });
+      }
+    }
+  }
+
   request(action: SyncAction, playback?: GroupPlayback) {
     const epoch = this.#epoch;
     return this.#enqueue(async () => {
       if (!this.#current(epoch) || !this.#state.group || this.#state.pending || !this.#state.connected ||
         playback && this.#state.playback !== playback) return;
+      if ('queueId' in action && !this.#state.entries.some(row => row.queueId === action.queueId)) return;
       if ((action.type === 'next' || action.type === 'previous') && action.queueId !== this.#state.currentId) return;
+      if (action.type === 'move' && (!Number.isSafeInteger(action.index) || action.index < 0 || action.index >= this.#state.entries.length)) return;
+      if (!['ping', 'buffering', 'ready'].includes(action.type)) {
+        if (this.#confirmation && !playback && action.type !== 'stop') return;
+        this.#track(action);
+      }
       try {
         await this.#api.sendSyncAction(this.slotId, action);
-        if (action.type === 'ignoreWait' && this.#current(epoch) && this.#state.group) this.#set({ ignoreWait: action.enabled });
+        if (action.type === 'ignoreWait' && this.#current(epoch) && this.#confirmation?.action === action) {
+          this.#clearConfirmation();
+          this.#set({ ignoreWait: action.enabled });
+        }
       }
       catch (reason) {
         if (this.#current(epoch)) {
+          if (this.#confirmation?.action === action) this.#clearConfirmation();
           const error = errorCode(reason);
           if (error === 'denied') void this.#reset(true, error).catch(() => {});
           else this.#set({ error });
@@ -167,7 +275,9 @@ export class SyncPlayRoom {
       if (!this.#expect || this.#expect.id && this.#expect.id !== event.group.groupId) return;
       this.#expect = undefined;
       clearTimeout(this.#ack);
-      this.#set({ pending: false, group: event.group, rejoinId: undefined, error: undefined });
+      this.#clearConfirmation();
+      clearInterval(this.#clockTimer);
+      this.#set({ pending: false, group: event.group, rejoinId: undefined, rejoinAvailable: false, error: undefined });
       void this.request({ type: 'ping', milliseconds: this.#ping }).catch(() => {});
       const epoch = this.#epoch;
       this.#clockTimer = setInterval(() => { void this.#calibrate(epoch).catch(() => {}); }, 60000);
@@ -175,10 +285,15 @@ export class SyncPlayRoom {
     }
     if (event.type === 'error') {
       if (event.groupId && event.groupId !== (group?.groupId ?? this.#expect?.id)) return;
-      if (group || this.#expect) void this.#reset(false, event.reason);
+      if (group || this.#expect) void this.#reset(false, event.reason,
+        event.reason === 'not-member' ? group?.groupId ?? this.#expect?.id : undefined);
       return;
     }
     if (!group || event.groupId !== group.groupId) return;
+    const confirm = () => {
+      const pending = this.#confirmation;
+      if (pending && confirms(pending.action, pending.before, event)) this.#clearConfirmation();
+    };
     switch (event.type) {
       case 'left': void this.#reset(false); break;
       case 'participants': {
@@ -190,8 +305,9 @@ export class SyncPlayRoom {
         }).catch(() => {});
         break;
       }
-      case 'state': this.#set({ group: { ...group, state: event.state } }); break;
+      case 'state': confirm(); this.#set({ group: { ...group, state: event.state } }); break;
       case 'queue': {
+        confirm();
         const queue = { entries: event.entries, currentId: event.currentId, repeat: event.repeat, shuffled: event.shuffled };
         if (!event.prepare && (this.#state.currentId === event.currentId || !this.#state.playback && group.state === 'idle')) {
           this.#set(queue); return;
@@ -203,14 +319,19 @@ export class SyncPlayRoom {
         if (entry) {
           playback = new GroupPlayback(entry, event.position, ++this.#sequence, this.#serverNow,
             action => this.request(action, playback), () => this.#ended(entry), () => {
-              if (this.#state.playback === playback) void this.#reset(true, 'playback').catch(() => {});
+              if (playback && this.#state.playback === playback) {
+                playback.close();
+                this.#clearConfirmation();
+                this.#set({ playback: undefined, error: 'playback' });
+              }
             });
         }
-        this.#set({ ...queue, playback, group: event.prepare && entry ? { ...group, state: 'waiting' } : group });
+        this.#set({ ...queue, playback, error: this.#state.error === 'playback' ? undefined : this.#state.error, group: event.prepare && entry ? { ...group, state: 'waiting' } : group });
         break;
       }
       case 'command': {
         if (event.emittedAtMs < this.#lastCommand || event.queueId && event.queueId !== this.#state.currentId) return;
+        confirm();
         this.#lastCommand = event.emittedAtMs;
         clearTimeout(this.#stopTimer);
         if (event.operation !== 'stop') { this.#state.playback?.command(event); return; }
@@ -241,6 +362,7 @@ export class SyncPlayRoom {
     const release = this.#release;
     const epoch = ++this.#epoch;
     this.#frames = Promise.resolve();
+    this.#clearConfirmation();
     clearTimeout(this.#ack);
     clearTimeout(this.#stopTimer);
     clearInterval(this.#clockTimer);
@@ -250,7 +372,7 @@ export class SyncPlayRoom {
     this.#issued = false;
     this.#leaving = false;
     this.#lastCommand = -Infinity;
-    this.#set({ ...empty, connected, rejoinId, error, group: undefined, playback: undefined, currentId: undefined, pending: shouldLeave });
+    this.#set({ ...empty, connected, rejoinId, rejoinAvailable: false, error, group: undefined, playback: undefined, currentId: undefined, pending: shouldLeave });
     try {
       if (shouldLeave) await this.#enqueue(() => this.#api.leaveSyncGroup(this.slotId));
       else await this.#http;
@@ -281,7 +403,7 @@ export class SyncPlayRoom {
     }
   }
   disconnect(detaching = false) {
-    const id = this.#state.group?.groupId ?? this.#expect?.id ?? this.#state.rejoinId;
+    const id = this.#leaving ? undefined : this.#state.group?.groupId ?? this.#expect?.id ?? this.#state.rejoinId;
     return this.#reset(detaching || !!this.#expect, undefined, id, false).catch(() => {});
   }
   close() {
