@@ -189,7 +189,9 @@ test('source-emby normalizes /emby/ base paths and identifies MediaManager', asy
     if (url.pathname === `/emby/Items/${movieId}/PlaybackInfo`) {
       json(200, {
         PlaySessionId: 'sess-emby-1',
-        MediaSources: [{ Id: 'src-1', SupportsDirectPlay: true }],
+        MediaSources: [{ Id: 'src-1', SupportsDirectPlay: true, FullSubtitleStreamIndex: 4, MediaStreams: [
+          { Type: 'Subtitle', Index: 3, IsForced: true }, { Type: 'Subtitle', Index: 4, Language: 'fra' },
+        ] }],
       });
       return;
     }
@@ -209,6 +211,7 @@ test('source-emby normalizes /emby/ base paths and identifies MediaManager', asy
     assert.equal(page.entries[0]?.title, 'Emby Cut');
     const stream = await emby.prepare(movieId, 0, embyTypes, false);
     assert.ok(stream.url.includes('/emby/Videos/item-77/stream?'));
+    assert.deepEqual(stream.rewindSubtitles, { fullIndex: 4, forcedIndices: [3] });
     await emby.update(stream.id, 'start', 0, false);
     await emby.update(stream.id, 'stop', 5, true);
   } finally {

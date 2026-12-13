@@ -51,7 +51,6 @@ export interface TransportState {
 
 export interface TransportProps extends TimelineProps {
   settings?: import('@mediamanager/plugin-sdk').SourcePlaybackSettings;
-  onSkipBack?(seconds: number): void;
   hide(): void;
   levels?: LevelController;
   state: TransportState;

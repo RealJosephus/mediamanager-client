@@ -51,6 +51,7 @@ export const messageFields = {
   'library:sourceUnavailable': ["names"],
   'library:timerRange': ["min"],
   'library:versionResume': ["name", "position"],
+  'player:rewoundSubtitle': ["track"],
   'player:seekPosition': ["duration", "position"],
   'player:seekChapterPosition': ["chapter", "duration", "position"],
   'player:numberedTrack': ["number"],

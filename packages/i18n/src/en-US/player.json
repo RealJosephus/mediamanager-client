@@ -147,5 +147,6 @@
   "levelFailed": "The player could not apply this setting.",
   "lockControls": "Lock controls",
   "unlockControls": "Unlock controls",
-  "brightness": "Window brightness"
+  "brightness": "Window brightness",
+  "rewoundSubtitle": "{track} (Skip Back)"
 }

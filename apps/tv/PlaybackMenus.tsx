@@ -59,10 +59,12 @@ function TrackDelay({ kind, revision, surface, delays }: {
   </View>;
 }
 
-export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, bookChapters, onChapters, onAnchor, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
+export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, onAnchor, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
   sleep?: SleepMenu;
   levels?: LevelController;
   expectTracks?: boolean;
+  temporary?: boolean;
+  manualSubtitle?(): void;
   delays?: TrackDelays;
   bookChapters?: readonly SourceChapter[];
   onChapters?: (chapters: readonly SourceChapter[] | undefined) => void;
@@ -98,6 +100,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, bo
   const wasOpen = useRef(false);
 
   const load = useCallback(async (choice?: TrackChoice) => {
+    if (choice && !('audioIndex' in choice) && (!('kind' in choice) || choice.kind === 'subtitle')) manualSubtitle?.();
     let received = false;
     const handle = surface.current;
     if (!handle || !revision) return;
@@ -138,7 +141,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, bo
       if (pending.current === request) pending.current = null;
     }
     return received;
-  }, [revision, surface, t, loadExternal, libraryAudio, expectTracks]);
+  }, [revision, surface, t, loadExternal, libraryAudio, expectTracks, manualSubtitle]);
 
   useEffect(() => {
     setError('');
@@ -157,7 +160,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, bo
     }
     void read(8);
     return () => { active = false; clearTimeout(timer); pending.current = null; queuedChoice.current = null; };
-  }, [load, revision, t]);
+  }, [load, revision, t, temporary]);
 
   useEffect(() => {
     const isOpen = open !== null;
@@ -197,7 +200,8 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, bo
   const active = (next < 0 ? chapters.length : next) - 1;
   const menuTitle = open === 'sleep' ? 'Sleep timer' : t(open === 'levels' ? 'player:playbackSettings' : open === 'chapters' ? 'player:chapters' : open === 'quality' ? 'library:quality' : 'player:audioAndSubtitles');
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
-    label={track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
+    label={temporary && track.kind === 'subtitle' && track.selected ? t('player:rewoundSubtitle', { track: track.label }) : track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
+  const rewindTrack = temporary && current && subtitles.find(track => track.selected);
   return <View className="flex-row flex-wrap gap-3">
     {showTracks && <Action ref={tracksButton} overlay onFocus={onInteract} label={t('player:audioAndSubtitles')} press={() => {
       onInteract?.(); returnFocus.current = tracksButton.current; setOpen('tracks'); void load();
@@ -217,6 +221,9 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, bo
       label={'Sleep timer' + (sleep.selected ? ' · ' + sleepLabel(sleep.selected) : '')} press={() => {
         onInteract?.(); returnFocus.current = sleepButton.current; setOpen('sleep');
       }} />}
+    {rewindTrack && <Text numberOfLines={1} className="self-center text-osd text-lg px-3 py-1 rounded-xl" style={styles.panel}>
+      {t('player:rewoundSubtitle', { track: rewindTrack.label })}
+    </Text>}
     <Modal visible={open !== null} transparent onRequestClose={() => setOpen(null)} onDismiss={() => returnFocus.current?.requestTVFocus?.()}>
       <View style={styles.backdrop}>
         <View className="h-full w-1/2 gap-3" style={[styles.panel, insets]}>

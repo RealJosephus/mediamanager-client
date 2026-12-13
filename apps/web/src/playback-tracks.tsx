@@ -52,7 +52,8 @@ export function AudioTracks({ audio, select, delay, onDelay, more, disabled }: {
   </fieldset>;
 }
 
-export function SubtitleTracks({ captions, select, delay, onDelay }: {
+export function SubtitleTracks({ captions, select, delay, onDelay, temporary }: {
+  temporary?: boolean;
   captions: NonNullable<FilePlayback['captions']>;
   select: SelectTrack;
   delay: number;
@@ -61,7 +62,8 @@ export function SubtitleTracks({ captions, select, delay, onDelay }: {
   const t = useMessages();
   return <fieldset className="audio-options"><legend>{t('player:subtitles')}</legend>
     <ChoiceMenu<number> label={t('player:subtitleTrack')} hideLabel value={captions.selected()}
-      choices={[{ value: -1, label: t('common:off') }, ...captions.tracks.map(track => ({ value: track.id, label: track.label }))]}
+      choices={[{ value: -1, label: t('common:off') }, ...captions.tracks.map(track => ({ value: track.id,
+        label: temporary && track.id === captions.selected() ? t('player:rewoundSubtitle', { track: track.label }) : track.label }))]}
       onChange={next => select(() => captions.select(next))} />
     <TrackDelayField subtitle value={delay} changed={onDelay} write={ms => captions.delay(ms)} />
   </fieldset>;

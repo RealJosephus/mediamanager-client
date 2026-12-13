@@ -330,6 +330,8 @@ export interface SourcePreparedStream {
   hasAudio: boolean;
   audioIndices: readonly number[];
   subtitleIndices: readonly number[];
+  /** A provider-selected full dialogue track for temporary rewind captions. */
+  rewindSubtitles?: { fullIndex: number; forcedIndices: readonly number[] };
   audioIndex?: number;
   audioTracks: readonly SourceAudioTrack[];
   externalAudio?: readonly SourceExternalAudioFile[];

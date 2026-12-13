@@ -16,6 +16,7 @@ export interface TimelineProps {
   cuePreview?: MatroskaPreviewSource;
   hidePreviews?: boolean;
   onSeek(seconds: number): void;
+  onSkipBack?(seconds: number): void;
 }
 
 type Source = TimelineProps['mediaId'] | HTMLVideoElement;
@@ -97,7 +98,7 @@ function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolea
   </span>;
 }
 
-export function TimelineScrubber({ state, mediaId, video, chapters, timelinePreview, cuePreview, hidePreviews, onSeek }: TimelineProps) {
+export function TimelineScrubber({ state, mediaId, video, chapters, timelinePreview, cuePreview, hidePreviews, onSeek, onSkipBack }: TimelineProps) {
   const t = useMessages();
   const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
   const cues = useRef<ReturnType<typeof watchMatroskaPreviews> | undefined>(undefined);
@@ -201,6 +202,7 @@ export function TimelineScrubber({ state, mediaId, video, chapters, timelinePrev
           keyboard.current = { source, from: current, to: next, until: now + 1000 };
           show(event.currentTarget, next);
           onSeek(next);
+          if (next < base && ['arrowleft', 'arrowright', 'arrowdown', 'j'].includes(key)) onSkipBack?.(base - next);
         }}
         onPointerMove={move}
         onPointerDown={event => {

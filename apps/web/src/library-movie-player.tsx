@@ -1,3 +1,4 @@
+import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediamanager/app-state/rewind-subtitles';
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
@@ -52,6 +53,7 @@ const browserPlayback: LibraryPlaybackBackend = {
   open: playNetworkMovie, supportedTypes: probeBrowserPlaybackTypes, decoderAvailable: () => typeof WebAssembly === 'object',
 };
 interface Attempt {
+  rewind?: RewindSubtitles;
   controller: AbortController;
   stream?: LibraryStream;
   videoLimits?: SourceVideoLimits;
@@ -80,12 +82,27 @@ function selectedStream(tracks: { tracks: readonly { id: number; index?: number 
   return indices.length === list.length ? indices[ordinal] : undefined;
 }
 
-function trackSelection(player: LibraryPlayer, stream: LibraryStream) {
+function captionMenu(player: LibraryPlayer, stream: LibraryStream) {
+  const menu = player.captions;
+  if (!menu) return;
+  const byIndex = new Map<number, number>();
+  const embedded = stream.subtitleIndices.filter(index => !stream.externalSubtitles.some(entry => entry.index === index));
+  const embeddedTracks = menu.tracks.filter(track => !stream.externalSubtitles.some(entry => entry.index === track.index));
+  for (const track of menu.tracks) {
+    const index = track.index ?? (embeddedTracks.length === embedded.length ? embedded[embeddedTracks.indexOf(track)] : undefined);
+    if (index !== undefined && stream.subtitleIndices.includes(index)) byIndex.set(index, track.id);
+  }
+  const id = menu.selected();
+  return { menu, byIndex, selected: id === -1 ? -1 : [...byIndex].find(([, candidate]) => candidate === id)?.[0] };
+}
+
+function trackSelection(player: LibraryPlayer, stream: LibraryStream, rewind?: RewindSubtitles) {
+  const subtitle = captionMenu(player, stream)?.selected ?? (player.captions ? undefined : -1);
   return {
     audio: stream.playMethod !== 'DirectPlay' || player.switchAudioRequiresNewSession
       ? stream.audioIndex
       : (player.audio ? selectedStream(player.audio, stream.externalAudio?.length ? stream.audioTracks.map(track => track.index) : stream.audioIndices) : stream.audioIndices.length === 1 ? stream.audioIndices[0] : undefined),
-    subtitle: player.captions && player.captions.selected() !== -1 ? selectedStream(player.captions, stream.subtitleIndices) : -1,
+    subtitle: rewind ? rewind.persistent(subtitle) : subtitle,
   };
 }
 
@@ -100,7 +117,11 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
   }
   if (stream.playMethod === 'DirectPlay' && !player.switchAudioRequiresNewSession)
     await restore(player.audio, tracks.audio, stream.externalAudio?.length ? stream.audioTracks.map(track => track.index) : stream.audioIndices);
-  await restore(player.captions, tracks.subtitle, stream.subtitleIndices);
+  const captions = captionMenu(player, stream);
+  if (!signal.aborted && captions && tracks.subtitle !== undefined && captions.selected !== tracks.subtitle) {
+    const id = tracks.subtitle === -1 ? -1 : captions.byIndex.get(tracks.subtitle);
+    if (id !== undefined) await captions.menu.select(id);
+  }
   if (!signal.aborted && delays.audio) await player.audio?.delay?.(delays.audio);
   if (!signal.aborted && delays.subtitle) await player.captions?.delay(delays.subtitle);
 }
@@ -139,7 +160,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     if (!active) return Promise.resolve(false);
     const snapshot = active.player?.state() ?? active.resume?.clock;
     // Both the media element and the decoder release their clocks during teardown.
-    const tracks = active.stream && active.player ? trackSelection(active.player, active.stream) : active.resume?.tracks;
+    const tracks = active.stream && active.player ? trackSelection(active.player, active.stream, active.rewind) : active.resume?.tracks;
     active.controller.abort();
     const shouldReport = active.stream && active.stoppedSessionId !== active.stream.id;
     if (shouldReport && active.stream) active.stoppedSessionId = active.stream.id;
@@ -259,7 +280,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           // Keep the source session and its watch binding alive across decoder lifetimes.
           const replacement: Attempt = { controller: new AbortController(),
             stream: retainVideoQuality(next, previous.renditions?.selected()), videoLimits: active.videoLimits,
-            resume: { clock, tracks: trackSelection(previous, stream), levels: previous.levels?.saved() } };
+            resume: { clock, tracks: trackSelection(previous, stream, active.rewind), levels: previous.levels?.saved() } };
           attempt.current = replacement;
           active.controller.abort();
           replacement.retiring = Promise.resolve().then(() => previous.destroy());
@@ -299,6 +320,23 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       // stop() owns the pending open promise and its decoder cleanup.
       if (signal.aborted) return;
       active.player = player;
+      if (!live && movie.playbackSettings?.showSubtitlesOnSkipBack && stream.rewindSubtitles) {
+        active.rewind = rewindSubtitles(stream.rewindSubtitles, async () => {
+          const menu = captionMenu(player, stream);
+          if (!menu || signal.aborted) return;
+          return {
+            selected: menu.selected,
+            selectable: index => index === -1 || menu.byIndex.has(index),
+            async select(index) {
+              if (signal.aborted) return;
+              await menu.menu.select(index === -1 ? -1 : menu.byIndex.get(index)!);
+              if (!signal.aborted && captionMenu(player, stream)?.selected !== index) throw Error('Subtitle unavailable');
+              active.sample?.();
+            },
+          };
+        }, () => { if (!signal.aborted) setError('library:trackError'); });
+        signal.addEventListener('abort', active.rewind.cancel, { once: true });
+      }
       if (failed) throw new Error('playback');
       if (stream.preferredTier && player.renditions && !player.renditions.videoQualityIds) {
         const match = matchingTier(player.renditions.options, stream.preferredTier);
@@ -415,7 +453,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       try { await group.reopening(snapshot.time, !snapshot.paused); } catch { return; }
       if (!group.active || attempt.current !== active) return;
     }
-    const tracks = trackSelection(currentPlayer, currentStream);
+    const tracks = trackSelection(currentPlayer, currentStream, active.rewind);
     const audioIndex = next.audioStreamIndex ?? tracks.audio;
     const restore = { tracks: { ...tracks, audio: audioIndex }, levels: currentPlayer.levels?.saved() };
     setPhase('opening'); setImmersive(false);
@@ -460,6 +498,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       return false;
     });
   }
+  const temporary = useRewindTrack(active?.rewind);
+  const captionName = temporary !== undefined && player?.captions?.tracks.find(track => track.id === player.captions?.selected())?.label;
   const inHeadset = !!player?.nativeDisplay?.immersiveActive;
   const nativeActive = playback.nativeSurface && phase !== 'idle';
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
@@ -488,7 +528,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       {stream && <PlaybackQuality options={stream.qualities} selected={stream.selectedQualityId} renditions={rendition}
         disabled={disabled} select={quality => void switchStream({ quality })}
         selectLocal={id => { if (rendition) changeTrack(() => rendition.select(id)); }} />}
-      {player.captions && <SubtitleTracks captions={player.captions} select={changeTrack} delay={subtitleDelay}
+      {player.captions && <SubtitleTracks captions={player.captions} temporary={temporary !== undefined}
+        select={change => { active?.rewind?.cancel(); changeTrack(change); }} delay={subtitleDelay}
         onDelay={setSubtitleDelay} />}
       <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />
     </>;
@@ -504,9 +545,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       </header>}
       {phase === 'idle' && (!group || error === 'library:tapToPlay') && <button className="start" disabled={disabled} onClick={() => void start()}
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
+      {captionName && !inactive && <output className="rewind-caption" dir="auto">{t('player:rewoundSubtitle', { track: captionName })}</output>}
       {prompt && <SkipSegment prompt={prompt} />}
       {phase === 'playing' && !inHeadset && player && <Transport wake={wake} hide={player.nativeDisplay?.keepControlsVisible ? wake : hide} settings={live ? undefined : movie.playbackSettings} levels={player.levels} state={live ? { ...state, seekable: false } : state} video={player.video}
-        cuePreview={player.cuePreview} hidePreviews={!live && movie.spoilerHidden} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
+        onSkipBack={active?.rewind?.skip} cuePreview={player.cuePreview} hidePreviews={!live && movie.spoilerHidden} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}
         onSeek={seconds => control(Promise.resolve((controls ?? player).seek(seconds)))}

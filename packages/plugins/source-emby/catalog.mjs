@@ -899,6 +899,18 @@ export async function connectEmby({ address, username, password, deviceId, clien
           ?? audioStreams.find(s => s.IsDefault) ?? audioStreams[0];
         const audioIndices = embeddedIndices('Audio');
         const embeddedSubtitleIndices = embeddedIndices('Subtitle');
+        /** @param {number[]} indices */
+        function rewindSubtitles(indices) {
+          const index = source.FullSubtitleStreamIndex;
+          if (!Number.isSafeInteger(index) || index < 0 || !indices.includes(index)) return;
+          const matches = streams.filter(entry => entry.Type === 'Subtitle' && entry.Index === index);
+          if (matches.length !== 1 || matches[0]?.IsForced || matches[0]?.DeliveryMethod === 'Encode') return;
+          const forcedIndices = indices.filter(candidate => {
+            const found = streams.filter(entry => entry.Type === 'Subtitle' && entry.Index === candidate);
+            return found.length === 1 && found[0]?.IsForced === true;
+          });
+          return { fullIndex: Number(index), forcedIndices };
+        }
         const { tracks: externalTracks } = metadata.protectedContent || source.IsInfiniteStream
           ? { tracks: [] } : libraryAudio(source.Path, streams);
         const audioTracks = audioStreams.filter(s => !s.IsExternal && typeof s.Index === 'number' && Number.isSafeInteger(s.Index) && s.Index >= 0)
@@ -935,7 +947,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
                 directPlayProfile: matchedDecoder }) : undefined),
             contentType: matchedFormat?.codec === 'h264' ? 'video/mp4' : matchedFormat?.mime,
             extension: matchedDecoder?.extension,
-            hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
+            hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, rewindSubtitles: rewindSubtitles(subtitleIndices),
             audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
             playMethod: playback.playMethod, isHls: false,
             qualities, selectedQualityId: 'original',
@@ -967,7 +979,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
         return {
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
           contentType, extension,
-          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
+          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, rewindSubtitles: rewindSubtitles(subtitleIndices),
           audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
           playMethod: playback.playMethod, isHls,
           qualities, selectedQualityId,

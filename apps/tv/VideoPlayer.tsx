@@ -1,3 +1,4 @@
+import { rewindSubtitles, useRewindTrack } from '@mediamanager/app-state/rewind-subtitles';
 import { playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import type { LibraryStream } from '@mediamanager/app-state/library';
@@ -291,6 +292,36 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     return id;
   }, [t]);
 
+  const revision = state?.trackRevision;
+  const rewind = useMemo(() => {
+    if (!network?.playbackSettings?.showSubtitlesOnSkipBack || !network.stream.rewindSubtitles ||
+        !revision || network.audioOnly || network.stream.isLive) return;
+    return rewindSubtitles(network.stream.rewindSubtitles, async () => {
+      const handle = surface.current;
+      if (!handle) return;
+      const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
+      if (list.revision !== revision || surface.current !== handle) return;
+      const { subtitle } = sourceTracks(list, network.stream, externalIds.current);
+      const sidecar = (index: number) => network.stream.externalSubtitles.find(entry => entry.index === index);
+      return {
+        selected: subtitle.selected,
+        selectable: index => subtitle.id(index) !== undefined || !!sidecar(index),
+        async select(index) {
+          if (handle !== surface.current) return;
+          const external = sidecar(index);
+          if (external) await loadExternal(revision, external);
+          else await handle.selectPlaybackTrack(revision, true, subtitle.id(index)!);
+          const next: PlaybackTracks = JSON.parse(await handle.playbackTracks());
+          if (next.revision === revision && sourceTracks(next, network.stream, externalIds.current).subtitle.selected !== index)
+            throw Error(t('library:trackError'));
+        },
+      };
+    }, () => setCommandError(t('library:trackError')));
+  }, [network, revision, loadExternal, t]);
+  const temporary = useRewindTrack(rewind);
+  const rewindRef = useRef(rewind);
+  rewindRef.current = rewind;
+
   useEffect(() => {
     // Fabric can assign the React tag before Expo can resolve it to a native view.
     if (!surfaceAttached) return;
@@ -398,7 +429,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
                 const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
                 const mapped = sourceTracks(list, network.stream, externalIds.current);
                 return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' ? mapped.audio.selected : network.stream.audioIndex,
-                  subtitle: mapped.subtitle.selected };
+                  subtitle: rewindRef.current ? rewindRef.current.persistent(mapped.subtitle.selected) : mapped.subtitle.selected };
               };
               if (snapshot) snapshot.current = { state: observed, tracks: readTracks, delays, levels: levelState.current?.controller, qualityId: split?.controls?.selected() };
               network.observe(observed, readTracks);
@@ -423,7 +454,6 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     return () => { active = false; clearTimeout(timer); };
   }, [surfaceAttached, item.uri, item.name, network, statistics, t, group, groupPlayer, nativeAudio, loadExternal, split, delays]);
 
-  const revision = state?.trackRevision;
   const manifestSource = network?.stream.isHls || network?.stream.extension === 'mpd';
   useEffect(() => {
     setRenditions(undefined);
@@ -525,7 +555,11 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       (Math.abs(rawTime - pending.from) < 1 || Math.abs(rawTime - pending.target) < 0.1) ? pending.target : rawTime;
     return Math.max(0, Math.min(duration, base + delta));
   }, [rawTime, duration]);
-  const seekBy = useCallback((delta: number) => seekTo(step(delta)), [seekTo, step]);
+  const seekBy = useCallback((delta: number) => {
+    const base = step(0), target = step(delta);
+    seekTo(target);
+    if (canSeek && target < base) void rewind?.skip(base - target);
+  }, [seekTo, step, canSeek, rewind]);
 
   const setPaused = useCallback((paused: boolean | null) => {
     command(handle => group ? group.request({ type: (paused ?? !state?.paused) ? 'pause' : 'play' }) : handle.setPaused(paused));
@@ -644,7 +678,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
           chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
           levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
-          expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > 0)}
+          temporary={temporary !== undefined} manualSubtitle={rewind?.cancel}
+          expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
           quality={quality} delays={delays} onAnchor={setOptionsAnchor} onChapters={setLocalChapters}
           bookChapters={network?.chapters} hideChapters={network?.hideChapters}
           libraryAudio={audioControls} external={network?.stream.externalSubtitles}
