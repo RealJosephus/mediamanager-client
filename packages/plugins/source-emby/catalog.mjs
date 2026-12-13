@@ -7,6 +7,7 @@ import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, clientName } from '../media-browser-auth.mjs';
 import { currentAdmin, embyAdmin } from './admin.mjs';
 
+const androidClient = { name: 'Emby for Android', version: '3.5.82', device: 'Android' };
 const pageSize = 40;
 const hlsMime = 'application/vnd.apple.mpegurl';
 const directFormats = [
@@ -229,11 +230,11 @@ function readThumbnails(data, itemId, version, root, token) {
 
 /**
  * Connect to an Emby server with the user's account.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, locale?: string, restored?: boolean }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, clientIdentity?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, locale?: string, restored?: boolean }} input
  */
-export async function connectEmby({ address, username, password, deviceId, clientVersion, deviceName, loginSnapshot, transport = fetch, proxyStorage, locale = 'en-US', restored = false }) {
+export async function connectEmby({ address, username, password, deviceId, clientVersion, clientIdentity, deviceName, loginSnapshot, transport = fetch, proxyStorage, locale = 'en-US', restored = false }) {
   const root = embyRoot(address);
-  const authHeader = authorizationHeader(deviceId, clientVersion, deviceName);
+  const authHeader = authorizationHeader(deviceId, clientVersion, deviceName, clientIdentity);
   let token = '';
 
   /** @param {string} path @param {RequestInit} [options] */
@@ -1172,7 +1173,8 @@ async function signInRequest(transport, url, options) {
 export async function beginDeviceSignIn(values, context) {
   const root = embyRoot(String(values.address ?? '').trim());
   const connect = new URL('https://connect.emby.media/service/');
-  const cloudHeaders = { 'X-Application': clientName + '/' + context.appVersion };
+  const identity = context.nativeApi ? androidClient : { name: clientName, version: context.appVersion, device: clientName };
+  const cloudHeaders = { 'X-Application': identity.name + '/' + identity.version };
   const formHeaders = { ...cloudHeaders, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
   const { deviceId } = context;
   const pin = await signInRequest(fetch, new URL('pin', connect), {
@@ -1212,14 +1214,14 @@ export async function beginDeviceSignIn(values, context) {
 
       const exchange = new URL('Connect/Exchange', root);
       exchange.search = new URLSearchParams({
-        ConnectUserId: account.UserId, 'X-Emby-Client': clientName, 'X-Emby-Client-Version': context.appVersion,
-        'X-Emby-Device-Id': deviceId, 'X-Emby-Device-Name': clientName, 'X-Emby-Token': server.AccessKey,
+        ConnectUserId: account.UserId, 'X-Emby-Client': identity.name, 'X-Emby-Client-Version': identity.version,
+        'X-Emby-Device-Id': deviceId, 'X-Emby-Device-Name': identity.device, 'X-Emby-Token': server.AccessKey,
       }).toString();
       const local = await signInRequest(transport, exchange, { signal });
       if (!isSafePathSegment(local?.LocalUserId) || typeof local.AccessToken !== 'string'
         || !/^[\w.-]+$/.test(local.AccessToken)) throw new Error('response');
       const user = await signInRequest(transport, new URL('Users/' + encodeURIComponent(local.LocalUserId), root), {
-        headers: { 'X-Emby-Authorization': authorizationHeader(deviceId, context.appVersion) + ', Token="' + local.AccessToken + '"',
+        headers: { 'X-Emby-Authorization': authorizationHeader(deviceId, identity.version, identity.device, identity.name) + ', Token="' + local.AccessToken + '"',
           'X-Emby-Token': local.AccessToken }, signal,
       });
       if (user?.Id !== local.LocalUserId) throw new Error('response');
@@ -1248,7 +1250,9 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
-  const client = await connectEmby({ address, username, password, deviceId: context.deviceId, clientVersion: context.appVersion, loginSnapshot, transport: context.fetch,
+  const client = await connectEmby({ address, username, password, deviceId: context.deviceId, clientVersion: context.nativeApi ? androidClient.version : context.appVersion,
+    clientIdentity: context.nativeApi ? androidClient.name : undefined, deviceName: context.nativeApi ? androidClient.device : undefined,
+    loginSnapshot, transport: context.fetch,
     proxyStorage: context.storage, locale: context.locale, restored });
   if (!restored) {
     try {

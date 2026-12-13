@@ -39,6 +39,18 @@ test('native player agents are literal media options and confer no API header pr
   assert.equal(authorize(new URL(base), new Headers({ 'User-Agent': pkg.nativeMediaUserAgent })), false);
 });
 
+test('a compiled API identity grants neither a custom request header nor media options', () => {
+  const nativeApiUserAgent = 'Mozilla/5.0 (Linux; Android 10; K; wv) (KHTML, like Gecko)';
+  const pkg = { ...manifest, nativeApiUserAgent };
+  assert.ok(validatePluginManifest(pkg).valid);
+  for (const value of ['', ' ', ' Agent', 'Agent ', 'a'.repeat(201), 'x\r\nCookie: 1', 'a=1', '%12', 5]) {
+    assert.equal(validatePluginManifest({ ...pkg, nativeApiUserAgent: value }).valid, false);
+  }
+  assert.equal(validatePluginManifest({ ...pkg, slot: 'workspace' }).valid, false);
+  assert.equal(validatePluginManifest({ ...pkg, requestHeaders: ['user-agent'], requiredHostCapabilities: ['rawHttpHeaders'] }).valid, false);
+  assert.equal(providerAccess(pkg, {}).authorize(new URL('https://catalog.example'), new Headers({ 'User-Agent': nativeApiUserAgent })), false);
+});
+
 test('source-issued cookies are limited to named fields at one declared native origin', () => {
   const origin = 'https://catalog.example';
   const pkg: PluginManifest = { ...manifest, requiredHostCapabilities: ['rawHttpHeaders'], mediaReferrer: origin,

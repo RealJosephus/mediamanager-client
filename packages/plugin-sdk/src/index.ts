@@ -67,6 +67,8 @@ export interface SourcePluginConnectContext {
   signal?: AbortSignal;
   deviceId: string;
   appVersion: string;
+  /** The installed host will supply this package's declared native API identity. */
+  nativeApi?: boolean;
   locale: string;
   storage: ScopedStorage;
   /** Optional SHA-256 service for workers without native SubtleCrypto. */
@@ -1208,6 +1210,8 @@ export interface PluginManifest {
   mediaReferrer?: string;
   /** Compiled into the native player from bundled sources only. Never an API request header. */
   nativeMediaUserAgent?: string;
+  /** Fixed source API identity. Only applied after the native host authorizes the request. */
+  nativeApiUserAgent?: string;
   /** Additional response fields to expose over the native HTTP bridge. */
   responseHeaders?: readonly string[];
   assets?: readonly string[];
@@ -1395,6 +1399,12 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     try { return typeof value !== 'string' || new URL(value).protocol !== 'https:' || new URL(value).origin !== value || value.includes('*'); }
     catch { return true; }
   }))) errors.push('networkOrigins must contain exact HTTPS origins.');
+  if (raw.nativeApiUserAgent !== undefined && (raw.slot !== 'source' || typeof raw.nativeApiUserAgent !== 'string'
+    || raw.nativeApiUserAgent.length > 200 || !/^[a-zA-Z0-9][a-zA-Z0-9 ._(),;/-]*$/.test(raw.nativeApiUserAgent)
+    || raw.nativeApiUserAgent.trim() !== raw.nativeApiUserAgent
+    || Array.isArray(raw.requestHeaders) && raw.requestHeaders.includes('user-agent'))) {
+    errors.push('Invalid native API user agent.');
+  }
   if (raw.nativeMediaUserAgent !== undefined && (raw.slot !== 'source' || typeof raw.nativeMediaUserAgent !== 'string'
     || !raw.nativeMediaUserAgent.length || raw.nativeMediaUserAgent.length > 200
     || /[^a-zA-Z0-9 ._();/-]/.test(raw.nativeMediaUserAgent))) {

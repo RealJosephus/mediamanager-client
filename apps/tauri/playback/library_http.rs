@@ -143,6 +143,10 @@ impl LibraryHttp {
         {
             return Err("Redirects are not permitted for this request".into());
         }
+        // The build-time policy owns the identity. Never accept it over IPC or forward it on redirect.
+        if let Some(agent) = policy.api_user_agent() {
+            headers.insert(reqwest::header::USER_AGENT, HeaderValue::from_static(agent));
+        }
         let client = self.client()?;
         for hop in 0..=4 {
             let mut outbound = client

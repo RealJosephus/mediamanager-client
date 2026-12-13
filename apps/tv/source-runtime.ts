@@ -60,10 +60,16 @@ export function tvSources(programs: readonly TVProgram[], host: TVPluginHost) {
     if (!checked.valid || checked.manifest.slot !== 'source') return [];
     const module = isolatedSourceModule(checked.manifest, ({ authorize, inSlot }, context) => {
       const scopedFetch = context.fetch;
-      const transport: typeof fetch = scopedFetch ? (input, init) => {
+      const agent = checked.manifest.nativeApiUserAgent;
+      const transport: typeof fetch = (input, init) => {
         const url = new URL(String(input));
-        return (inSlot(url) ? scopedFetch : host.fetch)(url.href, init);
-      } : host.fetch;
+        const send = scopedFetch && inSlot(url) ? scopedFetch : host.fetch;
+        // pluginHttp has validated plugin-provided headers. Do not tag delivery redirects.
+        if (!agent || !authorize(url)) return send(url.href, init);
+        const headers = new Headers(init?.headers);
+        headers.set('user-agent', agent);
+        return send(url.href, { ...init, headers });
+      };
       const instance = openProgram({ ...host, fetch: transport }, program, context.storage, authorize);
       return { ...instance, download: (operation, meta, signal) => downloadResponse(instance, operation, meta, signal) };
     }, owner);

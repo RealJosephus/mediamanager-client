@@ -12,6 +12,7 @@ pub struct Policy {
     request: &'static [&'static str],
     response: &'static [&'static str],
     raw: bool,
+    api_agent: Option<&'static str>,
     session: Option<(&'static str, &'static [&'static str])>,
 }
 
@@ -95,6 +96,10 @@ pub fn authorize(id: &str, base: &Url, url: &Url) -> Option<&'static Policy> {
 }
 
 impl Policy {
+    pub fn api_user_agent(&self) -> Option<&'static str> {
+        self.api_agent
+    }
+
     pub fn session_header(
         &self,
         url: &Url,
@@ -192,6 +197,7 @@ mod tests {
             request: &[],
             response: &[],
             raw: true,
+            api_agent: None,
             session: Some(("https://api.example.org", &["SESSION"])),
         };
         let header = |url: &str, name: &str, value: &str| {

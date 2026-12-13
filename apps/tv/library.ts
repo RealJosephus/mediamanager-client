@@ -47,7 +47,7 @@ export function effectStorage(pluginId: string, scope: string): ScopedStorage {
 
 async function initialize(sandbox: ReturnType<typeof tvSources>) {
   const hub = createLibraryHub(sandbox.plugins, version, {
-    mediaStore: await openLibraryStore(), createId: createLibraryDeviceId,
+    nativeTransport: true, mediaStore: await openLibraryStore(), createId: createLibraryDeviceId,
     async qualityNetwork() {
       const network = requireOptionalNativeModule<{ qualityNetwork?(): string }>('TVPlayback')?.qualityNetwork?.();
       if (network === 'metered' || network === 'standard') return network;

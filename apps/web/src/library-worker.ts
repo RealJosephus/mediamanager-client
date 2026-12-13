@@ -38,7 +38,7 @@ async function initialize() {
   const { store, qualityNetwork, fetchSource, extractors, extract } = await (servicesReady ??= openServices());
   const available = hasExtractorPackages && extractors ? { allowed: new Set(await extractors()), extract } : undefined;
   const hub = createLibraryHub(discoverSourcePlugins(detectWebHostCapabilities(!!fetchSource), available),
-    version, { locale: initialLocale, mediaStore: store, fetchSource, qualityNetwork });
+    version, { nativeTransport: !!fetchSource, locale: initialLocale, mediaStore: store, fetchSource, qualityNetwork });
   await hub.restorePersistedState();
   return hub;
 }

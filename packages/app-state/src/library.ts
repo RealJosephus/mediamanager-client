@@ -159,7 +159,7 @@ export function newLibraryId(): string {
 export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
-  options: { qualityNetwork?: () => Promise<QualityNetwork | undefined>; mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string;
+  options: { nativeTransport?: boolean; qualityNetwork?: () => Promise<QualityNetwork | undefined>; mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string;
     fetchSource?: (address: string, pluginId: string) => SourceFetch; createId?: () => string } = {},
 ) {
   const { mediaStore, createId = newLibraryId } = options;
@@ -217,7 +217,9 @@ export function createLibraryHub(
         return (provisioning ? staging : persisted).set(key, value);
       },
     } : persisted ?? createScopedStorage(storageBackend, pluginId, slotId);
-    const context = { deviceId, appVersion: version, locale, address, signal: controller.signal, storage,
+    const context = { deviceId, appVersion: version, locale, address,
+      nativeApi: options.nativeTransport === true && !!pluginMap.get(pluginId)?.manifest.nativeApiUserAgent,
+      signal: controller.signal, storage,
       fetch: base ? options.fetchSource?.(base, pluginId) : undefined,
     };
     starting.set(slotId, { pluginId, controller });

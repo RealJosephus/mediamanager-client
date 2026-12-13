@@ -394,3 +394,33 @@ test('source-tmdb serves stale-while-revalidate cache and composes with playable
   assert.equal(resolveCardPresentation(groups[0]!, ['tmdb-1', 'jf-1']).slotId, 'tmdb-1');
   assert.equal(resolveDetailTarget(groups[0]!, ['tmdb-1', 'jf-1']).target.slotId, 'jf-1');
 });
+
+test('native authentication and restored requests share the declared Android client version and the same slot device', async () => {
+  for (const [name, version, header, connect, restore] of [
+    ['Jellyfin for Android', '2.7.3', 'authorization', openJellyfin, restoreJellyfin],
+    ['Emby for Android', '3.5.82', 'x-emby-authorization', openEmby, restoreEmby],
+  ] as const) {
+    const seen: Headers[] = [];
+    const context = {
+      nativeApi: true, deviceId: 'native-slot', appVersion: '0.1.0', locale: 'en-US',
+      storage: createScopedStorage(createMemoryBackend(), 'source', 'slot'),
+      fetch: async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        seen.push(new Headers(init?.headers));
+        if (String(input).endsWith('/Users/AuthenticateByName')) return Response.json({
+          ServerId: 'server', AccessToken: 'value', User: { Id: 'b'.repeat(32), Policy: { SyncPlayAccess: 'None' } },
+        });
+        return Response.json({ Items: [], TotalRecordCount: 0 });
+      },
+    };
+    const session = await connect({ address: 'https://library.example', username: 'name', password: 'pass' }, context);
+    await session.browseMovies!('', 0);
+    const restored = await restore(context);
+    await restored.signOut();
+    assert.ok(seen.length >= 3);
+    for (const headers of seen) {
+      const expected = 'MediaBrowser Client="' + name + '", Device="Android", DeviceId="native-slot", Version="' + version + '"';
+      assert.ok(headers.get(header)?.startsWith(expected));
+      assert.equal(headers.has('user-agent'), false);
+    }
+  }
+});

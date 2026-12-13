@@ -6,6 +6,7 @@ import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader } from '../media-browser-auth.mjs';
 
+const androidClient = { name: 'Jellyfin for Android', version: '2.7.3', device: 'Android' };
 const pageSize = 40;
 const guid = /^(?:[\da-f]{32}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
 const hlsMime = 'application/vnd.apple.mpegurl';
@@ -240,12 +241,12 @@ function createRequest(root, authBase, transport, currentToken = () => '') {
 /**
  * Connect to a Jellyfin server with the user's account.
  * Never performs background crawling, cross-server writebacks, or unrequested plugin probes.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, clientIdentity?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage }} input
  */
-export async function connectJellyfin({ address, username, password, deviceId, clientVersion, deviceName, loginSnapshot, transport = fetch, proxyStorage }) {
+export async function connectJellyfin({ address, username, password, deviceId, clientVersion, clientIdentity, deviceName, loginSnapshot, transport = fetch, proxyStorage }) {
   const root = serverRoot(address);
   let token = '';
-  const request = createRequest(root, authorizationHeader(deviceId, clientVersion, deviceName), transport, () => token);
+  const request = createRequest(root, authorizationHeader(deviceId, clientVersion, deviceName, clientIdentity), transport, () => token);
 
   /** @type {CatalogLogin} */
   const login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
@@ -1134,10 +1135,16 @@ export async function connectSource(values, context) {
   return openSource(values, context);
 }
 
+/** @param {Parameters<typeof connectSource>[1]} context */
+function sourceAuthorization(context) {
+  return context.nativeApi ? authorizationHeader(context.deviceId, androidClient.version, androidClient.device, androidClient.name)
+    : authorizationHeader(context.deviceId, context.appVersion);
+}
+
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */
 export async function beginDeviceSignIn(values, context) {
   const root = serverRoot(String(values.address ?? '').trim());
-  const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch);
+  const request = createRequest(root, sourceAuthorization(context), context.fetch ?? fetch);
   let requestState;
   try { requestState = await (await request('QuickConnect/Initiate', { method: 'POST' })).json(); }
   catch (error) {
@@ -1180,7 +1187,7 @@ export async function restoreSource(context) {
       !/^0{32}$/.test(syncId(saved.login.User.Id))) {
     try {
       const { AccessToken } = saved.login;
-      const request = createRequest(serverRoot(saved.address), authorizationHeader(context.deviceId, context.appVersion),
+      const request = createRequest(serverRoot(saved.address), sourceAuthorization(context),
         context.fetch ?? fetch, () => AccessToken);
       const user = await (await request('Users/Me', { signal: AbortSignal.timeout(2500) })).json();
       if (syncId(user.Id) === syncId(saved.login.User.Id) && user.Policy) {
@@ -1206,7 +1213,9 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
   const danmuProbe = restored ? await context.storage.get('danmuProbe') === 'true' : values.danmuProbe === true;
-  const client = await connectJellyfin({ address, username, password, deviceId: context.deviceId, clientVersion: context.appVersion, loginSnapshot, transport: context.fetch, proxyStorage: context.storage });
+  const client = await connectJellyfin({ address, username, password, deviceId: context.deviceId, clientVersion: context.nativeApi ? androidClient.version : context.appVersion,
+    clientIdentity: context.nativeApi ? androidClient.name : undefined, deviceName: context.nativeApi ? androidClient.device : undefined,
+    loginSnapshot, transport: context.fetch, proxyStorage: context.storage });
   if (!restored) {
     try {
       if (!isManagementIdentity(client.userId)) {

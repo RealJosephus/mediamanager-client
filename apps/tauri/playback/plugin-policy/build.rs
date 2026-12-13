@@ -54,6 +54,22 @@ fn main() {
         let request = fields(&manifest, "requestHeaders");
         let response = fields(&manifest, "responseHeaders");
         let raw = fields(&manifest, "requiredHostCapabilities").contains(&"rawHttpHeaders");
+        let agent = manifest
+            .get("nativeApiUserAgent")
+            .map(|value| {
+                let ua = value.as_str().expect("native API agent");
+                assert!(manifest["slot"] == "source" && !request.contains(&"user-agent"));
+                assert!(
+                    ua.len() <= 200
+                        && ua.trim() == ua
+                        && ua.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                        && ua
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b" ._(),;/-".contains(&c))
+                );
+                format!("Some({ua:?})")
+            })
+            .unwrap_or_else(|| "None".to_owned());
         let session = if raw && manifest["slot"] == "source" {
             manifest.get("sessionCookies").map(|rule| {
                 let origin = rule["origin"].as_str().expect("cookie origin");
@@ -70,7 +86,7 @@ fn main() {
             && fields(&manifest, "sourceCapabilities")
                 .iter()
                 .any(|name| matches!(*name, "streamExtractor" | "urlResolver"));
-        writeln!(code, "Policy {{ id: {id:?}, sidecar: {sidecar}, origins: &{origins:?}, delivery: &[{delivery}], request: &{request:?}, response: &{response:?}, raw: {raw}, session: {session} }},").unwrap();
+        writeln!(code, "Policy {{ id: {id:?}, sidecar: {sidecar}, origins: &{origins:?}, delivery: &[{delivery}], request: &{request:?}, response: &{response:?}, raw: {raw}, api_agent: {agent}, session: {session} }},").unwrap();
     }
     code.push(']');
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

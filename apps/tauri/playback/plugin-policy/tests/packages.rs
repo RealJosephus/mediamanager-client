@@ -21,6 +21,14 @@ fn headers_are_bound_to_installed_packages() {
     assert!(second.allows_request("x-emby-token"));
     assert!(second.allows_request("if-match"));
     assert!(!second.allows_request("user-agent"));
+    assert!(first.api_user_agent().is_none());
+    let third = authorize("source-jellyfin", &base, &service).unwrap();
+    for policy in [second, third] {
+        let agent = policy.api_user_agent().unwrap();
+        assert!(agent.contains("; wv)") && agent.contains("Mobile Safari/"));
+        assert!(!agent.contains("Media3"));
+        assert!(!policy.allows_request("user-agent"));
+    }
     assert!(authorize("unknown", &base, &service).is_none());
     let connect = Url::parse("https://connect.emby.media/service/pin").unwrap();
     assert!(authorize("source-mediamanager", &base, &connect).is_none());
