@@ -1161,6 +1161,12 @@ export function createLibraryHub(
       return session.openDownload(itemId, versionId, request);
     },
 
+    async photo(slotId: string, id: string) {
+      const { session, slot } = requirePlayable(slotId);
+      if (!isPersonalMediaSlot(slot) || !session.photo) throw new Error('unsupported');
+      return session.photo(id);
+    },
+
     async browsePhotos(search: string, offset: number, slotId: string, albumId?: string): Promise<SourcePhotoPage> {
       const { session, slot } = requirePlayable(slotId);
       if (!isPersonalMediaSlot(slot) || !session.browsePhotos) throw new Error('unsupported');

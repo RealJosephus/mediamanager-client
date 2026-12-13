@@ -495,6 +495,15 @@ export interface SourcePhotoEntry {
   width?: number;
   height?: number;
   takenAt?: string;
+  createdAt?: string;
+  cameraMake?: string;
+  cameraModel?: string;
+  apertureValue?: number;
+  shutterSpeedValue?: number;
+  exposureSeconds?: number;
+  focalLengthMm?: number;
+  iso?: number;
+  software?: string;
 }
 
 export interface SourcePhotoAlbumEntry {
@@ -738,6 +747,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Open the authorized original for this edition, preserving status, byte headers and streaming body. */
   openDownload?(itemId: string, versionId: string, request: SourceDownloadRequest): Promise<Response>;
   reportBookProgress?(itemId: string, progress: SourceBookProgressInput): Promise<void>;
+  photo?(id: string): Promise<SourcePhotoEntry>;
   browsePhotos?(search: string, offset: number, albumId?: string): Promise<SourcePhotoPage>;
   readonly seriesTimeBasis?: 'utc' | 'server';
   listChannels?(offset?: number, limit?: number): Promise<readonly SourceChannelEntry[]>;

@@ -148,6 +148,7 @@ export function openLibrarySource(host?: LibraryHost) {
       videoExtras: (...args) => call('videoExtras', ...args),
     } satisfies VideoClient,
     home: {
+      photo: (...args) => call('photo', ...args),
       presentation: (...args) => call('presentation', ...args),
       homeStructure: (...args) => call('homeStructure', ...args),
       fetchPage: (...args) => call('fetchPage', ...args),

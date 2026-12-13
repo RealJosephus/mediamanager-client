@@ -140,7 +140,7 @@ export function mediaCard(row, options) {
   if (!row || (row.PlayAccess === 'None' || row.IsPlaceHolder) && !row.IsMissing && row.LocationType !== 'Virtual') return;
   const id = checkedId(row.Id), { root } = options;
   const kind = options.kind ?? (Object.hasOwn(cardKinds, row.Type) ? cardKinds[row.Type] : row.IsFolder ? 'folder' : undefined);
-  if (!kind) return;
+  if (!kind || kind === 'photo' && row.MediaType && String(row.MediaType).toLowerCase() !== 'photo') return;
   const played = row.UserData?.Played, hide = !!options.hideSpoilers && kind === 'episode' && played !== true;
   const wide = image(root, row.ParentThumbItemId, 'Thumb', row.ParentThumbImageTag, 960)
     ?? image(root, row.ParentBackdropItemId, 'Backdrop', row.ParentBackdropImageTags?.[0], 960)

@@ -125,6 +125,7 @@ async function execute(command: LibraryRequest) {
     case 'editRecordingTimer': return hub.editRecordingTimer(...command.args);
     case 'cancelRecordingTimer': return hub.cancelRecordingTimer(...command.args);
     case 'browseBooks': return hub.browseBooks(...command.args);
+    case 'photo': return hub.photo(...command.args);
     case 'browsePhotos': return hub.browsePhotos(...command.args);
     case 'browseArtists': return hub.browseArtists(...command.args);
     case 'browseAlbums': return hub.browseAlbums(...command.args);

@@ -56,7 +56,7 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
     if (tab === 'authors') params.set('PersonTypes', 'Author');
     if (tab === 'artists' || tab === 'album-artists') types = 'Audio,MusicAlbum';
     params.set('Fields', 'ItemCounts');
-  } else if (tab === 'folders') types = '';
+  } else if (tab === 'folders') types = view.kind === 'photos' ? 'Photo,PhotoAlbum,Folder' : '';
   else if (tab === 'upcoming') { path = 'Shows/Upcoming'; types = ''; }
   else if (tab === 'favorites') params.set('IsFavorite', 'true');
   else if (tab === 'suggestions') {
@@ -98,7 +98,11 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
     } else if (letter === '#') params.set('NameLessThan', 'A');
     else params.set('NameStartsWith', letter);
   }
-  const page = cardPage(await get(path + '?' + params), start, limit, row => map(row, group?.[1]));
+  const page = cardPage(await get(path + '?' + params), start, limit, row => {
+    if (!group && (view.kind === 'photos' || tab === 'photos' || tab === 'photo-albums') &&
+        !['Photo', 'PhotoAlbum', 'Folder'].includes(row.Type)) return;
+    return map(row, group?.[1]);
+  });
   return { ...page, start, alphabet: alphabetical ? variant ? 'jump' : 'filter' : undefined,
     next: tab === 'suggestions' || sort === 'random' ? null : page.next };
 }

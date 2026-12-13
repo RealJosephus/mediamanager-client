@@ -330,3 +330,40 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     assert.equal(calls.filter(call => call.method !== 'GET').length, count);
   });
 }
+
+for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
+  test(name + ' preserves the still image identity, page offset and available exposure data', async () => {
+    const still = { Id: a, Name: 'Lake', Type: 'Photo', CameraMake: 'Camera', CameraModel: 'Model', Latitude: 45,
+      Longitude: 2, DateCreated: '2021-01-05T05:23:00Z', ShutterSpeed: -1, ExposureTime: 2, Aperture: 0,
+      Software: ' ', IsoSpeedRating: 50, FocalLength: 0, Path: 'private' };
+    const { session, calls } = await fixture(connect, { pager: (path, query) => {
+      if (path === 'Users/' + user + '/Items/' + a || path.endsWith('/' + b)) return Response.json(still);
+      assert.equal(query.get('ParentId'), set);
+      assert.equal(query.get('Recursive'), 'false');
+      assert.equal(query.get('SearchTerm'), 'spring');
+      return Response.json({ Items: [still, { ...still, Id: b, MediaType: 'Video' }, { ...still, Id: song, Type: 'Video' }],
+        TotalRecordCount: 6 });
+    } });
+    const page = await session.browsePhotos!(' spring ', 0, set);
+    assert.equal(page.next, 3);
+    assert.equal(page.entries.length, 1);
+    const photo = await session.photo!(a);
+    assert.deepEqual(photo, page.entries[0]);
+    assert.equal(photo.createdAt, still.DateCreated);
+    assert.equal(photo.takenAt, undefined);
+    assert.equal(photo.software, undefined);
+    assert.equal(photo.focalLengthMm, undefined);
+    assert.equal(photo.exposureSeconds, 2);
+    assert.equal(photo.shutterSpeedValue, -1);
+    assert.equal(photo.apertureValue, 0);
+    assert.equal(photo.iso, 50);
+    assert.doesNotMatch(JSON.stringify(photo), /private|Latitude|Longitude/);
+    const query = new URL(photo.imageUrl).searchParams;
+    assert.equal(query.get('MaxWidth'), '4096');
+    assert.equal(query.get(connect === emby ? 'api_key' : 'ApiKey'), 'test-token');
+    await assert.rejects(session.photo!(b), /response/);
+    const count = calls.length;
+    await assert.rejects(session.photo!('../x'), /request/);
+    assert.equal(calls.length, count);
+  });
+}

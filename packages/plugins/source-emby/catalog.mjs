@@ -792,34 +792,6 @@ export async function connectEmby({ address, username, password, deviceId, clien
     async browseSeries(search, offset) {
       return this.browse('Series', search, offset);
     },
-    /** @param {string} search @param {number} offset @param {string} [albumId]
-     * @returns {Promise<import('../../plugin-sdk/src/index.ts').SourcePhotoPage>} */
-    async browsePhotos(search, offset, albumId) {
-      if (albumId && !isSafePathSegment(albumId)) throw new Error('response');
-      const query = new URLSearchParams({ IncludeItemTypes: 'Photo,PhotoAlbum', Recursive: String(!albumId),
-        Fields: 'DateCreated', EnableUserData: 'false', EnableImages: 'true', EnableImageTypes: 'Primary',
-        EnableTotalRecordCount: 'true', SortBy: 'SortName', StartIndex: String(offset), Limit: String(pageSize) });
-      if (albumId) query.set('ParentId', albumId);
-      if (search) query.set('SearchTerm', search);
-      const data = await (await request(itemsPath + '?' + query)).json();
-      if (!Array.isArray(data.Items) || !Number.isSafeInteger(data.TotalRecordCount)) throw new Error('response');
-      const entries = [];
-      for (const item of data.Items) {
-        if (typeof item?.Name !== 'string' || typeof item.Id !== 'string' || !isSafePathSegment(item.Id)) continue;
-        /** @param {number} size */
-        const image = size => {
-          const url = new URL('Items/' + encodeURIComponent(item.Id) + '/Images/Primary', root);
-          url.search = new URLSearchParams({ MaxWidth: String(size), MaxHeight: String(size), api_key: token }).toString();
-          return url.href;
-        };
-        const thumbnailUrl = item.ImageTags?.Primary || item.Type === 'Photo' ? image(480) : undefined;
-        if (item.Type === 'PhotoAlbum') entries.push({ kind: /** @type {const} */ ('album'), id: item.Id, title: item.Name, thumbnailUrl });
-        else if (item.Type === 'Photo' && (!item.MediaType || String(item.MediaType).toLowerCase() === 'photo')) entries.push({ kind: /** @type {const} */ ('photo'), id: item.Id,
-          title: item.Name, thumbnailUrl, imageUrl: image(4096), takenAt: item.PremiereDate ?? item.DateCreated, width: item.Width, height: item.Height });
-      }
-      const next = offset + data.Items.length;
-      return { entries, next: data.Items.length && next < data.TotalRecordCount ? next : null };
-    },
     /** @param {string} itemId @param {boolean} favorite */
     async setFavorite(itemId, favorite) {
       if (!isSafePathSegment(itemId)) throw new Error('response');
@@ -1195,7 +1167,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     albumTracks: client.albumTracks,
     lyrics: client.lyrics,
     prepareTrack: client.prepareTrack, prepareNextTrack: client.prepareNextTrack,
-    browsePhotos: client.browsePhotos,
+    photo: client.photo, browsePhotos: client.browsePhotos,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
     /** @param {string} id @param {number} positionMs @param {import('../../plugin-sdk/src/index.ts').SourceQualityRequest} selection */

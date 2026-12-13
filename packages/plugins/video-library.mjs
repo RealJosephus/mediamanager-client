@@ -1,5 +1,6 @@
 // @ts-check
 import { cardPage, checkedId, image, key, mediaCard, record, validId } from './presentation-cards.mjs';
+import { photoLibrary } from './photos.mjs';
 import { presentationMethods } from './presentation.mjs';
 
 /** @typedef {Record<string, any>} Row */
@@ -290,7 +291,7 @@ export function videoLibrary(options) {
     if (kind === 'parts' && (entries.length !== data.length || !entries.length)) throw new Error('parts-incomplete');
     return { entries, next: null, total: entries.length };
   }
-  return { presentation, resume, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
+  return { ...photoLibrary({ ...options, get, items }), presentation, resume, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
 }
 
 /** @param {unknown} reason */

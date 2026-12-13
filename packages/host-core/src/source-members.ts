@@ -16,7 +16,7 @@ export const sourceMembers = {
   matroskaProxyBase: 'method',
   listDirectory: 'method', browseArtists: 'method', browseAlbums: 'method', browseTracks: 'method', browseAudiobooks: 'method', albumTracks: 'method',
   prepareTrack: 'method', prepareNextTrack: 'method', lyrics: 'method', browseBooks: 'method', bookManifest: 'method', openDownload: 'method',
-  reportBookProgress: 'method', browsePhotos: 'method', readDanmakuSidecar: 'method',
+  reportBookProgress: 'method', photo: 'method', browsePhotos: 'method', readDanmakuSidecar: 'method',
   listChannels: 'method', epgGrid: 'method', prepareLiveChannel: 'method', beginLiveStreamRead: 'method',
   scheduleRecording: 'method', listRecordings: 'method', listRecordingTimers: 'method', editRecordingTimer: 'method', cancelRecordingTimer: 'method',
   listSyncGroups: 'method', getSyncGroup: 'method', createSyncGroup: 'method', joinSyncGroup: 'method',
