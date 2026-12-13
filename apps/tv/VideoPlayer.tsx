@@ -224,6 +224,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   const [localChapters, setLocalChapters] = useState<readonly SourceChapter[]>();
   const [optionsAnchor, setOptionsAnchor] = useState<number>();
   const playButton = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const [timelineAnchor, setTimelineAnchor] = useState<number>();
   const [transportAnchor, setTransportAnchor] = useState<number>();
   const attachPlay = useCallback((button: PressableInstance | null) => {
     playButton.current = button;
@@ -675,7 +676,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           <VideoShaders key={state.trackRevision} revision={state.trackRevision} tier={state.videoShaderTier ?? 'fast'} scope={network?.stream.slotId}
             interact={wakeOsd} onOpen={setMenuOpen} apply={applyShader} />}
         {/* Up from the transport reaches the track and chapter controls on either video output. */}
-        <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
+        <PlaybackMenus key={'menu/' + item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
           chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
           levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
           temporary={temporary !== undefined} manualSubtitle={rewind?.cancel}
@@ -684,12 +685,12 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           bookChapters={network?.chapters} hideChapters={network?.hideChapters}
           libraryAudio={audioControls} external={network?.stream.externalSubtitles}
           attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined} />
-        {duration > 0 && <TVTimeline key={item.uri} time={state?.ended ? duration : rawTime} duration={duration} seekable={canSeek}
+        {duration > 0 && <TVTimeline key={'timeline/' + item.uri} onAnchor={setTimelineAnchor} time={state?.ended ? duration : rawTime} duration={duration} seekable={canSeek}
           back={back} forward={forward} preview={network?.timelinePreview} peek={previewTime}
           chapters={network?.hideChapters ? undefined : network?.chapters?.length ? network.chapters : localChapters}
           up={optionsAnchor} down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}
         <View className="flex-row gap-3 items-center">
-          <Action ref={attachPlay} overlay icon={playLabel === 'common:pause' ? 'pause' : 'play'} label={t(playLabel)} preferred={preferTransport} onFocus={() => { setPreferTransport(false); wakeOsd(); }}
+          <Action ref={attachPlay} nextFocusUp={canSeek ? timelineAnchor : optionsAnchor} overlay icon={playLabel === 'common:pause' ? 'pause' : 'play'} label={t(playLabel)} preferred={preferTransport} onFocus={() => { setPreferTransport(false); wakeOsd(); }}
             press={() => setPaused(null)} />
           {canSeek && <>
             <Action overlay onFocus={() => peek(-back)} onBlur={() => setPreviewTime(undefined)} label={t('player:backSeconds', { value: back })}

@@ -4,7 +4,7 @@ import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceChapter, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, I18nManager, Image, Pressable, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View } from 'react-native';
+import { AppState, BackHandler, findNodeHandle, I18nManager, Image, Pressable, type PressableInstance, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View } from 'react-native';
 import { TVControlsActive } from './Action';
 
 const styles = StyleSheet.create({
@@ -60,14 +60,18 @@ interface Props {
   time: number; duration: number; seekable: boolean; peek?: number;
   chapters?: readonly SourceChapter[]; preview?: SourceTimelinePreview;
   back: number; forward: number; up?: number; down?: number;
+  onAnchor(handle?: number): void;
   onFocusChange(focused: boolean): void;
   seek(position: number): void;
   returnFocus(): void;
 }
 
-export function TVTimeline({ time, duration, seekable, peek, chapters, preview, back, forward, up, down, onFocusChange, seek, returnFocus }: Props) {
+export function TVTimeline({ time, duration, seekable, peek, chapters, preview, back, forward, up, down, onAnchor, onFocusChange, seek, returnFocus }: Props) {
   const t = useMessages();
   const active = useContext(TVControlsActive) && seekable;
+  const attach = useCallback((button: PressableInstance | null) => {
+    onAnchor(button ? findNodeHandle(button) ?? undefined : undefined);
+  }, [onAnchor]);
   const [sheets] = useState(() => new Map<string, boolean>());
   const [width, setWidth] = useState(0);
   const [draft, setDraft] = useState<number>();
@@ -137,7 +141,7 @@ export function TVTimeline({ time, duration, seekable, peek, chapters, preview, 
   const size = Math.min(320, width);
   const offset = target === undefined ? 0 : Math.min(width - size, Math.max(0, 8 + (width - 16) * target / duration - size / 2));
   return <TVFocusGuideView trapFocusLeft trapFocusRight style={styles.row} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-    <Pressable focusable={active} disabled={!active} accessible={active} accessibilityRole="adjustable" accessibilityLabel={t('player:seek')}
+    <Pressable ref={attach} focusable={active} disabled={!active} accessible={active} accessibilityRole="adjustable" accessibilityLabel={t('player:seek')}
       accessibilityHint={t('player:seekRemoteKeys')} nextFocusUp={up} nextFocusDown={down}
       accessibilityValue={{ min: 0, max: Math.ceil(duration), now: Math.floor(current), text: description }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }, { name: 'activate' }]}

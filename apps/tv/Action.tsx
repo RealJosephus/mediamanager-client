@@ -23,9 +23,9 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ["tabular-nums"] },
 });
 
-export function Action({ ref, icon, label, accessibilityLabel, description, option, press, onFocus, onBlur, nextFocusDown, preferred = false, focusable = true, overlay = false, primary = false, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false }: {
+export function Action({ ref, icon, label, accessibilityLabel, description, option, press, onFocus, onBlur, nextFocusUp, nextFocusDown, preferred = false, focusable = true, overlay = false, primary = false, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false }: {
   ref?: Ref<PressableInstance>; icon?: IconName; label: string; accessibilityLabel?: string; description?: string; option?: boolean; press: () => void; preferred?: boolean; overlay?: boolean; checked?: boolean;
-  tabularNums?: boolean; onFocus?: () => void; onBlur?: () => void; primary?: boolean; nextFocusDown?: number;
+  tabularNums?: boolean; onFocus?: () => void; onBlur?: () => void; primary?: boolean; nextFocusUp?: number; nextFocusDown?: number;
   light?: boolean; toggle?: boolean; multiple?: boolean; disabled?: boolean; focusable?: boolean;
 }) {
   const active = useContext(TVControlsActive);
@@ -33,7 +33,7 @@ export function Action({ ref, icon, label, accessibilityLabel, description, opti
   const ink = light ? (primary ? colors.primary : colors.light.ink) : primary ? colors.onPrimary : overlay ? colors.dark.inkOsd : colors.dark.ink;
   return <Pressable ref={ref} accessibilityRole={toggle ? "switch" : checked === undefined ? "button" : multiple ? "checkbox" : "radio"} accessibilityLabel={accessibilityLabel ?? label} accessibilityHint={description}
     focusable={active && focusable && !disabled} disabled={!active || disabled} accessibilityState={{ checked, disabled }} hasTVPreferredFocus={active && preferred && !disabled}
-    nextFocusDown={nextFocusDown} onFocus={active ? onFocus : undefined} onBlur={onBlur} onPress={active ? press : undefined}
+    nextFocusUp={nextFocusUp} nextFocusDown={nextFocusDown} onFocus={active ? onFocus : undefined} onBlur={onBlur} onPress={active ? press : undefined}
     style={({ focused }) => [styles.button, light && styles.light, primary && (light ? styles.lightPrimary : styles.primary),
       focused && (light ? (primary ? styles.lightPrimaryFocus : styles.lightFocus) : (primary ? styles.primaryFocused : styles.focused)),
       toggle && styles.toggleRow, option && { minHeight: 64, justifyContent: "flex-start" }, disabled && { opacity: 0.4 }]}>
