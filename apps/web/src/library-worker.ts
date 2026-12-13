@@ -102,6 +102,7 @@ async function execute(command: LibraryRequest) {
     case 'syncClock': return hub.syncClock(...command.args);
     case 'sendSyncAction': return hub.sendSyncAction(...command.args);
     case 'decodeSyncEvent': return hub.decodeSyncEvent(...command.args);
+    case 'homeStructure': return hub.homeStructure(...command.args);
     case 'presentation': return hub.presentation(...command.args);
     case 'fetchPage': return hub.fetchPage(...command.args);
     case 'libraryPage': return hub.libraryPage(...command.args);

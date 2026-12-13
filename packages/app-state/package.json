@@ -9,6 +9,7 @@
     "./admin": "./src/admin.ts",
     "./danmaku": "./src/danmaku.ts",
     "./device-sign-in": "./src/device-sign-in.ts",
+    "./home": "./src/home.ts",
     "./idle-overlay": "./src/idle-overlay.ts",
     "./library": "./src/library.ts",
     "./live-tv": "./src/live-tv.ts",

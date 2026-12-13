@@ -20,7 +20,7 @@ import {
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
 import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
-import type { SourcePresentationRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest } from '@mediamanager/plugin-sdk';
+import type { SourcePresentationRequest, SourceHomeView, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest } from '@mediamanager/plugin-sdk';
 import type { SourceRecordingEdit, SourceRecordingScheduleRequest } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
@@ -734,6 +734,13 @@ export function createLibraryHub(
     const defaults = await qualityDefaults().catch(() => defaultQualitySettings);
     return playbackTier(defaults, media, options.qualityNetwork);
   }
+  function layoutCache(slotId: string, television: boolean, merged: boolean) {
+    const { slot } = requirePlayable(slotId);
+    const storage = mediaStore?.scopedPluginStorage(slot.pluginId, slotId, true)
+      ?? createScopedStorage(storageBackend, slot.pluginId, slotId);
+    return { storage, key: 'layout.' + (television ? 'tv' : 'standard') + (merged ? '.all' : '.single'),
+      account: JSON.stringify([slot.serverId, slot.userId, slot.capabilities]) };
+  }
   const hub = {
     async readPreference(name: PreferenceName) {
       checkPreference(name);
@@ -756,10 +763,24 @@ export function createLibraryHub(
       else await storageBackend.set('library.quality_defaults_v1', encoded);
       return defaults;
     },
-    async presentation(slotId: string, options: SourcePresentationRequest) {
+    async homeStructure(slotId: string, television: boolean, merged: boolean): Promise<SourceHomeView[]> {
+      const { storage, key, account } = layoutCache(slotId, television, merged);
+      const value = JSON.parse(await storage.get(key) ?? 'null');
+      const shapes: readonly SourceHomeView[] = ['spotlight', 'tiles', 'buttons', 'landscape-cards', 'poster-cards',
+        'square-cards', 'list', 'text', 'content', 'notice'];
+      return value?.account === account && Array.isArray(value.views) &&
+        value.views.every((type: SourceHomeView) => shapes.includes(type)) ? value.views : [];
+    },
+    async presentation(slotId: string, options: SourcePresentationRequest, merged = false) {
       const session = requirePlayable(slotId).session;
       if (!session.presentation || !session.fetchPage) throw new Error('unsupported');
-      return session.presentation(options);
+      const model = await session.presentation(options);
+      if (requirePlayable(slotId).session !== session) throw new Error('configuration-changed');
+      const { storage, key, account } = layoutCache(slotId, options.television, merged);
+      // The persisted layout is geometry only. Names, titles, images and playback URLs require live authorization.
+      const views = model.home.sections.map(section => section.viewType);
+      void storage.set(key, JSON.stringify({ account, views })).catch(() => {});
+      return model;
     },
     async fetchPage(slotId: string, revision: string, sectionId: string, offset: number) {
       const session = requirePlayable(slotId).session;

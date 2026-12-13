@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { appendCards, homeRows, homeSlots, populateRows, type AccountHome, type HomePage } from '../../packages/app-state/src/home.ts';
+import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
+
+function account(id: string, ...kinds: SourceHomeKind[]): AccountHome {
+  return {
+    slot: { slotId: id, serverId: id, userId: 'u', serverName: id, pluginId: 'test', deviceId: 'd', enabled: true,
+      playable: true, isApiKeyAdmin: false, capabilities: [] },
+    model: { administrator: false, revision: '1',
+      settings: { skipBackSeconds: 10, skipForwardSeconds: 30, autoplayNext: true, hidePlayedInLatest: false },
+      library: { views: [], spoilerPolicy: 'none', inlineSpecials: false, autoJumpSingleFolder: false,
+        seriesDisplay: 'seasons', hideMissingEpisodes: true },
+      home: { format: 'dynamic', allDisabled: !kinds.length,
+        sections: kinds.map((kind, i) => ({ id: String(i), originId: String(i), kind, viewType: i ? 'tiles' : 'spotlight',
+          imagePreference: 'auto', direction: 'auto' })) },
+    },
+  };
+}
+
+function card(id: string, versionId = '', activityAt?: string): SourceMediaCard {
+  return { kind: 'episode', id, versionId, title: id, playable: true, duration: 123, position: 11, overview: '', activityAt };
+}
+
+test('the selected scope never borrows a different identity when offline', () => {
+  const { slot } = account('a');
+  const scope = { slots: [slot, account('b').slot, { ...slot, slotId: 'admin', isApiKeyAdmin: true },
+    { ...slot, slotId: 'discovery', playable: false }], merged: false, activeSlotId: 'a', unavailable: ['a'] };
+  assert.deepEqual(homeSlots(scope), [slot]);
+  assert.deepEqual(homeSlots({ ...scope, activeSlotId: 'missing' }), []);
+  assert.deepEqual(homeSlots({ ...scope, merged: true }).map(s => s.slotId), ['a', 'b']);
+});
+
+test('aggregate home preserves template order, section multiplicity and source-local lists', () => {
+  const a = account('a', 'resume-audio', 'resume-video', 'playlist', 'resume-video');
+  const b = account('b', 'playlist', 'resume-video', 'next-up', 'resume-video');
+  const rows = homeRows([a, b], b, true);
+  assert.deepEqual(rows.map(row => row.section.kind), ['playlist', 'resume-video', 'next-up', 'resume-video']);
+  assert.deepEqual(rows.map(row => row.sources.map(source => source.slot.slotId + source.section.id)),
+    [['b0'], ['a1', 'b1'], ['b2'], ['a3', 'b3']]);
+  assert.equal(rows[0]?.section.viewType, 'landscape-cards');
+  assert.equal(homeRows([b], b, false)[0]?.section.viewType, 'spotlight');
+  assert.deepEqual(homeRows([a], account('empty'), true), []);
+});
+
+test('resume wins over next up only for the same slot, item and version, even if next up comes first', () => {
+  const a = account('a', 'next-up', 'resume-video', 'libraries');
+  const b = account('b', 'next-up', 'resume-video');
+  const rows = homeRows([a, b], a, true);
+  const pages = new Map<string, HomePage>();
+  function page(i: number, j: number, ...entries: SourceMediaCard[]) {
+    pages.set(rows[i]!.sources[j]!.key, { entries, next: null });
+  }
+  page(0, 0, card('x'), card('x', 'v2')); page(0, 1, card('x'));
+  page(1, 0, card('x', '', '2026-03-01'), card('no date'), card('y', '', '2026-01-01'));
+  page(1, 1, card('z', '', '2026-04-01')); page(2, 0);
+  const result = populateRows(rows, pages, true);
+  assert.deepEqual(result.map(row => row.entries.map(({ card, slot }) => slot.slotId + card.id + card.versionId)),
+    [['axv2', 'bx'], ['bz', 'ano date', 'ax', 'ay']]);
+  assert.equal(appendCards([card('x')], { entries: [card('x'), card('x', 'v2')], next: 3 }).entries.length, 2);
+  pages.set(rows[1]!.sources[1]!.key, { next: 0, entries: [], failed: 'network' });
+  assert.equal(populateRows(rows, pages, true)[1]?.failed[0]?.slot.slotId, 'b');
+});

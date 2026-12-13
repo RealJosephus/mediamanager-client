@@ -1,3 +1,4 @@
+import type { HomeClient } from '@mediamanager/app-state/home';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import type { ProviderRequest } from './provider-channel';
@@ -131,6 +132,18 @@ export function openLibrarySource(host?: LibraryHost) {
   updateRealtime();
   return {
     call,
+    home: {
+      presentation: (...args) => call('presentation', ...args),
+      homeStructure: (...args) => call('homeStructure', ...args),
+      fetchPage: (...args) => call('fetchPage', ...args),
+      libraryPage: (...args) => call('libraryPage', ...args),
+      homeEditor: (...args) => call('homeEditor', ...args),
+      editHome: (...args) => call('editHome', ...args),
+      updatePresentation: (...args) => call('updatePresentation', ...args),
+      setPlayed: (...args) => call('setPlayed', ...args),
+      setFavorite: (...args) => call('setFavorite', ...args),
+      hideFromResume: (...args) => call('hideFromResume', ...args),
+    } satisfies HomeClient,
     readPreference: (name: Parameters<Hub['readPreference']>[0]) => call('readPreference', name),
     writePreference: (...args: Parameters<Hub['writePreference']>) => call('writePreference', ...args),
     host,
