@@ -51,9 +51,9 @@ function enableNativeAudio(list: readonly NativeAudioTrack[], selected: NativeAu
   return false;
 }
 
-function nativeAudioTracks(video: SystemVideo, signal: AbortSignal) {
-  const list = video.audioTracks;
-  if (!list) return;
+function nativeAudioTracks(video: SystemVideo, signal: AbortSignal, allowReload: boolean) {
+  if (!video.audioTracks) return;
+  const tracks = () => Array.from(video.audioTracks ?? []);
   let selection = 0;
   const ids = new WeakMap<NativeAudioTrack, number>();
   let nextId = 0;
@@ -63,13 +63,13 @@ function nativeAudioTracks(video: SystemVideo, signal: AbortSignal) {
     return id;
   }
   return {
-    get tracks() { return Array.from(list, track => ({ id: idOf(track), title: track.label, language: track.language })); },
+    get tracks() { return tracks().map(track => ({ id: idOf(track), title: track.label, language: track.language })); },
     selected() {
-      const active = Array.from(list).find(track => track.enabled);
+      const active = tracks().find(track => track.enabled);
       return active ? idOf(active) : -1;
     },
     async select(id: number) {
-      const current = Array.from(list);
+      const current = tracks();
       const selected = current.find(track => idOf(track) === id);
       if (!selected) throw new RangeError('Unknown audio track');
       const serial = ++selection;
@@ -77,31 +77,49 @@ function nativeAudioTracks(video: SystemVideo, signal: AbortSignal) {
       if (!enableNativeAudio(current, selected)) throw new Error('The browser did not enable the requested audio track');
       if (!changed || !Number.isFinite(video.duration)) return;
 
-      // A native demuxer can confirm the new track but stop delivering samples
-      // when its previous audio queue drains. Recover only a stationary clock.
+      // A native demuxer can accept a track then stop delivering samples when
+      // its old queue drains. Seeking on that pipeline can hang as well. If the
+      // file is buffered but its clock stops, re-prime the SAME element so its
+      // media session, filter graph and frame consumers remain attached.
+      if (!allowReload) return;
       let at = video.currentTime;
+      const ordinal = current.indexOf(selected);
       const observe = (remaining: number) => {
-        if (signal.aborted || serial !== selection || !selected.enabled || video.ended) return;
+        if (signal.aborted || serial !== selection || !selected.enabled || video.ended || video.paused || video.error) return;
         const now = video.currentTime;
-        if (!video.seeking && !video.paused && Math.abs(now - at) < 0.01) {
-          const ranges = video.seekable;
+        const covers = (ranges: TimeRanges, margin: number) => {
           for (let i = 0; i < ranges.length; ++i) {
-            if (ranges.start(i) <= now && now + 0.001 < ranges.end(i)) {
-              // A distinct timestamp prevents the browser from eliding the flush.
-              video.currentTime = now + 0.001;
-              break;
-            }
+            if (ranges.start(i) <= now && now + margin < ranges.end(i)) return true;
           }
+          return false;
+        };
+        if (!video.seeking && Math.abs(now - at) < 0.01 && covers(video.seekable, 0) && covers(video.buffered, 0.2)) {
+          const rate = video.playbackRate, modes = Array.from(video.textTracks, track => track.mode);
+          const identities = current.map(idOf);
+          video.addEventListener('loadedmetadata', () => {
+            if (serial !== selection) return;
+            const reloaded = tracks();
+            if (reloaded.length === current.length && reloaded.every((track, i) =>
+              track.label === current[i]!.label && track.language === current[i]!.language)) {
+              reloaded.forEach((track, i) => ids.set(track, identities[i]!));
+              enableNativeAudio(reloaded, reloaded[ordinal]!);
+            }
+            Array.from(video.textTracks).forEach((track, i) => { if (modes[i]) track.mode = modes[i]; });
+            if (now < video.duration && !video.seeking) video.currentTime = now;
+          }, { once: true, signal });
+          video.load();
+          video.playbackRate = rate;
+          void video.play().catch(() => { /* Keep the native paused or error state for the transport. */ });
           return;
         }
         at = now;
-        if (remaining > 0) setTimeout(() => observe(remaining - 1), 400);
+        if (remaining > 0) setTimeout(() => observe(remaining - 1), 650);
       };
       if (video.paused) video.addEventListener('playing', () => {
         at = video.currentTime;
-        setTimeout(() => observe(4), 400);
+        setTimeout(() => observe(3), 650);
       }, { once: true, signal });
-      else setTimeout(() => observe(4), 400);
+      else setTimeout(() => observe(3), 650);
     },
   };
 }
@@ -313,7 +331,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         }
         signal?.addEventListener('abort', destroy, { once: true });
         return {
-          route: 'native' as const, video, audio: nativeAudioTracks(video, events.signal), destroy, setImmersive: presentation.setImmersive,
+          route: 'native' as const, video, audio: nativeAudioTracks(video, events.signal, !native.groupTransport && /^(?:audio|video)\/(?:mp4|webm|quicktime|ogg)(?:;|$)/i.test(native.contentType)), destroy, setImmersive: presentation.setImmersive,
           get supportsSystemFullscreen() {
             return !closed && systemVideo && Boolean((document.fullscreenEnabled && video.requestFullscreen) ||
               (video.webkitSupportsFullscreen && video.webkitEnterFullscreen));

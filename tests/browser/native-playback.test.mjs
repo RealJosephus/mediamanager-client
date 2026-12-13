@@ -149,6 +149,29 @@ for (const engine of engines) {
     assert.deepEqual(initial, { route: 'native', width: 128, height: 72, language: 'en', label: 'Opening', inline: true,
       ownsAudio: true, calls: 0, allocations: 0, released: true });
     assert.ok(requests.includes('/captions.vtt'));
+    if (apple) {
+      // Force one stationary, buffered clock while switching. The native file,
+      // second decode, track identities, subtitles and playback rate are real.
+      await page.evaluate(async () => { window.stalled = await window.open(); });
+      await page.waitForFunction(() => stalled.video.currentTime > .1 && stalled.video.buffered.length && stalled.video.seekable.length);
+      const target = await page.evaluate(async () => {
+        const { video, audio } = stalled;
+        video.playbackRate = 1.25;
+        video.textTracks[0].mode = 'disabled';
+        const id = audio.tracks.find(track => track.id !== audio.selected()).id;
+        Object.defineProperty(video, 'currentTime', { configurable: true, value: .4 });
+        video.addEventListener('emptied', () => { delete video.currentTime; window.reloaded = true; }, { once: true });
+        await audio.select(id);
+        return id;
+      });
+      await page.waitForFunction(() => window.reloaded && stalled.video.currentTime > .55 && !stalled.video.seeking);
+      assert.deepEqual(await page.evaluate(() => {
+        const { video, audio } = stalled;
+        const values = [audio.selected(), video.playbackRate, video.textTracks[0].mode, video.paused];
+        stalled.destroy();
+        return values;
+      }), [target, 1.25, 'disabled', false]);
+    }
     const manifestRoutes = await page.evaluate(async type => {
       const { openWebPlayback } = await import('/native.js');
       const options = { container: document.querySelector('main'), native: { url: '/movie', contentType: type,

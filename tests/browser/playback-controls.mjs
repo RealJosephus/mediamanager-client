@@ -12,7 +12,9 @@ export async function outputTone(page, frequency) {
         const context = new AudioContext();
         video.testAudioOutput = context.createMediaElementSource(video);
         video.testAudioOutput.connect(context.destination);
-        video.addEventListener('emptied', () => void context.close(), { once: true });
+        video.addEventListener('emptied', () => {
+          if (!video.hasAttribute('src')) void context.close();
+        });
       }
       output = video.testAudioOutput;
       await output.context.resume();
