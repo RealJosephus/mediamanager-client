@@ -532,7 +532,8 @@ test('administrator API keys create backups through the native route and surface
   await editor.getByLabel('Title').fill('Second edit');
   await editor.getByRole('button', { name: 'Submit title' }).click();
   await review.getByRole('button', { name: 'Apply changes' }).click();
-  await page.waitForFunction(() => !document.querySelector('[aria-label="Review plugin changes"]'));
+  await review.waitFor({ state: 'detached' });
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
   assert.deepEqual(pluginConfiguration, { title: 'Second edit', preserve: 2 });
   await editor.getByLabel('Title').fill('Conflicting title');
   pluginConfiguration.title = 'Changed by another administrator';
