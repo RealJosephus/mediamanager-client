@@ -247,7 +247,8 @@ test('a failed local decoder keeps leave available and a rejoin suggestion requi
   playback.failed();
   assert.ok(!playback.active && owned());
   assert.equal(room.snapshot().error, 'playback');
-  assert.equal(room.snapshot().group, group);
+  assert.equal(room.snapshot().group?.groupId, group.groupId);
+  assert.equal(room.snapshot().group?.state, 'waiting');
   assert.ok(!requests.includes('leave'));
   await frame({ type: 'error', reason: 'not-member' });
   assert.equal(room.snapshot().rejoinAvailable, false);
