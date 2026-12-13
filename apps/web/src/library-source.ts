@@ -134,10 +134,11 @@ export function openLibrarySource(host?: LibraryHost) {
   return {
     call,
     playlists: {
+      photo: (...args) => call('photo', ...args),
       playlistDirectory: (...args) => call('playlistDirectory', ...args),
       mediaList: (...args) => call('mediaList', ...args),
       editPlaylist: (...args) => call('editPlaylist', ...args),
-    } satisfies Pick<Hub, 'playlistDirectory' | 'mediaList' | 'editPlaylist'>,
+    } satisfies Pick<Hub, 'playlistDirectory' | 'mediaList' | 'editPlaylist' | 'photo'>,
     episodes: {
       seriesSeasons: (...args) => call('seriesSeasons', ...args),
       seasonEpisodes: (...args) => call('seasonEpisodes', ...args),

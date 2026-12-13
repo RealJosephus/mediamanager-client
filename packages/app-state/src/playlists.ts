@@ -1,9 +1,10 @@
 import type { SourceCardPage, SourceListMember, SourceMediaCard, SourceMediaList, SourcePlaylistEdit } from '@mediamanager/plugin-sdk';
+import { memberSlides, type PhotoFeed } from './photos.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { AccountHome, CatalogCard, LibraryHome } from './home.ts';
 import type { createLibraryHub } from './library.ts';
 
-type Client = Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'mediaList' | 'editPlaylist'>;
+type Client = Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'mediaList' | 'editPlaylist' | 'photo'>;
 export type AddToPlaylist = (slot: string, ids: string[], title: string) => void;
 export type ListRoute = { slot: string; id?: string; title?: string; itemIds?: string[]; selected?: number };
 
@@ -63,6 +64,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   const [name, rename] = useState(''), [removing, confirm] = useState<SourceListMember>();
   const [failed, fail] = useState(''), [loading, pending] = useState(true), [saving, save] = useState(false);
   const [saved, success] = useState(false);
+  const [photo, view] = useState<string>();
   const [focus, restore] = useState(selected);
   const generation = useRef(0), writing = useRef(false);
   const disabled = busy || saving || loading;
@@ -138,6 +140,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     navigation.select(member.index);
     const card = member.card;
     if (card.kind === 'playlist' || card.kind === 'collection') choose(card);
+    else if (card.kind === 'photo') view(String(member.index));
     else open({ slot: account.slot, card });
   }
   function move(member: SourceListMember, to: number) {
@@ -151,6 +154,12 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   }
   const error = !failed ? undefined : failed === 'unauthorized' ? 'library:expired' : failed === 'forbidden' ? 'catalog:playlistPermission'
     : failed === 'configuration-changed' ? 'catalog:listChanged' : 'library:requestError';
-  return { directory, list, saving, saved, name, rename, disabled, loading, next, error, focus, back, removing, confirm, create, choose,
+  const feed: PhotoFeed | undefined = photo && list ? {
+    slides: memberSlides(slot, list.entries), client, loading,
+    more: next != null ? () => void load(next) : undefined,
+    retry: failed ? () => void load(next ?? 0) : undefined,
+  } : undefined;
+  function closePhoto(key: string) { view(undefined); navigation.select(Number(key)); restore(Number(key)); }
+  return { photo, feed, closePhoto, directory, list, saving, saved, name, rename, disabled, loading, next, error, focus, back, removing, confirm, create, choose,
     activate, move, remove, more: () => void load(next ?? 0), retry: () => void load(0, selected) } as const;
 }

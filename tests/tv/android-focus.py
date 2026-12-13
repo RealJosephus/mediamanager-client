@@ -475,6 +475,8 @@ def test_cached_media():
 
     adb("shell", "am", "force-stop", package)
     adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
+    wait_focus("Network television")
+    select_button("Files")
     wait_focus(r"Photo 001\.png")
     remote("DPAD_CENTER")
     wait_focus("Back to photos")

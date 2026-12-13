@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppState, BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TVEventControl, TVFocusGuideView, useWindowDimensions, View, type ViewProps,
 } from "react-native";
+import { TVPhotoLightbox } from "./TVPhotoLightbox";
 import { Action } from "./Action";
 import { VideoPlayer, supportsVideo } from "./VideoPlayer";
 import { ServerLibrary } from "./ServerLibrary";
@@ -22,7 +23,6 @@ const styles = StyleSheet.create({
   focusedTile: { outlineColor: "#ffffff", outlineWidth: 2, outlineOffset: -2, borderRadius: 12, transform: [{ scale: 1.035 }] },
   posterSize: { width: "100%", aspectRatio: 16 / 9 },
   posterSurface: { backgroundColor: "#121212", borderRadius: 12 },
-  lightbox: { position: "absolute", width: "100%", height: "100%" },
   errorText: { color: "#ffd2cf", backgroundColor: "#3a1212", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
 });
 
@@ -138,28 +138,11 @@ export function App() {
   if (screen.kind === "server-library") return <ServerLibrary insets={insets} close={back} notices={() => notices('server-library')} />;
   if (screen.kind === "detail" && kind === "video") return <VideoPlayer key={screen.item.uri} item={screen.item} close={back} insets={insets} />;
   if (screen.kind === "detail") {
-    const photo = screen.item;
-    const browse = items.length > 1 && items.some(item => item.uri === photo.uri);
-    function step(direction: -1 | 1) {
-      const current = items.findIndex(item => item.uri === returning.current.photo);
-      if (current >= 0) open(items[(current + direction + items.length) % items.length]!);
-    }
-    return <View className="flex-1 bg-black">
-      <Image key={photo.uri} source={{ uri: photo.uri }} accessibilityLabel={photo.name} resizeMode="contain"
-        style={styles.lightbox} onError={() => {
-          if (returning.current.photo === photo.uri) setError(t('player:photoUnavailable'));
-        }} />
-      <View pointerEvents="box-none" className="flex-1 items-start justify-between" style={insets}>
-        <View className="flex-row gap-3">
-          <Action label={t('player:backToPhotos')} press={back} preferred />
-          {browse && <>
-            <Action label={t('player:previousPhoto')} press={() => step(-1)} />
-            <Action label={t('player:nextPhoto')} press={() => step(1)} />
-          </>}
-        </View>
-        <Text className="text-ink text-xl bg-canvas px-3 py-1">{error || photo.name}</Text>
-      </View>
-    </View>;
+    const slides = items.map(({ uri, name }) => ({ key: uri, id: uri, title: name,
+      photo: { kind: "photo" as const, id: uri, title: name, imageUrl: uri } }));
+    return <TVPhotoLightbox feed={{ slides, wrap: true }} first={screen.item.uri} close={key => {
+      returning.current.photo = key; back();
+    }} />;
   }
   if (screen.kind === "notices") return <View className="flex-1 bg-canvas gap-4" style={insets}>
     <View style={styles.libraryHeader}>

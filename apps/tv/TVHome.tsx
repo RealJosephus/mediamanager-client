@@ -1,3 +1,5 @@
+import { homePhotos } from '@mediamanager/app-state/photos';
+import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { canAddToList, type useListNavigation } from '@mediamanager/app-state/playlists';
 import { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
@@ -130,6 +132,7 @@ export function TVHome(props: Props) {
   const { hub, home, location, navigate, merged, insets, live, music, photos, books } = props;
   const t = useMessages(), hero = usePreference(hub, 'hero_enabled', 'false');
   const page = location.path.at(-1), width = useWindowDimensions().width - 2 * insets.paddingHorizontal - 72 - 20;
+  const [photo, viewPhoto] = useState<CatalogCard>();
   const [reduced, reduce] = useState(true), [preview, show] = useState<CatalogCard>(), [menu, setMenu] = useState<CatalogCard>();
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
@@ -143,6 +146,7 @@ export function TVHome(props: Props) {
     merged, width, reduced, selection: location.selection, menu: setMenu,
     select(entry, action) {
       if (props.busy) return;
+      if (entry.card.kind === 'photo') { viewPhoto(entry); return; }
       if (entry.card.kind === 'library') {
         const view = home.views.find(item => item.slot.slotId === entry.slot.slotId && item.view.id === entry.card.id);
         if (view?.view.kind === 'live-tv' && live) live();
@@ -175,6 +179,9 @@ export function TVHome(props: Props) {
   const candidates = spotlight?.entries ?? (hero.value === 'true' ? visible.flatMap(row => row.entries).filter(({ card }) =>
     !card.spoilerHidden && !!(card.backdropUrl || card.thumbUrl) && ['movie', 'series', 'episode', 'video'].includes(card.kind)) : []);
   const first = visible.find(item => item.entries.length && item.section.viewType !== 'spotlight');
+  if (photo) return <TVPhotoLightbox first={cardKey(photo)} feed={homePhotos(hub, home, photo)} close={key => {
+    navigate({ ...location, selection: key }); viewPhoto(undefined);
+  }} />;
   return <View className="flex-1 flex-row gap-5" style={insets}>
     <Rail items={nav} reduced={reduced} />
     <View className="flex-1 gap-3">

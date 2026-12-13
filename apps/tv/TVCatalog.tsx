@@ -1,3 +1,5 @@
+import { catalogPhotos } from '@mediamanager/app-state/photos';
+import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -34,6 +36,7 @@ export function TVCatalog({ route, home, hub, actions }: { route: CatalogRoute; 
   const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && !!singular?.alphabet &&
     ((singular.total ?? 0) > 30 || !!letter);
   const width = actions.width - (indexVisible ? 88 : 0), layout = televisionGrid(shape, width, size);
+  const [photo, view] = useState<string>();
   const [anchor, remember] = useState(actions.selection);
   const visible = useRef<string | undefined>(undefined);
   const index = Math.max(0, pages.entries.findIndex(entry => cardKey(entry) === anchor));
@@ -58,10 +61,14 @@ export function TVCatalog({ route, home, hub, actions }: { route: CatalogRoute; 
     select(entry, action) {
       const account = history.find(row => row.slot.slotId === entry.slot.slotId);
       if (search && term && account) void hub.recordSearch(entry.slot.slotId, account.model.revision, [entry.card.id], true).catch(() => fail(true));
-      actions.select(entry, action);
+      if (entry.card.kind === 'photo') view(cardKey(entry));
+      else actions.select(entry, action);
     } };
   const failed = pages.failed.length > 0;
   const film = !!tab && ['movies', 'episodes', 'videos', 'music-videos', 'mixed'].includes(tab);
+  if (photo) return <TVPhotoLightbox first={photo} feed={catalogPhotos(hub, pages)} close={key => {
+    remember(key); view(undefined);
+  }} />;
   return <View className="flex-1 gap-3">
     <Text accessibilityRole="header" numberOfLines={1} className="text-ink text-4xl font-semibold">{title}</Text>
     {search ? <>

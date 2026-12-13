@@ -1,0 +1,49 @@
+body:has(.photo-lightbox[open]) { overflow: hidden; }
+.photo-lightbox {
+  --edge-t: max(env(safe-area-inset-top, 0px), var(--host-top, 0px));
+  --edge-r: max(env(safe-area-inset-right, 0px), var(--host-right, 0px));
+  --edge-b: max(env(safe-area-inset-bottom, 0px), var(--host-bottom, 0px));
+  --edge-l: max(env(safe-area-inset-left, 0px), var(--host-left, 0px));
+  position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none;
+  padding: 0; margin: 0; border: 0; border-radius: 0; background: #000; color: #fff;
+  overflow: hidden; overscroll-behavior: contain; text-align: center;
+}
+.photo-lightbox::backdrop { background: #000; }
+.photo-scene { position: absolute; inset: 0; display: grid; place-items: center; touch-action: none; user-select: none; overflow: hidden; }
+.photo-scene[data-zoomed=true] { cursor: grab; }
+.photo-scene[data-zoomed=true]:active { cursor: grabbing; }
+.photo-scene:focus-visible { outline-offset: -3px; }
+.photo-scene img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.photo-lightbox :is(header, footer) {
+  position: absolute; inset-inline: 0; display: flex; align-items: center; gap: clamp(0px, 1vw, 12px);
+  padding-inline: calc(8px + var(--edge-l)) calc(8px + var(--edge-r)); pointer-events: none;
+}
+.photo-lightbox header {
+  top: 0; padding-block: calc(8px + var(--edge-t)) 24px; background: linear-gradient(#000c, #0008 56%, transparent);
+}
+.photo-lightbox header strong { flex: 1; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.photo-lightbox header span { font-size: .875rem; font-variant-numeric: tabular-nums; }
+.photo-lightbox footer {
+  bottom: 0; justify-content: safe center; overflow-x: auto; padding-block: 24px calc(8px + var(--edge-b));
+  background: linear-gradient(transparent, #0008 44%, #000c);
+}
+.photo-lightbox button {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  min-width: 44px; min-height: 44px; padding: 4px; background: #18181bc9; color: #fff;
+  border: none; border-radius: 12px; pointer-events: auto; font-size: .875rem;
+}
+.photo-lightbox button:is(:hover, [aria-pressed=true]):enabled { background: #3a3a3c; }
+.photo-lightbox aside {
+  position: absolute; inset-block-start: calc(68px + var(--edge-t)); right: calc(12px + var(--edge-r));
+  max-height: calc(100dvh - 144px - var(--edge-t) - var(--edge-b)); width: min(320px, 88vw); border-radius: 16px;
+  overflow: auto; padding: 16px; text-align: start; background: #111113ed; overflow-wrap: anywhere;
+}
+.photo-lightbox h2 { font-size: 1rem; margin: 0; }
+.photo-lightbox dl { margin-bottom: 0; }
+.photo-lightbox dl div { display: flex; justify-content: space-between; gap: 12px; padding-block: 6px; font-size: .875rem; }
+.photo-lightbox dt { color: #bfbfc4; }
+.photo-lightbox dd { margin: 0; text-align: end; }
+.photo-retry {
+  position: absolute; bottom: calc(68px + var(--edge-b)); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: #161616ed; border-radius: 12px;
+}

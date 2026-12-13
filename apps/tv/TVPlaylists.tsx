@@ -3,6 +3,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { FlashList } from '@shopify/flash-list';
 import { Image, Modal, Pressable, ScrollView, Text, TextInput, TVFocusGuideView, View } from 'react-native';
+import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { Action } from './Action';
 import { styles } from './TVCard';
 
@@ -21,6 +22,7 @@ export function TVPlaylists(props: ListProps) {
     {state.next != null && <Action label={t('home:more')} disabled={disabled} press={state.more} />}
   </View>;
   const selected = list?.entries.findIndex(row => row.index === state.focus) ?? -1;
+  if (state.feed && state.photo) return <TVPhotoLightbox feed={state.feed} first={state.photo} close={state.closePhoto} />;
   return <Modal onRequestClose={state.back} transparent>
     <View className="flex-1 items-center justify-center bg-black/70">
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight

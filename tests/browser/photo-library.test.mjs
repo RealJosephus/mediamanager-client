@@ -6,7 +6,7 @@ import { chromium, webkit } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 
 const png = await readFile(new URL('../../apps/web/public/app-icon-512.png', import.meta.url));
-const ids = Object.fromEntries(['user', 'album', 'sunrise', 'yard', 'live', 'mislabelled'].map((name, index) => [name, String(index + 1).repeat(32)]));
+const ids = Object.fromEntries(['user', 'album', 'sunrise', 'yard', 'live', 'mislabelled', 'lost', 'lake'].map((name, index) => [name, String(index + 1).repeat(32)]));
 const photo = (name, title) => ({ Id: ids[name], Type: 'Photo', MediaType: 'Photo', Name: title });
 const token = 'photo-test-token';
 
@@ -16,6 +16,7 @@ for (const engine of [chromium, webkit]) {
     const serve = app.listeners('request')[0];
     app.off('request', serve);
     const queries = [], fullSize = [];
+    let prefetch = 0;
     app.on('request', (request, response) => {
       const url = new URL(request.url, 'http://localhost');
       if (!url.pathname.startsWith('/photo-server/')) return serve(request, response);
@@ -23,7 +24,7 @@ for (const engine of [chromium, webkit]) {
       const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
       if (path === 'Users/AuthenticateByName') return json(200, { User: { Id: ids.user, Name: 'Gallery viewer' }, AccessToken: token, ServerId: 'photo-fixture' });
       const image = /^Items\/([0-9]+)\/Images\/Primary$/.exec(path);
-      if (image && url.searchParams.get('ApiKey') === token && [ids.album, ids.sunrise, ids.yard].includes(image[1])) {
+      if (image && url.searchParams.get('ApiKey') === token && [ids.album, ids.sunrise, ids.yard, ids.lake].includes(image[1])) {
         if (url.searchParams.get('MaxWidth') === '4096') fullSize.push(image[1]);
         return response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length }).end(png);
       }
@@ -37,8 +38,16 @@ for (const engine of [chromium, webkit]) {
         return json(200, { Items: [{ Id: ids.album, Type: 'PhotoAlbum', Name: 'Spring album', ImageTags: { Primary: 'cover' } }], TotalRecordCount: 1 });
       }
       if (url.searchParams.get('ParentId') !== ids.album) return json(404, {});
+      if (url.searchParams.get('SearchTerm') === 'lake') {
+        if (url.searchParams.get('StartIndex') === '3') {
+          if (++prefetch === 1) return json(503, {});
+          return json(200, { Items: [photo('lake', 'Blue lake')], TotalRecordCount: 4 });
+        }
+        return json(200, { Items: [photo('sunrise', 'Sunrise'), photo('lost', 'Missing'), photo('yard', 'Green yard')], TotalRecordCount: 4 });
+      }
       if (url.searchParams.get('StartIndex') === '3') return json(200, { Items: [photo('yard', 'Green yard')], TotalRecordCount: 4 });
-      return json(200, { Items: [photo('sunrise', 'Sunrise'), { Id: ids.live, Type: 'Video', Name: 'Motion companion' },
+      return json(200, { Items: [{ ...photo('sunrise', 'Sunrise'), CameraModel: 'Model B', ExposureTime: 0.008, IsoSpeedRating: 125 },
+        { Id: ids.live, Type: 'Video', Name: 'Motion companion' },
         { ...photo('mislabelled', 'Motion marked as photo'), MediaType: 'Video' }], TotalRecordCount: 4 });
     });
     app.listen(0, '127.0.0.1');
@@ -63,6 +72,17 @@ for (const engine of [chromium, webkit]) {
     const sunlight = page.getByRole('dialog', { name: 'Sunrise' });
     await sunlight.getByRole('img', { name: 'Sunrise' }).waitFor();
     await page.waitForFunction(() => document.querySelector('[role=dialog] img')?.naturalWidth === 512);
+    await page.locator('.library-photo-grid button', { hasText: 'Green yard' }).waitFor({ state: 'attached' });
+    assert.equal(queries.length, 3);
+    await sunlight.getByRole('button', { name: 'Photo information' }).click();
+    await sunlight.getByText('Model B').waitFor();
+    await sunlight.getByText('1/125 s').waitFor();
+    await page.keyboard.press('Escape');
+    await sunlight.getByRole('button', { name: 'Zoom in' }).click();
+    await page.keyboard.press('ArrowRight');
+    assert.match(await sunlight.locator('img').evaluate(image => image.style.transform), /translate\(-100px, 0px\) scale\(2\)/);
+    await page.keyboard.press('Escape');
+    await sunlight.getByText('100%').waitFor();
     await page.keyboard.press('ArrowRight');
     await page.getByRole('dialog', { name: 'Green yard' }).waitFor();
     await page.waitForFunction(() => document.querySelector('[role=dialog] img')?.naturalWidth === 512);
@@ -73,5 +93,30 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await page.getByRole('button', { name: 'Sunrise', exact: true }).evaluate(button => document.activeElement === button), true);
     assert.deepEqual(queries.map(query => [query.get('ParentId'), query.get('StartIndex')]), [[null, '0'], [ids.album, '0'], [ids.album, '3']]);
     assert.deepEqual(new Set(fullSize), new Set([ids.sunrise, ids.yard]));
+    const search = page.getByRole('searchbox');
+    await search.fill('lake');
+    await search.press('Enter');
+    await page.getByRole('button', { name: 'Missing', exact: true }).waitFor();
+    const failed = page.waitForResponse(response => response.status() === 503 && response.url().includes('StartIndex=3'));
+    await page.getByRole('button', { name: 'Sunrise', exact: true }).click();
+    await sunlight.waitFor();
+    await failed;
+    assert.equal(await sunlight.getByRole('button', { name: 'Retry' }).count(), 0);
+    await page.mouse.move(900, 340);
+    await page.mouse.down();
+    await page.mouse.move(450, 340, { steps: 6 });
+    await page.mouse.up();
+    const missing = page.getByRole('dialog', { name: 'Missing' });
+    await missing.getByText('This photo could not be displayed.').waitFor();
+    assert.equal(await missing.getByRole('button', { name: 'Retry' }).count(), 0);
+    await page.keyboard.press('ArrowRight');
+    const green = page.getByRole('dialog', { name: 'Green yard' });
+    await green.getByRole('button', { name: 'Retry' }).click();
+    await green.getByRole('button', { name: 'Start slideshow' }).click();
+    await green.locator('header').waitFor({ state: 'hidden' });
+    await page.getByRole('dialog', { name: 'Blue lake' }).waitFor({ timeout: 10000 });
+    assert.equal(prefetch, 2);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Blue lake');
   });
 }

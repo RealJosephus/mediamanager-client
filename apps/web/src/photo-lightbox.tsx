@@ -1,0 +1,165 @@
+import { fitPhoto, transformPhoto, usePhotoViewer, type PhotoFeed, type PhotoTransform, type Point } from '@mediamanager/app-state/photos';
+import { useMessages } from '@mediamanager/i18n/react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { Icon } from './icon';
+import { useModal } from './modal';
+import './photo-lightbox.css';
+
+type Gesture = { focus: Point; distance: number; transform: PhotoTransform; multiple: boolean; moved: boolean };
+function measure(points: Map<number, Point>) {
+  const [a, b] = [...points.values()];
+  if (!a) return;
+  return b ? { focus: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.hypot(a.x - b.x, a.y - b.y) }
+    : { focus: a, distance: 0 };
+}
+
+export function restoreThumbnail(root: Element | null, key: string, index: number) {
+  requestAnimationFrame(() => {
+    const buttons = [...root?.querySelectorAll<HTMLButtonElement>('button[data-slide]:not(:disabled)') ?? []];
+    const target = buttons.find(button => button.dataset.slide === key) ?? buttons[Math.min(index, buttons.length - 1)];
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+}
+
+export function PhotoLightbox({ feed, first, close }: {
+  feed: PhotoFeed; first: string; close(key: string, index: number): void;
+}) {
+  const t = useMessages(), viewer = usePhotoViewer(feed, first);
+  const { slide, photo, broken, chrome, details, facts, index, playing } = viewer;
+  const dialog = useRef<HTMLDialogElement>(null), scene = useRef<HTMLDivElement>(null), image = useRef<HTMLImageElement>(null);
+  const pointers = useRef(new Map<number, Point>()), start = useRef<Gesture>(undefined);
+  const [transform, render] = useState(fitPhoto), current = useRef(fitPhoto);
+  const zoomed = transform.scale > 1;
+  useModal(dialog);
+  function exit() { close(slide?.key ?? first, Math.max(0, index)); }
+  function back() {
+    if (details) viewer.toggleDetails();
+    else if (zoomed) update(fitPhoto);
+    else exit();
+  }
+  function update(value: PhotoTransform) {
+    current.current = value;
+    render(value);
+  }
+  function adjust(initial: PhotoTransform, from: Point, to: Point, factor: number) {
+    const img = image.current, stage = scene.current;
+    if (!img || !stage || !img.naturalHeight) return;
+    update(transformPhoto(stage.getBoundingClientRect(), img.naturalWidth / img.naturalHeight, initial, from, to, factor));
+  }
+  function zoom(factor: number, anchor?: Point) {
+    const stage = scene.current;
+    if (!stage) return;
+    const point = anchor ?? { x: stage.clientWidth / 2, y: stage.clientHeight / 2 };
+    viewer.pause();
+    adjust(current.current, point, point, factor);
+  }
+  useLayoutEffect(() => {
+    update(fitPhoto);
+    pointers.current.clear(); start.current = undefined;
+    if (!slide && !feed.loading) exit();
+  }, [slide?.key, feed.loading && !slide]);
+  useLayoutEffect(() => {
+    if (!chrome || !dialog.current?.contains(document.activeElement)) scene.current?.focus({ preventScroll: true });
+  }, [chrome, slide?.key, broken]);
+  useEffect(() => {
+    const color = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'), original = color?.content;
+    if (color) color.content = '#000000';
+    const resize = () => update(fitPhoto);
+    const hide = () => { if (document.hidden) viewer.pause(); };
+    window.addEventListener('resize', resize);
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      if (color && original !== undefined && color.content === '#000000') color.content = original;
+      window.removeEventListener('resize', resize);
+      document.removeEventListener('visibilitychange', hide);
+    };
+  }, []);
+  function point(event: PointerEvent<HTMLDivElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return { x: event.clientX - rect.x, y: event.clientY - rect.y };
+  }
+  function resetGesture(multiple: boolean) {
+    const origin = measure(pointers.current);
+    start.current = origin ? { ...origin, transform: current.current, multiple, moved: false } : undefined;
+  }
+  function down(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || pointers.current.size >= 2) return;
+    viewer.pause(); event.currentTarget.setPointerCapture(event.pointerId);
+    pointers.current.set(event.pointerId, point(event));
+    resetGesture(pointers.current.size === 2);
+  }
+  function move(event: PointerEvent<HTMLDivElement>) {
+    if (!pointers.current.has(event.pointerId) || !start.current) return;
+    pointers.current.set(event.pointerId, point(event));
+    const { focus, distance } = measure(pointers.current)!, origin = start.current;
+    if (Math.hypot(focus.x - origin.focus.x, focus.y - origin.focus.y) >= 8) origin.moved = true;
+    if (origin.distance || origin.transform.scale > 1) {
+      adjust(origin.transform, origin.focus, focus, origin.distance ? distance / origin.distance : 1);
+    }
+  }
+  function finish(event: PointerEvent<HTMLDivElement>) {
+    const origin = start.current;
+    if (!pointers.current.delete(event.pointerId)) return;
+    resetGesture(true);
+    if (!origin || origin.multiple || event.type !== 'pointerup') return;
+    const end = point(event), dx = end.x - origin.focus.x, dy = end.y - origin.focus.y;
+    if (!origin.moved && Math.hypot(dx, dy) < 8) viewer.toggleChrome();
+    else if (origin.transform.scale === 1 && Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      viewer.step(dx < 0 ? 1 : -1);
+    }
+  }
+  return <dialog ref={dialog} className="photo-lightbox" aria-label={slide?.title ?? t('player:photos')} role="dialog" aria-modal="true"
+    onToggle={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); event.stopPropagation(); back(); }}
+    onKeyDown={event => {
+      event.stopPropagation();
+      if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+      const key = event.key, horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
+      if (key === 'Escape') back();
+      else if (key === '+' || key === '=') zoom(1.5);
+      else if (key === '-') zoom(1 / 1.5);
+      else if (key === '0') update(fitPhoto);
+      else if (zoomed && (horizontal || key === 'ArrowUp' || key === 'ArrowDown')) {
+        const d = key === 'ArrowLeft' || key === 'ArrowUp' ? 100 : -100;
+        adjust(transform, { x: 0, y: 0 }, { x: horizontal ? d : 0, y: horizontal ? 0 : d }, 1);
+      } else if (horizontal) viewer.step(key === 'ArrowLeft' ? -1 : 1);
+      else if ((key === 'Enter' || key === ' ') && event.target === scene.current) viewer.toggleChrome();
+      else { viewer.pause(); return; }
+      event.preventDefault();
+    }}>
+    <div ref={scene} tabIndex={0} className="photo-scene" role="group" aria-label={t('player:photoControls')} data-zoomed={zoomed}
+      onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
+      {broken ? <p role="alert">{t('player:photoUnavailable')}</p> : photo ?
+        <img ref={image} key={slide?.key} src={photo.imageUrl} alt={photo.title} draggable={false} referrerPolicy="no-referrer"
+          style={{ transform: 'translate(' + transform.x + 'px, ' + transform.y + 'px) scale(' + transform.scale + ')' }}
+          onError={() => viewer.mark(true)} onLoad={() => viewer.mark(false)} /> : <p role="status">{t('library:loading')}</p>}
+    </div>
+    {chrome && <>
+      <header>
+        <button aria-label={t('player:backToPhotos')} onClick={exit}><Icon name="back" /></button>
+        <strong dir="auto" aria-live="polite">{slide?.title}</strong>
+        <span>{index + 1} / {feed.slides.length}{feed.more || feed.loading || feed.retry ? '+' : ''}</span>
+        {facts.length > 0 && <button aria-label={t('player:photoDetails')} aria-pressed={details} onClick={viewer.toggleDetails}>
+          <Icon name="panel-right" /></button>}
+      </header>
+      <footer>
+        <button aria-label={t('player:previousPhoto')} disabled={!viewer.previous} onClick={() => viewer.step(-1)}><Icon name="chevron-left" /></button>
+        <button aria-label={t(playing ? 'player:photoStop' : 'player:photoSlideshow')} disabled={!playing && !viewer.next}
+          onClick={() => { update(fitPhoto); viewer.togglePlayback(); }}><Icon name={playing ? 'pause' : 'play'} /></button>
+        <button aria-label={t('player:nextPhoto')} disabled={!viewer.next} onClick={() => viewer.step(1)}><Icon name="chevron-right" /></button>
+        {!broken && photo && <>
+          <button aria-label={t('player:photoZoomOut')} disabled={!zoomed} onClick={() => zoom(.5)}><Icon name="minus" /></button>
+          <button aria-label={t('player:photoFit')} disabled={!zoomed} onClick={() => update(fitPhoto)}>{Math.round(transform.scale * 100)}%</button>
+          <button aria-label={t('player:photoZoomIn')} disabled={transform.scale >= 8} onClick={() => zoom(2)}><Icon name="plus" /></button>
+        </>}
+      </footer>
+      {details && !!facts.length && <aside aria-label={t('player:photoDetails')}>
+        <h2>{t('player:photoDetails')}</h2>
+        <dl>{facts.map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd dir="auto">{value}</dd></div>)}</dl>
+      </aside>}
+    </>}
+    {viewer.failed ? <div className="photo-retry" role="alert">{t('library:requestError')}
+      <button onClick={viewer.retry}>{t('common:retry')}</button></div>
+      : viewer.waiting && <p className="photo-retry" role="status">{t('library:loading')}</p>}
+  </dialog>;
+}

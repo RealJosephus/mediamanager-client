@@ -1,5 +1,5 @@
 import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
-import type { CatalogCard } from '@mediamanager/app-state/home';
+import { cardKey, type CatalogCard } from '@mediamanager/app-state/home';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceHomeView, SourceMediaCard } from '@mediamanager/plugin-sdk';
@@ -68,7 +68,7 @@ export function CardButton({ entry, actions, shape, compact }: {
       if (!options || dialog || busy) return;
       event.preventDefault(); trigger.current?.focus(); show();
     }}>
-    <button className="card-link" type="button" ref={trigger} disabled={busy}
+    <button className="card-link" data-slide={card.kind === 'photo' ? cardKey(entry) : undefined} type="button" ref={trigger} disabled={busy}
       onFocus={() => preview?.(entry)} onBlur={() => preview?.()} onPointerEnter={event => {
         if (event.pointerType === 'mouse') preview?.(entry);
       }} onPointerLeave={() => preview?.()} onClick={() => activate('open')}>

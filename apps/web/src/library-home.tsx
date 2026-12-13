@@ -1,3 +1,5 @@
+import { homePhotos } from '@mediamanager/app-state/photos';
+import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { cardKey, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -148,6 +150,7 @@ export function LibraryHomeScreen(props: Props) {
   const { home, active, merged, spaces, files, tools, live, source, sources } = props;
   const t = useMessages();
   const [drawer, showDrawer] = useState(false), [settings, edit] = useState(false);
+  const [photo, viewPhoto] = useState<{ entry: CatalogCard; row: Element | null }>();
   const [path, setPath] = useState<CatalogRoute[]>([]);
   const [wide, setWide] = useState(() => innerWidth >= 1280);
   const pin = usePreference(source, 'drawer_pinned', 'false'), hero = usePreference(source, 'hero_enabled', 'false');
@@ -183,6 +186,7 @@ export function LibraryHomeScreen(props: Props) {
     push({ type: 'library', viewId: view.view.id, slotId: view.slot.slotId });
   }
   const actions: CatalogActions = { ...props, refresh: home.refresh, openCard(entry, action, trigger) {
+    if (entry.card.kind === 'photo') { viewPhoto({ entry, row: trigger.closest('.home-strip, .home-body') }); return; }
     if (entry.card.kind === 'library') {
       const match = home.views.find(v => v.slot.slotId === entry.slot.slotId && v.view.id === entry.card.id);
       if (match) openView(match);
@@ -211,6 +215,9 @@ export function LibraryHomeScreen(props: Props) {
   </div>;
   const canBrowse = home.accounts.length + home.pending.length + home.failed.length > 0;
   return <div className="home-shell" data-pinned={docked || undefined} data-scrolled={scrolled || undefined}>
+    {photo && <PhotoLightbox first={cardKey(photo.entry)} feed={homePhotos(source.home, home, photo.entry)} close={(key, index) => {
+      restoreThumbnail(photo.row, key, index); viewPhoto(undefined);
+    }} />}
     <div ref={root} className="home-sentinel" />
     <header className="home-bar">
       {canBrowse && <button className="drawer-toggle" aria-label={t('home:openLibrary')} onClick={libraryButton}><Icon name="menu" /></button>}

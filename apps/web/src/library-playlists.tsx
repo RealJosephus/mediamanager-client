@@ -3,6 +3,7 @@ import { removalMessage, useMediaList, type ListProps } from '@mediamanager/app-
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceListMember } from '@mediamanager/plugin-sdk';
+import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { Icon } from './icon';
 import { Modal } from './modal';
 import './library-playlists.css';
@@ -62,6 +63,9 @@ export function LibraryPlaylists(props: ListProps) {
   const title = route.itemIds ? t('catalog:addToPlaylist') : list?.title ?? route.title ?? t('catalog:playlistTitle');
   return <Modal title={title} className="media-list" onCancel={state.back}>
     <div ref={root}>
+      {state.feed && state.photo && <PhotoLightbox feed={state.feed} first={state.photo} close={(key, index) => {
+        state.closePhoto(key); restoreThumbnail(root.current, key, index);
+      }} />}
       <div className="list-heading">
         <bdi>{[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}</bdi>
         <button className="secondary" disabled={state.saving} onClick={state.back}>
@@ -90,7 +94,7 @@ export function LibraryPlaylists(props: ListProps) {
           <ol>{list.entries.map((member, position) => {
             const { card, index } = member, image = card.thumbUrl ?? card.posterUrl;
             return <li key={JSON.stringify([index, member.entryId, card.id])} data-member={index} data-target={target === index || undefined}>
-              <button className="member" disabled={disabled || card.missing} onClick={() => state.activate(member)}>
+              <button className="member" data-slide={card.kind === 'photo' ? index : undefined} disabled={disabled || card.missing} onClick={() => state.activate(member)}>
                 <span>{index + 1}</span>
                 {image && <img loading="lazy" src={image} alt="" referrerPolicy="no-referrer" />}
                 <span><bdi>{card.title}</bdi>

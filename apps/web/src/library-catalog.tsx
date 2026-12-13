@@ -1,3 +1,5 @@
+import { catalogPhotos } from '@mediamanager/app-state/photos';
+import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, type LibraryHome } from '@mediamanager/app-state/home';
 import { mediaGrid } from '@mediamanager/design-tokens';
@@ -19,6 +21,7 @@ export function CatalogScreen({ route, home, actions, pinned, back }: {
 }) {
   const t = useMessages(), search = route.type === 'search';
   const views = routeViews(route, home), tabs = libraryTabs(views), first = views[0]?.view;
+  const [photo, viewPhoto] = useState<string>();
   const [picked, setTab] = useState<SourceLibraryTab>();
   const initial = route.type === 'library' && route.tab || first?.defaultLandingTab;
   const tab = picked && tabs.includes(picked) ? picked : first && initial ? normalizedTab(initial, first.kind) : undefined;
@@ -55,13 +58,13 @@ export function CatalogScreen({ route, home, actions, pinned, back }: {
   }, []);
   useEffect(() => {
     const end = next.current;
-    if (!end || loading || pages.mixed) return;
+    if (!end || loading || pages.mixed || photo) return;
     const observer = new IntersectionObserver(([entry]) => {
       if (entry?.isIntersecting && end.getClientRects().length) pages.loadMore();
     }, { rootMargin: '0px 0px 300px' });
     observer.observe(end);
     return () => observer.disconnect();
-  }, [pages.entries.length, pages.key, loading, pages.mixed, pages.more.length]);
+  }, [pages.entries.length, pages.key, loading, pages.mixed, pages.more.length, photo]);
   function rememberAnchor() {
     const card = [...items.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []].find(item => item.getBoundingClientRect().bottom > 80);
     if (card?.dataset.card) anchor.current = { id: card.dataset.card, top: card.getBoundingClientRect().top };
@@ -99,12 +102,16 @@ export function CatalogScreen({ route, home, actions, pinned, back }: {
       if (search && term && account && action !== 'download') {
         void actions.source.home.recordSearch(entry.slot.slotId, account.model.revision, [entry.card.id], true).catch(() => setFailed(true));
       }
-      actions.openCard(entry, action, trigger);
+      if (entry.card.kind === 'photo') viewPhoto(cardKey(entry));
+      else actions.openCard(entry, action, trigger);
     } };
   const pickLetter = (value: string) => {
     jump(value); open(undefined); items.current?.scrollIntoView({ block: 'start' });
   };
   return <section className="catalog-view">
+    {photo && <PhotoLightbox feed={catalogPhotos(actions.source.home, pages)} first={photo} close={(key, index) => {
+      viewPhoto(undefined); restoreThumbnail(items.current, key, index);
+    }} />}
     <div className="catalog-heading">
       <button onClick={back} aria-label={t('library:musicBack')}><Icon name="back" /></button><h1 dir="auto">{title}</h1>
     </div>
