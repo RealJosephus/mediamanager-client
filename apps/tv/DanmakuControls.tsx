@@ -1,4 +1,6 @@
-import { danmakuError, initialDanmakuSettings, kinds, modes, readSettings, type DanmakuSettings } from '@mediamanager/app-state/danmaku';
+import { commentDefaults, commentOptions, commentPreferenceKey, commentWrites, danmakuError, delayLimit, initialDanmakuSettings,
+  InvalidRule, InvalidRuleFile, kinds, layoutKeys, layoutLabel, modes, previewRules, readSettings, restoreComments, ruleFile, stepOffset, validOffset,
+  type CommentLayout, type DanmakuSettings } from '@mediamanager/app-state/danmaku';
 import { RuleFileError } from '@mediamanager/app-state/schema-fields';
 import { i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -8,17 +10,17 @@ import { File } from 'expo-file-system';
 import { memo, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Modal, Platform, ScrollView, Text, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { Action } from './Action';
-import { exportRuleFile, importRuleFile, PluginFields } from './PluginFields';
+import { canExportRules, canImportRules, exportRuleFile, importRuleFile, PluginFields } from './PluginFields';
 import type { CommentDisplay } from './DanmakuOverlay';
 import { commentFiles, readXml, type CommentMedia } from './danmaku-media';
 import { localFingerprint, openComments, providers, type CommentSession } from './danmaku-runtime';
 
-type Panel = 'main' | 'xml' | 'online' | 'connection' | 'filters';
+type Panel = 'main' | 'xml' | 'online' | 'connection' | 'filters' | 'appearance';
 type CommentSource = { kind: 'xml'; file: File | string } | { kind: 'server' }
   | { kind: 'online'; match: DanmakuMatch; values: SourcePluginFieldValues };
 const settingsFile = { id: 'filters', kind: 'rule-io', label: 'Comment filters', ruleFormat: 'json' } as const;
-function Input({ label, value, change, disabled, numeric = false, url = false, onFocus }: {
-  label: string; value: string; change(value: string): void; disabled: boolean; numeric?: boolean; url?: boolean; onFocus?: () => void;
+function Input({ label, value, change, disabled, numeric = false, url = false, onFocus, onBlur }: {
+  label: string; value: string; change(value: string): void; disabled: boolean; numeric?: boolean; url?: boolean; onFocus?: () => void; onBlur?: () => void;
 }) {
   // Keep the native URL editor in charge of the text while the video clock
   // renders. A stale controlled value can truncate a burst of remote keys.
@@ -27,14 +29,14 @@ function Input({ label, value, change, disabled, numeric = false, url = false, o
     <TextInput className="bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
       accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} keyboardType={url ? 'url' : numeric ? 'numeric' : 'default'}
       value={url ? undefined : value} defaultValue={url ? initial.current : undefined}
-      editable={!disabled} focusable={!disabled} onChangeText={change} onFocus={onFocus}
+      editable={!disabled} focusable={!disabled} onChangeText={change} onFocus={onFocus} onBlur={onBlur}
       onEndEditing={url ? event => change(event.nativeEvent.text) : undefined}
       onSubmitEditing={url ? event => change(event.nativeEvent.text) : undefined} /></View>;
 }
 
-export const DanmakuControls = memo(function DanmakuControls({ media, duration, show, onOpen, interact, rendererError }: {
+export const DanmakuControls = memo(function DanmakuControls({ media, duration, show, onOpen, interact, rendererError, maskUnavailable }: {
   media: CommentMedia; duration: number; show(display: CommentDisplay | undefined): void; onOpen(open: boolean): void;
-  interact(): void; rendererError: boolean;
+  interact(): void; rendererError: boolean; maskUnavailable?: boolean;
 }) {
   const t = useMessages(), locale = i18n.resolvedLanguage ?? 'en-US';
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -48,6 +50,10 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   const [matches, setMatches] = useState<readonly DanmakuMatch[]>(), [page, setPage] = useState(0);
   const [selected, setSelected] = useState<string>(), [files, setFiles] = useState<File[]>([]), [address, setAddress] = useState('');
   const [settings, setSettings] = useState(initialDanmakuSettings);
+  const [writes] = useState(commentWrites);
+  const [saveError, setSaveError] = useState(false);
+  const [preview, setPreview] = useState<DanmakuSettings>();
+  const layout = settings.layout ?? commentDefaults;
   const [offsetDraft, setOffsetDraft] = useState<string>(), [fileNotice, setFileNotice] = useState('');
   const [ruleKind, setRuleKind] = useState<DanmakuFilterRule['kind']>('keyword'), [pattern, setPattern] = useState('');
   const [count, setCount] = useState<number>(), [busy, setBusy] = useState(false), [error, setError] = useState<MessageKey>();
@@ -59,11 +65,17 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
   const parentAction = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
 
-  function display(session: CommentSession, n: number, offset: number) {
-    setCount(n); show(n ? { session, revision: ++revision.current, offset } : undefined);
+  function display(session: CommentSession, n: number, prefs: DanmakuSettings) {
+    setCount(n); show(n ? { session, revision: ++revision.current, offset: prefs.offset, layout: prefs.layout ?? commentDefaults } : undefined);
+  }
+  function save(session: CommentSession, next: DanmakuSettings) {
+    currentSettings.current = next; setSettings(next);
+    writes.save(next, data => session.storage.set(commentPreferenceKey, data),
+      ok => { if (client.current === session) setSaveError(!ok); });
   }
   useEffect(() => {
     setCount(undefined); setMatches(undefined); setSelected(undefined); setError(undefined);
+    setPreview(undefined); setSaveError(false);
     setFields({}); setFiles([]); setOffsetDraft(undefined); setFileNotice('');
     if (!enabled || !provider) return;
     const lifetimeController = new AbortController();
@@ -74,8 +86,13 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
       const session = await openComments(provider!, media.scope, locale);
       if (signal.aborted) { session.close(); return; }
       client.current = session;
-      const saved = await session.storage.get('connection');
+      await writes.flush();
       if (signal.aborted) return;
+      const [saved, previous] = await Promise.all([session.storage.get('connection'),
+        session.storage.get(commentPreferenceKey).catch(() => { if (!signal.aborted) setSaveError(true); return null; })]);
+      if (signal.aborted) return;
+      currentSettings.current = restoreComments(previous);
+      setSettings(currentSettings.current);
       let values: unknown;
       try { values = JSON.parse(saved ?? '{}'); } catch { /* Use schema defaults for damaged saved settings. */ }
       setFields(restoreSchemaValues(schema, values));
@@ -98,7 +115,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   useEffect(() => () => onOpen(false), [onOpen]);
   useEffect(() => () => fileTransfer.current?.abort(), [panel]);
   function close() {
-    setReturning(undefined); setPanel(undefined); onOpen(false); interact();
+    setPreview(undefined); setReturning(undefined); setPanel(undefined); onOpen(false); interact();
     requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
   }
   // A tvOS modal has its own controller, outside the React root used by requestTVFocus.
@@ -117,7 +134,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     // tvOS Fabric dismisses the native controller before delivering the Menu
     // event. Present the parent in a fresh controller and keep the session alive.
     if (dismissed && Platform.OS === 'ios') setPresentation(value => value + 1);
-    setReturning(panel);
+    setPreview(undefined); setReturning(panel);
     setPanel(panel === 'connection' ? 'online' : 'main');
   }
   function run(action: (session: CommentSession, signal: AbortSignal) => Promise<void>) {
@@ -127,6 +144,8 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     void action(session, signal).catch(reason => {
       if (signal.aborted) return;
       if (reason instanceof RuleFileError) setFileNotice(reason.message);
+      else if (reason instanceof InvalidRuleFile) setFileNotice(t('danmaku:invalidFileLine', { number: reason.line }));
+      else if (reason instanceof InvalidRule) setFileNotice(t('danmaku:invalidRule', { number: reason.number }));
       else setError(danmakuError(reason));
     }).finally(() => {
       if (!signal.aborted) { locked.current = false; setBusy(false); }
@@ -145,10 +164,10 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     const prefs = currentSettings.current;
     const match = source.kind === 'online' ? source.match : undefined;
     const n = await session.call<number>('load', { ...media.fingerprint, durationSeconds: duration || media.fingerprint.durationSeconds,
-      sidecarXmlText: xml }, source.kind === 'online' ? source.values : {}, match, prefs.rules);
+      sidecarXmlText: xml }, source.kind === 'online' ? source.values : {}, match, prefs.rules, prefs.layout);
     if (signal.aborted) return;
     lastSource.current = { media, provider, source };
-    setSelected(match?.id); display(session, n, prefs.offset);
+    setSelected(match?.id); display(session, n, prefs);
   }
   function find(method: 'search' | 'match') {
     run(async (session, signal) => {
@@ -166,10 +185,10 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     });
   }
   async function applySettings(session: CommentSession, signal: AbortSignal, next: DanmakuSettings) {
-    const n = await session.call<number>('filter', next.rules);
+    const n = await session.call<number>('filter', next.rules, next.layout);
     if (signal.aborted) return;
-    currentSettings.current = next; setSettings(next); setOffsetDraft(undefined);
-    if (count !== undefined) display(session, n, next.offset);
+    save(session, next); setOffsetDraft(undefined);
+    if (count !== undefined) display(session, n, next);
   }
   function filters(rules: DanmakuSettings['rules']) {
     let next: DanmakuSettings;
@@ -180,7 +199,8 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   function transferSettings(importing: boolean) {
     if (!provider) return;
     const scope = provider.manifest.id + '/' + media.scope;
-    run(async (session, lifetimeSignal) => {
+    setPreview(undefined);
+    run(async () => {
       const operation = new AbortController();
       fileTransfer.current = operation;
       const { signal } = operation;
@@ -189,22 +209,22 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
         if (importing) {
           const text = await importRuleFile(scope, settingsFile, signal);
           if (text === undefined || signal.aborted) return;
-          let next;
-          try { next = readSettings(JSON.parse(text)); } catch { throw new Error('filter'); }
-          await applySettings(session, lifetimeSignal, next);
-          if (!signal.aborted) setFileNotice('Rules imported.');
+          setPreview(previewRules(text, settings.layout));
         } else {
-          const notice = await exportRuleFile(scope, settingsFile, JSON.stringify(settings, null, 2), signal);
+          const notice = await exportRuleFile(scope, settingsFile, ruleFile(settings), signal);
           if (!signal.aborted) setFileNotice(notice ?? '');
         }
       } finally { if (fileTransfer.current === operation) fileTransfer.current = undefined; }
     });
   }
   function delay(offset: number) {
-    if (!Number.isFinite(offset)) return;
+    if (!validOffset(offset) || !client.current) return;
     const next = { ...currentSettings.current, offset };
-    currentSettings.current = next; setSettings(next);
-    if (count && client.current) show({ session: client.current, revision: revision.current, offset });
+    save(client.current, next);
+    if (count) show({ session: client.current, revision: revision.current, offset, layout });
+  }
+  function changeLayout(patch: Partial<CommentLayout>) {
+    run((session, signal) => applySettings(session, signal, { ...settings, layout: { ...layout, ...patch } }));
   }
   const unavailable = busy || !client.current;
   const fieldError = schemaInputError(schema, fields);
@@ -221,7 +241,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
               can make the header itself selectable and strand the remote above the list. */}
           <TVFocusGuideView autoFocus focusable={!restoring} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Text className="text-ink text-xl" accessibilityRole="header">{t(panel === 'xml' ? 'danmaku:commentFile' : panel === 'online'
-              ? 'danmaku:online' : panel === 'connection' ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : 'danmaku:title')}</Text>
+              ? 'danmaku:online' : panel === 'connection' ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : panel === 'appearance' ? 'danmaku:appearance' : 'danmaku:title')}</Text>
             <Action focusable={!restoring} preferred={!returning} label={t('common:close')} press={close} />
           </TVFocusGuideView>
           <ScrollView key={panel} ref={scroll} contentContainerStyle={{ gap: 8, padding: 3 }}>
@@ -235,6 +255,8 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
                   press={() => run((s, signal) => load(s, signal, { kind: 'server' }))} />}
                 <Action {...menuLink('online')} label={t('danmaku:online')} />
                 <Action {...menuLink('filters')} label={t('danmaku:filter')} />
+                <Action {...menuLink('appearance')} label={t('danmaku:appearance')} />
+                {maskUnavailable && <Text className="text-secondary text-lg">{t('danmaku:maskUnavailable')}</Text>}
               </>}
             </>}
             {panel === 'xml' && <>
@@ -269,19 +291,40 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
               {matches && page + 12 < matches.length && <Action focusable={!restoring} label={t('danmaku:moreMatches')} press={() => setPage(page + 12)} />}
               {matches?.length === 0 && <Text className="text-ink text-lg">{t('danmaku:noMatches')}</Text>}
             </>}
+            {panel === 'appearance' && layoutKeys.map(key => <View key={key} className="gap-2">
+              <Text className="text-ink text-lg">{t(`danmaku:${key}`)}</Text>
+              <View className="flex-row flex-wrap gap-2">{commentOptions[key].map(value =>
+                <Action key={value} label={layoutLabel(key, value)} checked={layout[key] === value}
+                  accessibilityLabel={t(`danmaku:${key}`) + ' ' + layoutLabel(key, value)} disabled={!client.current || (unavailable && !count)}
+                  press={() => changeLayout({ [key]: value })} />)}</View>
+            </View>)}
             {panel === 'filters' && <>
               <View className="flex-row flex-wrap gap-2">
-                <Action label={t('danmaku:import')} disabled={unavailable} press={() => transferSettings(true)} />
-                <Action label={t('danmaku:export')} disabled={unavailable} press={() => transferSettings(false)} />
+                {canImportRules && <Action label={t('danmaku:import')} disabled={unavailable} press={() => transferSettings(true)} />}
+                {canExportRules && <Action label={t('danmaku:export')} disabled={unavailable} press={() => transferSettings(false)} />}
               </View>
+              {preview && <View className="gap-2">
+                <Text accessibilityLiveRegion="polite" className="text-ink text-lg">
+                  {t('danmaku:preview', { count: preview.rules.length, offset: preview.offset })}
+                </Text>
+                <View className="flex-row flex-wrap gap-2">
+                  <Action label={t('common:cancel')} disabled={unavailable} press={() => setPreview(undefined)} />
+                  <Action label={t('danmaku:applyImport')} primary disabled={unavailable} press={() => run(async (session, signal) => {
+                    await applySettings(session, signal, { ...preview, layout: settings.layout });
+                    if (!signal.aborted) { setPreview(undefined); setFileNotice(t('danmaku:saved')); }
+                  })} />
+                </View>
+              </View>}
               {!!fileNotice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{fileNotice}</Text>}
               {/* Android focus search skips the partly clipped import/export row above the editor. */}
               <Input onFocus={() => { if (Platform.OS === 'android') scroll.current?.scrollTo({ y: 0, animated: false }); }}
-                label={t('danmaku:delay')} value={offsetDraft ?? settings.offset.toFixed(1)} numeric disabled={busy}
+                label={t('danmaku:delay')} onBlur={() => setOffsetDraft(undefined)} value={offsetDraft ?? settings.offset.toFixed(1)} numeric disabled={busy}
                 change={text => { setOffsetDraft(text); if (text.trim()) delay(Number(text)); }} />
+              {offsetDraft !== undefined && (!offsetDraft.trim() || !validOffset(Number(offsetDraft))) &&
+                <Text accessibilityRole="alert" className="text-ink text-lg">{t('danmaku:invalidOffset')}</Text>}
               <View className="flex-row gap-2">
-                <Action label={t('danmaku:earlier')} disabled={unavailable} press={() => { setOffsetDraft(undefined); delay(Math.round(settings.offset * 10 - 5) / 10); }} />
-                <Action label={t('danmaku:later')} disabled={unavailable} press={() => { setOffsetDraft(undefined); delay(Math.round(settings.offset * 10 + 5) / 10); }} />
+                <Action label={t('danmaku:earlier')} disabled={unavailable || settings.offset <= -delayLimit} press={() => { setOffsetDraft(undefined); delay(stepOffset(settings.offset, -.5)); }} />
+                <Action label={t('danmaku:later')} disabled={unavailable || settings.offset >= delayLimit} press={() => { setOffsetDraft(undefined); delay(stepOffset(settings.offset, .5)); }} />
               </View>
               <Text className="text-ink text-lg">{t('danmaku:filterBy')}</Text>
               <View className="flex-row flex-wrap gap-2">{kinds.map(kind => <Action key={kind} label={t(`danmaku:${kind}`)}
@@ -300,6 +343,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
           </ScrollView>
           {busy ? <Text className="text-ink text-lg">{t('danmaku:loading')}</Text> : count !== undefined &&
             <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t('danmaku:loaded', { count })}</Text>}
+          {saveError && <Text accessibilityRole="alert" className="text-ink text-lg">{t('danmaku:saveFailed')}</Text>}
           {(error || rendererError) && <Text accessibilityRole="alert" className="text-ink text-lg">{t(error ?? 'danmaku:rendererError')}</Text>}
         </View>
       </View>

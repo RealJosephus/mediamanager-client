@@ -72,6 +72,21 @@ const controls: FieldControls = {
   },
 };
 
-export function PluginFields(props: SchemaFieldsProps) {
-  return <SchemaFields controls={controls} {...props} />;
+const rangeControls: FieldControls = {
+  ...controls,
+  Input(props) {
+    const { field, label, value, disabled, change } = props;
+    if (field?.kind !== 'number' || field.min === undefined || field.max === undefined || !field.step) {
+      return <controls.Input {...props} />;
+    }
+    return <label className="schema-range">
+      <span>{label}<bdi aria-hidden="true">{value}</bdi></span>
+      <input type="range" min={field.min} max={field.max} step={field.step}
+        disabled={disabled} value={value} onChange={event => change(event.currentTarget.value)} />
+    </label>;
+  },
+};
+
+export function PluginFields({ ranges, ...props }: SchemaFieldsProps & { ranges?: boolean }) {
+  return <SchemaFields controls={ranges ? rangeControls : controls} {...props} />;
 }

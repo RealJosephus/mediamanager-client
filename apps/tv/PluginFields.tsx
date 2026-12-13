@@ -1,10 +1,10 @@
 import { RuleFileError, SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
-import { requireNativeModule } from 'expo';
+import { requireOptionalNativeModule } from 'expo';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { Modal, Platform, ScrollView, Text, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
+import { I18nManager, Modal, Platform, Pressable, ScrollView, Text, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
 import { useMessages } from '@mediamanager/i18n/react';
 import { Action } from './Action';
 
@@ -27,12 +27,17 @@ const appleTV = Platform.OS === 'ios' && Platform.isTV;
 type TransferResult = { status: 'uploaded'; text: string } | { status: 'failed'; message: string }
   | { status: 'downloaded' | 'restore' | 'cancelled' };
 
+const transferModule = appleTV ? requireOptionalNativeModule<{
+  transfer(id: string, regex: boolean, text: string | null, recover: boolean): Promise<TransferResult>;
+  cancel(id: string): void;
+}>('TVRuleFiles') : null;
+export const canImportRules = !!transferModule || (Platform.OS === 'android' && typeof File.pickFileAsync === 'function');
+export const canExportRules = !!transferModule || (Platform.OS === 'android' && typeof Directory.pickDirectoryAsync === 'function');
+
 async function transferOnTV(field: UiSchemaField, text: string | null, recover: boolean, signal?: AbortSignal) {
   if (signal?.aborted) return;
-  const native = requireNativeModule<{
-    transfer(id: string, regex: boolean, text: string | null, recover: boolean): Promise<TransferResult>;
-    cancel(id: string): void;
-  }>('TVRuleFiles');
+  const native = transferModule;
+  if (!native) throw new RuleFileError('Could not open the rules file transfer.');
   const id = randomUUID();
   const cancel = () => native.cancel(id);
   signal?.addEventListener('abort', cancel);
@@ -216,9 +221,50 @@ export const { importRules: importRuleFile, exportRules: exportRuleFile } = cont
 
 export const TVChoices = controls.Choices;
 
-export function PluginFields({ light, inputRef, lastInput, submit, ...props }: SchemaFieldsProps & NativeForm) {
+const rangeControls: FieldControls = {
+  ...controls,
+  Input: function Range(props) {
+    const { field, label, value, change, disabled } = props;
+    const focused = useRef(false);
+    function adjust(direction: -1 | 1) {
+      if (!field || disabled) return;
+      const next = stepNumber(field, value, direction);
+      if (next !== undefined) change(String(next));
+    }
+    useTVEventHandler(event => {
+      if (!focused.current || disabled || Number(event.eventKeyAction) === 0) return;
+      if (['left', 'right', 'swipeLeft', 'swipeRight'].includes(event.eventType)) {
+        adjust(event.eventType.toLowerCase().endsWith('right') !== I18nManager.isRTL ? 1 : -1);
+      }
+    });
+    if (field?.kind !== 'number' || field.min === undefined || field.max === undefined || !field.step || field.max <= field.min) {
+      return <controls.Input {...props} />;
+    }
+    const progress = ((Number(value) - field.min) * 100 / (field.max - field.min) + '%') as `${number}%`;
+    return <TVFocusGuideView trapFocusLeft trapFocusRight>
+      <Pressable focusable={!disabled} disabled={disabled} accessibilityRole="adjustable" accessibilityLabel={label + ' · ' + value}
+        accessibilityValue={{ min: field.min, max: field.max, now: Number(value) }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={({ nativeEvent }) => adjust(nativeEvent.actionName === 'increment' ? 1 : -1)}
+        onFocus={() => { focused.current = true; }} onBlur={() => { focused.current = false; }}
+        style={({ focused }) => ({ paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderWidth: 3,
+          borderColor: focused ? '#fff' : 'transparent', opacity: disabled ? 0.5 : 1 })}>
+        <View className="flex-row justify-between items-center gap-6">
+          <Text className="text-osd text-xl">{label}</Text>
+          <Text className="text-osd text-xl" style={{ fontVariant: ['tabular-nums'] }}>{value}</Text>
+        </View>
+        <View style={{ backgroundColor: '#ffffff47', height: 8, marginVertical: 12, borderRadius: 4, justifyContent: 'center' }}>
+          <View style={{ width: progress, height: 8, borderRadius: 4, backgroundColor: '#fff' }} />
+          <View style={{ position: 'absolute', start: progress, marginStart: -9, width: 18, height: 18, borderRadius: 9, backgroundColor: '#fff' }} />
+        </View>
+      </Pressable>
+    </TVFocusGuideView>;
+  },
+};
+
+export function PluginFields({ light, inputRef, lastInput, submit, ranges, ...props }: SchemaFieldsProps & NativeForm & { ranges?: boolean }) {
   const lastButton = useRef<FocusTarget | null>(null);
   return <FormContext.Provider value={{ light, inputRef, lastInput, submit, lastButton }}>
-    <SchemaFields controls={controls} {...props} />
+    <SchemaFields controls={ranges ? rangeControls : controls} {...props} />
   </FormContext.Provider>;
 }

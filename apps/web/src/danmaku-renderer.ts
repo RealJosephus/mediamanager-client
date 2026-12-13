@@ -1,3 +1,4 @@
+import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
 import { danmakuFont, layoutDanmaku, visibleDanmaku, type PlacedComment } from './danmaku-layout.ts';
 import { supportsMaskGpu } from './mask-gl';
@@ -8,7 +9,7 @@ type Surface = HTMLCanvasElement | OffscreenCanvas;
 type Brush = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 export type RenderUpdate =
   | { type: 'size'; width: number; height: number; scale: number }
-  | { type: 'comments'; comments: readonly DanmakuComment[] }
+  | { type: 'comments'; comments: readonly DanmakuComment[]; appearance?: CommentLayout }
   | { type: 'time'; time: number; mediaTime?: number }
   | MaskOverlayUpdate;
 
@@ -105,6 +106,7 @@ export function createDanmakuRenderer(surface: Surface, preferGpu: boolean) {
   if (!gpu && !canvas) throw new Error('renderer');
   let width = 1, height = 1, scale = 1, time = 0;
   let comments: readonly DanmakuComment[] = [];
+  let appearance: CommentLayout | undefined;
   let layout = layoutDanmaku([], width, height, () => 0);
   return {
     supportsMask: !!gl && supportsMaskGpu(gl),
@@ -127,18 +129,18 @@ export function createDanmakuRenderer(surface: Surface, preferGpu: boolean) {
           ({ width, height, scale } = update);
           surface.width = Math.max(1, Math.round(width * scale));
           surface.height = Math.max(1, Math.round(height * scale));
-        } else comments = update.comments;
-        brush.font = '600 ' + danmakuFont(height) + 'px sans-serif';
-        layout = layoutDanmaku(comments, width, height, text => brush.measureText(text).width);
+        } else { comments = update.comments; appearance = update.appearance; }
+        brush.font = '600 ' + danmakuFont(height, appearance) + 'px sans-serif';
+        layout = layoutDanmaku(comments, width, height, text => brush.measureText(text).width, appearance);
       }
       const active = visibleDanmaku(layout, time);
       if (gpu) {
-        gpu.render(active, width, height, scale, danmakuFont(height), layout.lineHeight);
+        gpu.render(active, width, height, scale, danmakuFont(height, appearance), layout.lineHeight);
         if (active.length && maskRect) mask?.render(maskRect, width, height, mediaTime);
       } else if (canvas) {
         canvas.setTransform(scale, 0, 0, scale, 0, 0);
         canvas.clearRect(0, 0, width, height);
-        for (const { cue, x } of active) paint(canvas, cue, x, cue.y + layout.lineHeight / 2, danmakuFont(height));
+        for (const { cue, x } of active) paint(canvas, cue, x, cue.y + layout.lineHeight / 2, danmakuFont(height, appearance));
       }
     },
     close() { mask?.close(); gpu?.close(); },

@@ -43,7 +43,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
     res.setHeader('Content-Type', 'application/json');
     if (url.pathname === root + 'match') return res.end(JSON.stringify({ isMatched: false, matches: [] }));
     if (url.pathname === root + 'search/episodes') return res.end(JSON.stringify({ animes: [
-      { animeTitle: title, episodes: [{ episodeId: 31, episodeTitle: 'Episode 1' }, { episodeId: 32, episodeTitle: 'Episode 2' }] },
+        { animeTitle: title, episodes: Array.from({ length: 13 }, (_, i) => ({ episodeId: i + 31, episodeTitle: 'Episode ' + (i + 1) })) },
     ] }));
     if (url.pathname === root + 'comment/32') return res.end(JSON.stringify({ comments: [{ p: '0,5,16711680,[local]', m: 'Online chorus' }] }));
     res.writeHead(404).end();
@@ -102,10 +102,32 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await seek(8.5); await colorFrame(1);
   await seek(2); await colorFrame(0);
   await openPanel(page, 'comments');
+  const appearance = panel.getByText('Comment appearance', { exact: true });
+  await appearance.click();
+  async function setAppearance(label, value) {
+    await panel.getByRole('button', { name: new RegExp('^' + label + ' ') }).click();
+    await panel.getByRole('option', { name: value, exact: true }).click();
+  }
+  await setAppearance('Comment opacity', '80%');
+  await setAppearance('Comment area', '50%');
+  await setAppearance('Comment text size', '1.25×');
+  await setAppearance('Scrolling speed', '1.5×');
+  const layer = stage.locator('.danmaku-overlay');
+  assert.equal(await layer.evaluate(el => getComputedStyle(el).opacity), '0.8');
+  assert.equal(await video.evaluate(el => getComputedStyle(el).opacity), '1');
+  await appearance.click();
   const filters = panel.getByText('Comment filters', { exact: true });
   await filters.click();
   const offset = panel.getByLabel('Comment delay (seconds)');
-  await offset.fill('-6.5');
+  await offset.fill('600.1');
+  await panel.getByRole('alert').filter({ hasText: 'Enter a delay' }).waitFor();
+  await offset.blur();
+  assert.equal(await offset.inputValue(), '0');
+  await offset.fill('-600');
+  assert.ok(await panel.getByRole('button', { name: 'Comments earlier' }).isDisabled());
+  await offset.fill('-6');
+  await panel.getByRole('button', { name: 'Comments earlier' }).click();
+  assert.equal(await offset.inputValue(), '-6.5');
   await closePanel(page);
   await colorFrame(1);
   await openPanel(page, 'comments');
@@ -117,6 +139,11 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await panel.getByLabel('Server URL').fill(service + '/configured');
   await panel.getByLabel('Server API token').fill('local-token');
   await panel.getByRole('button', { name: 'Match this file' }).click();
+  await panel.getByRole('button', { name: 'More episodes' }).click();
+  await panel.getByRole('button', { name: /Choose an episode/ }).click();
+  await panel.getByRole('option', { name: title + ' · Episode 13' }).waitFor();
+  await page.keyboard.press('Escape');
+  await panel.getByRole('button', { name: 'Previous episodes' }).click();
   await panel.getByRole('button', { name: /Choose an episode/ }).click();
   assert.equal(requests.length, 2);
   assert.equal(requests[0].body.fileHash, createHash('md5').update(media).digest('hex'));
@@ -134,10 +161,25 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await panel.getByText('1 comment', { exact: true }).waitFor();
   const rules = [{ id: '0', kind: 'source', pattern: 'LOCAL', enabled: false }];
   const settings = { offset: -0.5, rules };
-  await panel.getByLabel('Import filter settings').setInputFiles({
-    name: 'filters.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(settings)),
+  const importFile = data => panel.getByLabel('Import filter settings').setInputFiles({
+      name: 'filters.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
   });
+  await importFile(settings);
+  const accept = panel.getByRole('button', { name: 'Import these rules' });
+  await panel.getByText(/1 rule · -0.5 s delay/).waitFor();
+  await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await accept.waitFor({ state: 'detached' });
   const sourceRule = panel.getByRole('switch', { name: 'Source name · LOCAL' });
+  assert.equal(await sourceRule.count(), 0);
+  assert.equal(await offset.inputValue(), '0');
+  await importFile(settings);
+  await accept.click();
+  await sourceRule.waitFor();
+  assert.equal(await offset.inputValue(), '-0.5');
+  await importFile({ offset: 2, rules: [rules[0], { kind: 'regex', pattern: '[', enabled: true }] });
+  await panel.getByText('Check rule 2. The current rules have been kept.').waitFor();
+  assert.equal(await offset.inputValue(), '-0.5');
+  assert.equal(await sourceRule.getAttribute('aria-checked'), 'false');
   await sourceRule.click();
   await panel.getByText('0 comments', { exact: true }).waitFor();
   await sourceRule.click();
@@ -167,12 +209,23 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await openPanel(page, 'comments');
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   await toggle.click();
+  await filters.click();
+  await sourceRule.waitFor();
+  assert.equal(await sourceRule.getAttribute('aria-checked'), 'false');
+  assert.equal(await offset.inputValue(), '-0.5');
+  await filters.click();
+  await appearance.click();
+  for (const name of ['Comment opacity 80%', 'Comment area 50%', 'Comment text size 1.25×', 'Scrolling speed 1.5×']) {
+    await panel.getByRole('button', { name, exact: true }).waitFor();
+  }
+  await appearance.click();
   await panel.getByText('Find comments online', { exact: true }).click();
   assert.equal(await panel.getByLabel('Server URL').inputValue(), service + '/configured');
   await panel.getByRole('button', { name: 'Search episodes' }).click();
   await panel.getByRole('button', { name: /Choose an episode/ }).click();
   await panel.getByRole('option', { name: title + ' · Episode 2' }).click();
   await panel.getByText('1 comment', { exact: true }).waitFor();
+  assert.equal(await layer.evaluate(el => getComputedStyle(el).opacity), '0.8');
   assert.equal(requests.length, 3);
   assert.deepEqual(errors, []);
 

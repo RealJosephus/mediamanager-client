@@ -1,21 +1,23 @@
+import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import { useLayoutEffect, useRef } from 'react';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
 import { createDanmakuRenderer, type RenderUpdate } from './danmaku-renderer';
 import { startMaskSampling } from './video-mask-sampling';
 import type { BrowserMaskSource, MaskPlan } from './video-mask-plan';
 
-export function DanmakuOverlay({ comments, readTime, offset, onError, mask, source, onMaskSupport, onMaskError }: {
-  comments: readonly DanmakuComment[]; readTime(): number; offset: number; onError(): void;
+export function DanmakuOverlay({ comments, readTime, layout, offset, onError, mask, source, onMaskSupport, onMaskError }: {
+  comments: readonly DanmakuComment[]; readTime(): number; layout: CommentLayout; offset: number; onError(): void;
   mask: MaskPlan | null; source?: BrowserMaskSource; onMaskSupport(supported: boolean): void; onMaskError(): void;
 }) {
   const layer = useRef<HTMLDivElement>(null);
-  const latest = useRef({ comments, readTime, offset, onError, onMaskSupport, onMaskError });
-  latest.current = { comments, readTime, offset, onError, onMaskSupport, onMaskError };
+  const latest = useRef({ comments, readTime, layout, offset, onError, onMaskSupport, onMaskError });
+  latest.current = { comments, readTime, layout, offset, onError, onMaskSupport, onMaskError };
   const gpuWorker = useRef<Worker | null>(null);
   useLayoutEffect(() => {
     const container = layer.current!;
     let worker: Worker | undefined, renderer: ReturnType<typeof createDanmakuRenderer> | undefined;
     let frame = 0, closed = false, pendingFrame = false, previousTime = NaN;
+    let previousLayout: CommentLayout | undefined;
     let previousComments: readonly DanmakuComment[] | undefined;
     function canvas() {
       const element = document.createElement('canvas');
@@ -31,8 +33,11 @@ export function DanmakuOverlay({ comments, readTime, offset, onError, mask, sour
         scale: Math.min(window.devicePixelRatio || 1, 2) });
     }
     function draw() {
-      const { readTime, offset, comments } = latest.current;
-      if (previousComments !== comments) { send({ type: 'comments', comments }); previousComments = comments; }
+      const { readTime, layout, offset, comments } = latest.current;
+      if (previousComments !== comments || previousLayout !== layout) {
+        send({ type: 'comments', comments, appearance: layout });
+        previousComments = comments; previousLayout = layout;
+      }
       const mediaTime = readTime(), time = mediaTime - offset;
       if (!pendingFrame && Number.isFinite(time) && time !== previousTime) {
         pendingFrame = !!worker;
@@ -96,5 +101,5 @@ export function DanmakuOverlay({ comments, readTime, offset, onError, mask, sour
       }, () => latest.current.onMaskError());
     } catch { latest.current.onMaskError(); }
   }, [mask, source]);
-  return <div ref={layer} className="danmaku-overlay" aria-hidden="true" />;
+  return <div ref={layer} className="danmaku-overlay" style={{ opacity: layout.opacity / 100 }} aria-hidden="true" />;
 }

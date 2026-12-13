@@ -51,5 +51,18 @@
   "foregroundMask": "Keep comments off people",
   "maskProvider": "Foreground mask plugin",
   "applyMask": "Apply mask settings",
-  "maskUnavailable": "Foreground masking is unavailable for this video. Comments are still visible."
+  "maskUnavailable": "Foreground masking is unavailable for this video. Comments are still visible.",
+  "appearance": "Comment appearance",
+  "opacity": "Comment opacity",
+  "fontScale": "Comment text size",
+  "area": "Comment area",
+  "speed": "Scrolling speed",
+  "invalidOffset": "Enter a delay from −600 to 600 seconds in steps of 0.1.",
+  "preview": "{count, plural, one {# rule} other {# rules}} · {offset, number} s delay. Replace the current rules and delay?",
+  "applyImport": "Import these rules",
+  "invalidRule": "Check rule {number}. The current rules have been kept.",
+  "saveFailed": "These changes apply to this session. They could not be saved.",
+  "saved": "Rules imported.",
+  "pendingMask": "Preparing foreground mask…",
+  "invalidFileLine": "Check the JSON on line {number}. The current rules have been kept."
 }

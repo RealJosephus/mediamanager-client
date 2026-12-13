@@ -1,26 +1,26 @@
+import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import type { CommentSession } from './danmaku-runtime';
-import { laneCount, windowSeconds, type TVComment } from './danmaku-timeline';
+import { lineMetrics, windowSeconds, type TVComment } from './danmaku-timeline';
 import type { PlaybackState } from './VideoPlayer';
 
 import { MaskedCommentWindow, type TVMaskTarget } from './MaskedCommentWindow';
 
 const noCues: readonly TVComment[] = [];
-export interface CommentDisplay { session: CommentSession; revision: number; offset: number }
-const Cue = memo(function Cue({ cue, width, height, clock }: {
-  cue: TVComment; width: number; height: number; clock: Animated.Value;
+export interface CommentDisplay { session: CommentSession; revision: number; offset: number; layout: CommentLayout }
+const Cue = memo(function Cue({ cue, width, height, layout, clock }: {
+  cue: TVComment; layout: CommentLayout; width: number; height: number; clock: Animated.Value;
 }) {
   const [ink, setInk] = useState(0);
-  const fontSize = Math.min(42, height / (laneCount + 4));
-  const lineHeight = Math.floor(fontSize * 1.25);
+  const { font: fontSize, lineHeight, step } = lineMetrics(height, layout);
   const opacity = useMemo(() => clock.interpolate({
-    inputRange: [cue.start - 0.001, cue.start, cue.end - 0.001, cue.end], outputRange: [0, 1, 1, 0], extrapolate: 'clamp',
-  }), [clock, cue.start, cue.end]);
+    inputRange: [cue.start - 0.001, cue.start, cue.end - 0.001, cue.end], outputRange: [0, layout.opacity / 100, layout.opacity / 100, 0], extrapolate: 'clamp',
+  }), [clock, cue.start, cue.end, layout.opacity]);
   const x = useMemo(() => clock.interpolate({
     inputRange: [cue.start, cue.end], outputRange: [width, -ink], extrapolate: 'clamp',
   }), [clock, cue.start, cue.end, width, ink]);
-  return <Animated.View style={{ position: 'absolute', left: 0, width, top: (height - lineHeight) * cue.lane / (laneCount - 1),
+  return <Animated.View style={{ position: 'absolute', left: 0, width, top: step * cue.lane,
     alignItems: cue.moving ? 'flex-start' : 'center', opacity: cue.moving && !ink ? 0 : opacity,
     transform: cue.moving ? [{ translateX: x }] : undefined }}>
     <Text numberOfLines={1} allowFontScaling={false} onLayout={cue.moving ? event => setInk(event.nativeEvent.layout.width) : undefined}
@@ -32,7 +32,7 @@ const Cue = memo(function Cue({ cue, width, height, clock }: {
 export function DanmakuOverlay({ display, state, failed, mask }: {
   display: CommentDisplay; state: PlaybackState; failed(): void; mask?: TVMaskTarget;
 }) {
-  const { session, revision, offset } = display;
+  const { session, revision, offset, layout } = display;
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [window, setWindow] = useState<{ start: number; cues: TVComment[]; revision: number }>();
   const time = state.time - offset;
@@ -65,8 +65,8 @@ export function DanmakuOverlay({ display, state, failed, mask }: {
       setSize({ width: layout.width, height: layout.height });
     }}>
     {mask && !!size.width && !!size.height
-      ? <MaskedCommentWindow target={mask} cues={visible && !state.ended ? window.cues : noCues} {...size} offset={offset} />
+      ? <MaskedCommentWindow target={mask} layout={layout} loaded={!!visible} cues={visible && !state.ended ? window.cues : noCues} {...size} offset={offset} />
       : visible && !!size.width && !!size.height && !state.ended && window.cues.map(cue =>
-      <Cue key={cue.lane + '/' + cue.start} cue={cue} clock={clock} {...size} />)}
+      <Cue key={cue.lane + '/' + cue.start} cue={cue} layout={layout} clock={clock} {...size} />)}
   </View>;
 }

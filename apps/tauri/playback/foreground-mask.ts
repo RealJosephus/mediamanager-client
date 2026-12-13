@@ -7,6 +7,7 @@ export interface NativeCommentScene {
   width: number;
   height: number;
   font: number;
+  opacity: number;
   cues: {
     start: number;
     end: number;

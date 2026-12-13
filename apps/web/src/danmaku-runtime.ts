@@ -1,3 +1,4 @@
+import { commentPreferenceKey, readSettings, restoreComments } from '@mediamanager/app-state/danmaku';
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
 import { createMemoryBackend, createScopedStorage, type DanmakuComment, type DanmakuFilterRule, type DanmakuFingerprint,
   type DanmakuMatch, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
@@ -40,6 +41,17 @@ export function createDanmakuRuntime(store?: LibraryPersistence, fetchSource?: R
         } catch { /* A damaged preference should not prevent opening a local XML file. */ }
       }
       return {};
+    },
+    async commentSettings() {
+      const session = requireCurrent();
+      const raw = await scopedStorage(session.plugin, session.scope).get(commentPreferenceKey);
+      requireCurrent(session);
+      return restoreComments(raw);
+    },
+    async saveCommentSettings(data: string) {
+      const { plugin, scope } = requireCurrent();
+      if (!store) throw new Error('unavailable');
+      await scopedStorage(plugin, scope).set(commentPreferenceKey, JSON.stringify(readSettings(JSON.parse(data))));
     },
     async findDanmaku(fp: DanmakuFingerprint, values: SourcePluginFieldValues, method: 'match' | 'search', media?: Blob) {
       const session = requireCurrent();

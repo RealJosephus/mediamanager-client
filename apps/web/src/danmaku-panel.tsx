@@ -1,5 +1,5 @@
 import { usePlayerAction } from './player-panels';
-import { danmakuError as errorKey } from '@mediamanager/app-state/danmaku';
+import { commentDefaults, commentWrites, danmakuError as errorKey } from '@mediamanager/app-state/danmaku';
 import { i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
@@ -39,6 +39,9 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
   readSidecar, readFingerprint, selection }: PlaybackComments & { selection: RefObject<CurrentSelection> }) {
   const t = useMessages(), client = useRef<ReturnType<typeof openPluginWorker>>(null);
   const [plugins, setPlugins] = useState<RegisteredPluginStatus[]>([]), [plugin, setPlugin] = useState<RegisteredPluginStatus>();
+  const [writes] = useState(commentWrites);
+  const [saveError, setSaveError] = useState(false);
+  const [page, setPage] = useState(0);
   const [values, setValues] = useState<PluginFieldValues>({});
   const [query, setQuery] = useState(fingerprint.title), [matches, setMatches] = useState<readonly DanmakuMatch[]>();
   const [episode, setEpisode] = useState(fingerprint.episodeNumber?.toString() ?? '');
@@ -61,11 +64,21 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
   }
 
   async function activate(worker: ReturnType<typeof openPluginWorker>, next: RegisteredPluginStatus) {
+    await writes.flush();
+    if (client.current !== worker) return;
     const saved = await worker.call('activateDanmaku', next.id, scope);
     if (client.current !== worker) return;
     const fields = restoreSchemaValues(next.manifest.uiSchema, saved);
-    setPlugin(next); setValues(fields); setComments(undefined); setMatches(undefined); setSelected(undefined);
-    if (selection.current.pluginId !== next.id) selection.current = { pluginId: next.id, settings: initialDanmakuSettings };
+    setSaveError(false); setPlugin(next); setValues(fields); setComments(undefined); setMatches(undefined); setSelected(undefined);
+    setPage(0);
+    if (selection.current.pluginId !== next.id) {
+      const previous = await worker.call('commentSettings').catch(() => {
+        if (client.current === worker) setSaveError(true);
+        return initialDanmakuSettings;
+      });
+      if (client.current !== worker) return;
+      selection.current = { pluginId: next.id, settings: previous };
+    }
     const { settings, timeline, match } = selection.current;
     setSettings(settings); setRendererFailed(false);
     if (timeline) {
@@ -95,7 +108,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
     void initialize().catch(reason => { if (client.current === worker) setError(errorKey(reason)); }).finally(() => {
       if (client.current === worker) { locked.current = false; setBusy(false); }
     });
-    return () => { client.current = null; worker.close(); };
+    return () => { client.current = null; void writes.flush().then(worker.close); };
   }, [host, scope]);
 
   function run(action: (worker: ReturnType<typeof openPluginWorker>) => Promise<void>) {
@@ -129,15 +142,22 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
         episodeNumber: episode ? Number(episode) : undefined }, serviceValues(),
         method, method === 'match' ? media : undefined);
       if (worker !== client.current) return;
-      setMatches(result.matches);
+      setPage(0); setMatches(result.matches);
       if (result.exact && result.matches.length === 1) await load(worker, result.matches[0]);
     });
   }
   function updateSettings(next: DanmakuSettings) {
-    if (next.rules === settings.rules || !comments) { selection.current.settings = next; setSettings(next); return; }
+    const update = () => {
+      selection.current.settings = next;
+      setSettings(next);
+      const worker = client.current;
+      if (worker) writes.save(next, data => worker.call('saveCommentSettings', data),
+        ok => { if (worker === client.current) setSaveError(!ok); });
+    };
+    if (next.rules === settings.rules || !comments) { update(); return; }
     run(async worker => {
       const filtered = await worker.call('filterDanmaku', next.rules);
-      if (worker === client.current) { selection.current.settings = next; setComments(filtered); setSettings(next); }
+      if (worker === client.current) { setComments(filtered); update(); }
     });
   }
 
@@ -177,23 +197,32 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
           <button type="submit" value="match" className="secondary" disabled={busy}>{t(media || readFingerprint ? 'danmaku:match' : 'danmaku:matchDetails')}</button>
         </form>
         {matches && (matches.length ? <ChoiceMenu label={t('danmaku:chooseMatch')} value={selected} disabled={busy}
-          choices={matches.map(row => ({ value: row.id, label: row.label }))}
+          choices={matches.slice(page, page + 12).map(row => ({ value: row.id, label: row.label }))}
           onChange={id => { const match = matches.find(row => row.id === id); if (match) run(worker => load(worker, match)); }} />
           : <p role="status">{t('danmaku:noMatches')}</p>)}
+        {page > 0 && !!matches?.length && <button className="secondary" disabled={busy}
+          onClick={() => setPage(page - 12)}>{t('danmaku:previousMatches')}</button>}
+        {matches && page + 12 < matches.length && <button className="secondary" disabled={busy}
+          onClick={() => setPage(page + 12)}>{t('danmaku:moreMatches')}</button>}
       </details>
-      <DanmakuFilters settings={settings} busy={busy} onChange={updateSettings} />
+      {saveError && <p role="alert">{t('danmaku:saveFailed')}</p>}
+      <DanmakuFilters key={plugin.id} settings={settings} busy={busy} onChange={updateSettings} />
     </>}
     {busy ? <p role="status">{t('danmaku:loading')}</p>
       : comments && <p role="status">{t('danmaku:loaded', { count: comments.length })}</p>}
     {error && <p role="alert">{t(error)}</p>}
     {rendererFailed && <p role="alert">{t('danmaku:rendererError')}</p>}
     {!!comments?.length && stage.current && client.current && !rendererFailed &&
-      <DanmakuLayer stage={stage.current} comments={comments} readTime={overlayTime} offset={settings.offset}
+      <DanmakuLayer stage={stage.current} comments={comments} readTime={overlayTime} offset={settings.offset} layout={settings.layout ?? commentDefaults}
         onError={() => setRendererFailed(true)} source={maskSource} worker={client.current} scope={scope} />}
   </>;
 }
 
 export function DanmakuPanel(props: PlaybackComments) {
+  return <ScopedComments key={props.scope ?? 'local'} {...props} />;
+}
+
+function ScopedComments(props: PlaybackComments) {
   const t = useMessages(), [enabled, setEnabled] = useState(false);
   const selection = useRef<CurrentSelection>({ settings: initialDanmakuSettings });
   usePlayerAction('d', () => setEnabled(value => !value));

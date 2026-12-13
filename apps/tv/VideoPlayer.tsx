@@ -186,6 +186,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   const [menuOpen, setMenuOpen] = useState(false);
   const [comments, setComments] = useState<CommentDisplay>();
   const [mask, setMask] = useState<{ revision: number; plan: MaskPlan }>();
+  const [readyMask, setReadyMask] = useState<MaskPlan>();
   const [maskError, setMaskError] = useState(false);
   const maskQueue = useRef(Promise.resolve());
   const maskRevision = state?.trackRevision;
@@ -199,7 +200,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   }, [mask, activePlan, maskRevision]);
   const maskTarget = useMemo<TVMaskTarget | undefined>(() => {
     if (!activePlan || !maskRevision) return;
-    return { plan: activePlan, failed() { setMaskError(true); setMask(undefined); },
+    return { plan: activePlan, ready() { setReadyMask(activePlan); }, failed() { setMaskError(true); setMask(undefined); },
       update(message: NativeMaskUpdate) {
         const handle = surface.current;
         const task = maskQueue.current.then(() => {
@@ -213,6 +214,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   const [commentError, setCommentError] = useState(false);
   const showComments = useCallback((display: CommentDisplay | undefined) => {
     setCommentError(false); setComments(display);
+    if (!display) setReadyMask(undefined);
   }, []);
   const commentFailed = useCallback(() => { setCommentError(true); setComments(undefined); }, []);
   const commentMedia = useMemo<CommentMedia | undefined>(() => network ? network.comments : {
@@ -648,10 +650,10 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
         {comments && maskRevision && !!eligibleMasks?.length && <ForegroundMask key={maskRevision}
-          available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} failed={maskError}
-          change={plan => { setMaskError(false); setMask(plan ? { revision: maskRevision, plan } : undefined); }}
+          available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} preparing={!!activePlan && activePlan !== readyMask} failed={maskError}
+          change={plan => { setReadyMask(undefined); setMaskError(false); setMask(plan ? { revision: maskRevision, plan } : undefined); }}
           interact={wakeOsd} onOpen={setMenuOpen} />}
-        {commentMedia && !network?.stream.isLive && <DanmakuControls key={commentMedia.scope + '/' + item.uri}
+        {commentMedia && !network?.stream.isLive && <DanmakuControls maskUnavailable={!eligibleMasks?.length || maskError} key={commentMedia.scope + '/' + item.uri}
           media={commentMedia} duration={duration} interact={wakeOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />}
         <Action overlay onFocus={wakeOsd} label={t(group ? 'player:stop' : 'player:backToVideos')} press={close} />
       </TVFocusGuideView>

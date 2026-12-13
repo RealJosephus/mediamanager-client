@@ -1,3 +1,4 @@
+import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
 
 export interface PlacedComment {
@@ -7,14 +8,14 @@ export interface PlacedComment {
   end: number;
 }
 
-export function danmakuFont(height: number) {
-  return Math.max(16, Math.min(32, Math.round(height / 18)));
+export function danmakuFont(height: number, layout?: CommentLayout) {
+  return Math.round(Math.max(16, Math.min(32, Math.round(height / 18))) * (layout?.fontScale ?? 1));
 }
 
-export function layoutDanmaku(comments: readonly DanmakuComment[], width: number, height: number, measure: (text: string) => number) {
-  const lineHeight = danmakuFont(height) + 8;
-  const lanes = Array.from({ length: Math.floor(height / lineHeight) }, () => ({ free: 0, scrollAfter: 0 }));
-  const speed = Math.max(1, width / 6);
+export function layoutDanmaku(comments: readonly DanmakuComment[], width: number, height: number, measure: (text: string) => number, layout?: CommentLayout) {
+  const lineHeight = danmakuFont(height, layout) + 8;
+  const lanes = Array.from({ length: Math.max(1, Math.floor(height * (layout?.area ?? 100) / 100 / lineHeight)) }, () => ({ free: 0, scrollAfter: 0 }));
+  const speed = Math.max(1, width * (layout?.speed ?? 1) / 6);
   const placed: PlacedComment[] = [];
   let maxAge = 0;
   const sorted = comments.filter(cue => cue.text && Number.isFinite(cue.timeSeconds) && cue.timeSeconds >= 0)

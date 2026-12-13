@@ -1,3 +1,4 @@
+import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import { useLayoutEffect, useRef } from 'react';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
 import { nativeMaskConfiguration, type NativeCommentScene } from '../../tauri/playback/foreground-mask';
@@ -5,13 +6,13 @@ import { danmakuFont, layoutDanmaku } from './danmaku-layout';
 import type { MaskPlan, NativeMaskTarget } from './video-mask-plan';
 
 // Only a bounded window of timed glyph metadata crosses IPC. libmpv samples and draws on the movie clock.
-export function NativeCommentOverlay({ target, plan, comments, offset, readTime, failed }: {
-  target: NativeMaskTarget; plan: MaskPlan; comments: readonly DanmakuComment[]; offset: number;
+export function NativeCommentOverlay({ target, plan, comments, appearance, offset, readTime, failed }: {
+  target: NativeMaskTarget; plan: MaskPlan; comments: readonly DanmakuComment[]; appearance: CommentLayout; offset: number;
   readTime(): number; failed(): void;
 }) {
   const layer = useRef<HTMLDivElement>(null);
-  const latest = useRef({ comments, offset, readTime, failed });
-  latest.current = { comments, offset, readTime, failed };
+  const latest = useRef({ comments, appearance, offset, readTime, failed });
+  latest.current = { comments, appearance, offset, readTime, failed };
   useLayoutEffect(() => {
     const element = layer.current!, stage = element.parentElement!;
     let closed = false, timer: ReturnType<typeof setTimeout>;
@@ -20,22 +21,22 @@ export function NativeCommentOverlay({ target, plan, comments, offset, readTime,
     const brush = document.createElement('canvas').getContext('2d');
     async function refresh() {
       if (closed) return;
-      const { comments, readTime, offset } = latest.current;
+      const { comments, appearance, readTime, offset } = latest.current;
       const rect = element.getBoundingClientRect(), screen = stage.getBoundingClientRect();
       const left = Math.round(rect.left - screen.left), top = Math.round(rect.top - screen.top);
-      const key = [rect.width, rect.height, screen.width, screen.height, left, top].join('/');
+      const key = [rect.width, rect.height, screen.width, screen.height, left, top, appearance.area, appearance.fontScale, appearance.speed, appearance.opacity].join('/');
       const time = readTime() - offset, start = Math.floor(time / 3) * 3;
       const changed = previousComments !== comments || key !== previousRect;
       if (brush && rect.width && rect.height && screen.width && screen.height && Number.isFinite(start)
           && (changed || start !== lastWindow || offset !== lastOffset)) {
-        const font = danmakuFont(rect.height);
+        const font = danmakuFont(rect.height, appearance);
         if (changed) {
           brush.font = '600 ' + font + 'px sans-serif';
-          layout = layoutDanmaku(comments, rect.width, rect.height, text => brush.measureText(text).width);
+          layout = layoutDanmaku(comments, rect.width, rect.height, text => brush.measureText(text).width, appearance);
           previousComments = comments;
           previousRect = key;
         }
-        const scene: NativeCommentScene = { type: 'scene', width: Math.round(screen.width), height: Math.round(screen.height), font, cues: [] };
+        const scene: NativeCommentScene = { type: 'scene', width: Math.round(screen.width), height: Math.round(screen.height), font, opacity: appearance.opacity, cues: [] };
         let low = 0, high = layout.placed.length;
         while (low < high) {
           const mid = (low + high) >>> 1;

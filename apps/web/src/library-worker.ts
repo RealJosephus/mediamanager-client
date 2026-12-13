@@ -69,6 +69,8 @@ async function execute(command: LibraryRequest) {
     case 'configureVideoMask': return (await danmaku()).configureVideoMask(...command.args);
     case 'listDanmakuPlugins': return (await danmaku()).listDanmakuPlugins();
     case 'activateDanmaku': return (await danmaku()).activateDanmaku(...command.args);
+    case 'commentSettings': return (await danmaku()).commentSettings();
+    case 'saveCommentSettings': return (await danmaku()).saveCommentSettings(...command.args);
     case 'findDanmaku': return (await danmaku()).findDanmaku(...command.args);
     case 'loadDanmaku': return (await danmaku()).loadDanmaku(...command.args);
     case 'filterDanmaku': return (await danmaku()).filterDanmaku(...command.args);

@@ -149,7 +149,27 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   assert.ok(before.foreground > 250 && before.background > 250, JSON.stringify(before));
   assert.ok(!requests.some(([, url]) => url.endsWith('.tflite') || url.includes('vision_wasm')));
   const count = page.workers().length;
-  await openPanel(page, 'comments'); await toggle.click(); await closePanel(page);
+  await openPanel(page, 'comments');
+  await toggle.click();
+  const ranges = [
+    ['Desktop samples per second', 8, 12, 1, 10],
+    ['Mobile samples per second', 6, 8, 1, 7],
+    ['Foreground confidence', 0.05, 0.95, 0.05, 0.5],
+    ['Edge feather (mask pixels)', 0, 4, 0.5, 1.5],
+  ];
+  for (const [name, min, max, step, value] of ranges) {
+    const slider = panel.getByRole('slider', { name, exact: true });
+    assert.deepEqual(await slider.evaluate(input => [Number(input.min), Number(input.max), Number(input.step), input.valueAsNumber]),
+      [min, max, step, value]);
+    await slider.press('ArrowRight');
+    assert.ok(Math.abs(Number(await slider.inputValue()) - value - step) < 1e-6);
+    await slider.press('ArrowLeft');
+  }
+  const rate = panel.getByRole('slider', { name: 'Desktop samples per second' });
+  await rate.press('ArrowRight');
+  await panel.getByRole('button', { name: 'Apply mask settings' }).click();
+  assert.equal(await rate.inputValue(), '11');
+  await closePanel(page);
   async function checkSilhouette(mirrored) {
     const original = glyphs(baseline, mirrored);
     let after;

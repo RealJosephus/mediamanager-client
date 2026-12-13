@@ -47,6 +47,7 @@ enum Update {
         width: u32,
         height: u32,
         font: u32,
+        opacity: Option<u32>,
         cues: Vec<Cue>,
     },
     Clear,
@@ -76,14 +77,22 @@ fn ass_time(seconds: f64) -> String {
 }
 
 // Only the host constructs ASS. Input contains plain text and geometry, with no fonts, paths or override tags.
-fn comment_script(width: u32, height: u32, font: u32, cues: &[Cue]) -> Result<String, String> {
+fn comment_script(
+    width: u32,
+    height: u32,
+    font: u32,
+    opacity: u32,
+    cues: &[Cue],
+) -> Result<String, String> {
     if !(1..=16384).contains(&width)
         || !(1..=16384).contains(&height)
         || !(1..=256).contains(&font)
+        || !(1..=100).contains(&opacity)
         || cues.len() > 4096
     {
         return Err("Invalid comment layout".into());
     }
+    let alpha = (255 * (100 - opacity) + 50) / 100;
     let mut script = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\n\
          ScaledBorderAndShadow: yes\nWrapStyle: 2\n[V4+ Styles]\n\
@@ -108,7 +117,7 @@ fn comment_script(width: u32, height: u32, font: u32, cues: &[Cue]) -> Result<St
         let bgr = (cue.color & 255) << 16 | (cue.color & 0xff00) | cue.color >> 16;
         write!(
             script,
-            "Dialogue: 0,{},{},Comment,,0,0,0,,{{\\move({},{},{},{})\\1c&H{:06X}&}}",
+            "Dialogue: 0,{},{},Comment,,0,0,0,,{{\\move({},{},{},{})\\1c&H{:06X}&\\alpha&H{alpha:02X}&}}",
             ass_time(cue.start),
             ass_time(cue.end),
             cue.from_x,
@@ -169,6 +178,7 @@ impl<S> NativePlayer<S> {
             return Vec::new();
         };
         if assets.models.is_empty()
+            || self.passthrough_selected()
             || self.track_revision.get() == 0
             || self.property(c"foreground-mask-available").as_deref() != Some("yes")
         {
@@ -187,13 +197,17 @@ impl<S> NativePlayer<S> {
         let entry = self.playlist_entry.get().to_string();
         match serde_json::from_str(update).map_err(|e| e.to_string())? {
             Update::Clear => self.command(&["foreground-mask", &entry, "clear"]),
+            _ if self.passthrough_selected() => {
+                Err("Foreground masking unavailable during passthrough".into())
+            }
             Update::Scene {
                 width,
                 height,
                 font,
+                opacity,
                 cues,
             } => {
-                let script = comment_script(width, height, font, &cues)?;
+                let script = comment_script(width, height, font, opacity.unwrap_or(100), &cues)?;
                 self.command(&["foreground-mask", &entry, "scene", &script])
             }
             Update::Configure {
@@ -269,5 +283,26 @@ impl<S> NativePlayer<S> {
                 ])
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cue, comment_script};
+
+    #[test]
+    fn comment_opacity_applies_to_the_outline_and_fill_only() {
+        let cues = [Cue {
+            start: 0.0,
+            end: 4.0,
+            from_x: 1,
+            to_x: 20,
+            y: 0,
+            color: 0xff0000,
+            text: "First".into(),
+        }];
+        let script = comment_script(640, 480, 26, 50, &cues).unwrap();
+        assert!(script.contains(r"\1c&H0000FF&\alpha&H80&"));
+        assert!(comment_script(640, 480, 26, 101, &cues).is_err());
     }
 }

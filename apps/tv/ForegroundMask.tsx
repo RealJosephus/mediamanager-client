@@ -1,3 +1,4 @@
+import { useMessages } from '@mediamanager/i18n/react';
 import { masks } from '@mediamanager/tv-library-bundle';
 import { maskPlan, type MaskPlan } from '@mediamanager/host-core/video-mask';
 import { checkHostCapabilities, defaultValuesForSchema, pluginInputValues, schemaInputError, validatePluginManifest,
@@ -16,10 +17,11 @@ const providers = masks.flatMap(entry => {
     ? [{ manifest: checked.manifest, bytecode: entry.bytecode }] : [];
 });
 
-export function ForegroundMask({ available, selected, change, scope, interact, onOpen, failed }: {
-  available: readonly string[]; selected?: MaskPlan; change(plan?: MaskPlan): void; scope: string;
+export function ForegroundMask({ available, selected, preparing, change, scope, interact, onOpen, failed }: {
+  available: readonly string[]; selected?: MaskPlan; preparing: boolean; change(plan?: MaskPlan): void; scope: string;
   interact(): void; onOpen(open: boolean): void; failed: boolean;
 }) {
+  const t = useMessages();
   const eligible = providers.filter(p => available.includes(p.manifest.id));
   const [id, setId] = useState(selected?.pluginId ?? eligible[0]?.manifest.id);
   const provider = eligible.find(p => p.manifest.id === id);
@@ -49,18 +51,18 @@ export function ForegroundMask({ available, selected, change, scope, interact, o
   }
   if (!eligible.length) return null;
   return <>
-    <Action ref={trigger} overlay label={'Foreground mask · ' + (selected ? 'On' : 'Off')} onFocus={interact}
+    <Action ref={trigger} overlay label={preparing ? t('danmaku:pendingMask') : 'Foreground mask · ' + (selected ? 'On' : 'Off')} onFocus={interact}
       press={() => { interact(); menuOpen.current = true; setOpen(true); onOpen(true); }} />
-    {failed && <Text accessibilityRole="alert" className="text-osd">Foreground masking is unavailable for this video.</Text>}
+    {failed && <Text accessibilityRole="alert" className="text-osd">{t('danmaku:maskUnavailable')}</Text>}
     <Modal visible={open} transparent onRequestClose={close}>
       <View className="flex-1 justify-center items-center bg-black/70">
-        <ScrollView className="bg-black p-6" contentContainerStyle={{ gap: 8 }}>
+        <ScrollView className="bg-black p-6 w-2/3" contentContainerStyle={{ gap: 8 }}>
           <Text accessibilityRole="header" className="text-osd text-xl">Foreground mask</Text>
           <Action label="Back" preferred overlay press={close} />
           <Action label="Off" overlay checked={!selected} press={() => { change(); close(); }} />
           {eligible.map(p => <Action key={p.manifest.id} label={p.manifest.name} overlay checked={p === provider} disabled={busy}
             press={() => { setId(p.manifest.id); setValues(defaultValuesForSchema(p.manifest.uiSchema)); setError(false); }} />)}
-          {schema && <PluginFields schema={schema} values={values} scope={id + '/' + scope} locale={locale}
+          {schema && <PluginFields ranges schema={schema} values={values} scope={id + '/' + scope} locale={locale}
             busy={busy} change={(key, value) => setValues(prev => ({ ...prev, [key]: value }))} />}
           <Action label="Apply foreground mask" primary disabled={busy || !provider || !!schemaInputError(schema, values)} press={() => void apply()} />
           {error && <Text accessibilityRole="alert" className="text-osd">Foreground model unavailable.</Text>}

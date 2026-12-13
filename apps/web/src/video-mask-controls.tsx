@@ -1,3 +1,4 @@
+import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import { i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
@@ -11,12 +12,12 @@ import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { MaskFrameSource, MaskPlan } from './video-mask-plan';
 
-export function DanmakuLayer({ stage, comments, readTime, offset, onError, source, worker, scope }: {
-  stage: HTMLElement; comments: readonly DanmakuComment[]; readTime(): number; offset: number; onError(): void;
+export function DanmakuLayer({ stage, comments, readTime, layout, offset, onError, source, worker, scope }: {
+  stage: HTMLElement; comments: readonly DanmakuComment[]; readTime(): number; offset: number; layout: CommentLayout; onError(): void;
   source?: MaskFrameSource; worker: ReturnType<typeof openPluginWorker>; scope: string;
 }) {
   const t = useMessages();
-  const [gpu, setGpu] = useState(false), [plugins, setPlugins] = useState<RegisteredPluginStatus[]>([]);
+  const [gpu, setGpu] = useState<boolean>(), [plugins, setPlugins] = useState<RegisteredPluginStatus[]>([]);
   const [id, setId] = useState(''), [requested, setRequested] = useState(false);
   const [fields, setFields] = useState<PluginFieldValues>({}), [applied, setApplied] = useState<PluginFieldValues>();
   const [plan, setPlan] = useState<MaskPlan | null>(null), [failed, setFailed] = useState(false);
@@ -29,7 +30,7 @@ export function DanmakuLayer({ stage, comments, readTime, offset, onError, sourc
     return () => lifetime?.removeEventListener('abort', stop);
   }, [source]);
   const native = source?.kind === 'native' ? source : undefined;
-  const available = !!source && !blocked && !source.lifetime?.aborted && (!!native || gpu);
+  const available = !!source && !blocked && !source.lifetime?.aborted && (!!native || !!gpu);
   const selected = plugins.find(item => item.id === id);
   function choose(plugin: RegisteredPluginStatus) {
     const defaults = defaultValuesForSchema(plugin.manifest.uiSchema);
@@ -40,7 +41,7 @@ export function DanmakuLayer({ stage, comments, readTime, offset, onError, sourc
     let active = true;
     if (available) void worker.call('listVideoMasks', true).then(items => {
       const eligible = native ? items.filter(p => native.providers.includes(p.id)) : items;
-      if (active) { setPlugins(eligible); if (eligible[0]) choose(eligible[0]); }
+      if (active) { setPlugins(eligible); if (eligible[0]) choose(eligible[0]); else setFailed(true); }
     }).catch(() => { if (active) setFailed(true); });
     else { setPlugins([]); setRequested(false); }
     return () => { active = false; };
@@ -66,16 +67,16 @@ export function DanmakuLayer({ stage, comments, readTime, offset, onError, sourc
         {plugins.length > 1 && <ChoiceMenu label={t('danmaku:maskProvider')} value={id}
           choices={plugins.map(p => ({ value: p.id, label: p.name }))}
           onChange={value => { const next = plugins.find(p => p.id === value); if (next) choose(next); }} />}
-        {selected.manifest.uiSchema && <PluginFields key={id} scope={id + '/' + scope} schema={selected.manifest.uiSchema} locale={i18n.resolvedLanguage ?? 'en-US'}
+        {selected.manifest.uiSchema && <PluginFields ranges key={id} scope={id + '/' + scope} schema={selected.manifest.uiSchema} locale={i18n.resolvedLanguage ?? 'en-US'}
           values={fields} change={(key, value) => setFields(prev => ({ ...prev, [key]: value }))} busy={false} />}
         {fields !== applied && <button className="secondary" type="submit" disabled={!!schemaInputError(selected.manifest.uiSchema, fields)}>{t('danmaku:applyMask')}</button>}
       </form>}
     </>}
-    {failed && <p role="status">{t('danmaku:maskUnavailable')}</p>}
+    {(failed || blocked || !source || (!native && gpu === false)) && <p role="status">{t('danmaku:maskUnavailable')}</p>}
     {createPortal(native && available && requested && plan
-      ? <NativeCommentOverlay target={native} plan={plan} comments={comments} readTime={readTime} offset={offset}
+      ? <NativeCommentOverlay appearance={layout} target={native} plan={plan} comments={comments} readTime={readTime} offset={offset}
           failed={() => { setFailed(true); setPlan(null); setRequested(false); }} />
-      : <DanmakuOverlay comments={comments} readTime={readTime} offset={offset} onError={onError}
+      : <DanmakuOverlay layout={layout} comments={comments} readTime={readTime} offset={offset} onError={onError}
       source={source?.kind === 'native' ? undefined : source} mask={available && requested ? plan : null} onMaskSupport={setGpu}
       onMaskError={() => { setFailed(true); setPlan(null); setRequested(false); }} />, stage)}
   </>;

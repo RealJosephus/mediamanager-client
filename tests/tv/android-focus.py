@@ -121,8 +121,8 @@ def wait_text(pattern, timeout=20):
     raise AssertionError(f"Expected {pattern}, found {list(filter(None, labels))}")
 
 
-def wait_button(pattern, present=True):
-    deadline = time.monotonic() + 10
+def wait_button(pattern, present=True, timeout=10):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         controls = [control_label(node) for node in window() if node.get("focusable") == "true"]
         if controls and any(re.fullmatch(pattern, label) for label in controls) == present:
@@ -317,8 +317,8 @@ def test_network_library():
     wait_focus("Network television")
 
 
-def visible_comment(name, rgb, present=True, horizontal=(0.25, 0.75)):
-    deadline = time.monotonic() + 8
+def visible_comment(name, rgb, present=True, horizontal=(0.25, 0.75), timeout=8):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         image = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))).convert("RGB")
         band = image.crop((int(image.width * horizontal[0]), 0, int(image.width * horizontal[1]), image.height // 6))
@@ -342,9 +342,16 @@ def local_comments():
     wait_focus("Danmaku")
     visible_comment("comments-paused", red)
     select_button("Foreground mask · Off")
+    select_button("Mobile samples per second.*", activate=False, scroll=True)
+    remote("DPAD_RIGHT")
+    wait_focus("Mobile samples per second · 8.*")
+    remote("DPAD_LEFT")
+    wait_focus("Mobile samples per second · 7.*")
     select_button("Apply foreground mask", scroll=True)
-    wait_button("Foreground mask · On")
-    visible_comment("comments-mask-paused", red)
+    # The first hardware frame compiles the model on the emulator. Verify both
+    # native scene acceptance and actual rendering while playback remains paused.
+    wait_button("Foreground mask · On", timeout=40)
+    visible_comment("comments-mask-paused", red, timeout=40)
     select_button("Forward 30 s")
     wait_text(r"0:3\d / 1:00")
     visible_comment("comments-after-seek", cyan)
@@ -632,13 +639,14 @@ def test_cached_media():
             select_button("Danmaku")
             select_button("Show danmaku")
             wait_text("2 comments")
+            wait_text("Foreground masking is unavailable for this video. Comments are still visible.")
             select_button("Comment filters")
             select_button("Remove filter", scroll=True)
             wait_text("17 comments")
             select_button("Close")
             wait_focus("Danmaku")
             visible_comment("comments-decoder-surface", (0, 255, 255))
-            wait_button("Keep comments off people.*", present=False)
+            wait_button("Foreground mask · .*", present=False)
             select_button("Danmaku")
             select_button("Show danmaku")
             select_button("Close")
