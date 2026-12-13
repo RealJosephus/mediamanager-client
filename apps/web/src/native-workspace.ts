@@ -6,6 +6,7 @@ import type { ScriptServices } from '@mediamanager/host-core/web-scripts';
 import { scriptHttp } from './native-script-http';
 import type { ScopedStorage, SourceFetch, WebDataRemoval, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
 import type { LibraryHost } from './library-host-port';
+import { openPluginWorker } from './library-source';
 import { nativeWebStage } from './native-stage';
 import { discoverWorkspaces } from './plugin-loader';
 import { providerChannel } from './provider-channel';
@@ -127,7 +128,9 @@ export async function nativeWorkspaces(host: LibraryHost) {
       const stage = capabilities && item.manifest.requiredHostCapabilities?.includes('webEngine')
         ? nativeWebStage(pluginId + '::default') : undefined;
       let activation: typeof registry | undefined, session: WorkspaceSession | undefined;
+      let shaders: ReturnType<typeof openPluginWorker> | undefined;
       async function shutdown() {
+        shaders?.close();
         signal.removeEventListener('abort', abort);
         try { await activation?.disposeAll(); }
         finally { await stage?.close(); }
@@ -180,6 +183,20 @@ export async function nativeWorkspaces(host: LibraryHost) {
           },
           host,
           shaderTarget: video ? video.target : undefined,
+          shaderPreferences: engine?.shaderPreferences,
+          shaderCatalog() {
+            signal.throwIfAborted();
+            return shaders ??= openPluginWorker();
+          },
+          async attachShader(profileId: string, tabId: string) {
+            signal.throwIfAborted();
+            if (!video || !engine?.ownsTab(tabId, profileId) || !engine.controller.setFrameCaptureTarget) return;
+            const result = await engine.controller.setFrameCaptureTarget(tabId, 'webgpu-canvas');
+            const target = video.target(tabId);
+            if (result.active && target) return { target, release() {
+              if (video.target(tabId) === target) video.frames.close(tabId);
+            } };
+          },
           async download(profileId: string, id: string, operation: 'play' | 'delete') {
             if (!stage || !engine?.ownsProfile(profileId) || !/^[0-9a-f]{32}$/.test(id)) throw Error('Invalid download');
             if (operation === 'play') {

@@ -1598,6 +1598,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.addInitScript(() => {
     const values = new Map(), pages = new Map(), entries = window.operations = [];
     let title = null, matches;
+    const shader = window.shader = { document: '4-3-2-1', media: 1, video: 'available', tier: 'fast', starts: 0 };
+    window.saved = values;
     window.__TAURI_INTERNALS__ = { invoke: async (method, { request: r } = {}) => {
       if (method === 'playback_status') return { title, time: 0, duration: 60, ended: false, paused: true };
       if (method === 'stop') { entries.push({ operation: 'stop' }); title = null; return; }
@@ -1605,13 +1607,25 @@ test('native workspace covers a playing tab and restores its downloads after an 
         const key = JSON.stringify([r.pluginId, r.slotId, r.key]);
         if (r.operation === 'get') return values.get(key) ?? null;
         if (r.operation === 'set') { values.set(key, r.value); return; }
+        if (r.operation === 'delete') { values.delete(key); return; }
         if (['readPreference', 'activeSlot'].includes(r.operation)) return null;
         return [];
       }
       if (method !== 'web_engine') throw Error('Unsupported ' + method);
       entries.push(r);
       switch (r.operation) {
-        case 'capabilities': return { namedProfiles: true, privateProfiles: false };
+        case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true };
+        case 'scriptExchange': {
+          if (!r.text.startsWith('typeof _video')) return {};
+          const input = r.text.match(/\((\{.*\})\):null$/)?.[1];
+          if (input) {
+            const command = JSON.parse(input);
+            if (command.action === 'prepare') shader.job = command.job;
+            if (command.action === 'start') { shader.state = 'ready'; shader.starts++; }
+            if (command.action === 'stop' && command.job === shader.job) delete shader.job;
+          }
+          return { message: JSON.stringify(shader) };
+        }
         case 'open': pages.set(r.tabId, r.url); return;
         case 'find': matches = r.backwards ? { query: r.text, found: true } : { query: r.text, total: 3, current: 1 }; return;
         case 'clearMatches': matches = undefined; return;
@@ -1668,6 +1682,31 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.waitForFunction(() => document.querySelector('.workspace-surface').getBoundingClientRect().y === 44);
   await button('More').click();
   await button('Show tab strip').click();
+  await button('Video shaders').click();
+  const consent = page.getByRole('switch', { name: 'Allow SDR output' });
+  await consent.waitFor();
+  assert.equal(await consent.getAttribute('aria-checked'), 'false');
+  assert.equal(await page.evaluate(() => window.operations.some(call => call.text?.includes('"action":"probe"'))), false);
+  await consent.click();
+  await button('Shader pack Off').click();
+  await page.getByRole('option', { name: 'Standard video shaders' }).click();
+  await button('Video shader Off').click();
+  await page.getByRole('option', { name: 'AMD FSR 1.0' }).click();
+  await page.waitForFunction(() => window.shader.starts === 1);
+  await page.keyboard.press('Escape');
+  await consent.waitFor({ state: 'detached' });
+  await page.evaluate(() => { delete window.shader.job; window.shader.media++; });
+  await page.waitForFunction(() => window.shader.starts === 2);
+  assert.equal(await page.evaluate(() => JSON.parse(window.saved.get(JSON.stringify([
+    'web-browser', 'web-default', '@host/video-shaders',
+  ]))).preset), 'fsr1');
+  await button('Video shaders').click();
+  await consent.click();
+  await page.waitForFunction(() => !window.shader.job);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { window.shader.video = 'protected'; });
+  await button('Protected video').waitFor();
+  assert.equal(await button('Protected video').isDisabled(), true);
   await page.waitForFunction(() => document.querySelector('.workspace-surface').getBoundingClientRect().y === 80);
   await page.setViewportSize({ width: 250, height: 800 });
   await button('Tabs (1)').waitFor({ state: 'detached' });

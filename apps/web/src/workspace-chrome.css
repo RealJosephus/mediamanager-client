@@ -105,3 +105,9 @@
   .workspace .space-find > svg { display: none; }
   .workspace .space-find { padding-inline: 0; }
 }
+
+.space-shaders { display: grid; gap: 16px; }
+.workspace .space-shaders .setting-switch { justify-content: space-between; width: 100%; }
+.workspace .space-shaders .setting-switch > span:first-child { text-align: start; }
+.workspace .space-shaders form { display: grid; }
+.workspace .space-shaders form .schema-section { margin: 0; }

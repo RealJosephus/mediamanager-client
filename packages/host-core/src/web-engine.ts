@@ -1,4 +1,4 @@
-import type { ScopedStorage, WebDataRemoval, WebEngineController, WebEngineProfile, WebEngineTabViewport, WorkspaceDownloadItem } from '@mediamanager/plugin-sdk';
+import type { UiFieldValue, ScopedStorage, WebDataRemoval, WebEngineController, WebEngineProfile, WebEngineTabViewport, WorkspaceDownloadItem } from '@mediamanager/plugin-sdk';
 import type { ScriptProfile } from './web-scripts.ts';
 import type { ViewportPolicy } from './web-viewport.ts';
 
@@ -19,6 +19,22 @@ export interface WebEngineTransport {
     select: NonNullable<WebEngineController['setFrameCaptureTarget']>;
     close(tabId: string): void;
   };
+}
+
+export interface ViewportShaderSettings {
+  allowSdr: boolean;
+  provider: string;
+  preset: string;
+  values: Record<string, UiFieldValue>;
+}
+
+const shaderKey = '@host/video-shaders';
+function shaderSettings(value?: Partial<ViewportShaderSettings> | null): ViewportShaderSettings {
+  if (value?.allowSdr === true && typeof value.provider === 'string' && typeof value.preset === 'string'
+      && value.values && typeof value.values === 'object' && !Array.isArray(value.values)) {
+    return { allowSdr: true, provider: value.provider, preset: value.preset, values: value.values };
+  }
+  return { allowSdr: false, provider: '', preset: '', values: {} };
 }
 
 const key = /^[0-9a-f]{32}$/;
@@ -141,8 +157,49 @@ export async function createWebEngine(transport: WebEngineTransport) {
   }
   function store(profileId: string, name: string) {
     const data = stores.get(profileId);
-    if (!data || typeof name !== 'string' || !name || name.length > 512) throw Error('Invalid profile key');
+    if (!data || typeof name !== 'string' || !name || name.startsWith('@host/') || name.length > 512) throw Error('Invalid profile key');
     return data;
+  }
+  const shaderWrites = new Map<string, Promise<void>>();
+  const removalPending = new Set<string>();
+  const revoked = new Set<string>();
+  function shaderPreferences(profileId: string) {
+    const data = stores.get(profileId);
+    function current() {
+      if (!data || stores.get(profileId) !== data || removalPending.has(profileId)) throw Error('Profile closed');
+      return data;
+    }
+    return {
+      async read() {
+        await shaderWrites.get(profileId);
+        const text = await current().get(shaderKey);
+        current();
+        return shaderSettings(text && !revoked.has(profileId) ? JSON.parse(text) : undefined);
+      },
+      async write(value: ViewportShaderSettings) {
+        current();
+        const unique = shaderSettings(value);
+        if (!unique.allowSdr) {
+          revoked.add(profileId);
+          for (const [id, view] of tabs) if (view.profileId === profileId) transport.frames?.close(id);
+        }
+        const text = JSON.stringify(unique);
+        if (text.length > 65536) throw Error('Shader settings too large');
+        const pending = (shaderWrites.get(profileId) ?? Promise.resolve()).then(async () => {
+          if (unique.allowSdr) await current().set(shaderKey, text);
+          else await current().delete(shaderKey);
+          current();
+        });
+        const complete = pending.catch(() => {});
+        shaderWrites.set(profileId, complete);
+        try {
+          await pending;
+          if (unique.allowSdr && complete === shaderWrites.get(profileId)) revoked.delete(profileId);
+        } finally {
+          if (complete === shaderWrites.get(profileId)) shaderWrites.delete(profileId);
+        }
+      },
+    };
   }
   function tab(tabId: string) {
     const owned = tabs.get(tabId);
@@ -226,21 +283,26 @@ export async function createWebEngine(transport: WebEngineTransport) {
     async deleteProfile(profileId) {
       const profile = profiles.get(profileId);
       if (!profile || profile.builtInDefault) throw Error('Cannot remove this profile');
-      await transport.request({ operation: 'deleteProfile', profileId });
-      for (const [id, view] of tabs) if (view.profileId === profileId) {
-        transport.frames?.close(id);
-        tabs.delete(id);
-      }
-      scriptProfiles.get(profileId)?.shutdown();
-      scriptProfiles.delete(profileId);
-      if (!profile.ephemeral) {
-        await transport.clear('web-' + profileId);
-        if (transport.documentScripts) await transport.clear('scripts-' + profileId);
-        await registry.set('profiles', JSON.stringify(persistent(profileId)));
-      }
-      stores.delete(profileId);
-      exceptions.delete(profileId);
-      profiles.delete(profileId);
+      removalPending.add(profileId);
+      try {
+        await shaderWrites.get(profileId);
+        await transport.request({ operation: 'deleteProfile', profileId });
+        for (const [id, view] of tabs) if (view.profileId === profileId) {
+          transport.frames?.close(id);
+          tabs.delete(id);
+        }
+        scriptProfiles.get(profileId)?.shutdown();
+        scriptProfiles.delete(profileId);
+        if (!profile.ephemeral) {
+          await transport.clear('web-' + profileId);
+          if (transport.documentScripts) await transport.clear('scripts-' + profileId);
+          await registry.set('profiles', JSON.stringify(persistent(profileId)));
+        }
+        stores.delete(profileId);
+        exceptions.delete(profileId);
+        profiles.delete(profileId);
+        revoked.delete(profileId);
+      } finally { removalPending.delete(profileId); }
     },
     async getProfileValue(profileId, name) { return store(profileId, name).get(name); },
     async setProfileValue(profileId, name, value) {
@@ -375,7 +437,18 @@ export async function createWebEngine(transport: WebEngineTransport) {
     controller.setFrameCaptureTarget = async (id, target) => {
       const view = tab(id);
       if (view.loading || view.crashed) throw Error('Viewport unavailable');
-      return frames.select(id, target);
+      if (target !== 'none') {
+        const settings = await shaderPreferences(view.profileId).read();
+        if (!settings.allowSdr || revoked.has(view.profileId)) throw Error('SDR output requires consent');
+        const latest = tab(id);
+        if (latest.loading || latest.crashed || latest.url !== view.url) throw Error('Viewport changed');
+      }
+      const result = await frames.select(id, target);
+      if (result.active && (revoked.has(view.profileId) || !tabs.has(id) || removalPending.has(view.profileId))) {
+        frames.close(id);
+        throw Error('Viewport unavailable');
+      }
+      return result;
     };
   }
   if (transport.documentScripts) {
@@ -386,12 +459,15 @@ export async function createWebEngine(transport: WebEngineTransport) {
   }
   return {
     controller: Object.freeze(controller),
+    shaderPreferences,
+    ownsTab: (tabId: string, profileId: string) => tabs.get(tabId)?.profileId === profileId,
     ownsProfile: (id: string) => profiles.has(id),
     async present(tabId?: string, bounds?: ViewportBounds, occluded = !tabId) {
       if (tabId) {
         tab(tabId);
         if (!bounds && !occluded) throw Error('Missing viewport bounds');
       }
+      if (visible && visible !== tabId) transport.frames?.close(visible);
       const next = JSON.stringify([bounds, occluded]);
       if (visible === tabId && next === previous) return;
       await transport.request({ operation: 'present', tabId, bounds, occluded, pauseMedia: !tabId });

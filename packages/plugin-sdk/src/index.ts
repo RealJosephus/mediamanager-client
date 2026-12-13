@@ -983,7 +983,7 @@ export interface WebEngineTabViewport {
   adblockPaused: boolean;
   scriptsPaused: boolean;
   crashed?: boolean;
-  video?: { status: 'available' | 'protected' | 'unavailable'; target?: 'webgpu-canvas' | 'openxr-surface' };
+  video?: { mediaKey?: string; status: 'available' | 'protected' | 'unavailable'; target?: 'webgpu-canvas' | 'openxr-surface' };
 }
 
 export interface WebEngineUserscriptRegistration {
@@ -1130,7 +1130,7 @@ export interface WorkspaceChrome {
   activeSheet?: 'tabs' | 'bookmarks' | 'history' | 'downloads' | 'shields' | 'scripts' | 'script-editor'
     | 'permissions' | 'privacy' | 'profiles' | 'context-menu' | 'shaders' | 'new' | 'bookmark-editor' | 'recovery';
   findBar?: { open: boolean; query: string; result?: PageMatch; previous: WorkspaceAction; close: WorkspaceAction };
-  mediaAccessory?: { status: 'available' | 'protected'; shaderActive: boolean; spatialCaptureAvailable: boolean; action: WorkspaceAction };
+  mediaAccessory?: { status: 'available' | 'protected' | 'unavailable'; shaderActive: boolean; spatialCaptureAvailable: boolean; action: WorkspaceAction };
   tabs?: readonly { tabId: string; label: string; depth: number; status: 'active' | 'loading' | 'sleeping' | 'crashed' | 'ready';
     select: WorkspaceAction; close: WorkspaceAction }[];
   newTab?: WorkspaceAction;

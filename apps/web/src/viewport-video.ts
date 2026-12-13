@@ -4,13 +4,14 @@ import { hasMediaKeys, videoAdapter } from './video-shader-target';
 
 export interface FrameStatus {
   document: string;
+  media: number;
   video?: 'available' | 'protected' | 'unavailable';
   tier?: ShaderTier | 'pending' | 'unavailable';
   job?: string;
   state?: 'buffering' | 'compiling' | 'ready' | 'failed';
 }
 
-export type FrameCommand = { document: string } & (
+export type FrameCommand = { document: string; media: number } & (
   { action: 'probe' } | { action: 'stop'; job: string } | { action: 'prepare'; job: string } |
   { action: 'append'; job: string; part: string } | { action: 'start'; job: string }
 );
@@ -21,7 +22,7 @@ export default function viewportVideo() {
   if (window !== window.top || !/^https?:$/.test(location.protocol)) return;
   const nonce = crypto.getRandomValues(new Uint32Array(4)).join('-');
   const encrypted = new WeakSet<HTMLVideoElement>();
-  const status: FrameStatus = { document: nonce };
+  const status: FrameStatus = { document: nonce, media: 0 };
   let input: HTMLVideoElement | undefined, controller: AbortController | undefined;
   let program = '';
   function stop() {
@@ -43,9 +44,15 @@ export default function viewportVideo() {
   window.addEventListener('emptied', event => {
     if (!(event.target instanceof HTMLVideoElement)) return;
     if (!hasMediaKeys(event.target)) encrypted.delete(event.target);
-    if (event.target === input) stop();
+    if (event.target === input) { status.media++; stop(); }
   }, true);
   window.addEventListener('pagehide', stop);
+  for (const name of ['webkitbeginfullscreen', 'enterpictureinpicture', 'fullscreenchange']) {
+    window.addEventListener(name, () => {
+      if (input && (document.fullscreenElement === input || document.pictureInPictureElement === input ||
+          (input as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen)) stop();
+    }, true);
+  }
   function primary() {
     let best: HTMLVideoElement | undefined, size = 0;
     for (const element of document.querySelectorAll('video')) {
@@ -63,10 +70,11 @@ export default function viewportVideo() {
   }
   function inspect() {
     const next = primary();
-    if (next !== input) stop();
+    if (next !== input) { stop(); status.media++; }
     input = next;
     status.video = !input ? undefined : encrypted.has(input) || hasMediaKeys(input) ? 'protected'
       : !navigator.gpu || typeof input.requestVideoFrameCallback !== 'function' || status.tier === 'unavailable'
+        || (input as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen
         || document.fullscreenElement === input || document.pictureInPictureElement === input ? 'unavailable' : 'available';
     if (status.video !== 'available') stop();
   }
@@ -87,7 +95,7 @@ export default function viewportVideo() {
   }
   return (command?: FrameCommand) => {
     if (!command || command.action !== 'append') inspect();
-    if (command && command.document === nonce && input && status.video === 'available') {
+    if (command && command.document === nonce && command.media === status.media && input && status.video === 'available') {
       if (command.action === 'probe' && !status.tier) {
         status.tier = 'pending';
         void videoAdapter().then(({ tier }) => { status.tier = tier; }, () => { status.tier = 'unavailable'; });

@@ -608,3 +608,54 @@ test('browser replaces initial redirects, protects address input and dismisses f
   assert.equal(returned.tabs[0]?.canGoBack, false);
   await session.dispose();
 });
+
+test('frame consent is a host-only profile setting and cannot survive profile deletion or private teardown', async () => {
+  const { transport, storage } = environment();
+  const active = new Set<string>();
+  transport.frames = {
+    initialization: '',
+    async inspect() { return { status: 'available' }; },
+    async select(id, target) {
+      if (target === 'none') active.delete(id);
+      else active.add(id);
+      return { active: active.has(id), protectedContentBypassed: false };
+    },
+    close(id) { active.delete(id); },
+  };
+  const host = await createWebEngine(transport);
+  const api = host.controller, id = 'a'.repeat(32), secret = 'b'.repeat(32);
+  await api.ensureProfile(id, { label: 'Stored' });
+  await api.ensureProfile(secret, { label: 'Private', ephemeral: true });
+  const { tabId } = await api.openTab({ profileId: id, url: 'https://test.example' });
+  await api.readTab(tabId);
+  const video = () => api.setFrameCaptureTarget!(tabId, 'webgpu-canvas');
+  const normal = host.shaderPreferences(id), temporary = host.shaderPreferences(secret);
+  const choice = { provider: 'color', preset: 'scale', values: { sharpness: 0.4 }, allowSdr: true };
+  await assert.rejects(api.setProfileValue(id, '@host/video-shaders', JSON.stringify(choice)), /profile key/);
+  await assert.rejects(api.getProfileValue(id, '@host/video-shaders'), /profile key/);
+  await assert.rejects(video(), /consent/);
+  assert.equal(active.size, 0);
+  await temporary.write(choice);
+  assert.deepEqual(await temporary.read(), choice);
+  assert.deepEqual(await storage('web-' + secret).listKeys(), []);
+  assert.equal((await normal.read()).allowSdr, false);
+  await normal.write(choice);
+  assert.deepEqual(await normal.read(), choice);
+  assert.equal((await video()).active, true);
+  assert.ok(active.has(tabId));
+  const reopened = await createWebEngine(transport);
+  assert.deepEqual(await reopened.shaderPreferences(id).read(), choice);
+  assert.equal((await reopened.shaderPreferences('default').read()).allowSdr, false);
+  await assert.rejects(reopened.shaderPreferences(secret).read(), /closed/);
+  await normal.write({ ...choice, allowSdr: false });
+  assert.equal(active.size, 0);
+  await assert.rejects(video(), /consent/);
+  await normal.write(choice);
+  await api.deleteProfile(id);
+  assert.deepEqual(await storage('web-' + id).listKeys(), []);
+  await api.ensureProfile(id, { label: 'New profile' });
+  await assert.rejects(normal.write(choice), /closed/);
+  assert.equal((await host.shaderPreferences(id).read()).allowSdr, false);
+  await api.deleteProfile(secret);
+  await assert.rejects(temporary.read(), /closed/);
+});

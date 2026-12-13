@@ -193,6 +193,24 @@ test('a separate site renders its original MSE video with no frame transport, st
   }));
   await output.waitFor({ state: 'visible', timeout: 10000 });
   assert.ok(delta(original, await video.screenshot()) > 1);
+  const before = (await inspect()).mediaKey;
+  await video.evaluate(el => {
+    Object.defineProperty(el, 'webkitDisplayingFullscreen', { configurable: true, value: true });
+    el.dispatchEvent(new Event('webkitbeginfullscreen'));
+  });
+  await output.waitFor({ state: 'detached' });
+  assert.equal((await inspect()).status, 'unavailable');
+  assert.equal(await host.evaluate(() => !!videoService.target('owned')), false);
+  await video.evaluate(el => {
+    delete el.webkitDisplayingFullscreen;
+    el.dispatchEvent(new Event('emptied'));
+  });
+  assert.notEqual((await inspect()).mediaKey, before);
+  assert.equal((await select()).active, true);
+  await host.evaluate(async plan => {
+    await videoService.target('owned').apply(plan, true, new AbortController().signal, () => { window.failed = true; });
+  }, plan);
+  await output.waitFor({ state: 'visible', timeout: 10000 });
   await video.evaluate(el => el.dispatchEvent(new Event('encrypted')));
   await output.waitFor({ state: 'detached' });
   assert.equal((await inspect()).status, 'protected');

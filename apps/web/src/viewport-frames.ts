@@ -21,7 +21,7 @@ async function packagedGraph(plan: ShaderPlan, signal: AbortSignal) {
 
 export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: AbortSignal) {
   const binding = '_video' + crypto.randomUUID().replaceAll('-', '');
-  const selected = new Map<string, { document: string; abort: AbortController; target: ShaderTarget;
+  const selected = new Map<string, { document: string; media: number; abort: AbortController; target: ShaderTarget;
     check?(status: FrameStatus): void }>();
   async function send(tab: string, command?: FrameCommand): Promise<FrameStatus | undefined> {
     lifetime.throwIfAborted();
@@ -30,7 +30,8 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
     if (!text || text.length > 1024) return;
     const status: FrameStatus = JSON.parse(text);
     if (!status || typeof status.document !== 'string' || !/^\d+(-\d+){3}$/.test(status.document)) return;
-    if (command && command.document !== status.document) return;
+    if (!Number.isSafeInteger(status.media) || status.media < 0 ||
+        command && (command.document !== status.document || command.media !== status.media)) return;
     return status;
   }
   function close(tab: string) {
@@ -38,14 +39,14 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
     selected.delete(tab);
   }
   lifetime.addEventListener('abort', () => { for (const id of selected.keys()) close(id); }, { once: true });
-  function attach(tab: string, document: string) {
+  function attach(tab: string, document: string, media: number) {
     const abort = new AbortController();
     const target: ShaderTarget = {
       backend: 'webgpu', lifetime: abort.signal,
       async tier() {
         for (let i = 0; i < 80; i++) {
           abort.signal.throwIfAborted();
-          const status = await send(tab, { action: 'probe', document });
+          const status = await send(tab, { action: 'probe', document, media });
           if (status?.video !== 'available' || status.tier === 'unavailable') break;
           if (status.tier === 'fast' || status.tier === 'medium' || status.tier === 'hq') return status.tier;
           await new Promise(resolve => setTimeout(resolve, 100));
@@ -65,7 +66,7 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
         }
         const stop = () => {
           if (owner.check === check) owner.check = undefined;
-          void send(tab, { action: 'stop', document, job }).catch(() => {});
+          void send(tab, { action: 'stop', document, media, job }).catch(() => {});
         };
         active.addEventListener('abort', stop, { once: true });
         async function command(message: FrameCommand) {
@@ -74,18 +75,18 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
           if (status?.job !== job || status.state === 'failed') throw Error('Shader rejected');
         }
         try {
-          await command({ action: 'prepare', document, job });
+          await command({ action: 'prepare', document, media, job });
           // One bounded bridge message at a time. Never transfer video data.
           for (let offset = 0; offset < data.length; offset += 65536) {
-            await command({ action: 'append', document, job, part: data.slice(offset, offset + 65536) });
+            await command({ action: 'append', document, media, job, part: data.slice(offset, offset + 65536) });
           }
-          await command({ action: 'start', document, job });
+          await command({ action: 'start', document, media, job });
           active.throwIfAborted();
           owner.check = check;
         } catch (reason) { stop(); throw reason; }
       },
     };
-    selected.set(tab, { abort, document, target });
+    selected.set(tab, { abort, document, media, target });
   }
   const frames: NonNullable<WebEngineTransport['frames']> = {
     initialization: 'const ' + binding + ' = ' + __MM_FRAME_RENDERER__ + ';',
@@ -94,10 +95,10 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
       // or the plugin worker when a frame probe is unavailable.
       const current = await send(tab).catch(() => undefined);
       const owner = selected.get(tab);
-      if (!owner || current?.video !== 'available' || current.document !== owner.document) close(tab);
+      if (!owner || current?.video !== 'available' || current.document !== owner.document || current.media !== owner.media) close(tab);
       else owner.check?.(current);
       if (current?.video === 'available' || current?.video === 'protected' || current?.video === 'unavailable') {
-        return { status: current.video, target: selected.has(tab) ? 'webgpu-canvas' : undefined };
+        return { mediaKey: current.document + '-' + current.media, status: current.video, target: selected.has(tab) ? 'webgpu-canvas' : undefined };
       }
     },
     async select(tab, target) {
@@ -112,9 +113,9 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
         close(tab);
         return { active: false, protectedContentBypassed: current?.video === 'protected' };
       }
-      if (selected.get(tab)?.document !== current.document) {
+      if (selected.get(tab)?.document !== current.document || selected.get(tab)?.media !== current.media) {
         close(tab);
-        attach(tab, current.document);
+        attach(tab, current.document, current.media);
       }
       return { active: true, protectedContentBypassed: false };
     },

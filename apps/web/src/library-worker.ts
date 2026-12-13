@@ -58,6 +58,7 @@ async function execute(command: LibraryRequest) {
     case 'playbackFilterProviders': return filterCatalog().providers;
     case 'playbackFilterPlans': return filterCatalog().plans(...command.args);
     case 'detectPlaybackCrop': return filterCatalog().detect(...command.args);
+    case 'workspaceShaderPasses': return shaderCatalog('webgpu').passes(...command.args);
     case 'shaderProviders': return shaderCatalog(command.args[0]).providers;
     case 'shaderPasses': {
       const [backend, provider, tier, values, slotId] = command.args;
@@ -195,10 +196,16 @@ async function execute(command: LibraryRequest) {
   }
 }
 
+const shaderCatalogs = new Map<string, ReturnType<typeof createVideoShaderCatalog>>();
 function shaderCatalog(backend: ShaderBackend, store?: Awaited<ReturnType<typeof openServices>>['store']) {
-  return createVideoShaderCatalog(discoverPluginEntries(), backend, backend === 'webgpu' ? detectWebHostCapabilities() : new Set(), {
+  const key = backend + (store ? '-playback' : '-memory');
+  const current = shaderCatalogs.get(key);
+  if (current) return current;
+  const catalog = createVideoShaderCatalog(discoverPluginEntries(), backend, backend === 'webgpu' ? detectWebHostCapabilities() : new Set(), {
     scopedStorage: store && ((plugin, slot) => playbackPluginStorage(store, plugin, slot)), appVersion: version, locale: initialLocale,
   });
+  shaderCatalogs.set(key, catalog);
+  return catalog;
 }
 
 // H-40: Separate slot-lifecycle & playback control lanes from slow browse/search queries so a

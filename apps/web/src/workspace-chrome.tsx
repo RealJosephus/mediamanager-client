@@ -23,6 +23,7 @@ function Action({ item, run, text, label }: {
     {icon && <Icon name={icon} />}
     {item.badge !== undefined && <span className="space-badge" aria-hidden="true">{item.badge}</span>}
     {(text || !icon) && <span>{name}</span>}
+    {text && item.disabledReason && <small>{item.disabledReason}</small>}
   </button>;
 }
 
@@ -39,7 +40,7 @@ function useScreen() {
   return size;
 }
 
-function Sheet({ title, children, close, full, suspended, error, guard }: {
+export function Sheet({ title, children, close, full, suspended, error, guard }: {
   title: string; children: ReactNode; close(): void; full?: boolean; suspended: boolean; error?: string; guard?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();

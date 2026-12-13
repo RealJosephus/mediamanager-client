@@ -7,7 +7,7 @@ import type { WorkspaceAction, WorkspaceForm, WorkspaceSnapshot } from '@mediama
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
 import type { ScriptPrompt, ScriptServices } from '@mediamanager/host-core/web-scripts';
 import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
-import { VideoShaderControls } from './video-shader-controls';
+import { VideoShaderControls, WorkspaceVideoShaderControls } from './video-shader-controls';
 import './workspace.css';
 
 import { WorkspaceToolbar, type Execute } from './workspace-chrome';
@@ -92,6 +92,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>();
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState<{ action: WorkspaceAction; data?: Record<string, string> }>();
+  const [shaderDrawer, openShaders] = useState<string>();
   const [leaving, setLeaving] = useState(false);
   const [prompts, setPrompts] = useState<{ prompt: ScriptPrompt; answer(value: boolean): void }[]>([]);
   const question = prompts[0];
@@ -163,6 +164,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
   const panel = ui?.panel;
   const tabId = snapshot?.activeTabId;
   const tab = snapshot?.tabs.find(item => item.tabId === tabId);
+  useEffect(() => { openShaders(current => current === tabId ? current : undefined); }, [tabId]);
   const shaderTarget = tabId && tab?.video?.target === 'webgpu-canvas' ? owner.current?.shaderTarget?.(tabId) : undefined;
   const airspace = useHostAirspace(owner.current, viewport, leaving || tab?.crashed ? undefined : tabId,
     !!(panel || confirm || question), suspended);
@@ -243,7 +245,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
   return <main className="workspace" hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}>
     {snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={() => void leave()}
       panelBody={panelBody} error={error} suspended={suspended} viewport={viewport}
-      openShader={() => { if (chrome.mediaAccessory) void run(chrome.mediaAccessory.action); }} /> :
+      openShader={() => openShaders(tabId)} /> :
       <>
         <header>
           <button className="workspace-exit" disabled={leaving} onClick={() => void leave()}>Player</button>
@@ -284,7 +286,10 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
       <button onClick={() => setConfirm(undefined)} autoFocus>Cancel</button>
       <button onClick={() => void accept()}>Confirm</button>
     </Modal>}
-    {shaderTarget && <VideoShaderControls expanded key={tabId} host={owner.current?.host}
+    {owner.current?.shaderPreferences && chrome && tab && <WorkspaceVideoShaderControls owner={owner.current}
+      key={tab.profileId} tab={tab} suspended={suspended || leaving} open={shaderDrawer === tabId}
+      close={() => openShaders(undefined)} />}
+    {!chrome && shaderTarget && <VideoShaderControls expanded key={tabId} host={owner.current?.host}
       target={shaderTarget} scope={pluginId + '-' + tab?.profileId} />}
   </main>;
 }
