@@ -2136,8 +2136,9 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   assert.deepEqual(await failure.allTextContents(), []);
   await page.waitForFunction(() => window.operations.some(r => r.operation === 'authentication'));
   const box = await bar.boundingBox();
-  assert.equal(box.height, 44);
-  assert.equal(box.y, 756);
+  assert.equal(box.height, 48);
+  assert.equal(box.y, 0);
+  assert.ok((800 - box.height) / 800 > .92);
   assert.equal(await button('Edit address').count(), 0);
   assert.equal(await bar.getByRole('button').count(), 4);
   const last = op => page.evaluate(op => window.operations.filter(r => r.operation === op).at(-1), op);

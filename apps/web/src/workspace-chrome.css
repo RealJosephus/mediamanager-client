@@ -108,7 +108,7 @@
 @media (min-width: 1024px) { .workspace .space-bar { height: 44px; } }
 @media (max-width: 639px) {
   .workspace .space-bar { padding: 0 4px; }
-  .workspace .space-bar[data-mode=site-workspace] { height: 44px; }
+  .workspace .space-bar[data-mode=site-workspace] { height: 48px; }
   .space-bar[data-loading=true]::after { inset-block: 0 auto; }
   .workspace .space-sheet > [data-scroll] { padding-inline: 16px; }
   .workspace .space-sheet input, .workspace .space-find input { font-size: 16px; }

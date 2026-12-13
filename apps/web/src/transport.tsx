@@ -257,7 +257,7 @@ export function Transport(props: TransportProps) {
     {!hint && !locked && <div className="center-transport" role="group" aria-label={t('player:mediaPlayer')}>
       {canSeek && skipButton(false)}
       <button className="picture-play" aria-label={t(state.ended ? 'player:replayVideo' : state.paused ? 'player:playVideo' : 'player:pauseVideo')} onClick={onToggle}>
-        <Icon name={state.paused || state.ended ? 'play' : 'pause'} size={28} /></button>
+        <Icon name={state.paused || state.ended ? 'play' : 'pause'} size={32} /></button>
       {canSeek && skipButton(true)}
     </div>}
     {locked && <div className="locked-actions">
