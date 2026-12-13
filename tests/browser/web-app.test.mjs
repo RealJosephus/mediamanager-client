@@ -407,6 +407,7 @@ test('keeps native controls reachable with a long title and a track list on a na
   await page.addInitScript(title => {
     let subtitle = 0;
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+      if (command === 'host_navigation') { window.navigationState = args; return; }
       if (command === 'playback_status') return { title, trackRevision: 1, time: 4, duration: 60, paused: true,
         safeAreaPixels: { top: 128, right: 0, bottom: 63, left: 0 } };
       if (command === 'choose_file') throw Error('The selected document is unavailable.');
@@ -420,7 +421,18 @@ test('keeps native controls reachable with a long title and a track list on a na
       throw Error('Unexpected native command ' + command);
     } };
   }, title);
-  await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?native&mobile`);
+  await page.waitForFunction(() => window.navigationState?.enabled);
+  assert.deepEqual(await page.evaluate(() => window.navigationState), { enabled: true, light: false, hidden: false, rtl: false });
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('host-insets-changed', {
+      detail: { top: 63, right: 0, bottom: 42, left: 21, keyboard: 0 },
+    }));
+    window.dispatchEvent(new CompositionEvent('compositionstart'));
+  });
+  await page.waitForFunction(() => window.navigationState?.enabled === false);
+  await page.evaluate(() => window.dispatchEvent(new CompositionEvent('compositionend')));
+  await page.waitForFunction(() => window.navigationState?.enabled);
   const heading = page.getByRole('heading', { name: title, exact: true });
   await heading.waitFor();
   assert.equal(await page.locator('.native-statistics').isVisible(), false);
@@ -438,6 +450,8 @@ test('keeps native controls reachable with a long title and a track list on a na
     await page.evaluate(dir => { document.documentElement.dir = dir; }, dir);
     const [header, alert, settings, transport] = await Promise.all(['.native-header', '.native-error', '.native-statistics', '.controls']
       .map(selector => page.locator(selector).boundingBox()));
+    assert.equal(header.y, 36);
+    assert.equal(header.x, 20);
     assert.ok(header.y + header.height <= alert.y && alert.y + alert.height <= settings.y);
     assert.ok(settings.y + settings.height <= transport.y);
     const track = page.getByRole('button', { name: 'Audio track Commentary recording 1', exact: true });
@@ -453,7 +467,9 @@ test('keeps native controls reachable with a long title and a track list on a na
       const { x, y, width, height } = element.getBoundingClientRect();
       return document.activeElement === element && element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
     }), true);
-    await page.keyboard.press('Escape');
+    await page.waitForFunction(rtl => window.navigationState?.rtl === rtl, dir === 'rtl');
+    await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
+    await sheet.waitFor({ state: 'detached' });
     assert.equal(await track.evaluate(element => document.activeElement === element), true);
   }
   await page.setViewportSize({ width: 820, height: 900 });

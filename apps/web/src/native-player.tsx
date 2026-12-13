@@ -1,6 +1,7 @@
+import { hostSafeArea, useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, useIdleControls } from './transport';
 import { Brand } from './brand';
@@ -78,7 +79,7 @@ export function NativePlayerApp() {
     return () => { active = false; };
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  useEffect(() => { if (!state.title) setSettingsOpen(false); }, [state.title]);
+  useEffect(() => { if (!state.title) { setSettingsOpen(false); setImmersive(false); } }, [state.title]);
   const { stage, inactive, wake } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
     if (workspace) return;
@@ -118,12 +119,8 @@ export function NativePlayerApp() {
   useBackAction('stage', !libraryOpen && state.title && !workspace ? () => command('stop') : undefined);
   useBackAction('immersive', immersive ? () => full(false) : undefined);
   useBackAction('drawer', settingsOpen ? () => setSettingsOpen(false) : undefined);
-  const insets = state.safeAreaPixels;
-  const scale = window.devicePixelRatio;
-  const safeArea = insets && {
-    '--host-top': (insets.top / scale) + 'px', '--host-right': (insets.right / scale) + 'px',
-    '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
-  } as CSSProperties;
+  const safeArea = hostSafeArea(state.safeAreaPixels);
+  useWindowAppearance(!libraryOpen && !workspace && state.title ? 'video' : undefined, immersive);
   async function enterLibrary(connect = true) {
     setSwitching(true);
     try {

@@ -1,3 +1,4 @@
+import { useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { pageSpread, readingColors, type ReadingTheme } from '@mediamanager/app-state/reading';
@@ -40,6 +41,7 @@ export default function BookReader({ book, source, release, back }: {
   const [height, setHeight] = useState(0);
   const [landscape, setLandscape] = useState(() => matchMedia('(min-width: 640px) and (orientation: landscape)').matches);
   const { stage, expanded, inactive, toggle, wake } = useReaderDisplay(reader && !busy && !prompt && !error ? book.id : null, surface);
+  useWindowAppearance(expanded ? theme : undefined, inactive);
   const total = reader?.mode === 'epub' ? undefined : reader?.book.count;
   const paired = twoPages && landscape && width >= 480;
   const spread = pageSpread(page, total ?? 0, paired);

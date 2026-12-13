@@ -71,6 +71,7 @@ for (const engine of [chromium, webkit]) {
     await page.getByRole('button', { name: 'Sunrise', exact: true }).click();
     const sunlight = page.getByRole('dialog', { name: 'Sunrise' });
     await sunlight.getByRole('img', { name: 'Sunrise' }).waitFor();
+    assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#000000');
     await page.waitForFunction(() => document.querySelector('[role=dialog] img')?.naturalWidth === 512);
     await page.locator('.library-photo-grid button', { hasText: 'Green yard' }).waitFor({ state: 'attached' });
     assert.equal(queries.length, 3);
@@ -94,6 +95,7 @@ for (const engine of [chromium, webkit]) {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Sunrise');
     assert.equal(await page.getByRole('button', { name: 'Sunrise', exact: true }).evaluate(button => document.activeElement === button), true);
+    assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#0A0A0A');
     assert.deepEqual(queries.map(query => [query.get('ParentId'), query.get('StartIndex')]), [[null, '0'], [ids.album, '0'], [ids.album, '3']]);
     assert.deepEqual(new Set(fullSize), new Set([ids.sunrise, ids.yard]));
     const search = page.getByRole('searchbox');

@@ -1,3 +1,4 @@
+import { connectWindowAppearance, useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { connectBackNavigation } from './back-navigation';
 import { renderDesignTokenStylesheet } from '@mediamanager/design-tokens';
@@ -87,6 +88,7 @@ function PlayerApp() {
     return () => clearInterval(timer);
   }, [phase]);
   useEffect(() => () => { operation.current?.abort(); void session.current?.destroy(); }, []);
+  useWindowAppearance(immersive ? 'video' : undefined, immersive);
   useBackAction('files', !libraryOpen ? () => { setConnectOnEntry(false); setLibraryOpen(true); } : undefined);
   useBackAction('stage', !libraryOpen && phase !== 'idle' ? () => stop() : undefined);
   useBackAction('immersive', immersive ? () => {
@@ -275,7 +277,12 @@ i18n.on('languageChanged', updateDocumentLanguage);
 const root = createRoot(document.getElementById('root')!);
 const native = '__TAURI_INTERNALS__' in window && new URLSearchParams(location.search).has('native');
 const disconnectBack = connectBackNavigation(native);
-if (import.meta.hot) import.meta.hot.dispose(disconnectBack);
+const mobile = native && new URLSearchParams(location.search).has('mobile');
+const disconnectAppearance = connectWindowAppearance(mobile ? async args => {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke('host_navigation', args);
+} : undefined);
+if (import.meta.hot) import.meta.hot.dispose(() => { disconnectBack(); disconnectAppearance(); });
 if (native) {
   void import('./native-player').then(({ NativePlayerApp }) => root.render(<NativePlayerApp />));
 } else {

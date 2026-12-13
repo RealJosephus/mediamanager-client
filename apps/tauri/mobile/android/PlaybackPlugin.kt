@@ -12,16 +12,18 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
-import android.view.WindowInsetsController
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
@@ -83,6 +85,51 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var pendingChoice: Invoke? = null
     private var selectionError: String? = null
     private var safeAreaPixels: JSONObject? = null
+    private var barsHidden = false
+    private var lightSurface = false
+    private val navigationBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            panel?.evaluateJavascript("window.dispatchEvent(new Event('host-back'))", null)
+        }
+    }
+
+    private fun applyBars() {
+        val bars = WindowCompat.getInsetsController(host.window, host.window.decorView)
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.isAppearanceLightStatusBars = lightSurface
+        bars.isAppearanceLightNavigationBars = lightSurface
+        if (barsHidden) bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    @Command fun hostNavigation(invoke: Invoke) {
+        host.runOnUiThread {
+            try {
+                val args = invoke.getArgs()
+                if (host.isDestroyed) throw IllegalStateException("Player window closed")
+                val enabled = args.getBoolean("enabled")
+                if (enabled && !navigationBack.isEnabled) {
+                    // The activity installed Wry's default callback before loading this document.
+                    navigationBack.remove()
+                    (host as AppCompatActivity).onBackPressedDispatcher.addCallback(host, navigationBack)
+                }
+                navigationBack.isEnabled = enabled
+                lightSurface = args.getBoolean("light")
+                barsHidden = args.getBoolean("hidden")
+                applyBars()
+                panel?.let { ViewCompat.requestApplyInsets(it) }
+                invoke.resolve()
+            } catch (error: Exception) {
+                invoke.reject(error.message ?: error.toString())
+            }
+        }
+    }
+
+    override fun onResume(activity: AppCompatActivity) {
+        if (activity === host) {
+            applyBars()
+            panel?.let { ViewCompat.requestApplyInsets(it) }
+        }
+    }
     @Volatile private var documentRevision = 0L
     private val accessibility by lazy { host.getSystemService(AccessibilityManager::class.java) }
     private var stereoMode: String? = null
@@ -141,6 +188,12 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             webStage = null
         }
         panel = webView
+        if (headTracking) webView.setOnKeyListener { _, key, event ->
+            if (key != KeyEvent.KEYCODE_BUTTON_B || !navigationBack.isEnabled) false else {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) navigationBack.handleOnBackPressed()
+                true
+            }
+        }
         webView.setBackgroundColor(Color.TRANSPARENT)
         webView.post {
             val parent = webView.parent as? ViewGroup ?: return@post
@@ -241,6 +294,11 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     put("right", (bars.right - (root.width - origin[0] - view.width)).coerceAtLeast(0))
                     put("bottom", (bars.bottom - (root.height - origin[1] - view.height)).coerceAtLeast(0))
                 }
+                val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+                val keyboard = (ime.bottom - (root.height - origin[1] - view.height)).coerceAtLeast(0)
+                val detail = JSONObject(safeAreaPixels.toString()).put("keyboard", keyboard)
+                if (webView === panel) webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('host-insets-changed',{detail:$detail}))", null)
                 ViewCompat.onApplyWindowInsets(view, insets)
             }
             webView.addOnLayoutChangeListener { view, l, t, r, b, oldL, oldT, oldR, oldB ->
@@ -866,23 +924,16 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
     }
 
-    @Suppress("DEPRECATION")
     @Command fun fullscreen(invoke: Invoke) = withVideo(invoke) {
-        val enabled = invoke.getArgs().getBoolean("enabled")
-        if (Build.VERSION.SDK_INT >= 30) {
-            host.window.insetsController?.let { controller ->
-                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (enabled) controller.hide(WindowInsets.Type.systemBars()) else controller.show(WindowInsets.Type.systemBars())
-            }
-        } else {
-            host.window.decorView.systemUiVisibility = if (enabled) View.SYSTEM_UI_FLAG_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else View.SYSTEM_UI_FLAG_VISIBLE
-        }
+        barsHidden = invoke.getArgs().getBoolean("enabled")
+        applyBars()
         null
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
         if (activity === host) {
+            navigationBack.remove()
+            panel?.setOnKeyListener(null)
             activity.savedStateRegistry.unregisterSavedStateProvider(savedDocumentKey)
             documentPicker?.unregister()
             headset?.unregister()

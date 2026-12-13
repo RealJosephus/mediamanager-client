@@ -483,6 +483,7 @@ test('administrator API keys create backups through the native route and surface
   const initialLight = await appearance.getAttribute('aria-checked') === 'true';
   await appearance.click();
   assert.equal(await page.locator('.admin-panel').getAttribute('data-theme'), initialLight ? 'dark' : 'light');
+  assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), initialLight ? '#0A0A0A' : '#F5F5F7');
   await page.setViewportSize({ width: 354, height: 720 });
   await page.getByRole('button', { name: 'Settings section Server settings' }).click();
   await page.getByRole('option', { name: 'Storage', exact: true }).click();

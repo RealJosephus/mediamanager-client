@@ -1,3 +1,4 @@
+import { useWindowAppearance } from './window-appearance';
 import { fitPhoto, transformPhoto, usePhotoViewer, type PhotoFeed, type PhotoTransform, type Point } from '@mediamanager/app-state/photos';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
@@ -32,6 +33,7 @@ export function PhotoLightbox({ feed, first, close }: {
   const [transform, render] = useState(fitPhoto), current = useRef(fitPhoto);
   const zoomed = transform.scale > 1;
   useModal(dialog);
+  useWindowAppearance('photo', true);
   function exit() { close(slide?.key ?? first, Math.max(0, index)); }
   function back() {
     if (details) viewer.toggleDetails();
@@ -63,14 +65,11 @@ export function PhotoLightbox({ feed, first, close }: {
     if (!chrome || !dialog.current?.contains(document.activeElement)) scene.current?.focus({ preventScroll: true });
   }, [chrome, slide?.key, broken]);
   useEffect(() => {
-    const color = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'), original = color?.content;
-    if (color) color.content = '#000000';
     const resize = () => update(fitPhoto);
     const hide = () => { if (document.hidden) viewer.pause(); };
     window.addEventListener('resize', resize);
     document.addEventListener('visibilitychange', hide);
     return () => {
-      if (color && original !== undefined && color.content === '#000000') color.content = original;
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', hide);
     };

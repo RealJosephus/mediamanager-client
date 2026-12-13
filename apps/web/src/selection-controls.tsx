@@ -1,3 +1,4 @@
+import { visibleHeight } from './window-appearance';
 import { breakpoints } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
@@ -62,7 +63,7 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
     const win = button.ownerDocument.defaultView!, viewport = win.visualViewport;
     function place() {
       const rect = button.getBoundingClientRect();
-      const width = viewport?.width ?? win.innerWidth, height = viewport?.height ?? win.innerHeight;
+      const width = viewport?.width ?? win.innerWidth, height = visibleHeight(win);
       const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
       const above = rect.top - y - 12, below = y + height - rect.bottom - 12;
       const sheet = width < breakpoints.medium || (touch && width < breakpoints.expanded) || Math.max(above, below) < 144;
@@ -83,6 +84,7 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
     const scroll = (e: Event) => { if (!(e.target instanceof Node && node.contains(e.target))) place(); };
     win.addEventListener('resize', place);
     win.addEventListener('scroll', scroll, true);
+    win.addEventListener('host-insets-changed', place);
     viewport?.addEventListener('resize', place);
     viewport?.addEventListener('scroll', place);
     place();
@@ -90,6 +92,7 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
       observer.disconnect();
       win.removeEventListener('resize', place);
       win.removeEventListener('scroll', scroll, true);
+      win.removeEventListener('host-insets-changed', place);
       viewport?.removeEventListener('resize', place);
       viewport?.removeEventListener('scroll', place);
     };

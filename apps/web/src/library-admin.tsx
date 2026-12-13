@@ -1,3 +1,4 @@
+import { useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { Modal } from './modal';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
@@ -29,6 +30,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
   const t = useMessages();
   const theme = usePreference(source, 'admin_theme', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
   const light = theme.value === 'light';
+  useWindowAppearance(light ? 'administration' : 'canvas');
   const [selectedSection, setSelectedSection] = useState<string>();
   const exit = useAdminExit(admin, close, () => setSelectedSection(undefined));
   useBackAction('administration', exit.back, admin.trail.length + 1);

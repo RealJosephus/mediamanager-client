@@ -182,7 +182,8 @@ aside button[aria-current] { background: #1d1d1f; }
   .native-stage > .native-statistics[data-expanded="false"] { display: none; }
   .native-stage.inactive:not(:has(:focus-visible, :active)) > .native-settings-toggle[aria-expanded="false"] { opacity: 0; pointer-events: none; }
 }
-.native-library { padding-top: var(--host-top, 0px); }
+.native-library:not(:has(.catalog-shell)) .top { padding-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px)); }
+.native-library:not(:has(.catalog-shell)):has(.admin-panel, .book-reader) { padding-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px)); }
 .native-library:has(.native-library-playback) { visibility: hidden; }
 .native-library-playback { visibility: visible; }
 .native-library-playback > .surface { pointer-events: none; }

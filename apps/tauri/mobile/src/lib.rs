@@ -34,6 +34,25 @@ async fn call(webview: Webview, name: &str, args: Value) -> Result<Value, String
 }
 
 #[tauri::command]
+async fn host_navigation(
+    webview: Webview,
+    enabled: bool,
+    light: bool,
+    hidden: bool,
+    rtl: bool,
+) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
+    call(
+        webview,
+        "hostNavigation",
+        json!({ "enabled": enabled, "light": light, "hidden": hidden, "rtl": rtl }),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn web_engine(webview: Webview, request: Value) -> Result<Value, String> {
     if webview.label() != "player" {
         return Err("Web stage unavailable".into());
@@ -447,6 +466,7 @@ pub fn run() {
         .manage(script_http::Transfers::default())
         .plugin(playback)
         .invoke_handler(tauri::generate_handler![
+            host_navigation,
             web_engine,
             script_http::web_script_http,
             library_storage,

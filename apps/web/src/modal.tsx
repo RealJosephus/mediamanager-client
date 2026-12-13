@@ -1,3 +1,4 @@
+import { visibleHeight } from './window-appearance';
 import { useBackAction, type BackLayer } from '@mediamanager/app-state/back-stack';
 import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 
@@ -86,15 +87,17 @@ export function Modal({ title, alert, children, onCancel, className = '' }: {
     const dialog = ref.current!;
     const viewport = window.visualViewport;
     function resize() {
-      const height = viewport?.height ?? window.innerHeight;
+      const height = visibleHeight(window);
       dialog.style.setProperty('--visible-height', height + 'px');
       dialog.style.top = (viewport?.offsetTop ?? 0) + 'px';
       dialog.style.bottom = Math.max(0, window.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px';
     }
     resize();
+    window.addEventListener('host-insets-changed', resize);
     viewport?.addEventListener('resize', resize);
     viewport?.addEventListener('scroll', resize);
     return () => {
+      window.removeEventListener('host-insets-changed', resize);
       viewport?.removeEventListener('resize', resize);
       viewport?.removeEventListener('scroll', resize);
     };

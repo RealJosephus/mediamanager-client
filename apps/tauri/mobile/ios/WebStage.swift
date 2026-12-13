@@ -152,7 +152,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         guard permits(url) else { throw NativePlaybackError("Address outside workspace") }
         view.navigationDelegate = self
         view.uiDelegate = self
-        view.allowsBackForwardNavigationGestures = true
+        view.allowsBackForwardNavigationGestures = false
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.isHidden = true
     }

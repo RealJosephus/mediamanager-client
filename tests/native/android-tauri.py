@@ -439,6 +439,10 @@ try:
     tap(find("Playback settings"))
     tap(find("Audio and subtitles"))
     tap(find("Audio track Main · English"))
+    find("Commentary · French")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    # The system callback should dismiss just the listbox, keeping playback and the settings drawer.
+    tap(find("Audio track Main · English"))
     tap(find("Commentary · French"))
     find("Audio track Commentary · French")
     # A container's preferred subtitle depends on the system language. Pick the other track explicitly.
@@ -447,7 +451,8 @@ try:
     tap(find("Right · French"))
     find("Subtitle track Right · French")
     tap(find("Audio and subtitles"))
-    tap(find("Playback settings"))
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    find(filename)
     color((0, 0, 255), point=(240, 32))
     tap(find("Seek"), 0.72)
     color((255, 0, 255))

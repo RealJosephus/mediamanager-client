@@ -1,9 +1,10 @@
+import { hostSafeArea, useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { playFile } from './file-player';
 import type { LibraryPlayer, LibraryPlaybackBackend } from './library-movie-player';
 import type { openLibrarySource } from './library-source';
@@ -116,11 +117,8 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
     catch { setError(t('library:playError')); }
   }
   const native = !file && playback?.nativeSurface && (opening || !!player);
-  const scale = window.devicePixelRatio || 1, insets = player?.nativeDisplay?.safeAreaPixels;
-  const safeArea = insets && {
-    '--host-top': (insets.top / scale) + 'px', '--host-right': (insets.right / scale) + 'px',
-    '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
-  } as CSSProperties;
+  const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
+  useWindowAppearance(native || immersive ? 'video' : undefined, immersive);
   const options = <>
     {player && <PlaybackOutput player={player} onError={() => setError(t('library:outputError'))} />}
     {player && <PlaybackFilterControls target={player.filterTarget} />}

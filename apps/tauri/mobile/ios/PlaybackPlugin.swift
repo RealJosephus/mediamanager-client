@@ -9,6 +9,7 @@ private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; 
 private struct RenditionArgs: Decodable { let revision: UInt64; let id: UInt32 }
 private struct SeekArgs: Decodable { let seconds: Double }
 private struct FullscreenArgs: Decodable { let enabled: Bool }
+private struct NavigationArgs: Decodable { let enabled: Bool; let light: Bool; let hidden: Bool; let rtl: Bool }
 private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool?; let mediaReferrer: String?; let sourcePluginId: String? }
 private struct MaskArgs: Decodable { let revision: UInt64; let update: String }
 private struct FilterArgs: Decodable { let revision: UInt64; let request: String }
@@ -40,6 +41,8 @@ final class PlaybackPlugin: Plugin {
     @MainActor private var surface: PlaybackVideoSurface?
     @MainActor private var session: NativePlaybackSession?
     @MainActor private var webStage: WebStage?
+    @MainActor private var backGesture: UIScreenEdgePanGestureRecognizer?
+    @MainActor private var savedInterfaceStyle: UIUserInterfaceStyle?
 
     override func load(webview: WKWebView) {
         DispatchQueue.main.async {
@@ -48,6 +51,7 @@ final class PlaybackPlugin: Plugin {
                 self.originalWebAppearance = (webview.isOpaque, webview.backgroundColor, webview.scrollView.backgroundColor)
             }
             self.web = webview
+            webview.allowsBackForwardNavigationGestures = false
             webview.isOpaque = false
             webview.backgroundColor = .clear
             webview.scrollView.backgroundColor = .clear
@@ -63,6 +67,13 @@ final class PlaybackPlugin: Plugin {
     }
 
     @MainActor private func releaseSurface() {
+        if let gesture = backGesture { gesture.view?.removeGestureRecognizer(gesture) }
+        backGesture = nil
+        if let host = web?.window?.rootViewController, let style = savedInterfaceStyle {
+            host.overrideUserInterfaceStyle = style
+            host.setNeedsStatusBarAppearanceUpdate()
+        }
+        savedInterfaceStyle = nil
         webStage?.shutdown()
         webStage = nil
         session?.close()
@@ -276,16 +287,52 @@ final class PlaybackPlugin: Plugin {
         }
     }
 
+    @MainActor @objc private func edgeBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard gesture.state == .ended, let view = gesture.view, let web,
+              web.window?.rootViewController?.presentedViewController == nil else { return }
+        let sign: CGFloat = gesture.edges == .right ? -1 : 1
+        let distance = gesture.translation(in: view).x * sign
+        let velocity = gesture.velocity(in: view).x * sign
+        guard velocity > -100, distance >= min(100, view.bounds.width * 0.25) || (distance > 24 && velocity > 450) else { return }
+        web.evaluateJavaScript("window.dispatchEvent(new Event('host-back'))", completionHandler: nil)
+    }
+
+    @MainActor private func setBarsHidden(_ enabled: Bool, host: UIViewController) throws {
+        // Tao's iOS window controller implements these setters and updates UIKit's preferences.
+        let selectors = ["setPrefersStatusBarHidden:", "setPrefersHomeIndicatorAutoHidden:"].map(NSSelectorFromString)
+        guard selectors.allSatisfy({ host.responds(to: $0) }) else { throw NativePlaybackError("System fullscreen is unavailable") }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        for selector in selectors { unsafeBitCast(host.method(for: selector), to: Setter.self)(host, selector, enabled) }
+    }
+
+    @objc func hostNavigation(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            do {
+                let args = try invoke.parseArgs(NavigationArgs.self)
+                guard let web = self.web, let parent = web.superview, let host = web.window?.rootViewController else {
+                    throw NativePlaybackError("No active playback window")
+                }
+                let gesture = self.backGesture ?? UIScreenEdgePanGestureRecognizer(target: self, action: #selector(self.edgeBack(_:)))
+                gesture.edges = args.rtl ? .right : .left
+                gesture.isEnabled = args.enabled
+                if gesture.view !== parent { parent.addGestureRecognizer(gesture) }
+                self.backGesture = gesture
+                if self.savedInterfaceStyle == nil { self.savedInterfaceStyle = host.overrideUserInterfaceStyle }
+                // The window controller inherits UIKit's adaptive status bar style.
+                host.overrideUserInterfaceStyle = args.light ? .light : .dark
+                host.setNeedsStatusBarAppearanceUpdate()
+                try self.setBarsHidden(args.hidden, host: host)
+                invoke.resolve()
+            } catch { invoke.reject(error.localizedDescription) }
+        }
+    }
+
     @objc func fullscreen(_ invoke: Invoke) {
         DispatchQueue.main.async {
             do {
                 let enabled = try invoke.parseArgs(FullscreenArgs.self).enabled
                 guard let host = self.web?.window?.rootViewController else { throw NativePlaybackError("No active playback window") }
-                // Tao's iOS window controller implements these setters and updates UIKit's preferences.
-                let selectors = ["setPrefersStatusBarHidden:", "setPrefersHomeIndicatorAutoHidden:"].map(NSSelectorFromString)
-                guard selectors.allSatisfy({ host.responds(to: $0) }) else { throw NativePlaybackError("System fullscreen is unavailable") }
-                typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-                for selector in selectors { unsafeBitCast(host.method(for: selector), to: Setter.self)(host, selector, enabled) }
+                try self.setBarsHidden(enabled, host: host)
                 invoke.resolve()
             } catch { invoke.reject(error.localizedDescription) }
         }

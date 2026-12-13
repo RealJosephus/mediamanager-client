@@ -65,6 +65,8 @@ export function BackScope({ active, children }: { active: boolean; children: Rea
   return createElement(Active.Provider, { value: useContext(Active) && active }, children);
 }
 
+export function useForeground() { return useContext(Active); }
+
 export function useBackAction(layer: BackLayer, handle?: Handler, depth = 1) {
   const active = useContext(Active) && !!handle && depth > 0;
   const current = useRef(handle);

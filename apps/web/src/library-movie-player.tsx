@@ -1,3 +1,4 @@
+import { hostSafeArea, useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
@@ -8,7 +9,7 @@ import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { retainVideoQuality } from '@mediamanager/app-state/renditions';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { probeBrowserPlaybackTypes } from './playback-probe';
 import { playNetworkMovie, type FilePlayback, type NetworkMovie } from './file-player';
 import type { NativePlaybackStatus } from './native-library-playback';
@@ -448,11 +449,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   }
   const inHeadset = !!player?.nativeDisplay?.immersiveActive;
   const nativeActive = playback.nativeSurface && phase !== 'idle';
-  const scale = window.devicePixelRatio, insets = player?.nativeDisplay?.safeAreaPixels;
-  const safeArea = insets && {
-    '--host-top': (insets.top / scale) + 'px', '--host-right': (insets.right / scale) + 'px',
-    '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
-  } as CSSProperties;
+  const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
+  useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive);
   const rendition = player?.renditions;
   const negotiated = rendition?.videoQualityIds ? rendition.current() : stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}

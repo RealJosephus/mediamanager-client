@@ -146,6 +146,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   });
   await page.getByRole('button', { name: 'Full screen', exact: true }).click();
   await page.locator('.book-reader.expanded').waitFor();
+  assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#ECE8DF');
   assert.equal(await page.locator('.reader-controls').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(236, 232, 223)');
   await page.waitForFunction(() => ['.reader-controls', '.book-reader > header'].every(name =>
     getComputedStyle(document.querySelector(name)).opacity === '0'));
@@ -157,6 +158,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await page.locator('.book-reader:not(.inactive)').waitFor();
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await page.locator('.book-reader:not(.expanded)').waitFor();
+  assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#0A0A0A');
   await next();
   const second = await chapter('The second chapter');
   assert.equal(await second.locator('body').evaluate(body => getComputedStyle(body).backgroundColor), 'rgb(246, 244, 238)');
