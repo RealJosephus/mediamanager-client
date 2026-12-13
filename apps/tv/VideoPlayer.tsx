@@ -1,3 +1,4 @@
+import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import type { LibraryStream } from '@mediamanager/app-state/library';
 import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { alignMusicDecoder, musicTrackClock, type MusicOutput } from '@mediamanager/app-state/music-playback';
@@ -44,7 +45,6 @@ interface PlaybackHandle extends TrackControls {
   playbackFilter(revision: number, request: string): Promise<string>;
   setVideoShaders(revision: number, selection: string): Promise<void>;
   loadLibraryAudio(revision: number, url: string): Promise<string>;
-  audioDelay(revision: number, milliseconds: number): Promise<void>;
   loadRemoteSubtitle(revision: number, url: string, title: string, language: string): Promise<number>;
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean | null): Promise<void>;
@@ -80,10 +80,10 @@ export interface NetworkPlayback {
   refreshStream?(id: string, deadline: number): Promise<LibraryStream>;
   position: number;
   paused?: boolean;
-  audioDelay?: number;
+  delays?: TrackDelays;
   restoreAudio?: number;
   restoreSubtitle?: number;
-  switchStream?(change: { qualityId: string; audioIndex?: never } | { audioIndex: number; qualityId?: never }, delay: number): Promise<void>;
+  switchStream?(change: { qualityId: string; audioIndex?: never } | { audioIndex: number; qualityId?: never }, delays: TrackDelays): Promise<void>;
   audioOnly?: boolean;
   advance?: MusicOutput['advance'];
   trackDuration?: number;
@@ -129,7 +129,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
   const [network, setNetwork] = useState<NetworkPlayback | undefined>(props.network);
   const close = useRef(props.close);
   close.current = props.close;
-  const snapshot = useRef<{ state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; delay: number; qualityId?: string } | undefined>(undefined);
+  const snapshot = useRef<{ state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; delays: TrackDelays; qualityId?: string } | undefined>(undefined);
   useEffect(() => {
     if (!network?.refreshStream) return;
     let active = true;
@@ -152,7 +152,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
         if (Date.now() >= network.stream.expiresAtMs! || latest?.state.ended) return stop();
         setNetwork({ ...network, stream: retainVideoQuality(next, latest?.qualityId),
           position: next.isLive ? 0 : latest?.state.time ?? network.position,
-          paused: latest?.state.paused ?? network.paused, audioDelay: latest?.delay ?? network.audioDelay,
+          paused: latest?.state.paused ?? network.paused, delays: latest?.delays ?? network.delays,
           restoreAudio: tracks?.audio ?? network.restoreAudio, restoreSubtitle: tracks?.subtitle ?? network.restoreSubtitle });
       });
     }, stop);
@@ -164,7 +164,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
 }
 
 function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
-  snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; delay: number; qualityId?: string } | undefined };
+  snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; delays: TrackDelays; qualityId?: string } | undefined };
 }) {
   const t = useMessages();
   const surface = useRef<PlaybackHandle>(null);
@@ -241,7 +241,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   useEffect(() => () => split?.life.abort(), [split]);
   const renditions = split?.controls ?? adaptiveRenditions;
   const desiredAudio = useRef(network?.restoreAudio ?? network?.stream.audioIndex);
-  const audioDelay = useRef(network?.audioDelay ?? 0);
+  const delays = useRef<TrackDelays>({ audio: network?.delays?.audio ?? 0, subtitle: network?.delays?.subtitle ?? 0 }).current;
   const nativeAudio = useMemo(() => {
     const s = network?.stream;
     if (s?.playMethod !== 'DirectPlay' || !s.externalAudio?.length || s.isLive || s.protectedContent) return;
@@ -258,7 +258,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       selected: list => nativeAudio ? nativeAudio.selected(list) : network.stream.audioIndex,
       async select(index, list) {
         if (!nativeAudio) {
-          if (network.stream.audioIndex !== index) await network.switchStream?.({ audioIndex: index }, audioDelay.current);
+          if (network.stream.audioIndex !== index) await network.switchStream?.({ audioIndex: index }, { ...delays });
           return;
         }
         const id = await nativeAudio.resolve(index, list);
@@ -266,14 +266,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         await surface.current.selectPlaybackTrack(list.revision, false, id);
         desiredAudio.current = index;
       },
-      async delay(ms, revision) {
-        if (!surface.current) throw new Error(t('player:stateUnavailable'));
-        await surface.current.audioDelay(revision, ms);
-        audioDelay.current = ms;
-      },
-      milliseconds: () => audioDelay.current,
     };
-  }, [network, nativeAudio, t]);
+  }, [network, nativeAudio, t, delays]);
   const group = network?.group;
   const groupPlayer = useMemo(() => group && observeGroupPlayer(group), [group]);
   useEffect(() => () => groupPlayer?.close(), [groupPlayer]);
@@ -301,7 +295,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     let timer: ReturnType<typeof setTimeout>;
     const alignAudio = network?.audioOnly && network.stream.playMethod === 'Transcode' && network.position > 0;
     const normalize = network?.audioOnly && !network.stream.protectedContent && network.gainDb;
-    const restoring = !!normalize || alignAudio || !!split || !!nativeAudio || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
+    const restoring = !!normalize || alignAudio || !!split || !!nativeAudio || !!delays.audio || !!delays.subtitle || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
     const openPaused = !!group || restoring || !!network?.paused;
     async function read() {
       try {
@@ -366,7 +360,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
                     else if (id !== undefined) await handle.selectPlaybackTrack(list.revision, true, id);
                   }
                 }
-                if (audioDelay.current) await handle.audioDelay(value.trackRevision, audioDelay.current);
+                if (delays.audio) await handle.trackDelay(value.trackRevision, false, delays.audio);
+                if (delays.subtitle) await handle.trackDelay(value.trackRevision, true, delays.subtitle);
                 if (first && restoring && !network.paused && !group) {
                   await handle.setPaused(false);
                   observed = { ...value, paused: false };
@@ -381,7 +376,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
                 return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' ? mapped.audio.selected : network.stream.audioIndex,
                   subtitle: mapped.subtitle.selected };
               };
-              if (snapshot) snapshot.current = { state: observed, tracks: readTracks, delay: audioDelay.current, qualityId: split?.controls?.selected() };
+              if (snapshot) snapshot.current = { state: observed, tracks: readTracks, delays, qualityId: split?.controls?.selected() };
               network.observe(observed, readTracks);
             }
           }
@@ -402,7 +397,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     }
     void read();
     return () => { active = false; clearTimeout(timer); };
-  }, [surfaceAttached, item.uri, item.name, network, statistics, t, group, groupPlayer, nativeAudio, loadExternal, split]);
+  }, [surfaceAttached, item.uri, item.name, network, statistics, t, group, groupPlayer, nativeAudio, loadExternal, split, delays]);
 
   const revision = state?.trackRevision;
   const manifestSource = network?.stream.isHls || network?.stream.extension === 'mpd';
@@ -544,7 +539,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       if (id.startsWith('local:') && renditions) {
         command(() => renditions.select(id.slice('local:'.length)));
       } else if (id.startsWith('source:')) {
-        void network.switchStream?.({ qualityId: id.slice('source:'.length) }, audioDelay.current);
+        void network.switchStream?.({ qualityId: id.slice('source:'.length) }, { ...delays });
       }
     },
   } : undefined;
@@ -615,7 +610,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         {/* Up from the transport reaches the track and chapter controls on either video output. */}
         <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
           chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
-          quality={quality} onAnchor={setOptionsAnchor} onChapters={setLocalChapters}
+          quality={quality} delays={delays} onAnchor={setOptionsAnchor} onChapters={setLocalChapters}
           bookChapters={network?.chapters} hideChapters={network?.hideChapters}
           libraryAudio={audioControls} external={network?.stream.externalSubtitles}
           attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined} />

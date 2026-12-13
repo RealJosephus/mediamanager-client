@@ -180,8 +180,8 @@ class TVPlaybackModule : Module() {
             AsyncFunction("loadLibraryAudio") { view: TVPlaybackView, revision: Long, url: String ->
                 view.playback.loadLibraryAudio(revision, url)
             }
-            AsyncFunction("audioDelay") { view: TVPlaybackView, revision: Long, milliseconds: Double ->
-                view.playback.setTrackDelay(revision, false, milliseconds)
+            AsyncFunction("trackDelay") { view: TVPlaybackView, revision: Long, subtitle: Boolean, milliseconds: Double ->
+                view.playback.setTrackDelay(revision, subtitle, milliseconds)
             }
             AsyncFunction("loadRemoteSubtitle") { view: TVPlaybackView, revision: Long, url: String, title: String, language: String ->
                 view.playback.loadRemoteSubtitle(revision, url, title, language)

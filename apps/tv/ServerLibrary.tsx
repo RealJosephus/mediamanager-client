@@ -19,6 +19,7 @@ import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, Merged
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
@@ -43,7 +44,7 @@ type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seas
 type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection };
 type Run = { queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
-type ResumeOptions = { audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; audioDelay?: number; quality?: QualityOption };
+type ResumeOptions = { audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
 
 function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): Card {
   return { key: `${slotId ?? ''}:${entry.id}`, id: entry.id, title: entry.title, kind, slotId, poster: entry.posterUrl };
@@ -362,9 +363,9 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
         supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       }).finally(release);
       const session: Run = { queue, movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
-        network: { stream, position, refreshStream: hub.refreshStream, paused: resume.paused, audioDelay: resume.audioDelay, comments: libraryCommentMedia(hub, target),
+        network: { stream, position, refreshStream: hub.refreshStream, paused: resume.paused, delays: resume.delays, comments: libraryCommentMedia(hub, target),
           restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex,
-          async switchStream(change, delay) {
+          async switchStream(change, delays) {
             if (session.stopped || !session.seen || playerRef.current !== session) return;
             const quality = stream.qualities.find(entry => entry.id === (change.qualityId ?? stream.selectedQualityId));
             if (change.qualityId !== undefined && (!quality || quality.id === stream.selectedQualityId)) return;
@@ -376,7 +377,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
             finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
             if (mounted.current) await play(queue, target, state.time, {
               audioStreamIndex: change.audioIndex ?? selected?.audio ?? stream.audioIndex,
-              subtitleStreamIndex: selected?.subtitle, paused: state.paused, audioDelay: delay, quality,
+              subtitleStreamIndex: selected?.subtitle, paused: state.paused, delays, quality,
             });
           },
           playbackSettings: target.playbackSettings,

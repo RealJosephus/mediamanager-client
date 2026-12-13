@@ -89,6 +89,8 @@ final class FocusTests: XCTestCase {
         selectButton("Audio and subtitles")
         selectButton("Commentary · French", type: .any)
         selectButton("Off", type: .any)
+        selectButton("Audio delay [(]ms[)] · [+]10 ms")
+        selectButton("Subtitle delay [(]ms[)] · -10 ms")
         remote.press(.menu)
         XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Quality")
@@ -103,6 +105,16 @@ final class FocusTests: XCTestCase {
         selectButton("Original", type: .any)
         _ = try pixel([255, 0, 254], name: "Restored original edition")
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+        selectButton("Audio and subtitles")
+        for (kind, expected) in [("Audio", "10"), ("Subtitle", "-10")] {
+            let field = app.textFields[kind + " delay (ms)"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(field.value as? String, expected)
+            selectButton(kind + " delay [(]ms[)] · Reset to zero")
+            XCTAssertEqual(field.value as? String, "0")
+        }
+        remote.press(.menu)
+        XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Danmaku")
         selectButton("Show danmaku", type: .any)
         selectButton("Find comments online")

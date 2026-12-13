@@ -1,8 +1,9 @@
+import { delayLimitMs, useTrackDelay, type TrackDelays } from '@mediamanager/app-state/track-delay';
 import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { findNodeHandle, FlatList, Modal, ScrollView, StyleSheet, Text, View, type PressableInstance } from 'react-native';
+import { findNodeHandle, FlatList, Modal, ScrollView, StyleSheet, Text, TextInput, View, type PressableInstance } from 'react-native';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
 import type { SourceChapter, QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
@@ -18,6 +19,7 @@ const styles = StyleSheet.create({
 
 export interface TrackControls {
   playbackTracks(): Promise<string>;
+  trackDelay(revision: number, subtitle: boolean, milliseconds: number): Promise<void>;
   selectPlaybackTrack(revision: number, subtitle: boolean, id: number): Promise<void>;
 }
 
@@ -25,14 +27,40 @@ export interface LibraryAudioControls {
   tracks: readonly SourceAudioTrack[];
   selected(list: PlaybackTracks): number | undefined;
   select(index: number, list: PlaybackTracks): Promise<void>;
-  delay(milliseconds: number, revision: number): Promise<void>;
-  milliseconds(): number;
 }
 
 export type SleepMenu = { selected: SleepPreset; select(value: SleepPreset): void };
 
-export function PlaybackMenus({ quality, sleep, bookChapters, onChapters, onAnchor, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
+function TrackDelay({ kind, revision, surface, delays }: {
+  kind: TrackKind; revision: number; surface: RefObject<TrackControls | null>; delays: TrackDelays;
+}) {
+  const t = useMessages(), label = t(kind === 'audio' ? 'player:audioDelay' : 'player:subtitleDelay');
+  const input = useTrackDelay(delays[kind], async ms => {
+    const handle = surface.current;
+    if (!handle) throw new Error(t('player:stateUnavailable'));
+    await handle.trackDelay(revision, kind === 'subtitle', ms);
+    if (surface.current === handle) delays[kind] = ms;
+  });
+  const units = (amount: number) => t('player:milliseconds', { value: amount > 0 ? '+' + amount : String(amount) });
+  return <View className="gap-2 py-2">
+    <Text accessibilityRole="header" className="text-osd text-lg">{label}</Text>
+    <View className="flex-row flex-wrap items-center gap-3">
+      <TextInput accessibilityLabel={label} value={input.text} onChangeText={value => input.edit(value)}
+        onSubmitEditing={() => input.submit()} autoCorrect={false} selectTextOnFocus returnKeyType="done"
+        style={{ minWidth: 140, fontVariant: ['tabular-nums'] }}
+        className="bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl" />
+      <Action overlay label={t('common:apply')} disabled={input.value === undefined} press={() => input.submit()} />
+      <Action overlay label={units(-10)} accessibilityLabel={label + ' · ' + units(-10)} disabled={input.value === -delayLimitMs} press={() => input.step(-10)} />
+      <Action overlay label={units(10)} accessibilityLabel={label + ' · ' + units(10)} disabled={input.value === delayLimitMs} press={() => input.step(10)} />
+      <Action overlay label={t('player:resetDelay')} accessibilityLabel={label + ' · ' + t('player:resetDelay')} press={() => input.submit(0)} />
+    </View>
+    {input.error && <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{t(input.error)}</Text>}
+  </View>;
+}
+
+export function PlaybackMenus({ quality, sleep, delays, bookChapters, onChapters, onAnchor, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
   sleep?: SleepMenu;
+  delays?: TrackDelays;
   bookChapters?: readonly SourceChapter[];
   onChapters?: (chapters: readonly SourceChapter[] | undefined) => void;
   onAnchor?: (tag: number | undefined) => void;
@@ -58,7 +86,7 @@ export function PlaybackMenus({ quality, sleep, bookChapters, onChapters, onAnch
   const qualityButton = useRef<FocusButton>(null);
   const returnFocus = useRef<FocusButton | null>(null);
   const pending = useRef<symbol | null>(null);
-  type TrackChoice = { kind: TrackKind; id: number } | SourceExternalSubtitle | { audioIndex: number } | { delay: number };
+  type TrackChoice = { kind: TrackKind; id: number } | SourceExternalSubtitle | { audioIndex: number };
   const queuedChoice = useRef<TrackChoice | null>(null);
   const loadedExternal = useRef(new Map<number, number>());
   const wasOpen = useRef(false);
@@ -79,8 +107,6 @@ export function PlaybackMenus({ quality, sleep, bookChapters, onChapters, onAnch
           const tracks: PlaybackTracks = JSON.parse(await handle.playbackTracks());
           if (tracks.revision !== revision) throw new Error(t('player:stateUnavailable'));
           await libraryAudio?.select(currentChoice.audioIndex, tracks);
-        } else if (currentChoice && 'delay' in currentChoice) {
-          await libraryAudio?.delay(currentChoice.delay, revision);
         } else if (currentChoice && 'kind' in currentChoice) {
           await handle.selectPlaybackTrack(revision, currentChoice.kind === 'subtitle', currentChoice.id);
         } else if (currentChoice && loadExternal) {
@@ -135,7 +161,7 @@ export function PlaybackMenus({ quality, sleep, bookChapters, onChapters, onAnch
   const subtitles = labelled.filter(track => track.kind === 'subtitle');
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
   const current = list?.revision === revision;
-  const showTracks = !!libraryAudio || audio.length > 1 || subtitles.length > 0 || !!external?.length || Boolean(error);
+  const showTracks = !!libraryAudio || audio.length > 1 || !!delays && audio.length > 0 || subtitles.length > 0 || !!external?.length || Boolean(error);
   const chapters = hideChapters ? [] : bookChapters?.length ? bookChapters : list?.chapters ?? [];
   useEffect(() => onChapters?.(current && !hideChapters ? list?.chapters : undefined), [onChapters, current, list, hideChapters]);
   const showChapters = chapterTime !== undefined && chapters.length > 0;
@@ -203,12 +229,8 @@ export function PlaybackMenus({ quality, sleep, bookChapters, onChapters, onAnch
               {libraryAudio.tracks.map((track, ordinal) => <Action key={track.index} overlay
                 label={mediaTrackLabel(track, ordinal + 1)} checked={libraryAudio.selected(list) === track.index}
                 press={() => { onInteract?.(); void load({ audioIndex: track.index }); }} />)}
-              <Text className="text-osd">{t('player:audioDelay')} · {libraryAudio.milliseconds()}</Text>
-              <View className="flex-row gap-2">{[-10, 10].map(delta => <Action key={delta} overlay
-                label={t('player:milliseconds', { value: delta > 0 ? '+' + delta : String(delta) })}
-                press={() => { onInteract?.(); void load({ delay: libraryAudio.milliseconds() + delta }); }} />)}</View>
             </>}
-            {current && !libraryAudio && audio.length > 1 && <>
+            {current && !libraryAudio && audio.length > 0 && <>
               <Text accessibilityRole="header" className="text-osd text-lg">{t('player:audioTrack')}</Text>
               {audio.map(option)}
             </>}
@@ -222,6 +244,10 @@ export function PlaybackMenus({ quality, sleep, bookChapters, onChapters, onAnch
                 <Action key={`external-${track.index}`} overlay label={mediaTrackLabel(track, track.index)} checked={false}
                   press={() => { onInteract?.(); void load(track); }} />)}
             </>}
+            {current && delays && (audio.length > 0 || !!libraryAudio) &&
+              <TrackDelay key={'audio-' + revision} surface={surface} revision={revision} delays={delays} kind="audio" />}
+            {current && delays && (subtitles.length > 0 || !!external?.length) &&
+              <TrackDelay key={'sub-' + revision} surface={surface} revision={revision} delays={delays} kind="subtitle" />}
           </ScrollView>}
         </View>
       </View>
