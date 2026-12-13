@@ -352,10 +352,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       if (source.current !== active) return;
       const code = reason instanceof Error ? reason.message : '';
       if (code === 'unauthorized' && connected && !addingSource) {
-        if (slots.length <= 1) {
-          void active?.call('signOut').catch(() => {});
-          reset();
-        }
+        setSourcesOpen(true);
         setError('library:expired');
         setBusy(false);
       } else {

@@ -51,6 +51,7 @@ export interface ConnectSlotRequest {
   values: SourcePluginFieldValues;
   deviceId: string;
   serverName?: string;
+  reauthenticateSlotId?: string;
 }
 
 export interface DeviceSignInChallenge {
@@ -179,6 +180,7 @@ export function createLibraryHub(
   const runtimes = new Map<string, SlotRuntime>();
   const pendingDeviceSignIns = new Map<string, PendingDeviceSignIn>();
   const starting = new Map<string, { pluginId: string; controller: AbortController }>();
+  const reauthenticating = new Map<string, { target: ConnectionSlot; promote(): Promise<void> }>();
   const disconnecting = new Map<string, Promise<void>>();
   const negotiating = new Map<Promise<LibraryStream>, string>();
   const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; directories: Map<string, Set<string>> }>();
@@ -220,6 +222,46 @@ export function createLibraryHub(
     };
     starting.set(slotId, { pluginId, controller });
     return context;
+  }
+
+  async function beginAuthentication(plugin: SourcePlugin, id: string, input: ConnectSlotRequest) {
+    const address = connectionAddress(plugin.manifest, input.values);
+    const targetId = input.reauthenticateSlotId;
+    if (!targetId) return contextFor(plugin.manifest.id, id, input.deviceId, address);
+    const slots = mediaStore ? await mediaStore.listConnectionSlots() : orderedSlots();
+    const target = slots.find(slot => slot.slotId === targetId && slot.pluginId === plugin.manifest.id && slot.enabled);
+    if (!target || !enabledPlugins.has(target.pluginId) || disconnecting.has(targetId) ||
+        [...reauthenticating.values()].some(entry => entry.target.slotId === targetId)) throw new Error('unavailable');
+    const context = contextFor(target.pluginId, id, target.deviceId, address);
+    const pending = new Map<string, string>();
+    const existing = mediaStore?.scopedPluginStorage(target.pluginId, targetId, true)
+      ?? createScopedStorage(storageBackend, target.pluginId, targetId);
+    let promoted = false;
+    // A login may return another user or even another server at the same URL. Keep all its writes isolated until verified.
+    const storage = {
+      async get(key: string) { return promoted ? existing.get(key) : pending.get(key) ?? null; },
+      async listKeys() { return promoted ? existing.listKeys() : [...pending.keys()]; },
+      async set(key: string, value: string) {
+        if (promoted) return existing.set(key, value);
+        if (!key || key.includes('::')) throw new Error('request');
+        pending.set(key, value);
+      },
+      async delete(key: string) {
+        if (promoted) return existing.delete(key);
+        pending.delete(key);
+      },
+    };
+    reauthenticating.set(id, { target, async promote() {
+      if (mediaStore) {
+        if (!await mediaStore.confirmConnection(target, false, Object.fromEntries(pending))) throw new Error('unavailable');
+      } else {
+        if (!runtimes.has(targetId)) throw new Error('unavailable');
+        for (const [key, value] of pending) await existing.set(key, value);
+      }
+      pending.clear();
+      promoted = true;
+    } });
+    return { ...context, storage };
   }
 
   function removeRuntime(slotId: string) {
@@ -495,6 +537,10 @@ export function createLibraryHub(
 
   async function disconnect(slotId: string) {
     starting.get(slotId)?.controller.abort();
+    for (const [id, pending] of reauthenticating) if (pending.target.slotId === slotId) {
+      starting.get(id)?.controller.abort();
+      pendingDeviceSignIns.get(id)?.controller.abort();
+    }
     const runtime = runtimes.get(slotId);
     // Allow a late tuner allocation to be returned before destroying the provider.
     const deadline = runtime?.session.dispose && setTimeout(() => { void runtime.session.dispose?.(); }, 20_000);
@@ -609,6 +655,7 @@ export function createLibraryHub(
   }
 
   async function clearConnectionStorage(pluginId: string, slotId: string) {
+    reauthenticating.delete(slotId);
     if (mediaStore) return mediaStore.clearPluginStorage(pluginId, slotId);
     const storage = createScopedStorage(storageBackend, pluginId, slotId);
     await Promise.all((await storage.listKeys()).map(key => storage.delete(key)));
@@ -632,6 +679,25 @@ export function createLibraryHub(
         accountKind: session.accountKind,
         isApiKeyAdmin: session.isApiKeyAdmin,
       });
+      const renewal = reauthenticating.get(slotId);
+      if (input.reauthenticateSlotId) {
+        if (!renewal || renewal.target.slotId !== input.reauthenticateSlotId) throw new Error('unavailable');
+        const { target } = renewal;
+        if (target.serverId !== slot.serverId || target.userId !== slot.userId || target.address !== slot.address
+          || target.playable !== slot.playable || target.isApiKeyAdmin !== slot.isApiKeyAdmin) throw new Error('identity-mismatch');
+        const old = runtimes.get(target.slotId);
+        await stopPlayback(target.slotId);
+        if (closed || signal?.aborted || disconnecting.has(target.slotId)) throw new Error('unavailable');
+        await renewal.promote();
+        reauthenticating.delete(slotId);
+        const refreshed = { ...target, capabilities: slot.capabilities };
+        adminSnapshots.delete(target.slotId);
+        runtimes.set(target.slotId, { slot: refreshed, session });
+        if (!priorityOrder.includes(target.slotId)) priorityOrder.push(target.slotId);
+        try { await old?.session.dispose?.(); } catch { /* The replacement already owns the verified scope. */ }
+        flushWatchQueue();
+        return refreshed;
+      }
       await mediaStore?.upsertConnectionSlot(slot);
       if (signal?.aborted) {
         await mediaStore?.deleteConnectionSlot(slotId);
@@ -677,7 +743,7 @@ export function createLibraryHub(
     },
     async writePreference(name: PreferenceName, value: string | null) {
       checkPreference(name, value);
-      if (name === 'preferred_slot' && value !== null && !runtimes.has(value)) throw new Error('unavailable');
+      if (name === 'preferred_slot' && value !== null && !orderedSlots().some(slot => slot.slotId === value && isPersonalMediaSlot(slot))) throw new Error('unavailable');
       if (mediaStore) await mediaStore.writePreference(name, value);
       else if (value === null) await storageBackend.delete('library.' + name);
       else await storageBackend.set('library.' + name, value);
@@ -816,8 +882,7 @@ export function createLibraryHub(
       if (!plugin) throw new Error('response');
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
       const slotId = createId();
-      const address = connectionAddress(plugin.manifest, input.values);
-      const context = contextFor(plugin.manifest.id, slotId, input.deviceId, address);
+      const context = await beginAuthentication(plugin, slotId, input);
       try {
         const session = await plugin.connect(input.values, context);
         return await registerConnection(plugin, input, slotId, session, context.signal);
@@ -836,8 +901,8 @@ export function createLibraryHub(
         pending.challenge.expiresAtMs <= Date.now() ? cancelDeviceSignIn(id) : undefined));
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
       const id = createId();
-      const address = connectionAddress(plugin.manifest, input.values);
-      const context = contextFor(plugin.manifest.id, id, input.deviceId, address);
+      const context = await beginAuthentication(plugin, id, input);
+      const address = context.address;
       let challenge: SourceDeviceSignIn | undefined;
       try {
         challenge = await plugin.beginDeviceSignIn(input.values, context);
@@ -965,6 +1030,24 @@ export function createLibraryHub(
       return session.performAdminAction(actionId, values, snapshot.baselineSnapshot);
     },
 
+    async connectionOverview(): Promise<{
+      slots: ConnectionSlot[]; unavailable: string[]; activeSlotId?: string; preferredSlotId?: string;
+      merged: boolean; landing: 'home' | 'discovery' | 'administration' | 'welcome';
+    }> {
+      const [saved, selectedId, preferred, scope] = await Promise.all([
+        mediaStore ? mediaStore.listConnectionSlots() : orderedSlots(), mediaStore?.activeSlot(),
+        hub.readPreference('preferred_slot'), hub.readPreference('view_scope'),
+      ]);
+      const slots = saved.filter(slot => slot.enabled && enabledPlugins.has(slot.pluginId)).map(s => runtimes.get(s.slotId)?.slot ?? s);
+      const unavailable = slots.filter(s => !runtimes.has(s.slotId)).map(s => s.slotId);
+      const personal = slots.filter(isPersonalMediaSlot);
+      const preferredSlotId = personal.find(slot => slot.slotId === preferred)?.slotId ?? personal[0]?.slotId;
+      const selected = personal.find(slot => slot.slotId === (selectedId ?? activeSlotId)) ?? personal[0];
+      const discovery = slots.filter(slot => !slot.isApiKeyAdmin && !slot.playable);
+      const landing = personal.length ? 'home' : discovery.length ? 'discovery' : slots.length ? 'administration' : 'welcome';
+      return { slots, unavailable, preferredSlotId, activeSlotId: selected?.slotId ?? discovery[0]?.slotId ?? slots[0]?.slotId,
+        merged: personal.length > 1 && scope !== 'single', landing } as const;
+    },
     async listSlots(): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
       return { slots: orderedSlots(), activeSlotId };
     },

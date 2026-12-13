@@ -143,5 +143,9 @@ CREATE TRIGGER IF NOT EXISTS cleanup_connection_slot AFTER DELETE ON connection_
     DELETE FROM media_cache WHERE slot_id = OLD.slot_id;
     DELETE FROM watch_progress WHERE slot_id = OLD.slot_id;
     DELETE FROM plugin_storage WHERE plugin_id = OLD.plugin_id AND instance_slot_id = OLD.slot_id;
-    DELETE FROM library_preference WHERE name IN ('active_slot', 'preferred_slot') AND value = OLD.slot_id;
+    DELETE FROM library_preference WHERE name = 'active_slot' AND value = OLD.slot_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS cleanup_preferred_slot AFTER DELETE ON connection_slot BEGIN
+    DELETE FROM library_preference WHERE name = 'preferred_slot' AND value = OLD.slot_id;
 END;

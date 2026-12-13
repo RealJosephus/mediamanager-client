@@ -57,6 +57,7 @@ pub enum LibraryStorageRequest {
         playable: bool,
         is_api_key_admin: bool,
         capabilities: Option<Vec<String>>,
+        credentials: Option<std::collections::BTreeMap<String, String>>,
     },
     DeleteSlot {
         slot_id: String,
@@ -270,10 +271,30 @@ impl MediaStore {
                 playable,
                 is_api_key_admin,
                 capabilities,
+                credentials,
             } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 const MATCH: &str = "slot_id = ?1 AND plugin_id = ?2 AND server_id = ?3 AND user_id IS ?4
                     AND device_id = ?5 AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8 AND enabled = 1";
+                if let Some(values) = credentials.filter(|values| !values.is_empty()) {
+                    if capabilities.is_some() {
+                        return Err(Error::InvalidParameterName(
+                            "Conflicting connection update".into(),
+                        ));
+                    }
+                    for key in values.keys() {
+                        validate_key(key)?;
+                    }
+                    let count = self.0.execute(
+                        &format!("INSERT INTO plugin_storage(plugin_id, instance_slot_id, storage_key, value, updated_at)
+                            SELECT ?2, ?1, key, value, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM json_each(?9)
+                            WHERE EXISTS(SELECT 1 FROM connection_slot WHERE {MATCH})
+                            ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET
+                            value = excluded.value, updated_at = excluded.updated_at"),
+                        params![slot_id, plugin_id, server_id, user_id, device_id, address, playable, is_api_key_admin, json!(values).to_string()],
+                    )?;
+                    return Ok(Value::Bool(count == values.len()));
+                }
                 let exists =
                     match capabilities {
                         Some(values) => self.0.execute(
@@ -670,6 +691,15 @@ mod tests {
         assert_eq!(run(confirm.clone()), true);
         run(write.clone());
         assert_eq!(run(read.clone()), "current");
+        let mut renewal = confirm.clone();
+        renewal["credentials"] = json!({"session": "fresh", "options": "play"});
+        assert_eq!(run(renewal.clone()), true);
+        assert_eq!(run(read.clone()), "fresh");
+        renewal["userId"] = json!("stranger");
+        renewal["credentials"] = json!({"session": "different"});
+        assert_eq!(run(renewal), false);
+        assert_eq!(run(read.clone()), "fresh");
+        run(write.clone());
         confirm["capabilities"] = json!(["catalog"]);
         confirm["userId"] = json!("stranger");
         assert_eq!(run(confirm.clone()), false);

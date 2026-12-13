@@ -91,6 +91,7 @@ async function execute(command: LibraryRequest) {
     case 'readAdminResource': return hub.readAdminResource(...command.args);
     case 'browseAdminDirectory': return hub.browseAdminDirectory(...command.args);
     case 'performAdminAction': return hub.performAdminAction(...command.args);
+    case 'connectionOverview': return hub.connectionOverview();
     case 'listSlots': return hub.listSlots();
     case 'realtimeSlots': return hub.realtimeSlots();
     case 'listSyncGroups': return hub.listSyncGroups(...command.args);

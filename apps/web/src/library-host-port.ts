@@ -16,7 +16,7 @@ export type StorageCommand =
   | { operation: 'writeMusicQueue'; value: string }
   | { operation: 'listSlots' | 'activeSlot' | 'pluginEnabledStates' | 'listUnsyncedWatchProgress' | 'watchSyncDestinations' }
   | { operation: 'upsertSlot'; slot: ConnectionSlot }
-  | ({ operation: 'confirmConnection'; capabilities?: ConnectionSlot['capabilities'] }
+  | ({ operation: 'confirmConnection'; capabilities?: ConnectionSlot['capabilities']; credentials?: Readonly<Record<string, string>> }
     & Pick<ConnectionSlot, 'slotId' | 'pluginId' | 'serverId' | 'userId' | 'deviceId' | 'address' | 'playable' | 'isApiKeyAdmin'>)
   | { operation: 'deleteSlot' | 'setActiveSlot'; slotId: string }
   | { operation: 'swapPriorities'; first: string; second: string }
@@ -151,10 +151,10 @@ export function libraryServicesFromPort(port: MessagePort) {
     writeMusicQueue: value => call({ operation: 'writeMusicQueue', value }),
     listConnectionSlots: () => call({ operation: 'listSlots' }),
     upsertConnectionSlot: slot => call({ operation: 'upsertSlot', slot }),
-    confirmConnection: (slot, refreshCapabilities) => {
+    confirmConnection: (slot, refreshCapabilities, credentials) => {
       const { slotId, pluginId, serverId, userId, deviceId, address, playable, isApiKeyAdmin } = slot;
       return call<boolean>({ operation: 'confirmConnection', slotId, pluginId, serverId, userId, deviceId, address, playable,
-        isApiKeyAdmin, capabilities: refreshCapabilities ? slot.capabilities : undefined });
+        isApiKeyAdmin, credentials, capabilities: refreshCapabilities ? slot.capabilities : undefined });
     },
     deleteConnectionSlot: slotId => call({ operation: 'deleteSlot', slotId }),
     swapConnectionPriorities: (first, second) => call({ operation: 'swapPriorities', first, second }),

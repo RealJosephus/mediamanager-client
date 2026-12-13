@@ -150,11 +150,20 @@ export class ClientMediaStore {
   }
 
   /** A delayed plugin restore may refresh an existing account, but cannot recreate one after logout. */
-  async confirmConnection(slot: ConnectionSlot, refreshCapabilities: boolean): Promise<boolean> {
+  async confirmConnection(slot: ConnectionSlot, refreshCapabilities: boolean, credentials?: Readonly<Record<string, string>>): Promise<boolean> {
     const match = `slot_id = ?1 AND plugin_id = ?2 AND server_id = ?3 AND user_id IS ?4 AND device_id = ?5
       AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8 AND enabled = 1`;
     const params: SqlValue[] = [slot.slotId, slot.pluginId, slot.serverId, slot.userId ?? null,
       slot.deviceId, slot.address ?? null, slot.playable ? 1 : 0, slot.isApiKeyAdmin ? 1 : 0];
+    if (credentials && Object.keys(credentials).length) {
+      if (refreshCapabilities || Object.keys(credentials).some(key => !key || key.includes('::'))) throw new Error('Invalid credentials');
+      const written = await this.#db.query(
+        `INSERT INTO plugin_storage(plugin_id, instance_slot_id, storage_key, value, updated_at)
+         SELECT ?2, ?1, key, value, ?10 FROM json_each(?9) WHERE EXISTS(SELECT 1 FROM connection_slot WHERE ${match})
+         ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+         RETURNING storage_key`, [...params, JSON.stringify(credentials), this.#now()]);
+      return written.length === Object.keys(credentials).length;
+    }
     const rows = refreshCapabilities
       ? await this.#db.query(`UPDATE connection_slot SET capabilities_json = ?9 WHERE ${match} RETURNING slot_id`,
         [...params, JSON.stringify(slot.capabilities)])

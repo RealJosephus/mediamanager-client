@@ -328,6 +328,65 @@ test('a provider cannot change the credential kind of a persisted identity durin
   await restored.release();
 });
 
+test('renewal preserves scoped data and checks the account before admitting any new credential writes', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  let restored = false;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'renew-test', name: 'Test', slot: 'source', version: '1', sourceCapabilities: ['catalog', 'playback'] },
+    async connect(values, context) {
+      await context.storage.set('session', String(values.credential));
+      await context.storage.set('auxiliary', String(values.user));
+      return { userId: String(values.user), serverName: 'Server', serverId: 'original', playable: true, async signOut() {} };
+    },
+    async restore(context) {
+      if (!restored) throw new Error('unauthorized');
+      return { userId: String(await context.storage.get('auxiliary')), serverName: 'Server',
+        serverId: 'original', playable: true, async signOut() {} };
+    },
+  };
+  const make = () => createLibraryHub([plugin], '1', { mediaStore });
+  const first = make();
+  const login = { pluginId: 'renew-test', deviceId: 'device', values: { user: 'one', credential: 'original' } };
+  const one = await first.connectSlot(login);
+  assert.equal((await first.connectionOverview()).merged, false);
+  await first.connectSlot({ ...login, values: { user: 'two', credential: 'other' } });
+  assert.equal((await first.connectionOverview()).merged, true);
+  await first.selectSlot(one.slotId);
+  await first.writePreference('preferred_slot', one.slotId);
+  await first.writePreference('view_scope', 'single');
+  const scope = mediaStore.scopedPluginStorage(one.pluginId, one.slotId);
+  await scope.set('reader', 'bookmark');
+  await first.release();
+  const second = make();
+  await second.restorePersistedState();
+  const stale = await second.connectionOverview();
+  assert.equal(stale.unavailable.length, 2);
+  assert.equal(stale.landing, 'home');
+  assert.equal(stale.activeSlotId, one.slotId);
+  assert.equal(stale.preferredSlotId, one.slotId);
+  assert.equal(stale.merged, false);
+  const retry = (user: string) => second.connectSlot({ ...login, values: { user, credential: 'fresh' }, reauthenticateSlotId: one.slotId });
+  await assert.rejects(retry('two'), /identity-mismatch/);
+  assert.equal(await scope.get('session'), 'original');
+  assert.equal(await scope.get('auxiliary'), 'one');
+  const renewed = await retry('one');
+  assert.equal(renewed.slotId, one.slotId);
+  assert.equal(await scope.get('session'), 'fresh');
+  assert.equal(await scope.get('reader'), 'bookmark');
+  assert.equal((await second.connectionOverview()).slots.length, 2);
+  assert.equal((await second.connectionOverview()).unavailable.length, 1);
+  await second.release();
+  restored = true;
+  const last = make();
+  await last.restorePersistedState();
+  assert.equal((await last.connectionOverview()).unavailable.length, 0);
+  assert.equal((await last.listSlots()).activeSlotId, one.slotId);
+  await last.removeSlot(one.slotId);
+  assert.equal(await last.readPreference('preferred_slot'), null);
+  assert.notEqual((await last.connectionOverview()).preferredSlotId, one.slotId);
+  await last.release();
+});
+
 test('playback and favorites reach only the originating service and the selected durable watch hub', async t => {
   const sqlite = await libraryDatabase(t);
   const plugins = await discoverPluginsFromDisk();
