@@ -4,9 +4,10 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
 import { ChoiceMenu } from './selection-controls';
+import { TrackDelayField } from './playback-tracks';
 
-export function NativeTrackMenus({ revision, tracks, onRead }: {
-  revision: number; tracks: readonly PlaybackTrack[]; onRead(list: PlaybackTracks): void;
+export function NativeTrackMenus({ revision, media, onRead }: {
+  revision: number; media?: PlaybackTracks; onRead(list: PlaybackTracks): void;
 }) {
   const t = useMessages();
   const [error, setError] = useState('');
@@ -32,8 +33,10 @@ export function NativeTrackMenus({ revision, tracks, onRead }: {
     } catch (reason) { if (active.current) setError(String(reason)); }
     finally { if (active.current) setBusy(false); }
   }
+  const tracks = media?.tracks ?? [];
+  const delay = (kind: TrackKind, milliseconds: number) => invoke<void>('playback_track_delay', { revision, kind, milliseconds });
   const audio = tracks.filter(track => track.kind === 'audio'), subtitles = tracks.filter(track => track.kind === 'subtitle');
-  if (audio.length < 2 && !subtitles.length && !error) return null;
+  if (!audio.length && !subtitles.length && !error) return null;
   const choice = (track: PlaybackTrack) => ({ value: track.id, label: mediaTrackLabel(track, track.id) });
   return <details className="native-tracks">
     <summary>{t('player:audioAndSubtitles')}</summary>
@@ -43,6 +46,8 @@ export function NativeTrackMenus({ revision, tracks, onRead }: {
       {subtitles.length > 0 && <ChoiceMenu label={t('player:subtitleTrack')} disabled={busy}
         choices={[{ value: 0, label: t('common:off') }, ...subtitles.map(choice)]}
         value={subtitles.find(track => track.selected)?.id ?? 0} onChange={id => void select('subtitle', id)} />}
+      {audio.length > 0 && <TrackDelayField value={media?.audioDelayMs ?? 0} write={ms => delay('audio', ms)} />}
+      {subtitles.length > 0 && <TrackDelayField subtitle value={media?.subtitleDelayMs ?? 0} write={ms => delay('subtitle', ms)} />}
       {error && <div><p role="alert">{error}</p><button type="button" className="secondary"
         onClick={() => setAttempt(n => n + 1)}>{t('common:retry')}</button></div>}
     </fieldset>

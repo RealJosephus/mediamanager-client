@@ -45,6 +45,14 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .audio-options .choice-trigger { max-width: 100%; }
 .audio-options .choice-trigger span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .audio-options input { width: 6rem; margin-inline-start: .5rem; }
+.track-delay, .track-delay label, .track-delay-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-width: 0; }
+.track-delay { margin-block: 8px; }
+.track-delay label { color: inherit; }
+.track-delay .secondary, .track-delay input { border: 1px solid var(--color-line); border-radius: 8px; min-height: 44px; padding: 6px 10px; font-variant-numeric: tabular-nums; }
+.track-delay input { width: 8rem; max-width: 100%; margin-inline-start: 0; font-size: 16px; }
+.track-delay .error { width: 100%; margin: 0; }
+.native-tracks .track-delay { margin-block: 16px; }
+.track-delay-actions .secondary { min-width: 44px; }
 .empty { max-width: 720px; margin: clamp(75px, 20dvh, 240px) auto 0; text-align: center; }
 .empty-symbol { display: grid; place-items: center; margin: 0 auto 28px; width: 68px; height: 68px; background: #1a1a1c; border-radius: 16px; }
 .empty-symbol svg { width: 32px; height: 32px; }

@@ -106,6 +106,10 @@ pub struct PlaybackTrack {
 pub struct PlaybackTracks {
     pub revision: u64,
     pub tracks: Vec<PlaybackTrack>,
+    #[serde(rename = "audioDelayMs", skip_serializing_if = "Option::is_none")]
+    pub audio_delay_ms: Option<i32>,
+    #[serde(rename = "subtitleDelayMs", skip_serializing_if = "Option::is_none")]
+    pub subtitle_delay_ms: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manifest: Option<Manifest>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -734,9 +738,16 @@ impl<S> NativePlayer<S> {
         }
         let mut tracks = self.track_entries();
         let manifest = self.manifest(&mut tracks);
+        let delay_ms = |name| {
+            let seconds = self.property(name)?.parse::<f64>().ok()?;
+            (seconds.is_finite() && seconds.abs() <= 100.0)
+                .then(|| (seconds * 1000.0).round() as i32)
+        };
         PlaybackTracks {
             revision,
             tracks,
+            audio_delay_ms: delay_ms(c"audio-delay"),
+            subtitle_delay_ms: delay_ms(c"sub-delay"),
             manifest,
             chapters,
         }

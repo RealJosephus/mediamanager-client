@@ -481,7 +481,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         disabled={disabled} select={quality => void switchStream({ quality })}
         selectLocal={id => { if (rendition) changeTrack(() => rendition.select(id)); }} />}
       {player.captions && <SubtitleTracks captions={player.captions} select={changeTrack} delay={subtitleDelay}
-        onDelay={setSubtitleDelay} onError={trackError} />}
+        onDelay={setSubtitleDelay} />}
       <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />
     </>;
   const message = error ?? (player?.nativeDisplay?.headsetViewFailed ? 'library:playError' : undefined);

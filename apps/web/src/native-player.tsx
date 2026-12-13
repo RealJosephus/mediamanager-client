@@ -199,7 +199,7 @@ export function NativePlayerApp() {
       }
     }}>
       {state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
-        tracks={media?.tracks ?? []} onRead={setTrackList} /> : null}
+        media={media} onRead={setTrackList} /> : null}
       <StatisticsPanel read={readNativeStatistics} />
       <PlaybackFilterControls key={'filters-' + state.trackRevision} target={filterTarget} />
       <VideoShaderControls host={nativeHost} key={'shader-' + state.trackRevision} target={shaderTarget} />

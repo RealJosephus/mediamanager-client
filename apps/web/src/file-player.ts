@@ -172,8 +172,10 @@ function videoCaptions(video: HTMLVideoElement, signal: AbortSignal): FilePlayba
     delay(milliseconds) {
       if (!Number.isFinite(milliseconds)) throw new RangeError(t('player:invalidSubtitleDelay'));
       if (milliseconds / 1000 === seconds) return;
+      const saved = seconds;
       seconds = milliseconds / 1000;
-      list.forEach(apply);
+      try { list.forEach(apply); }
+      catch (reason) { seconds = saved; list.forEach(apply); throw reason; }
     } };
 }
 
@@ -191,10 +193,13 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
     async delay(milliseconds) {
       if (!Number.isFinite(milliseconds)) throw new RangeError(t('player:invalidSubtitleDelay'));
       const next = Math.round(milliseconds);
+      const saved = player.getSubtitleDelay();
+      if (next !== saved) {
+        player.setSubtitleDelay(next);
+        try { if (enabled) await player.setSubtitleEnable(true); }
+        catch (reason) { player.setSubtitleDelay(saved); throw reason; }
+      }
       desiredDelay = next;
-      if (next === player.getSubtitleDelay()) return;
-      player.setSubtitleDelay(next);
-      if (enabled) await player.setSubtitleEnable(true);
     },
     async select(id) {
       if (enabled && id !== -1 && player.getSelectedSubtitleStreamId() === id) return;

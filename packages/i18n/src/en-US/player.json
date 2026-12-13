@@ -134,5 +134,10 @@
   "dismissSkip": "Dismiss skip prompt",
   "backSeconds": "Back {value} s",
   "forwardSeconds": "Forward {value} s",
-  "seekRemoteKeys": "Press left or right to preview, select to seek, or back to cancel."
+  "seekRemoteKeys": "Press left or right to preview, select to seek, or back to cancel.",
+  "delayRange": "Enter a whole number from −100000 to 100000 ms.",
+  "delayFailed": "Could not apply the delay. The previous setting was restored.",
+  "resetDelay": "Reset to zero",
+  "delayDown": "Decrease by {value} ms",
+  "delayUp": "Increase by {value} ms"
 }

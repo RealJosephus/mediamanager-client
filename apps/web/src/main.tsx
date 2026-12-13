@@ -269,8 +269,7 @@ function PlayerApp() {
           <ChoiceMenu<number> label={t('player:audioSource')} hideLabel value={audioIndex}
             choices={[{ value: -1, label: t('player:originalAudio') }, ...title.companions.map((item, i) => ({ value: i, label: item.input.name }))]}
             onChange={next => void changeSource(next)} /></fieldset>}
-        {captions && <SubtitleTracks captions={captions} select={changeTrack} delay={subtitleDelay} onDelay={setSubtitleDelay}
-          onError={reason => setError(String(reason))} />}
+        {captions && <SubtitleTracks captions={captions} select={changeTrack} delay={subtitleDelay} onDelay={setSubtitleDelay} />}
         <AudioTracks audio={audio} select={changeTrack} delay={delay} onDelay={setDelay} disabled={phase === 'opening'}
           more={hasUnlistedAudio ? { loading: loadingAudioTracks, open: () => void reopen(audioIndex, true) } : undefined} />
         {error && <p role="alert" className="error">{error}</p>}</section>

@@ -126,7 +126,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
     {player && <PlaybackFilterControls target={player.filterTarget} />}
     {player && <VideoShaderControls host={source.host} target={player.shaderTarget} scope={item.slotId} />}
     {player?.captions && <SubtitleTracks captions={player.captions} select={control} delay={subtitleDelay}
-      onDelay={setSubtitleDelay} onError={() => setError(t('library:trackError'))} />}
+      onDelay={setSubtitleDelay} />}
     <AudioTracks audio={player?.audio} select={control} delay={audioDelay} onDelay={setAudioDelay} />
   </>;
   const panels = player && <>

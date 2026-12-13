@@ -60,6 +60,8 @@ export const messageFields = {
   'player:milliseconds': ["value"],
   'player:serverDirectStream': ["format"],
   'player:serverTranscode': ["format"],
+  'player:delayDown': ["value"],
+  'player:delayUp': ["value"],
   'player:backSeconds': ["value"],
   'player:forwardSeconds': ["value"],
   'player:outputMode': ["mode"],

@@ -223,9 +223,14 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     },
     async delay(value) {
       if (!Number.isFinite(value)) throw new RangeError(t('player:invalidSubtitleDelay'));
-      milliseconds = value;
-      await original?.delay(value);
-      await overlay?.delay(value);
+      try {
+        await original?.delay(value);
+        await overlay?.delay(value);
+        milliseconds = value;
+      } catch (reason) {
+        await Promise.allSettled([async () => original?.delay(milliseconds), async () => overlay?.delay(milliseconds)].map(reset => reset()));
+        throw reason;
+      }
     },
   }, async destroy() {
     signal.removeEventListener('abort', abort);

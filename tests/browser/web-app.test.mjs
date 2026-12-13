@@ -379,6 +379,11 @@ test('switches native tracks by kind and discards late results after reopening t
         if (window.delayTracks && revision === 1) await new Promise(resolve => { window.releaseTracks = resolve; });
         return result;
       }
+      if (name === 'playback_track_delay') {
+        (window.delayRequests ??= []).push(args);
+        if (args.revision !== window.trackRevision || args.milliseconds === 91) throw Error('Rejected');
+        return;
+      }
       if (name === 'select_playback_track') {
         window.trackRequests.push(args);
         if (args.revision !== window.trackRevision) throw Error('Stale movie');
@@ -408,6 +413,25 @@ test('switches native tracks by kind and discards late results after reopening t
     { revision: 1, kind: 'audio', id: 2 }, { revision: 1, kind: 'subtitle', id: 0 },
   ]);
   assert.equal(await page.evaluate(() => window.trackReads), 3);
+  const audioDelay = page.getByRole('spinbutton', { name: 'Audio delay (ms)' });
+  const captionDelay = page.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
+  await audioDelay.fill('41');
+  await audioDelay.locator('xpath=../..').getByRole('button', { name: 'Increase by 50 ms' }).click();
+  await page.getByRole('alert').filter({ hasText: 'Could not apply the delay' }).waitFor();
+  assert.equal(await audioDelay.inputValue(), '41');
+  await captionDelay.fill('-100001');
+  await page.getByRole('alert').filter({ hasText: 'whole number' }).waitFor();
+  await captionDelay.fill('-99999');
+  const controls = captionDelay.locator('xpath=../..');
+  await controls.getByRole('button', { name: 'Decrease by 50 ms' }).click();
+  assert.equal(await captionDelay.inputValue(), '-100000');
+  assert.equal(await controls.getByRole('button', { name: 'Decrease by 50 ms' }).isDisabled(), true);
+  await controls.getByRole('button', { name: 'Reset to zero' }).click();
+  assert.deepEqual(await page.evaluate(() => window.delayRequests), [
+    { revision: 1, kind: 'audio', milliseconds: 41 }, { revision: 1, kind: 'audio', milliseconds: 91 },
+    { revision: 1, kind: 'subtitle', milliseconds: -99999 }, { revision: 1, kind: 'subtitle', milliseconds: -100000 },
+    { revision: 1, kind: 'subtitle', milliseconds: 0 },
+  ]);
   await page.evaluate(() => { window.delayTracks = true; });
   await page.getByRole('button', { name: 'Subtitle track Off' }).click();
   await page.getByRole('option', { name: 'Track 1 · English' }).click();
@@ -1497,7 +1521,9 @@ test('opens local media online and offline and loads the pinned engine only for 
       const track = document.querySelector('video').textTracks[0];
       return track.cues[0].startTime === -0.8 && track.activeCues[0]?.text === 'Opening caption';
     });
-    await delay.fill('0');
+    await group.getByRole('button', { name: 'Increase by 50 ms' }).click();
+    await page.waitForFunction(() => document.querySelector('video').textTracks[0].cues[0].startTime === -0.75);
+    await group.getByRole('button', { name: 'Reset to zero' }).click();
     await page.waitForFunction(() => document.querySelector('video').textTracks[0].cues[0].endTime === 18);
     const blob = await page.locator('track').getAttribute('src');
     await chooseTrack(group, 'Off');
