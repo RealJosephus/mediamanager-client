@@ -27,8 +27,9 @@ function address(input) {
   return url.href;
 }
 
-export function openWorkspace(_values, context) {
+export function openWorkspace(values, context) {
   return siteWorkspace({
+    initialMedia: values.initialMedia,
     title: 'Bilibili', following: 'Following', phone: 'hybrid-watch', address, layout,
     links: mode => ({
       home, following: 'https://t.bilibili.com/', history: home + 'history', account: 'https://space.bilibili.com/',

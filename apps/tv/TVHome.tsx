@@ -21,6 +21,7 @@ import type { openLibrary } from './library';
 type Page = CatalogRoute | 'libraries' | 'settings';
 export type HomeLocation = { path: Page[]; selection?: string };
 type Props = {
+  plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
   preferredRef: TVCardActions['preferredRef'];
   lists: ReturnType<typeof useListNavigation>;
   hub: Awaited<ReturnType<typeof openLibrary>>; home: LibraryHome; merged: boolean;
@@ -220,7 +221,7 @@ export function TVHome(props: Props) {
             <Action label={t('library:continueWatching')} press={() => props.shelf('resume')} />
             <Action label={t('library:nextUp')} press={() => props.shelf('next')} />
           </View>
-        </ScrollView> : page ? <TVCatalog key={JSON.stringify(page)} route={page} home={catalog} hub={hub} actions={actions} insets={insets} />
+        </ScrollView> : page ? <TVCatalog key={JSON.stringify(page)} route={page} home={catalog} hub={hub} plugins={props.plugins} actions={actions} insets={insets} />
         : <ScrollView contentContainerStyle={{ gap: 12, paddingVertical: 8 }}>
           {!!candidates.length && <Spotlight items={candidates} preview={preview} actions={actions} />}
           <View className="flex-row flex-wrap gap-3 items-center px-2">

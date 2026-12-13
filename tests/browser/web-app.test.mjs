@@ -2211,6 +2211,27 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   assert.equal(await page.evaluate(() => window.operations.filter(r => r.operation === 'open').length), 2);
   await page.keyboard.press('Escape');
   await button('Spaces').waitFor();
+  await page.keyboard.press('Control+k');
+  const query = page.getByRole('searchbox', { name: 'Search your library' });
+  await query.fill('https://www.youtube.com.invalid/watch?v=XYZ01234567');
+  await query.press('Enter');
+  await page.getByText('This link cannot be opened by an enabled source.').waitFor();
+  const link = 'https://youtu.be/XYZ01234567?t=42';
+  await query.fill(link);
+  await query.press('Enter');
+  const openVideo = page.getByRole('button', { name: /Open in YouTube/ });
+  await openVideo.waitFor();
+  const online = page.getByRole('button', { name: /Online video/ });
+  await online.click();
+  await openVideo.waitFor({ state: 'detached' });
+  await online.click();
+  assert.equal(await page.evaluate(() => window.operations.filter(r => r.operation === 'open').length), 2);
+  await openVideo.click();
+  await bar.waitFor();
+  assert.equal((await last('open')).url, 'https://www.youtube.com/watch?t=42&v=XYZ01234567');
+  await page.keyboard.press('Escape');
+  await openVideo.waitFor();
+  assert.equal(await query.inputValue(), link);
   assert.deepEqual(errors, []);
 });
 

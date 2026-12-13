@@ -84,7 +84,8 @@ export function NativePlayerApp() {
   const [error, setError] = useState(''), [immersive, setImmersive] = useState(false);
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
   const [entries, setEntries] = useState<ReturnType<WorkspaceCatalog['list']>>([]);
-  const [workspace, setWorkspace] = useState<string>();
+  const [workspace, setWorkspace] = useState<{ id: string; initialMedia?: string }>();
+  function openWorkspace(id: string, initialMedia?: string) { setWorkspace({ id, initialMedia }); }
   const [download, setDownload] = useState<{ resume(): Promise<void> }>();
   const [reading, setReading] = useState<File | DownloadBook>();
   const [streamModalOpen, setStreamModalOpen] = useState(false);
@@ -184,7 +185,7 @@ export function NativePlayerApp() {
     activeLocalLabel: state.title ?? undefined,
     localError: error || undefined,
     workspaces: entries,
-    onOpenWorkspace: (id: string) => setWorkspace(id),
+    onOpenWorkspace: openWorkspace,
     onToggleWorkspacePlugin: catalog ? async (id: string, enabled: boolean) => {
       await catalog.enable(id, enabled);
       setEntries(catalog.list());
@@ -220,14 +221,14 @@ export function NativePlayerApp() {
     </header>
     <ServerLibrary foreground={libraryActive} connectOnEntry={connectOnEntry} openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
       spaces={catalog && entries.length ? <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
-        open={setWorkspace} onChange={setEntries} onError={setError} /> : undefined}
+        open={openWorkspace} onChange={setEntries} onError={setError} /> : undefined}
       quickStart={<section><Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('home:local')}</p>
         <button className="primary" disabled={switching} onClick={chooseNativeFile}>{t('player:openFile')}</button>
         <BookPicker select={setReading} disabled={switching} />
         {error && <p role="alert" className="error">{error}</p>}
       </section>} />
   </main>
-  {workspace && catalog && <BackScope active={workspaceVisible}><WorkspaceStage catalog={catalog} pluginId={workspace} style={safeArea}
+  {workspace && catalog && <BackScope active={workspaceVisible}><WorkspaceStage catalog={catalog} pluginId={workspace.id} initialMedia={workspace.initialMedia} style={safeArea}
     suspended={!!download || !!reading} onRead={setReading} onPlay={resume => { setError(''); setDownload({ resume }); }}
     onLeave={() => setWorkspace(undefined)} /></BackScope>}
   {reading && <LocalReader host={nativeHost} file={reading} back={() => setReading(undefined)} />}
@@ -257,7 +258,7 @@ export function NativePlayerApp() {
           {t('player:pictureInPicture')}</button>}
       </>} /> : <header className="native-header"><Brand />
       {!download && catalog && <WorkspaceMenu direct catalog={catalog} disabled={switching} entries={entries}
-        open={setWorkspace} onChange={setEntries} onError={setError} />}
+        open={openWorkspace} onChange={setEntries} onError={setError} />}
       {files}
     </header>}
     {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}

@@ -2,7 +2,9 @@ import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, type LibraryHome } from '@mediamanager/app-state/home';
-import { localSearchId, useSearchScope } from '@mediamanager/app-state/search-scope';
+import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
+import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
+import { useShellActions } from './shell-bar';
 import { SearchSources } from './search-sources';
 import { downloadChannel, type DownloadItem } from './offline-media';
 import { mediaGrid } from '@mediamanager/design-tokens';
@@ -40,9 +42,16 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground }
   const [failed, setFailed] = useState(false);
   const items = useRef<HTMLDivElement>(null), next = useRef<HTMLButtonElement>(null), input = useRef<HTMLInputElement>(null);
   const timer = useRef<number>(undefined), composing = useRef(false), anchor = useRef<{ id: string; top: number }>(undefined);
-  const invalidLink = search && /(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(term);
+  const shell = useShellActions();
   const hasLocal = !!actions.localItems || !!actions.offline?.slots.length;
-  const scope = useSearchScope(actions.source, home.scope.slots, hasLocal, search && foreground);
+  const scope = useSearchScope(actions.source, home.scope.slots, hasLocal, search && foreground, shell.workspaces);
+  const media = search && term ? scope.sites.flatMap(site => {
+    const match = matchMediaLink(site.manifest.mediaLinks, term);
+    return match ? [{ site, ...match }] : [];
+  }) : [];
+  const direct = media.filter(item => scope.selected.includes(workspaceSearchId(item.site.id)));
+  const link = search && (isMediaAddress(term) || !!media.length);
+  const invalidLink = link && !direct.length;
   const local = search && scope.selected.includes(localSearchId);
   const libraryAccounts = search ? home.accounts.filter(a => scope.selected.includes(a.slot.slotId)) : home.accounts;
   const groups = [...new Set(libraryAccounts.flatMap(a => a.model.search?.groups ?? []))];
@@ -50,8 +59,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground }
     if (!groups.includes(kind) && (actions.localItems?.some(item => !!item.book === (kind === 'books')) || kind === 'videos' && actions.offline)) groups.push(kind);
   }
   const activeGroup = group && groups.includes(group) ? group : undefined;
-  const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup, text: term, limit: 48, letter,
-    sourceIds: search ? scope.selected : undefined }, foreground);
+  const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
+    text: link ? undefined : term, limit: 48, letter, sourceIds: link ? [] : search ? scope.selected : undefined }, foreground);
   const offlineKey = JSON.stringify(local && foreground ? actions.offline?.slots ?? [] : []);
   const [stored, setStored] = useState<{ key: string; items: DownloadItem[]; failed: string[] }>();
   const [attempt, retryLocal] = useState(0);
@@ -71,7 +80,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground }
     void read();
     return () => { active = false; channel?.close(); };
   }, [offlineKey, actions.source, attempt]);
-  const localItems = local && term && !invalidLink ? [...actions.localItems ?? [],
+  const localItems = local && term && !link ? [...actions.localItems ?? [],
     ...(stored?.key === offlineKey ? stored.items : []).map(item => ({ key: JSON.stringify([item.slotId, item.itemId, item.versionId]),
       book: false, title: item.title, open: () => actions.offline?.open(item) }))].filter(item =>
       (!activeGroup || activeGroup === (item.book ? 'books' : 'videos')) && item.title.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
@@ -162,10 +171,16 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground }
         <button className="primary" aria-label={t('library:search')}><Icon name="search" /></button>
       </form>
       <SearchSources scope={scope} local={hasLocal} />
+      {direct.map(({ site, id, input }) => <button type="button" className="media-link-result" key={site.id}
+        disabled={actions.busy || draft.trim() !== term || !shell.onOpenWorkspace}
+        onClick={() => shell.onOpenWorkspace?.(site.id, input)}>
+        <Icon name="online-video" /><span>{t('catalog:openIn', { name: site.name })}</span>
+        <bdi dir="ltr">{id}</bdi><Icon name="forward" size={18} />
+      </button>)}
       {localItems.length > 0 && <section><h2>{t('catalog:localFiles')}</h2><div className="local-search-results">{localItems.map(item =>
         <button key={item.key} className="secondary" onClick={item.open}><Icon name={item.book ? 'book-open' : 'film'} /><bdi>{item.title}</bdi></button>)}</div></section>}
       {stored?.key === offlineKey && stored.failed.length > 0 && <p role="alert">{t('library:downloadError')} <button onClick={() => retryLocal(n => n + 1)}>{t('common:retry')}</button></p>}
-      {term && !invalidLink && <nav className="catalog-tabs">
+      {term && !link && <nav className="catalog-tabs">
         <button aria-pressed={!activeGroup} onClick={() => choose(undefined)}>{t('catalog:all')}</button>
         {groups.map(key => <button key={key} aria-pressed={activeGroup === key} onClick={() => choose(key)}>{t(`catalog:${key}` as const)}</button>)}
       </nav>}
@@ -213,7 +228,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground }
         <div className="card-art" /></div>)}
     </div>}
     {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: slot.serverName })} <button onClick={actions.refresh}>{t('common:retry')}</button></p>)}
-    {!invalidLink && !loading && !localItems.length && !pages.entries.length && !pages.failed.length && !home.pending.length && <p role="status">
+    {!link && !loading && !localItems.length && !pages.entries.length && !pages.failed.length && !home.pending.length && <p role="status">
       {t(search && !scope.selected.length ? 'catalog:selectSources' : search && !groups.length && !local ? 'catalog:noSource' : search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint)
         ? 'catalog:shortTerm' : term ? 'home:noResults' : 'home:empty')}</p>}
     {pages.failed.map(target => <div role="alert" key={target.id} className="catalog-notice">

@@ -1,4 +1,4 @@
-import type { SourceCardPage, SourceLibraryRequest, SourceLibraryKind, SourceLibraryTab, SourceSearchGroup } from '@mediamanager/plugin-sdk';
+import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { appendCards, cardKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
 
@@ -7,7 +7,18 @@ export type CatalogRoute = { type: 'search' } | { type: 'category'; kind: Source
 export type CatalogConditions = {
   tab?: SourceLibraryTab; sort?: SourceLibraryRequest['sort']; descending?: boolean; filters?: SourceLibraryRequest['filters'];
   text?: string; group?: SourceSearchGroup; sourceIds?: readonly string[]; letter?: string; limit: number;
+  identifiers?: readonly { pluginId: string; id: string }[];
 };
+
+export function catalogIdentifiers(text: string, plugins: readonly {
+  id: string; enabled: boolean; mediaLinks?: readonly MediaLinkRule[];
+}[]) {
+  const matches = plugins.flatMap(plugin => {
+    const match = plugin.enabled && matchMediaLink(plugin.mediaLinks, text);
+    return match ? [{ pluginId: plugin.id, id: match.id }] : [];
+  });
+  return matches.length || isMediaAddress(text) ? matches : undefined;
+}
 export function catalogTarget({ card, slot }: CatalogCard, views: readonly CatalogView[], from?: CatalogRoute): CatalogRoute | undefined {
   const available = views.filter(item => item.slot.slotId === slot.slotId);
   const local = from?.type === 'library' ? available.find(item => item.view.id === from.viewId)
@@ -48,6 +59,7 @@ interface Cursor extends SourceCardPage {
 }
 interface Target extends AccountHome {
   id: string;
+  identifier?: string;
   view?: CatalogView['view'];
   tab?: SourceLibraryTab;
 }
@@ -66,9 +78,10 @@ export function acceptPage(cursor: Cursor | undefined, page: SourceCardPage, off
 export function libraryTargets(route: CatalogRoute, home: Pick<LibraryHome, 'accounts' | 'views'>, options: CatalogConditions): Target[] {
   if (route.type === 'search') return home.accounts.flatMap(account => {
     const search = account.model.search;
+    const identifier = options.identifiers?.find(item => item.pluginId === account.slot.pluginId)?.id;
     if (options.sourceIds && !options.sourceIds.includes(account.slot.slotId) || !search || !search.groups.length || options.group && !search.groups.includes(options.group) ||
-      !options.text && search.empty === 'none' || options.text?.includes('//')) return [];
-    return [{ ...account, id: JSON.stringify([account.slot.slotId, account.model.revision]) }];
+      !options.text && !identifier && search.empty === 'none' || options.identifiers && !identifier || isMediaAddress(options.text ?? '')) return [];
+    return [{ ...account, identifier, id: JSON.stringify([account.slot.slotId, account.model.revision]) }];
   });
   return routeViews(route, home).flatMap(entry => {
     const tab = options.tab ? entry.view.tabs.find(tab => normalizedTab(tab, entry.view.kind) === options.tab) : entry.view.defaultLandingTab;
@@ -113,7 +126,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     pending.add(id);
     put({ ...before, loading: true, failed: undefined });
     const read = route.type === 'search' ? client.searchCatalog(slotId, model.revision,
-      { group: options.group, text: options.text ?? '', offset, limit: size })
+      { group: options.group, text: target.identifier ?? options.text ?? '', offset, limit: size })
       : client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset, limit: size,
         parentId: route.type === 'library' ? route.parentId : undefined, sort: options.sort, descending: options.descending,
         filters: { ...options.filters, ...route.type === 'library' && route.filters },

@@ -4,6 +4,9 @@ import { appendCards, homeRows, homeSlots, populateRows, type AccountHome, type 
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
+import { catalogIdentifiers, libraryTargets } from '../../packages/app-state/src/catalog.ts';
+import { readFile } from 'node:fs/promises';
+import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
 
 test('overlapping search groups retain independent selections and explicit source overrides', async () => {
   const slots = ['a', 'b', 'c'].map(id => ({ ...account(id).slot, capabilities: ['search'] as const }));
@@ -19,8 +22,43 @@ test('overlapping search groups retain independent selections and explicit sourc
   assert.deepEqual(searchSources(all.members, groups, [group.id], { b: false, a: true }), ['a', 'c']);
   assert.deepEqual(searchSources(['a', 'c'], groups, [group.id], { b: true }), ['c']);
   await assert.rejects(open().saveSearchGroup({ ...group, members: ['removed'] }));
+  await assert.rejects(open().saveSearchGroup({ ...group, members: ['workspace:../foreign'] }));
+  const mixed = { ...group, members: ['local-files', 'workspace:site-example', 'b', 'b'] };
+  await open().saveSearchGroup(mixed);
+  const saved = await open().searchGroups();
+  assert.deepEqual(saved[0]?.members, mixed.members.slice(0, 3));
+  assert.deepEqual(searchSources(['local-files', 'b'], saved, [mixed.id], {}), ['local-files', 'b']);
   await open().removeSearchGroup(group.id);
   assert.deepEqual(await open().searchGroups(), []);
+  await store.set(group.id, JSON.stringify({ ...group, members: null }));
+  await assert.rejects(open().searchGroups(), /invalid-group/);
+});
+
+test('a pasted video link addresses only a selected resolver by public identifier', async () => {
+  const document = JSON.parse(await readFile('packages/plugins/source-bilibili-api/manifest.json', 'utf8'));
+  const check = validatePluginManifest(document);
+  assert.ok(check.valid);
+  const plugin = { ...check.manifest, enabled: true };
+  const source = account('tv'), library = account('library');
+  source.slot = { ...source.slot, pluginId: plugin.id };
+  for (const row of [source, library]) row.model.search = { groups: ['videos'], empty: 'recent', shortTermHint: false };
+  const home = { accounts: [library, source], views: [] };
+  const link = 'https://www.bilibili.com/video/BV1abcd12345/?share=private#time';
+  const options = { limit: 48, identifiers: catalogIdentifiers(link, [plugin]) };
+  assert.deepEqual(options.identifiers, [{ pluginId: plugin.id, id: 'BV1abcd12345' }]);
+  const targets = libraryTargets({ type: 'search' }, home, options);
+  assert.deepEqual(targets.map(t => [t.slot.slotId, t.identifier]), [['tv', 'BV1abcd12345']]);
+  assert.deepEqual(libraryTargets({ type: 'search' }, home, { ...options, sourceIds: ['library'] }), []);
+  assert.deepEqual(libraryTargets({ type: 'search' }, home, { limit: 48, text: link }), []);
+  assert.deepEqual(catalogIdentifiers(link, [{ ...plugin, enabled: false }]), []);
+  assert.deepEqual(catalogIdentifiers('av123', [plugin]), [{ pluginId: plugin.id, id: 'av123' }]);
+  for (const text of ['https://b23.tv/abc', 'https://www.bilibili.com/bangumi/play/ep123', 'https://video.test/path']) {
+    const identifiers = catalogIdentifiers(text, [plugin]);
+    assert.deepEqual(identifiers, []);
+    assert.deepEqual(libraryTargets({ type: 'search' }, home, { limit: 48, identifiers }), []);
+  }
+  assert.equal(catalogIdentifiers('nature', [plugin]), undefined);
+  assert.equal(libraryTargets({ type: 'search' }, home, { limit: 48, text: 'nature' }).length, 2);
 });
 
 function account(id: string, ...kinds: SourceHomeKind[]): AccountHome {

@@ -6,6 +6,13 @@
   "entry": "site.mjs",
   "defaultEnabled": false,
   "requiredHostCapabilities": ["webEngine"],
+  "mediaLinks": [
+    { "hosts": ["www.youtube.com", "m.youtube.com", "youtube.com"], "path": "/watch", "query": "v", "alphabet": "slug", "length": 11 },
+    { "hosts": ["www.youtube.com", "m.youtube.com", "youtube.com"], "path": "/shorts/", "alphabet": "slug", "length": 11 },
+    { "hosts": ["www.youtube.com", "m.youtube.com", "youtube.com"], "path": "/live/", "alphabet": "slug", "length": 11 },
+    { "hosts": ["www.youtube.com", "youtube.com"], "path": "/embed/", "alphabet": "slug", "length": 11 },
+    { "hosts": ["youtu.be"], "path": "/", "alphabet": "slug", "length": 11 }
+  ],
   "networkOrigins": ["https://easylist.to", "https://raw.githubusercontent.com"],
   "authProbe": { "origin": "https://www.youtube.com", "cookieNames": ["LOGIN_INFO"] },
   "assets": ["player.css", "player.mjs"],

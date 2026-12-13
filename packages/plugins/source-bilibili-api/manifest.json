@@ -5,7 +5,11 @@
   "slot": "source",
   "entry": "catalog.mjs",
   "defaultEnabled": false,
-  "sourceCapabilities": ["catalog", "metadata", "search", "onlineVideo", "playback", "qualitySelection", "deviceSignIn"],
+  "sourceCapabilities": ["catalog", "metadata", "search", "onlineVideo", "urlResolver", "playback", "qualitySelection", "deviceSignIn"],
+  "mediaLinks": [
+    { "hosts": ["www.bilibili.com", "m.bilibili.com", "bilibili.com"], "path": "/video/", "prefix": "BV", "alphabet": "alphanumeric", "length": 10, "bare": true },
+    { "hosts": ["www.bilibili.com", "m.bilibili.com", "bilibili.com"], "path": "/video/", "prefix": "av", "alphabet": "digits", "bare": true }
+  ],
   "requiredHostCapabilities": ["rawHttpHeaders", "tvRemote"],
   "requestHeaders": ["user-agent"],
   "networkOrigins": ["https://api.bilibili.com", "https://passport.bilibili.com", "https://www.bilibili.com"],

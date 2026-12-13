@@ -21,7 +21,7 @@ export interface ShellActionsContextValue {
   onOpenFolder?(): void;
   onOpenStreamModal?(): void;
   onOpenLocalStage?(): void;
-  onOpenWorkspace?(pluginId: string): void;
+  onOpenWorkspace?(pluginId: string, initialMedia?: string): void;
   onToggleWorkspacePlugin?(pluginId: string, enabled: boolean): Promise<void>;
 }
 
@@ -341,6 +341,7 @@ export function StartHubView({
   pluginsPanel,
   localError,
   onConnect,
+  onSearch,
   onTogglePlugins,
   onOpenSettings,
   onSelectScope,
@@ -359,6 +360,7 @@ export function StartHubView({
   readonly pluginsPanel?: ReactNode;
   readonly localError?: string;
   onConnect(): void;
+  onSearch?(): void;
   onTogglePlugins?(): void;
   onOpenSettings?(): void;
   onSelectScope(value: string): void;
@@ -456,6 +458,9 @@ export function StartHubView({
           </div>
           {hasShellQuickOpen && (
             <div className="mm-start-actions">
+              {onSearch && <button type="button" className="secondary" onClick={onSearch}>
+                <Icon name="search" size={16} />{t('library:search')}
+              </button>}
               {shell.onChooseFiles && (
                 <button type="button" className="primary" onClick={shell.onChooseFiles}>
                   <Icon name="folder" size={16} />{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}

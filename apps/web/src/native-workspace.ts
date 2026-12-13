@@ -1,6 +1,7 @@
 import { bookFormat, bookPreferences } from '@mediamanager/app-state/reading';
 import { invoke } from '@tauri-apps/api/core';
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
+import { matchMediaLink } from '@mediamanager/plugin-sdk';
 import { viewportMedia, type PagePresentation } from './viewport-media';
 import { createWebEngine, type WebPresentation } from '@mediamanager/host-core/web-engine';
 import type { ScriptServices } from '@mediamanager/host-core/web-scripts';
@@ -122,10 +123,13 @@ export async function nativeWorkspaces(host: LibraryHost) {
       await host.storage({ operation: 'setPluginEnabled', pluginId, enabled });
       await registry.setPluginEnabled(pluginId, enabled);
     },
-    async open(pluginId: string, signal: AbortSignal, confirm: ScriptServices['confirm']) {
+    async open(pluginId: string, signal: AbortSignal, confirm: ScriptServices['confirm'], initialMedia?: string) {
       const entry = entries.find(e => (e.manifest as { id: string }).id === pluginId);
       const item = list().find(record => record.id === pluginId);
       if (!entry || !item?.enabled) throw Error('Workspace unavailable');
+      if (initialMedia !== undefined && matchMediaLink(item.manifest.mediaLinks, initialMedia)?.input !== initialMedia) {
+        throw Error('Unsupported media address');
+      }
       const stage = capabilities && item.manifest.requiredHostCapabilities?.includes('webEngine')
         ? nativeWebStage(pluginId + '::default') : undefined;
       let activation: typeof registry | undefined, session: WorkspaceSession | undefined;
@@ -170,7 +174,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           scopedWebEngine: (owner, slot) => owner === pluginId && slot === 'default' ? engine?.controller : undefined,
         });
         await activation.setPluginEnabled(pluginId, true);
-        session = await activation.openWorkspace(pluginId);
+        session = await activation.openWorkspace(pluginId, initialMedia ? { initialMedia } : {});
         signal.throwIfAborted();
         return {
           session,

@@ -72,6 +72,7 @@
   "shortTerm": "Enter at least two characters to find more results.",
   "query": "Search your library",
   "unsupportedLink": "This link cannot be opened by an enabled source.",
+  "openIn": "Open in {name}",
   "recentSearch": "Recently searched",
   "clear": "Clear",
   "noSource": "No searchable libraries are available.",

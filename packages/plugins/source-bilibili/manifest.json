@@ -6,6 +6,14 @@
   "entry": "site.mjs",
   "defaultEnabled": false,
   "requiredHostCapabilities": ["webEngine"],
+  "mediaLinks": [
+    { "hosts": ["www.bilibili.com", "m.bilibili.com", "bilibili.com"], "path": "/video/", "prefix": "BV", "alphabet": "alphanumeric", "length": 10, "bare": true },
+    { "hosts": ["www.bilibili.com", "m.bilibili.com", "bilibili.com"], "path": "/video/", "prefix": "av", "alphabet": "digits", "bare": true },
+    { "hosts": ["www.bilibili.com", "m.bilibili.com", "bilibili.com"], "path": "/bangumi/play/", "prefix": "ep", "alphabet": "digits", "bare": true },
+    { "hosts": ["www.bilibili.com", "m.bilibili.com", "bilibili.com"], "path": "/bangumi/play/", "prefix": "ss", "alphabet": "digits", "bare": true },
+    { "hosts": ["b23.tv"], "path": "/", "alphabet": "slug" },
+    { "hosts": ["live.bilibili.com"], "path": "/", "alphabet": "digits" }
+  ],
   "networkOrigins": ["https://easylist.to", "https://raw.githubusercontent.com"],
   "authProbe": { "origin": "https://www.bilibili.com", "cookieNames": ["SESSDATA"] },
   "assets": ["theater.css", "theater.js", "browse.css", "browse.js"],

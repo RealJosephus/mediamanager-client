@@ -4,6 +4,7 @@ import { newLibraryId } from '@mediamanager/app-state/library';
 import { usePreference, type useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useSearchScope, type SearchGroup } from '@mediamanager/app-state/search-scope';
+import { searchChoices } from './search-sources';
 import { useVideoPreferences } from '@mediamanager/app-state/video';
 import type { IconName } from '@mediamanager/design-tokens';
 import {
@@ -96,10 +97,11 @@ export function ClientSettingsModal({
   const settingsTheme = usePreference(source, 'settings_theme', 'dark');
   const hero = usePreference(source, 'hero_enabled', 'false');
   const videoPrefs = useVideoPreferences(source, false);
-  const searchScope = useSearchScope(source, slots, false, tab === 'sources');
+  const searchScope = useSearchScope(source, slots, true, tab === 'sources', shell.workspaces);
   const [groupDraft, setGroupDraft] = useState<SearchGroup>();
   const [groupBusy, setGroupBusy] = useState(false);
   const [wsBusy, setWsBusy] = useState(false);
+  const [groupError, setGroupError] = useState(false), [workspaceError, setWorkspaceError] = useState(false);
   const [trackSyncNotice, setTrackSyncNotice] = useState('');
   const [trackSyncBusy, setTrackSyncBusy] = useState(false);
 
@@ -141,10 +143,7 @@ export function ClientSettingsModal({
     }
   }
 
-  const groupChoices = searchScope.searchable.map(slot => ({
-    value: slot.slotId,
-    label: [slot.serverName, slot.username].filter(Boolean).join(' · '),
-  }));
+  const groupChoices = searchChoices(searchScope, t('catalog:localFiles'));
 
   return (
     <Modal
@@ -354,8 +353,11 @@ export function ClientSettingsModal({
                 </ol>
               </section>
 
-              {groupChoices.length > 1 && (
+              {(groupChoices.length > 1 || searchScope.custom.length > 0 || searchScope.failed) && (
                 <section className="mm-settings-card" aria-label={t('home:aggregationGroups')}>
+                  {(groupError || searchScope.failed) && <p role="alert">{t('common:preferenceError')}
+                    {searchScope.failed && <button type="button" className="secondary" onClick={() => void searchScope.reload()}>{t('common:retry')}</button>}
+                  </p>}
                   <div className="mm-settings-card-head">
                     <h4>{t('home:aggregationGroups')}</h4>
                     {!groupDraft && (
@@ -375,8 +377,10 @@ export function ClientSettingsModal({
                       onSubmit={event => {
                         event.preventDefault();
                         setGroupBusy(true);
+                        setGroupError(false);
                         void searchScope.save(groupDraft)
                           .then(() => setGroupDraft(undefined))
+                          .catch(() => setGroupError(true))
                           .finally(() => setGroupBusy(false));
                       }}
                     >
@@ -425,7 +429,8 @@ export function ClientSettingsModal({
                               disabled={groupBusy}
                               onClick={() => {
                                 setGroupBusy(true);
-                                void searchScope.remove(group.id).finally(() => setGroupBusy(false));
+                                setGroupError(false);
+                                void searchScope.remove(group.id).catch(() => setGroupError(true)).finally(() => setGroupBusy(false));
                               }}
                             >
                               {t('catalog:removeGroup')}
@@ -441,6 +446,7 @@ export function ClientSettingsModal({
               {(plugins.length > 0 || (shell.workspaces?.length ?? 0) > 0) && (
                 <section className="mm-settings-card" aria-label={t('library:installedPlugins')}>
                   <h4>{t('library:installedPlugins')}</h4>
+                  {workspaceError && <p role="alert">{t('common:preferenceError')}</p>}
                   <div className="sources-list">
                     {plugins.map(plugin => (
                       <SettingSwitch
@@ -459,7 +465,8 @@ export function ClientSettingsModal({
                         disabled={busy || wsBusy}
                         onChange={next => {
                           setWsBusy(true);
-                          void shell.onToggleWorkspacePlugin!(ws.id, next).finally(() => setWsBusy(false));
+                          setWorkspaceError(false);
+                          void shell.onToggleWorkspacePlugin!(ws.id, next).catch(() => setWorkspaceError(true)).finally(() => setWsBusy(false));
                         }}
                       />
                     ))}

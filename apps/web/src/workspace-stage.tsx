@@ -88,7 +88,8 @@ export function WorkspaceMenu({ catalog, entries, disabled, open, onChange, onEr
   </>;
 }
 
-export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, onRead, suspended }: {
+export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave, onPlay, onRead, suspended }: {
+  initialMedia?: string;
   onRead(file: DownloadBook): void;
   onPlay(resume: () => Promise<void>): void; suspended: boolean;
   catalog: WorkspaceCatalog; pluginId: string; style?: CSSProperties; onLeave(): void;
@@ -160,11 +161,11 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, onRe
       source.addEventListener('abort', cancel, { once: true });
       setPrompts(items => [...items, { prompt, answer }]);
     });
-    void catalog.open(pluginId, signal, authorize).then(active => {
+    void catalog.open(pluginId, signal, authorize, initialMedia).then(active => {
       if (!signal.aborted) { owner.current = active; enqueue(); }
     }, reason => { if (!signal.aborted) setError(String(reason)); });
     return () => { controller.abort(); owner.current = undefined; clearTimeout(timer); };
-  }, [catalog, pluginId]);
+  }, [catalog, pluginId, initialMedia]);
   const ui = snapshot?.controls;
   const panel = ui?.panel;
   const tabId = snapshot?.activeTabId;

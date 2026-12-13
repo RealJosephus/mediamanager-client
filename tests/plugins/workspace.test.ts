@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validatePluginManifest, createMemoryBackend, createScopedStorage, type SourceFetch, type WebEngineController, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import { matchMediaLink, validatePluginManifest, createMemoryBackend, createScopedStorage, type SourceFetch, type WebEngineController, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import { createWebEngine, type WebEngineTransport } from '../../packages/host-core/src/web-engine.ts';
 import { createScriptProfile } from '../../packages/host-core/src/web-scripts.ts';
 import { compileViewportPolicy } from '../../packages/host-core/src/web-viewport.ts';
@@ -846,6 +846,46 @@ test('browser remembers each site layout in its own profile across renderer chan
   const automatic = await reopened.session.executeAction(reset.id, reset.payload);
   assert.equal(automatic.controls?.chrome?.contentMode, 'mobile');
   assert.equal(await storage('web-default').get('site-modes'), '[]');
+});
+
+test('site link declarations are bounded, site-specific and open the requested page first', async () => {
+  for (const [id, input, target] of [
+    ['source-bilibili', 'BV1abcd12345', 'https://www.bilibili.com/video/BV1abcd12345/'],
+    ['source-bilibili', 'av123', 'https://www.bilibili.com/video/av123/'],
+    ['source-bilibili', 'ep123', 'https://www.bilibili.com/bangumi/play/ep123'],
+    ['source-bilibili', 'ss123', 'https://www.bilibili.com/bangumi/play/ss123'],
+    ['source-bilibili', 'Shared https://b23.tv/aB1x', 'https://b23.tv/aB1x'],
+    ['source-youtube', 'https://youtu.be/XYZ01234567?t=21', 'https://m.youtube.com/watch?t=21&v=XYZ01234567'],
+    ['source-youtube', 'https://www.youtube.com/shorts/XYZ01234567', 'https://m.youtube.com/shorts/XYZ01234567'],
+  ] as const) {
+    const program = await portablePlugin('packages/plugins/' + id + '/manifest.json');
+    const { manifest } = program;
+    const match = matchMediaLink(manifest.mediaLinks, input);
+    assert.ok(match);
+    for (const bad of ['BVtooShort', 'av0', 'ep-1', 'plain words', 'https://b23.tv.bad.test/abc',
+      'https://youtube.com/watch?v=XYZ01234567&v=abc', 'https://m.youtube.com:8443/watch?v=XYZ01234567',
+      'https://user:pass@www.bilibili.com/video/av123', 'https://youtu.be/XYZ01234567/path',
+      'https://b23.tv/abc https://youtu.be/XYZ01234567', 'https://accounts.google.com/watch?v=XYZ01234567']) {
+      assert.equal(matchMediaLink(manifest.mediaLinks, bad), undefined, bad);
+    }
+    for (const change of [{ hosts: ['elsewhere.test'] }, { hosts: ['*.example.test'] }, { prefix: '', bare: true },
+      { path: '/../../' }, { length: 0 }, { alphabet: '.*' }]) {
+      assert.equal(validatePluginManifest({ ...manifest, mediaLinks: [{ ...manifest.mediaLinks![0], ...change }] }).valid, false);
+    }
+    const { transport, storage, commands } = environment(id);
+    transport.defaultContentMode = 'mobile';
+    transport.viewportPolicy = await compileViewportPolicy(manifest.webMatches!, async name => program.pageAssets.get(name)!.source);
+    const { controller } = await createWebEngine(transport);
+    const module: WorkspacePlugin = await import('data:text/javascript;base64,' + Buffer.from(program.code).toString('base64'));
+    const registry = createPluginRuntimeRegistry([{ manifest, loadModule: async () => module }], {
+      scopedWebEngine: () => controller, scopedStorage: (_plugin, slot) => storage(slot),
+      availableHostCapabilities: new Set(['webEngine']),
+    });
+    await registry.setPluginEnabled(id, true);
+    const session = await registry.openWorkspace(id, { initialMedia: match.input });
+    assert.deepEqual(commands.filter(cmd => cmd.operation === 'open' || cmd.operation === 'navigate').map(cmd => cmd.url), [target]);
+    await session.dispose();
+  }
 });
 
 test('phone site workspaces use the site player, independent profiles and opt-in site filters', async () => {

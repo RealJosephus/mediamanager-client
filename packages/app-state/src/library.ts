@@ -12,7 +12,7 @@ import {
 } from '@mediamanager/host-core';
 import {
   createMemoryBackend, createScopedStorage, fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
-  type SourceAdminState, type SyncAction,
+  isMediaAddress, type MediaLinkRule, type SourceAdminState, type SyncAction,
   type SourceDirectAudioProfile,
   type SourceDownloadRequest,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
@@ -45,6 +45,7 @@ export interface RegisteredSourcePluginInfo {
   enabled: boolean;
   playable: boolean;
   capabilities: readonly SourceDomainCapability[];
+  mediaLinks?: readonly MediaLinkRule[];
   uiSchema?: UiSchemaDocument;
 }
 
@@ -373,6 +374,7 @@ export function createLibraryHub(
         enabled: enabledPlugins.has(id),
         playable: caps.includes('playback'),
         capabilities: caps,
+        mediaLinks: plugin.manifest.mediaLinks,
         uiSchema: plugin.manifest.uiSchema,
       };
     });
@@ -856,7 +858,7 @@ export function createLibraryHub(
     },
     async searchCatalog(slotId: string, revision: string, query: SourceSearchRequest) {
       const session = requirePlayable(slotId).session;
-      if (!session.searchCatalog || /(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(query.text)) throw new Error('unsupported');
+      if (!session.searchCatalog || isMediaAddress(query.text)) throw new Error('unsupported');
       return session.searchCatalog(revision, query);
     },
     async recordSearch(slotId: string, revision: string, ids: readonly string[], selected: boolean) {

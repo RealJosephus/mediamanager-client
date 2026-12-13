@@ -32,8 +32,9 @@ function address(input, mode) {
   return url.href;
 }
 
-export function openWorkspace(_values, context) {
+export function openWorkspace(values, context) {
   return siteWorkspace({
+    initialMedia: values.initialMedia,
     title: 'YouTube', following: 'Subscriptions', phone: 'mobile', address, layout,
     links: mode => ({
       home: home(mode), following: home(mode) + 'feed/subscriptions', history: home(mode) + 'feed/history',

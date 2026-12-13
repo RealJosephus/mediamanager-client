@@ -1,5 +1,5 @@
 import { newLibraryId } from '@mediamanager/app-state/library';
-import { localSearchId, type SearchGroup, type useSearchScope } from '@mediamanager/app-state/search-scope';
+import { localSearchId, workspaceSearchId, type SearchGroup, type useSearchScope } from '@mediamanager/app-state/search-scope';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useState } from 'react';
 import { Icon } from './icon';
@@ -7,11 +7,17 @@ import { Modal } from './modal';
 import { MultiChoiceMenu } from './selection-controls';
 
 export interface LocalSearchItem { key: string; title: string; book?: boolean; open(): void }
+export function searchChoices(scope: ReturnType<typeof useSearchScope>, localLabel?: string) {
+  return [
+    ...scope.searchable.map(slot => ({ value: slot.slotId, label: [slot.serverName, slot.username].filter(Boolean).join(' · ') })),
+    ...scope.sites.map(item => ({ value: workspaceSearchId(item.id), label: item.name })),
+    ...(localLabel ? [{ value: localSearchId, label: localLabel }] : []),
+  ];
+}
 export function SearchSources({ scope, local }: { scope: ReturnType<typeof useSearchScope>; local: boolean }) {
   const t = useMessages(), [editing, edit] = useState(false), [draft, setDraft] = useState<SearchGroup>();
   const [busy, saving] = useState(false), [error, fail] = useState(false);
-  const choices = scope.searchable.map(slot => ({ value: slot.slotId, label: [slot.serverName, slot.username].filter(Boolean).join(' · ') }));
-  if (local) choices.push({ value: localSearchId, label: t('catalog:localFiles') });
+  const choices = searchChoices(scope, local ? t('catalog:localFiles') : undefined);
   const name = (g: SearchGroup) => g.name || t(g.id === 'libraries' ? 'catalog:allLibraries' : g.id === 'online' ? 'catalog:onlineVideo' : 'catalog:localFiles');
   async function change(work: () => Promise<void>) {
     saving(true); fail(false);

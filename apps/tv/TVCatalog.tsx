@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { catalogIdentifiers, libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore } from '@mediamanager/app-state/search-scope';
 import { TVSearchSources } from './TVSearchSources';
@@ -20,7 +20,8 @@ type Filters = NonNullable<SourceLibraryRequest['filters']>;
 const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 const sizes = ['large', 'medium', 'small'] as const;
 
-export function TVCatalog({ route, home, hub, actions, insets }: { route: CatalogRoute; home: LibraryHome; hub: HomeClient & SearchGroupStore; actions: TVCardActions;
+export function TVCatalog({ route, home, hub, plugins, actions, insets }: { route: CatalogRoute; home: LibraryHome; hub: HomeClient & SearchGroupStore; actions: TVCardActions;
+  plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
   insets: { paddingHorizontal: number; paddingVertical: number } }) {
   const t = useMessages(), search = route.type === 'search', views = routeViews(route, home), tabs = libraryTabs(views);
   const first = views[0]?.view, initial = route.type === 'library' && route.tab || first?.defaultLandingTab;
@@ -48,9 +49,11 @@ export function TVCatalog({ route, home, hub, actions, insets }: { route: Catalo
     try { setCache((['video', 'photo'] as const).flatMap(kind => listMedia(kind).map(item => ({ ...item, kind })))); }
     catch { setCache([]); fail(true); }
   }, [local]);
-  const matches = term && local && !term.includes('//') ? cache.filter(item => (!currentGroup || currentGroup === 'videos' && item.kind === 'video') &&
+  const identifiers = search ? catalogIdentifiers(term, plugins) : undefined;
+  const matches = term && local && !identifiers ? cache.filter(item => (!currentGroup || currentGroup === 'videos' && item.kind === 'video') &&
     item.name.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
-  const pages = useCatalogPages(hub, home, route, { tab, sort, descending, filters, group: currentGroup, text: term, limit: 48, letter,
+  const pages = useCatalogPages(hub, home, route, { tab, sort, descending, filters, group: identifiers ? 'videos' : currentGroup,
+    text: identifiers ? undefined : term, identifiers, limit: 48, letter,
     sourceIds: search ? scope.selected : undefined });
   const singular = pages.single;
   const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && !!singular?.alphabet &&
@@ -106,7 +109,7 @@ export function TVCatalog({ route, home, hub, actions, insets }: { route: Catalo
       {!!matches.length && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
         {matches.map(item => <Action label={item.name} key={item.uri} press={() => play(item)} />)}
       </ScrollView>}
-      {!!term && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
+      {!!term && !identifiers && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
         <Action label={t('catalog:all')} checked={!group} press={() => choose(undefined)} />
         {groups.map(key => <Action key={key} label={t(`catalog:${key}` as const)} checked={group === key} press={() => choose(key)} />)}
       </ScrollView>}
@@ -153,7 +156,7 @@ export function TVCatalog({ route, home, hub, actions, insets }: { route: Catalo
           ListHeaderComponent={pages.previous.length ? <Action label={t('home:previous')} press={pages.loadPrevious} /> : null}
           ListFooterComponent={!pages.mixed && pages.more.length ? <Action label={t('home:more')} press={pages.loadMore} /> : null}
           ListEmptyComponent={failed || pages.pending.length || matches.length || home.pending.length ? null : <Text className="text-secondary text-xl">
-            {t(term.includes('//') ? 'catalog:unsupportedLink' : search && !scope.selected.length ? 'catalog:selectSources' : search && !groups.length && !local ? 'catalog:noSource' :
+            {t(identifiers && !pages.targets.length ? 'catalog:unsupportedLink' : search && !scope.selected.length ? 'catalog:selectSources' : search && !groups.length && !local ? 'catalog:noSource' :
               search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint) ? 'catalog:shortTerm' : 'home:empty')}</Text>}
           renderItem={({ item, target, index }) => <View style={{ paddingVertical: 10, paddingHorizontal: 8 }}>
             {target === 'Cell' ? <TVCard entry={item} shape={shape} actions={cardActions} first={index === 0 && !search} adjust={size} /> :

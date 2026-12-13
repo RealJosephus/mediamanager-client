@@ -15,7 +15,7 @@ import { HomeSettings } from './home-settings';
 import { Icon } from './icon';
 import { Modal } from './modal';
 import type { ConnectionSlot } from './library-source';
-import { BrandScopeCapsule, type ScopeCapsuleProps } from './shell-bar';
+import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 import './library-home.css';
 
 type Props = Omit<CatalogActions, 'refresh'> & {
@@ -139,7 +139,9 @@ export function LibraryHomeScreen(props: Props) {
   const [photo, viewPhoto] = useState<{ entry: CatalogCard; row: Element | null }>();
   const [path, setPath] = useState<CatalogRoute[]>([]);
   const catalog = useSearchLibrary(home, source.home, path.some(route => route.type === 'search'));
-  const searchable = home.scope.slots.some(slot => slot.enabled && slot.playable && slot.capabilities.includes('search')) || !!props.localItems;
+  const shell = useShellActions();
+  const searchable = home.scope.slots.some(slot => slot.enabled && slot.playable && slot.capabilities.includes('search')) ||
+    !!props.localItems || shell.workspaces?.some(item => item.enabled && item.manifest.mediaLinks?.length);
   const foreground = active && !props.covered;
   const pop = () => setPath(previous => previous.slice(0, -1));
   useBackAction('library', active ? pop : undefined, path.length);

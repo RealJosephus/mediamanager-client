@@ -6,6 +6,7 @@ import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@medi
 import { Icon } from './transport';
 import { Modal } from './modal';
 import { LibraryHomeScreen, HomeSkeleton } from './library-home';
+import { CatalogScreen } from './library-catalog';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime, type MessageKey } from '@mediamanager/i18n';
@@ -30,7 +31,7 @@ import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
-import { StartHubView, type ScopeCapsuleProps } from './shell-bar';
+import { StartHubView, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
@@ -111,6 +112,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const [addingSource, setAddingSource] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [startHubOpen, setStartHubOpen] = useState(false);
+  const [standaloneSearch, setStandaloneSearch] = useState(false);
+  const shell = useShellActions();
   const [adminSlotId, setAdminSlotId] = useState<string>();
   const [section, setSection] = useState<LibrarySection>('home');
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
@@ -155,7 +158,24 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const enabledPlugins = plugins.filter(plugin => plugin.enabled);
   const selectedPlugin = enabledPlugins.find(plugin => plugin.id === selectedPluginId) ?? enabledPlugins[0];
   const connected = slots.length > 0;
-  const keepLibrary = foreground || connected;
+  const keepLibrary = foreground || connected || standaloneSearch;
+  const canSearchHere = !connected && !showForm && !busy &&
+    (!!localItems?.length || !!shell.workspaces?.some(item => item.enabled && item.manifest.mediaLinks?.length));
+  useEffect(() => {
+    if (connected || showForm) setStandaloneSearch(false);
+    if (!foreground || !canSearchHere) return;
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey || document.querySelector('dialog[open]') ||
+          (event.target as Element)?.closest?.('input,textarea,[contenteditable=true]')) return;
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey || (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        if (standaloneSearch) document.querySelector<HTMLInputElement>('.catalog-search input')?.focus();
+        else setStandaloneSearch(true);
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [foreground, connected, showForm, canSearchHere, standaloneSearch]);
   useEffect(() => {
     if (foreground && connectOnEntry && !connected) setShowForm(true);
     if (!foreground) {
@@ -823,7 +843,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   </section>;
 
   const challenge = deviceSignIn.challenge;
-  useBackAction('library', !foreground ? undefined : connected && startHubOpen ? () => setStartHubOpen(false)
+  useBackAction('library', !foreground ? undefined : standaloneSearch ? () => setStandaloneSearch(false)
+    : connected && startHubOpen ? () => setStartHubOpen(false)
     : connected && hasPlayableSlot && section !== 'home' ? returnHome
     : !connected && (pluginsPanelOpen || showForm && quickStart) ? () => {
       if (pluginsPanelOpen) setPluginsPanelOpen(false);
@@ -955,7 +976,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     onOpenSettings: () => { setSourcesOpen(true); setAddingSource(false); resetForm(); },
   };
   return withMusic(<section className={'server-library' + (connected && !detail && !covered ? ' catalog-shell' : !connected && !showForm ? ' start-shell' : '')} aria-busy={busy}>
-    {!connected && !showForm ? <>
+    {!connected && standaloneSearch && source.current ?
+      <CatalogScreen route={{ type: 'search' }} home={home} pinned={false} foreground={foreground}
+        back={() => setStandaloneSearch(false)} actions={{ localItems, source: source.current, openCard, busy, merged: false, refresh: home.refresh }} />
+    : !connected && !showForm ? <>
       <StartHubView
         connected={false}
         busy={busy}
@@ -965,6 +989,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         fallbackQuickStart={quickStart}
         pluginsPanel={pluginsPanelOpen ? pluginTogglePanel : undefined}
         onConnect={() => setShowForm(true)}
+        onSearch={canSearchHere ? () => setStandaloneSearch(true) : undefined}
         onTogglePlugins={() => setPluginsPanelOpen(open => !open)}
         onSelectScope={selectCapsuleScope}
         onLocalMedia={files}

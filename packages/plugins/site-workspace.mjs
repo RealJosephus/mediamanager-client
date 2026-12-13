@@ -145,7 +145,7 @@ export async function siteWorkspace(site, context) {
   }
 
   await preferences();
-  await visit(home());
+  await visit(site.initialMedia ? site.address(site.initialMedia, mode()) : home());
   return {
     async getSnapshot() {
       if (disposed) throw Error('Site closed');

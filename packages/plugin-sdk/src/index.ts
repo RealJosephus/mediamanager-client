@@ -1,4 +1,6 @@
 import { fieldValueError, isInputField } from './ui-values.ts';
+import { validMediaLinkRule, type MediaLinkRule } from './media-links.ts';
+export { isMediaAddress, matchMediaLink, type MediaLinkRule } from './media-links.ts';
 
 export type * from './playback-filters.ts';
 import type { SourcePresentationContract } from './presentation.ts';
@@ -1342,6 +1344,8 @@ export interface PluginManifest {
   /** Optional source picture aspect requirement of a spatial-depth model, width then height. */
   sourceAspectRatio?: readonly [number, number];
   webMatches?: readonly WebViewportMatchRule[];
+  /** Matched locally for direct navigation or identifier-only catalog lookup. */
+  mediaLinks?: readonly MediaLinkRule[];
   authProbe?: WebAuthProbe;
   uiSchema?: UiSchemaDocument;
 }
@@ -1636,6 +1640,20 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
         }
       }
     }
+  }
+  if (raw.mediaLinks !== undefined) {
+    const workspace = raw.slot === 'workspace' && hasWebEngineCapability;
+    const source = raw.slot === 'source' && Array.isArray(raw.sourceCapabilities)
+      && raw.sourceCapabilities.includes('search') && raw.sourceCapabilities.includes('urlResolver');
+    const matches = Array.isArray(raw.webMatches) ? raw.webMatches.flatMap(rule =>
+      isPlainRecord(rule) && Array.isArray(rule.matches) ? rule.matches : []) : [];
+    if ((!workspace && !source) || !Array.isArray(raw.mediaLinks) || !raw.mediaLinks.length || raw.mediaLinks.length > 32
+      || raw.mediaLinks.some(rule => !validMediaLinkRule(rule) || workspace && rule.hosts.some(host =>
+        !matches.some(pattern => {
+          if (typeof pattern !== 'string') return false;
+          const domain = pattern.slice(8).split('/')[0] ?? '';
+          return domain.startsWith('*.') ? host === domain.slice(2) || host.endsWith(domain.slice(1)) : host === domain;
+        })))) errors.push('Media links require bounded identifier rules and an allowed workspace host or a searchable URL resolver.');
   }
   if (raw.authProbe !== undefined) {
     const probe = raw.authProbe;
