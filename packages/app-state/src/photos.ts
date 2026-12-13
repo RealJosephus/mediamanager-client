@@ -191,7 +191,7 @@ export function transformPhoto(view: { width: number; height: number }, aspect: 
   function offset(size: number, fitted: number, axis: 'x' | 'y') {
     const edge = Math.max(0, (fitted * scale - size) / 2);
     const value = to[axis] - size / 2 - (from[axis] - size / 2 - initial[axis]) * scale / initial.scale;
-    return Math.max(-edge, Math.min(edge, value));
+    return edge ? Math.max(-edge, Math.min(edge, value)) : 0;
   }
   return { scale, x: offset(view.width, fittedWidth, 'x'), y: offset(view.height, fittedWidth / aspect, 'y') };
 }
