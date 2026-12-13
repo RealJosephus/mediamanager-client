@@ -14,10 +14,10 @@ export function SkipSegment({ prompt }: { prompt: NonNullable<ReturnType<typeof 
   }
   return <div className="skip-media-segment">
     <button type="button" onClick={event => activate(event, prompt.skip)}>
-      {prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}<Icon name="next" size={18} />
+      {prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}<Icon name="next" size={20} />
     </button>
     <button type="button" aria-label={t('player:dismissSkip')} onClick={event => activate(event, prompt.dismiss)}>
-      <Icon name="close" size={18} />
+      <Icon name="close" size={20} />
     </button>
   </div>;
 }

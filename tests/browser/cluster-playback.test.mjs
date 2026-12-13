@@ -198,7 +198,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
           window.clusterEvents.push([event, video.currentTime, video.readyState, video.paused, video.error?.code]);
           if (window.clusterEvents.length > 32) window.clusterEvents.shift();
         }
-        if (!attempt?.input) return;
+        if (!attempt?.released) return;
         // Observe an actual seek and the resumption of decoded playback even if the runner
         // does not get a chance to poll the page until the playhead has moved on.
         if (event === 'seeked') attempt.seeked = true;
@@ -222,7 +222,11 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     const bounds = await seek.boundingBox();
     await seek.evaluate((slider, target) => {
       window.clusterSeek = { target };
-      slider.addEventListener('input', () => { window.clusterSeek.input = slider.valueAsNumber; }, { once: true });
+      slider.addEventListener('pointerup', event => {
+        const bounds = slider.getBoundingClientRect();
+        const releaseTime = (event.clientX - bounds.left) * Number(slider.max) / bounds.width;
+        window.clusterSeek.released = Math.abs(releaseTime - target) < 0.1;
+      }, { capture: true, once: true });
     }, target);
     await seek.click({ position: { x: bounds.width * target / 24, y: bounds.height / 2 } }).catch(reportSeek);
     await page.waitForFunction(() => Number.isFinite(window.clusterSeek.resumed),
