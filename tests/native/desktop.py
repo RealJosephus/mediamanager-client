@@ -179,7 +179,10 @@ class Page(BaseHTTPRequestHandler):
 def workspace_ready():
     x, y, w, _ = geometry()
     screen = ImageGrab.grab()
-    return sum(min(screen.getpixel((x + w - 32, y + dy))[:3]) > 200 for dy in range(102, 140)) > 16
+    # Require the address field and its contrasting submit button on the same scanline.
+    bright = sum(min(screen.getpixel((x + w - 32, y + dy))[:3]) > 200 for dy in range(102, 140))
+    field = screen.getpixel((x + w // 2, y + 116))[:3]
+    return bright > 20 and all(16 <= channel <= 48 for channel in field)
 
 
 def exercise_workspace():
@@ -192,7 +195,8 @@ def exercise_workspace():
         try:
             command("xdotool", "key", "Return")
             wait_for("Workspace address form did not open", workspace_ready)
-            command("xdotool", "type", "--delay", "18", f"http://127.0.0.1:{server.server_port}/start")
+            command("xdotool", "key", "ctrl+l")
+            command("xdotool", "type", "--clearmodifiers", "--delay", "32", f"http://127.0.0.1:{server.server_port}/start")
             command("xdotool", "key", "Return")
             wait_for("Isolated WebKitGTK page did not render", green_pixel)
             command("xdotool", "windowsize", "--sync", window, "860", "510")

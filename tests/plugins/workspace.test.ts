@@ -659,3 +659,13 @@ test('frame consent is a host-only profile setting and cannot survive profile de
   await api.deleteProfile(secret);
   await assert.rejects(temporary.read(), /closed/);
 });
+
+test('a typed HTTP address on a non-default port retains its protocol and port', async () => {
+  const { transport, pages } = environment();
+  const { session } = await packaged(transport);
+  const address = 'http://127.0.0.1:33171/start';
+  const page = await session.executeAction('go', { address });
+  assert.equal(pages.get(page.activeTabId!)?.url, address);
+  assert.equal(page.controls?.chrome?.omnibox?.security, 'http');
+  await session.dispose();
+});
