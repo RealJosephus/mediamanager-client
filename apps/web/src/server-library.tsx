@@ -9,7 +9,6 @@ import { LibraryHomeScreen, HomeSkeleton } from './library-home';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime, type MessageKey } from '@mediamanager/i18n';
-import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues, schemaInputError } from '@mediamanager/plugin-sdk';
@@ -29,6 +28,7 @@ import type { LibraryPlaybackBackend } from './library-movie-player';
 import { firstSeasonId, editionFor, hasWatchHistory, resolveEpisodeSource, followingEpisode as nextPlayable, type Preselection } from '@mediamanager/app-state/video';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
+import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { StartHubView, type ScopeCapsuleProps } from './shell-bar';
 
@@ -830,15 +830,21 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     } : undefined);
   useBackAction('confirmation', foreground && challenge ? () => deviceSignIn.cancel() : undefined);
   const connectForm = challenge ? <section className="server-login" aria-label={t('library:deviceSignIn')}>
-    {deviceSignIn.image && challenge.qrUrl && <>
-      <img alt={t('library:deviceSignInQrAlt')} width="240" height="240" style={{ maxWidth: '100%', height: 'auto' }}
-        src={'data:image/png;base64,' + btoa(Array.from(deviceSignIn.image, b => String.fromCharCode(b)).join(''))} />
-      <p><bdi>{t('library:deviceSignInQrScan', { host: new URL(challenge.qrUrl).hostname })}</bdi></p>
-    </>}
-    {challenge.code && <output className="device-sign-in-code" aria-live="polite" dir="ltr">{challenge.code}</output>}
-    {(!challenge.qrUrl || challenge.verificationUrl) && <p>{challenge.verificationUrl
-      ? t('library:deviceSignInOnline', { address: challenge.verificationUrl }) : t('library:deviceSignInLocal')}</p>}
-    <p role="status">{t('library:deviceSignInPending')}</p>
+    <div className="mm-connect-qr-card">
+      {deviceSignIn.image && challenge.qrUrl && (
+        <img alt={t('library:deviceSignInQrAlt')} width="196" height="196" style={{ maxWidth: '100%', height: 'auto' }}
+          src={'data:image/png;base64,' + btoa(Array.from(deviceSignIn.image, b => String.fromCharCode(b)).join(''))} />
+      )}
+      <div style={{ display: 'grid', gap: '8px', minWidth: 0 }}>
+        {challenge.code && <output className="device-sign-in-code" aria-live="polite" dir="ltr">{challenge.code}</output>}
+        {deviceSignIn.image && challenge.qrUrl && (
+          <p style={{ margin: 0 }}><bdi>{t('library:deviceSignInQrScan', { host: new URL(challenge.qrUrl).hostname })}</bdi></p>
+        )}
+        {(!challenge.qrUrl || challenge.verificationUrl) && <p style={{ margin: 0 }}>{challenge.verificationUrl
+          ? t('library:deviceSignInOnline', { address: challenge.verificationUrl }) : t('library:deviceSignInLocal')}</p>}
+        <p role="status" style={{ margin: 0 }}>{t('library:deviceSignInPending')}</p>
+      </div>
+    </div>
     <button type="button" className="secondary" autoFocus onClick={deviceSignIn.cancel}>{t('common:cancel')}</button>
   </section> : !enabledPlugins.length ? <p>{t('library:noEnabledPlugins')}</p> : <form className="server-login" onSubmit={event => {
     event.preventDefault(); connectSource();
@@ -963,9 +969,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         onLocalMedia={files}
       />
       {busy && <HomeSkeleton />}
-    </> : !connected ? <>
-      {quickStart && <button type="button" className="secondary" onClick={() => { setShowForm(false); resetForm(); }}>
-        <Icon name="back" />{t('home:home')}</button>}
+    </> : !connected ? <div className="mm-connect-wizard">
+      {quickStart && <div><button type="button" className="secondary" onClick={() => { setShowForm(false); resetForm(); }}>
+        <Icon name="back" />{t('home:home')}</button></div>}
       <div className="library-heading">
         <h1>{t('library:connect')}</h1>
         <button type="button" className="secondary" disabled={busy}
@@ -973,7 +979,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       </div>
       {pluginsPanelOpen && pluginTogglePanel}
       {connectForm}
-    </> : <>
+    </div> : <>
       {source.current && <div hidden={detail}>
         <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome && !startHubOpen} busy={busy} tools={tools}
           capsule={capsuleProps}
@@ -1004,69 +1010,38 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         )}
       </div>}
       {notice && <p role="status">{notice}</p>}
-      {!covered && sourcesOpen && <Modal title={t('library:sources')} className="profile-modal"
-        onCancel={() => { if (!busy) { setSourcesOpen(false); setAddingSource(false); resetForm(); } }}>
-        <section className="sources-panel" aria-label={t('library:sources')}>
-        <div className="sources-panel-header">
-          <button type="button" className="secondary" disabled={busy}
-            onClick={() => { resetForm(); setAddingSource(true); }}>{t('library:addSource')}</button>
-          <button className="secondary" disabled={busy}
-            onClick={() => void run(async active => { await release.current?.(); await active.call('signOut'); }, reset)}>{t('library:signOut')}</button>
-          <button className="secondary" disabled={busy}
-            onClick={() => { setSourcesOpen(false); setAddingSource(false); resetForm(); }}>{t('common:close')}</button>
-          {hasMultipleSlots && <ChoiceMenu<string> label={t('library:activeSource')}
-            value={mergedMode ? '__merged__' : (activeSlotId ?? slots[0]?.slotId)} disabled={busy}
-            choices={[
-              { value: '__merged__', label: t('library:allSources') },
-              ...slots.filter(slot => slot.playable).map(slot => ({ value: slot.slotId, label: slot.serverName })),
-            ]}
-            onChange={changeScope} />}
-        </div>
-        {addingSource && connectForm}
-        {groupSlots.map(slot => <button key={slot.slotId} className="secondary" disabled={busy} onClick={() => { setSourcesOpen(false); sync.open(slot.slotId); }}>
-          {t('library:syncPlay')}{groupSlots.length > 1 && ' · ' + [slot.serverName, slot.username].filter(Boolean).join(' · ')}
-        </button>)}
-        <ol className="sources-list">
-          {slots.map((slot, index) => {
-            const watchDestination = watchDestinations.find(choice => choice.originSlotId === slot.slotId);
-            return <li key={slot.slotId}>
-            <div className="source-meta">
-              <span className="source-rank">#{index + 1}</span>
-              <span dir="auto">{slot.serverName}</span>
-              {slot.username && <span dir="auto">{slot.username}</span>}
-              {!slot.playable && <span className="source-badge">{slot.isApiKeyAdmin ? t('home:admin') : t('library:metadataOnlyBadge')}</span>}
-            </div>
-            <div className="source-actions">
-              {slot.playable && (preferredSlotId === slot.slotId ? <span className="source-badge">{t('home:preferred')}</span> :
-                <button type="button" className="secondary" disabled={busy || unavailable.includes(slot.slotId)}
-                  onClick={() => prefer(slot.slotId)}>{t('home:setPreferred')}</button>)}
-              <button type="button" className="secondary" disabled={busy} onClick={() => reauthenticate(slot)}>{t('home:reconnect')}</button>
-              {watchDestination && <ChoiceMenu<string> label={t('library:watchSyncOrigin', { name: slot.serverName + (slot.username ? ` (${slot.username})` : '') })}
-                value={watchDestination.targetSlotId ?? ''} disabled={busy}
-                choices={[{ value: '', label: t('common:off') }, ...watchDestination.candidates.map(candidate => ({ value: candidate.slotId, label: candidate.label }))]}
-                onChange={target => void run(active => active.call('setWatchSyncDestination', slot.slotId, target || null), setWatchDestinations)} />}
-              {slots.length > 1 && <>
-                <button type="button" className="secondary" disabled={busy || index === 0}
-                  onClick={() => reorderSlot(slot.slotId, -1)}>{t('library:moveUp')}</button>
-                <button type="button" className="secondary" disabled={busy || index === slots.length - 1}
-                  onClick={() => reorderSlot(slot.slotId, 1)}>{t('library:moveDown')}</button>
-              </>}
-              {!unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <button type="button" className="secondary" disabled={busy}
-                onClick={() => setAdminSlotId(slot.slotId)}>{t('home:manage')}</button>}
-              <button type="button" className="secondary" disabled={busy}
-                onClick={() => disconnectSingleSlot(slot.slotId)}>{t('library:removeSource')}</button>
-            </div>
-            {source.current && (!playback || playback.supportsMatroskaWindows) && slot.capabilities.includes('externalMatroskaProxy') &&
-              <ProfileProxySettings source={source.current} slotId={slot.slotId} busy={busy} />}
-            {slot.playable && slot.capabilities.includes('approveDeviceSignIn') && <ApproveDeviceCode busy={busy}
-              approve={code => source.current!.call('approveDeviceSignIn', slot.slotId, code)} />}
-          </li>;
-          })}
-        </ol>
-        {source.current && <QualitySettings source={source.current} />}
-        {pluginTogglePanel}
-        {error && <p role="alert" className="error">{t(error)}</p>}
-      </section></Modal>}
+      {!covered && sourcesOpen && source.current && (
+        <ClientSettingsModal
+          source={source.current}
+          home={home}
+          localePrefs={localePrefs}
+          slots={slots}
+          plugins={plugins}
+          watchDestinations={watchDestinations}
+          activeSlotId={activeSlotId}
+          preferredSlotId={preferredSlotId}
+          mergedMode={mergedMode}
+          unavailable={unavailable}
+          groupSlots={groupSlots}
+          busy={busy}
+          error={error}
+          addingSource={addingSource}
+          connectForm={connectForm}
+          playback={playback}
+          onClose={() => { setSourcesOpen(false); setAddingSource(false); resetForm(); }}
+          onStartAddSource={() => { resetForm(); setAddingSource(true); }}
+          onSignOut={() => void run(async active => { await release.current?.(); await active.call('signOut'); }, reset)}
+          onChangeScope={changeScope}
+          onOpenSyncPlay={slotId => { setSourcesOpen(false); sync.open(slotId); }}
+          onPreferSlot={prefer}
+          onReauthenticate={reauthenticate}
+          onSetWatchDestinations={setWatchDestinations}
+          onReorderSlot={reorderSlot}
+          onManageServer={slotId => setAdminSlotId(slotId)}
+          onRemoveSlot={disconnectSingleSlot}
+          onTogglePlugin={togglePlugin}
+        />
+      )}
       <div hidden={detail || inHome || startHubOpen || !mediaSlots.length}>
         <div className="library-heading">
           <h1 ref={listHeading} tabIndex={-1}>{t(headingKey)}</h1>
@@ -1380,87 +1355,4 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     {busy && !detail && <p role="status">{t('library:loading')}</p>}
     {error && !detail && !sourcesOpen && <p role="alert" className="error">{t(error)}</p>}
   </section>);
-}
-
-function QualitySettings({ source }: { source: Source }) {
-  const t = useMessages();
-  const [values, setValues] = useState<QualityDefaults>();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
-  async function update(next?: QualityDefaults) {
-    if (pending) return;
-    setPending(true);
-    setError(false);
-    try {
-      setValues(await (next ? source.call('setQualityDefaults', next) : source.call('qualityDefaults')));
-    } catch { setError(true); }
-    finally { setPending(false); }
-  }
-  return <details onToggle={event => { if (event.currentTarget.open) void update(); }}>
-    <summary>{t('library:qualityDefaults')}</summary>
-    <div className="server-login">
-      <p>{t('library:qualityDefaultsNote')}</p>
-      {values && qualitySettings.map(field => <ChoiceMenu<string> key={field.key} label={t(field.labelKey)}
-        value={values[field.key]} choices={field.choices.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))} disabled={pending}
-        onChange={value => void update(parseQualityDefaults({ ...values, [field.key]: value }))} />)}
-      {error && <p role="alert">{t('library:qualityError')}</p>}
-    </div>
-  </details>;
-}
-
-function ProfileProxySettings({ source, slotId, busy }: { source: Source; slotId: string; busy: boolean }) {
-  const t = useMessages();
-  const [approved, setApproved] = useState<string | null>(), [draft, setDraft] = useState('');
-  const [pending, setPending] = useState(false), [error, setError] = useState<LibraryMessage>();
-  async function settings(value?: string | null) {
-    if (pending) return;
-    setPending(true); setError(undefined);
-    try {
-      const base = await source.call('matroskaProxyBase', slotId, value);
-      setApproved(base); setDraft(base ?? '');
-    } catch (reason) {
-      setError(reason instanceof Error && reason.message === 'address'
-        ? 'library:webMkvProxyAddressError' : 'library:webMkvProxyAccessError');
-    } finally { setPending(false); }
-  }
-  return <details onToggle={event => { if (event.currentTarget.open) void settings(); }}>
-    <summary>{t('library:webMkvProxy')}</summary>
-    <form className="server-login" onSubmit={event => { event.preventDefault(); void settings(draft.trim()); }}>
-      <label>{t('library:webMkvProxyOperatorUrl')}<input type="url" required disabled={busy || pending} value={draft}
-        onChange={event => setDraft(event.currentTarget.value)} /></label>
-      <button className="secondary" disabled={busy || pending || approved === undefined || !draft.trim() || draft.trim() === approved}>
-        {t(approved ? 'library:webMkvProxySave' : 'library:webMkvProxyEnable')}
-      </button>
-      {approved && <button className="secondary" type="button" disabled={busy || pending} onClick={() => void settings(null)}>{t('library:webMkvProxyDisable')}</button>}
-      {error && <p role="alert">{t(error)}</p>}
-    </form>
-  </details>;
-}
-
-function ApproveDeviceCode({ busy, approve }: { busy: boolean; approve(code: string): Promise<void> }) {
-  const t = useMessages();
-  const [code, setCode] = useState('');
-  const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<LibraryMessage>();
-  return <details>
-    <summary>{t('library:approveDeviceSignIn')}</summary>
-    <form className="server-login" onSubmit={event => {
-      event.preventDefault();
-      if (busy || pending) return;
-      setPending(true);
-      setResult(undefined);
-      void approve(code).then(() => {
-        setResult('library:deviceSignInApproved');
-        setCode('');
-      }, reason => {
-        setResult(reason instanceof Error && reason.message === 'invalid-device-code'
-          ? 'library:deviceSignInInvalid' : 'library:requestError');
-      }).finally(() => setPending(false));
-    }}>
-      <label>{t('library:deviceSignInCode')}<input value={code} required pattern="[0-9]{6}" maxLength={6} inputMode="numeric"
-        autoComplete="one-time-code" disabled={pending} onChange={event => { setCode(event.target.value); setResult(undefined); }} /></label>
-      <button type="submit" className="primary" disabled={busy || pending}>{t('library:approveDeviceSignIn')}</button>
-      {result && <p role={result === 'library:deviceSignInApproved' ? 'status' : 'alert'}>{t(result)}</p>}
-    </form>
-  </details>;
 }

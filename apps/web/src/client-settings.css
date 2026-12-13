@@ -1,0 +1,381 @@
+/* Two-Column 4-Tab Client Settings Modal Sheet & Dual-Polarity Surface Tokens */
+
+dialog.modal.mm-settings-modal {
+  width: min(1000px, 95vw);
+  height: min(720px, calc(var(--visible-height, 100dvh) - 32px));
+  max-height: calc(var(--visible-height, 100dvh) - 24px);
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--mm-radius-xl, 20px);
+  background: var(--mm-surface-modal, #141416);
+  color: var(--mm-ink, #f5f5f7);
+  border: 1px solid var(--mm-hairline, #262628);
+  box-shadow: var(--mm-shadow-elevated);
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] {
+  color-scheme: light;
+  --color-canvas: #f5f5f7;
+  --color-ink: #1d1d1f;
+  --color-secondary-ink: #515154;
+  --color-line: #e5e5ea;
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] .primary {
+  background: #1d1d1f;
+  color: #ffffff;
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] .primary:hover {
+  background: #333336;
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] .secondary,
+dialog.modal.mm-settings-modal[data-polarity="light"] .choice-trigger,
+dialog.modal.mm-settings-modal[data-polarity="light"] .mm-pill-btn {
+  background: #ebebed;
+  color: #1d1d1f;
+  border-color: #d8d8dd;
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] .secondary:hover,
+dialog.modal.mm-settings-modal[data-polarity="light"] .choice-trigger:hover,
+dialog.modal.mm-settings-modal[data-polarity="light"] .mm-pill-btn:hover {
+  background: #dfdfe3;
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] .switch-track {
+  background: #d8d8dd;
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] [aria-checked="true"] .switch-track {
+  background: #1d1d1f;
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] [aria-checked="true"] .switch-track::before {
+  background: #ffffff;
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] input {
+  background: #ffffff;
+  color: #1d1d1f;
+  border-color: #c7c7cc;
+}
+
+.mm-settings-sheet {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.mm-settings-sidebar {
+  background: var(--mm-canvas, #0a0a0a);
+  border-inline-end: 1px solid var(--mm-hairline, #262628);
+  padding: 20px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mm-settings-sidebar-title {
+  padding: 2px 12px 12px;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--mm-ink, #f5f5f7);
+}
+
+.mm-settings-tab {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--mm-ink-secondary, #a1a1a6);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.mm-settings-tab:hover {
+  background: var(--mm-surface-3, #242426);
+  color: var(--mm-ink, #f5f5f7);
+}
+
+.mm-settings-tab[aria-current="page"] {
+  background: var(--mm-surface-2, #1a1a1c);
+  border-color: var(--mm-hairline, #262628);
+  color: var(--mm-ink, #f5f5f7);
+  font-weight: 600;
+}
+
+.mm-settings-sidebar-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--mm-hairline, #262628);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mm-settings-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--mm-surface-modal, #141416);
+}
+
+.mm-settings-head {
+  height: 56px;
+  padding: 0 20px 0 26px;
+  border-bottom: 1px solid var(--mm-hairline, #262628);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+}
+
+.mm-settings-head h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.mm-settings-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 26px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.mm-settings-card {
+  background: var(--mm-surface-1, #121212);
+  border: 1px solid var(--mm-hairline, #262628);
+  border-radius: var(--mm-radius-lg, 16px);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-card {
+  background: #ffffff;
+}
+
+.mm-settings-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mm-settings-card-head h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.mm-settings-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mm-ink-secondary, #a1a1a6);
+}
+
+.mm-settings-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 14px;
+}
+
+.mm-settings-subcard {
+  background: var(--mm-surface-2, #1a1a1c);
+  border: 1px solid var(--mm-hairline, #262628);
+  border-radius: var(--mm-radius-md, 12px);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
+  background: #f5f5f7;
+}
+
+.mm-settings-subcard > strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mm-source-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mm-source-item {
+  background: var(--mm-surface-2, #1a1a1c);
+  border: 1px solid var(--mm-hairline, #262628);
+  border-radius: var(--mm-radius-md, 12px);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
+  background: #f5f5f7;
+}
+
+.mm-source-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.mm-source-rank {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mm-ink-secondary, #a1a1a6);
+}
+
+.mm-source-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--mm-surface-3, #242426);
+  border: 1px solid var(--mm-hairline, #262628);
+}
+
+.mm-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mm-i18n-dimension {
+  padding-top: 12px;
+  border-top: 1px solid var(--mm-hairline, #262628);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mm-i18n-dimension:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* Standalone Connection Wizard Card */
+.mm-connect-wizard {
+  background: var(--mm-surface-1, #121212);
+  border: 1px solid var(--mm-hairline, #262628);
+  border-radius: var(--mm-radius-xl, 20px);
+  padding: clamp(20px, 4vw, 32px);
+  display: grid;
+  gap: 18px;
+}
+
+.mm-connect-wizard .library-heading {
+  margin-block: 0 4px;
+}
+
+.mm-connect-wizard .server-login {
+  max-width: none;
+}
+
+.mm-connect-qr-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  padding: 18px 20px;
+  border-radius: var(--mm-radius-lg, 16px);
+  background: var(--mm-surface-2, #1a1a1c);
+  border: 1px solid var(--mm-hairline, #262628);
+}
+
+.mm-connect-qr-card img {
+  border-radius: 12px;
+  background: #ffffff;
+  padding: 8px;
+}
+
+@media (max-width: 759px) {
+  dialog.modal.mm-settings-modal {
+    width: min(96vw, 640px);
+    height: min(760px, calc(var(--visible-height, 100dvh) - 16px));
+  }
+
+  .mm-settings-sheet {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .mm-settings-sidebar {
+    flex-direction: row;
+    align-items: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--mm-hairline, #262628);
+    padding: 10px 12px;
+  }
+
+  .mm-settings-sidebar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mm-settings-sidebar-title {
+    display: none;
+  }
+
+  .mm-settings-tab {
+    width: auto;
+    flex: none;
+    border-radius: 9999px;
+    padding: 6px 12px;
+    min-height: 36px;
+  }
+
+  .mm-settings-sidebar-foot {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+    flex-direction: row;
+  }
+
+  .mm-settings-head {
+    height: 48px;
+    padding: 0 14px 0 18px;
+  }
+
+  .mm-settings-body {
+    padding: 16px 16px 26px;
+  }
+}

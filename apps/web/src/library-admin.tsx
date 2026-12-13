@@ -10,6 +10,7 @@ import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { PluginFields } from './plugin-fields';
 import { AdminDocument } from './admin-document';
+import { BrandScopeCapsule } from './shell-bar';
 import './library-admin.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -54,14 +55,18 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
       .map(item => resolveSchemaText(schema, item.labelKey, item.label, locale)).join(', ') || '—';
     return typeof value === 'string' ? value : JSON.stringify(value) ?? '—';
   };
-  return <section className="server-library admin-panel" data-theme={theme.value}>
-    <header className="library-heading">
-      <div><h1>{title}</h1><p dir="auto">{slot.serverName}</p></div>
-      <div className="library-detail-actions">
+  return <section className="server-library admin-panel" data-theme={theme.value} data-polarity={theme.value}>
+    <header className="mm-topbar admin-topbar">
+      <BrandScopeCapsule scopeLabel={slot.serverName} onStartHub={exit.library} onOpenSettings={exit.library} />
+      <div className="mm-topbar-end">
         <SettingSwitch label={t('admin:light')} checked={light} onChange={next => theme.update(next ? 'light' : 'dark')} />
-        <button type="button" className="secondary" disabled={admin.busy} onClick={exit.library}>{t('admin:library')}</button>
+        <button type="button" className="mm-pill-btn" disabled={admin.busy} onClick={exit.library}>{t('admin:library')}</button>
       </div>
     </header>
+    <div className="admin-container">
+    <div className="library-heading">
+      <div><h1>{title}</h1><p dir="auto">{slot.serverName}</p></div>
+    </div>
     {theme.failed && <p role="alert">{t('common:preferenceError')}</p>}
     {admin.error && <div role="alert" className="admin-error">
       <p>{t(adminErrorKey(admin.error))}</p>
@@ -133,5 +138,6 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
         <button className="secondary" disabled={!exit.deciding || admin.busy} onClick={exit.discard}>{t('admin:discard')}</button>
       </div>
     </Modal>}
+    </div>
   </section>;
 }

@@ -78,8 +78,9 @@ export function usePullDown(dismiss: () => void) {
   };
 }
 
-export function Modal({ title, alert, children, onCancel, className = '' }: {
+export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, polarity }: {
   title: string; alert?: boolean; children: ReactNode; onCancel(): void; className?: string;
+  hideTitle?: boolean; polarity?: 'dark' | 'light';
 }) {
   const id = useId(), ref = useRef<HTMLDialogElement>(null);
   useModal(ref, undefined, true, alert ? 'confirmation' : 'modal');
@@ -102,7 +103,9 @@ export function Modal({ title, alert, children, onCancel, className = '' }: {
       viewport?.removeEventListener('scroll', resize);
     };
   }, []);
-  return <dialog onToggle={event => event.stopPropagation()} ref={ref} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby={id}
+  return <dialog onToggle={event => event.stopPropagation()} ref={ref} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true"
+    aria-labelledby={hideTitle ? undefined : id} aria-label={hideTitle ? title : undefined}
+    data-theme={polarity} data-polarity={polarity}
     className={'modal ' + className}
     onKeyDown={event => {
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
@@ -110,7 +113,7 @@ export function Modal({ title, alert, children, onCancel, className = '' }: {
       }
     }}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onCancel(); }}>
-    <h2 id={id}>{title}</h2>
+    {!hideTitle && <h2 id={id}>{title}</h2>}
     {children}
   </dialog>;
 }

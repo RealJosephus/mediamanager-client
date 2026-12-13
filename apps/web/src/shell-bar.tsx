@@ -21,6 +21,7 @@ export interface ShellActionsContextValue {
   onOpenStreamModal?(): void;
   onOpenLocalStage?(): void;
   onOpenWorkspace?(pluginId: string): void;
+  onToggleWorkspacePlugin?(pluginId: string, enabled: boolean): Promise<void>;
 }
 
 const ShellActionsContext = createContext<ShellActionsContextValue>({});

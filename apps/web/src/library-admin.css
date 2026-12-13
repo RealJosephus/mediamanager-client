@@ -1,16 +1,52 @@
-.admin-panel {
+.server-library.admin-panel {
+  max-width: none;
+  margin: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
   --admin-card: #1a1a1c;
   --admin-input: #242426;
-  --admin-border: #494949;
+  --admin-border: #3a3a3c;
+  color: var(--mm-ink);
+  background: var(--mm-canvas);
 }
-.admin-panel .admin-fields { background: var(--admin-card); border-radius: 12px; padding: 24px clamp(14px, 3vw, 28px); }
+.admin-topbar {
+  margin-inline: calc(-1 * max(env(safe-area-inset-right), 5vw)) calc(-1 * max(env(safe-area-inset-left), 5vw));
+  padding-inline: max(env(safe-area-inset-left), 5vw) max(env(safe-area-inset-right), 5vw);
+}
+.admin-topbar .setting-switch {
+  width: auto;
+  min-height: var(--mm-capsule-height, 34px);
+  padding: 2px 8px;
+  gap: 8px;
+  font-size: 13px;
+}
+.admin-container {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px 0 48px;
+  display: grid;
+  gap: 16px;
+}
+.admin-panel .admin-fields {
+  background: var(--admin-card);
+  border: 1px solid var(--mm-hairline, #262628);
+  border-radius: 16px;
+  padding: 24px clamp(16px, 3vw, 28px);
+}
 .admin-panel .schema-status-card { background: var(--admin-card); }
 .admin-panel .admin-save-bar {
   position: sticky;
   inset-block-end: max(.75rem, env(safe-area-inset-bottom));
-  z-index: 2;
-  box-shadow: 0 4px 20px #0003;
-  border-color: var(--admin-border);
+  z-index: 12;
+  background: var(--mm-surface-modal);
+  border: 1px solid var(--admin-border);
+  border-radius: 16px;
+  padding: 16px 20px;
+  margin-block: 16px;
+  box-shadow: var(--mm-shadow-elevated);
 }
 .admin-save-bar ul { max-height: 18vh; overflow-y: auto; overflow-wrap: anywhere; }
 .admin-panel input, .admin-panel textarea { background-color: var(--admin-input); border-color: var(--admin-border); }
@@ -22,48 +58,50 @@
   --color-line: #e5e5ea;
 }
 .admin-panel[data-theme=light] {
-  --admin-card: #fff;
-  --admin-input: #ebebed;
-  --admin-border: #c7c7cc;
+  --admin-card: #ffffff;
+  --admin-input: #f5f5f7;
+  --admin-border: #d8d8dd;
 }
 :root:has(.admin-panel[data-theme=light]) .primary { background: #1d1d1f; color: white; }
 :root:has(.admin-panel[data-theme=light]) .primary:hover { background: #333336; }
 :root:has(.admin-panel[data-theme=light]) .secondary,
-.admin-panel[data-theme=light] .choice-trigger { color: #1d1d1f; background: #ebebed; }
+.admin-panel[data-theme=light] .choice-trigger,
+.admin-panel[data-theme=light] .mm-pill-btn { color: #1d1d1f; background: #ebebed; border-color: #d8d8dd; }
 .admin-panel[data-theme=light] .choice-list { background: white; color: #1d1d1f; border-color: var(--admin-border); }
 :root:has(.admin-panel[data-theme=light]) .secondary:hover,
+.admin-panel[data-theme=light] .mm-pill-btn:hover,
 .admin-panel[data-theme=light] .choice-list button:is(:hover, :focus) { background: #dfdfe3; }
 :root:has(.admin-panel[data-theme=light]) :focus-visible { outline-color: #1d1d1f; }
-.admin-panel[data-theme=light] .switch-track { background: #ebebed; }
+.admin-panel[data-theme=light] .switch-track { background: #d8d8dd; }
 .admin-panel[data-theme=light] [aria-checked=true] .switch-track { background: #1d1d1f; }
 .admin-panel[data-theme=light] [aria-checked=true] .switch-track::before { background: white; }
-.admin-panel { color: var(--mm-ink); background: var(--mm-canvas); }
-.admin-panel .library-heading p { color: var(--mm-ink-secondary); }
+.admin-panel .library-heading p { color: var(--mm-ink-secondary); margin: 4px 0 0; }
 .admin-panel .library-heading > div { min-width: 0; overflow-wrap: anywhere; }
-.admin-panel .library-heading .setting-switch { width: auto; }
 .admin-columns { display: grid; align-items: start; gap: 24px; }
 .admin-body { min-width: 0; max-width: 780px; width: 100%; }
 .admin-tree { display: grid; gap: 4px; min-width: 0; }
 .admin-tree button:not(.choice-trigger, .choice-panel *) {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: start;
-  padding: 8px 12px; min-height: var(--tap-target); border-radius: 12px; color: var(--mm-ink-secondary); overflow-wrap: anywhere;
+  padding: 8px 12px; min-height: 40px; border-radius: 10px; color: var(--mm-ink-secondary); overflow-wrap: anywhere;
 }
-.admin-tree button:not(.choice-trigger, .choice-panel *):is(:hover:enabled, [aria-current]) { background: var(--mm-surface-3); color: var(--mm-ink); }
+.admin-tree button:not(.choice-trigger, .choice-panel *):is(:hover:enabled, [aria-current]) {
+  background: var(--mm-surface-2);
+  color: var(--mm-ink);
+  font-weight: 600;
+}
 .admin-sections { display: none; }
 .admin-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
-.admin-panel .admin-fields { border-radius: 16px; }
-.admin-fields h2 { font-size: 1.25rem; font-weight: 600; margin-block-end: 20px; }
+.admin-fields h2 { font-size: 1.2rem; font-weight: 600; margin-block-end: 18px; }
 .admin-fields .schema-section { overflow-wrap: anywhere; }
-.admin-panel .admin-save-bar { background: var(--mm-surface-modal); border-radius: 16px; padding: 16px; margin-block: 16px; }
 .admin-save-bar li { padding-block: 4px; }
 .admin-save-bar li button { text-decoration: underline; min-height: var(--tap-target); }
-.admin-error, .admin-panel > [role=alert] { padding: 16px; border-radius: 12px; background: var(--mm-status-err-bg); color: var(--mm-status-err-fg); }
+.admin-error, .admin-container > [role=alert] { padding: 14px 16px; border-radius: 12px; background: var(--mm-status-err-bg); color: var(--mm-status-err-fg); }
 .admin-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .admin-compare > div { color: var(--mm-ink-secondary); }
 .admin-compare bdi { display: block; color: var(--mm-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (min-width: 1024px) {
   .admin-columns { grid-template-columns: 240px minmax(0, 780px); justify-content: center; gap: 32px; }
-  .admin-tree { position: sticky; inset-block-start: 80px; max-height: calc(100dvh - 100px); overflow: auto; padding: 8px; }
+  .admin-tree { position: sticky; inset-block-start: 68px; max-height: calc(100dvh - 88px); overflow: auto; padding: 4px; }
   .admin-picker { display: none; }
   .admin-sections { display: grid; gap: 4px; padding-block-end: 12px; border-bottom: 1px solid var(--mm-hairline); }
 }

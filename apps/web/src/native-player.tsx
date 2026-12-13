@@ -184,6 +184,10 @@ export function NativePlayerApp() {
     activeLocalLabel: state.title ?? undefined,
     workspaces: entries,
     onOpenWorkspace: (id: string) => setWorkspace(id),
+    onToggleWorkspacePlugin: catalog ? async (id: string, enabled: boolean) => {
+      await catalog.enable(id, enabled);
+      setEntries(catalog.list());
+    } : undefined,
     onChooseFiles: () => void chooseNativeFile(),
     onOpenStreamModal: () => setStreamModalOpen(true),
     onOpenLocalStage: () => setLibraryOpen(false),
