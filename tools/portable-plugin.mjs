@@ -76,7 +76,9 @@ async function pageProgram(manifest, directory, entry, worker) {
   const [bundle] = await build({
     root, configFile: false, publicDir: false, logLevel: 'error', envFile: false,
     plugins: releaseInputs(manifest.id),
-    build: { write: false, target: 'es2020', minify: false, rolldownOptions: { platform: 'neutral' },
+    // Strip bundler path comments so packaging and verification agree from
+    // both the application directory and the repository root.
+    build: { write: false, target: 'es2020', minify: true, rolldownOptions: { platform: 'neutral' },
       lib: { entry, name: 'page', formats: ['iife'], fileName: () => 'page.js' } },
   });
   const result = bundle.output[0];
@@ -159,7 +161,8 @@ export async function portablePlugin(manifestPath) {
         ? await pageProgram(manifest, directory, path, inputs) : raw;
       if (!source.trim() || source.includes('\0') || Buffer.byteLength(source) > 1024 * 1024) throw Error('Invalid page text');
       const digest = createHash('sha256').update(source).digest('hex');
-      pageAssets.set(name, { file: 'assets/page-' + digest + '.txt', source });
+      pageAssets.set(name, { file: 'assets/page-' + digest + '.txt', source,
+        input: source === raw ? undefined : createHash('sha256').update(raw).digest('hex') });
     }
   }
   return { manifest, code: output.code, file: 'assets/provider-' + hash + '.js', exports: exposed, pageAssets };

@@ -40,7 +40,8 @@ def worker_programs(web, programs, expected):
     return output
 
 
-def viewport_assets(web, packages):
+def viewport_assets(web, packages, page_programs=None):
+    compiled = dict(page_programs or {})
     output = {}
     expected = set()
     for plugin, (directory, manifest) in packages.items():
@@ -53,14 +54,22 @@ def viewport_assets(web, packages):
                 raise ValueError(f"Invalid page asset for {plugin}")
             data = source.read_bytes().decode("utf-8-sig").encode("utf-8")
             info = measured(data)
+            receipt = compiled.pop((plugin, path), None)
+            if receipt is not None:
+                if (not path.endswith((".js", ".mjs")) or info["sha256"] != receipt["input"]
+                        or not re.fullmatch(r"[a-f0-9]{64}", receipt["output"])):
+                    raise ValueError(f"Invalid page program for {plugin}")
+                info = {"inputSha256": info["sha256"], "sha256": receipt["output"]}
             name = f"assets/page-{info['sha256']}.txt"
             entry = web / name
             if entry.is_symlink() or not entry.is_file() or digest(entry) != info["sha256"]:
                 raise ValueError(f"Missing or changed page asset for {plugin}")
+            if receipt is not None:
+                info["bytes"] = entry.stat().st_size
             expected.add(name)
             output.setdefault(plugin, []).append({"source": f"{plugin}/{path}", "webFile": name, **info})
     shipped = {p.relative_to(web).as_posix() for p in (web / "assets").glob("page-*.txt")}
-    if shipped != expected:
+    if compiled or shipped != expected:
         raise ValueError("Unregistered page assets in the player")
     return output
 
@@ -254,10 +263,10 @@ class Payload:
             raise ValueError(f"Missing packaged native libraries: {sorted(missing)}")
         self.native.update(abi=abi, libraries=libraries)
 
-    def plugins(self, modules, web, programs):
+    def plugins(self, modules, web, programs, page_programs=None):
         plugins = {}
         workers = {}
-        pages = viewport_assets(web, self.packages) if web else {}
+        pages = viewport_assets(web, self.packages, page_programs) if web else {}
         index = json.loads((web / "plugins/assets.json").read_bytes()) if web else []
         if web:
             expected = {name for name, (_, manifest) in self.packages.items() if manifest["slot"] != "spatial-depth"}

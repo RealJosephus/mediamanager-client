@@ -13,9 +13,11 @@ function save(dir, record) {
 
 // Standalone provider builds share a virtual chunk name. Preserve the final web
 // filename and byte hash separately so an ID can be traced to the executable.
-export function recordWebProgram({ manifest, file, code }) {
+export function recordWebProgram({ manifest, file, code, pageAssets }) {
   const dir = process.env.MM_RELEASE_MODULES;
   if (dir) save(dir, { provider: manifest.id, chunk: file, inputs: [],
+    pagePrograms: Object.fromEntries([...pageAssets].filter(([, asset]) => asset.input).map(([name, asset]) =>
+      [name, { input: asset.input, output: createHash('sha256').update(asset.source).digest('hex') }])),
     workerProgram: createHash('sha256').update(code).digest('hex') });
 }
 

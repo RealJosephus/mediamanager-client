@@ -76,6 +76,29 @@ class ReleaseInputs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid"):
             viewport_assets(self.root, packages)
 
+    def test_page_module_receipts_bind_the_source_and_the_compiled_asset(self):
+        plugin = self.root.resolve() / "site"
+        plugin.mkdir()
+        source = b"import { start } from '../shared.mjs'; start();"
+        bundle = b"(function(){ document.body.title = 'Playing'; })();"
+        script = plugin / "view.mjs"
+        script.write_bytes(source)
+        before, after = hashlib.sha256(source).hexdigest(), hashlib.sha256(bundle).hexdigest()
+        asset = self.root / f"assets/page-{after}.txt"
+        asset.parent.mkdir()
+        asset.write_bytes(bundle)
+        packages = {"site": (plugin, {"assets": ["view.mjs"], "webMatches": [{"jsAssets": ["view.mjs"]}]})}
+        compiled = {("site", "view.mjs"): {"input": before, "output": after}}
+        info = viewport_assets(self.root, packages, compiled)["site"][0]
+        self.assertEqual((info["bytes"], info["inputSha256"], info["sha256"]), (len(bundle), before, after))
+        script.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Invalid"):
+            viewport_assets(self.root, packages, compiled)
+        script.write_bytes(source)
+        asset.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            viewport_assets(self.root, packages, compiled)
+
     def test_msys_upstream_license_excludes_vendored_texts_and_nonlicenses(self):
         compressed = io.BytesIO()
         with tarfile.open(fileobj=compressed, mode="w:gz") as archive:
