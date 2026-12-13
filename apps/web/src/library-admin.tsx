@@ -1,4 +1,4 @@
-import { adminErrorMessage, useLibraryAdmin } from '@mediamanager/app-state/admin';
+import { adminErrorKey, useLibraryAdmin } from '@mediamanager/app-state/admin';
 import { resolveSchemaText, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -11,8 +11,8 @@ import './library-admin.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
 
-export default function LibraryAdmin({ source, slot, locale, close }: {
-  source: Source; slot: ConnectionSlot; locale: string; close(): void;
+export default function LibraryAdmin({ source, slot, locale, revision, close }: {
+  source: Source; slot: ConnectionSlot; locale: string; revision?: number; close(): void;
 }) {
   const host = useMemo(() => ({
     loadAdminView: (id: string, page?: string) => source.call('loadAdminView', id, page),
@@ -23,55 +23,95 @@ export default function LibraryAdmin({ source, slot, locale, close }: {
     performAdminAction: (id: string, revision: string, action: string, values: Readonly<Record<string, unknown>>) =>
       source.call('performAdminAction', id, revision, action, values),
   }), [source]);
-  const admin = useLibraryAdmin(host, slot.slotId);
+  const admin = useLibraryAdmin(host, slot.slotId, undefined, revision);
   const t = useMessages();
   const theme = usePreference(source, 'admin_theme', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
   const light = theme.value === 'light';
   const [selectedSection, setSelectedSection] = useState<string>();
   const schema = admin.view?.schema;
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
-  const changed = section ? Object.keys(admin.changes(section)) : [];
+  const changes = section ? admin.changes(section) : {};
+  const review = schema?.sections.flatMap(group => admin.modified(group).map(field => ({ group, field }))) ?? [];
   const text = (field: UiSchemaField) => resolveSchemaText(schema, field.labelKey, field.label, locale);
-
-  return <section className="server-library admin-panel" data-theme={light ? 'light' : 'dark'}>
-    <div className="library-heading">
-      <h1>{admin.trail.at(-1)?.label ?? 'Server administration'}</h1>
+  const title = admin.trail.at(-1)?.label ?? t('admin:title');
+  const disabled = admin.busy || !!admin.conflict;
+  const document = admin.view?.document;
+  const summary = (field: UiSchemaField, value: unknown) => {
+    if (document || field.kind === 'secret' || field.kind === 'rule-io' || field.kind === 'key-value-table') return t('admin:private');
+    if (field.options) return field.options.filter(item => Array.isArray(value) ? value.includes(item.value) : value === item.value)
+      .map(item => resolveSchemaText(schema, item.labelKey, item.label, locale)).join(', ') || '—';
+    return typeof value === 'string' ? value : JSON.stringify(value) ?? '—';
+  };
+  return <section className="server-library admin-panel" data-theme={theme.value}>
+    <header className="library-heading">
+      <div><h1>{title}</h1><p dir="auto">{slot.serverName}</p></div>
       <div className="library-detail-actions">
-        <SettingSwitch label="Light appearance" checked={light} onChange={next => theme.update(next ? 'light' : 'dark')} />
-        <button type="button" className="secondary" disabled={admin.busy || admin.dirty} onClick={close}>Back to library</button>
+        <SettingSwitch label={t('admin:light')} checked={light} onChange={next => theme.update(next ? 'light' : 'dark')} />
+        <button type="button" className="secondary" disabled={admin.busy || admin.dirty} onClick={close}>{t('admin:library')}</button>
+      </div>
+    </header>
+    {theme.failed && <p role="alert">{t('common:preferenceError')}</p>}
+    {admin.error && <div role="alert" className="admin-error">
+      <p>{t(adminErrorKey(admin.error))}</p>
+      {(!admin.view || admin.conflict?.unavailable) && <button className="secondary" disabled={admin.busy}
+        onClick={admin.retryLoad}>{t('common:retry')}</button>}
+    </div>}
+    {admin.result && <p role={admin.result.outcome === 'blocked' ? 'alert' : 'status'}>{admin.result.message || t('admin:saved')}</p>}
+    {admin.busy && <p role="status">{t('admin:loading')}</p>}
+    <div className="admin-columns">
+      <nav aria-label={t('admin:pages')} className="admin-tree">
+        {admin.trail.length > 0 && <button className="secondary" type="button" disabled={admin.busy || admin.dirty}
+          onClick={() => { setSelectedSection(undefined); admin.parentPage(); }}>
+          {t('admin:back', { name: admin.trail.at(-2)?.label ?? t('admin:root') })}</button>}
+        {schema && section && schema.sections.length > 1 && <>
+          <div className="admin-sections">
+            {schema.sections.map(group => <button key={group.id} type="button" aria-current={section.id === group.id ? 'page' : undefined}
+              disabled={admin.busy} onClick={() => setSelectedSection(group.id)}>
+              {resolveSchemaText(schema, group.titleKey, group.title, locale)}
+              {admin.modified(group).length > 0 && <span className="admin-dot" aria-hidden="true" />}
+            </button>)}
+          </div>
+          <div className="admin-picker"><ChoiceMenu label={t('admin:section')} choices={schema.sections.map(group => ({
+            value: group.id, label: resolveSchemaText(schema, group.titleKey, group.title, locale),
+          }))} value={section.id} disabled={admin.busy} onChange={setSelectedSection} /></div>
+        </>}
+        {admin.pages?.map(page => <button key={page.value} type="button" disabled={admin.busy || admin.dirty}
+          onClick={() => { setSelectedSection(undefined); admin.openPage(page); }}>
+          {resolveSchemaText(schema, page.labelKey, page.label, locale)}</button>)}
+      </nav>
+      <div className="admin-body">
+        {schema && section && (document
+          ? <AdminDocument key={admin.view!.revision} editor={document} value={admin.view!.values[document.valueField]}
+            save={admin.saveDocument} disabled={disabled || admin.dirty}
+            resource={(reference, kind) => source.call('readAdminResource', slot.slotId, admin.view!.revision, reference, kind)} />
+          : <div className="admin-fields">
+            <h2>{resolveSchemaText(schema, section.titleKey, section.title, locale)}</h2>
+            <PluginFields key={admin.view!.revision + ':' + section.id} schema={schema}
+              sectionId={section.id} locale={locale} scope={JSON.stringify([slot.slotId, admin.trail.at(-1)?.value, section.id])}
+              values={admin.draft} change={admin.setValue} busy={disabled} {...admin.fieldActions(section)} />
+          </div>)}
+        {section && admin.dirty && <div className="schema-status-card admin-save-bar" role="region" aria-label={t('admin:review')}>
+          <strong>{t('admin:review')}</strong>
+          {!!admin.conflict?.locked.length && <p>{t('admin:locked')}</p>}
+          <ul>{review.map(({ group, field }) => <li key={field.id}>
+            {group.id === section.id ? <b>{text(field)}</b> :
+              <button type="button" onClick={() => setSelectedSection(group.id)}>{text(field)}</button>}
+            {!Object.hasOwn(admin.changes(group), field.id) && <p>{t('admin:hidden')}</p>}
+            {field.kind === 'secret' && <span> · {t('admin:changed')}</span>}
+            {admin.conflict && field.kind !== 'secret' && <div className="admin-compare">
+              <div>{t('admin:server')}<bdi>{summary(field, admin.view!.values[field.id])}</bdi></div>
+              <div>{t('admin:draft')}<bdi>{summary(field, admin.draft[field.id])}</bdi></div>
+            </div>}
+          </li>)}</ul>
+          <div className="library-detail-actions">
+            {admin.conflict && !admin.conflict.unavailable && <button type="button" className="primary" disabled={admin.busy}
+              onClick={admin.confirmDraft}>{t('admin:confirmDraft')}</button>}
+            {!admin.conflict && <button type="button" className="primary" disabled={admin.busy || !Object.keys(changes).length}
+              onClick={() => void admin.save(section)}>{t('admin:apply')}</button>}
+            <button type="button" className="secondary" disabled={admin.busy} onClick={admin.discard}>{t('admin:discard')}</button>
+          </div>
+        </div>}
       </div>
     </div>
-    <p dir="auto">{slot.serverName}</p>
-    {theme.failed && <p role="alert">{t('common:preferenceError')}</p>}
-    {admin.error && <p role="alert">{adminErrorMessage(admin.error)}</p>}
-    {admin.result && <p role={admin.result.outcome === 'blocked' ? 'alert' : 'status'}>{admin.result.message}</p>}
-    {admin.busy && <p role="status">Waiting for the server…</p>}
-    {admin.trail.length > 0 && <button className="secondary" type="button" disabled={admin.busy || admin.dirty}
-      onClick={() => { setSelectedSection(undefined); admin.parentPage(); }}>
-      Back to {admin.trail.at(-2)?.label ?? 'server administration'}</button>}
-    {!!admin.pages?.length && <nav aria-label="Administration pages" className="library-detail-actions">
-      {admin.pages.map(page => <button key={page.value} type="button" className="secondary" disabled={admin.busy || admin.dirty}
-        onClick={() => { setSelectedSection(undefined); admin.openPage(page); }}>
-        {resolveSchemaText(schema, page.labelKey, page.label, locale)}</button>)}
-    </nav>}
-    {schema && section && <>
-      {schema.sections.length > 1 && <ChoiceMenu label="Settings section" choices={schema.sections.map(group => ({
-        value: group.id, label: resolveSchemaText(schema, group.titleKey, group.title, locale),
-      }))} value={section.id} disabled={admin.busy} onChange={id => { setSelectedSection(id); }} />}
-      {admin.view?.document
-        ? <AdminDocument key={admin.view.revision} editor={admin.view.document} value={admin.view.values[admin.view.document.valueField]} save={admin.saveDocument}
-          resource={(reference, kind) => source.call('readAdminResource', slot.slotId, admin.view!.revision, reference, kind)} />
-        : <div className="admin-fields"><PluginFields key={admin.view!.revision + ':' + section.id} schema={schema}
-          sectionId={section.id} locale={locale} scope={JSON.stringify([slot.slotId, admin.trail.at(-1)?.value, section.id])}
-          values={admin.draft} change={admin.setValue} busy={admin.busy} {...admin.fieldActions(section)} /></div>}
-      {changed.length > 0 && <div className="schema-status-card admin-save-bar" role="region" aria-label="Review changes">
-        <strong>Review changes</strong>
-        <ul>{section.fields.filter(field => changed.includes(field.id)).map(field => <li key={field.id}>{text(field)}</li>)}</ul>
-        <div className="library-detail-actions">
-          <button type="button" className="primary" disabled={admin.busy} onClick={() => void admin.save(section)}>Apply changes</button>
-          <button type="button" className="secondary" disabled={admin.busy} onClick={admin.discard}>Discard all changes</button>
-        </div>
-      </div>}
-    </>}
   </section>;
 }

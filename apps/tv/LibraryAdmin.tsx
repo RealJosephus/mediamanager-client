@@ -1,11 +1,12 @@
-import { adminErrorMessage, useLibraryAdmin } from '@mediamanager/app-state/admin';
+import { adminErrorKey, useLibraryAdmin } from '@mediamanager/app-state/admin';
 import type { ConnectionSlot } from '@mediamanager/host-core';
+import { createRealtimeSockets } from '@mediamanager/app-state/realtime-sockets';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import { i18n } from '@mediamanager/i18n';
 import { resolveSchemaText, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
-import { BackHandler, ScrollView, Text, TVFocusGuideView, useColorScheme, View } from 'react-native';
+import { AppState, BackHandler, ScrollView, Text, TVFocusGuideView, useColorScheme, View } from 'react-native';
 import { ScopedTheme } from 'uniwind';
 import { PluginFields } from './PluginFields';
 import { Action } from './Action';
@@ -20,12 +21,25 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
   const t = useMessages();
   const appearance = usePreference(hub, 'admin_theme', systemTheme === 'light' ? 'light' : 'dark');
   const light = appearance.value === 'light';
-  const admin = useLibraryAdmin(hub, slot.slotId, 'form');
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const sockets = createRealtimeSockets(notice => {
+      if (notice.type === 'configuration-changed' && notice.slotId === slot.slotId) setRevision(current => current + 1);
+    });
+    const resume = () => sockets.replace(hub.realtimeSlots().filter(item => item.slotId === slot.slotId));
+    const subscription = AppState.addEventListener('change', state => state === 'active' ? resume() : sockets.replace([]));
+    resume();
+    return () => { subscription.remove(); sockets.replace([]); };
+  }, [hub, slot.slotId]);
+  const admin = useLibraryAdmin(hub, slot.slotId, 'form', revision);
   const [selectedSection, selectSection] = useState<string>();
   const locale = i18n.resolvedLanguage ?? 'en-US';
   const schema = admin.view?.schema;
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
   const changed = section ? Object.keys(admin.changes(section)) : [];
+  const review = schema?.sections.flatMap(group => admin.modified(group).map(field => ({ field, group }))) ?? [];
+  const privateValue = (field: UiSchemaField, value: unknown) =>
+    ['secret', 'key-value-table', 'rule-io'].includes(field.kind) ? t('admin:private') : String(JSON.stringify(value) ?? '—');
   const label = (field: UiSchemaField) => resolveSchemaText(schema, field.labelKey, field.label, locale);
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -39,17 +53,18 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
   return <ScopedTheme theme={light ? 'light' : 'dark'}><View className="flex-1 gap-4 bg-admin-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
       <Text accessibilityRole="header" className="flex-1 text-admin-ink text-4xl font-semibold" numberOfLines={1}>
-        {admin.trail.at(-1)?.label ?? 'Server administration'}</Text>
-      <Action light={light} label="Light appearance" checked={light} toggle press={() => appearance.update(light ? 'dark' : 'light')} />
-      <Action light={light} label="Back to library" disabled={admin.busy || admin.dirty} press={close} />
+        {admin.trail.at(-1)?.label ?? t('admin:title')}</Text>
+      <Action light={light} label={t('admin:light')} checked={light} toggle press={() => appearance.update(light ? 'dark' : 'light')} />
+      <Action light={light} label={t('admin:library')} disabled={admin.busy || admin.dirty} press={close} />
     </TVFocusGuideView>
     <Text className="text-admin-secondary text-xl">{slot.serverName}</Text>
     {appearance.failed && <Text accessibilityRole="alert" className="text-admin-ink">{t('common:preferenceError')}</Text>}
     {(admin.error || admin.result || admin.busy) && <Text accessibilityLiveRegion="polite" className="text-admin-ink text-lg">
-      {admin.error ? adminErrorMessage(admin.error) : admin.result?.message ?? 'Waiting for the server…'}
+      {admin.error ? t(adminErrorKey(admin.error)) : admin.result ? admin.result.message || t('admin:saved') : t('admin:loading')}
     </Text>}
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
-      {admin.trail.length > 0 && <Action light={light} label={'Back to ' + (admin.trail.at(-2)?.label ?? 'server administration')}
+      {admin.error && (!admin.view || admin.conflict?.unavailable) && <Action light={light} label={t('common:retry')} press={admin.retryLoad} />}
+      {admin.trail.length > 0 && <Action light={light} label={t('admin:back', { name: admin.trail.at(-2)?.label ?? t('admin:root') })}
         disabled={admin.busy || admin.dirty} press={() => { selectSection(undefined); admin.parentPage(); }} />}
       <View className="flex-row flex-wrap gap-2">{admin.pages?.map(page => <Action light={light} key={page.value} disabled={admin.busy || admin.dirty}
         label={resolveSchemaText(schema, page.labelKey, page.label, locale)} press={() => {
@@ -61,14 +76,31 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
         disabled={admin.busy} press={() => selectSection(group.id)} />)}</View>
       {schema && <PluginFields key={admin.view!.revision + ':' + section.id} schema={schema} sectionId={section.id}
         scope={JSON.stringify([slot.slotId, admin.trail.at(-1)?.value, section.id])} locale={locale} light={light}
-        values={admin.draft} change={admin.setValue} busy={admin.busy} {...admin.fieldActions(section)} />}
+        values={admin.draft} change={admin.setValue} busy={admin.busy || !!admin.conflict} {...admin.fieldActions(section)} />}
       </>}
     </ScrollView>
-      {section && changed.length > 0 && <View className="items-start gap-2 rounded-lg bg-admin-card p-3">
-        <Text className="text-admin-ink text-xl">Review changes</Text>
-        {section.fields.filter(field => changed.includes(field.id)).map(field => <Text key={field.id} className="text-admin-ink text-lg">{label(field)}</Text>)}
-        <Action light={light} primary disabled={admin.busy} label="Apply changes" press={() => { if (!admin.busy) void admin.save(section); }} />
-        <Action light={light} disabled={admin.busy} label="Discard all changes" press={admin.discard} />
+      {section && admin.dirty && <View className="gap-2 rounded-lg bg-admin-card p-3" style={{ maxHeight: '42%' }}>
+        <Text className="text-admin-ink text-xl">{t('admin:review')}</Text>
+        {!!admin.conflict?.locked.length && <Text className="text-admin-ink text-lg">{t('admin:locked')}</Text>}
+        <ScrollView style={{ flexShrink: 1 }}>
+          {review.map(({ field, group }) => <View key={field.id}>
+            {section.id !== group.id
+              ? <Action light={light} label={label(field)} press={() => selectSection(group.id)} />
+              : <Text className="text-admin-ink text-lg">{label(field)}</Text>}
+            {!Object.hasOwn(admin.changes(group), field.id) && <Text className="text-admin-secondary text-lg">{t('admin:hidden')}</Text>}
+            {admin.conflict && <View className="flex-row gap-3">
+              <Text className="flex-1 text-admin-ink text-xl">{t('admin:server')}{' · '}{privateValue(field, admin.view!.values[field.id])}</Text>
+              <Text className="flex-1 text-admin-ink text-xl">{t('admin:draft')}{' · '}{privateValue(field, admin.draft[field.id])}</Text>
+            </View>}
+          </View>)}
+        </ScrollView>
+        <View className="flex-row gap-3">
+          {admin.conflict && !admin.conflict.unavailable && <Action light={light} primary disabled={admin.busy}
+            label={t('admin:confirmDraft')} press={admin.confirmDraft} />}
+          {!admin.conflict && <Action light={light} primary disabled={admin.busy || !changed.length} label={t('admin:apply')}
+            press={() => void admin.save(section)} />}
+          <Action light={light} disabled={admin.busy} label={t('admin:discard')} press={admin.discard} />
+        </View>
       </View>}
   </View></ScopedTheme>;
 }

@@ -85,7 +85,7 @@ export function openLibraryRealtime(listener: Listener, native = false) {
       connected.add(notice.slotId);
     }
     if (notice.type === 'disconnected') connected.delete(notice.slotId);
-    if (notice.type === 'catalog' || notice.type === 'user-state' || notice.type === 'connected' || notice.type === 'disconnected'
+    if (notice.type === 'catalog' || notice.type === 'user-state' || notice.type === 'configuration-changed' || notice.type === 'connected' || notice.type === 'disconnected'
       || notice.type === 'group-frame') {
       listener(notice);
     }

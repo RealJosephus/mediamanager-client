@@ -1,3 +1,4 @@
+import { different, refreshDraft } from './admin-draft.ts';
 import { useEffect, useRef, useState } from 'react';
 import { isInputField, isUiFieldEnabled, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
@@ -5,7 +6,7 @@ import type { createLibraryHub } from './library.ts';
 type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction' | 'browseAdminDirectory'>;
 type AdminView = Awaited<ReturnType<AdminHost['loadAdminView']>>;
 
-export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 'form') {
+export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 'form', revision = 0) {
   const [view, setView] = useState<AdminView>();
   const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>({});
   const [busy, setBusy] = useState(true);
@@ -14,16 +15,35 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const [trail, setTrail] = useState<readonly UiSchemaOption[]>([]);
   const currentPage = trail.at(-1)?.value;
   const operation = useRef(false);
+  const observed = useRef(revision);
+  const [conflict, setConflict] = useState<{ locked: string[]; unavailable?: boolean }>();
+  const [reload, retry] = useState(0);
+  const lifetime = useRef(0);
   const directories = useRef(new Map<string, { revision: string; trail: readonly string[] }>());
 
   function apply(next: AdminView) {
     setView(next);
     setDraft(next.values);
+    setConflict(undefined);
+  }
+
+  function refresh(previous: AdminView, current: typeof draft, next: AdminView, review: boolean, saved = {}) {
+    const { values, pending, locked } = refreshDraft(previous, current, next, saved);
+    setView(next);
+    setDraft(values);
+    if (locked.length || (review && pending.length)) {
+      setConflict({ locked });
+      setError('configuration-changed');
+    } else setConflict(undefined);
   }
 
   useEffect(() => {
     let active = true;
+    ++lifetime.current;
+    operation.current = false;
     directories.current.clear();
+    setConflict(undefined);
+    setDraft({});
     setView(undefined);
     setError(undefined);
     setResult(undefined);
@@ -31,8 +51,32 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     void host.loadAdminView(slotId, currentPage, presentation).then(next => { if (active) apply(next); }, reason => {
       if (active) setError(reason instanceof Error ? reason.message : 'request');
     }).finally(() => { if (active) setBusy(false); });
-    return () => { active = false; };
-  }, [host, slotId, currentPage, presentation]);
+    return () => { active = false; ++lifetime.current; };
+  }, [host, slotId, currentPage, presentation, reload]);
+
+  async function reconcile(previous: AdminView, values: typeof draft) {
+    const token = lifetime.current;
+    try {
+      const next = await host.loadAdminView(slotId, currentPage, presentation);
+      if (token === lifetime.current) refresh(previous, values, next, true);
+    } catch {
+      if (token !== lifetime.current) return;
+      setError('refresh-failed');
+      setDraft(values);
+      setConflict({ locked: [], unavailable: true });
+    }
+  }
+
+  useEffect(() => {
+    if (observed.current === revision || busy || operation.current || !view) return;
+    observed.current = revision;
+    const token = lifetime.current;
+    operation.current = true;
+    setBusy(true); setResult(undefined); setError(undefined);
+    void reconcile(view, draft).finally(() => {
+      if (token === lifetime.current) { operation.current = false; setBusy(false); }
+    });
+  }, [revision, view, draft, busy]);
 
   function setValue(id: string, value: unknown) {
     setDraft(current => ({ ...current, [id]: value }));
@@ -58,8 +102,9 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     }
   }
 
-  async function run(perform: (snapshot: AdminView) => Promise<void>) {
-    if (!view || operation.current) return false;
+  async function run(perform: (snapshot: AdminView) => Promise<void>, submitted = draft) {
+    if (!view || operation.current || conflict) return false;
+    const token = lifetime.current;
     operation.current = true;
     setBusy(true);
     setError(undefined);
@@ -68,11 +113,11 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     catch (error) {
       const code = error instanceof Error ? error.message : 'request';
       setError(code);
-      if (code === 'configuration-changed') {
-        await host.loadAdminView(slotId, currentPage, presentation).then(apply, () => undefined);
-      }
+      if (code === 'configuration-changed' && token === lifetime.current) await reconcile(view, submitted);
       return false;
-    } finally { operation.current = false; setBusy(false); }
+    } finally {
+      if (token === lifetime.current) { operation.current = false; setBusy(false); }
+    }
   }
 
   async function save(section: UiSchemaSection) {
@@ -80,17 +125,8 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     if (Object.keys(changed).length) await run(async snapshot => {
       await checkDirectories(snapshot, changed);
       const next = await host.saveAdminView(slotId, snapshot.revision, changed);
-      setView(next);
-      setDraft(current => {
-        const values = { ...next.values };
-        for (const id of next.editableFields ?? []) {
-          if (!Object.hasOwn(changed, id) && JSON.stringify(current[id]) !== JSON.stringify(snapshot.values[id])) {
-            values[id] = current[id];
-          }
-        }
-        return values;
-      });
-      setResult({ outcome: 'completed', message: 'Changes saved.' });
+      refresh(snapshot, draft, next, false, changed);
+      setResult({ outcome: 'completed', message: '' });
     });
   }
 
@@ -104,20 +140,38 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       setResult(outcome);
       if (outcome.outcome === 'completed') {
         await host.loadAdminView(slotId, currentPage, presentation).then(next => {
-          setView(next);
-          setDraft(current => ({ ...next.values, ...Object.fromEntries((next.editableFields ?? []).flatMap(id =>
-            JSON.stringify(current[id]) !== JSON.stringify(snapshot.values[id]) ? [[id, current[id]]] : [])) }));
+          refresh(snapshot, draft, next, false);
         }, () => undefined);
       }
     });
   }
 
-  const dirty = view?.schema.sections.some(section => Object.keys(changes(section)).length > 0) ?? false;
-  const saveDocument = (value: string) => run(async snapshot => {
-    if (!snapshot.document) throw new Error('forbidden');
-    apply(await host.saveAdminView(slotId, snapshot.revision, { [snapshot.document.valueField]: value }));
-    setResult({ outcome: 'completed', message: 'Changes saved.' });
-  });
+  const modified = (section: UiSchemaSection) => section.fields.filter(({ id }) =>
+    view?.editableFields?.includes(id) && different(view.values[id], draft[id]));
+  const dirty = !!conflict || (view?.schema.sections.some(section => modified(section).length > 0) ?? false);
+  function saveDocument(value: string) {
+    if (!view?.document) return Promise.resolve(false);
+    const field = view.document.valueField;
+    const proposal = { ...draft, [field]: value };
+    setDraft(proposal);
+    return run(async snapshot => {
+      apply(await host.saveAdminView(slotId, snapshot.revision, { [field]: value }));
+      setResult({ outcome: 'completed', message: '' });
+    }, proposal);
+  }
+  function discard() {
+    if (!view || busy) return;
+    directories.current.clear();
+    setConflict(undefined); setError(undefined);
+    if (conflict?.unavailable) retry(current => current + 1);
+    else setDraft(view.values);
+  }
+  function retryLoad() {
+    if (busy) return;
+    if (!view) { retry(current => current + 1); return; }
+    setBusy(true); setError(undefined);
+    void reconcile(view, draft).finally(() => setBusy(false));
+  }
   function navigate(next: readonly UiSchemaOption[]) {
     if (busy || dirty) return;
     setBusy(true);
@@ -142,20 +196,22 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     };
   }
   return { view, draft, busy, error, result, setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages,
-    discard: () => { if (view && !busy) setDraft(view.values); },
+    discard, modified, retryLoad, conflict,
+    confirmDraft: () => { if (!busy && !conflict?.unavailable) { setConflict(undefined); setError(undefined); } },
     openPage: (option: UiSchemaOption) => navigate([...trail, option]),
     parentPage: () => navigate(trail.slice(0, -1)) };
 }
 
-export function adminErrorMessage(code: string): string {
+export function adminErrorKey(code: string) {
   switch (code) {
-    case 'forbidden': return 'This connection does not have administrator access.';
-    case 'unauthorized': return 'The server no longer accepts this connection.';
-    case 'configuration-changed': return 'The server configuration changed. Review the refreshed settings before saving again.';
-    case 'invalid-path-rule': return 'Enter a unique absolute path prefix for every rule.';
-    case 'lyric-permission-required': return 'Choose whether this account can manage lyrics before saving its permissions.';
-    case 'invalid-setting': return 'Check the value and format of the changed setting.';
-    case 'directory-unavailable': return 'The selected directory is no longer available. Browse again to choose a directory.';
-    default: return 'The server could not complete the request.';
+    case 'forbidden': return 'errors:adminForbidden';
+    case 'unauthorized': return 'errors:adminUnauthorized';
+    case 'configuration-changed': return 'errors:adminConflict';
+    case 'refresh-failed': return 'errors:adminRefresh';
+    case 'invalid-path-rule': return 'errors:pathRule';
+    case 'lyric-permission-required': return 'errors:lyricsPermission';
+    case 'invalid-setting': return 'errors:invalidSetting';
+    case 'directory-unavailable': return 'errors:directory';
+    default: return 'errors:request';
   }
 }

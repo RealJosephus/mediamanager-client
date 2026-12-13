@@ -108,6 +108,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
   const [invalidated, setInvalidated] = useState<ReadonlyMap<string, number>>(() => new Map());
   const noticeRevision = useRef(0);
+  const [adminRevisions, setAdminRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
 
   const title = useRef<HTMLHeadingElement>(null), seriesTitle = useRef<HTMLHeadingElement>(null);
   const selected = useRef<HTMLButtonElement | null>(null), selectedSeries = useRef<HTMLButtonElement | null>(null);
@@ -220,6 +221,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     worker.subscribeRealtime(notice => {
       if (!active || notice.type === 'disconnected') return;
       const version = ++noticeRevision.current;
+      if (notice.type === 'configuration-changed') {
+        setAdminRevisions(previous => new Map(previous).set(notice.slotId, version));
+        return;
+      }
       setInvalidated(previous => new Map(previous).set(notice.slotId, version));
     });
     const onVisibility = () => setVisible(document.visibilityState === 'visible');
@@ -710,7 +715,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       seed={movie?.slotId === groupSlot.slotId ? movie : undefined} close={() => setGroupSlotId(undefined)} />
   </Suspense>);
   if (adminSlot && source.current) return withMusic(<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
-    <LibraryAdmin key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
+    <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
   </Suspense>);
 
   if (downloadSlot && source.current) return withMusic(<LibraryDownloads key={downloadSlot.slotId} source={source.current}

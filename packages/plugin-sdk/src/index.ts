@@ -605,7 +605,7 @@ export interface SourceRealtimeConnection {
   /** Socket URL for this authenticated source. May include per-session credentials. */
   readonly url: string;
   readonly messageTypeField: string;
-  readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state'>>;
+  readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state' | 'configuration-changed'>>;
   /** Forward just these message types to the originating session's group event decoder. */
   readonly syncMessageTypes?: readonly string[];
   readonly keepAlive?: {

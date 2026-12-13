@@ -1,4 +1,4 @@
-import { RuleFileError, SchemaFields, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
+import { RuleFileError, SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { requireNativeModule } from 'expo';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
@@ -112,17 +112,9 @@ const controls: FieldControls = {
     const [numericDraft, draft] = useState<string>();
     const id = field?.id, number = field?.kind === 'number';
     const advance = !!submit && !!id && !multiline;
-    function nextNumber(direction: number) {
-      const increment = field?.step ?? 1, start = field?.min ?? 0;
-      const n = Number(value);
-      if (!value.trim() || !Number.isFinite(n)) return Math.min(field?.max ?? Infinity, start);
-      const position = (n - start) / increment;
-      const index = direction > 0 ? Math.floor(position + 1e-9) + 1 : Math.ceil(position - 1e-9) - 1;
-      const next = Number((start + index * increment).toPrecision(15));
-      return next >= (field?.min ?? -Infinity) && next <= (field?.max ?? Infinity) ? next : undefined;
-    }
+    const t = useMessages();
     const adjust = (next: number | undefined) => { if (next !== undefined) { draft(undefined); change(String(next)); } };
-    const lower = number ? nextNumber(-1) : undefined, higher = number ? nextNumber(1) : undefined;
+    const lower = number ? stepNumber(field, value, -1) : undefined, higher = number ? stepNumber(field, value, 1) : undefined;
     return <View className="gap-1">
       <Text className={ink(light)}>{label}</Text>
       <TextInput ref={node => { if (id) inputRef?.(id, node); }} accessibilityLabel={label}
@@ -136,8 +128,8 @@ const controls: FieldControls = {
         onSubmitEditing={advance ? () => submit(id!) : undefined}
         onChangeText={text => { if (number) draft(text); change(text); }} onBlur={() => draft(undefined)} />
       {number && <View className="flex-row gap-2">
-        <Action light={light} label={'Decrease ' + label} disabled={disabled || lower === undefined} press={() => adjust(lower)} />
-        <Action light={light} label={'Increase ' + label} disabled={disabled || higher === undefined} press={() => adjust(higher)} />
+        <Action light={light} label={t('admin:decrease', { name: label })} disabled={disabled || lower === undefined} press={() => adjust(lower)} />
+        <Action light={light} label={t('admin:increase', { name: label })} disabled={disabled || higher === undefined} press={() => adjust(higher)} />
       </View>}
     </View>;
   },

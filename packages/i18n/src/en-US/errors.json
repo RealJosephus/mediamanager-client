@@ -1,0 +1,11 @@
+{
+  "adminForbidden": "This connection does not have administrator access.",
+  "adminUnauthorized": "The server no longer accepts this connection.",
+  "adminConflict": "The server configuration changed. Review the refreshed settings before saving again.",
+  "adminRefresh": "The server settings could not be refreshed. Your edits are still here.",
+  "pathRule": "Enter a unique absolute path prefix for every rule.",
+  "lyricsPermission": "Choose whether this account can manage lyrics before saving its permissions.",
+  "invalidSetting": "Check the value and format of the changed setting.",
+  "directory": "The selected directory is no longer available. Browse again to choose a directory.",
+  "request": "The server could not complete the request."
+}

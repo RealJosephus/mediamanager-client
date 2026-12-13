@@ -2,6 +2,16 @@ import { fieldValueError, isInputField, isPathRuleList, isStringMap, isUiFieldEn
   type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 
+export function stepNumber(field: UiSchemaField, value: string, direction: -1 | 1) {
+  const increment = field.step ?? 1, start = field.min ?? 0;
+  const n = Number(value);
+  if (!value.trim() || !Number.isFinite(n)) return Math.min(field.max ?? Infinity, start);
+  const position = (n - start) / increment;
+  const index = direction > 0 ? Math.floor(position + 1e-9) + 1 : Math.ceil(position - 1e-9) - 1;
+  const next = Number((start + index * increment).toPrecision(15));
+  return Number.isFinite(next) && next >= (field.min ?? -Infinity) && next <= (field.max ?? Infinity) ? next : undefined;
+}
+
 type ButtonProps = { label: string; press(): void; disabled?: boolean; preferred?: boolean };
 /** Host-provided feedback safe to display in the rules editor. */
 export class RuleFileError extends Error {}

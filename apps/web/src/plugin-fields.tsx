@@ -1,5 +1,7 @@
-import { SchemaFields, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
+import { useMessages } from '@mediamanager/i18n/react';
+import { SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
+import { Icon } from './icon';
 import { Modal } from './modal';
 import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 
@@ -18,13 +20,27 @@ const controls: FieldControls = {
   Notice: ({ label, text, error }) => label
     ? <div className="schema-status-card" role="status"><strong>{label}</strong><span className="admin-note">{text}</span></div>
     : <span role={error ? 'alert' : 'status'}>{text}</span>,
-  Input: ({ label, value, disabled, change, multiline, field }) => <label>{label}{multiline
+  Input: function FieldInput({ label, value, disabled, change, multiline, field }) {
+    const t = useMessages();
+    if (field?.kind === 'number') return <div className="schema-number">
+      <label>{label}<input type="number" min={field.min} max={field.max} step={field.step ?? 'any'}
+        required={field.required} disabled={disabled} value={value} onChange={event => change(event.currentTarget.value)} /></label>
+      {([-1, 1] as const).map(direction => {
+        const next = stepNumber(field, value, direction);
+        const title = t(direction > 0 ? 'admin:increase' : 'admin:decrease', { name: label });
+        return <button key={direction} className="secondary" type="button" disabled={disabled || next === undefined}
+          aria-label={title} title={title} onClick={() => { if (next !== undefined) change(String(next)); }}>
+          <Icon name={direction > 0 ? 'plus' : 'minus'} />
+        </button>;
+      })}
+    </div>;
+    return <label>{label}{multiline
     ? <textarea className="schema-textarea" aria-label={label} rows={4} value={value} required={field?.required} disabled={disabled}
       onChange={event => change(event.currentTarget.value)} />
-    : <input type={field?.kind === 'number' ? 'number' : field?.kind === 'secret' ? 'password' : field?.format ?? 'text'}
-      min={field?.min} max={field?.max} step={field?.kind === 'number' ? field.step ?? 'any' : undefined}
+    : <input type={field?.kind === 'secret' ? 'password' : field?.format ?? 'text'}
       required={field?.required} disabled={disabled} autoComplete={field?.autocomplete} autoCapitalize="none" spellCheck={false}
-      value={value} onChange={event => change(event.currentTarget.value)} />}</label>,
+      value={value} onChange={event => change(event.currentTarget.value)} />}</label>;
+  },
   Dialog: ({ label, alert, cancel, children }) => <Modal title={label} alert={alert} className="schema-dialog" onCancel={cancel}>
     <div className="schema-section" onKeyDown={event => {
       if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();

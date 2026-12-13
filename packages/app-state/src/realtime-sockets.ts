@@ -1,7 +1,7 @@
 import type { RealtimeSlot } from './library.ts';
 
 export type LibraryRealtimeNotice =
-  | { slotId: string; type: 'catalog' | 'user-state' | 'connected' }
+  | { slotId: string; type: 'catalog' | 'user-state' | 'configuration-changed' | 'connected' }
   | { slotId: string; type: 'disconnected'; detaching?: boolean }
   | { slotId: string; type: 'group-frame'; message: unknown };
 
@@ -47,7 +47,7 @@ function openSocket(slot: RealtimeSlot, signal: AbortSignal, notify: (notice: Li
         notify({ slotId: slot.slotId, type: 'group-frame', message });
       } else if (Object.hasOwn(slot.invalidationTypes, type)) {
         const invalidation = slot.invalidationTypes[type];
-        if (invalidation === 'catalog' || invalidation === 'user-state') notify({ slotId: slot.slotId, type: invalidation });
+        if (invalidation === 'catalog' || invalidation === 'user-state' || invalidation === 'configuration-changed') notify({ slotId: slot.slotId, type: invalidation });
       }
     });
   });

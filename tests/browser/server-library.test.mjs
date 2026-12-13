@@ -324,8 +324,7 @@ async function editAdminSchema(t, engine) {
   await option('Administrator API key').click();
   await page.getByLabel('API key', { exact: true }).fill(token);
   await button('Sign in').click();
-  await button('Settings section Server settings').click();
-  await option('Storage').click();
+  await page.getByRole('navigation', { name: 'Administration pages' }).getByRole('button', { name: 'Storage', exact: true }).click();
   await button('Add rule').click();
   await page.getByLabel('Path prefix').fill('/cinema');
   await button('Rule value Stream through server').click();
@@ -383,6 +382,20 @@ async function editAdminSchema(t, engine) {
   await page.getByText('Changes saved.', { exact: true }).waitFor();
   assert.deepEqual(encoding, { HardwareDecodingCodecs: ['h264', 'av1'], TranscodingTempPath: '/media/cache',
     Aliases: { alias: 'updated' }, Filters: rules, Concurrent: 2 });
+
+  const concurrent = page.getByRole('spinbutton', { name: 'Concurrent', exact: true });
+  await concurrent.fill('4');
+  encoding.Concurrent = 7;
+  await button('Apply changes').click();
+  await page.getByRole('alert').filter({ hasText: 'configuration changed' }).waitFor();
+  assert.equal(await concurrent.inputValue(), '4');
+  const diff = page.locator('.admin-compare bdi');
+  assert.deepEqual(await diff.allTextContents(), ['7', '4']);
+  assert.equal(encoding.Concurrent, 7);
+  await button('Keep my edits').click();
+  await button('Apply changes').click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.equal(encoding.Concurrent, 4);
 }
 
 test('administrator API keys create backups through the native route and surface rejected volumes', async t => {
@@ -465,11 +478,13 @@ test('administrator API keys create backups through the native route and surface
   const initialLight = await appearance.getAttribute('aria-checked') === 'true';
   await appearance.click();
   assert.equal(await page.locator('.admin-panel').getAttribute('data-theme'), initialLight ? 'dark' : 'light');
+  await page.setViewportSize({ width: 354, height: 720 });
   await page.getByRole('button', { name: 'Settings section Server settings' }).click();
   await page.getByRole('option', { name: 'Storage', exact: true }).click();
   await page.getByText('Portable VFS mount contract', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Settings section Storage' }).click();
   await page.getByRole('option', { name: 'Create a backup' }).click();
+  await page.setViewportSize({ width: 1280, height: 780 });
   const start = () => page.getByRole('button', { name: 'Create backup', exact: true }).click();
   const confirm = () => page.getByRole('alertdialog').getByRole('button', { name: 'Create backup' }).click();
   await start();
@@ -526,6 +541,14 @@ test('administrator API keys create backups through the native route and surface
   await page.getByRole('alert').filter({ hasText: 'configuration changed' }).waitFor();
   await editor.locator('input:enabled').waitFor();
   assert.equal(await editor.getByLabel('Title').inputValue(), 'Changed by another administrator');
+  const pending = page.getByRole('region', { name: 'Review changes' });
+  assert.equal(await pending.getByRole('button', { name: 'Apply changes' }).count(), 0);
+  assert.equal(pluginConfiguration.title, 'Changed by another administrator');
+  await pending.getByRole('button', { name: 'Keep my edits' }).click();
+  assert.equal(pluginConfiguration.title, 'Changed by another administrator');
+  await pending.getByRole('button', { name: 'Apply changes' }).click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.deepEqual(pluginConfiguration, { title: 'Conflicting title', preserve: 2 });
   assert.equal(requests.some(url => /\/Items|\/PlaybackInfo|\/Sessions/i.test(url)), false);
 });
 

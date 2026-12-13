@@ -37,3 +37,33 @@
 .admin-panel[data-theme=light] .switch-track { background: #ebebed; }
 .admin-panel[data-theme=light] [aria-checked=true] .switch-track { background: #1d1d1f; }
 .admin-panel[data-theme=light] [aria-checked=true] .switch-track::before { background: white; }
+.admin-panel { color: var(--mm-ink); background: var(--mm-canvas); }
+.admin-panel .library-heading p { color: var(--mm-ink-secondary); }
+.admin-panel .library-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.admin-panel .library-heading .setting-switch { width: auto; }
+.admin-columns { display: grid; align-items: start; gap: 24px; }
+.admin-body { min-width: 0; max-width: 780px; width: 100%; }
+.admin-tree { display: grid; gap: 4px; min-width: 0; }
+.admin-tree button:not(.choice-trigger, .choice-panel *) {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: start;
+  padding: 8px 12px; min-height: var(--tap-target); border-radius: 12px; color: var(--mm-ink-secondary); overflow-wrap: anywhere;
+}
+.admin-tree button:not(.choice-trigger, .choice-panel *):is(:hover:enabled, [aria-current]) { background: var(--mm-surface-3); color: var(--mm-ink); }
+.admin-sections { display: none; }
+.admin-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.admin-panel .admin-fields { border-radius: 16px; }
+.admin-fields h2 { font-size: 1.25rem; font-weight: 600; margin-block-end: 20px; }
+.admin-fields .schema-section { overflow-wrap: anywhere; }
+.admin-panel .admin-save-bar { background: var(--mm-surface-modal); border-radius: 16px; padding: 16px; margin-block: 16px; }
+.admin-save-bar li { padding-block: 4px; }
+.admin-save-bar li button { text-decoration: underline; min-height: var(--tap-target); }
+.admin-error, .admin-panel > [role=alert] { padding: 16px; border-radius: 12px; background: var(--mm-status-err-bg); color: var(--mm-status-err-fg); }
+.admin-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.admin-compare > div { color: var(--mm-ink-secondary); }
+.admin-compare bdi { display: block; color: var(--mm-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (min-width: 1024px) {
+  .admin-columns { grid-template-columns: 240px minmax(0, 780px); justify-content: center; gap: 32px; }
+  .admin-tree { position: sticky; inset-block-start: 80px; max-height: calc(100dvh - 100px); overflow: auto; padding: 8px; }
+  .admin-picker { display: none; }
+  .admin-sections { display: grid; gap: 4px; padding-block-end: 12px; border-bottom: 1px solid var(--mm-hairline); }
+}

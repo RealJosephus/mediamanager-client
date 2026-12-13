@@ -1,15 +1,18 @@
 import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
 import type { SourceAdminState } from '@mediamanager/plugin-sdk';
+import { useMessages } from '@mediamanager/i18n/react';
+import { Modal } from './modal';
 import { useEffect, useRef, useState } from 'react';
 import frameHtml from './settings-frame.html?raw';
 
 type SettingsDocument = NonNullable<SourceAdminState['document']>;
 type Pending = { respond(error?: string): void; value: string; fields: string[] };
 
-export function AdminDocument({ editor, value, save, resource }: {
-  editor: SettingsDocument; value: unknown; save(value: string): Promise<boolean>;
+export function AdminDocument({ editor, value, save, resource, disabled }: {
+  disabled?: boolean; editor: SettingsDocument; value: unknown; save(value: string): Promise<boolean>;
   resource(reference: string, kind: 'script' | 'style'): Promise<string>;
 }) {
+  const t = useMessages();
   const frame = useRef<HTMLIFrameElement>(null);
   const snapshot = useRef(value);
   snapshot.current = value;
@@ -80,14 +83,16 @@ export function AdminDocument({ editor, value, save, resource }: {
     finally { pending.current = undefined; setProposal(undefined); setSaving(false); }
   }
   return <section className="admin-fields">
-    <p>Plugin page from <bdi>{editor.origin}</bdi></p>
-    <iframe ref={frame} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" title={editor.title}
+    <p>{t('admin:plugin', { origin: '\u2068' + editor.origin + '\u2069' })}</p>
+    <iframe inert={disabled} ref={frame} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" title={editor.title}
       style={{ width: '100%', minHeight: '55vh', border: 0 }} />
-    {blocked && <p role="alert">This system view exposes a native bridge. Use the plugin configuration form.</p>}
-    {proposal && <section className="schema-status-card admin-save-bar" role="alertdialog" aria-label="Review plugin changes">
-      <strong>Review plugin changes</strong><ul>{proposal.fields.map(key => <li key={key}>{key}</li>)}</ul>
-      <button className="primary" type="button" disabled={saving} onClick={() => void finish(true)}>Apply changes</button>
-      <button className="secondary" type="button" disabled={saving} onClick={() => void finish(false)}>Cancel</button>
-    </section>}
+    {blocked && <p role="alert">{t('admin:nativeBridge')}</p>}
+    {proposal && <Modal alert title={t('admin:pluginReview')} onCancel={() => void finish(false)}>
+      <ul>{proposal.fields.map(key => <li key={key}><bdi>{key}</bdi></li>)}</ul>
+      <div className="library-detail-actions">
+        <button autoFocus className="secondary" type="button" disabled={saving} onClick={() => void finish(false)}>{t('common:cancel')}</button>
+        <button className="primary" type="button" disabled={saving || disabled} onClick={() => void finish(true)}>{t('admin:apply')}</button>
+      </div>
+    </Modal>}
   </section>;
 }

@@ -25,6 +25,7 @@ export const icons = {
   reload: line('M20 9a8.5 8.5 0 1 0 0 6M20 4v5h-5'),
   stop: line('M5 5h14v14H5Z'),
   close: line('m6 6 12 12M18 6 6 18'),
+  minus: line('M4 12h16'),
   plus: line('M4 12h16M12 4v16'),
   tabs: line('M7 7h14v14H7ZM3 17V3h14'),
   bookmark: line(bookmark), 'bookmark-filled': solid(bookmark),

@@ -272,7 +272,9 @@ export async function connectEmby({ address, username, password, deviceId, clien
   const realtime = {
     url: socketUrl.href,
     messageTypeField: 'MessageType',
-    invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state' },
+    invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state',
+      UserConfigurationUpdated: 'configuration-changed', UserPolicyUpdated: 'configuration-changed',
+      ServerConfigurationUpdated: 'configuration-changed' },
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const userId = String(login.User.Id);

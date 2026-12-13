@@ -262,7 +262,9 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     url: socketUrl.href,
     messageTypeField: 'MessageType',
     syncMessageTypes: syncPlay ? ['SyncPlayGroupUpdate', 'SyncPlayCommand'] : undefined,
-    invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state' },
+    invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state',
+      UserConfigurationUpdated: 'configuration-changed', UserPolicyUpdated: 'configuration-changed',
+      ServerConfigurationUpdated: 'configuration-changed' },
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const userId = String(login.User.Id);

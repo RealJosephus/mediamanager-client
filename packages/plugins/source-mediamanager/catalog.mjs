@@ -375,7 +375,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     url: socketUrl.href,
     messageTypeField: 'MessageType',
     syncMessageTypes: syncPlay ? ['SyncPlayGroupUpdate', 'SyncPlayCommand'] : undefined,
-    invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state' },
+    invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state',
+      UserConfigurationUpdated: 'configuration-changed', UserPolicyUpdated: 'configuration-changed',
+      ServerConfigurationUpdated: 'configuration-changed' },
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';
@@ -1271,7 +1273,7 @@ function settingsSection(name, record, prefix, values, page) {
       values[id] = Array.isArray(value) && value.length ? value.join(', ') : 'None';
     } else if (prefix === 'policy.' && key === 'EnableLyricManagement') {
       fields.push({ id: 'lyricPolicyNotice', kind: 'status-card', label: 'Lyric management permission' },
-        { id, label: 'Allow this account to manage lyrics', kind: 'select', options: [
+        { id, label: 'Allow this account to manage lyrics', kind: 'select', required: true, options: [
           { value: 'choose', label: 'Choose permission' }, { value: 'allow', label: 'Allow' }, { value: 'deny', label: 'Deny' },
         ] });
       values.lyricPolicyNotice = 'The server does not report the stored lyric permission. Choose its intended value before applying a policy change.';

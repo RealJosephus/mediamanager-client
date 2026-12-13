@@ -96,6 +96,10 @@
 .choice-panel footer button { min-height: var(--tap-target); padding: 6px 16px; }
 .choice-panel footer .primary { color: var(--mm-canvas); background: var(--mm-ink); }
 @media (max-height: 320px) { .choice-panel[data-sheet=true] .choice-heading { display: none; } }
+.schema-number { display: flex; align-items: end; gap: 8px; }
+.schema-number label { flex: 1; min-width: 0; }
+.schema-number input { font-variant-numeric: tabular-nums; min-height: var(--tap-target); width: 100%; }
+.schema-number button.secondary { display: grid; padding: 0; place-items: center; min-width: var(--tap-target); min-height: var(--tap-target); }
 .setting-switch { width: 100%; min-height: 52px; padding: 0; text-align: start; }
 .setting-switch small { display: block; color: var(--mm-ink-secondary); }
 .switch-track {
