@@ -747,17 +747,26 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
     json(404, {});
   }));
 
+  const languages: (string | null)[] = [], posterRequests: (string | null)[] = [];
   const tmdbUrl = await listen(t, createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (req.headers.authorization !== 'Bearer meta-secret') { res.writeHead(401).end(); return; }
     if (url.pathname === '/movie/8888') {
       discoveryReads++;
+      posterRequests.push(url.searchParams.get('include_image_language'));
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         id: 8888, title: 'Hidden Gem', overview: 'Full discovery details', external_ids: { imdb_id: 'tt8888' },
+        poster_path: '/main.jpg', images: { posters: [
+          { iso_639_1: null, file_path: '/plain.jpg' },
+          { iso_639_1: 'en', file_path: '/english.jpg' },
+          { iso_639_1: 'zh', file_path: '//elsewhere.test/leak.jpg' },
+          { iso_639_1: 'zh', file_path: '/chinese.jpg' },
+        ] },
       }));
       return;
     }
     if (url.pathname === '/discover/movie') {
+      languages.push(url.searchParams.get('language'));
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         total_pages: 1,
         results: [
@@ -822,6 +831,20 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   assert.deepEqual((await hub.resolveMergedEntry(hiddenEntry)).playableSources, resolvedHidden);
   assert.equal(hiddenSearches, 1, 'A fresh local match avoids repeating the title search on that account');
   assert.equal(discoveryReads, 1, 'Discovery details use the plugin instance cache');
+  assert.ok(resolved.posterUrl?.endsWith('/english.jpg'));
+  await hub.writePreference('metadata_locale', 'zh-HK');
+  await hub.writePreference('ui_locale', 'fr-FR');
+  await hub.writePreference('collator_locale', 'de-DE');
+  await hub.browseMerged('movie', '', { nowMs });
+  assert.ok((await hub.resolveMergedEntry(hiddenEntry)).posterUrl?.endsWith('/chinese.jpg'));
+  await hub.writePreference('metadata_locale', 'follow-ui');
+  await hub.browseMerged('movie', '', { nowMs });
+  assert.ok((await hub.resolveMergedEntry(hiddenEntry)).posterUrl?.endsWith('/english.jpg'));
+  await hub.writePreference('ui_locale', 'system');
+  await hub.browseMerged('movie', '', { nowMs });
+  await hub.resolveMergedEntry(hiddenEntry);
+  assert.deepEqual(languages, ['en-US', 'zh-HK', 'fr-FR']);
+  assert.deepEqual(posterRequests, ['en,null', 'zh,en,null', 'fr,en,null']);
   assert.deepEqual(await mediaStore.findCatalog('series', { tmdb: '8888' }, Date.now()), []);
   assert.deepEqual(await mediaStore.findCatalog('movie', { tmdb: '8888' }, Date.now() + 16 * 60_000), []);
   const conflicted = await hub.resolvePlayableSources({ domain: 'movie', title: 'Other cut', providerIds: { tmdb: '78', imdb: 'tt999' } });

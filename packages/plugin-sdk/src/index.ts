@@ -738,10 +738,10 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   setPlaybackReceiver?(enabled: boolean): Promise<void>;
   decodeDeviceCommand?(message: unknown): SourceDeviceCommand | undefined | Promise<SourceDeviceCommand | undefined>;
   approveDeviceSignIn?(code: string): Promise<void>;
-  browseMovies?(search: string, offset: number, resumeOnly?: boolean): Promise<SourceCatalogPage>;
-  browseSeries?(search: string, offset: number): Promise<SourceCatalogPage>;
+  browseMovies?(search: string, offset: number, resumeOnly?: boolean, metadataLocale?: string): Promise<SourceCatalogPage>;
+  browseSeries?(search: string, offset: number, metadataLocale?: string): Promise<SourceCatalogPage>;
   /** Public metadata. Movie and series IDs can overlap within a discovery source. */
-  catalogDetails?(domain: 'movie' | 'series', itemId: string): Promise<SourceCatalogEntry>;
+  catalogDetails?(domain: 'movie' | 'series', itemId: string, metadataLocale?: string): Promise<SourceCatalogEntry>;
   seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
   seasonEpisodes?(seriesId: string, seasonId?: string): Promise<readonly SourceEpisodeEntry[]>;
   nextUp?(offset: number): Promise<SourceNextUpPage>;

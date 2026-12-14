@@ -178,7 +178,8 @@ export function createLibraryHub(
 ) {
   const { mediaStore, createId = newLibraryId } = options;
   const storageBackend = options.storageBackend ?? createMemoryBackend();
-  let locale = options.locale ?? 'en-US';
+  let defaultLocale = options.locale ?? 'en-US';
+  let locale = defaultLocale, metadataLocale = locale, collatorLocale = locale, localeRevision = 0;
   const pluginMap = new Map<string, SourcePlugin>();
   const pluginOrder: string[] = [];
   const enabledPlugins = new Set<string>();
@@ -235,7 +236,9 @@ export function createLibraryHub(
         return (provisioning ? staging : persisted).set(key, value);
       },
     } : persisted ?? createScopedStorage(storageBackend, pluginId, slotId);
-    const context = { deviceId, appVersion: version, locale, address,
+    const capabilities = pluginMap.get(pluginId)?.manifest.sourceCapabilities;
+    const discovery = capabilities?.includes('metadata') && !capabilities.includes('playback');
+    const context = { deviceId, appVersion: version, locale: discovery ? metadataLocale : locale, address,
       nativeApi: options.nativeTransport === true && !!pluginMap.get(pluginId)?.manifest.nativeApiUserAgent,
       signal: controller.signal, storage,
       fetch: base ? options.fetchSource?.(base, pluginId) : undefined,
@@ -320,25 +323,21 @@ export function createLibraryHub(
     });
   }
 
-  async function refreshDiscoveryLocale() {
-    if (!mediaStore) return;
-    const [metaPref, uiPref] = await Promise.all([
-      mediaStore.readPreference('metadata_locale').catch(() => null),
-      mediaStore.readPreference('ui_locale').catch(() => null),
+  async function refreshCatalogLocales() {
+    const revision = ++localeRevision;
+    const read = (key: PreferenceName) => mediaStore ? mediaStore.readPreference(key) : storageBackend.get('library.' + key);
+    const [ui, metadata, collator] = await Promise.all([
+      read('ui_locale'), read('metadata_locale'), read('collator_locale'),
     ]);
-    const candidate = metaPref && metaPref !== 'follow-ui'
-      ? metaPref
-      : uiPref && uiPref !== 'system'
-        ? uiPref
-        : undefined;
-    if (candidate) {
-      try { locale = new Intl.Locale(candidate).toString(); } catch { /* Keep active locale. */ }
-    }
+    if (localeRevision !== revision) return;
+    locale = ui && ui !== 'system' ? ui : defaultLocale;
+    metadataLocale = metadata && metadata !== 'follow-ui' ? metadata : locale;
+    collatorLocale = collator && collator !== 'follow-ui' ? collator : locale;
   }
 
   async function restorePersistedState() {
     if (!mediaStore) return;
-    await refreshDiscoveryLocale();
+    await refreshCatalogLocales();
     const preferences = await mediaStore.listPluginEnabledStates();
     for (const [id, plugin] of pluginMap) {
       if (preferences.get(id) ?? (plugin.manifest.defaultEnabled !== false)) enabledPlugins.add(id);
@@ -431,10 +430,12 @@ export function createLibraryHub(
   }
 
   async function catalogPage(runtime: SlotRuntime, domain: 'movie' | 'series', search: string, offset: number, resume = false) {
-    const loader = domain === 'movie' ? runtime.session.browseMovies : runtime.session.browseSeries;
-    if (!loader) throw new Error('unsupported');
     const cachedAt = Date.now();
-    const page = await loader(search, offset, resume);
+    const language = runtime.slot.playable ? undefined : metadataLocale;
+    const page = await (domain === 'movie'
+      ? runtime.session.browseMovies?.(search, offset, resume, language)
+      : runtime.session.browseSeries?.(search, offset, language));
+    if (!page) throw new Error('unsupported');
     if (mediaStore && runtime.slot.playable && page.entries.length && runtimes.get(runtime.slot.slotId) === runtime) {
       const entries = page.entries.map(entry => ({ itemId: entry.id, title: entry.title, providerIds: normalizeProviderIds(entry.providerIds) }));
       // List membership is short-lived. Never store signed posters or the user's watch state here.
@@ -850,8 +851,8 @@ export function createLibraryHub(
       if (mediaStore) await mediaStore.writePreference(name, value);
       else if (value === null) await storageBackend.delete('library.' + name);
       else await storageBackend.set('library.' + name, value);
-      if (name === 'metadata_locale' || name === 'ui_locale') {
-        await refreshDiscoveryLocale();
+      if (name === 'metadata_locale' || name === 'ui_locale' || name === 'collator_locale') {
+        await refreshCatalogLocales();
       }
     },
     qualityDefaults,
@@ -998,7 +999,10 @@ export function createLibraryHub(
     restorePersistedState,
     cancelDeviceSignIn,
     async setLocale(nextLocale: string): Promise<void> {
-      if (typeof nextLocale === 'string' && nextLocale.trim()) locale = nextLocale.trim();
+      if (typeof nextLocale === 'string' && nextLocale.trim()) {
+        defaultLocale = nextLocale.trim();
+        await refreshCatalogLocales();
+      }
     },
 
     resolveDeliveryRoute(context: StreamRouteContext) {
@@ -1874,7 +1878,7 @@ export function createLibraryHub(
       const sorted = sortByLatestRelease(entries, {
         excludeUnreleased: browseOptions.excludeUnreleased ?? true,
         nowMs: browseOptions.nowMs,
-        locale,
+        locale: collatorLocale,
       });
       return { entries: sorted, totalCountKnown: merged.totalCountKnown, warnings, nextOffset };
     },
@@ -1885,7 +1889,7 @@ export function createLibraryHub(
       if (!runtime || runtime.slot.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
       const read = runtime.session.catalogDetails;
       if (read) {
-        const detail = await read(entry.domain, entry.targetItemId);
+        const detail = await read(entry.domain, entry.targetItemId, metadataLocale);
         if (runtimes.get(entry.targetSlotId) !== runtime) throw new Error('unauthorized');
         const ids = normalizeProviderIds(detail.providerIds);
         if (detail.id !== entry.targetItemId || Object.keys(ids).length && Object.keys(entry.providerIds).length &&

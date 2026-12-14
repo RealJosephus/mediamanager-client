@@ -343,7 +343,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       }
     }
 
-    void worker.call('setLocale', locales.metadataLocale).catch(() => {});
     void readLibrary(false);
     worker.subscribe(() => { if (active) void readLibrary(true); });
     worker.subscribeRealtime(notice => {
@@ -433,9 +432,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }, [foreground, visible, busy, movie, book, photosOpen, liveOpen, musicOpen, groupSlotId, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
     search, seriesSearch, bookSearch, visibleRows, mergedMode, activeSlotId]);
 
-  useEffect(() => {
-    if (source.current) void source.current.call('setLocale', locale).catch(() => {});
-  }, [locale]);
 
   useEffect(() => {
     if (movie || metadataOnlyItem) title.current?.focus();

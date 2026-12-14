@@ -36,6 +36,20 @@ function yearOf(date) {
   return match ? Number(match[1]) : undefined;
 }
 
+/** @param {unknown} path */
+function validImage(path) {
+  return typeof path === 'string' && /^\/[\w-]+\.(?:jpe?g|png|webp)$/i.test(path);
+}
+
+/** @param {unknown} images @param {readonly (string | null)[]} languages */
+function localizedPoster(images, languages) {
+  if (!images || typeof images !== 'object' || !('posters' in images) || !Array.isArray(images.posters)) return;
+  for (const language of languages) {
+    const poster = images.posters.find(item => item?.iso_639_1 === language && validImage(item.file_path));
+    if (poster) return poster.file_path;
+  }
+}
+
 /** @param {Record<string, unknown>} raw @param {'movie' | 'series'} domain @param {string} imageBase @returns {TmdbEntry} */
 function normalizeEntry(raw, domain, imageBase) {
   const id = String(raw.id ?? '');
@@ -46,7 +60,7 @@ function normalizeEntry(raw, domain, imageBase) {
     : (typeof raw.first_air_date === 'string' && raw.first_air_date ? raw.first_air_date : undefined);
   const latestEpisodeAiredAt = domain === 'series' && typeof raw.last_air_date === 'string' && raw.last_air_date
     ? raw.last_air_date : undefined;
-  const posterPath = typeof raw.poster_path === 'string' && raw.poster_path.startsWith('/') ? raw.poster_path : undefined;
+  const posterPath = typeof raw.poster_path === 'string' && validImage(raw.poster_path) ? raw.poster_path : undefined;
   const external = /** @type {Record<string, unknown> | undefined} */ (raw.external_ids);
   const imdb = typeof external?.imdb_id === 'string' && external.imdb_id.trim()
     ? external.imdb_id.trim().toLowerCase()
@@ -72,6 +86,8 @@ export function createTmdbSource(config) {
   const key = token ? (/^[a-f0-9]{32}$/i.test(token) ? token : undefined) : DEFAULT_API_KEY;
   const imageBase = config.imageBaseUrl ?? DEFAULT_IMAGE_BASE;
   const locale = config.locale ?? 'en-US';
+  if (!/^[a-z]{2,3}(?:-[a-z\d]{2,8})*$/i.test(locale)) throw new Error('language');
+  const imageLanguages = [...new Set([locale.replace(/-.*/, '').toLowerCase(), 'en', null])];
   const ttlMs = config.ttlMs ?? DEFAULT_TTL_MS;
   const now = config.now ?? (() => Date.now());
   const pendingRevalidations = new Map();
@@ -178,8 +194,11 @@ export function createTmdbSource(config) {
       if (!/^\d+$/.test(tmdbId)) throw new Error('response');
       const endpoint = (domain === 'movie' ? 'movie/' : 'tv/') + tmdbId;
       return cached(`detail|${endpoint}`, async () => {
-        const payload = await fetchJson(endpoint, { append_to_response: 'external_ids' });
-        const detail = normalizeEntry(payload, domain, imageBase);
+        const payload = await fetchJson(endpoint, {
+          append_to_response: 'external_ids,images', include_image_language: imageLanguages.map(String).join(','),
+        });
+        const detail = normalizeEntry({ ...payload,
+          poster_path: localizedPoster(payload.images, imageLanguages) ?? payload.poster_path }, domain, imageBase);
         if (detail.id !== tmdbId) throw new Error('response');
         return detail;
       });
@@ -211,10 +230,20 @@ export async function restoreSource(context) {
 async function openSource(values, context, restoring) {
   const apiToken = String(values.apiToken ?? '').trim();
   const baseUrl = typeof values.baseUrl === 'string' && values.baseUrl.trim() ? values.baseUrl.trim() : undefined;
-  const locale = typeof values.locale === 'string' && values.locale.trim() ? values.locale.trim() : context.locale;
+  const override = typeof values.locale === 'string' ? values.locale.trim() : '';
   const ttlSeconds = Number(values.ttlSeconds);
   const ttlMs = Number.isFinite(ttlSeconds) && ttlSeconds >= 60 ? ttlSeconds * 1000 : DEFAULT_TTL_MS;
-  const client = createTmdbSource({ apiToken, baseUrl, locale, ttlMs, storage: context.storage });
+  let current = override || context.locale;
+  let client = createTmdbSource({ apiToken, baseUrl, locale: current, ttlMs, storage: context.storage });
+  /** @param {string} [language] */
+  function localized(language) {
+    const next = override || language || context.locale;
+    if (next !== current) {
+      client = createTmdbSource({ apiToken, baseUrl, locale: next, ttlMs, storage: context.storage });
+      current = next;
+    }
+    return client;
+  }
   if (!restoring) {
     await client.discover('movie', 1);
     await context.storage.set('settings', JSON.stringify({ apiToken, baseUrl, locale: values.locale, ttlSeconds: values.ttlSeconds }));
@@ -228,13 +257,14 @@ async function openSource(values, context, restoring) {
     };
   }
 
-  /** @param {'movie' | 'series'} domain @param {string} search @param {number} offset */
-  async function query(domain, search, offset = 0) {
+  /** @param {'movie' | 'series'} domain @param {string} search @param {number} offset @param {string} [language] */
+  async function query(domain, search, offset = 0, language) {
+    const source = localized(language);
     const safeOffset = Number.isFinite(offset) && offset >= 0 ? Math.floor(offset) : 0;
     const page = Math.floor(safeOffset / TMDB_PAGE_SIZE) + 1;
     const result = search.trim()
-      ? await client.search(domain, search.trim(), page)
-      : await client.discover(domain, page);
+      ? await source.search(domain, search.trim(), page)
+      : await source.discover(domain, page);
     const hasNext = result.data.entries.length > 0 && page < result.data.totalPages;
     return {
       entries: result.data.entries.map(catalogEntry),
@@ -266,13 +296,13 @@ async function openSource(values, context, restoring) {
     serverName: 'TMDB',
     address: normalizeApiBase(baseUrl ?? DEFAULT_API_BASE),
     playable: false,
-    /** @param {string} search @param {number} [offset] */
-    browseMovies: (search, offset = 0) => query('movie', search, offset),
-    /** @param {string} search @param {number} [offset] */
-    browseSeries: (search, offset = 0) => query('series', search, offset),
-    /** @param {'movie' | 'series'} domain @param {string} itemId */
-    async catalogDetails(domain, itemId) {
-      return catalogEntry((await client.details(domain, itemId)).data);
+    /** @param {string} search @param {number} [offset] @param {boolean} [_resume] @param {string} [language] */
+    browseMovies: (search, offset = 0, _resume, language) => query('movie', search, offset, language),
+    /** @param {string} search @param {number} [offset] @param {string} [language] */
+    browseSeries: (search, offset = 0, language) => query('series', search, offset, language),
+    /** @param {'movie' | 'series'} domain @param {string} itemId @param {string} [language] */
+    async catalogDetails(domain, itemId, language) {
+      return catalogEntry((await localized(language).details(domain, itemId)).data);
     },
     details,
     signOut: () => client.flushRevalidations(),
