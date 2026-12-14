@@ -17,8 +17,15 @@ function measure(points: Map<number, Point>) {
 }
 
 export function restoreThumbnail(root: Element | null, key: string, index: number) {
+  if (!root) return;
   requestAnimationFrame(() => {
-    const buttons = [...root?.querySelectorAll<HTMLButtonElement>('button[data-slide]:not(:disabled)') ?? []];
+    if (!root.isConnected) return;
+    // Closing a native dialog can restore its opener before this frame. Move
+    // from that thumbnail to the last slide, but respect a new focus elsewhere.
+    const doc = root.ownerDocument, focused = doc.activeElement;
+    if (focused && focused !== doc.body && focused !== root.closest('dialog')
+        && !(root.contains(focused) && focused.matches('button[data-slide]'))) return;
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('button[data-slide]:not(:disabled)')];
     const target = buttons.find(button => button.dataset.slide === key) ?? buttons[Math.min(index, buttons.length - 1)];
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });

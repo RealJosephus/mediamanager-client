@@ -99,8 +99,30 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(queries.map(query => [query.get('ParentId'), query.get('StartIndex')]), [[null, '0'], [ids.album, '0'], [ids.album, '3']]);
     assert.deepEqual(new Set(fullSize), new Set([ids.sunrise, ids.yard]));
     const search = page.getByRole('searchbox');
+    // A user can move on to the search field before the next animation frame.
+    await page.getByRole('button', { name: 'Sunrise', exact: true }).click();
+    await sunlight.waitFor();
+    await sunlight.evaluate(dialog => {
+      const observer = new MutationObserver(() => {
+        if (dialog.isConnected) return;
+        observer.disconnect();
+        document.querySelector('.library-search input[type=search]').focus();
+      });
+      observer.observe(dialog.parentElement, { childList: true });
+    });
+    await page.keyboard.press('Escape');
+    await sunlight.waitFor({ state: 'detached' });
+    assert.ok(await search.evaluate(async input => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return input === document.activeElement;
+    }));
     await search.fill('lake');
-    await search.press('Enter');
+    const submitted = page.waitForRequest(request => {
+      const params = new URL(request.url()).searchParams;
+      return params.get('SearchTerm') === 'lake' && params.get('ParentId') === ids.album && params.get('StartIndex') === '0';
+    });
+    await page.keyboard.press('Enter');
+    await submitted;
     await page.getByRole('button', { name: 'Missing', exact: true }).waitFor();
     const failed = page.waitForResponse(response => response.status() === 503 && response.url().includes('StartIndex=3'));
     await page.getByRole('button', { name: 'Sunrise', exact: true }).click();
