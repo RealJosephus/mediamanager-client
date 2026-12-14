@@ -355,6 +355,13 @@ test('a profile PIN protects only its signed-in account across restores, switche
   await assert.rejects(hub.selectSlot(slotId), /unauthorized/);
   await assert.rejects(hub.beginDeviceSignIn({ ...input, reauthenticateSlotId: slotId }), /forbidden/);
   await assert.rejects(hub.connectSlot({ ...input, reauthenticateSlotId: slotId, values: { ...input.values, password: '' } }), /unauthorized/);
+  const savedOrder = async () => (await hub.connectionOverview()).slots.map(slot => slot.slotId);
+  assert.deepEqual(await savedOrder(), [slotId, bob.slotId]);
+  await hub.moveSlot(bob.slotId, -1);
+  assert.deepEqual(await savedOrder(), [bob.slotId, slotId]);
+  await hub.moveSlot(slotId, -1);
+  assert.deepEqual(await savedOrder(), [slotId, bob.slotId]);
+  assert.deepEqual((await hub.listSlots()).slots.map(slot => slot.slotId), [bob.slotId]);
   assert.equal(outgoing.length, before);
   pin = '0062';
   assert.equal(await hub.unlockProfile(slotId, '0817'), 'rejected');
@@ -378,6 +385,7 @@ test('a profile PIN protects only its signed-in account across restores, switche
   pauseRecovery = false;
   assert.equal((await hub.connectSlot({ ...input, reauthenticateSlotId: slotId })).slotId, slotId);
   assert.equal((await hub.listSlots()).activeSlotId, bob.slotId);
+  assert.deepEqual((await hub.listSlots()).slots.map(slot => slot.slotId), await savedOrder());
   assert.equal(await hub.setProfileLock(slotId, null), 'accepted');
   await hub.close();
   const final = make();
@@ -514,7 +522,7 @@ test('renewal preserves scoped data and checks the account before admitting any 
   const login = { pluginId: 'renew-test', deviceId: 'device', values: { user: 'one', credential: 'original' } };
   const one = await first.connectSlot(login);
   assert.equal((await first.connectionOverview()).merged, false);
-  await first.connectSlot({ ...login, values: { user: 'two', credential: 'other' } });
+  const two = await first.connectSlot({ ...login, values: { user: 'two', credential: 'other' } });
   assert.equal((await first.connectionOverview()).merged, true);
   await first.selectSlot(one.slotId);
   await first.writePreference('preferred_slot', one.slotId);
@@ -530,6 +538,8 @@ test('renewal preserves scoped data and checks the account before admitting any 
   assert.equal(stale.activeSlotId, one.slotId);
   assert.equal(stale.preferredSlotId, one.slotId);
   assert.equal(stale.merged, false);
+  assert.deepEqual(await second.moveSlot(one.slotId, 1), { slots: [], activeSlotId: undefined });
+  assert.deepEqual((await second.connectionOverview()).slots.map(slot => slot.slotId), [two.slotId, one.slotId]);
   const retry = (user: string) => second.connectSlot({ ...login, values: { user, credential: 'fresh' }, reauthenticateSlotId: one.slotId });
   await assert.rejects(retry('two'), /identity-mismatch/);
   assert.equal(await scope.get('session'), 'original');
@@ -545,6 +555,7 @@ test('renewal preserves scoped data and checks the account before admitting any 
   const last = make();
   await last.restorePersistedState();
   assert.equal((await last.connectionOverview()).unavailable.length, 0);
+  assert.deepEqual((await last.listSlots()).slots.map(slot => slot.slotId), [two.slotId, one.slotId]);
   assert.equal((await last.listSlots()).activeSlotId, one.slotId);
   await last.removeSlot(one.slotId);
   assert.equal(await last.readPreference('preferred_slot'), null);

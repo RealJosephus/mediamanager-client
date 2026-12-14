@@ -206,6 +206,8 @@ export function createLibraryHub(
   const disabling = new Set<string>();
   const negotiating = new Map<Promise<LibraryStream>, string>();
   const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; directories: Map<string, Set<string>> }>();
+  // The settings list includes locked and temporarily unavailable accounts.
+  // Preserve their rank without making their sessions available to readers.
   const priorityOrder: string[] = [];
   const playbackSessions = new Map<string, PlaybackBinding>();
   let queueWrites = Promise.resolve();
@@ -291,17 +293,29 @@ export function createLibraryHub(
     return { ...context, storage };
   }
 
-  function removeRuntime(slotId: string) {
+  function firstActiveSlot() {
+    return priorityOrder.find(id => runtimes.get(id)?.slot.playable) ?? priorityOrder.find(id => runtimes.has(id));
+  }
+
+  function visibleSlot(slot: ConnectionSlot) {
+    return slot.enabled && enabledPlugins.has(slot.pluginId);
+  }
+
+  function syncPriority(slots: readonly ConnectionSlot[]) {
+    priorityOrder.splice(0, priorityOrder.length, ...slots.filter(visibleSlot).map(slot => slot.slotId));
+  }
+
+  function removeRuntime(slotId: string, retainPriority = false) {
     locked.delete(slotId);
     protectedSlots.delete(slotId);
     adminSnapshots.delete(slotId);
     runtimes.delete(slotId);
     const index = priorityOrder.indexOf(slotId);
-    if (index >= 0) priorityOrder.splice(index, 1);
+    if (!retainPriority && index >= 0) priorityOrder.splice(index, 1);
     for (const [sessionId, playback] of playbackSessions) {
       if (playback.slotId === slotId) playbackSessions.delete(sessionId);
     }
-    if (activeSlotId === slotId) activeSlotId = priorityOrder.find(id => runtimes.get(id)?.slot.playable) ?? priorityOrder[0];
+    if (activeSlotId === slotId) activeSlotId = firstActiveSlot();
   }
 
   function sessionCapabilities(plugin: SourcePlugin, session: SourceSession) {
@@ -351,7 +365,7 @@ export function createLibraryHub(
       else enabledPlugins.delete(id);
     }
     const slots = await mediaStore.listConnectionSlots();
-    const eligible = slots.filter(slot => slot.enabled && enabledPlugins.has(slot.pluginId));
+    const eligible = slots.filter(visibleSlot);
     const ids = new Set(eligible.map(slot => slot.slotId));
     for (const id of [...runtimes.keys(), ...locked.keys()]) if (!ids.has(id)) {
       await Promise.allSettled(Array.from(playbackSessions, ([key, binding]) => binding.slotId === id && binding.sourceSessionId
@@ -393,10 +407,9 @@ export function createLibraryHub(
       } catch { /* A missing plugin or invalid session does not block the rest of the library. */ }
       finally { starting.delete(slot.slotId); await session?.dispose?.(); }
     }
-    priorityOrder.splice(0, priorityOrder.length, ...eligible.filter(slot => runtimes.has(slot.slotId)).map(slot => slot.slotId));
+    syncPriority(eligible);
     const savedActive = await mediaStore.activeSlot();
-    activeSlotId = savedActive && runtimes.has(savedActive) ? savedActive
-      : priorityOrder.find(id => runtimes.get(id)?.slot.playable) ?? priorityOrder[0];
+    activeSlotId = savedActive && runtimes.has(savedActive) ? savedActive : firstActiveSlot();
     flushWatchQueue();
   }
 
@@ -424,14 +437,15 @@ export function createLibraryHub(
   }
 
   function savedSlots() {
-    return [...orderedSlots(), ...Array.from(locked.values(), runtime => runtime.slot)];
+    return priorityOrder.map(id => (runtimes.get(id) ?? locked.get(id))?.slot)
+      .filter((slot): slot is ConnectionSlot => Boolean(slot));
   }
 
   function suspendProfile(runtime: SlotRuntime) {
     const id = runtime.slot.slotId;
     // Capture the active reports synchronously, then revoke access before any network wait.
     const stopping = stopPlayback(id);
-    removeRuntime(id);
+    removeRuntime(id, true);
     protectedSlots.add(id);
     locked.set(id, runtime);
     return stopping;
@@ -789,7 +803,7 @@ export function createLibraryHub(
         if (relocked()) {
           // A switch or background lock during the credential write takes
           // precedence over password recovery, just as it does for PINs.
-          removeRuntime(target.slotId);
+          removeRuntime(target.slotId, true);
           protectedSlots.add(target.slotId);
           locked.set(target.slotId, { slot: refreshed, session });
         } else {
@@ -1236,7 +1250,7 @@ export function createLibraryHub(
         mediaStore ? mediaStore.listConnectionSlots() : savedSlots(), mediaStore?.activeSlot(),
         hub.readPreference('preferred_slot'), hub.readPreference('view_scope'),
       ]);
-      const slots = saved.filter(slot => slot.enabled && enabledPlugins.has(slot.pluginId))
+      const slots = saved.filter(visibleSlot)
         .map(s => (runtimes.get(s.slotId) ?? locked.get(s.slotId))?.slot ?? s);
       const unavailable = slots.filter(s => !runtimes.has(s.slotId)).map(s => s.slotId);
       const personal = slots.filter(isPersonalMediaSlot);
@@ -1479,7 +1493,7 @@ export function createLibraryHub(
       if (status !== 'accepted') return status;
       locked.delete(slotId);
       runtimes.set(slotId, runtime);
-      priorityOrder.splice(0, priorityOrder.length, ...order.filter(slot => runtimes.has(slot.slotId)).map(slot => slot.slotId));
+      syncPriority(order);
       activeSlotId ??= slotId;
       flushWatchQueue();
       return status;
@@ -1505,10 +1519,14 @@ export function createLibraryHub(
       const index = priorityOrder.indexOf(slotId);
       const next = index + delta;
       if (index >= 0 && next >= 0 && next < priorityOrder.length) {
-        const current = priorityOrder[index]!;
-        await mediaStore?.swapConnectionPriorities(current, priorityOrder[next]!);
-        priorityOrder[index] = priorityOrder[next]!;
-        priorityOrder[next] = current;
+        const neighbor = priorityOrder[next]!;
+        if (mediaStore) {
+          await mediaStore.swapConnectionPriorities(slotId, neighbor);
+          syncPriority(await mediaStore.listConnectionSlots());
+        } else {
+          priorityOrder[index] = neighbor;
+          priorityOrder[next] = slotId;
+        }
       }
       return { slots: orderedSlots(), activeSlotId };
     },
