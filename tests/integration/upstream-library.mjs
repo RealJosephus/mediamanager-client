@@ -132,6 +132,11 @@ test('upstream source plays real media and persists per-account sessions', { tim
             file: source.SupportsDirectPlay, direct: source.SupportsDirectStream,
             supplied: Boolean(source.DirectStreamUrl), preselected: Boolean(source.StreamUrl),
             static: /[?&]static=true(?:&|$)/i.test(source.DirectStreamUrl ?? ''),
+            original: /\/original(?:\.|[?]|$)/i.test(source.DirectStreamUrl ?? ''),
+            stream: /\/stream(?:\.|[?]|$)/i.test(source.DirectStreamUrl ?? ''),
+            itemRoute: new URL(source.DirectStreamUrl || '.', root).pathname.toLowerCase().includes('/videos/' + path.split('/')[1] + '/'),
+            matchingSource: [...new URL(source.DirectStreamUrl || '.', root).searchParams]
+              .every(([key, value]) => key.toLowerCase() !== 'mediasourceid' || value === source.Id),
           })) }));
       }
       return response;

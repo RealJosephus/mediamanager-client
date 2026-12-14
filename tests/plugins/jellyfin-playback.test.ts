@@ -152,3 +152,39 @@ test('Jellyfin HTTP playback preserves external addresses and authenticates only
     await assert.rejects(bad.client.prepare(movie, 0, [], true), /response/);
   }
 });
+
+test('Jellyfin retries the same edition before remux and terminal transcode, preserving selections and bitrate', async () => {
+  const { client, calls } = await fixture([{ ...file, ...hls, Id: edition }]);
+  const options = { mediaSourceId: edition, audioStreamIndex: 1, subtitleStreamIndex: -1, preferredTier: 'high' as const };
+  const direct = await client.prepare(movie, 18.5, [], true, options);
+  assert.deepEqual(direct.recovery?.alternatives, ['remux', 'transcode']);
+  const budget = calls[0]!.body.MaxStreamingBitrate;
+  assert.ok(Number(budget) > 0 && Number(budget) < 2147483647);
+  const copy = await client.prepare(movie, 18.5, [], true, { ...options, recoveryId: 'remux' });
+  assert.equal(copy.playMethod, 'DirectStream');
+  assert.equal(new URL(copy.url).searchParams.get('SubtitleStreamIndex'), '-1');
+  assert.deepEqual(copy.recovery?.alternatives, ['transcode']);
+  const encoded = await client.prepare(movie, 18.5, [], true, { ...options, recoveryId: 'transcode' });
+  assert.equal(encoded.playMethod, 'Transcode');
+  assert.deepEqual(encoded.recovery?.alternatives, []);
+  assert.equal(encoded.selectedQualityId, 'bitrate:' + budget);
+  const bodies = calls.filter(c => c.url.pathname.endsWith('/PlaybackInfo')).map(c => c.body);
+  assert.deepEqual(bodies.map(b => [b.EnableDirectPlay, b.EnableDirectStream]), [[true, true], [false, true], [false, false]]);
+  for (const body of bodies) {
+    assert.equal(body.MediaSourceId, edition);
+    assert.equal(body.AudioStreamIndex, 1);
+    assert.equal(body.SubtitleStreamIndex, -1);
+    assert.equal(body.StartTimeTicks, 185000000);
+    assert.equal(body.MaxStreamingBitrate, budget);
+  }
+  await client.update(encoded.id, 'stop', 18.5, true);
+  assert.equal(calls.filter(call => call.method === 'DELETE').length, 2);
+});
+
+test('Jellyfin never escalates a user-locked original or retries an unrecognized route', async () => {
+  const { client, calls } = await fixture([{ ...file, ...hls }]);
+  assert.deepEqual((await client.prepare(movie, 0, [], true, { qualityId: 'original' })).recovery?.alternatives, []);
+  await assert.rejects(client.prepare(movie, 0, [], true, { recoveryId: 'other' }), /unsupported/);
+  await assert.rejects(client.prepare(movie, 0, [], true, { recoveryId: 'transcode', preferredTier: 'original' }), /unsupported/);
+  assert.equal(calls.length, 1);
+});

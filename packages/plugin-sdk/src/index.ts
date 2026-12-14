@@ -332,6 +332,10 @@ export interface SourceVideoRepresentation {
 }
 
 export interface SourcePreparedStream {
+  /** Opt in to bounded VOD recovery. After local recovery and a fresh prepare,
+   * the host may request these opaque alternatives in order for the same edition.
+   * Each successful prepare replaces the list. Never put URLs or tokens here. */
+  recovery?: { alternatives: readonly string[] };
   /** For split delivery, url is the continuous audio resource. Each video maps
    * to a preencoded quality. The player can swap these without a new session. */
   separateVideo?: readonly SourceVideoRepresentation[];
@@ -391,6 +395,10 @@ export interface SourceQualityRequest {
 }
 
 export interface SourcePrepareOptions {
+  /** An opaque alternative advertised by the last prepared stream. */
+  recoveryId?: string;
+  /** Source track index. -1 explicitly disables subtitles. */
+  subtitleStreamIndex?: number;
   preferredTier?: SourceQualityTier;
   /** Opaque provider option, independent of the edition and any measured bitrate. */
   qualityId?: string;

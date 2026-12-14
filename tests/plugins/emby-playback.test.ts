@@ -14,11 +14,11 @@ const hls = { SupportsTranscoding: true, TranscodingSubProtocol: 'hls', Transcod
 const encode = { ...stream, ...hls, Id: 'first', SupportsDirectStream: false };
 const staticQuery = '?Static=true&mediaSourceId=src-1&deviceId=dev-1&api_key=TESTKEY&Tag=tag-7';
 
-async function fixture(sources: object[]) {
+async function fixture(sources: object[], policy?: { EnablePlaybackRemuxing?: boolean; EnableAudioPlaybackTranscoding?: boolean; EnableVideoPlaybackTranscoding?: boolean }) {
   const calls: { url: URL; method: string; body: Record<string, unknown> }[] = [];
   const client = await connectEmby({
     address: root, username: 'viewer', password: '', deviceId: 'dev-1',
-    loginSnapshot: { AccessToken: token, User: { Id: 'viewer' } },
+    loginSnapshot: { AccessToken: token, User: { Id: 'viewer', Policy: policy } },
     transport: async (input, init) => {
       const url = new URL(String(input));
       assert.ok(url.href.startsWith(root));
@@ -107,4 +107,62 @@ test('Emby preserves signed paths, rebases proxy prefixes and rejects invalid pl
     await assert.rejects(client.prepare(movie, 0, [], true), /response/);
     assert.equal(calls.length, 1);
   }
+});
+
+test('Emby recognizes original container routes without changing signed bytes or the wire play method', async () => {
+  const path = '/emby/Videos/123/original.mkv?MediaSourceId=src-1&api_key=TESTKEY&Tag=a%2bb';
+  const { client, calls } = await fixture([{ ...file, DirectStreamUrl: path }]);
+  const result = await client.prepare(movie, 0, [], true);
+  assert.equal(result.playMethod, 'DirectPlay');
+  assert.equal(result.url, root + path.slice('/emby/'.length));
+  await client.update(session, 'start', 1, false);
+  assert.equal(calls[1]?.body.PlayMethod, 'DirectStream');
+});
+
+test('Emby moves from original to copy, video encode and full encode, with no edition or seek drift', async () => {
+  const { client, calls } = await fixture([{ ...file, ...signed, ...hls }]);
+  const options = { mediaSourceId: file.Id, audioStreamIndex: 1, subtitleStreamIndex: -1 };
+  let result = await client.prepare(movie, 17.25, [], true, options);
+  assert.deepEqual(result.recovery?.alternatives, ['remux', 'video', 'full']);
+  for (const [id, video, audio, remaining] of [
+    ['remux', null, null, ['video', 'full']], ['video', 'false', null, ['full']], ['full', 'false', 'false', []],
+  ] as const) {
+    await client.update(result.id, 'start', 17.25, true);
+    result = await client.prepare(movie, 17.25, [], true, { ...options, recoveryId: id });
+    const query = calls.at(-1)!.url.searchParams;
+    assert.equal(query.get('MediaSourceId'), file.Id);
+    assert.equal(query.get('AudioStreamIndex'), '1');
+    assert.equal(query.get('SubtitleStreamIndex'), '-1');
+    assert.equal(query.get('StartTimeTicks'), '172500000');
+    assert.equal(query.get('EnableDirectPlay'), 'false');
+    assert.equal(query.get('EnableDirectStream'), 'false');
+    assert.equal(query.get('AllowVideoStreamCopy'), video);
+    assert.equal(query.get('AllowAudioStreamCopy'), audio);
+    assert.deepEqual(result.recovery?.alternatives, remaining);
+    assert.equal(result.url, root + hls.TranscodingUrl.slice(1));
+  }
+  await client.update(result.id, 'stop', 17.25, true);
+  assert.equal(calls.filter(call => call.method === 'DELETE').length, 3);
+  assert.equal(calls.filter(call => call.url.pathname.endsWith('/Stopped')).length, 3);
+});
+
+test('Emby honors server copy exclusions, policy, selected quality and stream protection', async () => {
+  for (const [extra, expected] of [['', ['video', 'full']], ['&AllowVideoStreamCopy=false', ['full']],
+    ['&allowaudiostreamcopy=0', ['full']], ['&AllowVideoStreamCopy=false&allowAudioStreamCopy=false', []]] as const) {
+    const { client } = await fixture([{ ...encode, TranscodingUrl: hls.TranscodingUrl + extra }]);
+    const prepared = await client.prepare(movie, 0, [], true, { qualityId: 'bitrate:720000' });
+    assert.deepEqual(prepared.recovery?.alternatives, expected);
+    assert.equal(prepared.selectedQualityId, 'bitrate:720000');
+  }
+  const sources = [{ ...file, ...hls }];
+  const locked = await fixture(sources);
+  assert.deepEqual((await locked.client.prepare(movie, 0, [], true, { qualityId: 'original' })).recovery?.alternatives, []);
+  await assert.rejects(locked.client.prepare(movie, 0, [], true, { recoveryId: 'unknown' }), /unsupported/);
+  const restricted = await fixture(sources, { EnablePlaybackRemuxing: false });
+  assert.deepEqual((await restricted.client.prepare(movie, 0, [], true)).recovery?.alternatives, []);
+  await assert.rejects(restricted.client.prepare(movie, 0, [], true, { recoveryId: 'video' }), /unsupported/);
+  const noAudio = await fixture(sources, { EnableAudioPlaybackTranscoding: false });
+  assert.deepEqual((await noAudio.client.prepare(movie, 0, [], true)).recovery?.alternatives, ['remux', 'video']);
+  const live = await fixture([{ ...file, ...hls, IsInfiniteStream: true }]);
+  assert.equal((await live.client.prepare(movie, 0, [], true)).recovery, undefined);
 });
