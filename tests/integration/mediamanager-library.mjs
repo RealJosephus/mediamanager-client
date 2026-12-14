@@ -341,8 +341,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
               assert.equal(url.searchParams.get('AudioStreamIndex'), '2');
               const copy = await fetch(url);
               assert.equal(copy.status, 200);
-              const pcm = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', 'pipe:0', '-map', '0:a:0', '-t', '1',
-                '-ac', '1', '-ar', '48000', '-f', 's16le', 'pipe:1'], { input: Buffer.from(await copy.arrayBuffer()) });
+              // ffmpeg stops reading after one second. A pipe can still have pending
+              // writes for the rest of the MKV when the decoder exits successfully.
+              const copiedFile = join(root, name + '-remux.mkv');
+              await writeFile(copiedFile, new Uint8Array(await copy.arrayBuffer()));
+              const pcm = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', copiedFile, '-map', '0:a:0', '-t', '1',
+                '-ac', '1', '-ar', '48000', '-f', 's16le', 'pipe:1']);
+              assert.equal(pcm.length, 48000 * 2);
               let crossings = 0;
               for (let i = 2; i < pcm.length; i += 2) if (pcm.readInt16LE(i - 2) <= 0 && pcm.readInt16LE(i) > 0) crossings++;
               assert.ok(Math.abs(crossings - 960) < 60, 'Expected 960 Hz from the second audio track, got ' + crossings);
