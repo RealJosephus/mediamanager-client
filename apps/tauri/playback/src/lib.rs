@@ -380,6 +380,7 @@ impl<S> NativePlayer<S> {
 
     pub fn open(&self, source: &str) -> Result<(), String> {
         self.leave_music_mode()?;
+        self.drain_events();
         self.command(&[
             "loadfile",
             source,
@@ -487,6 +488,7 @@ impl<S> NativePlayer<S> {
         }
         self.leave_music_mode()?;
         self.set_paused(paused)?;
+        self.drain_events();
         self.command(&["loadfile", source, "replace", "-1", &options])?;
         self.set_track_revision(0);
         Ok(())
@@ -1022,6 +1024,14 @@ impl<S> NativePlayer<S> {
         loop {
             let event = unsafe { &*mpv::mpv_wait_event(self.core.as_ptr(), 0.0) };
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_NONE {
+                // libmpv can deliver queued lifecycle events before the log
+                // messages emitted during the same open. Resolve the cause
+                // after draining both, even if END_FILE came first.
+                if error_slot.as_deref() == Some("media-open")
+                    && let Some(status) = self.opening_http_status.take()
+                {
+                    *error_slot = Some(format!("media-http-{status}"));
+                }
                 return;
             }
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -1066,12 +1076,9 @@ impl<S> NativePlayer<S> {
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_END_FILE {
                 self.set_track_revision(0);
                 let end = unsafe { &*event.data.cast::<mpv::mpv_event_end_file>() };
-                let http_status = self.opening_http_status.take();
                 if end.reason == mpv::mpv_end_file_reason_MPV_END_FILE_REASON_ERROR {
                     *error_slot = Some(match end.error {
-                        mpv::mpv_error_MPV_ERROR_LOADING_FAILED => http_status
-                            .map(|code| format!("media-http-{code}"))
-                            .unwrap_or_else(|| "media-open".to_owned()),
+                        mpv::mpv_error_MPV_ERROR_LOADING_FAILED => "media-open".to_owned(),
                         mpv::mpv_error_MPV_ERROR_UNKNOWN_FORMAT
                         | mpv::mpv_error_MPV_ERROR_UNSUPPORTED
                         | mpv::mpv_error_MPV_ERROR_NOTHING_TO_PLAY => "media-format".to_owned(),
