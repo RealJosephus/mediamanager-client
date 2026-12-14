@@ -1293,6 +1293,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     return readFile(file);
   };
   const [ep1Bytes, ep2Bytes] = await Promise.all([encodeEpisode('ep1.webm', 480), encodeEpisode('ep2.webm', 960)]);
+  const longOverview = 'The surprise arrival. ' + 'The crew returns to the station. '.repeat(24) + 'End of synopsis.';
   const user = 'a'.repeat(32), token = 'b'.repeat(32);
   const seriesId = '1'.repeat(32), s1Id = '2'.repeat(32), s2Id = '3'.repeat(32), ep1Id = '4'.repeat(32), ep2Id = '5'.repeat(32), ep3Id = '6'.repeat(32);
   const saved = new Map([[ep1Id, 0], [ep2Id, 40000000], [ep3Id, 0]]);
@@ -1325,6 +1326,11 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
         AccessToken: token, ServerId: 'film-server' });
       return;
     }
+    if (url.pathname === '/media/Items/' + s2Id + '/Images/Primary') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml' }).end(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="120"><rect width="80" height="120" fill="teal"/></svg>');
+      return;
+    }
     if (url.pathname === '/media/Items/' + seriesId + '/Images/Logo') {
       res.writeHead(200, { 'Content-Type': 'image/svg+xml' }).end(
         '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="32"><text x="0" y="24" font-family="sans-serif" font-size="24" fill="white">STARLIGHT</text></svg>');
@@ -1340,13 +1346,14 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     } else if (url.pathname === '/media/Shows/' + seriesId + '/Seasons') {
       json(200, { Items: [
         { Id: s1Id, Type: 'Season', Name: 'Season 1', IndexNumber: 1 },
-        { Id: s2Id, Type: 'Season', Name: 'Season 2', IndexNumber: 2 },
+        { Id: s2Id, Type: 'Season', Name: 'Season 2', IndexNumber: 2, ChildCount: 1, ProductionYear: 2026,
+          ImageTags: { Primary: 'c'.repeat(32) } },
       ] });
     } else if (url.pathname === '/media/Shows/' + seriesId + '/Episodes') {
       const season = url.searchParams.get('SeasonId');
       json(200, { Items: season === s2Id ? [
         { Id: ep3Id, Type: 'Episode', Name: 'Orbit', SeriesId: seriesId, SeriesName: 'Starlight', SeasonId: s2Id,
-          ParentIndexNumber: 2, IndexNumber: 1, Overview: 'The surprise arrival.', RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: saved.get(ep3Id) } },
+          ParentIndexNumber: 2, IndexNumber: 1, Overview: longOverview, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: saved.get(ep3Id) } },
       ] : [
         { Id: ep1Id, Type: 'Episode', Name: 'Launch', SeriesId: seriesId, SeriesName: 'Starlight', SeasonId: s1Id,
           ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: saved.get(ep1Id) } },
@@ -1422,7 +1429,9 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await picker.tap();
   const rows = page.locator('.episode-options');
   await rows.locator('[aria-current=true]').filter({ hasText: 'Launch' }).waitFor();
-assert.equal(await rows.locator('li').count(), 2);
+  const drawer = page.locator('.player-drawer[data-menu=episodes]');
+  const originalFrame = await drawer.boundingBox();
+  assert.equal(await rows.locator('li').count(), 2);
   assert.equal(await rows.locator('.episode-still .episode-play').count(), 2);
   const info = rows.locator('.episode-text');
   await rows.evaluate(list => { list.style.maxHeight = '116px'; });
@@ -1435,16 +1444,58 @@ assert.equal(await rows.locator('li').count(), 2);
   assert.ok(await rows.evaluate((list, height) => list.scrollTop > 0 && list.scrollHeight === height, height));
   assert.equal(await page.locator('.episode-details').count(), 0);
   await rows.evaluate(list => list.style.removeProperty('max-height'));
-  await chooseTrack(page.locator('.episode-heading'), 'Season 2');
+  const heading = drawer.locator('.episode-heading');
+  await heading.getByRole('heading', { name: 'Season 1' }).waitFor();
+  await heading.getByRole('button', { name: 'Back' }).tap();
+  const seasons = drawer.getByRole('list', { name: 'Seasons' });
+  await seasons.waitFor();
+  assert.deepEqual(await drawer.boundingBox(), originalFrame);
+  assert.equal(await heading.getByRole('button').count(), 0);
+  assert.equal(await seasons.getByRole('button', { name: /Season 1/ }).locator('img').count(), 0);
+  const second = seasons.getByRole('button', { name: /Season 2/ });
+  assert.equal(await second.locator('small').textContent(), '2026 · 1 episode');
+  await second.locator('img').evaluate(image => image.decode());
+  await second.tap();
   const overview = rows.getByText('The surprise arrival.');
   await overview.waitFor();
+  assert.deepEqual(await drawer.boundingBox(), originalFrame);
   assert.equal(await overview.evaluate(node => getComputedStyle(node).webkitLineClamp), '2');
   assert.equal(await rows.locator('li').count(), 1);
   assert.equal(await rows.locator('[aria-current=true]').count(), 0);
   await info.first().tap();
   const details = page.locator('.episode-details');
-  await details.getByText('The surprise arrival.').waitFor();
+  await details.getByText(longOverview).waitFor();
   await details.getByRole('heading', { name: 'Orbit' }).waitFor();
+  assert.deepEqual(await drawer.boundingBox(), originalFrame);
+  // Change device metrics in place. Chromium cannot resize the host window in fullscreen.
+  const cdp = await page.context().newCDPSession(page);
+  const rotate = async size => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
+    await page.waitForFunction(({ width, height }) => innerWidth === width && innerHeight === height, size);
+  };
+  let portrait;
+  for (const screen of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+    await rotate(screen);
+    await page.waitForFunction(() => {
+      const rect = document.querySelector('.player-drawer[data-menu=episodes]')?.getBoundingClientRect();
+      return rect?.width > 0 && rect.width < 320 && rect.right <= innerWidth && rect.bottom <= innerHeight;
+    });
+    const frame = await drawer.boundingBox();
+    assert.ok(Math.abs(frame.width / frame.height - 362 / 384) < .01);
+    if (portrait) assert.equal(frame.width, portrait.width);
+    else portrait = frame;
+    const still = await details.locator('.episode-still').boundingBox();
+    assert.ok(Math.abs(still.width / still.height - 16 / 9) < .01);
+  }
+  const back = page.locator('.episode-back button');
+  const fixed = await back.boundingBox();
+  await details.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  assert.deepEqual(await back.boundingBox(), fixed);
+  assert.ok(await details.evaluate(node =>
+    node.querySelector('.episode-still').getBoundingClientRect().bottom < node.getBoundingClientRect().top &&
+    node.querySelector('p').getBoundingClientRect().bottom <= node.getBoundingClientRect().bottom));
+  await rotate(page.viewportSize());
+  await cdp.detach();
   assert.equal(await pause.isVisible(), false);
   await page.locator('.episode-back').getByRole('button', { name: 'Back to episodes' }).tap();
   await overview.waitFor();
@@ -1455,6 +1506,11 @@ assert.equal(await rows.locator('li').count(), 2);
   await overview.waitFor();
   assert.equal(await info.first().evaluate(button => document.activeElement === button), true);
   assert.equal(await page.locator('.osd-title bdi').textContent(), 'S1:E1–2 - Launch');
+  await page.keyboard.press('Escape');
+  await seasons.waitFor();
+  assert.equal(await second.evaluate(button => document.activeElement === button), true);
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'detached' });
   await page.locator('[data-panel=settings]').tap();
   assert.deepEqual(await page.locator('[data-go]').evaluateAll(items => items.filter(item =>
     document.querySelector('[data-panel="' + item.dataset.go + '"]')?.getClientRects().length).map(item => item.dataset.go)), []);

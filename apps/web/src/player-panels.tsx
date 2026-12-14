@@ -202,8 +202,8 @@ export function PlayerPanels(props: Props) {
     const trigger = preferred && preferred.getClientRects().length ? preferred : fallback;
     if (!trigger) return;
     opener.current = trigger;
-    const width = active === 'episodes' ? 390 : active === 'quality' ? 248 : active === 'settings' || active === 'queue' ? 288 : 328;
-    return anchorPanel(node, trigger, { player: host, width, height: expanded ? undefined : active === 'episodes' ? 492 : 368 });
+    const width = active === 'quality' ? 248 : active === 'settings' || active === 'queue' ? 288 : 328;
+    return anchorPanel(node, trigger, { player: host, width, height: expanded ? undefined : 368 });
   }, [active, expanded, stage, transport, available, layout]);
   useLayoutEffect(() => {
     if (!active) return;

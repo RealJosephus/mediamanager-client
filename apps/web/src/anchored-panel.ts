@@ -22,6 +22,8 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
   const stage = options.player;
   const controls = stage?.querySelector<HTMLElement>('.controls');
   const nested = trigger.closest('.player-drawer');
+  // The list, season picker and details share one frame, even while data is loading.
+  const episodes = panel.dataset.menu === 'episodes';
   let lastSize = '';
   function place() {
     const viewport = window.visualViewport;
@@ -47,12 +49,32 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     const preferAbove = stage && target.closest('.controls');
     const upwards = !belowBoundary && (preferAbove ? above >= 100 || above >= below : below < 100 && above > below);
     const available = Math.max(0, Math.min(bottom - top, upwards ? above : below));
-    panel.style.width = Math.max(0, Math.min(options.width, right - left)) + 'px';
-    panel.style.maxHeight = Math.min(options.height ?? Infinity, available) + 'px';
-    const fromRight = (options.align === 'end') !== (getComputedStyle(target).direction === 'rtl');
+    let width = Math.max(0, Math.min(options.width, right - left));
+    let height = Math.min(options.height ?? Infinity, available);
+    const rtl = getComputedStyle(target).direction === 'rtl';
+    const fromRight = (options.align === 'end') !== rtl;
+    let centeredTop: number | undefined;
+    if (episodes) {
+      const start = belowBoundary ? top : Math.max(y, header?.top ?? edges?.top ?? y) + 10;
+      const end = belowBoundary ? bottom : Math.min(viewportBottom, edges?.bottom ?? Infinity, bar?.bottom ?? Infinity) - 10;
+      const shortSide = Math.min(bounds?.width ?? innerWidth, edges && !belowBoundary ? edges.height : visibleHeight(window));
+      // Use the short edge so rotation keeps the same proportions and type scale.
+      const baseWidth = 362, baseHeight = 384;
+      const preferred = Math.max(.7, Math.min(1, shortSide * .7 / baseWidth));
+      const scale = Math.max(0, Math.min(preferred, (right - left) / baseWidth, (end - start) / baseHeight));
+      width = baseWidth * scale;
+      height = baseHeight * scale;
+      panel.style.setProperty('--episode-scale', String(scale));
+      panel.style.height = height + 'px';
+      if (height > available) centeredTop = (start + end - height) / 2;
+      panel.toggleAttribute('data-over-bars', centeredTop !== undefined);
+    }
+    panel.style.width = width + 'px';
+    panel.style.maxHeight = height + 'px';
     const align = options.align ? fromRight ? box.right - panel.offsetWidth : box.left : (box.left + box.right - panel.offsetWidth) / 2;
-    panel.style.left = Math.max(left, Math.min(right - panel.offsetWidth, align)) + 'px';
-    panel.style.top = Math.max(top, Math.min(bottom - panel.offsetHeight, upwards ? box.top - 8 - panel.offsetHeight : box.bottom + 8)) + 'px';
+    const anchoredLeft = Math.max(left, Math.min(right - panel.offsetWidth, align));
+    panel.style.left = (centeredTop === undefined ? anchoredLeft : rtl ? left : right - width) + 'px';
+    panel.style.top = (centeredTop ?? Math.max(top, Math.min(bottom - panel.offsetHeight, upwards ? box.top - 8 - panel.offsetHeight : box.bottom + 8))) + 'px';
     panel.dataset.side = upwards ? 'above' : 'below';
     if (stage && panel instanceof HTMLDialogElement) {
       const size = panel.clientWidth + 'x' + panel.clientHeight;
@@ -82,6 +104,11 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     window.visualViewport?.removeEventListener('resize', place);
     window.visualViewport?.removeEventListener('scroll', place);
     panel.style.removeProperty('width');
+    if (episodes) {
+      panel.style.removeProperty('height');
+      panel.style.removeProperty('--episode-scale');
+      panel.removeAttribute('data-over-bars');
+    }
     panel.style.removeProperty('max-height');
     panel.style.removeProperty('left');
     panel.style.removeProperty('top');
