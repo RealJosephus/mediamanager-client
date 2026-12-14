@@ -54,6 +54,7 @@ export const messageFields = {
   'library:endsAt': ["time"],
   'library:remaining': ["time"],
   'library:jumpTo': ["time"],
+  'catalog:currentOnly': ['name'],
   'catalog:shown': ["count"],
   'catalog:openIn': ["name"],
   'home:moreActions': ["name"],

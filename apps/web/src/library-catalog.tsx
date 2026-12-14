@@ -178,8 +178,16 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     {photo && <PhotoLightbox feed={catalogPhotos(actions.source.home, pages)} first={photo} close={(key, index) => {
       viewPhoto(undefined); restoreThumbnail(items.current, key, index);
     }} />}
-    <div className="catalog-heading">
+    <div className="catalog-heading" data-search={search || undefined}>
       <button onClick={back} aria-label={t('library:musicBack')}><Icon name="back" /></button><h1 dir="auto">{title}</h1>
+      {search && <form className="catalog-search" role="search" onSubmit={event => {
+        event.preventDefault(); if (!composing.current) submit(draft);
+      }}>
+        <LibrarySearchFields ref={input} value={draft} label={t('catalog:query')}
+          onCompositionStart={() => { composing.current = true; clearTimeout(timer.current); }}
+          onCompositionEnd={event => { composing.current = false; update(event.currentTarget.value); }}
+          onChange={event => update(event.target.value)} />
+      </form>}
     </div>
     {!!pages.parents.length && visitFolder && <nav aria-label={t('catalog:folderPath')} className="folder-path">
       {pages.parents.map((parent, i) => <span key={i}>
@@ -188,15 +196,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       <bdi aria-current="page">{title}</bdi>
     </nav>}
     {search ? <>
-      <form className="catalog-search" role="search" onSubmit={event => {
-        event.preventDefault(); if (!composing.current) submit(draft);
-      }}>
-        <LibrarySearchFields ref={input} value={draft} label={t('catalog:query')}
-          onCompositionStart={() => { composing.current = true; clearTimeout(timer.current); }}
-          onCompositionEnd={event => { composing.current = false; update(event.currentTarget.value); }}
-          onChange={event => update(event.target.value)} />
-      </form>
-      <SearchSources scope={scope} local={hasLocal} />
+      <SearchSources scope={scope} local={hasLocal} current={home.scope.merged ? undefined : home.scope.activeSlotId} />
       {direct.map(({ site, id, input }) => <button type="button" className="media-link-result" key={site.id}
         disabled={actions.busy || draft.trim() !== term || !shell.onOpenWorkspace}
         onClick={() => shell.onOpenWorkspace?.(site.id, input)}>

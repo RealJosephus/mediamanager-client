@@ -108,6 +108,14 @@ test('account pickers keep identities distinct even when a server name already c
   assert.equal(name(slots[1]!, 'badge'), 'Ava · 3 · Home');
   assert.equal(name(slots[2]!, 'badge'), 'Home · Ava · 1');
   assert.equal(name({ slotId: 'other', serverName: 'Cinema' }), 'Cinema');
+  const automatic = { slotId: 'auto', serverName: 'Gallery (example.org)', address: 'https://example.org/' };
+  const aliased = { ...automatic, slotId: 'named', serverName: 'Studio (example.org)', reportedServerName: automatic.serverName };
+  const badges = sourceNames([automatic, aliased]);
+  assert.equal(badges(automatic, 'badge'), 'Gallery');
+  assert.equal(badges(automatic), 'Gallery (example.org)');
+  assert.equal(badges(aliased, 'badge'), aliased.serverName);
+  const another = { ...automatic, slotId: 'other', serverName: 'Gallery (other.org)', address: 'https://other.org/' };
+  assert.equal(sourceNames([automatic, another])(automatic, 'badge'), automatic.serverName);
   assert.deepEqual(accountChoices(slots.slice(0, 2), 'ar-EG').map(choice => choice.label),
     ['Home · Ava · ١', 'Home · Ava · ٢']);
 });

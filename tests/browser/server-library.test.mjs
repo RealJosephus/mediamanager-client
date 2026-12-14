@@ -2555,6 +2555,24 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(login, 2);
   assert.ok(devices[0] && devices[0] === devices[1]);
   await button('Sources (1)').waitFor();
+  await button('Search').click();
+  const adjust = page.locator('.scope-adjust');
+  await adjust.waitFor();
+  assert.ok(await page.locator('.scope-row').evaluate(node => node.scrollWidth <= node.clientWidth && node.offsetHeight <= 48));
+  await adjust.click();
+  const scope = page.getByRole('dialog', { name: /^Search scope/ });
+  await scope.getByRole('button', { name: 'Clear all' }).click();
+  const choices = scope.getByRole('switch');
+  assert.ok(await choices.evaluateAll(rows => rows.length > 0 && rows.every(node => node.getAttribute('aria-checked') === 'false')));
+  await scope.getByRole('button', { name: 'Select all' }).click();
+  await choices.first().click();
+  assert.equal(await choices.first().getAttribute('aria-checked'), 'false');
+  await scope.getByRole('button', { name: 'Use group selections' }).click();
+  assert.equal(await choices.first().getAttribute('aria-checked'), 'true');
+  await scope.getByRole('button', { name: 'Manage groups' }).click();
+  await page.getByRole('dialog', { name: 'Manage groups' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('searchbox').waitFor();
 });
 
 test('persistent playlists preserve duplicate rows, recheck permissions and confirm removal of all copies', { timeout: 90000 }, async t => {

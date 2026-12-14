@@ -83,6 +83,14 @@ export function useSearchScope(store: SearchGroupStore, slots: readonly Connecti
   const selected = searchSources(available, groups, checked, overrides);
   const toggle = (id: string) => check(current => current.includes(id) ? current.filter(i => i !== id) : [...current, id]);
   const toggleSource = (id: string) => override(current => ({ ...current, [id]: !selected.includes(id) }));
+  function selectGroups(all: boolean) {
+    check(all ? groups.map(group => group.id) : []);
+    override({});
+  }
+  function selectOnly(id: string) {
+    if (!available.includes(id)) return;
+    override(Object.fromEntries(available.map(key => [key, key === id])));
+  }
   async function notify() {
     await Promise.all(Array.from(listeners.get(store) ?? [], refresh => refresh()));
   }
@@ -95,6 +103,6 @@ export function useSearchScope(store: SearchGroupStore, slots: readonly Connecti
     check(current => current.filter(value => value !== id));
     await notify();
   }
-  return { groups, custom, searchable, sites, selected, checked, overrides, toggle, toggleSource, save, remove, failed, reload: load,
+  return { groups, custom, searchable, sites, selected, checked, overrides, toggle, toggleSource, selectGroups, selectOnly, save, remove, failed, reload: load,
     resetOverrides: () => override({}) };
 }

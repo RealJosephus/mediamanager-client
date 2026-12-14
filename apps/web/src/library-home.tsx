@@ -79,7 +79,10 @@ function HomeStrip({ row, actions, home }: { row: ReadyHomeRow; actions: Catalog
   const title = section.title ?? [t(`home:${section.kind}` as const), section.libraryName].filter(Boolean).join(' · ');
   if (section.kind === 'downloads') return actions.download && <button className="secondary" onClick={actions.download}>{title}</button>;
   if (section.kind === 'information') return <section className="home-row"><h2 dir="auto">{title}</h2><p dir="auto">{section.text}</p></section>;
-  if (row.pending.length && !entries.length && !row.failed.length) return <HomeSkeleton structure={[section.viewType]} />;
+  if (row.pending.length && !entries.length && !row.failed.length) return <section className="home-row home-skeleton">
+    <header><h2 dir="auto">{title}</h2></header>
+    <SkeletonRow view={section.viewType} />
+  </section>;
   const libraryArt = section.kind === 'libraries' && section.viewType === 'tiles' &&
     entries.some(({ card }) => artwork(card, 'landscape'));
   const tiles = !libraryArt && (section.viewType === 'tiles' || section.viewType === 'buttons');

@@ -2,7 +2,7 @@ import { formatMeasurement } from '@mediamanager/i18n';
 import { deviceFormats } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 
-type Account = Pick<ConnectionSlot, 'serverName' | 'username'>;
+type Account = Pick<ConnectionSlot, 'serverName' | 'username' | 'reportedServerName' | 'address'>;
 
 function distinguish(names: readonly string[], locale = deviceFormats().formatLocale) {
   const reserved = new Set(names);
@@ -37,11 +37,20 @@ export function sourceLabels(sources: readonly (Account & { title?: string })[],
 /** Resolve cards and notices against the whole scope, including unavailable profiles. */
 export function sourceNames(slots: readonly (Account & { slotId: string })[], locale?: string) {
   const labels = sourceLabels(slots, locale);
+  const compact = slots.map(slot => {
+    if (!slot.address || slot.reportedServerName) return slot.serverName;
+    try {
+      const suffix = ' (' + new URL(slot.address).host + ')';
+      return slot.serverName.endsWith(suffix) ? slot.serverName.slice(0, -suffix.length) || slot.serverName : slot.serverName;
+    } catch { return slot.serverName; }
+  });
   const bySlot = new Map(slots.map((slot, index) => {
     const name = labels[index]!;
     // Narrow badges truncate at the end. Put the distinguishing part first.
     const prefix = slot.serverName + ' · ';
-    const badge = name.startsWith(prefix) ? name.slice(prefix.length) + ' · ' + slot.serverName : name;
+    const short = compact[index]!;
+    const badge = name.startsWith(prefix) ? name.slice(prefix.length) + ' · ' + short :
+      compact.indexOf(short) === compact.lastIndexOf(short) ? short : name;
     return [slot.slotId, { name, badge }] as const;
   }));
   return (slot: Account & { slotId: string }, display: 'name' | 'badge' = 'name') =>

@@ -42,6 +42,7 @@ export function CardButton({ entry, actions, shape, compact }: {
   const [dialog, setDialog] = useState<'actions' | 'remove'>();
   const [saving, setSaving] = useState(false), [error, setError] = useState(false);
   const url = artwork(card, shape);
+  const alternatives = entry.merged?.playableSources.length ?? 0;
   const [broken, setBroken] = useState<string>();
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
   const film = ['episode', 'movie', 'trailer', 'video'].includes(card.kind);
@@ -84,7 +85,10 @@ export function CardButton({ entry, actions, shape, compact }: {
         {url && broken !== url ? <img src={url} loading="lazy" decoding="async" alt="" referrerPolicy="no-referrer"
           onError={() => setBroken(url)} /> : <Icon size={32} name={card.kind === 'library' ? 'library'
             : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />}
-        {merged && <bdi className="card-source" title={actions.sourceName(slot)}>{actions.sourceName(slot, 'badge')}</bdi>}
+        {merged && (alternatives > 1 ? <span className="card-source card-source-count"
+          title={entry.merged!.playableSources.map(row => row.serverName).join(' · ')}>
+          <Icon name="layers" size={13} /><span className="sr-only">{t('library:playableSource')} </span>{alternatives}
+        </span> : <bdi className="card-source" title={actions.sourceName(slot)}>{actions.sourceName(slot, 'badge')}</bdi>)}
         {card.played && <span className="card-flag"><Icon name="check" size={14} /></span>}
         {!!unplayed && <span className="card-flag count" title={t('catalog:unplayed') + ' · ' + unplayed}>{unplayed}</span>}
         {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}

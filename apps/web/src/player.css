@@ -110,6 +110,8 @@ form:has(> .search-submit)::before {
   background: var(--mm-surface-2); border-radius: var(--mm-radius-md);
 }
 form:has(> .search-submit):focus-within::before { box-shadow: inset 0 0 0 1px var(--mm-ink-secondary); }
+form:is(.catalog-search, .library-search):has(> .search-submit) > input[type=search]:focus-visible { outline: none; }
+form:has(> .search-submit):has(> input:focus-visible)::before { outline: 2px solid var(--mm-ink); }
 form:is(.catalog-search, .library-search) > input[type=search] {
   flex: 1; min-width: 0; min-height: var(--control-height); padding: 0;
   padding-inline: var(--control-padding) 0; background: transparent; color: inherit; border: 0; font-size: 16px;
