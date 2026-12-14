@@ -656,6 +656,9 @@ export interface SourceAdminState {
 export interface SourceAdminActionResult {
   readonly outcome: 'completed' | 'blocked';
   readonly message: string;
+  /** Stable contract term. The host retains the plugin message for unknown terms. */
+  readonly messageCode?: string;
+  readonly refresh?: boolean;
 }
 
 export interface CrossSourceWatchEvent {

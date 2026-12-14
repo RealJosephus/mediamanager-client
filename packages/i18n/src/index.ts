@@ -303,6 +303,31 @@ const serverContractMap: Readonly<Record<ServerContractCategory, Readonly<Record
     'redirect-302': 'admin:contract_deliveryRedirect302',
   },
   backupError: {
+    invalid_version: 'admin:backup_invalid_version',
+    newer_server_required: 'admin:backup_newer_server_required',
+    unsupported_engine: 'admin:backup_unsupported_engine',
+    incompatible_instance: 'admin:backup_incompatible_instance',
+    invalid_inventory: 'admin:backup_invalid_inventory',
+    missing_volume_identity: 'admin:backup_missing_volume_identity',
+    duplicate_configuration: 'admin:backup_duplicate_configuration',
+    invalid_attributes: 'admin:backup_invalid_attributes',
+    invalid_modification_time: 'admin:backup_invalid_modification_time',
+    path_collision: 'admin:backup_path_collision',
+    backup_directory_overlap: 'admin:backup_backup_directory_overlap',
+    missing_database_catalog: 'admin:backup_missing_database_catalog',
+    missing_storage_definition: 'admin:backup_missing_storage_definition',
+    invalid_archive: 'admin:backup_invalid_archive',
+    unsupported_database: 'admin:backup_unsupported_database',
+    unavailable_volume: 'admin:backup_unavailable_volume',
+    volume_mismatch: 'admin:backup_volume_mismatch',
+    unsupported_timestamp: 'admin:backup_unsupported_timestamp',
+    rollback_unsupported: 'admin:backup_rollback_unsupported',
+    directory_unavailable: 'admin:backup_directory_unavailable',
+    host_file_unavailable: 'admin:backup_host_file_unavailable',
+    invalid_backup: 'admin:backup_invalid_backup',
+    conflict: 'admin:backup_conflict',
+    created: 'admin:backup_created',
+    restore_accepted: 'admin:backup_restore_accepted',
     unwritable_volume: 'admin:contract_backupUnwritable',
     insufficient_space: 'admin:contract_backupSpace',
     backup_in_progress: 'admin:contract_backupBusy',
@@ -310,10 +335,20 @@ const serverContractMap: Readonly<Record<ServerContractCategory, Readonly<Record
   },
 };
 
-export function translateServerContractTerm(category: ServerContractCategory, rawValue: string): string {
+export function translateServerContractTerm(category: ServerContractCategory, rawValue: string, fallback = rawValue): string {
   const table = serverContractMap[category];
   const key = Object.hasOwn(table, rawValue) ? table[rawValue] : undefined;
-  return key ? message(key as Exclude<MessageKey, keyof typeof messageFields>) : rawValue;
+  return key ? message(key as Exclude<MessageKey, keyof typeof messageFields>) : fallback;
+}
+
+export function adminActionMessage(result: { message: string; messageCode?: string }): string {
+  const code = result.messageCode;
+  if (code === 'task.start') return message('admin:taskStart');
+  if (code === 'task.stop') return message('admin:taskStop');
+  if (typeof code === 'string' && code.startsWith('backup.')) {
+    return translateServerContractTerm('backupError', code.slice(7), message('admin:backup_invalid_backup'));
+  }
+  return result.message || message('admin:saved');
 }
 
 function localeOptionLabel(tag: string, englishLabel: string, suffix = ''): string {

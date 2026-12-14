@@ -139,7 +139,9 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       await checkDirectories(snapshot, values);
       const outcome = await host.performAdminAction(slotId, snapshot.revision, actionId, values);
       setResult(outcome);
-      if (outcome.outcome === 'completed') {
+      if (outcome.outcome === 'blocked' && outcome.refresh) {
+        await reconcile(snapshot, draft);
+      } else if (outcome.outcome === 'completed') {
         await host.loadAdminView(slotId, currentPage, presentation).then(next => {
           refresh(snapshot, draft, next, false);
         }, () => undefined);

@@ -295,7 +295,15 @@ function createRequest(root, authorization, transport, currentToken = () => '') 
     } catch {
       throw new Error('request');
     }
-    if (!response.ok) throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request'), { status: response.status });
+    if (!response.ok) {
+      let reason;
+      if (response.status === 422 && (path === 'Backup/Restore' || path === 'Backup/Create')) {
+        const problem = await response.json().catch(() => undefined);
+        if (problem?.status === 422 && typeof problem.code === 'string' && /^[a-z_]{1,48}$/.test(problem.code)) reason = problem.code;
+      }
+      throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request'),
+        { status: response.status, reason });
+    }
     return response;
   };
 }
@@ -1472,7 +1480,8 @@ function adminOperations(request, root) {
         if (!id || !adminGuid.test(id) || action !== operation + ':' + id) throw new Error('forbidden');
         const start = operation === 'startTask';
         await request('ScheduledTasks/Running/' + id, { method: start ? 'POST' : 'DELETE' });
-        return { outcome: 'completed', message: start ? 'Task start requested.' : 'Task cancellation requested.' };
+        return { outcome: 'completed', messageCode: start ? 'task.start' : 'task.stop',
+          message: start ? 'Task start requested.' : 'Task cancellation requested.' };
       }
       const timeoutMs = 15 * 60_000;
       const create = action === 'createBackup';
@@ -1485,11 +1494,15 @@ function adminOperations(request, root) {
       try { await post(create ? 'Backup/Create' : 'Backup/Restore', payload, timeoutMs); }
       catch (error) {
         const status = /** @type {{ status?: number }} */ (error)?.status;
-        if (status === 422) return { outcome: 'blocked', message: 'The server rejected the backup archive or its storage volume (HTTP 422).' };
-        if (status === 409) return { outcome: 'blocked', message: 'The backup conflicts with another operation or a changed source file (HTTP 409).' };
+        if (status === 422) return { outcome: 'blocked',
+          messageCode: 'backup.' + (/** @type {{ reason?: string }} */ (error)?.reason || 'invalid_backup'),
+          message: 'The server rejected the backup archive or its storage volume (HTTP 422).' };
+        if (status === 409) return { outcome: 'blocked', messageCode: 'backup.conflict', refresh: true,
+          message: 'The backup conflicts with another operation or a changed source file (HTTP 409).' };
         throw error;
       }
-      return { outcome: 'completed', message: create ? 'Backup created.' : 'Restore accepted. Reloading the server.' };
+      return { outcome: 'completed', messageCode: create ? 'backup.created' : 'backup.restore_accepted',
+        message: create ? 'Backup created.' : 'Restore accepted. Reloading the server.' };
     },
   };
 }

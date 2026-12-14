@@ -4,6 +4,44 @@ import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { defaultValuesForSchema, pluginInputValues, restoreSchemaValues, validateUiSchema, validRuleText,
   type SourceAdminState, type SourcePlugin, type UiSchemaDocument } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
+import { adminActionMessage, i18n } from '../../packages/i18n/src/index.ts';
+
+test('backup validation exposes stable reasons without copying server paths into UI messages', async () => {
+  const connect: SourcePlugin['connect'] = connectSource;
+  const responses = [
+    Response.json({ status: 422, code: 'volume_mismatch', path: '/private/location' }, { status: 422 }),
+    Response.json({ status: 422, code: 'newer_server_required' }, { status: 422 }),
+    Response.json({ status: 422, code: '/private/location' }, { status: 422 }),
+    new Response('Error processing request.', { status: 422 }), new Response(null, { status: 409 }),
+  ];
+  const session = await connect({ address: 'https://server.example', loginMethod: 'api-key', apiKey: 'key' }, {
+    appVersion: '1', deviceId: 'test', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'test'),
+    fetch: async url => {
+      switch (new URL(String(url)).pathname) {
+        case '/Auth/Keys': return Response.json([]);
+        case '/System/Info/Public': return Response.json({ Id: 'server' });
+        case '/Backup/Restore': return responses.shift()!;
+        default: throw new Error('Unexpected request');
+      }
+    },
+  });
+  const restore = () => session.performAdminAction!('restoreBackup', { archive: 'backup.zip' });
+  const original = i18n.language;
+  try {
+    await i18n.changeLanguage('en-US');
+    const mismatch = await restore();
+    assert.equal(mismatch.outcome, 'blocked');
+    assert.doesNotMatch(JSON.stringify(mismatch), /private/);
+    assert.match(adminActionMessage(mismatch), /destination volume differs/);
+    assert.match(adminActionMessage(await restore()), /Update the server/);
+    assert.match(adminActionMessage(await restore()), /HTTP 422/);
+    assert.match(adminActionMessage(await restore()), /HTTP 422/);
+    const conflict = await restore();
+    assert.equal(conflict.refresh, true);
+    assert.match(adminActionMessage(conflict), /HTTP 409/);
+  } finally { await i18n.changeLanguage(original); }
+});
 
 test('form values retain structured defaults and submit visible declared inputs only', () => {
   const options = [{ value: 'a,b', label: 'One option' }, { value: 'c', label: 'Another option' }];

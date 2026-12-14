@@ -4,7 +4,7 @@ import type { ConnectionSlot } from '@mediamanager/host-core';
 import { createRealtimeSockets } from '@mediamanager/app-state/realtime-sockets';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
-import { i18n } from '@mediamanager/i18n';
+import { adminActionMessage, i18n } from '@mediamanager/i18n';
 import { resolveSchemaText, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
 import { AppState, Modal, ScrollView, Text, TVFocusGuideView, useColorScheme, View } from 'react-native';
@@ -54,7 +54,7 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
     <Text className="text-admin-secondary text-xl">{slot.serverName}</Text>
     {appearance.failed && <Text accessibilityRole="alert" className="text-admin-ink">{t('common:preferenceError')}</Text>}
     {(admin.error || admin.result || admin.busy) && <Text accessibilityLiveRegion="polite" className="text-admin-ink text-lg">
-      {admin.error ? t(adminErrorKey(admin.error)) : admin.result ? admin.result.message || t('admin:saved') : t('admin:loading')}
+      {admin.error ? t(adminErrorKey(admin.error)) : admin.result ? adminActionMessage(admin.result) : t('admin:loading')}
     </Text>}
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
       {admin.error && (!admin.view || admin.conflict?.unavailable) && <Action light={light} label={t('common:retry')} press={admin.retryLoad} />}

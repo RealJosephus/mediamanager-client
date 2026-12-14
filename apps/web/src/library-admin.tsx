@@ -5,6 +5,7 @@ import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-
 import { resolveSchemaText, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
+import { adminActionMessage } from '@mediamanager/i18n';
 import { useEffect, useMemo, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
@@ -73,7 +74,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
       {(!admin.view || admin.conflict?.unavailable) && <button className="secondary" disabled={admin.busy}
         onClick={admin.retryLoad}>{t('common:retry')}</button>}
     </div>}
-    {admin.result && <p role={admin.result.outcome === 'blocked' ? 'alert' : 'status'}>{admin.result.message || t('admin:saved')}</p>}
+    {admin.result && <p role={admin.result.outcome === 'blocked' ? 'alert' : 'status'}>{adminActionMessage(admin.result)}</p>}
     {admin.busy && <p role="status">{t('admin:loading')}</p>}
     <div className="admin-columns">
       <nav aria-label={t('admin:pages')} className="admin-tree">
