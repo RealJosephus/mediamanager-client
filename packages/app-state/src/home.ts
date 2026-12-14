@@ -35,7 +35,7 @@ export interface HomePage {
   pending?: boolean;
   failed?: string;
 }
-type Scope = Pick<ConnectionOverview, 'slots' | 'preferredSlotId' | 'activeSlotId' | 'merged' | 'unavailable'>;
+type Scope = Pick<ConnectionOverview, 'slots' | 'preferredSlotId' | 'activeSlotId' | 'merged' | 'unavailable' | 'locked'>;
 export function homeSlots(scope: Scope) {
   return scope.slots.filter(slot => slot.enabled && slot.playable && !slot.isApiKeyAdmin && (scope.merged || scope.activeSlotId === slot.slotId));
 }

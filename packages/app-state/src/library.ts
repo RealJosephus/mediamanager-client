@@ -192,6 +192,9 @@ export function createLibraryHub(
   }
 
   const runtimes = new Map<string, SlotRuntime>();
+  const locked = new Map<string, SlotRuntime>();
+  const protectedSlots = new Set<string>();
+  let lockRevision = 0;
   const pendingDeviceSignIns = new Map<string, PendingDeviceSignIn>();
   const starting = new Map<string, { pluginId: string; controller: AbortController }>();
   const reauthenticating = new Map<string, { target: ConnectionSlot; promote(): Promise<void> }>();
@@ -244,7 +247,7 @@ export function createLibraryHub(
     const address = connectionAddress(plugin.manifest, input.values);
     const targetId = input.reauthenticateSlotId;
     if (!targetId) return contextFor(plugin.manifest.id, id, input.deviceId, address);
-    const slots = mediaStore ? await mediaStore.listConnectionSlots() : orderedSlots();
+    const slots = mediaStore ? await mediaStore.listConnectionSlots() : savedSlots();
     const target = slots.find(slot => slot.slotId === targetId && slot.pluginId === plugin.manifest.id && slot.enabled);
     if (!target || !enabledPlugins.has(target.pluginId) || disconnecting.has(targetId) ||
         [...reauthenticating.values()].some(entry => entry.target.slotId === targetId)) throw new Error('unavailable');
@@ -271,7 +274,7 @@ export function createLibraryHub(
       if (mediaStore) {
         if (!await mediaStore.confirmConnection(target, false, Object.fromEntries(pending))) throw new Error('unavailable');
       } else {
-        if (!runtimes.has(targetId)) throw new Error('unavailable');
+        if (!runtimes.has(targetId) && !locked.has(targetId)) throw new Error('unavailable');
         for (const [key, value] of pending) await existing.set(key, value);
       }
       pending.clear();
@@ -281,6 +284,8 @@ export function createLibraryHub(
   }
 
   function removeRuntime(slotId: string) {
+    locked.delete(slotId);
+    protectedSlots.delete(slotId);
     adminSnapshots.delete(slotId);
     runtimes.delete(slotId);
     const index = priorityOrder.indexOf(slotId);
@@ -302,6 +307,8 @@ export function createLibraryHub(
     return declared.filter(capability => {
       if (capability === 'syncPlay') return hasGroupPlayback(session);
       if (capability === 'devicePlayback') return hasDevicePlayback(session);
+      if (capability === 'profileLock') return !!session.userId && session.accountKind === 'user'
+        && !!session.verifyProfilePin && !!session.profileLockEnabled && !!session.setProfileLock;
       if (capability === 'externalMatroskaProxy') return session.playable && !!session.userId && !!session.matroskaProxyBase;
       if (capability === 'music') return music;
       if (capability === 'audiobooks') return music && typeof session.browseAudiobooks === 'function';
@@ -339,15 +346,25 @@ export function createLibraryHub(
     const slots = await mediaStore.listConnectionSlots();
     const eligible = slots.filter(slot => slot.enabled && enabledPlugins.has(slot.pluginId));
     const ids = new Set(eligible.map(slot => slot.slotId));
-    for (const id of runtimes.keys()) if (!ids.has(id)) {
+    for (const id of [...runtimes.keys(), ...locked.keys()]) if (!ids.has(id)) {
       await Promise.allSettled(Array.from(playbackSessions, ([key, binding]) => binding.slotId === id && binding.sourceSessionId
         ? hub.update(key, 'stop', binding.position, binding.paused) : undefined));
-      const session = runtimes.get(id)?.session;
+      const session = (runtimes.get(id) ?? locked.get(id))?.session;
       removeRuntime(id);
       await session?.dispose?.();
     }
     for (const slot of eligible) {
-      if (closed || runtimes.has(slot.slotId) || starting.has(slot.slotId) || disconnecting.has(slot.slotId)) continue;
+      if (closed || starting.has(slot.slotId) || disconnecting.has(slot.slotId)) continue;
+      const existing = runtimes.get(slot.slotId) ?? locked.get(slot.slotId);
+      if (existing) {
+        if (existing.slot.capabilities.includes('profileLock')) {
+          const enabled = await existing.session.profileLockEnabled!().catch(() => true);
+          if (enabled && runtimes.get(slot.slotId) === existing && !protectedSlots.has(slot.slotId)) {
+            await suspendProfile(existing);
+          } else if (!enabled && runtimes.get(slot.slotId) === existing) protectedSlots.delete(slot.slotId);
+        }
+        continue;
+      }
       const plugin = pluginMap.get(slot.pluginId);
       if (!plugin?.restore) continue;
       let session: SourceSession | undefined;
@@ -361,8 +378,10 @@ export function createLibraryHub(
         const restored = capabilities.length === slot.capabilities.length && capabilities.every(capability => slot.capabilities.includes(capability))
           ? slot : { ...slot, capabilities };
         if (!await mediaStore.confirmConnection(restored, restored !== slot)) continue;
+        const protect = capabilities.includes('profileLock') && await session.profileLockEnabled!().catch(() => true);
         if (context.signal.aborted) continue;
-        runtimes.set(slot.slotId, { slot: restored, session });
+        if (protect) protectedSlots.add(slot.slotId);
+        (protect ? locked : runtimes).set(slot.slotId, { slot: restored, session });
         session = undefined;
       } catch { /* A missing plugin or invalid session does not block the rest of the library. */ }
       finally { starting.delete(slot.slotId); await session?.dispose?.(); }
@@ -394,6 +413,20 @@ export function createLibraryHub(
 
   function orderedSlots(): ConnectionSlot[] {
     return priorityOrder.map(id => runtimes.get(id)?.slot).filter((slot): slot is ConnectionSlot => Boolean(slot));
+  }
+
+  function savedSlots() {
+    return [...orderedSlots(), ...Array.from(locked.values(), runtime => runtime.slot)];
+  }
+
+  function suspendProfile(runtime: SlotRuntime) {
+    const id = runtime.slot.slotId;
+    // Capture the active reports synchronously, then revoke access before any network wait.
+    const stopping = stopPlayback(id);
+    removeRuntime(id);
+    protectedSlots.add(id);
+    locked.set(id, runtime);
+    return stopping;
   }
 
   async function catalogPage(runtime: SlotRuntime, domain: 'movie' | 'series', search: string, offset: number, resume = false) {
@@ -583,7 +616,7 @@ export function createLibraryHub(
       starting.get(id)?.controller.abort();
       pendingDeviceSignIns.get(id)?.controller.abort();
     }
-    const runtime = runtimes.get(slotId);
+    const runtime = runtimes.get(slotId) ?? locked.get(slotId);
     // Allow a late tuner allocation to be returned before destroying the provider.
     const deadline = runtime?.session.dispose && setTimeout(() => { void runtime.session.dispose?.(); }, 20_000);
     try {
@@ -727,13 +760,14 @@ export function createLibraryHub(
         const { target } = renewal;
         if (target.serverId !== slot.serverId || target.userId !== slot.userId || target.address !== slot.address
           || target.playable !== slot.playable || target.isApiKeyAdmin !== slot.isApiKeyAdmin) throw new Error('identity-mismatch');
-        const old = runtimes.get(target.slotId);
+        const old = runtimes.get(target.slotId) ?? locked.get(target.slotId);
         await stopPlayback(target.slotId);
         if (closed || signal?.aborted || disconnecting.has(target.slotId)) throw new Error('unavailable');
         await renewal.promote();
         reauthenticating.delete(slotId);
         const refreshed = { ...target, capabilities: slot.capabilities };
         adminSnapshots.delete(target.slotId);
+        locked.delete(target.slotId);
         runtimes.set(target.slotId, { slot: refreshed, session });
         if (!priorityOrder.includes(target.slotId)) priorityOrder.push(target.slotId);
         try { await old?.session.dispose?.(); } catch { /* The replacement already owns the verified scope. */ }
@@ -985,7 +1019,7 @@ export function createLibraryHub(
         await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
           pending.plugin.manifest.id === pluginId ? cancelDeviceSignIn(id) : undefined));
         // Disconnect any active slots belonging to a disabled plugin so it stops participating immediately.
-        const slots = mediaStore ? await mediaStore.listConnectionSlots() : orderedSlots();
+        const slots = mediaStore ? await mediaStore.listConnectionSlots() : savedSlots();
         await Promise.all(slots.filter(slot => slot.pluginId === pluginId).map(slot => disconnectSlotInternal(slot.slotId)));
       }
       return pluginInfos();
@@ -995,6 +1029,10 @@ export function createLibraryHub(
       const plugin = pluginMap.get(input.pluginId);
       if (!plugin) throw new Error('response');
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
+      if (input.reauthenticateSlotId && locked.has(input.reauthenticateSlotId)
+        && !plugin.manifest.uiSchema?.sections.some(section => section.fields.some(field =>
+          field.kind === 'secret' && field.autocomplete === 'current-password'
+          && typeof input.values[field.id] === 'string' && input.values[field.id]))) throw new Error('unauthorized');
       const slotId = createId();
       const context = await beginAuthentication(plugin, slotId, input);
       try {
@@ -1008,6 +1046,7 @@ export function createLibraryHub(
     },
 
     async beginDeviceSignIn(input: ConnectSlotRequest): Promise<DeviceSignInChallenge> {
+      if (input.reauthenticateSlotId && protectedSlots.has(input.reauthenticateSlotId)) throw new Error('forbidden');
       const plugin = pluginMap.get(input.pluginId);
       if (!plugin?.beginDeviceSignIn || !plugin.manifest.sourceCapabilities?.includes('deviceSignIn')) throw new Error('unsupported');
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
@@ -1146,13 +1185,15 @@ export function createLibraryHub(
 
     async connectionOverview(): Promise<{
       slots: ConnectionSlot[]; unavailable: string[]; activeSlotId?: string; preferredSlotId?: string;
+      locked?: string[]; protectedSlots?: string[];
       merged: boolean; landing: 'home' | 'discovery' | 'administration' | 'welcome';
     }> {
       const [saved, selectedId, preferred, scope] = await Promise.all([
-        mediaStore ? mediaStore.listConnectionSlots() : orderedSlots(), mediaStore?.activeSlot(),
+        mediaStore ? mediaStore.listConnectionSlots() : savedSlots(), mediaStore?.activeSlot(),
         hub.readPreference('preferred_slot'), hub.readPreference('view_scope'),
       ]);
-      const slots = saved.filter(slot => slot.enabled && enabledPlugins.has(slot.pluginId)).map(s => runtimes.get(s.slotId)?.slot ?? s);
+      const slots = saved.filter(slot => slot.enabled && enabledPlugins.has(slot.pluginId))
+        .map(s => (runtimes.get(s.slotId) ?? locked.get(s.slotId))?.slot ?? s);
       const unavailable = slots.filter(s => !runtimes.has(s.slotId)).map(s => s.slotId);
       const personal = slots.filter(isPersonalMediaSlot);
       const preferredSlotId = personal.find(slot => slot.slotId === preferred)?.slotId ?? personal[0]?.slotId;
@@ -1160,6 +1201,7 @@ export function createLibraryHub(
       const discovery = slots.filter(slot => !slot.isApiKeyAdmin && !slot.playable);
       const landing = personal.length ? 'home' : discovery.length ? 'discovery' : slots.length ? 'administration' : 'welcome';
       return { slots, unavailable, preferredSlotId, activeSlotId: selected?.slotId ?? discovery[0]?.slotId ?? slots[0]?.slotId,
+        ...protectedSlots.size && { locked: [...locked.keys()], protectedSlots: [...protectedSlots] },
         merged: personal.length > 1 && scope !== 'single', landing } as const;
     },
     async listSlots(): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
@@ -1367,9 +1409,49 @@ export function createLibraryHub(
       if (readerSession(slotId) === session) await store.clear();
     },
 
+    async setProfileLock(slotId: string, pin: string | null) {
+      const runtime = runtimes.get(slotId);
+      if (!runtime?.slot.capabilities.includes('profileLock')) throw new Error('forbidden');
+      const status = pin === null ? 'accepted' : await runtime.session.verifyProfilePin!(pin);
+      if (runtimes.get(slotId) !== runtime || disconnecting.has(slotId) || closed) throw new Error('unavailable');
+      if (status !== 'accepted') return status;
+      const revision = lockRevision;
+      await runtime.session.setProfileLock!(pin !== null);
+      if (runtimes.get(slotId) !== runtime) throw new Error('unavailable');
+      if (pin === null) protectedSlots.delete(slotId);
+      else if (lockRevision !== revision) await suspendProfile(runtime);
+      else protectedSlots.add(slotId);
+      return status;
+    },
+
+    async unlockProfile(slotId: string, pin: string) {
+      const runtime = locked.get(slotId);
+      if (!runtime) throw new Error('forbidden');
+      const revision = lockRevision;
+      const status = await runtime.session.verifyProfilePin!(pin);
+      const order = mediaStore ? await mediaStore.listConnectionSlots() : savedSlots();
+      if (revision !== lockRevision || locked.get(slotId) !== runtime || closed || disconnecting.has(slotId)
+        || !order.some(slot => slot.slotId === slotId && slot.enabled)) throw new Error('unavailable');
+      if (status !== 'accepted') return status;
+      locked.delete(slotId);
+      runtimes.set(slotId, runtime);
+      priorityOrder.splice(0, priorityOrder.length, ...order.filter(slot => runtimes.has(slot.slotId)).map(slot => slot.slotId));
+      activeSlotId ??= slotId;
+      flushWatchQueue();
+      return status;
+    },
+
+    async lockProfiles(except?: string) {
+      lockRevision++;
+      const targets = [...runtimes.values()].filter(({ slot }) => protectedSlots.has(slot.slotId) && slot.slotId !== except);
+      await Promise.all(targets.map(suspendProfile));
+    },
+
     async selectSlot(slotId: string): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
       if (!runtimes.has(slotId)) throw new Error('unauthorized');
       if (runtimes.get(slotId)?.slot.isApiKeyAdmin) throw new Error('forbidden');
+      await hub.lockProfiles(slotId);
+      if (!runtimes.has(slotId)) throw new Error('unauthorized');
       await mediaStore?.setActiveSlot(slotId);
       activeSlotId = slotId;
       return { slots: orderedSlots(), activeSlotId };
@@ -1395,7 +1477,7 @@ export function createLibraryHub(
     async signOut(): Promise<void> {
       for (const start of starting.values()) start.controller.abort();
       await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));
-      const slots = mediaStore ? await mediaStore.listConnectionSlots() : orderedSlots();
+      const slots = mediaStore ? await mediaStore.listConnectionSlots() : savedSlots();
       const results = await Promise.allSettled(slots.map(slot => disconnectSlotInternal(slot.slotId)));
       const failure = results.find(result => result.status === 'rejected');
       if (failure) throw failure.reason;
@@ -1674,7 +1756,9 @@ export function createLibraryHub(
       closed = true;
       await hub.release();
       await Promise.allSettled([...negotiating.keys(), ...disconnecting.values()]);
-      await Promise.all(Array.from(runtimes.values(), runtime => runtime.session.dispose?.()));
+      await Promise.all([...runtimes.values(), ...locked.values()].map(runtime => runtime.session.dispose?.()));
+      locked.clear();
+      protectedSlots.clear();
       for (const id of runtimes.keys()) removeRuntime(id);
     },
 

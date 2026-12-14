@@ -14,6 +14,7 @@
     "./device-sign-in": "./src/device-sign-in.ts",
     "./home-editor": "./src/home-editor.ts",
     "./home": "./src/home.ts",
+    "./profile-lock": "./src/profile-lock.ts",
     "./idle-overlay": "./src/idle-overlay.ts",
     "./library": "./src/library.ts",
     "./live-tv": "./src/live-tv.ts",

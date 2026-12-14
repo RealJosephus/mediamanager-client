@@ -194,7 +194,10 @@ export function TVHome(props: Props) {
     <Rail items={nav} reduced={reduced} />
     <View className="flex-1 gap-3">
       {!!props.message && <Text accessibilityRole="alert" className="text-red-200 text-lg">{props.message}</Text>}
-      {home.failed.map(slot => <View key={slot.slotId} className="flex-row items-center gap-3">
+      {home.failed.map(slot => home.scope.locked?.includes(slot.slotId) ? <View key={slot.slotId} className="flex-row items-center gap-3">
+        <Text className="flex-1 text-secondary text-lg">{[slot.serverName, slot.username, t('library:profileLocked')].filter(Boolean).join(' · ')}</Text>
+        <Action label={t('library:unlockProfile')} press={() => props.reconnect(slot)} />
+      </View> : <View key={slot.slotId} className="flex-row items-center gap-3">
         <Text className="flex-1 text-secondary text-lg">{slot.error === 'unauthorized' ? slot.serverName + ' · ' + t('library:expired') :
           t('library:sourceUnavailable', { names: slot.serverName })}</Text>
         <Action label={t('home:retry')} press={props.retry} />

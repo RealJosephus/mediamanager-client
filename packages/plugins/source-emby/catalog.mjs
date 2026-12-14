@@ -1,5 +1,6 @@
 // @ts-check
 import { devicePlayback } from '../device-playback.mjs';
+import { atLeast } from '../presentation.mjs';
 import { videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
@@ -318,6 +319,22 @@ export async function connectEmby({ address, username, password, deviceId, clien
     (!restored || await currentAdmin(adminRequest, userId, serverId).catch(() => false))
     ? embyAdmin(adminRequest, userId, serverId, locale) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
+  /** @type {Pick<import('../../plugin-sdk/src/index.ts').SourceSession, 'profileLockEnabled' | 'setProfileLock' | 'verifyProfilePin'> | undefined} */
+  const profileLock = proxyStorage && !isManagementIdentity(userId) ? {
+    profileLockEnabled: async () => (await proxyStorage.get('profile-lock')) === '1',
+    setProfileLock: enabled => enabled ? proxyStorage.set('profile-lock', '1') : proxyStorage.delete('profile-lock'),
+    async verifyProfilePin(pin) {
+      if (!token || !pin) return 'rejected';
+      const info = await (await request('System/Info/Public', { cache: 'no-store' })).json();
+      if (serverId && info.Id !== serverId) throw new Error('unauthorized');
+      if (!atLeast(info.Version, '4.8.0.48')) return 'unsupported';
+      const user = await (await request('Users/' + encodeURIComponent(userId), { cache: 'no-store' })).json();
+      if (!token || String(user.Id) !== userId || (user.ServerId && user.ServerId !== serverId)) throw new Error('unauthorized');
+      const expected = user.Configuration?.ProfilePin;
+      if (!user.HasConfiguredPassword || typeof expected !== 'string' || !expected) return 'unconfigured';
+      return pin === expected ? 'accepted' : 'rejected';
+    },
+  } : undefined;
   const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
     resolveUrl: path => resolveEmbyUrl(path, root),
     canRecord: policy?.IsAdministrator === true || policy?.EnableLiveTvManagement !== false });
@@ -755,6 +772,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     },
     prepareTrack, prepareNextTrack,
     realtime,
+    profileLock,
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
       devicePlayback(request, serverId, userId, deviceId),
     serverId,
@@ -1165,6 +1183,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...client.admin,
     realtime: client.realtime,
     ...client.devicePlayback,
+    ...client.profileLock,
     ...client.liveTv,
     ...client.presentation,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */

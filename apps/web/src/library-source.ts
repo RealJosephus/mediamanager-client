@@ -115,9 +115,10 @@ export function openLibrarySource(host?: LibraryHost) {
     const value = await worker.call(method, ...args);
     if (!closing && !closed) {
       const slotsChanged = method === 'connectSlot' || (method === 'pollDeviceSignIn' && Boolean(value))
-        || method === 'removeSlot' || method === 'signOut' || method === 'setPluginEnabled';
+        || method === 'removeSlot' || method === 'signOut' || method === 'setPluginEnabled' || method === 'setProfileLock';
       if (slotsChanged || method === 'moveSlot' || method === 'setWatchSyncDestination') changes?.postMessage('changed');
-      if (slotsChanged || method === 'restorePersistedState') updateRealtime();
+      if (slotsChanged || method === 'restorePersistedState' || method === 'unlockProfile'
+        || method === 'lockProfiles' || method === 'selectSlot') updateRealtime();
     }
     return value;
   }

@@ -3,6 +3,7 @@ import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sy
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { LibraryPlaylists } from './library-playlists';
 import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
+import { useProfileLock } from '@mediamanager/app-state/profile-lock';
 import { Icon } from './transport';
 import { Modal } from './modal';
 import { DevicePlayback } from './device-playback';
@@ -73,7 +74,7 @@ async function refreshVisiblePages<T>(
   }
 }
 
-export function ServerLibrary({ openSource = openLibrarySource, playback, quickStart, files, localItems, spaces, connectOnEntry, foreground = true }: {
+interface ServerLibraryProps {
   localItems?: readonly import('./search-sources').LocalSearchItem[];
   foreground?: boolean;
   connectOnEntry?: boolean;
@@ -82,7 +83,16 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   spaces?: ReactNode;
   openSource?: () => Source;
   playback?: LibraryPlaybackBackend;
-} = {}) {
+}
+
+export function ServerLibrary(props: ServerLibraryProps = {}) {
+  const [generation, reset] = useState(0);
+  const suspend = useMemo(() => () => reset(value => value + 1), []);
+  return <LibrarySession key={generation} {...props} suspend={suspend} />;
+}
+
+function LibrarySession({ openSource = openLibrarySource, playback, quickStart, files, localItems, spaces, connectOnEntry,
+  foreground = true, suspend }: ServerLibraryProps & { suspend(): void }) {
   const t = useMessages();
   const source = useRef<Source | null>(null);
   const localePrefs = useLocalePreferences(source.current);
@@ -106,6 +116,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const [mergedMode, setMergedMode] = useState(false);
   const [preferredSlotId, setPreferredSlotId] = useState<string>();
   const [unavailable, setUnavailable] = useState<string[]>([]);
+  const [locks, setLocks] = useState<Pick<ConnectionOverview, 'locked' | 'protectedSlots'>>({});
   const [renewing, setRenewing] = useState<ConnectionSlot>();
   const [notice, setNotice] = useState('');
   const [showForm, setShowForm] = useState(!!connectOnEntry || !quickStart);
@@ -186,7 +197,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     }
   }, [foreground, connectOnEntry]);
   const activeSlot = slots.find(slot => slot.slotId === activeSlotId) ?? slots.find(slot => slot.playable) ?? slots[0];
-  const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
+  const adminSlot = slots.find(slot => slot.slotId === adminSlotId && !unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin'));
   const origin = source.current;
   const syncApi = useMemo<SyncLibraryView | undefined>(() => origin ? ({
     open: origin.openGroup,
@@ -206,10 +217,30 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const mediaSlots = slots.filter(slot => !slot.isApiKeyAdmin);
   const personal = mediaSlots.filter(slot => slot.playable);
   const hasMultipleSlots = personal.length > 1;
-  const home = useLibraryHome(source.current?.home, { slots, activeSlotId, preferredSlotId, merged: mergedMode, unavailable },
+  const home = useLibraryHome(source.current?.home, { slots, activeSlotId, preferredSlotId, merged: mergedMode, unavailable, locked: locks.locked },
     { locale, television: false }, String(revision));
   const lists = useListNavigation(home);
+  const profile = useProfileLock(locks, (id, pin, unlock) => unlock ? source.current!.call('unlockProfile', id, pin!)
+    : source.current!.call('setProfileLock', id, pin), async id => {
+    const active = source.current!;
+    if (id) { await active.call('selectSlot', id); await active.writePreference('view_scope', 'single'); }
+    return active.call('connectionOverview');
+  }, (saved, select) => {
+    applyOverview(saved);
+    if (select) { returnHome(); setSourcesOpen(false); }
+  });
+  const prompt = profile.prompt;
+  useEffect(() => {
+    if (!profile.sensitive) return;
+    // Drop every account-derived component, including retained pages, media handles and the worker.
+    const hide = () => { if (document.visibilityState === 'hidden') suspend(); };
+    document.addEventListener('visibilitychange', hide);
+    window.addEventListener('pagehide', suspend);
+    hide();
+    return () => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', suspend); };
+  }, [profile.sensitive, suspend]);
   function applyOverview(saved: ConnectionOverview) {
+    setLocks({ locked: saved.locked, protectedSlots: saved.protectedSlots });
     setSlots(saved.slots);
     setPreferredSlotId(saved.preferredSlotId);
     setUnavailable(saved.unavailable);
@@ -286,7 +317,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         if (!needsCatalog) return;
         const media = saved.slots.filter(slot => !slot.isApiKeyAdmin);
         if (canDownload && !navigator.onLine) {
-          const eligible = media.filter(slot => slot.enabled && slot.userId && slot.playable && slot.capabilities.includes('offlineDownload'));
+          const eligible = media.filter(slot => !saved.locked?.includes(slot.slotId) && slot.enabled && slot.userId && slot.playable && slot.capabilities.includes('offlineDownload'));
           if (eligible.length) {
             setDownloadSlotId((eligible.find(slot => slot.slotId === saved.activeSlotId) ?? eligible[0])!.slotId);
             return;
@@ -449,7 +480,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     sync.hide();
     setDownloadSlotId(undefined);
     setLiveOpen(false);
-    setSlots([]); setActiveSlotId(undefined); setMergedMode(false); setAddingSource(false); setSourcesOpen(false);
+    setSlots([]); setLocks({}); setActiveSlotId(undefined); setMergedMode(false); setAddingSource(false); setSourcesOpen(false);
     setStartHubOpen(false);
     setShowForm(true); setUnavailable([]); setPreferredSlotId(undefined); setNotice('');
     setSection('home'); setPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined); setMergedPage(undefined);
@@ -704,6 +735,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   }
 
   function changeScope(nextScope: string) {
+    const target = slots.find(slot => slot.slotId === nextScope);
+    if (target && profile.isLocked(nextScope)) { profile.open(target, true); return; }
     void run(async active => {
       const all = nextScope === '__merged__';
       if (!all) await active.call('selectSlot', nextScope);
@@ -824,13 +857,14 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     : section === 'nextUp' ? 'library:backToNextUp' : 'library:back';
   const detailEpisodeCode = movie && movie.type === 'episode' ? formatEpisodeTag(t, movie) : '';
   const hasPlayableSlot = slots.some(slot => slot.playable);
-  const readerSlots = slots.filter(slot => slot.playable && slot.capabilities.includes('reader'));
-  const photoSlots = slots.filter(slot => slot.playable && slot.capabilities.includes('photos'));
-  const downloadSlots = canStoreDownloads ? slots.filter(slot => slot.enabled && slot.userId && !slot.isApiKeyAdmin && slot.playable && slot.capabilities.includes('offlineDownload')) : [];
+  const accessible = mediaSlots.filter(slot => !profile.isLocked(slot.slotId));
+  const readerSlots = accessible.filter(slot => slot.playable && slot.capabilities.includes('reader'));
+  const photoSlots = accessible.filter(slot => slot.playable && slot.capabilities.includes('photos'));
+  const downloadSlots = canStoreDownloads ? accessible.filter(slot => slot.enabled && slot.userId && slot.playable && slot.capabilities.includes('offlineDownload')) : [];
   const downloadSlot = downloadSlots.find(slot => slot.slotId === downloadSlotId);
   const download = movie && downloadSlots.some(slot => slot.slotId === movie.slotId) ? downloadableEdition(movie) : undefined;
-  const liveSlots = slots.filter(slot => slot.playable && slot.capabilities.includes('liveTvDvr'));
-  const musicSlots = mediaSlots.filter(slot => slot.enabled && slot.playable && slot.capabilities.includes('music'));
+  const liveSlots = accessible.filter(slot => slot.playable && slot.capabilities.includes('liveTvDvr'));
+  const musicSlots = accessible.filter(slot => slot.enabled && slot.playable && slot.capabilities.includes('music'));
   const showMergedList = Boolean(mergedPage && (effectiveMerged || (!hasPlayableSlot && (section === 'movies' || section === 'shows'))));
 
   const pluginTogglePanel = plugins.length > 0 && <section className="sources-panel" aria-label={t('library:installedPlugins')}>
@@ -886,7 +920,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     {connected && !renewing && <label>{t('library:sourceLabel')}<input value={sourceLabel} onChange={event => setSourceLabel(event.target.value)} /></label>}
     <div className="library-detail-actions">
       <button className="primary" disabled={busy}>{renewing ? t('home:reconnect') : connected ? t('library:addSource') : t('library:signIn')}</button>
-      {!renewing?.isApiKeyAdmin && selectedPlugin?.capabilities.includes('deviceSignIn') && <button type="button" className="secondary" disabled={busy}
+      {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && selectedPlugin?.capabilities.includes('deviceSignIn') && <button type="button" className="secondary" disabled={busy}
         onClick={() => connectSource(true)}>{t('library:deviceSignIn')}</button>}
       {connected && <button type="button" className="secondary" disabled={busy}
         onClick={() => { setAddingSource(false); resetForm(); }}>{t('library:cancelAddSource')}</button>}
@@ -909,7 +943,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         </Suspense>}
       </ForegroundPlayback.Provider>
       {foreground && source.current && musicSlots.length > 0 && <Suspense fallback={musicOpen ? <p role="status">{t('library:loading')}</p> : null}>
-        <LibraryMusic lists={lists} target={musicTarget} consumed={() => setMusicTarget(undefined)} source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback}
+        <LibraryMusic key={JSON.stringify(locks.locked)} lists={lists} target={musicTarget} consumed={() => setMusicTarget(undefined)} source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback}
           expanded={musicOpen} expand={setMusicOpen} occupied={musicPriority.occupied} formatTime={locales.formatTime} />
       </Suspense>}
       {foreground && lists.route && lists.account && source.current && !sourcesOpen &&
@@ -1014,7 +1048,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           openCard={openCard} download={downloads} files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
             open: item => void run(active => active.call('openDownloadedFile', item), setLocalResult) } : undefined}
           spaces={spaces} live={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}
-          reconnect={reauthenticate} retry={() => void run(async active => {
+          reconnect={slot => profile.isLocked(slot.slotId) ? profile.open(slot) : reauthenticate(slot)} retry={() => void run(async active => {
             await active.call('restorePersistedState'); return active.call('connectionOverview');
           }, list => { applyOverview(list); home.refresh(); })}
           manage={id => { setStartHubOpen(false); setAdminSlotId(id); }} profile={accountLabel ?? ''} count={slots.length} onHome={returnHome}
@@ -1049,6 +1083,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           preferredSlotId={preferredSlotId}
           mergedMode={mergedMode}
           unavailable={unavailable}
+          profile={profile}
           groupSlots={groupSlots}
           busy={busy}
           error={error}
@@ -1069,6 +1104,23 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           onTogglePlugin={togglePlugin}
         />
       )}
+      {!covered && prompt && <Modal title={t(prompt.title)} onCancel={prompt.close}>
+        <form className="server-login" onSubmit={event => { event.preventDefault(); void prompt.submit(); }}>
+          <strong dir="auto">{[prompt.slot.serverName, prompt.slot.username].filter(Boolean).join(' · ')}</strong>
+          <p>{t(prompt.hint)}</p>
+          {prompt.action !== 'disable' && <label>{t('library:profilePin')}
+            <input autoFocus type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} required
+              value={prompt.pin} disabled={prompt.busy} onChange={event => prompt.edit(event.target.value)} />
+          </label>}
+          {prompt.error && <p role="alert">{t(prompt.error)}</p>}
+          <div className="library-detail-actions">
+            <button type="submit" className="primary" disabled={!prompt.ready}>{t(prompt.title)}</button>
+            <button type="button" className="secondary" disabled={prompt.busy} onClick={prompt.close}>{t('common:cancel')}</button>
+            {prompt.action === 'unlock' && <button type="button" className="secondary" disabled={prompt.busy}
+              onClick={() => { prompt.close(); reauthenticate(prompt.slot); }}>{t('library:profilePassword')}</button>}
+          </div>
+        </form>
+      </Modal>}
       <div hidden={detail || inHome || startHubOpen || !mediaSlots.length}>
         <div className="library-heading">
           <h1 ref={listHeading} tabIndex={-1}>{t(headingKey)}</h1>

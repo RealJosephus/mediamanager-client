@@ -83,7 +83,8 @@ async function execute(command: LibraryRequest) {
   async function offline(slotId: string) {
     const manager = native ?? downloads;
     if (!manager) throw new Error('unsupported');
-    const { slots } = await hub.connectionOverview();
+    const { slots, locked } = await hub.connectionOverview();
+    if (locked?.includes(slotId)) throw new Error('forbidden');
     if (!slots.some(slot => slot.slotId === slotId && slot.enabled && slot.userId && slot.playable && !slot.isApiKeyAdmin
       && slot.capabilities.includes('offlineDownload'))) throw new Error('forbidden');
     return manager;
@@ -106,6 +107,9 @@ async function execute(command: LibraryRequest) {
     case 'browseAdminDirectory': return hub.browseAdminDirectory(...command.args);
     case 'performAdminAction': return hub.performAdminAction(...command.args);
     case 'connectionOverview': return hub.connectionOverview();
+    case 'setProfileLock': return hub.setProfileLock(...command.args);
+    case 'unlockProfile': return hub.unlockProfile(...command.args);
+    case 'lockProfiles': return hub.lockProfiles(...command.args);
     case 'listSlots': return hub.listSlots();
     case 'realtimeSlots': return hub.realtimeSlots();
     case 'playbackDevices': return hub.playbackDevices(...command.args);
@@ -248,6 +252,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
   if (data.method === 'writePreference' || data.method === 'connectSlot' || data.method === 'beginDeviceSignIn' || data.method === 'pollDeviceSignIn'
     || data.method === 'loadAdminView' || data.method === 'saveAdminView' || data.method === 'performAdminAction'
     || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled'
+    || data.method === 'setProfileLock' || data.method === 'unlockProfile' || data.method === 'lockProfiles'
     || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'restorePersistedState' || data.method === 'setWatchSyncDestination') {
     // Finish an in-flight sign-in before a closing view relinquishes its session.
     const next = authLifecycle.then(() => execute(data));

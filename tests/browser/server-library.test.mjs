@@ -1649,6 +1649,87 @@ test('a folder breadcrumb returns to the selected ancestor and removes deeper pa
   assert.equal(await entry('2025').count(), 0);
 });
 
+test('protects a signed-in profile on return and recovers it with a password', { timeout: 90000 }, async t => {
+  const player = await listen(t, await createPlayerServer());
+  const user = '1'.repeat(32), library = '3'.repeat(32);
+  let logins = 0, views = 0;
+  const submissions = [];
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, x-emby-authorization, x-emby-token, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const path = new URL(req.url, 'http://localhost').pathname.replace(/^\/emby\//, '/');
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    let body = '';
+    for await (const part of req) body += part;
+    submissions.push([req.url, req.headers, body]);
+    if (path === '/Users/AuthenticateByName') {
+      if (JSON.parse(body).Pw !== 'server-password') return res.writeHead(401).end();
+      return json({ User: { Id: user, Name: 'Ava' }, ServerId: 'film-server', AccessToken: 'login-' + ++logins });
+    }
+    if (path === '/System/Info/Public') return json({ Version: '4.8.1.0', Id: 'film-server' });
+    if (path === '/Users/' + user) return json({ Id: user, HasConfiguredPassword: true, Configuration: { ProfilePin: '016819' } });
+    if (path === '/Users/' + user + '/Views') {
+      views++;
+      return json({ Items: [{ Id: '7', Guid: library, Name: 'Private cinema', CollectionType: 'movies' }] });
+    }
+    if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(Array.from({ length: 7 },
+      (_, i) => ['homesection' + i, i ? 'none' : 'smalllibrarytiles'])) });
+    return json({ Items: [], TotalRecordCount: 0 });
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const panel = name => page.getByRole('dialog', { name, exact: true });
+  const enable = 'Require profile PIN', unlock = 'Unlock profile', disable = 'Turn off profile lock';
+  async function confirm(title, pin) {
+    if (pin) await panel(title).getByLabel('Profile PIN', { exact: true }).fill(pin);
+    await panel(title).getByRole('button', { name: title, exact: true }).click();
+  }
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByRole('button', { name: /^Source plugin/ }).click();
+  await page.getByRole('option', { name: 'Emby Server', exact: true }).click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByLabel('Username').fill('Ava');
+  await page.getByLabel('Password', { exact: true }).fill('server-password');
+  await button('Sign in').click();
+  await button('Private cinema').waitFor();
+  await button('Sources (1)').click();
+  await button(enable).click();
+  await confirm(enable, '016819');
+  await button(disable).waitFor();
+  await page.keyboard.press('Escape');
+  const count = views;
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await button(unlock).waitFor();
+  assert.equal(views, count);
+  assert.equal(await button('Private cinema').count(), 0);
+  await button(unlock).click();
+  await confirm(unlock, '16819');
+  await panel(unlock).getByRole('alert').filter({ hasText: /PIN did not match/ }).waitFor();
+  await confirm(unlock, '016819');
+  await button('Private cinema').waitFor();
+  assert.equal(logins, 1);
+  assert.doesNotMatch(JSON.stringify(submissions), /016819/);
+  await page.reload();
+  await button(unlock).click();
+  await button('Forgot PIN? Sign in with password').click();
+  assert.equal(await button('Use a sign-in code').count(), 0);
+  await panel('Sources').getByLabel('Password', { exact: true }).fill('server-password');
+  await panel('Sources').locator('.server-login').getByRole('button', { name: 'Sign in again' }).click();
+  await button('Private cinema').waitFor();
+  assert.equal(logins, 2);
+  await button('Sources (1)').click();
+  await button(disable).click();
+  await confirm(disable);
+  await button(enable).waitFor();
+  await page.reload();
+  await button('Private cinema').waitFor();
+});
+
 test('restores a filtered home, browses the selected library and renews an expired identity without deleting it', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const user = '1'.repeat(32), movie = '2'.repeat(32), library = '3'.repeat(32), hidden = '4'.repeat(32);

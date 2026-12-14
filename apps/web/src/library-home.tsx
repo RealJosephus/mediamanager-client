@@ -250,7 +250,10 @@ export function LibraryHomeScreen(props: Props) {
     </Modal>}
     {docked && canBrowse && <aside>{drawerBody}</aside>}
     {(pin.failed || hero.failed) && <p role="alert">{t('common:preferenceError')}</p>}
-    {home.failed.map(slot => <div role="status" key={slot.slotId} className="catalog-notice">
+    {home.failed.map(slot => home.scope.locked?.includes(slot.slotId) ? <div role="status" key={slot.slotId} className="catalog-notice">
+      <span><bdi>{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</bdi> · {t('library:profileLocked')}</span>
+      <button className="secondary" disabled={props.busy} onClick={() => props.reconnect(slot)}>{t('library:unlockProfile')}</button>
+    </div> : <div role="status" key={slot.slotId} className="catalog-notice">
       <span>{slot.error === 'unauthorized' ? slot.serverName + ' · ' + t('library:expired') :
         t('library:sourceUnavailable', { names: slot.serverName })}</span>
       <button className="secondary" disabled={props.busy} onClick={props.retry}>{t('home:retry')}</button>

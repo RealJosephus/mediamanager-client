@@ -25,6 +25,7 @@
     "music",
     "audiobooks",
     "devicePlayback",
+    "profileLock",
     "userState"
   ],
   "uiSchema": {

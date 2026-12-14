@@ -44,6 +44,7 @@ export type SourceDomainCapability =
   | 'audiobooks'
   | 'syncPlay'
   | 'devicePlayback'
+  | 'profileLock'
   | 'userState'
   | 'crossSourceSyncHub'
   | 'declarativeAdmin';
@@ -729,6 +730,10 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   readonly websocketUrl?: string;
   readonly realtime?: SourceRealtimeConnection;
   listPlaybackDevices?(): Promise<readonly SourcePlaybackDevice[]>;
+  /** Local protection for an authenticated account. Never use the PIN as a sign-in credential. */
+  profileLockEnabled?(): Promise<boolean>;
+  setProfileLock?(enabled: boolean): Promise<void>;
+  verifyProfilePin?(pin: string): Promise<'accepted' | 'rejected' | 'unconfigured' | 'unsupported'>;
   sendDeviceCommand?(device: string, command: SourceDeviceCommand): Promise<void>;
   setPlaybackReceiver?(enabled: boolean): Promise<void>;
   decodeDeviceCommand?(message: unknown): SourceDeviceCommand | undefined | Promise<SourceDeviceCommand | undefined>;
@@ -1404,7 +1409,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'manageRecordings',
   'catalog', 'metadata', 'search', 'onlineVideo', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
   'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'audiobooks',
-  'syncPlay', 'devicePlayback', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
+  'syncPlay', 'devicePlayback', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([
   'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table',

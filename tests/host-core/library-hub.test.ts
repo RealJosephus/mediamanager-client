@@ -225,6 +225,85 @@ async function libraryDatabase(t: import('node:test').TestContext) {
   return sqlite;
 }
 
+test('a profile PIN protects only its signed-in account across restores, switches and password recovery', async t => {
+  const sources = (await discoverPluginsFromDisk()).filter(source => source.manifest.id === 'source-emby');
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const user = '1'.repeat(32), other = '2'.repeat(32);
+  let version = '4.8.0.47', profile = user, configured = false, pin = '0817', logins = 0;
+  const outgoing: string[] = [];
+  const make = () => createLibraryHub(sources, '1', { mediaStore, fetchSource: () => async (input, init) => {
+    const url = new URL(String(input));
+    outgoing.push(JSON.stringify([url.href, init?.body, Object.fromEntries(new Headers(init?.headers))]));
+    if (url.pathname.endsWith('/Users/AuthenticateByName')) {
+      logins++;
+      const { Username, Pw } = JSON.parse(String(init?.body));
+      if (Pw !== 'password') return new Response(null, { status: 401 });
+      return Response.json({ AccessToken: 'token-' + Username, ServerId: 'server',
+        User: { Id: Username === 'Ava' ? user : other, Name: Username, Configuration: { ProfilePin: pin } } });
+    }
+    if (url.pathname.endsWith('/System/Info/Public')) return Response.json({ Id: 'server', Version: version });
+    if (url.pathname.endsWith('/Users/' + user)) return Response.json({ Id: profile, ServerId: 'server',
+      HasConfiguredPassword: configured, Configuration: { ProfilePin: pin } });
+    if (url.pathname.endsWith('/Sessions/Logout')) return new Response(null, { status: 204 });
+    throw new Error('Unexpected request ' + url.pathname);
+  } });
+  const input = { pluginId: 'source-emby', deviceId: 'tv', values: {
+    address: 'https://movie.test/mount', username: 'Ava', password: 'password',
+  } };
+  const first = make();
+  const { slotId } = await first.connectSlot(input);
+  const bob = await first.connectSlot({ ...input, values: { ...input.values, username: 'Bob' } });
+  assert.equal(await first.setProfileLock(slotId, pin), 'unsupported');
+  version = '4.8.0.48';
+  assert.equal(await first.setProfileLock(slotId, pin), 'unconfigured');
+  configured = true;
+  profile = other;
+  await assert.rejects(first.setProfileLock(slotId, pin), /unauthorized/);
+  profile = user;
+  assert.equal(await first.setProfileLock(slotId, '817'), 'rejected');
+  assert.equal(await first.setProfileLock(slotId, pin), 'accepted');
+  assert.equal((await first.connectionOverview()).locked?.length, 0);
+  const storage = mediaStore.scopedPluginStorage(input.pluginId, slotId);
+  const stored = await Promise.all((await storage.listKeys()).map(key => storage.get(key)));
+  assert.equal(JSON.stringify(stored).includes(pin), false);
+  assert.equal(outgoing.some(row => row.includes(pin)), false);
+  await first.selectSlot(bob.slotId);
+  assert.deepEqual((await first.connectionOverview()).locked, [slotId]);
+  assert.deepEqual(first.realtimeSlots().map(slot => slot.slotId), [bob.slotId]);
+  await assert.rejects(first.setProfileLock(slotId, null), /forbidden/);
+  await first.close();
+  const hub = make();
+  await hub.restorePersistedState();
+  const before = outgoing.length;
+  await assert.rejects(hub.browse('', 0, true, slotId), /unauthorized/);
+  await assert.rejects(hub.selectSlot(slotId), /unauthorized/);
+  await assert.rejects(hub.beginDeviceSignIn({ ...input, reauthenticateSlotId: slotId }), /forbidden/);
+  await assert.rejects(hub.connectSlot({ ...input, reauthenticateSlotId: slotId, values: { ...input.values, password: '' } }), /unauthorized/);
+  assert.equal(outgoing.length, before);
+  pin = '0062';
+  assert.equal(await hub.unlockProfile(slotId, '0817'), 'rejected');
+  assert.equal(await hub.unlockProfile(slotId, pin), 'accepted');
+  assert.equal(logins, 2);
+  assert.equal(hub.realtimeSlots().length, 2);
+  await hub.lockProfiles();
+  const pending = hub.unlockProfile(slotId, pin);
+  await hub.lockProfiles();
+  await assert.rejects(pending, /unavailable/);
+  await assert.rejects(hub.connectSlot({ ...input, reauthenticateSlotId: slotId, values: { ...input.values, password: 'bad' } }), /unauthorized/);
+  assert.deepEqual((await hub.connectionOverview()).locked, [slotId]);
+  assert.equal((await hub.connectSlot({ ...input, reauthenticateSlotId: slotId })).slotId, slotId);
+  assert.equal(await hub.setProfileLock(slotId, null), 'accepted');
+  await hub.close();
+  const final = make();
+  await final.restorePersistedState();
+  assert.equal(final.realtimeSlots().length, 2);
+  assert.equal(await final.setProfileLock(slotId, pin), 'accepted');
+  await final.lockProfiles();
+  await final.removeSlot(slotId);
+  assert.deepEqual((await final.connectionOverview()).slots.map(slot => slot.slotId), [bob.slotId]);
+  await final.close();
+});
+
 test('source adapters restrict protocol management identities during login and SQLite restoration', async t => {
   const sources = (await discoverPluginsFromDisk()).filter(source =>
     ['source-mediamanager', 'source-jellyfin', 'source-emby'].includes(source.manifest.id));

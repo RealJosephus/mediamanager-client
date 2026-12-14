@@ -38,6 +38,7 @@ export function ClientSettingsModal({
   preferredSlotId,
   mergedMode,
   unavailable,
+  profile,
   groupSlots,
   busy,
   error,
@@ -68,6 +69,7 @@ export function ClientSettingsModal({
   readonly preferredSlotId?: string;
   readonly mergedMode: boolean;
   readonly unavailable: readonly string[];
+  readonly profile: ReturnType<typeof import('@mediamanager/app-state/profile-lock').useProfileLock>;
   readonly groupSlots: readonly ConnectionSlot[];
   readonly busy: boolean;
   readonly error?: LibraryMessage;
@@ -285,9 +287,14 @@ export function ClientSettingsModal({
                               {t('home:setPreferred')}
                             </button>
                           )}
-                          <button type="button" className="secondary" disabled={busy} onClick={() => onReauthenticate(slot)}>
+                          {slot.capabilities.includes('profileLock') && (!unavailable.includes(slot.slotId) || profile.isLocked(slot.slotId)) &&
+                            <button type="button" className="secondary" disabled={busy} onClick={() => profile.open(slot)}>
+                              {t(profile.isLocked(slot.slotId) ? 'library:unlockProfile' : profile.enabled(slot.slotId)
+                                ? 'library:disableProfileLock' : 'library:enableProfileLock')}
+                            </button>}
+                          {!profile.isLocked(slot.slotId) && <button type="button" className="secondary" disabled={busy} onClick={() => onReauthenticate(slot)}>
                             {t('home:reconnect')}
-                          </button>
+                          </button>}
                           {watchDestination && (
                             <ChoiceMenu<string>
                               label={t('library:watchSyncOrigin', { name: slot.serverName + (slot.username ? ` (${slot.username})` : '') })}
@@ -341,7 +348,7 @@ export function ClientSettingsModal({
                             {t('library:removeSource')}
                           </button>
                         </div>
-                        {(!playback || playback.supportsMatroskaWindows) && slot.capabilities.includes('externalMatroskaProxy') && (
+                        {!profile.isLocked(slot.slotId) && (!playback || playback.supportsMatroskaWindows) && slot.capabilities.includes('externalMatroskaProxy') && (
                           <ProfileProxySettings source={source} slotId={slot.slotId} busy={busy} />
                         )}
                         {slot.playable && slot.capabilities.includes('approveDeviceSignIn') && (

@@ -16,7 +16,7 @@ import { fetchLibrary } from './library-query.mjs';
 /** @typedef {Record<string, any>} Row */
 
 /** @param {unknown} version @param {string} minimum */
-function atLeast(version, minimum) {
+export function atLeast(version, minimum) {
   if (typeof version !== 'string' || !/^\d+\.\d+/.test(version)) throw new Error('response');
   const actual = version.split(/[+-]/)[0]?.split('.').map(Number) ?? [];
   for (const [index, minor] of minimum.split('.').map(Number).entries()) {

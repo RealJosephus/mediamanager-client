@@ -109,9 +109,10 @@ const server = createServer(async (req, res) => {
   if (route === 'LiveStreams/Close') return res.writeHead(204).end();
   if (route === 'SyncPlay/List') return json([{ GroupId: group, GroupName: 'Sunday', State: 'Waiting', Participants: [] }]);
   if (route === 'Users/Me/ExternalWatchHistory') return json(req.method === 'POST' ? { Accepted: 1 } : { Items: [], NextStartIndex: null });
-  if (route === 'System/Info/Public') return json({ Id: 'server' });
+  if (route === 'System/Info/Public') return json({ Id: 'server', Version: '4.9.1.0' });
   if (route === 'Connect/Exchange') return json({ LocalUserId: user, AccessToken: 'local-token' });
-  if (route === 'Users/' + user || route === 'Users/Me') return json(login.User);
+  if (route === 'Users/' + user || route === 'Users/Me') return json({ ...login.User,
+    HasConfiguredPassword: true, Configuration: { ProfilePin: '0168' } });
   if (url.pathname === '/metadata/discover/movie') return json({ total_pages: 1, results: [{ id: 8, title: 'Metadata result' }] });
   if (url.pathname === '/metadata/movie/8') return json({ id: 8, title: 'Metadata result', overview: 'Unabridged discovery synopsis' });
   if (route.startsWith('api/danmu/')) return res.end('<i>Captions 🌙</i>');
@@ -263,6 +264,13 @@ try {
   assert.deepEqual(await store.scopedPluginStorage('source-jellyfin', cancelled.id).listKeys(), []);
   const embyMount = await hub.connectSlot(input('source-emby', { address: new URL('emby/', address).href }));
   assert.equal(new URL(hub.realtimeSlots().find(s => s.slotId === embyMount.slotId).url).pathname, '/base/embywebsocket');
+  assert.equal(await hub.setProfileLock(embyMount.slotId, '0168'), 'accepted');
+  await hub.lockProfiles();
+  assert.equal(hub.realtimeSlots().some(s => s.slotId === embyMount.slotId), false);
+  await assert.rejects(hub.playbackDevices(embyMount.slotId));
+  assert.equal(await hub.unlockProfile(embyMount.slotId, '168'), 'rejected');
+  assert.equal(await hub.unlockProfile(embyMount.slotId, '0168'), 'accepted');
+  assert.equal(hub.realtimeSlots().some(s => s.slotId === embyMount.slotId), true);
   await hub.removeSlot(embyMount.slotId);
 
   await hub.setPluginEnabled('source-tmdb', true);

@@ -10,6 +10,7 @@ import { deviceVideoOptions, firstSeasonId, followingEpisode, hasWatchHistory, r
   useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVVideoDetail, VideoFailure, type VideoIssue } from './TVVideoDetail';
 import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
+import { useProfileLock } from '@mediamanager/app-state/profile-lock';
 import { TVHome, type HomeLocation } from './TVHome';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
@@ -91,7 +92,15 @@ function QualitySettings({ hub, autoLoad = false }: { hub: Hub; autoLoad?: boole
   </View>;
 }
 
-export function ServerLibrary({ insets, close, notices }: { insets: Inset; close(): void; notices(): void }) {
+interface ServerLibraryProps { insets: Inset; close(): void; notices(): void }
+
+export function ServerLibrary(props: ServerLibraryProps) {
+  const [generation, reset] = useState(0);
+  const suspend = useMemo(() => () => reset(value => value + 1), []);
+  return <LibrarySession key={generation} {...props} suspend={suspend} />;
+}
+
+function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps & { suspend(): void }) {
   const t = useMessages();
   const [hub, setHub] = useState<Hub>();
   const localePrefs = useLocalePreferences(hub);
@@ -150,7 +159,19 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     setFormEntry(first ? findNodeHandle(first) ?? undefined : undefined);
   }, [login, firstFieldId, deviceSignIn.challenge]);
   const inputFields = loginFields.filter(field => field.kind === 'text' || field.kind === 'secret' || field.kind === 'number');
-  const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
+  const profile = useProfileLock(overview, (id, pin, unlock) => unlock ? hub!.unlockProfile(id, pin!) : hub!.setProfileLock(id, pin),
+    async id => {
+      if (id) { await hub!.selectSlot(id); await hub!.writePreference('view_scope', 'single'); }
+      return refreshSlots(hub!);
+    }, (next, select) => { applySlots(next); if (select) setSources(false); });
+  const prompt = profile.prompt;
+  useEffect(() => {
+    if (!profile.sensitive) return;
+    const subscription = AppState.addEventListener('change', state => { if (state === 'background') suspend(); });
+    if (AppState.currentState === 'background') suspend();
+    return () => subscription.remove();
+  }, [profile.sensitive, suspend]);
+  const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin && !profile.isLocked(slot.slotId));
   const syncApi = useMemo<SyncLibraryView | undefined>(() => hub ? ({
     open: id => openTvGroup(hub, id), details: (id, slotId) => hub.details(id, undefined, slotId),
     search: (term, offset, slotId, seriesId) => hub.searchSyncItems(slotId, term, offset, seriesId),
@@ -269,6 +290,8 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   }
   function changeScope(slotId: string) {
     if (!hub) return;
+    const slot = slots.find(slot => slot.slotId === slotId);
+    if (slot && profile.isLocked(slotId)) { profile.open(slot, true); return; }
     void run(async () => {
       if (slotId) await hub.selectSlot(slotId);
       await hub.writePreference('view_scope', slotId ? 'single' : 'all');
@@ -532,7 +555,8 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   }
 
   const backAction = () => {
-    if (sync.visible) sync.hide();
+    if (prompt) prompt.close();
+    else if (sync.visible) sync.hide();
     else if (playerRef.current) stopPlayback();
     else if (receiver) leaveReceiver();
     else if (adminSlot) setAdminSlotId(undefined);
@@ -559,7 +583,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     return () => subscription.remove();
   }, []);
   // tvOS cannot redispatch an intercepted Menu press to the system. Leave the root gesture to UIKit.
-  const handlesBack = !!(sync.visible || player || adminSlot || login || sources || discovery || issue || movie || series ||
+  const handlesBack = !!(prompt || sync.visible || player || adminSlot || login || sources || discovery || issue || movie || series ||
     legacy && overview?.landing === 'home' || location.path.length || expanded || photosOpen || liveOpen || booksOpen);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !handlesBack) return;
@@ -641,7 +665,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
           seed={movie?.slotId === groupSlot.slotId && !movie.missing ? movie : undefined} close={sync.hide}
           visible={sync.visible} api={syncApi} room={sync.room} occupied={!!player || liveOpen} />}
       </ForegroundPlayback.Provider>
-      {hub && musicSlots.length > 0 && <MusicLibrary lists={lists} target={musicOpen ? targetCard : undefined} consumed={() => setTargetCard(undefined)} hub={hub} slots={musicSlots} insets={insets} currentSlot={sourceSlot?.slotId}
+      {hub && musicSlots.length > 0 && <MusicLibrary key={JSON.stringify(overview?.locked)} lists={lists} target={musicOpen ? targetCard : undefined} consumed={() => setTargetCard(undefined)} hub={hub} slots={musicSlots} insets={insets} currentSlot={sourceSlot?.slotId}
         expanded={musicOpen} expand={setMusicOpen} occupied={occupied} compactTitle={compactTitle} />}
       {hub && lists.route && lists.account && !sources &&
         (lists.route.itemIds || !expanded && !movie && !series && !booksOpen && !photosOpen && !liveOpen && !sync.visible && !adminSlot) &&
@@ -650,6 +674,22 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
           busy={busy} problem={error} open={entry => openCard(entry, 'open')} />}
     </View>;
   }
+  if (prompt) return withMusic(<View className="flex-1 bg-canvas gap-5 justify-center" style={insets}>
+    <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t(prompt.title)}</Text>
+    <Text className="text-ink text-2xl">{[prompt.slot.serverName, prompt.slot.username].filter(Boolean).join(' · ')}</Text>
+    <Text className="text-secondary text-xl">{t(prompt.hint)}</Text>
+    {prompt.action !== 'disable' && <TextInput autoFocus secureTextEntry autoCorrect={false} autoComplete="off" autoCapitalize="none"
+      accessibilityLabel={t('library:profilePin')} placeholder={t('library:profilePin')}
+      className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
+      value={prompt.pin} editable={!prompt.busy} onChangeText={prompt.edit} onSubmitEditing={() => void prompt.submit()} />}
+    {prompt.error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t(prompt.error)}</Text>}
+    <View className="flex-row flex-wrap gap-3">
+      <Action primary label={t(prompt.title)} disabled={!prompt.ready} press={() => void prompt.submit()} />
+      <Action label={t('common:cancel')} preferred={prompt.action === 'disable'} disabled={prompt.busy} press={prompt.close} />
+      {prompt.action === 'unlock' && <Action label={t('library:profilePassword')} disabled={prompt.busy}
+        press={() => { prompt.close(); reauthenticate(prompt.slot); }} />}
+    </View>
+  </View>);
   if (adminSlot && hub) return withMusic(<LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}
     close={() => setAdminSlotId(undefined)} />);
   if (player) return withMusic(<VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
@@ -740,7 +780,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
       location={location} navigate={navigate} open={openCard} files={close} sources={() => { setSettingsTab('sources'); setSources(true); }}
       retry={() => void run(async () => { await hub.restorePersistedState(); return refreshSlots(hub); }, result => {
         applySlots(result); setRevision(value => value + 1);
-      })} reconnect={reauthenticate}
+      })} reconnect={slot => profile.isLocked(slot.slotId) ? profile.open(slot) : reauthenticate(slot)}
       live={!groupPlaying && liveSlots.length ? () => setLiveOpen(true) : undefined}
       music={musicSlots.length ? () => setMusicOpen(true) : undefined}
       photos={photoSlots.length ? () => setPhotosOpen(true) : undefined}
@@ -777,7 +817,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
           if (next) credentials.current.get(next.id)?.focus(); else signIn();
         }} />}
       <View className="flex-row gap-2">
-        {!renewing?.isApiKeyAdmin && login.capabilities.includes('deviceSignIn') && <Action primary label={t('library:deviceSignIn')} disabled={busy} press={() => signIn(true)} />}
+        {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && login.capabilities.includes('deviceSignIn') && <Action primary label={t('library:deviceSignIn')} disabled={busy} press={() => signIn(true)} />}
         <Action label={t(renewing ? 'home:reconnect' : 'library:signIn')} disabled={busy} press={() => signIn()} />
       </View>
     </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={{ gap: 14, padding: 3 }}>
@@ -804,7 +844,10 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
             {slot.playable && <Action label={t('home:preferred')} checked={overview?.preferredSlotId === slot.slotId}
               disabled={overview?.unavailable.includes(slot.slotId)}
               press={() => void run(async () => { await hub.writePreference('preferred_slot', slot.slotId); return refreshSlots(hub); }, applySlots)} />}
-            <Action label={t('home:reconnect')} press={() => reauthenticate(slot)} />
+            {slot.capabilities.includes('profileLock') && (!overview?.unavailable.includes(slot.slotId) || profile.isLocked(slot.slotId)) &&
+              <Action label={t(profile.isLocked(slot.slotId) ? 'library:unlockProfile' : profile.enabled(slot.slotId)
+                ? 'library:disableProfileLock' : 'library:enableProfileLock')} disabled={busy} press={() => profile.open(slot)} />}
+            {!profile.isLocked(slot.slotId) && <Action label={t('home:reconnect')} press={() => reauthenticate(slot)} />}
             {index > 0 && <Action label={t('library:moveUp')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, -1); return refreshSlots(hub); }, applySlots)} />}
             {index < slots.length - 1 && <Action label={t('library:moveDown')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, 1); return refreshSlots(hub); }, applySlots)} />}
             {!overview?.unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <Action label={t('home:manage')} press={() => setAdminSlotId(slot.slotId)} />}
@@ -823,7 +866,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
                 press={() => void run(() => hub.setWatchSyncDestination(slot.slotId, candidate.slotId), setDestinations)} />)}</View>
           </View>)}
         </View>)}
-        {originSlots.length > 1 && <Action label={t('library:allSources')} checked={!scope} press={() => changeScope('')} />}
+        {slots.filter(slot => slot.playable && !slot.isApiKeyAdmin).length > 1 && <Action label={t('library:allSources')} checked={!scope} press={() => changeScope('')} />}
         <Text className="text-ink text-xl font-semibold">{t('library:addSource')}</Text>
         {plugins.map(plugin => <View key={plugin.id} className="flex-row gap-3">
           <Action label={plugin.name} checked={plugin.enabled} press={() => void run(async () => { await hub.setPluginEnabled(plugin.id, !plugin.enabled); return refreshSlots(hub); }, applySlots)} />
