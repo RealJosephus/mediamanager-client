@@ -1,7 +1,7 @@
 import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { appendCards, cardKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
-import { mergeVideoCards } from './catalog-merge.ts';
+import { mergeCatalogCards } from './catalog-merge.ts';
 
 type Folder = { id: string; title: string };
 export type LibraryRoute = {
@@ -204,7 +204,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       }
     }
     const cards = [...known.values()];
-    const entries = targets.length > 1 ? mergeVideoCards(cards, home.scope.slots.map(slot => slot.slotId)) : cards;
+    const entries = targets.length > 1 ? mergeCatalogCards(cards, home.scope.slots.map(slot => slot.slotId)) : cards;
     return { entries, pending, failed, previous, more };
   }, [pages, sources]);
   const [random, shuffle] = useState<{ key: string; original: CatalogCard[]; entries: CatalogCard[] }>();

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appendCards, homeRows, homeSlots, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
-import { mergeVideoCards } from '../../packages/app-state/src/catalog-merge.ts';
+import { appendCards, cardKey, homeRows, homeSlots, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
+import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
+import { mergeCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
@@ -156,14 +157,14 @@ test('multi-account catalog and release rows select a real priority owner withou
   const conflict = { slot: b.slot, card: { ...film('another', ''), providerIds: { tmdb: '45', imdb: 'tt103' } } };
   const show = (owner: typeof first, order: SourceMediaCard['episodeOrder']) => ({ slot: owner.slot,
     card: { ...owner.card, kind: 'series' as const, playable: false, episodeOrder: order } });
-  const entries = mergeVideoCards([second, first, conflict, show(first, { kind: 'aired' }), show(second, { kind: 'dvd' })], ['a', 'b']);
+  const entries = mergeCatalogCards([second, first, conflict, show(first, { kind: 'aired' }), show(second, { kind: 'dvd' })], ['a', 'b']);
   assert.deepEqual(entries.map(row => [row.card.kind, row.card.title]), [
     ['movie', 'Film original'], ['movie', 'Film another'], ['series', 'Film original'],
   ]);
   assert.equal(entries[0]?.card.versionId, 'long');
   assert.deepEqual(entries[0]?.merged?.playableSources.map(row => [row.slotId, row.itemId]), [['a', 'original'], ['b', 'local']]);
   assert.deepEqual(entries[2]?.merged?.playableSources.map(row => row.episodeOrder?.kind), ['aired', 'dvd']);
-  assert.equal(mergeVideoCards([first, second, { slot: b.slot, card: film('local', 'other') }], ['a', 'b']).length, 3);
+  assert.equal(mergeCatalogCards([first, second, { slot: b.slot, card: film('local', 'other') }], ['a', 'b']).length, 3);
   const rows = homeRows([b, a], a, true);
   const pages = new Map<string, HomePage>();
   for (const row of rows) for (const source of row.sources)
@@ -172,6 +173,43 @@ test('multi-account catalog and release rows select a real priority owner withou
   assert.deepEqual(result.map(row => row.entries.map(entry => entry.slot.slotId)), [['b'], ['b', 'a']]);
   assert.equal(result[0]!.entries[0]!.merged?.targetItemId, 'local');
   assert.equal(result[1]!.entries[1]!.merged, undefined);
+});
+
+test('MusicBrainz cards honor source priority without merging entities, queues, ambiguous releases or activity', () => {
+  const music = (id: string): AccountHome => {
+    const source = account(id, 'latest', 'resume-audio');
+    return { ...source, slot: { ...source.slot, capabilities: ['music'] } };
+  };
+  const a = music('a'), b = music('b');
+  const record = (owner: AccountHome, kind: 'album' | 'artist' | 'track', id = owner.slot.slotId, musicbrainz = 'one') => ({
+    slot: owner.slot, card: { ...card(id + '-' + kind), kind, playable: kind === 'track',
+      title: id, position: owner === a ? 12 : 84, providerIds: { musicbrainz } },
+  });
+  const kinds = ['album', 'artist', 'track'] as const;
+  const grouped = mergeCatalogCards(kinds.flatMap(kind => [record(b, kind), record(a, kind)]), ['a', 'b']);
+  assert.deepEqual(grouped.map(item => [item.card.id, item.card.position]), kinds.map(kind => ['a-' + kind, 12]));
+  for (const [index, item] of grouped.entries()) {
+    assert.deepEqual(item.musicSources?.map(entry => entry.slot.slotId), ['a', 'b']);
+    const alternate = musicSource(item, 'b')!;
+    assert.equal(cardKey(alternate), cardKey(item));
+    assert.equal(alternate.card.id, 'b-' + kinds[index]);
+    assert.equal(alternate.card.position, 84);
+    assert.equal(musicSource(item, 'outside'), undefined);
+  }
+  const album = grouped[0]!, artist = grouped[1]!;
+  const route = { shelf: 'tracks' as const, search: '', sources: album.musicSources, album: album.card };
+  assert.equal(musicRouteForSource(route, 'b')?.album?.id, 'b-album');
+  assert.equal(musicRouteForSource(route, 'missing'), undefined);
+  assert.equal(musicRouteForSource({ shelf: 'tracks', search: '', sources: artist.musicSources, artist: artist.card }, 'b')?.artist?.id,
+    'b-artist');
+  assert.equal(mergeCatalogCards([record(a, 'album'), record(b, 'album'), record(b, 'album', 'other')], []).length, 3);
+  assert.equal(mergeCatalogCards([record(a, 'album'), record(b, 'album', 'other', 'two')], []).length, 2);
+  assert.equal(mergeCatalogCards([record(a, 'track'), record(account('readonly'), 'track')], []).length, 2);
+  const rows = homeRows([a, b], a, true), pages = new Map<string, HomePage>();
+  for (const row of rows) for (const source of row.sources)
+    pages.set(source.key, { entries: [record(source, 'track').card], next: null });
+  assert.deepEqual(populateRows(rows, pages, true).map(row => row.entries.map(item => item.card.id)),
+    [['a-track'], ['a-track', 'b-track']]);
 });
 
 test('resume wins over next up only for the same slot, item and version, even if next up comes first', () => {

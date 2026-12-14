@@ -1,12 +1,13 @@
 import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
-import { cardKey, type CatalogCard } from '@mediamanager/app-state/home';
+import { accountChoices } from '@mediamanager/app-state/accounts';
+import { cardKey, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceHomeView, SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { useRef, useState } from 'react';
 import { Icon } from './icon';
 import { Modal } from './modal';
-import { AnchoredPopover } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu } from './selection-controls';
 import type { openLibrarySource } from './library-source';
 
 export type OpenCard = (entry: CatalogCard, action: 'open' | 'series' | 'play' | 'download', trigger: HTMLButtonElement) => void;
@@ -45,7 +46,7 @@ export function CardButton({ entry, actions, shape, compact }: {
   const film = ['episode', 'movie', 'trailer', 'video'].includes(card.kind);
   const downloadable = film && actions.download && slot.capabilities.includes('offlineDownload') && card.canDownload;
   const addable = actions.lists?.available(slot.slotId) && canAddToList(card);
-  const options = addable || card.playable || card.seriesId || card.canSetPlayed || card.canHideFromResume || downloadable;
+  const options = !!entry.musicSources || addable || card.playable || card.seriesId || card.canSetPlayed || card.canHideFromResume || downloadable;
   const episode = card.kind === 'episode' && card.seasonNumber !== undefined && card.episodeNumber !== undefined ?
     t('library:episodeCode', { season: card.seasonNumber, episode: card.episodeNumber }) : undefined;
   const context = [episode ? card.seriesName : undefined, episode ?? card.year, card.duration ? formatPlaybackTime(card.duration) : undefined]
@@ -101,6 +102,14 @@ export function CardButton({ entry, actions, shape, compact }: {
         onClose={() => { if (!saving) setDialog(undefined); }}
       >
         <div className="mm-scope-menu">
+          {entry.musicSources && <ChoiceMenu<string> label={t('library:playableSource')} value={slot.slotId}
+            choices={accountChoices(entry.musicSources.map(item => item.slot))} disabled={saving}
+            onChange={id => {
+              const target = musicSource(entry, id);
+              if (!target || !trigger.current) return;
+              setDialog(undefined);
+              openCard(target, target.card.playable ? 'play' : 'open', trigger.current);
+            }} />}
           {card.playable && (
             <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('play')}>
               <Icon name="play" size={17} />

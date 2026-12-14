@@ -2,6 +2,7 @@ import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { SourceAlbumEntry, SourceArtistEntry, SourceMusicPage, SourceTrackEntry } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { createLibraryHub } from './library.ts';
+import type { CardSource } from './home.ts';
 import { createMusicQueue } from './music-queue.ts';
 export { sleepLabel, sleepPresets, type SleepPreset, stepMusicQueue, type QueuedTrack } from './music-queue.ts';
 export { useTrackLyrics, lyricText, type TrackLyrics } from './music-lyrics.ts';
@@ -16,7 +17,15 @@ export const musicShelfLabel = {
   artists: 'library:musicArtists', albums: 'library:musicAlbums', tracks: 'library:musicTracks',
   queue: 'library:musicQueue', audiobooks: 'library:musicAudiobooks',
 } as const;
-type MusicRoute = { shelf: MusicShelf; search: string; artist?: SourceArtistEntry; album?: SourceAlbumEntry };
+type MusicRoute = { shelf: MusicShelf; search: string; artist?: SourceArtistEntry; album?: SourceAlbumEntry;
+  sources?: readonly CardSource[] };
+
+export function musicRouteForSource(route: MusicRoute, slotId: string): MusicRoute | undefined {
+  const card = route.sources?.find(item => item.slot.slotId === slotId)?.card;
+  if (route.album && card?.kind === 'album') return { ...route, album: card };
+  if (route.artist && card?.kind === 'artist') return { ...route, artist: card };
+  return undefined;
+}
 export type MusicItem = (SourceArtistEntry & { kind: 'artist' }) | (SourceAlbumEntry & { kind: 'album' })
   | (SourceTrackEntry & { kind: 'track'; queueId?: number; queueSlot?: string });
 
@@ -124,19 +133,24 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     canLoadMore: !queueView && page.next !== null,
     loadMore() { if (!loading && page.next !== null) void fetchPage(page.next); },
     retry() { void fetchPage(page.next ?? 0); },
-    chooseSource(id: string) { setChosen(id); navigate([root], id); },
+    chooseSource(id: string, keepItem = true) {
+      if (!slots.some(item => item.slotId === id)) return;
+      const target = keepItem ? musicRouteForSource(route, id) : undefined;
+      setChosen(id);
+      navigate(target ? [root, target] : [root], id);
+    },
     chooseShelf(shelf: MusicShelf) {
       if (shelf === 'queue') {
         if (!queueView) navigate([...trail, { shelf, search: '' }]);
       } else if (route.artist && (shelf === 'tracks' || shelf === 'albums')) {
-        navigate([...trail.slice(0, -1), { shelf, search: '', artist: route.artist }]);
+        navigate([...trail.slice(0, -1), { shelf, search: '', artist: route.artist, sources: route.sources }]);
       } else navigate([{ shelf, search: '' }]);
     },
     back() { if (trail.length > 1) navigate(trail.slice(0, -1)); },
     search() { navigate([...trail.slice(0, -1), { ...route, search: draft.trim() }]); },
-    open(item: MusicItem) {
-      if (item.kind === 'artist') navigate([...trail, { shelf: 'albums', search: '', artist: item }]);
-      else if (item.kind === 'album') navigate([...trail, { shelf: 'tracks', search: '', album: item }]);
+    open(item: MusicItem, sources?: readonly CardSource[]) {
+      if (item.kind === 'artist') navigate([...trail, { shelf: 'albums', search: '', artist: item, sources }]);
+      else if (item.kind === 'album') navigate([...trail, { shelf: 'tracks', search: '', album: item, sources }]);
       else if (item.queueId !== undefined) controls.select(item.queueId);
       else if (route.album) enqueue(visibleTracks, visibleTracks.findIndex(track => track.id === item.id));
       else enqueue([item], 0);

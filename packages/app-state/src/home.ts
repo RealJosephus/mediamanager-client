@@ -4,7 +4,7 @@ import type {
 } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { createLibraryHub, MergedCatalogEntry } from './library.ts';
-import { mergeVideoCards } from './catalog-merge.ts';
+import { mergeCatalogCards } from './catalog-merge.ts';
 
 type Hub = ReturnType<typeof createLibraryHub>;
 export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'homeEditor'
@@ -23,10 +23,13 @@ export interface HomeRow {
   section: SourceHomeSection;
   sources: HomeSectionSource[];
 }
-export interface CatalogCard {
+export interface CardSource {
   slot: ConnectionSlot;
   card: SourceMediaCard;
+}
+export interface CatalogCard extends CardSource {
   merged?: MergedCatalogEntry;
+  musicSources?: readonly CardSource[];
 }
 export interface CatalogView extends AccountHome {
   view: SourceLibraryView;
@@ -42,8 +45,15 @@ export function homeSlots(scope: Scope) {
   return scope.slots.filter(slot => slot.enabled && slot.playable && !slot.isApiKeyAdmin && (scope.merged || scope.activeSlotId === slot.slotId));
 }
 
-export function cardKey({ slot, card }: CatalogCard) {
+export function cardKey(entry: CatalogCard) {
+  const { slot, card } = entry.musicSources?.[0] ?? entry;
   return JSON.stringify([slot.slotId, card.id, card.versionId ?? '']);
+}
+
+/** Retain the visible card as the return target while acting on an explicit source. */
+export function musicSource(entry: CatalogCard, slotId: string): CatalogCard | undefined {
+  const selected = entry.musicSources?.find(source => source.slot.slotId === slotId);
+  return selected && { ...selected, musicSources: entry.musicSources };
 }
 
 function sectionKey({ slot, model }: AccountHome, section: SourceHomeSection) {
@@ -126,9 +136,9 @@ export function populateRows(rows: readonly HomeRow[], pages: ReadonlyMap<string
     }
     const entries = [...cards.values()];
     const activity = row.section.kind.startsWith('resume-') || row.section.kind === 'next-up';
-    const movies = row.section.kind === 'latest' || row.section.kind === 'movie-releases';
+    const releases = row.section.kind === 'latest' || row.section.kind === 'movie-releases';
     return { ...row, pending, failed, more, entries: merged && activity ? activityOrder(entries)
-      : merged && movies ? mergeVideoCards(entries, row.sources.map(source => source.slot.slotId)) : entries };
+      : merged && releases ? mergeCatalogCards(entries, row.sources.map(source => source.slot.slotId)) : entries };
   });
   return populated.map(row => row.section.kind === 'next-up' ? { ...row, entries: row.entries.filter(e => !resumed.has(cardKey(e))) } : row)
     .filter(row => row.entries.length || row.pending.length || row.failed.length || row.more.length ||

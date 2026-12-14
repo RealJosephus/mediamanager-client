@@ -431,6 +431,27 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     ]);
   });
 
+  test(name + ' uses only the entity-specific MusicBrainz identifier on music cards', async () => {
+    const ids = { MusicBrainzArtist: 'Artist', MusicBrainzAlbumArtist: 'Group', MusicBrainzAlbum: 'Release',
+      MusicBrainzReleaseGroup: 'Collection', MusicBrainzTrack: 'Track', MusicBrainzRecording: 'Recording' };
+    const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Audio', CollectionType: 'music' }],
+      pager(_path, query) {
+        assert.ok(query.get('Fields')?.split(',').includes('ProviderIds'));
+        return Response.json({ Items: [
+          { Id: a, Name: 'Artist', Type: 'MusicArtist', ProviderIds: ids },
+          { Id: b, Name: 'Album', Type: 'MusicAlbum', ProviderIds: ids },
+          { Id: song, Name: 'Track', Type: 'Audio', ProviderIds: ids },
+          { Id: set, Name: 'No track ID', Type: 'Audio', ProviderIds: { MusicBrainzAlbum: 'Release' } },
+          { Id: user, Name: 'Conflict', Type: 'MusicAlbum', ProviderIds: { ...ids, MusicBrainz: 'Other' } },
+        ], TotalRecordCount: 5 });
+      } });
+    const model = await session.presentation!({ television: false });
+    const page = await session.searchCatalog!(model.revision, { text: 'music', offset: 0, limit: 48 });
+    assert.deepEqual(page.entries.map(item => [item.kind, item.providerIds?.musicbrainz]), [
+      ['artist', 'artist'], ['album', 'release'], ['track', 'track'], ['track', undefined], ['album', undefined],
+    ]);
+  });
+
   test(name + ' searches photo libraries and keeps album navigation separate from live photo clips', async () => {
     const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Pictures', CollectionType: 'photos' }],
       pager(path, query) {

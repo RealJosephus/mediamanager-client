@@ -49,13 +49,13 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   useEffect(() => {
     if (!expanded || !target || !library.queueReady) return;
     if (library.slot.slotId !== target.slot.slotId) {
-      if (slots.some(slot => slot.slotId === target.slot.slotId)) library.chooseSource(target.slot.slotId);
+      if (slots.some(slot => slot.slotId === target.slot.slotId)) library.chooseSource(target.slot.slotId, false);
       else consumed();
       return;
     }
     const { card } = target;
-    if (card.kind === 'artist') library.open({ ...card, kind: 'artist' });
-    else if (card.kind === 'album') library.open({ ...card, kind: 'album' });
+    if (card.kind === 'artist') library.open({ ...card, kind: 'artist' }, target.musicSources);
+    else if (card.kind === 'album') library.open({ ...card, kind: 'album' }, target.musicSources);
     else library.enqueue([{ ...card, isAudiobook: card.kind === 'audiobook' }], 0);
     consumed();
   }, [expanded, target, library.slot.slotId, library.queueReady]);

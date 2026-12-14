@@ -147,6 +147,23 @@ function optionalId(id) { return validId(id) ? id : undefined; }
 /** @param {unknown} value */
 function integer(value) { return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined; }
 
+// Audio DTOs may carry the release, recording, artist and album artist together.
+// Only the ID of this entity can identify its card. A release group is not an edition.
+/** @param {Card['kind']} kind @param {Row | undefined} raw @param {Card['providerIds']} ids */
+function cardIdentity(kind, raw, ids) {
+  const field = kind === 'artist' ? 'musicbrainzartist' : kind === 'album' ? 'musicbrainzalbum'
+    : kind === 'track' ? 'musicbrainztrack' : undefined;
+  if (!field || !raw || typeof raw !== 'object') return ids;
+  const values = new Set(Object.entries(raw).flatMap(([name, value]) => {
+    const key = name.toLowerCase();
+    return (key === field || key === 'musicbrainz') && typeof value === 'string' && value.trim()
+      ? [value.trim().toLowerCase()] : [];
+  }));
+  if (values.size > 1) return undefined;
+  const [musicbrainz] = values;
+  return musicbrainz ? { ...ids, musicbrainz } : ids;
+}
+
 /**
  * Remove spoilers before serializing the result, including images used by previews and accessibility summaries.
  * @param {Row} row
@@ -187,7 +204,7 @@ export function mediaCard(row, options) {
     favorite: typeof row.UserData?.IsFavorite === 'boolean' ? row.UserData.IsFavorite : undefined,
     posterUrl: own ?? wide, thumbUrl: kind === 'episode' && !options.episodeImages ? wide ?? thumb : thumb ?? wide,
     backdropUrl: backdrop ?? wide, logoUrl: hide ? undefined : image(root, id, 'Logo', row.ImageTags?.Logo, 800),
-    spoilerHidden: hide, missing, providerIds: options.providerIds?.(row.ProviderIds),
+    spoilerHidden: hide, missing, providerIds: cardIdentity(kind, row.ProviderIds, options.providerIds?.(row.ProviderIds)),
     episodeOrder: kind === 'series' ? episodeOrder(row) : undefined,
     playable: !missing && !row.IsFolder && (video || ['track', 'audiobook', 'channel'].includes(kind)),
     canDownload: !!options.canDownload && !missing && row.CanDownload === true && (video || ['track', 'audiobook', 'book'].includes(kind)),

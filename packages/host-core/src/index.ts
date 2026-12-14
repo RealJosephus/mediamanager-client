@@ -89,7 +89,8 @@ export function canSyncCrossSourceStateToSlot(originSlotId: string, targetSlot: 
 export interface CatalogCandidate {
   slotId: string;
   itemId: string;
-  domain: MediaDomain;
+  /** Artist cards can be grouped, but never carry media progress. */
+  domain: MediaDomain | 'artist';
   playable: boolean;
   title: string;
   episodeOrder?: SourceEpisodeOrder;
@@ -105,7 +106,7 @@ export interface CatalogCandidate {
 
 export interface MergedMediaGroup {
   key: string;
-  domain: MediaDomain;
+  domain: CatalogCandidate['domain'];
   providerIds: ProviderIds;
   sources: CatalogCandidate[];
 }
@@ -148,7 +149,7 @@ export interface MergeCatalogOptions {
   hasMorePages?: boolean;
 }
 
-function canonicalProviderKey(domain: MediaDomain, ids: ProviderIds): string {
+function canonicalProviderKey(domain: CatalogCandidate['domain'], ids: ProviderIds): string {
   return `${domain}:${AUTHORITATIVE_KEYS.filter(k => ids[k]).map(k => `${k}=${ids[k]}`).join(',')}`;
 }
 
@@ -209,7 +210,7 @@ export function mergeCatalogEntries(
   }
 
   const grouped: { firstIndex: number; group: MergedMediaGroup }[] = [];
-  const byDomain = new Map<MediaDomain, IndexedCandidate[]>();
+  const byDomain = new Map<CatalogCandidate['domain'], IndexedCandidate[]>();
 
   for (const entry of normalized) {
     if (!entry.hasAuthority) {

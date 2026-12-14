@@ -3,7 +3,8 @@ import { homePhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { canAddToList, type useListNavigation } from '@mediamanager/app-state/playlists';
 import { catalogTarget, folderPath, type CatalogRoute } from '@mediamanager/app-state/catalog';
-import { cardKey, useSearchLibrary, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
+import { cardKey, musicSource, useSearchLibrary, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
+import { TVChoices } from './PluginFields';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { styles, televisionGrid, TVCard, type TVCardActions } from './TVCard';
 import { tileColumns, type IconName } from '@mediamanager/design-tokens';
@@ -118,6 +119,11 @@ function TVCardMenu({ entry, actions, hub, home, lists, close }: {
         </> : <>
           {card.playable && <Action label={t('common:play')} preferred press={() => { close(); actions.select(entry, 'play'); }} />}
           <Action label={t('home:details')} preferred={!card.playable} press={() => { close(); actions.select(entry, 'open'); }} />
+          {entry.musicSources && <TVChoices label={t('library:playableSource')} selected={[slot.slotId]}
+            choices={accountChoices(entry.musicSources.map(item => item.slot))} disabled={busy} choose={id => {
+              const target = musicSource(entry, id);
+              if (target) { close(); actions.select(target, target.card.playable ? 'play' : 'open'); }
+            }} />}
           {card.seriesId && <Action label={t('home:seriesDetail')} press={() => { close(); actions.select(entry, 'series'); }} />}
           {lists.available(slot.slotId) && canAddToList(card) && <Action label={t('catalog:addToPlaylist')} disabled={busy}
             press={() => { close(); lists.add(slot.slotId, [card.id], card.title); }} />}

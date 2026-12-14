@@ -67,7 +67,7 @@ function identity(domain: string, slot: string, item: string) {
 
 // Combine only the loaded results of the user's query. A scoped search must
 // never fetch another account, even to fill in a better poster or title.
-export function mergeVideoCards(entries: CatalogCard[], order: readonly string[]): CatalogCard[] {
+export function mergeCatalogCards(entries: CatalogCard[], order: readonly string[]): CatalogCard[] {
   const slots = new Map<string, ConnectionSlot>();
   const byItem = new Map<string, CatalogCard>();
   const versions = new Set<string>();
@@ -75,23 +75,38 @@ export function mergeVideoCards(entries: CatalogCard[], order: readonly string[]
   for (const entry of entries) {
     const { card, slot } = entry;
     if (!slot.playable || slot.isApiKeyAdmin || !slot.enabled || card.missing || !card.providerIds) continue;
-    if (card.kind !== 'series' && !(card.kind === 'movie' && card.playable)) continue;
+    if (card.kind === 'artist' || card.kind === 'album' || card.kind === 'track') {
+      if (!slot.capabilities.includes('music') || card.kind === 'track' && !card.playable) continue;
+      candidates.push({ domain: card.kind, slotId: slot.slotId, itemId: card.id, title: card.title,
+        playable: true, providerIds: card.providerIds });
+    } else if (card.kind === 'series' || card.kind === 'movie' && card.playable) {
+      candidates.push(videoCandidate(card, card.kind, slot));
+    } else continue;
     slots.set(slot.slotId, slot);
     const key = identity(card.kind, slot.slotId, card.id);
     // A row naming distinct cuts of the same item carries independent progress.
     if (byItem.has(key)) versions.add(key);
     byItem.set(key, entry);
-    candidates.push(videoCandidate(card, card.kind, slot));
   }
   if (slots.size < 2) return entries;
   const replacements = new Map<CatalogCard, CatalogCard | null>();
   for (const group of mergeCatalogEntries(candidates).groups) {
-    if (new Set(group.sources.map(source => source.slotId)).size < 2) continue;
+    const accounts = new Set(group.sources.map(source => source.slotId));
+    if (accounts.size < 2) continue;
     const keys = group.sources.map(source => identity(group.domain, source.slotId, source.itemId));
     if (keys.some(key => versions.has(key))) continue;
-    const merged = videoGroup(group, order, id => slots.get(id));
-    const winner = byItem.get(identity(group.domain, merged.targetSlotId, merged.targetItemId))!;
-    keys.forEach((key, index) => replacements.set(byItem.get(key)!, index === 0 ? { ...winner, merged } : null));
+    let winner: CatalogCard;
+    if (group.domain === 'artist' || group.domain === 'album' || group.domain === 'track') {
+      // Repeated releases within a single account must remain individually addressable.
+      if (accounts.size !== group.sources.length) continue;
+      const musicSources = resolveDetailTarget(group, order).playableAlternatives
+        .map(source => byItem.get(identity(group.domain, source.slotId, source.itemId))!);
+      winner = { ...musicSources[0]!, musicSources };
+    } else {
+      const merged = videoGroup(group, order, id => slots.get(id));
+      winner = { ...byItem.get(identity(group.domain, merged.targetSlotId, merged.targetItemId))!, merged };
+    }
+    keys.forEach((key, index) => replacements.set(byItem.get(key)!, index === 0 ? winner : null));
   }
   return entries.flatMap(entry => replacements.has(entry) ? replacements.get(entry) ?? [] : entry);
 }
