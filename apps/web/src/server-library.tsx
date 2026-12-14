@@ -5,6 +5,8 @@ import { LibraryPlaylists } from './library-playlists';
 import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
 import { Icon } from './transport';
 import { Modal } from './modal';
+import { DevicePlayback } from './device-playback';
+import { resumeAt } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen, HomeSkeleton } from './library-home';
 import { CatalogScreen } from './library-catalog';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
@@ -1342,6 +1344,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         </fieldset>}
         {!playing && <TrackPicker movie={movie} value={tracks} change={selected => chooseTrack({ key: editionKey, selected })} disabled={busy} />}
         </Preplay>
+        {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
+          <DevicePlayback key={editionKey} source={source.current} movie={movie} tracks={tracks}
+            resume={resumeAt(movie, display)} server={detailSlot.serverName} disabled={busy} />}
         {download && <button className="secondary" type="button" disabled={busy} onClick={() => {
           const worker = source.current!;
           void navigator.storage?.persist?.().catch(() => undefined);

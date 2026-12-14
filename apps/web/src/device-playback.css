@@ -1,0 +1,20 @@
+dialog.playback-devices {
+  width: min(94vw, 36rem);
+  overflow-wrap: anywhere;
+}
+.playback-devices :is(section, footer) {
+  padding-block: 1rem;
+  border-block-start: 1px solid var(--mm-hairline, #262628);
+}
+.playback-devices p, .playback-devices [role=status] {
+  margin-block: .5rem;
+  color: var(--mm-muted, #a1a1a6);
+}
+.playback-devices section > div, .playback-devices footer {
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+  margin-block-start: .5rem;
+}
+.playback-devices footer { justify-content: flex-end; }
+.playback-devices button { min-height: 44px; white-space: normal; }

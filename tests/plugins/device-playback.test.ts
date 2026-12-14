@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { devicePlayback } from '../../packages/plugins/device-playback.mjs';
+import { connectSource as manager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
+import { connectSource as emby } from '../../packages/plugins/source-emby/catalog.mjs';
+import { createMemoryBackend, createScopedStorage, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
+
+const user = '1'.repeat(32), movie = '2'.repeat(32), version = '3'.repeat(32);
+const target = { Id: 'receiver', DeviceName: 'Living room', Client: 'TV', DeviceId: 'target', ServerId: 'server',
+  UserId: user, PlayableMediaTypes: ['Video'], SupportsRemoteControl: true, IsActive: true,
+  NowPlayingItem: { Id: movie, Name: 'Film', RunTimeTicks: 900000000, Path: 'private' },
+  PlayState: { IsPaused: true, CanSeek: true, PositionTicks: 10000000 } };
+
+for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
+  test(name + ' announces and drives only same-account receivers under the original mount', async () => {
+    const calls: { url: URL; body?: string }[] = [];
+    let devices = [target, { ...target, Id: 'sender', DeviceId: 'phone' }, { ...target, Id: 'other', UserId: '4'.repeat(32) },
+      { ...target, Id: 'inactive', IsActive: false }, { ...target, Id: 'audio', PlayableMediaTypes: ['Audio'] },
+      { ...target, Id: 'elsewhere', ServerId: 'other' }, { ...target, Id: 'unavailable', SupportsRemoteControl: false }];
+    const session: SourceSession = await connect({ address: 'https://movie.test/mount', username: 'Alice', password: 'pass' }, {
+      appVersion: '1', deviceId: 'phone', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'source', 'slot'),
+      async fetch(input, init) {
+        const url = new URL(String(input));
+        assert.equal(url.origin, 'https://movie.test');
+        assert.ok(url.pathname.startsWith('/mount/'));
+        assert.ok(!url.href.includes('private-token'));
+        if (url.pathname.endsWith('/Users/AuthenticateByName'))
+          return Response.json({ AccessToken: 'private-token', ServerId: 'server', User: { Id: user, Name: 'Alice' } });
+        if (url.pathname.endsWith('/Sessions')) {
+          assert.equal(url.searchParams.get('controllableByUserId'), user);
+          return Response.json(devices);
+        }
+        if (url.pathname.includes('/Sessions/')) {
+          assert.equal(init?.method, 'POST');
+          calls.push({ url, body: init?.body == null ? undefined : String(init.body) });
+          return new Response(null, { status: 204 });
+        }
+        return Response.json({});
+      },
+    });
+    const [device] = await session.listPlaybackDevices!();
+    assert.equal((await session.listPlaybackDevices!()).length, 1);
+    assert.deepEqual(device?.playing, { itemId: movie, title: 'Film', paused: true, position: 1, duration: 90, canSeek: true });
+    assert.equal(JSON.stringify(device).includes('private'), false);
+    await session.setPlaybackReceiver!(true);
+    assert.equal(JSON.parse(calls.at(-1)!.body!).SupportsMediaControl, true);
+    await session.sendDeviceCommand!('receiver', { type: 'play', itemId: movie, versionId: version, position: 3.125, audio: 2, subtitle: -1 });
+    const sent = calls.at(-1)!;
+    assert.ok(sent.url.pathname.endsWith('/Sessions/receiver/Playing'));
+    assert.equal(sent.body, undefined);
+    assert.deepEqual(Object.fromEntries(sent.url.searchParams), { itemIds: movie, playCommand: 'PlayNow', startPositionTicks: '31250000',
+      mediaSourceId: version, audioStreamIndex: '2', subtitleStreamIndex: '-1' });
+    await session.sendDeviceCommand!('receiver', { type: 'seek', position: 4.5 });
+    assert.equal(calls.at(-1)!.url.searchParams.get('seekPositionTicks'), '45000000');
+    await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'seek', position: 99 }), /position/);
+    await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'play', itemId: 'https://other.example/private', position: 0 }), /item/);
+    devices = [];
+    await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'stop' }), /device/);
+    await session.setPlaybackReceiver!(false);
+    assert.equal(JSON.parse(calls.at(-1)!.body!).SupportsMediaControl, false);
+    assert.equal(calls.length, 4);
+  });
+}
+
+test('device messages reject foreign identities, raw locations, invalid stream indices and unsafe time values', () => {
+  const api = devicePlayback(async () => { throw Error('Unexpected request'); }, 'server', user, 'tv')!;
+  const play = { ControllingUserId: user, PlayCommand: 'PlayNow', ItemIds: [movie], MediaSourceId: version,
+    AudioStreamIndex: 2, SubtitleStreamIndex: -1, StartPositionTicks: '31250000' };
+  const decode = (changes: object) => api.decodeDeviceCommand({ MessageType: 'Play', Data: { ...play, ...changes } });
+  assert.deepEqual(decode({}), { type: 'play', itemId: movie, versionId: version, position: 3.125, audio: 2, subtitle: -1 });
+  for (const data of [{ ControllingUserId: undefined }, { ControllingUserId: 'other' }, { ServerId: 'other' },
+    { PlayCommand: 'PlayNext' }, { MediaSourceId: '../private' }, { ItemIds: ['file:///private'] },
+    { StartIndex: 1 }, { StartPositionTicks: -1 }, { AudioStreamIndex: 2.5 }, { SubtitleStreamIndex: -2 }])
+    assert.equal(decode(data), undefined);
+  const control = (position: unknown) => api.decodeDeviceCommand({ MessageType: 'Playstate',
+    Data: { ControllingUserId: user, Command: 'Seek', SeekPositionTicks: position } });
+  assert.deepEqual(control(5000000), { type: 'seek', position: .5 });
+  for (const invalid of [-1, NaN, 1e30, '1.0', undefined, {}]) assert.equal(control(invalid), undefined);
+});

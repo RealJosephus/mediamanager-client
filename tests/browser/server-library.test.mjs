@@ -615,7 +615,7 @@ test('switches between movie versions with independent resume positions and chap
       return;
     }
     if (url.pathname === '/media/Users/AuthenticateByName') {
-      json(200, { User: { Id: user, Name: 'Version viewer' }, AccessToken: token });
+      json(200, { User: { Id: user, Name: 'Version viewer' }, AccessToken: token, ServerId: 'film-server' });
       return;
     }
     if (url.pathname === `/media/Videos/${primaryId}/Trickplay/160/0.jpg`
@@ -656,6 +656,14 @@ test('switches between movie versions with independent resume positions and chap
           MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'vp8' }, { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true }],
         }],
       });
+    } else if (url.pathname === '/media/Sessions') {
+      assert.equal(url.searchParams.get('controllableByUserId'), user);
+      json(200, [{ Id: 'receiver', DeviceId: 'tv', DeviceName: 'Living room', UserId: user, ServerId: 'film-server',
+        SupportsRemoteControl: true, PlayableMediaTypes: ['Video'], NowPlayingItem: { Id: primaryId, Name: 'Dual Cut', RunTimeTicks: 350000000 },
+        PlayState: { IsPaused: false, CanSeek: true, PositionTicks: 200000000 } }]);
+    } else if (url.pathname.startsWith('/media/Sessions/receiver/Playing')) {
+      assert.equal(req.method, 'POST');
+      res.writeHead(204).end();
     } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
       if (url.pathname.endsWith('/Stopped')) saved.set(body.MediaSourceId, body.PositionTicks);
       res.writeHead(204).end();
@@ -679,6 +687,25 @@ test('switches between movie versions with independent resume positions and chap
   const versionGroup = page.getByRole('group', { name: 'Version' });
   await versionGroup.getByRole('button', { name: 'Version Extended Cut · 0:15' }).waitFor();
   assert.deepEqual(await page.locator('.library-detail dd').allTextContents(), ['0:35', '0:15']);
+
+  await page.getByRole('button', { name: 'Play on another device' }).click();
+  const receiver = page.getByRole('dialog', { name: 'Play on another device' });
+  await receiver.getByRole('heading', { name: 'Living room' }).waitFor();
+  await receiver.getByRole('button', { name: 'Resume at 0:15' }).click();
+  await receiver.getByText('Request sent to Living room.').waitFor();
+  await receiver.getByRole('button', { name: 'Back 10 s' }).click();
+  await receiver.getByRole('button', { name: 'Pause' }).click();
+  const stopped = page.waitForResponse(response => response.url().endsWith('/receiver/Playing/Stop') && response.status() === 204);
+  await receiver.getByRole('button', { name: 'Stop' }).click();
+  await stopped;
+  await receiver.getByRole('button', { name: 'Close' }).click();
+  const remote = requests.filter(r => r.url.pathname.startsWith('/media/Sessions/receiver/Playing'));
+  assert.deepEqual(remote.map(r => r.url.pathname.split('/').at(-1)), ['Playing', 'Seek', 'Pause', 'Stop']);
+  const sent = remote[0].url.searchParams;
+  assert.deepEqual([sent.get('itemIds'), sent.get('mediaSourceId'), sent.get('startPositionTicks')], [primaryId, extendedId, '150000000']);
+  assert.equal(remote[1].url.searchParams.get('seekPositionTicks'), '100000000');
+  assert.ok(remote.every(r => !r.url.href.includes(token) && r.body === undefined));
+  assert.equal(negotiations, 0);
 
   await page.getByRole('button', { name: 'Resume playback' }).click();
   const pause = page.getByRole('button', { name: 'Pause', exact: true });

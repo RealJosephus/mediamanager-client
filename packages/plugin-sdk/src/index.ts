@@ -43,6 +43,7 @@ export type SourceDomainCapability =
   | 'music'
   | 'audiobooks'
   | 'syncPlay'
+  | 'devicePlayback'
   | 'userState'
   | 'crossSourceSyncHub'
   | 'declarativeAdmin';
@@ -684,6 +685,18 @@ export interface CrossSourceWatchState {
   favorite?: { eventId: string; updatedAt: number; value: boolean };
 }
 
+export interface SourcePlaybackDevice {
+  id: string;
+  name: string;
+  client: string;
+  playing?: { itemId: string; title: string; paused: boolean; position: number; duration?: number; canSeek: boolean };
+}
+
+export type SourceDeviceCommand =
+  | { type: 'play'; itemId: string; versionId?: string; position: number; audio?: number; subtitle?: number }
+  | { type: 'pause' | 'resume' | 'toggle' | 'stop' }
+  | { type: 'seek'; position: number };
+
 export interface SourceRealtimeConnection {
   /** Socket URL for this authenticated source. May include per-session credentials. */
   readonly url: string;
@@ -691,6 +704,8 @@ export interface SourceRealtimeConnection {
   readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state' | 'configuration-changed'>>;
   /** Forward just these message types to the originating session's group event decoder. */
   readonly syncMessageTypes?: readonly string[];
+  /** Decoded only by the originating source while a receiver is active. */
+  readonly deviceMessageTypes?: readonly string[];
   readonly keepAlive?: {
     readonly requestType: string;
     readonly timeoutField: string;
@@ -713,6 +728,10 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   readonly deliveryModes?: readonly StreamDeliveryMode[];
   readonly websocketUrl?: string;
   readonly realtime?: SourceRealtimeConnection;
+  listPlaybackDevices?(): Promise<readonly SourcePlaybackDevice[]>;
+  sendDeviceCommand?(device: string, command: SourceDeviceCommand): Promise<void>;
+  setPlaybackReceiver?(enabled: boolean): Promise<void>;
+  decodeDeviceCommand?(message: unknown): SourceDeviceCommand | undefined | Promise<SourceDeviceCommand | undefined>;
   approveDeviceSignIn?(code: string): Promise<void>;
   browseMovies?(search: string, offset: number, resumeOnly?: boolean): Promise<SourceCatalogPage>;
   browseSeries?(search: string, offset: number): Promise<SourceCatalogPage>;
@@ -1385,7 +1404,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'manageRecordings',
   'catalog', 'metadata', 'search', 'onlineVideo', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
   'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'audiobooks',
-  'syncPlay', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
+  'syncPlay', 'devicePlayback', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([
   'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table',

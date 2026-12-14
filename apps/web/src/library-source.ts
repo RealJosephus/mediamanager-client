@@ -20,7 +20,7 @@ import type {
 } from '@mediamanager/app-state/library';
 
 type Hub = ReturnType<typeof createLibraryHub>;
-type Commands = Omit<Hub, 'openDownload' | 'downloadSource'> & {
+type Commands = Omit<Hub, 'openDownload' | 'downloadSource' | 'setPlaybackReceiver' | 'decodeDeviceCommand'> & {
   downloadsAvailable(): boolean;
   listDownloads(slotId: string): Promise<DownloadEntry[]>;
   startDownload(item: DownloadItem): Promise<void>;

@@ -77,6 +77,7 @@ export interface PlaybackState {
     width?: number; height?: number; sourceFps?: number; dropped?: number; transfer?: string };
 }
 export interface NetworkPlayback {
+  bindTransport?(receive: (command: import('@mediamanager/app-state/library').DeviceTransport) => void): () => void;
   comments?: CommentMedia;
   group?: GroupPlayback;
   failed?(): void;
@@ -591,6 +592,14 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   const setPaused = useCallback((paused: boolean | null) => {
     command(handle => group ? group.request({ type: (paused ?? !state?.paused) ? 'pause' : 'play' }) : handle.setPaused(paused));
   }, [command, group, state?.paused]);
+
+  useEffect(() => {
+    if (!state || group || !network?.bindTransport) return;
+    return network.bindTransport(request => {
+      if (request.type === 'seek') seekTo(Math.max(0, Math.min(duration, request.position)));
+      else if (request.type !== 'stop') setPaused(request.type === 'toggle' ? null : request.type === 'pause');
+    });
+  }, [network, group, !!state, duration, setPaused, seekTo]);
 
   // Keep the native subscription in place across clock updates and key-down/key-up pairs.
   const onRemote = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});

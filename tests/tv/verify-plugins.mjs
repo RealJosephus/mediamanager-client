@@ -69,6 +69,11 @@ const server = createServer(async (req, res) => {
   const json = (value, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
   calls.push({ path: url.pathname, method: req.method, headers: req.headers, body });
   const login = { User: { Id: user, Name: 'Viewer', Policy: { SyncPlayAccess: 'JoinGroups' } }, AccessToken: 'viewer-token', ServerId: 'server' };
+  if (route === 'Sessions') {
+    assert.equal(url.searchParams.get('controllableByUserId'), user);
+    return json([{ Id: 'monitor', UserId: user, DeviceId: 'other', DeviceName: 'Living room',
+      SupportsRemoteControl: true, PlayableMediaTypes: ['Video'] }]);
+  }
   if (route === 'Users/AuthenticateByName' || route === 'Users/AuthenticateWithQuickConnect') return json(login);
   if (route === 'QuickConnect/Initiate') return json({ Code: '123456', Secret: 'private' });
   if (route === 'QuickConnect/Connect') {
@@ -182,6 +187,16 @@ try {
   assert.deepEqual(await hub.decodeSyncEvent(jelly.slotId, { MessageType: 'SyncPlayGroupUpdate',
     Data: { GroupId: group, Type: 'GroupDoesNotExist', Data: '' } }), { type: 'error', reason: 'missing' });
   assert.equal(await hub.decodeSyncEvent(jelly.slotId, {}), undefined);
+  for (const { slotId } of [manager, jelly]) {
+    await hub.setPlaybackReceiver(slotId, true);
+    const [target] = await hub.playbackDevices(slotId);
+    assert.equal(target.name, 'Living room');
+    await hub.playOnDevice(target, { slotId, id: movie, versionId: movie }, 2.5);
+    assert.equal(calls.at(-1).path, '/base/Sessions/monitor/Playing');
+    assert.deepEqual(await hub.decodeDeviceCommand(slotId, { MessageType: 'Playstate',
+      Data: { ControllingUserId: user, Command: 'Seek', SeekPositionTicks: 25000000 } }), { type: 'seek', position: 2.5 });
+    await hub.setPlaybackReceiver(slotId, false);
+  }
   assert.equal(await hub.readDanmakuSidecar(jelly.slotId, movie), '<i>Captions 🌙</i>');
   const stream = await hub.prepare(movie, 0, [], true, { slotId: manager.slotId });
   assert.equal(stream.playMethod, 'DirectPlay');

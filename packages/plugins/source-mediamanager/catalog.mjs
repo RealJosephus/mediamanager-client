@@ -1,4 +1,5 @@
 // @ts-check
+import { devicePlayback } from '../device-playback.mjs';
 import { videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
@@ -323,6 +324,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   const realtime = {
     url: socketUrl.href,
     messageTypeField: 'MessageType',
+    deviceMessageTypes: ['Play', 'Playstate'],
     syncMessageTypes: syncPlay ? ['SyncPlayGroupUpdate', 'SyncPlayCommand'] : undefined,
     invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state',
       UserConfigurationUpdated: 'configuration-changed', UserPolicyUpdated: 'configuration-changed',
@@ -655,6 +657,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     },
     prepareTrack, prepareNextTrack,
     realtime,
+    devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
+      devicePlayback(request, typeof login.ServerId === 'string' ? login.ServerId : '', String(login.User.Id), deviceId),
     syncPlay,
     serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
     userId: String(login.User.Id),
@@ -1614,6 +1618,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     accountKind: /** @type {const} */ ('user'),
     playable: true,
     realtime: client.realtime,
+    ...client.devicePlayback,
     ...client.syncPlay,
     searchSyncItems: client.syncPlay ? client.searchSyncItems : undefined,
     ...client.liveTv,

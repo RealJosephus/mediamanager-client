@@ -24,6 +24,7 @@
     "manageRecordings",
     "music",
     "audiobooks",
+    "devicePlayback",
     "userState"
   ],
   "uiSchema": {

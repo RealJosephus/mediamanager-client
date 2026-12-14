@@ -1,4 +1,5 @@
 // @ts-check
+import { devicePlayback } from '../device-playback.mjs';
 import { videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
@@ -276,6 +277,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
   const realtime = {
     url: socketUrl.href,
     messageTypeField: 'MessageType',
+    deviceMessageTypes: ['Play', 'Playstate'],
     invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state',
       UserConfigurationUpdated: 'configuration-changed', UserPolicyUpdated: 'configuration-changed',
       ServerConfigurationUpdated: 'configuration-changed' },
@@ -753,6 +755,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
     },
     prepareTrack, prepareNextTrack,
     realtime,
+    devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
+      devicePlayback(request, serverId, userId, deviceId),
     serverId,
     userId,
     bookReader,
@@ -1160,6 +1164,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...client.bookReader(context.storage),
     ...client.admin,
     realtime: client.realtime,
+    ...client.devicePlayback,
     ...client.liveTv,
     ...client.presentation,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */

@@ -1,6 +1,9 @@
 import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { openTvGroup } from './group-connection';
+import { openPlaybackReceiver, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import type { DeviceTransport } from '@mediamanager/app-state/library';
+import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
 import { deviceVideoOptions, firstSeasonId, followingEpisode, hasWatchHistory, resolveEpisodeSource, resolveVideoStep, resumeAt,
@@ -45,6 +48,7 @@ type Catalog = { entries: Card[]; next: number | null };
 type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
 type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection };
 type Run = { queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
+  transport?: (command: DeviceTransport) => void; deferred?: DeviceTransport[];
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
 type ResumeOptions = { levels?: import('@mediamanager/app-state/playback-levels').PlaybackLevels; audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
 
@@ -123,6 +127,9 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   const changed = useRef(false);
   const [discovery, setDiscovery] = useState<MergedCatalogEntry>();
   const [player, setPlayer] = useState<Run>();
+  const [receiver, listen] = useState<ConnectionSlot>();
+  const [receiverState, showReceiver] = useState<ReceiverState>('connecting');
+  const remote = useRef<ReturnType<typeof openPlaybackReceiver> | undefined>(undefined);
   const [photosOpen, setPhotosOpen] = useState(false);
   const [liveOpen, setLiveOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
@@ -163,7 +170,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   const musicSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('music'));
   const readerSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('reader'));
   const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
-  const occupied = musicPriority.occupied || !!player;
+  const occupied = musicPriority.occupied || !!player || !!receiver;
   const expanded = musicOpen && musicSlots.length > 0 && !occupied;
   type FocusButton = PressableInstance & { requestTVFocus?(): void };
   const cards = useRef(new Map<string, FocusButton>());
@@ -353,12 +360,12 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     const { queue } = session;
     session.stopped = true;
     const next = completed && queue.index + 1 < queue.steps.length;
-    const autoplay = completed && !next && queue.main.type === 'episode' && !!displayFor(queue.main)?.autoplayNext;
+    const autoplay = !receiver && completed && !next && queue.main.type === 'episode' && !!displayFor(queue.main)?.autoplayNext;
     void run(async () => {
       const state = session.seen ?? { time: session.network.position, duration: session.movie.duration, paused: true, ended: false };
       try { await report(hub, session, 'stop', state); }
       finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
-      if (!next && !autoplay) return hub.details(queue.main.id, queue.main.versionId, queue.main.slotId);
+      if (!receiver && !next && !autoplay) return hub.details(queue.main.id, queue.main.versionId, queue.main.slotId);
     }, detail => {
       changed.current = true;
       if (detail) setMovie(detail);
@@ -370,7 +377,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     });
   }
 
-  async function play(queue: Sequence, target: LibraryMovie, position: number, resume: ResumeOptions = {}) {
+  async function play(queue: Sequence, target: LibraryMovie, position: number, resume: ResumeOptions = {}, valid?: () => boolean) {
     if (!hub) return;
     await run(async () => {
       const release = musicPriority.claim();
@@ -380,6 +387,11 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
       }).finally(release);
       const session: Run = { queue, movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
         network: { stream, position, refreshStream: hub.refreshStream, paused: resume.paused, delays: resume.delays, levels: resume.levels, comments: libraryCommentMedia(hub, target),
+          bindTransport: receiver ? receive => {
+            session.transport = receive;
+            for (const command of session.deferred?.splice(0) ?? []) receive(command);
+            return () => { if (session.transport === receive) session.transport = undefined; };
+          } : undefined,
           restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex,
           async switchStream(change, delays, levels) {
             if (session.stopped || !session.seen || playerRef.current !== session) return;
@@ -406,15 +418,72 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
             const previous = session.seen;
             session.seen = state; session.readTracks = tracks;
             const now = Date.now();
-            if (!session.started || (state.paused !== previous?.paused || now - session.reportedAt >= 10000)) {
+            if (!session.started || (state.paused !== previous?.paused || now - session.reportedAt >= (receiver ? 3000 : 10000))) {
               void report(hub, session, session.started ? 'progress' : 'start', state);
               session.started = true; session.reportedAt = now;
             }
             if (state.ended) stopPlayback(true);
           } } };
-      if (!mounted.current) await hub.update(stream.id, 'stop', position, true);
+      if (!mounted.current || valid && !valid()) {
+        await hub.update(stream.id, 'stop', position, true);
+        throw Error('Playback cancelled');
+      }
       return session;
     }, session => { playerRef.current = session; setPlayer(session); });
+  }
+
+  const receive = useRef<(command: SourceDeviceCommand, active: () => boolean) => Promise<void>>(async () => {});
+  receive.current = async (command, active) => {
+    if (!hub || !receiver || !active() || group || operation.current) throw Error('Playback unavailable');
+    const previous = playerRef.current;
+    if (command.type !== 'play') {
+      if (!previous || previous.stopped || previous.movie.slotId !== receiver.slotId) return;
+      if (command.type === 'stop') { stopPlayback(); await previous.running; }
+      else if (previous.transport) previous.transport(command);
+      else if ((previous.deferred?.length ?? 0) < 16) (previous.deferred ??= []).push(command);
+      return;
+    }
+    const detail = await hub.details(command.itemId, command.versionId, receiver.slotId);
+    if (!active()) return;
+    if (detail.slotId !== receiver.slotId || detail.missing || (command.versionId && detail.versionId !== command.versionId)
+      || (detail.duration > 0 && command.position > detail.duration)) throw Error('Unavailable edition');
+    const steps = await videoPlan(hub, detail, command.position, false);
+    if (!active() || operation.current || previous !== playerRef.current) return;
+    if (previous) {
+      previous.stopped = true;
+      const state = previous.seen ?? { time: previous.network.position, duration: previous.movie.duration, paused: true, ended: false };
+      try { await report(hub, previous, 'stop', state); }
+      finally {
+        playerRef.current = null;
+        if (mounted.current) setPlayer(undefined);
+      }
+    }
+    if (!active()) return;
+    const tracks = { audio: command.audio, subtitle: command.subtitle };
+    await play({ main: detail, index: 0, steps, tracks }, detail, command.position, {
+      audioStreamIndex: tracks.audio, subtitleStreamIndex: tracks.subtitle,
+    }, active);
+    if (active() && !playerRef.current) throw Error('Cannot start receiver');
+  };
+  useEffect(() => {
+    if (!receiver || !hub) return;
+    const subscription = openPlaybackReceiver(hub, receiver.slotId, showReceiver,
+      (command, active) => receive.current(command, active));
+    remote.current = subscription;
+    const changes = AppState.addEventListener('change', state => subscription.enable(state === 'active'));
+    subscription.enable(!AppState.currentState || AppState.currentState === 'active');
+    return () => {
+      changes.remove();
+      remote.current = undefined;
+      void subscription.close();
+    };
+  }, [hub, receiver]);
+
+  function leaveReceiver() {
+    remote.current?.enable(false);
+    listen(undefined);
+    setError('');
+    if (changed.current) { changed.current = false; home.refresh(); }
   }
 
   function switchSource(target: MergedSourceRef) {
@@ -465,6 +534,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   const backAction = () => {
     if (sync.visible) sync.hide();
     else if (playerRef.current) stopPlayback();
+    else if (receiver) leaveReceiver();
     else if (adminSlot) setAdminSlotId(undefined);
     else if (login) {
       deviceSignIn.cancel();
@@ -584,6 +654,17 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     close={() => setAdminSlotId(undefined)} />);
   if (player) return withMusic(<VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
     insets={insets} close={() => stopPlayback()} network={player.network} />);
+  if (receiver) return withMusic(<View style={insets} className="flex-1 bg-canvas justify-center items-center gap-6">
+    <Text className="text-ink text-3xl font-semibold">Receive on this TV</Text>
+    <Text className="text-secondary text-xl">{[receiver.serverName, receiver.username].filter(Boolean).join(' · ')}</Text>
+    <Text className="text-ink text-xl" accessibilityLiveRegion="polite">{receiverState === 'listening'
+      ? 'Choose Play on another device from a video on the same account.'
+      : receiverState === 'connecting' ? 'Connecting…' : receiverState === 'disconnected' ? 'Waiting for the server…'
+      : receiverState === 'registration-failed' ? 'Could not register this TV.' : 'Could not play the requested video.'}</Text>
+    {!!error && <Text className="text-secondary text-lg">{error}</Text>}
+    {receiverState === 'registration-failed' && <Action label="Retry" press={() => remote.current?.enable(true)} />}
+    <Action preferred label="Stop receiving" press={leaveReceiver} />
+  </View>);
   if (liveOpen && hub && liveSlots.length) return withMusic(<LiveTv hub={hub} slots={liveSlots} insets={insets}
     target={targetCard?.card} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setLiveOpen(false); setTargetCard(undefined); }} />);
   if (photosOpen && hub && photoSlots.length) return withMusic(<PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
@@ -717,6 +798,9 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
           <View className="flex-row flex-wrap gap-2">
             {slot.playable && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
               press={() => changeScope(slot.slotId)} />}
+            {slot.enabled && slot.capabilities.includes('devicePlayback') && !overview?.unavailable.includes(slot.slotId) &&
+              <Action label="Receive on this TV" icon="tv" disabled={busy || !!group}
+                press={() => { setError(''); showReceiver('connecting'); listen(slot); }} />}
             {slot.playable && <Action label={t('home:preferred')} checked={overview?.preferredSlotId === slot.slotId}
               disabled={overview?.unavailable.includes(slot.slotId)}
               press={() => void run(async () => { await hub.writePreference('preferred_slot', slot.slotId); return refreshSlots(hub); }, applySlots)} />}

@@ -12,7 +12,7 @@ import {
 } from '@mediamanager/host-core';
 import {
   createMemoryBackend, createScopedStorage, fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
-  isMediaAddress, type MediaLinkRule, type SourceAdminState, type SyncAction,
+  isMediaAddress, type MediaLinkRule, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceDirectAudioProfile,
   type SourceDownloadRequest,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
@@ -26,6 +26,17 @@ import type { SourcePlaylistEdit, SourcePresentationRequest, SourceHomeView, Sou
 import type { SourceRecordingEdit, SourceRecordingScheduleRequest } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
+
+export type PlaybackDevice = SourcePlaybackDevice & { slotId: string };
+export type DeviceTransport = Exclude<SourceDeviceCommand, { type: 'play' }>;
+type DeviceSession = SourceSession & Required<Pick<SourceSession, 'listPlaybackDevices' | 'sendDeviceCommand'
+  | 'setPlaybackReceiver' | 'decodeDeviceCommand'>>;
+
+function hasDevicePlayback(session: SourceSession): session is DeviceSession {
+  return Boolean(session.playable && session.userId && session.serverId && session.accountKind === 'user' && !session.isApiKeyAdmin
+    && session.realtime?.deviceMessageTypes?.length && session.listPlaybackDevices && session.sendDeviceCommand
+    && session.setPlaybackReceiver && session.decodeDeviceCommand && session.prepare && session.details && session.update);
+}
 
 type GroupSession = SourceSession & Required<Pick<SourceSession, 'listSyncGroups' | 'getSyncGroup' | 'joinSyncGroup'
   | 'leaveSyncGroup' | 'sendSyncAction' | 'decodeSyncEvent' | 'syncClock'>>;
@@ -290,6 +301,7 @@ export function createLibraryHub(
         .every(method => typeof method === 'function');
     return declared.filter(capability => {
       if (capability === 'syncPlay') return hasGroupPlayback(session);
+      if (capability === 'devicePlayback') return hasDevicePlayback(session);
       if (capability === 'externalMatroskaProxy') return session.playable && !!session.userId && !!session.matroskaProxyBase;
       if (capability === 'music') return music;
       if (capability === 'audiobooks') return music && typeof session.browseAudiobooks === 'function';
@@ -466,6 +478,13 @@ export function createLibraryHub(
     const runtime = runtimes.get(slotId);
     if (!runtime || !isPersonalMediaSlot(runtime.slot) || !runtime.slot.capabilities.includes('syncPlay')
       || !hasGroupPlayback(runtime.session)) throw new Error('forbidden');
+    return runtime.session;
+  }
+
+  function deviceSession(slotId: string): DeviceSession {
+    const runtime = runtimes.get(slotId);
+    if (!runtime || !isPersonalMediaSlot(runtime.slot) || !runtime.slot.capabilities.includes('devicePlayback')
+      || !hasDevicePlayback(runtime.session)) throw new Error('forbidden');
     return runtime.session;
   }
 
@@ -1173,6 +1192,32 @@ export function createLibraryHub(
     syncClock(slotId: string) { return groupSession(slotId).syncClock(); },
     sendSyncAction(slotId: string, action: SyncAction) { return groupSession(slotId).sendSyncAction(action); },
     decodeSyncEvent(slotId: string, message: unknown) { return groupSession(slotId).decodeSyncEvent(message); },
+    async playbackDevices(slotId: string): Promise<PlaybackDevice[]> {
+      const owner = deviceSession(slotId);
+      const devices = await owner.listPlaybackDevices();
+      if (owner !== deviceSession(slotId)) throw Error('configuration-changed');
+      return devices.map(device => ({ ...device, slotId }));
+    },
+    playOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'>, movie: Pick<LibraryMovie, 'id' | 'slotId' | 'versionId'>,
+      position: number, tracks: { audio?: number; subtitle?: number } = {}) {
+      if (!movie.slotId || movie.slotId !== target.slotId) throw Error('forbidden');
+      return deviceSession(target.slotId).sendDeviceCommand(target.id, {
+        type: 'play', itemId: movie.id, versionId: movie.versionId, position, audio: tracks.audio, subtitle: tracks.subtitle,
+      });
+    },
+    controlDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'>, command: DeviceTransport) {
+      if (!['pause', 'resume', 'toggle', 'stop', 'seek'].includes(command.type)) throw Error('forbidden');
+      return deviceSession(target.slotId).sendDeviceCommand(target.id, command);
+    },
+    setPlaybackReceiver(slotId: string, enabled: boolean) {
+      return deviceSession(slotId).setPlaybackReceiver(enabled);
+    },
+    async decodeDeviceCommand(slotId: string, message: unknown) {
+      const owner = deviceSession(slotId);
+      const command = await owner.decodeDeviceCommand(message);
+      if (deviceSession(slotId) !== owner) throw Error('configuration-changed');
+      return command;
+    },
     realtimeSlots(): RealtimeSlot[] {
       const slots: RealtimeSlot[] = [];
       for (const { slot, session } of runtimes.values()) {
@@ -1182,6 +1227,7 @@ export function createLibraryHub(
           const protocol = address.protocol === 'https:' ? 'wss:' : address.protocol === 'http:' ? 'ws:' : undefined;
           if (socket.protocol === protocol && socket.host === address.host && !socket.username && !socket.password && !socket.hash) {
             slots.push({ ...session.realtime, slotId: slot.slotId,
+              deviceMessageTypes: slot.capabilities.includes('devicePlayback') ? session.realtime.deviceMessageTypes : undefined,
               syncMessageTypes: slot.capabilities.includes('syncPlay') ? session.realtime.syncMessageTypes : undefined });
           }
         } catch { /* An unsupported realtime endpoint does not invalidate the authenticated HTTP session. */ }

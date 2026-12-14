@@ -5,7 +5,10 @@ export type LibraryRealtimeNotice =
   | { slotId: string; type: 'disconnected'; detaching?: boolean }
   | { slotId: string; type: 'group-frame'; message: unknown };
 
-function openSocket(slot: RealtimeSlot, signal: AbortSignal, notify: (notice: LibraryRealtimeNotice) => void): Promise<number> {
+type DeviceListener = (slotId: string, message: unknown) => void;
+
+function openSocket(slot: RealtimeSlot, signal: AbortSignal, notify: (notice: LibraryRealtimeNotice) => void,
+  receive?: DeviceListener): Promise<number> {
   return new Promise(resolve => {
     let socket: WebSocket;
     try { socket = new WebSocket(slot.url); } catch { resolve(0); return; }
@@ -43,6 +46,8 @@ function openSocket(slot: RealtimeSlot, signal: AbortSignal, notify: (notice: Li
         clearInterval(heartbeat);
         reply();
         heartbeat = setInterval(reply, interval);
+      } else if (receive && slot.deviceMessageTypes?.includes(type)) {
+        receive(slot.slotId, message);
       } else if (slot.syncMessageTypes?.includes(type)) {
         notify({ slotId: slot.slotId, type: 'group-frame', message });
       } else if (Object.hasOwn(slot.invalidationTypes, type)) {
@@ -70,7 +75,7 @@ interface SocketLocks {
   request(name: string, options: { signal: AbortSignal }, run: () => Promise<void>): Promise<unknown>;
 }
 
-export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) => void, locks?: SocketLocks) {
+export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) => void, locks?: SocketLocks, receive?: DeviceListener) {
   const connected = new Set<string>();
   const active = new Map<string, { slot: RealtimeSlot; abort: AbortController; stopped: Promise<void> }>();
   const retiring = new Map<string, Promise<void>>();
@@ -103,7 +108,7 @@ export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) =>
             if (notice.type === 'connected') connected.add(slot.slotId);
             if (notice.type === 'disconnected') connected.delete(slot.slotId);
             notify(notice);
-          });
+          }, receive);
           failures = uptime > 30_000 ? 0 : Math.min(failures + 1, 5);
           await retryDelay(Math.min(30_000, 500 * 2 ** failures), signal);
         }

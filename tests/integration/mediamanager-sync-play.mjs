@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { createRealtimeSockets } from '../../packages/app-state/src/realtime-sockets.ts';
+import { openPlaybackReceiver } from '../../packages/app-state/src/playback-receiver.ts';
 import { SyncPlayRoom } from '../../packages/app-state/src/sync-play.ts';
 import { connectSource as mediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -78,6 +79,42 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
     assert.ok(added.ok);
     const viewer = await added.json();
     assert.equal((await provision('/Users/' + viewer.Id + '/Policy', { ...viewer.Policy, SyncPlayAccess: 'JoinGroups' })).status, 204);
+    await t.test('two same-account devices send a version and transport commands through the server', async t => {
+      const sender = await participant(t, address, 'Group viewer', password, managerManifest, mediaManager);
+      const tv = await participant(t, address, 'Group viewer', password, jellyfinManifest, jellyfin);
+      const other = await participant(t, address, 'CoreFlowAdmin', 'isolated-core-flow-password', managerManifest, mediaManager);
+      await tv.disconnect();
+      const commands = [];
+      let state;
+      const receiver = openPlaybackReceiver(tv.hub, tv.slotId, value => { state = value; }, async (command, valid) => {
+        assert.ok(valid());
+        commands.push(command);
+      });
+      const devices = () => sender.hub.playbackDevices(sender.slotId);
+      try {
+        receiver.enable(true);
+        await until('receiver announced over an authenticated socket', () => state === 'listening');
+        await until('sender found the other device', async () => (await devices()).length > 0);
+        const [target] = await devices();
+        assert.deepEqual(await other.hub.playbackDevices(other.slotId), []);
+        assert.deepEqual(await tv.hub.playbackDevices(tv.slotId), []);
+        const id = '2'.repeat(32);
+        assert.throws(() => sender.hub.playOnDevice(target, { slotId: tv.slotId, id, versionId: id }, 0), /forbidden/);
+        await sender.hub.playOnDevice(target, { slotId: sender.slotId, id, versionId: id }, 2.75, { audio: 1, subtitle: -1 });
+        await until('receiver got the requested edition', () => commands.length === 1);
+        assert.deepEqual(commands[0], { type: 'play', itemId: id, versionId: id, position: 2.75, audio: 1, subtitle: -1 });
+        for (const type of ['pause', 'resume', 'stop']) await sender.hub.controlDevice(target, { type });
+        await until('receiver decoded transport commands', () => commands.length === 4);
+        assert.deepEqual(commands.slice(1), [{ type: 'pause' }, { type: 'resume' }, { type: 'stop' }]);
+        receiver.enable(false);
+        await until('background receiver withdrawn', async () => !(await devices()).length);
+        await assert.rejects(sender.hub.controlDevice(target, { type: 'resume' }), /device/);
+        receiver.enable(true);
+        await until('receiver registered again', () => state === 'listening');
+        await until('receiver visible again', async () => (await devices()).length === 1);
+      } finally { await receiver.close(); }
+      await until('closed receiver withdrawn', async () => !(await devices()).length);
+    });
     await t.test('server session lifecycle', async t => {
       const a = await participant(t, address, 'CoreFlowAdmin', 'isolated-core-flow-password', managerManifest, mediaManager);
       const b = await participant(t, address, 'Group viewer', password, jellyfinManifest, jellyfin);
