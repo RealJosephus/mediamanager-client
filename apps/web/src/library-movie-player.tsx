@@ -4,6 +4,7 @@ import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediaman
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { diagnosticId, playbackFailure, retryTranscode } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
@@ -56,6 +57,10 @@ const browserPlayback: LibraryPlaybackBackend = {
   open: playNetworkMovie, supportedTypes: probeBrowserPlaybackTypes, decoderAvailable: () => typeof WebAssembly === 'object',
 };
 interface Attempt {
+  recovery: PlaybackRecovery;
+  reported?: boolean;
+  quality?: QualityOption;
+  lastClock?: TransportState;
   rewind?: RewindSubtitles;
   controller: AbortController;
   stream?: LibraryStream;
@@ -68,6 +73,8 @@ interface Attempt {
   resume?: { clock: TransportState; tracks: ReturnType<typeof trackSelection>; levels?: PlaybackLevels };
 }
 interface StartOptions {
+  previous?: LibraryStream;
+  localRecovery?: LocalRecovery;
   position?: number; paused?: boolean; quality?: QualityOption; audioStreamIndex?: number;
   restore?: { tracks: ReturnType<typeof trackSelection>; levels?: PlaybackLevels };
 }
@@ -183,7 +190,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     const cleanup = () => active.retiring ?? active.player?.destroy() ?? active.opening?.then(player => player.destroy(), () => {});
     const stream = active.stream;
     const report = (clock = snapshot) => shouldReport && stream
-      ? source.call('update', stream.id, 'stop', finalPosition ?? clock?.time ?? position, clock?.paused ?? true, tracks, completed || clock?.ended === true)
+      ? source.call('update', stream.id, 'stop', finalPosition ?? clock?.time ?? position, clock?.paused ?? true, tracks, completed || finalPosition === undefined && clock?.ended === true)
       : Promise.resolve();
     if (active.player && (active.player.headset || active.player.nativeDisplay?.immersiveActive)) {
       const player = active.player;
@@ -229,24 +236,49 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     catch { if (mounted.current) setError('library:reportError'); }
     finally { if (mounted.current) setPhase('idle'); }
   }
-  async function start(options: StartOptions = {}, allowBusy = false) {
+  async function start(options: StartOptions = {}, allowBusy = false): Promise<void> {
     const container = surface.current, frame = stage.current;
     if (!container || !frame || (!allowBusy && phase !== 'idle')) return;
-    const active: Attempt = attempt.current ?? { controller: new AbortController() };
+    const active: Attempt = attempt.current ?? { controller: new AbortController(), recovery: new PlaybackRecovery() };
     attempt.current = active;
     const signal = active.controller.signal;
+    active.quality = options.quality;
     if (!active.resume && !allowBusy) newRound(value => value + 1);
     const startPosition = options.position ?? group?.position ?? failure?.position ?? position;
     setPhase('opening'); setError(undefined); setFailure(undefined); setDiagOpen(false); setCopied(undefined);
-    async function fail(reason: unknown) {
+    async function fail(reason: unknown, recover = true): Promise<void> {
       if (signal.aborted || attempt.current !== active) return;
-      const stream = active.stream;
+      const stream = active.stream ?? options.previous;
       const clock = active.player?.state();
-      const time = live ? 0 : clock && Number.isFinite(clock.time) && clock.time > 0 ? clock.time : startPosition;
+      const time = live ? 0 : clock && Number.isFinite(clock.time) && clock.time > 0 ? clock.time : active.lastClock?.time ?? startPosition;
+      const canRetry = !group && !live && !movie.protectedContent;
+      const retry = recover && active.stream && stream && canRetry && !active.player?.nativeDisplay?.immersiveActive
+        ? active.recovery.next(stream, reason, !!playback.nativeSurface) : undefined;
+      if (retry && stream) {
+        const previous = active.lastClock;
+        const tracks = active.player && previous ? trackSelection(active.player, stream, active.rewind)
+          : restore?.tracks ?? { audio: options.audioStreamIndex ?? selection?.audio ?? stream.audioIndex, subtitle: selection?.subtitle };
+        const levels = active.player?.levels?.saved() ?? restore?.levels;
+        const replacement: Attempt = { controller: new AbortController(), recovery: active.recovery, videoLimits: active.videoLimits };
+        if (retry.kind === 'local') {
+          // Retire only the decoder. Keep the existing watch binding and PlaySession.
+          replacement.stream = stream;
+          replacement.reported = active.reported;
+          active.controller.abort();
+          replacement.retiring = Promise.resolve().then(() => active.player?.destroy() ?? active.opening?.then(p => p.destroy(), () => {}));
+        } else {
+          replacement.retiring = stop(time).then(() => {}, () => {});
+        }
+        // Publish the replacement synchronously so Stop can cancel it during teardown.
+        attempt.current = replacement;
+        setImmersive(false);
+        return start({ previous: stream, position: time, paused: previous?.paused ?? options.paused,
+          quality: options.quality, audioStreamIndex: tracks.audio ?? stream.audioIndex, restore: { tracks, levels },
+          localRecovery: retry.kind === 'local' ? retry.mode : undefined }, true);
+      }
       const problem = playbackFailure(reason, live);
       // Discard the signed stream, decoder and session before allowing a retry.
       // The details sheet must survive an asynchronous error or lease expiry.
-      const canRetry = !group && !live && !movie.protectedContent;
       setFailure({ position: time, audioStreamIndex: stream && active.player
         ? trackSelection(active.player, stream, active.rewind).audio : options.audioStreamIndex ?? stream?.audioIndex,
         mediaSourceId: diagnosticId(stream?.mediaSourceId), selectedQualityId: diagnosticId(stream?.selectedQualityId),
@@ -275,10 +307,11 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         const limits = active.videoLimits;
         const prepared = live
           ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), playback.decoderAvailable())
-          : await source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
+          : await active.recovery.prepare(options.previous, recoveryId => source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
           playback.decoderAvailable(), {
-            mediaSourceId: !movie.versionIdIsPlaceholder ? movie.versionId :
-              resolvedEdition.current?.item === movie.id && resolvedEdition.current.slot === movie.slotId ? resolvedEdition.current.id : undefined,
+            mediaSourceId: options.previous?.mediaSourceId ?? (!movie.versionIdIsPlaceholder ? movie.versionId :
+              resolvedEdition.current?.item === movie.id && resolvedEdition.current.slot === movie.slotId ? resolvedEdition.current.id : undefined),
+            recoveryId, preferredTier: options.previous?.preferredTier, subtitleStreamIndex: restore?.tracks.subtitle ?? selection?.subtitle,
             quality: options.quality, audioStreamIndex: options.audioStreamIndex ?? failure?.audioStreamIndex ?? selection?.audio,
             supportsExternalAudio: !movie.protectedContent && (playback.nativeSurface === true ||
               typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function' && (typeof MediaSource === 'function' || 'ManagedMediaSource' in window)),
@@ -288,7 +321,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
             videoLimits: limits,
             slotId: movie.slotId,
             watchItem: movie.type === 'recording' ? undefined : { type: movie.type, providerIds: movie.providerIds, duration: movie.duration, played: movie.played },
-          });
+          }), () => signal.aborted);
         active.stream = prepared;
         // H-37: If exit/abort happened while prepare() was in flight, immediately stop the newly negotiated session once.
         if (signal.aborted) {
@@ -313,14 +346,14 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           if (!previous || previous.state().ended) return expire();
           const clock = previous.state();
           // Keep the source session and its watch binding alive across decoder lifetimes.
-          const replacement: Attempt = { controller: new AbortController(),
+          const replacement: Attempt = { controller: new AbortController(), recovery: active.recovery, reported: active.reported,
             stream: retainVideoQuality(next, previous.renditions?.selected()), videoLimits: active.videoLimits,
             resume: { clock, tracks: trackSelection(previous, stream, active.rewind), levels: previous.levels?.saved() } };
           attempt.current = replacement;
           active.controller.abort();
           replacement.retiring = Promise.resolve().then(() => previous.destroy());
           setImmersive(false);
-          void start({ position: live ? 0 : clock.time, paused: clock.paused }, true);
+          void start({ ...options, position: live ? 0 : clock.time, paused: clock.paused }, true);
         }, expire);
         signal.addEventListener('abort', releaseLease, { once: true });
       }
@@ -342,7 +375,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         spatialVideo: { fileName: stream.spatialVideo?.fileName ?? edition?.spatialVideo?.fileName,
           packing: stream.spatialVideo?.packing ?? edition?.spatialVideo?.packing },
       } : undefined;
-      active.opening = playback.open(container, frame, { ...active.stream, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!restore,
+      active.opening = playback.open(container, frame, { ...active.stream, localRecovery: options.localRecovery, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!restore,
         renewMatroskaWindows: stream.matroskaWindows?.expiresAtMs ? () => source.call('renewMatroskaWindows', stream.id) : undefined,
         groupTransport: group && groupTransport(group),
         hasTimelinePreview: 'timelinePreview' in movie && stream.mediaSourceId === movie.versionId && Boolean(movie.timelinePreview) },
@@ -393,7 +426,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       let previousFilterTarget = player.filterTarget;
       let previousHeadsetOptions: string | undefined;
       setState(previous);
-      const started = source.call('update', stream.id, active.resume ? 'progress' : 'start', previous.time, previous.paused, trackSelection(player, stream));
+      active.lastClock = previous;
+      const started = source.call('update', stream.id, active.reported ? 'progress' : 'start', previous.time, previous.paused, trackSelection(player, stream));
+      active.reported = true;
       let lastCheck = performance.now(), sending = false, changed = false;
       function progress(immediate: boolean) {
         if (signal.aborted) return;
@@ -439,6 +474,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         group?.observe();
         const snapshot = player.state();
         if (snapshot.ended) { complete(); return; }
+        if (!player.video?.error && (snapshot.time > 0 || !active.lastClock?.time || immediate)) active.lastClock = snapshot;
+        active.recovery.observe(snapshot.time, snapshot.paused, performance.now());
         const display = player.nativeDisplay;
         const headsetOptions = display?.immersiveActive ? 'active' : display?.immersiveAvailable
           ? JSON.stringify([display.documentRevision, display.stereoMode, display.projectionMode, display.displayAspect,
@@ -470,7 +507,12 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         setError(live ? 'library:liveTapToPlay' : 'library:tapToPlay');
         if (live || active.resume || active.stream?.expiresAtMs !== undefined) await stop().catch(() => {});
       }
-      else return fail(reason);
+      else {
+        const code = typeof MediaError !== 'undefined' && reason instanceof MediaError ? reason.code : undefined;
+        return fail(code === 2 ? 'media-open' : code === 3 ? 'media-decoder' :
+          code === 4 || reason instanceof DOMException && reason.name === 'NotSupportedError' ? 'media-format' : reason,
+          !!active.opening || !!active.player && !active.lastClock);
+      }
       if (mounted.current) setPhase('idle');
     }
   }
@@ -519,7 +561,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     delay: player?.audio?.delay,
     select: (index: number) => {
       const currentQuality = stream.qualities.find(entry => entry.id === stream.selectedQualityId);
-      return switchStream({ quality: currentQuality, audioStreamIndex: index });
+      // A server-selected original is not an explicit user quality lock.
+      return switchStream({ quality: currentQuality?.original ? active?.quality : currentQuality, audioStreamIndex: index });
     },
   } : undefined;
   const headset = player?.headset;

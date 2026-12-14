@@ -121,6 +121,7 @@ async fn open_network(webview: Webview, media: NetworkMedia) -> Result<Value, St
         "headsetMovie": media.headset_movie,
         "mediaReferrer": media.media_referrer.unwrap_or_default(),
         "sourcePluginId": media.source_plugin_id.unwrap_or_default(),
+        "localRecovery": media.local_recovery.unwrap_or_default(),
     })).await
 }
 

@@ -178,6 +178,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
     protected: jboolean,
     media_referrer: JString,
     source_plugin_id: JString,
+    local_recovery: JString,
     rate: jdouble,
     volume: jdouble,
     muted: jboolean,
@@ -188,6 +189,10 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
     let referrer = match env.get_string(&media_referrer).map(String::from) {
         Ok(value) => value,
         Err(_) => return checked(&mut env, Err("Invalid media referrer".into())),
+    };
+    let recovery = match env.get_string(&local_recovery).map(String::from) {
+        Ok(value) => value,
+        Err(_) => return checked(&mut env, Err("Invalid playback recovery".into())),
     };
     let plugin_id = match env.get_string(&source_plugin_id).map(String::from) {
         Ok(value) => value,
@@ -217,6 +222,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
                         protected: protected == JNI_TRUE,
                         media_referrer: Some(referrer),
                         source_plugin_id: Some(plugin_id),
+                        local_recovery: Some(recovery),
                     },
                 )
             })

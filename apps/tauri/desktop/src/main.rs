@@ -103,6 +103,7 @@ fn open_network(window: WebviewWindow, media: NetworkMedia) -> Result<(), String
                 protected: media.protected_content,
                 media_referrer: media.media_referrer,
                 source_plugin_id: media.source_plugin_id,
+                local_recovery: media.local_recovery,
                 ..Default::default()
             },
         )?;

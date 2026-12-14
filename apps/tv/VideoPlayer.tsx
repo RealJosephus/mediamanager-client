@@ -35,7 +35,7 @@ import { DanmakuControls } from './DanmakuControls';
 import { DanmakuOverlay, type CommentDisplay } from './DanmakuOverlay';
 import type { CommentMedia } from './danmaku-media';
 import type { ShaderTier } from '@mediamanager/host-core/video-shaders';
-import { deviceVideoInput, type CachedMedia } from "./media-files";
+import { deviceVideoInput, type CachedMedia, type NetworkSurface } from "./media-files";
 import type { SourceChapter, SourceExternalSubtitle, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import type { PlaybackTracks } from '../tauri/playback/tracks';
 
@@ -43,10 +43,9 @@ const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:d
 type OutputMode = keyof typeof outputs;
 const SEEK_ACCUMULATION_WINDOW_MS = 1000;
 
-interface PlaybackHandle extends TrackControls {
+interface PlaybackHandle extends TrackControls, NetworkSurface {
   selectLibraryVideo(revision: number, url: string): Promise<void>;
   selectRendition(revision: number, id: number): Promise<void>;
-  openNetwork(url: string, title: string, position: number, paused: boolean, protectedContent: boolean, referrer: string, sourcePluginId: string): Promise<void>;
   updateForegroundMask(revision: number, update: string): Promise<void>;
   playbackFilter(revision: number, request: string): Promise<string>;
   setVideoShaders(revision: number, selection: string): Promise<void>;
@@ -85,7 +84,8 @@ export interface NetworkPlayback {
   bindTransport?(receive: (command: import('@mediamanager/app-state/library').DeviceTransport) => void): () => void;
   comments?: CommentMedia;
   group?: GroupPlayback;
-  failed?(reason?: unknown): void;
+  failed?(reason?: unknown, delays?: TrackDelays, levels?: PlaybackLevels): void;
+  localRecovery?: import('@mediamanager/app-state/playback-recovery').LocalRecovery;
   stream: LibraryStream;
   refreshStream?(id: string, deadline: number): Promise<LibraryStream>;
   position: number;
@@ -353,6 +353,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     const normalize = network?.audioOnly && !network.stream.protectedContent && network.gainDb;
     const restoring = !!network?.levels || !!normalize || alignAudio || !!split || !!nativeAudio || !!delays.audio || !!delays.subtitle || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
     const openPaused = !!group || restoring || !!network?.paused;
+    const sourceOptions = { referrer: network?.stream.mediaReferrer ?? '', sourcePluginId: network?.stream.sourcePluginId ?? '',
+      localRecovery: network?.localRecovery ?? '' };
     let reading = false, refreshPending = false;
     // A command can finish while a previous decoder snapshot is still in flight.
     // Read again after it settles without running track restoration twice.
@@ -371,7 +373,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           if (network) {
             if (network.stream.isLive && !liveDeadline.current) liveDeadline.current = Date.now() + 30000;
             remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, openPaused,
-              !!network.stream.protectedContent, network.stream.mediaReferrer ?? '', network.stream.sourcePluginId ?? '');
+              !!network.stream.protectedContent, sourceOptions);
             await remoteOpen.current;
           } else if (device?.open) {
             remoteOpen.current ??= device.open(handle);
@@ -485,11 +487,11 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         if (active && handle && !nativeAudio && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
           triedFallback.current = true;
           remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, openPaused,
-            !!network.stream.protectedContent, network.stream.mediaReferrer ?? '', network.stream.sourcePluginId ?? '');
+            !!network.stream.protectedContent, sourceOptions);
           void remoteOpen.current.catch(() => undefined);
         } else if (active) {
           setPollError(playbackFailureText(reason, !!network));
-          network?.failed?.(reason);
+          network?.failed?.(reason, { ...delays }, levelState.current?.controller.saved());
         }
       } finally {
         reading = false;

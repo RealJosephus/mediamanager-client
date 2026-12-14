@@ -7,7 +7,7 @@ typedef struct MMIosPlayer MMIosPlayer;
 MMIosPlayer * _Nullable mm_ios_player_create(void * _Nonnull metalLayer, bool allowSoftware);
 void mm_ios_player_set_mask_directory(MMIosPlayer * _Nonnull player, const char * _Nonnull path);
 bool mm_ios_player_open(MMIosPlayer * _Nonnull player, const char * _Nonnull path, double seconds, bool paused);
-bool mm_ios_player_open_media(MMIosPlayer * _Nonnull player, const char * _Nonnull path, double seconds, bool paused, bool protectedContent, const char * _Nonnull referrer, const char * _Nonnull sourcePluginId);
+bool mm_ios_player_open_media(MMIosPlayer * _Nonnull player, const char * _Nonnull path, double seconds, bool paused, bool protectedContent, const char * _Nonnull referrer, const char * _Nonnull sourcePluginId, const char * _Nonnull localRecovery);
 bool mm_ios_player_seek(MMIosPlayer * _Nonnull player, double seconds);
 bool mm_ios_player_set_paused(MMIosPlayer * _Nonnull player, bool paused);
 bool mm_ios_player_uses_videotoolbox(MMIosPlayer * _Nonnull player);

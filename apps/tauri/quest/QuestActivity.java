@@ -243,6 +243,7 @@ public class QuestActivity extends Activity {
                 userDelayMs("audioDelay"), userDelayMs("subtitleDelay"), false,
                 stream == null ? "" : stream.getString("mediaReferrer", ""),
                 stream == null ? "" : stream.getString("sourcePluginId", ""),
+                stream == null ? "" : stream.getString("localRecovery", ""),
                 levels.getDouble("rate", 1), levels.getDouble("volume", 100), levels.getBoolean("muted"));
             streamFailed = false;
             restoredTracks = false;

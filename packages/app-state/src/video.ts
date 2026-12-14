@@ -4,6 +4,7 @@ import { diagnosticValue, formatMeasurement, mediaLanguageName, message } from '
 import { normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedSourceRef } from './library.ts';
 import { usePreference, type PreferenceStore } from './preferences.ts';
+import { mediaFailureCode } from './playback-recovery.ts';
 import { sourceLabels } from './accounts.ts';
 
 export type VideoClient = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'videoExtras'>;
@@ -44,12 +45,7 @@ export function streamMetrics(stats?: SourceStreamStripStats, locale?: string): 
   return rows;
 }
 
-// Native bridges reject with strings or Errors. A transport diagnostic must
-// never expose a server reason phrase, request headers or the media URL.
-export function mediaFailureCode(reason: unknown) {
-  const raw = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : '';
-  return /(?:^|: )(media-(?:http-[45]\d\d|open|format|audio-output|video-output|decoder))$/.exec(raw)?.[1];
-}
+export { mediaFailureCode } from './playback-recovery.ts';
 
 type PlaybackFailure = 'library:expired' | 'library:forbidden' | 'library:playbackLimit' | 'library:tunerBusy'
   | 'library:unsupported' | 'diagnostics:streamExpired' | 'diagnostics:networkFailed' | 'diagnostics:audioFailed'

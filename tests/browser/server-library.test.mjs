@@ -846,7 +846,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
     const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
     requests.push({ url, method: req.method, body });
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
-    if (url.pathname === '/media/Videos/' + itemId + '/stream' && url.searchParams.get('ApiKey') === token) {
+    if (['/stream', '/stream.webm'].some(suffix => url.pathname === '/media/Videos/' + itemId + suffix) && url.searchParams.get('ApiKey') === token) {
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
       const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || directBytes.length - 1), directBytes.length - 1);
       if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${directBytes.length}`);
@@ -916,7 +916,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
         PlaySessionId: sessionId,
         MediaSources: [{
           Id: itemId, Container: 'webm', Bitrate: 5000000,
-          SupportsDirectPlay: allowDirect, SupportsTranscoding: true,
+          SupportsDirectPlay: allowDirect, SupportsDirectStream: body.EnableDirectStream, SupportsTranscoding: true,
           TranscodingSubProtocol: protocol.toLowerCase(), TranscodingContainer: 'mp4',
           TranscodingUrl: `/videos/${itemId}/master.${dash ? 'mpd' : 'm3u8'}?PlaySessionId=${sessionId}&TranscodeReasons=ContainerBitrateExceedsLimit&ApiKey=${token}`,
           MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'vp8' }, { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true }],
@@ -1006,9 +1006,46 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   const deletes = requests.filter(({ method, url }) => method === 'DELETE' && url.pathname === '/media/Videos/ActiveEncodings');
   assert.equal(deletes.length, 1);
   assert.equal(deletes[0].url.searchParams.get('playSessionId'), stops[1].body.PlaySessionId);
-  // Fail an already-playing HTML media element with a truncated WebM file.
-  // The host must keep its recovery UI after releasing the failed session.
+  // Force a transport failure after real audio has rendered. Wait for the
+  // replacement decoder rather than sampling sound from the previous element.
+  async function interruptOriginal() {
+    const video = await page.locator('.surface video').elementHandle();
+    await video.evaluate(element => {
+      Object.defineProperty(element, 'error', { value: { code: MediaError.MEDIA_ERR_NETWORK }, configurable: true });
+      element.dispatchEvent(new Event('error'));
+    });
+    await page.waitForFunction(element => !element.isConnected, video);
+    await video.dispose();
+  }
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+  await pause.waitFor();
+  await outputTone(page, 480);
+  await pause.click();
+  await play.waitFor();
+  const saved = await page.locator('.surface video').evaluate(video => video.currentTime);
+  await interruptOriginal();
+  await play.waitFor();
+  assert.ok(Math.abs((await page.locator('.surface video').evaluate(video => video.currentTime)) - saved) < 0.4);
+  await play.click();
+  await outputTone(page, 480);
+  await interruptOriginal();
+  await pause.waitFor();
+  await outputTone(page, 480);
+  assert.ok(requests.some(r => r.url.pathname.endsWith('/stream.webm') && !r.url.searchParams.has('Static')));
+  await interruptOriginal();
+  await pause.waitFor();
+  await outputTone(page, 960);
+  const automatic = requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).slice(3);
+  assert.deepEqual(automatic.map(r => [r.body.EnableDirectPlay, r.body.EnableDirectStream]), [[true, true], [false, true], [false, false]]);
+  assert.ok(automatic.every(r => r.body.MediaSourceId === itemId && r.body.AudioStreamIndex === 1));
+  assert.ok(Math.abs(automatic[0].body.StartTimeTicks / 1e7 - saved) < 0.4);
+  // An explicit Original selection only permits a fresh original. After that
+  // fails the viewer can still choose a transcode and inspect redacted diagnostics.
+  await openPanel(page, 'quality');
+  await chooseTrack(quality, 'Original');
+  await pause.waitFor();
+  await outputTone(page, 480);
+  await interruptOriginal();
   await pause.waitFor();
   await outputTone(page, 480);
   await page.locator('.surface video').evaluate(video => {
@@ -1018,8 +1055,8 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   const recovery = page.locator('.mm-player-error-card');
   const transcode = recovery.getByRole('button', { name: 'Try server transcode' });
   await transcode.waitFor();
-  assert.equal(negotiations, 3);
-  assert.equal(requests.filter(r => r.url.pathname.endsWith('/Stopped')).length, 3);
+  assert.equal(negotiations, 8);
+  assert.equal(requests.filter(r => r.url.pathname.endsWith('/Stopped')).length, 8);
   await recovery.getByRole('button', { name: 'Diagnostic details' }).click();
   await recovery.getByText('DirectPlay', { exact: true }).waitFor();
   await page.context().grantPermissions(['clipboard-write', 'clipboard-read'], { origin: player });
@@ -1036,9 +1073,12 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await page.getByRole('button', { name: 'Stop playback' }).click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
   const allStops = requests.filter(r => r.url.pathname.endsWith('/Stopped'));
-  assert.deepEqual(allStops.map(r => r.body.PlayMethod), ['DirectPlay', 'Transcode', 'DirectPlay', 'Transcode']);
+  assert.deepEqual(allStops.map(r => r.body.PlayMethod), [
+    'DirectPlay', 'Transcode', 'DirectPlay', 'DirectPlay', 'DirectStream', 'Transcode', 'DirectPlay', 'DirectPlay', 'Transcode',
+  ]);
+  assert.equal(new Set(allStops.map(r => r.body.PlaySessionId)).size, 9);
   const releases = requests.filter(r => r.method === 'DELETE' && r.url.pathname === '/media/Videos/ActiveEncodings');
-  assert.deepEqual(releases.map(r => r.url.searchParams.get('playSessionId')), [allStops[1].body.PlaySessionId, allStops[3].body.PlaySessionId]);
+  assert.deepEqual(releases.map(r => r.url.searchParams.get('playSessionId')), [1, 4, 5, 8].map(i => allStops[i].body.PlaySessionId));
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
   await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
@@ -1059,7 +1099,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await waitWidth(dash ? 128 : 96);
   await outputTone(page, 960);
   assert.equal(await page.evaluate(() => window.AVPlayer.Instances.length), 1);
-  assert.equal(negotiations, 4);
+  assert.equal(negotiations, 9);
   await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback' }).click();
 });

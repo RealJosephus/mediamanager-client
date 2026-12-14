@@ -14,7 +14,7 @@ private struct NavigationArgs: Decodable { let enabled: Bool; let light: Bool; l
     let edgeLocked: Bool?
     let orientation: String?
 }
-private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool?; let mediaReferrer: String?; let sourcePluginId: String? }
+private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool?; let mediaReferrer: String?; let sourcePluginId: String?; let localRecovery: String? }
 private struct MaskArgs: Decodable { let revision: UInt64; let update: String }
 private struct FilterArgs: Decodable { let revision: UInt64; let request: String }
 private struct ShaderArgs: Decodable { let revision: UInt64; let selection: String }
@@ -219,7 +219,7 @@ final class PlaybackPlugin: Plugin {
             let args = try invoke.parseArgs(NetworkMediaArgs.self)
             try player.openNetwork(args.url, title: args.title, seconds: args.seconds, paused: args.paused,
                                    protectedContent: args.protectedContent ?? false, referrer: args.mediaReferrer ?? "",
-                                   sourcePluginId: args.sourcePluginId ?? "")
+                                   sourcePluginId: args.sourcePluginId ?? "", localRecovery: args.localRecovery ?? "")
             return nil
         }
     }

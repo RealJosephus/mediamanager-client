@@ -43,9 +43,9 @@ export function televisionStream(address: string): CachedMedia | undefined {
   return parsed && { uri: parsed.url.href, name: parsed.title };
 }
 
-interface NetworkSurface {
+export interface NetworkSurface {
   openNetwork(url: string, title: string, position: number, paused: boolean, protectedContent: boolean,
-    referrer: string, sourcePluginId: string): Promise<void>;
+    options: { referrer?: string; sourcePluginId?: string; localRecovery?: string }): Promise<void>;
 }
 
 /** The native source property is restricted to the TV cache. A pasted URL has
@@ -56,7 +56,7 @@ export function deviceVideoInput(item: CachedMedia) {
   return {
     async open(surface: NetworkSurface) {
       if (!stream) throw new Error(t('player:requireHttps'));
-      await surface.openNetwork(stream.uri, stream.name, 0, false, false, '', '');
+      await surface.openNetwork(stream.uri, stream.name, 0, false, false, {});
     },
   };
 }

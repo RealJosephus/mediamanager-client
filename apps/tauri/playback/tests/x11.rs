@@ -112,6 +112,12 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
             None,
             PlaybackOptions {
                 source_plugin_id: (file == "channel").then(|| "source-emby".to_owned()),
+                local_recovery: match file {
+                    "master.m3u8" => Some("software".into()),
+                    "master.mpd" => Some("stereo".into()),
+                    "channel" => Some("hls".into()),
+                    _ => None,
+                },
                 ..Default::default()
             },
         )?;

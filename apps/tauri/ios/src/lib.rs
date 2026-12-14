@@ -97,6 +97,7 @@ pub unsafe extern "C" fn mm_ios_player_open(
             false,
             c"".as_ptr(),
             c"".as_ptr(),
+            c"".as_ptr(),
         )
     }
 }
@@ -112,11 +113,16 @@ pub unsafe extern "C" fn mm_ios_player_open_media(
     protected: bool,
     referrer: *const c_char,
     source_plugin_id: *const c_char,
+    local_recovery: *const c_char,
 ) -> bool {
     let Some(player) = (unsafe { player.as_ref() }) else {
         return false;
     };
-    if path.is_null() || referrer.is_null() || source_plugin_id.is_null() {
+    if path.is_null()
+        || referrer.is_null()
+        || source_plugin_id.is_null()
+        || local_recovery.is_null()
+    {
         return false;
     }
     let Ok(path) = (unsafe { CStr::from_ptr(path) }).to_str() else {
@@ -126,6 +132,9 @@ pub unsafe extern "C" fn mm_ios_player_open_media(
         return false;
     };
     let Ok(plugin_id) = (unsafe { CStr::from_ptr(source_plugin_id) }).to_str() else {
+        return false;
+    };
+    let Ok(recovery) = (unsafe { CStr::from_ptr(local_recovery) }).to_str() else {
         return false;
     };
     report(player.0.open_at_with_options(
@@ -138,6 +147,7 @@ pub unsafe extern "C" fn mm_ios_player_open_media(
             protected,
             media_referrer: Some(origin.to_owned()),
             source_plugin_id: Some(plugin_id.to_owned()),
+            local_recovery: Some(recovery.to_owned()),
             ..Default::default()
         },
     ))

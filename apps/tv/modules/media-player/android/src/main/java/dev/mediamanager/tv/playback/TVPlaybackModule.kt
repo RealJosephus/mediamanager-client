@@ -85,7 +85,7 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
         return state.toString()
     }
 
-    fun openNetwork(url: String, title: String, position: Double, paused: Boolean, protectedContent: Boolean, referrer: String, sourcePluginId: String) {
+    fun openNetwork(url: String, title: String, position: Double, paused: Boolean, protectedContent: Boolean, options: Map<String, String>) {
         playback.stop()
         current = null
         openError = null
@@ -96,7 +96,8 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
             "Invalid network video address"
         }
         require(position.isFinite() && position >= 0.0) { "Invalid playback position" }
-        playback.openNetwork(url, title, position, paused, protectedContent, referrer, sourcePluginId)
+        playback.openNetwork(url, title, position, paused, protectedContent, options["referrer"].orEmpty(),
+            options["sourcePluginId"].orEmpty(), options["localRecovery"].orEmpty())
         current = url
     }
 
@@ -152,8 +153,8 @@ class TVPlaybackModule : Module() {
         View(TVPlaybackView::class) {
             Events("onSurfaceAttached")
             Prop("source") { view: TVPlaybackView, uri: String? -> view.open(uri) }
-            AsyncFunction("openNetwork") { view: TVPlaybackView, url: String, title: String, position: Double, paused: Boolean, protectedContent: Boolean, referrer: String, sourcePluginId: String ->
-                view.openNetwork(url, title, position, paused, protectedContent, referrer, sourcePluginId)
+            AsyncFunction("openNetwork") { view: TVPlaybackView, url: String, title: String, position: Double, paused: Boolean, protectedContent: Boolean, options: Map<String, String> ->
+                view.openNetwork(url, title, position, paused, protectedContent, options)
             }
             AsyncFunction("updateForegroundMask") { view: TVPlaybackView, revision: Long, update: String ->
                 view.playback.updateForegroundMask(revision, update)

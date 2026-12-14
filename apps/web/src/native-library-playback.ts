@@ -184,7 +184,7 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
       if (movie.local) await invoke('open_downloaded', { key: movie.local });
       else await invoke('open_network', { media: { url, title: movie.title, seconds: movie.startTime, paused: true,
         protectedContent: movie.protectedContent, headsetMovie: grant, mediaReferrer: movie.mediaReferrer,
-        sourcePluginId: movie.sourcePluginId } });
+        sourcePluginId: movie.sourcePluginId, localRecovery: movie.localRecovery } });
       const deadline = performance.now() + 20000;
       do {
         signal.throwIfAborted();

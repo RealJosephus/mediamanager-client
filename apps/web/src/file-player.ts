@@ -1,5 +1,6 @@
 import type { LevelController } from '@mediamanager/app-state/playback-levels';
 import { serverStreamFallback } from '@mediamanager/app-state/video';
+import { confirmHls } from './direct-stream';
 import { browserLevels } from './browser-levels';
 import { mediaLanguageName, mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { createRenditions, separateVideoRenditions, type Renditions, type VideoVariant } from '@mediamanager/app-state/renditions';
@@ -56,7 +57,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   delegateAss(enabled: boolean): void;
 }
 interface EngineConstructor {
-  new(options: { container: HTMLElement; wasmBaseUrl: string } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
+  new(options: { container: HTMLElement; wasmBaseUrl: string; enableHardware?: boolean; enableWebCodecs?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
   Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string };
   IOLoader?: { CustomIOLoader?: new () => object };
 }
@@ -265,6 +266,7 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 }
 
 export interface NetworkMovie {
+  localRecovery?: import('@mediamanager/app-state/playback-recovery').LocalRecovery;
   mediaReferrer?: string;
   sourcePluginId?: string;
   musicGainDb?: number;
@@ -290,6 +292,15 @@ export interface NetworkMovie {
 
 export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLElement, movie: NetworkMovie, signal: AbortSignal,
   onError: (message: string) => void, onSubtitleError: (message: string) => void = onError) {
+  if (movie.localRecovery === 'hls') {
+    const playlist = await confirmHls(movie.url, signal).catch(reason => {
+      signal.throwIfAborted();
+      if (reason instanceof Error && /^media-http-[45]\d\d$/.test(reason.message)) throw reason;
+      return false;
+    });
+    if (!playlist) throw Error('media-format');
+    movie = { ...movie, extension: 'm3u8', contentType: 'application/vnd.apple.mpegurl', isHls: true, matroskaWindows: undefined };
+  }
   const split = movie.separateVideo?.find(entry => entry.qualityId === movie.selectedQualityId);
   if (movie.separateVideo && (!split || !movie.audioTracks?.length || movie.protectedContent)) throw Error('unsupported');
   const ordinal = movie.audioIndex === undefined ? -1 : movie.audioIndices.indexOf(movie.audioIndex);
@@ -309,7 +320,9 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   async function open(input: string, filtered = cluster) {
     let opening = true;
     const playback = await openMedia(surface, stage, { input: split?.url ?? input, title: movie.title,
-      extension: split?.extension ?? movie.extension, protectedContent: movie.protectedContent,
+      software: movie.localRecovery === 'software',
+      extension: split?.extension ?? movie.extension ?? movie.contentType?.match(/^video\/(mp4|webm|ogg)\b/i)?.[1],
+      protectedContent: movie.protectedContent,
       cuePreviewUrl: !split && !movie.protectedContent && !movie.isLive && !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
         && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function'
         ? input : undefined,
@@ -369,6 +382,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
 }
 
 interface MediaInput {
+  software?: boolean;
   libraryAudio?: Parameters<typeof openHybridPlayback<EngineInput>>[0]['libraryAudio'];
   protectedContent?: boolean;
   groupTransport?: PresentationTransport;
@@ -384,6 +398,7 @@ interface MediaInput {
 async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: MediaInput, signal: AbortSignal,
   onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
   const { input, title, native } = media;
+  const software = media.software ? { enableHardware: false, enableWebCodecs: false, checkUseMSE: () => false } : undefined;
   const canChangeSpeed = !media.groupTransport && !media.isLive;
   const startAtMs = media.cluster && media.startTime && media.startTime > 0 ? BigInt(Math.round(media.startTime * 1000)) : undefined;
   const shaderSignal = shaderLifetime(surface, signal, media.protectedContent);
@@ -435,7 +450,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     const host = surface.ownerDocument.createElement('div');
     host.className = 'engine-surface';
     surface.append(host);
-    const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE });
+    const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE, ...software });
     try {
       await waitForMedia(player.load(decoderInput(Engine), { ...loadOptions,
         formatOptions: { deferFontAttachments: true, collectCuePreviews: Boolean(media.cuePreviewUrl) }, externalSubtitles }), signal);
@@ -443,6 +458,12 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       return { host, player };
     } catch (error) {
       try { await player.destroy(); } finally { host.remove(); }
+      if (!file && !signal.aborted && error instanceof Error && !(error instanceof DOMException)) {
+        const status = /(?:http(?: status)?|status(?: code)?)[:= ]+([45]\d\d)\b/i.exec(error.message);
+        if (status) throw Error('media-http-' + status[1]);
+        if (/analyze stream failed|unsupported format|probe format|open demuxer/i.test(error.message)) throw Error('media-format');
+        if (/loader open|open (?:input|stream)|failed to fetch/i.test(error.message)) throw Error('media-open');
+      }
       throw error;
     }
   }
@@ -455,7 +476,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       groupTransport: media.groupTransport, startAtMs,
       preparedVideo: prepared && { ...prepared, subtitles: Boolean(choices) },
       metadata: { title }, createPlayer: options => {
-        const player = new Engine({ ...options, wasmBaseUrl: engineBase.href.replace(/\/$/, '') });
+        const player = new Engine({ ...options, ...software, wasmBaseUrl: engineBase.href.replace(/\/$/, '') });
         if ((media.groupTransport || media.startPaused) && opening) { volumes.set(player, player.getVolume()); player.setVolume(0); }
         return player;
       } });
@@ -522,7 +543,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   try {
     const selected = await openWebPlayback({ container: surface, presentationContainer: stage, signal,
       preferManifestEngine,
-      native: native && { ...native, url, metadata: { title }, textTracks },
+      native: !software && native ? { ...native, url, metadata: { title }, textTracks } : undefined,
       openEngine: async function openEngine(failure?: string): Promise<FilePlayback> {
         if (typeof input === 'string' && !media.extension) throw new Error('unsupported');
         const Engine = await loadPlaybackDecoder();
@@ -533,7 +554,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           if (media.audioIndex !== undefined) {
             initialAudioId = player.getStreams().find(stream => stream.mediaType === 'Audio' && stream.index === media.audioIndex)?.id;
           }
-          if (failure === undefined && !media.isLive && !media.isHls && media.extension !== 'mpd' && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
+          if (!software && failure === undefined && !media.isLive && !media.isHls && media.extension !== 'mpd' && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
             const id = player.getHybridAudioStreamId();
             if (id !== -1) embeddedIndex = initialAudioId !== undefined ? media.audioIndex : player.getStreams().find(stream => stream.id === id)?.index;
           }
@@ -577,7 +598,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           player.on(Engine.Events.ERROR, () => {
             if (lifetime.signal.aborted) return;
             if (opening) failedToOpen = true;
-            else onError(t('player:decoderFailed'));
+            else onError(file ? t('player:decoderFailed') : 'media-decoder');
           });
           presentation.activate();
           const volume = media.groupTransport || media.startPaused ? player.getVolume() : undefined;
@@ -592,7 +613,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           const video = player.isMSE() ? host.querySelector('video') ?? undefined : undefined;
           const manifest = adaptive
             ? await waitForMedia(player.getVideoList(), signal) : undefined;
-          if (failedToOpen) throw Error(t('player:decoderFailed'));
+          if (failedToOpen) throw Error(file ? t('player:decoderFailed') : 'media-decoder');
           opening = false;
           function bufferedSeconds() {
             if (video) {

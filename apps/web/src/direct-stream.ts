@@ -86,6 +86,18 @@ async function inspectPrefix(response: Response) {
   } finally { reader.releaseLock(); }
 }
 
+/** Bound probes even if the server ignores Range. A mislabeled movie must
+ * never be buffered in full by the playlist parser. */
+export async function confirmHls(url: string, signal: AbortSignal, fetcher: typeof fetch = fetch) {
+  const response = await fetcher(url, { headers: { Range: 'bytes=0-' + (probeBytes - 1) },
+    credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+  try {
+    signal.throwIfAborted();
+    if (response.status >= 400) throw Error('media-http-' + response.status);
+    return response.ok && await inspectPrefix(response) === 'm3u8';
+  } finally { await response.body?.cancel().catch(() => undefined); }
+}
+
 /** Some media servers expose a signed endpoint with no container name. Only
  * probe those endpoints, then let the player reopen the original signed URL. */
 export async function resolveDirectStream(stream: ParsedDirectStream, signal: AbortSignal,

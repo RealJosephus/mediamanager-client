@@ -84,6 +84,7 @@ pub struct PlaybackOptions {
     pub levels: PlaybackLevels,
     pub media_referrer: Option<String>,
     pub source_plugin_id: Option<String>,
+    pub local_recovery: Option<String>,
     pub presentation_delay: std::time::Duration,
     pub audio_delay_ms: f64,
     pub subtitle_delay_ms: f64,
@@ -456,6 +457,15 @@ impl<S> NativePlayer<S> {
         );
         if entry.protected {
             options.push_str(",foreground-mask-protected=yes");
+        }
+        // Only fixed, file-local options. Never accept arbitrary mpv flags or
+        // change the next title's decoder, audio route or format probing.
+        match entry.local_recovery.as_deref().unwrap_or_default() {
+            "" => {}
+            "software" => options.push_str(",hwdec=no"),
+            "stereo" => options.push_str(",audio-spdif=,audio-channels=stereo"),
+            "hls" => options.push_str(",demuxer=lavf,demuxer-lavf-format=hls"),
+            _ => return Err("Invalid playback recovery".into()),
         }
         if let Some(agent) = entry.source_plugin_id.as_deref().and_then(media_user_agent) {
             options.push_str(&format!(",user-agent={agent}"));

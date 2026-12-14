@@ -33,6 +33,8 @@ pub struct NetworkMedia {
     pub media_referrer: Option<String>,
     #[serde(rename = "sourcePluginId")]
     pub source_plugin_id: Option<String>,
+    #[serde(rename = "localRecovery")]
+    pub local_recovery: Option<String>,
     pub url: String,
     pub title: String,
     pub seconds: f64,

@@ -9,7 +9,7 @@ test("anonymous streams use the native network command while cached movies use t
   const direct = deviceVideoInput(televisionStream(address)!);
   assert.equal(direct.file, undefined);
   await direct.open!(surface);
-  assert.deepEqual(calls, [[address, "show", 0, false, false, "", ""]]);
+  assert.deepEqual(calls, [[address, "show", 0, false, false, {}]]);
   const cached = deviceVideoInput({ uri: "file:///cache/Local.mkv", name: "Local.mkv" });
   assert.equal(cached.file, "file:///cache/Local.mkv");
   assert.equal(cached.open, undefined);

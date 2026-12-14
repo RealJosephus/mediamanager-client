@@ -1,4 +1,5 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
+import { PlaybackRecovery } from '@mediamanager/app-state/playback-recovery';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { playbackFailure } from '@mediamanager/app-state/video';
 import { channelLabel, guideSections, programTags, programTime, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
@@ -199,49 +200,83 @@ function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId
   const [network, setNetwork] = useState<NetworkPlayback>();
   const [error, setError] = useState<ReturnType<typeof playbackFailure> | 'library:recordingError'>();
   useEffect(() => {
-    let active = true, stopped = false, started = false, lastReport = 0;
+    const recovery = new PlaybackRecovery();
+    const supported = ['application/vnd.apple.mpegurl'];
+    let active = true, started = false, lastReport = 0, generation = 0;
     let id: string | undefined, previous: PlaybackState | undefined;
+    let readTracks: Parameters<NetworkPlayback['observe']>[1] | undefined;
     let reports = Promise.resolve();
     function stop() {
-      if (!id || stopped) return;
-      stopped = true;
+      if (!id) return reports;
       const session = id, state = previous;
-      void reports.catch(() => {}).then(() => hub.update(session, 'stop', state?.time ?? position, state?.paused ?? true)).catch(() => {});
+      id = undefined;
+      reports = reports.catch(() => {}).then(() => hub.update(session, 'stop', state?.time ?? position, state?.paused ?? true)).catch(() => {});
+      return reports;
     }
     function failed(reason?: unknown) {
-      stop();
+      void stop();
       if (active) {
+        ++generation;
         setNetwork(undefined);
         const problem = playbackFailure(reason, !recording);
         setError(problem === 'library:playError' && recording ? 'library:recordingError' : problem);
       }
     }
-    const supported = ['application/vnd.apple.mpegurl'];
-    const opening = recording ? hub.prepare(channel.id, position, supported, true, { slotId })
-      : hub.prepareLiveChannel(slotId, channel.id, supported, true);
-    void opening.then(async stream => {
+    type Restore = Pick<NetworkPlayback, 'levels' | 'delays' | 'restoreAudio' | 'restoreSubtitle' | 'localRecovery'>;
+    async function open(from?: NetworkPlayback['stream'], restore: Restore = {}) {
+      const current = ++generation;
+      const cancelled = () => !active || current !== generation;
+      const start = previous?.time ?? position;
+      const stream = restore.localRecovery && from ? from : recording
+        ? await recovery.prepare(from, recoveryId => hub.prepare(channel.id, start, supported, true, {
+          slotId, recoveryId, preferredTier: from?.preferredTier, mediaSourceId: from?.mediaSourceId,
+          audioStreamIndex: restore.restoreAudio, subtitleStreamIndex: restore.restoreSubtitle,
+        }), cancelled)
+        : await hub.prepareLiveChannel(slotId, channel.id, supported, true);
       id = stream.id;
-      if (!active) { stop(); return; }
-      await hub.update(stream.id, 'opening', position, true);
-      if (!active) { stop(); return; }
-      setNetwork({ stream, position, refreshStream: hub.refreshStream, failed, observe(state) {
-        if (stopped || !active) return;
-        const now = Date.now(), changed = state.paused !== previous?.paused;
-        previous = state;
-        if (state.ended) { stop(); onClose.current(); return; }
-        if (started && !changed && now - lastReport < 10000) return;
-        const event = started ? 'progress' : 'start';
-        started = true; lastReport = now;
-        reports = reports.then(() => hub.update(stream.id, event, state.time, state.paused));
-        void reports.catch(failed);
-      } });
-    }).catch(failed);
+      if (cancelled()) { await stop(); return; }
+      if (!recording) await hub.update(id, 'opening', start, true);
+      if (cancelled()) { await stop(); return; }
+      if (!restore.localRecovery) started = false;
+      readTracks = undefined;
+      let retiring = false;
+      setNetwork({ ...restore, stream, position: start, paused: previous?.paused, refreshStream: hub.refreshStream,
+        failed(reason, delays, levels) {
+          if (cancelled() || retiring) return;
+          retiring = true;
+          const retry = recording && !recording.inProgress ? recovery.next(stream, reason, true) : undefined;
+          if (!retry) { failed(reason); return; }
+          void (async () => {
+            const tracks = await readTracks?.().catch(() => undefined);
+            if (retry.kind === 'source') await stop();
+            if (cancelled()) return;
+            await open(stream, { levels: levels ?? restore.levels, delays: delays ?? restore.delays,
+              restoreAudio: tracks?.audio ?? restore.restoreAudio ?? stream.audioIndex,
+              restoreSubtitle: tracks?.subtitle ?? restore.restoreSubtitle,
+              localRecovery: retry.kind === 'local' ? retry.mode : undefined });
+          })().catch(failed);
+        },
+        observe(state, tracks) {
+          if (!id || cancelled() || retiring) return;
+          const now = Date.now(), changed = state.paused !== previous?.paused;
+          previous = state;
+          readTracks = tracks;
+          if (state.ended) { void stop(); onClose.current(); return; }
+          recovery.observe(state.time, state.paused, now);
+          if (started && !changed && now - lastReport < 10000) return;
+          const event = started ? 'progress' : 'start';
+          started = true; lastReport = now;
+          reports = reports.then(() => hub.update(stream.id, event, state.time, state.paused));
+          void reports.catch(reason => { if (!cancelled() && !retiring) failed(reason); });
+        } });
+    }
+    void open().catch(failed);
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'background') { active = false; stop(); onClose.current(); }
     });
     return () => { active = false; subscription.remove(); stop(); };
   }, [hub, slotId, channel.id, position, recording]);
-  if (network) return <VideoPlayer item={{ uri: network.stream.url, name: 'name' in channel ? channel.name : channel.title }} network={network} insets={insets} close={close} />;
+  if (network) return <VideoPlayer key={network.stream.id + '/' + (network.localRecovery ?? '')} item={{ uri: network.stream.url, name: 'name' in channel ? channel.name : channel.title }} network={network} insets={insets} close={close} />;
   return <View style={insets} className="flex-1 bg-canvas gap-3">
     <Text accessibilityRole={error ? 'alert' : 'header'} className="text-ink text-xl">
       {typeof error === 'object' ? t('diagnostics:mediaHttp', error) : t(error ?? 'library:loading')}
