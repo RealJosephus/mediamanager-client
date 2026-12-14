@@ -494,6 +494,11 @@ export class ClientMediaStore {
   }
 
   async listCachedMedia(domain: MediaDomain, options: ListCachedMediaOptions = {}): Promise<CachedMediaRecord[]> {
+    const [order, ui] = await Promise.all([this.readPreference('collator_locale'), this.readPreference('ui_locale')]);
+    const locale = order && order !== 'follow-ui' ? order : ui && ui !== 'system' ? ui : undefined;
+    let collator: Intl.Collator;
+    const sort = { numeric: true, sensitivity: 'base' } as const;
+    try { collator = new Intl.Collator(locale, sort); } catch { collator = new Intl.Collator(undefined, sort); }
     const now = options.nowMs ?? this.#now();
     const includeExpired = options.includeExpired === true;
     const rows = includeExpired
@@ -501,16 +506,27 @@ export class ClientMediaStore {
           `SELECT slot_id, domain, item_id, title, premiere_date, latest_episode_aired_at,
                   provider_ids_json, payload_json, cached_at, ttl_ms
            FROM media_cache WHERE domain = ?1
-           ORDER BY COALESCE(latest_episode_aired_at, premiere_date) DESC, title ASC`,
+           ORDER BY COALESCE(latest_episode_aired_at, premiere_date) DESC, slot_id, item_id`,
           [domain],
         )
       : await this.#db.query(
           `SELECT slot_id, domain, item_id, title, premiere_date, latest_episode_aired_at,
                   provider_ids_json, payload_json, cached_at, ttl_ms
            FROM media_cache WHERE domain = ?1 AND (cached_at + ttl_ms) > ?2
-           ORDER BY COALESCE(latest_episode_aired_at, premiere_date) DESC, title ASC`,
+           ORDER BY COALESCE(latest_episode_aired_at, premiere_date) DESC, slot_id, item_id`,
           [domain, now],
         );
+    // Keep SQL's stable date and identifier order, reordering titles only within a date.
+    for (let start = 0; start < rows.length;) {
+      const date = rows[start]!.latest_episode_aired_at ?? rows[start]!.premiere_date;
+      let end = start + 1;
+      while (end < rows.length && (rows[end]!.latest_episode_aired_at ?? rows[end]!.premiere_date) === date) end++;
+      if (end > start + 1) {
+        const group = rows.slice(start, end).sort((a, b) => collator.compare(String(a.title), String(b.title)));
+        for (const [i, row] of group.entries()) rows[start + i] = row;
+      }
+      start = end;
+    }
     return rows.map(row => {
       const cachedAt = Number(row.cached_at);
       const ttlMs = Number(row.ttl_ms);

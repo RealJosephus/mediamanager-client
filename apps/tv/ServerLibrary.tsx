@@ -804,7 +804,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         <Action label={t('player:thirdPartyNotices')} press={notices} />
       </View>
     </View>;
-    return withMusic(<TVHome preferredRef={homeCard} lists={lists} hub={hub} plugins={plugins} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={error || notice}
+    return withMusic(<TVHome localePrefs={localePrefs} preferredRef={homeCard} lists={lists} hub={hub} plugins={plugins} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={error || notice}
       location={location} navigate={navigate} open={openCard} files={close} sources={() => { setSettingsTab('sources'); setSources(true); }}
       retry={() => void run(async () => { await hub.restorePersistedState(); return refreshSlots(hub); }, result => {
         applySlots(result); setRevision(value => value + 1);

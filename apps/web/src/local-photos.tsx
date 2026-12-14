@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PhotoFeed, Slide } from '@mediamanager/app-state/photos';
 import { localPhoto } from '@mediamanager/libmedia-custom/local-library';
-import { useMessages } from '@mediamanager/i18n/react';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { Icon } from './icon';
 import { Modal } from './modal';
 import { ChoiceMenu } from './selection-controls';
@@ -16,7 +16,7 @@ function album(files: readonly File[]) {
     return { file, path, directory: path.slice(0, Math.max(0, path.lastIndexOf('/'))),
       key: 'photo-' + i, id: String(i), title: file.name };
   });
-  const folders = [...new Set(entries.map(entry => entry.directory).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const folders = [...new Set(entries.map(entry => entry.directory).filter(Boolean))];
   function acquire(slide: Slide) {
     const file = files[Number(slide.id)]!;
     const imageUrl = URL.createObjectURL(file);
@@ -69,6 +69,8 @@ function PhotoGrid({ entries, select, root }: {
 export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: () => void) {
   const t = useMessages(), input = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null);
   const [collection, setCollection] = useState(() => album([]));
+  const { collator } = useDeviceFormats();
+  const folders = useMemo(() => [...collection.folders].sort(collator.compare), [collection, collator]);
   const [visible, show] = useState(false), [first, select] = useState<string>();
   const [folder, setFolder] = useState(''), [query, search] = useState('');
   const slides = useMemo(() => {
@@ -108,8 +110,8 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
       <div className="local-photo-actions">
         <input type="search" aria-label={t('player:searchPhotos')} placeholder={t('player:searchPhotos')} value={query}
           onChange={event => search(event.currentTarget.value)} />
-        {collection.folders.length > 0 && <ChoiceMenu<string> label={t('player:photoFolders')} hideLabel value={folder}
-          choices={[{ value: '', label: t('player:allPhotos') }, ...collection.folders.map(path => ({ value: path, label: path }))]}
+        {folders.length > 0 && <ChoiceMenu<string> label={t('player:photoFolders')} hideLabel value={folder}
+          choices={[{ value: '', label: t('player:allPhotos') }, ...folders.map(path => ({ value: path, label: path }))]}
           onChange={setFolder} />}
       </div>
       <PhotoGrid entries={slides} root={root} select={select} />

@@ -74,11 +74,11 @@ export function adjacentMedia(items: readonly CachedMedia[], removed: string) {
   return index < 0 ? items[0]?.uri : items[index + 1]?.uri ?? items[index - 1]?.uri;
 }
 
-export function mediaLibrary(files: readonly { uri: string; isDirectory: boolean }[], kind: MediaKind): CachedMedia[] {
+export function mediaLibrary(files: readonly { uri: string; isDirectory: boolean }[], kind: MediaKind, order = titleOrder): CachedMedia[] {
   const items: CachedMedia[] = [];
   for (const { uri, isDirectory } of files) {
     const name = mediaName(uri, kind);
     if (!isDirectory && name) items.push({ uri, name });
   }
-  return items.sort((left, right) => titleOrder.compare(left.name, right.name) || left.uri.localeCompare(right.uri));
+  return items.sort((left, right) => order.compare(left.name, right.name) || left.uri.localeCompare(right.uri));
 }

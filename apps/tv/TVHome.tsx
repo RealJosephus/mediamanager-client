@@ -21,6 +21,7 @@ import type { openLibrary } from './library';
 type Page = CatalogRoute | 'libraries' | 'settings';
 export type HomeLocation = { path: Page[]; selection?: string };
 type Props = {
+  localePrefs: ReturnType<typeof import('@mediamanager/app-state/preferences').useLocalePreferences>;
   plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
   preferredRef: TVCardActions['preferredRef'];
   lists: ReturnType<typeof useListNavigation>;
@@ -203,7 +204,7 @@ export function TVHome(props: Props) {
         <Action label={t('home:retry')} press={props.retry} />
         <Action label={t('home:reconnect')} press={() => props.reconnect(slot)} />
       </View>)}
-      {page === 'settings' ? home.template && <TVHomeSettings hub={hub} home={home} hero={hero} close={() => navigate({ path: [] })} />
+      {page === 'settings' ? home.template && <TVHomeSettings hub={hub} home={home} hero={hero} localePrefs={props.localePrefs} close={() => navigate({ path: [] })} />
         : page === 'libraries' ? <ScrollView contentContainerStyle={{ gap: 16, padding: 8 }}>
           <Text accessibilityRole="header" className="text-ink text-4xl">{t('home:library')}</Text>
           {merged && <View className="flex-row flex-wrap gap-3">

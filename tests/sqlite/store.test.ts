@@ -170,6 +170,13 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   });
   const cachedSeries = await store.listCachedMedia('series');
   assert.deepEqual(cachedSeries.map(c => c.itemId), ['s1', 's2']);
+  await store.writePreference('collator_locale', 'sv-SE');
+  for (const title of ['Zebra 10', 'Zebra 2', '\u00c4lg']) {
+    await store.upsertCachedMedia({ ...cachedSeries[0]!, itemId: title, title });
+  }
+  assert.deepEqual((await store.listCachedMedia('series')).map(row => row.itemId), ['s1', 'Zebra 2', 'Zebra 10', '\u00c4lg', 's2']);
+  await store.writePreference('collator_locale', 'de-DE');
+  assert.deepEqual((await store.listCachedMedia('series')).map(row => row.itemId), ['\u00c4lg', 's1', 'Zebra 2', 'Zebra 10', 's2']);
 
   // Deleting a connection slot cleans up its cached catalog and watch progress.
   await store.deleteConnectionSlot('slot-home');

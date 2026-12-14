@@ -1,6 +1,9 @@
+import { mediaOrder } from '@mediamanager/i18n/react';
+
 // The drag data store is readable only during the drop event. Capture all
 // top-level entries synchronously before traversing any of their directories.
 export async function droppedFiles(data: DataTransfer, signal: AbortSignal) {
+  const order = mediaOrder();
   signal.throwIfAborted();
   const entries = Array.from(data.items).filter(item => item.kind === 'file').map(item => item.webkitGetAsEntry?.());
   if (!entries.some(entry => entry?.isDirectory)) return { files: Array.from(data.files), directory: false };
@@ -30,7 +33,7 @@ export async function droppedFiles(data: DataTransfer, signal: AbortSignal) {
       if (!page.length) break;
       children.push(...page);
     }
-    children.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    children.sort((a, b) => order.compare(a.name, b.name));
     for (const child of children) await visit(child, path);
   }
   for (const [index, entry] of entries.entries()) {

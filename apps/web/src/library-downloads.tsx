@@ -1,6 +1,5 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { i18n } from '@mediamanager/i18n';
-import { useMessages } from '@mediamanager/i18n/react';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-source';
@@ -27,10 +26,10 @@ export function downloadableEdition(movie: LibraryMovie): DownloadItem | undefin
     chapters: version.chapters.map(({ start, title }) => ({ start, title })) };
 }
 
-function byteSize(bytes: number) {
+function formatBytes(bytes: number, locale: string) {
   const unit = bytes >= 1e9 ? 'gigabyte' : bytes >= 1e6 ? 'megabyte' : bytes >= 1e3 ? 'kilobyte' : 'byte';
   const scale = { gigabyte: 1e9, megabyte: 1e6, kilobyte: 1e3, byte: 1 }[unit];
-  return new Intl.NumberFormat(i18n.language, { style: 'unit', unit, maximumFractionDigits: 1 }).format(bytes / scale);
+  return new Intl.NumberFormat(locale, { style: 'unit', unit, maximumFractionDigits: 1 }).format(bytes / scale);
 }
 
 export function LibraryDownloads({ source, playback, slots, slot, choose, close, startFailed, settings }: {
@@ -38,6 +37,8 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   source: Source; playback?: LibraryPlaybackBackend; slots: readonly ConnectionSlot[]; slot: ConnectionSlot; choose(slotId: string): void; close(): void; startFailed: boolean;
 }) {
   const t = useMessages();
+  const { formatLocale } = useDeviceFormats();
+  const byteSize = (value: number) => formatBytes(value, formatLocale);
   const [entries, setEntries] = useState<DownloadEntry[]>();
   const [playing, setPlaying] = useState<{ file?: File; item: DownloadItem }>();
   const [error, setError] = useState(false);

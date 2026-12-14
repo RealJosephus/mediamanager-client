@@ -61,6 +61,7 @@ export function useLocalePreferences(store: PreferenceStore | null | undefined) 
     cjkGlyphVariant,
     failed,
     values: {
+      ready: uiLocale.loaded && formatLocale.loaded && collatorLocale.loaded && cjkGlyphVariant.loaded && hourCycle.loaded,
       uiLocale: uiLocale.value,
       formatLocale: formatLocale.value,
       hourCycle: hourCycle.value,

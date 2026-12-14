@@ -28,11 +28,11 @@ function cleanupOrphanDownloads(dir: Directory, entries: readonly (Directory | F
   }
 }
 
-export function listMedia(kind: MediaKind) {
+export function listMedia(kind: MediaKind, collator?: Intl.Collator) {
   const dir = directory(kind);
   const entries = dir.list();
   cleanupOrphanDownloads(dir, entries, kind);
-  return mediaLibrary(entries.map(entry => ({ uri: entry.uri, isDirectory: entry instanceof Directory })), kind);
+  return mediaLibrary(entries.map(entry => ({ uri: entry.uri, isDirectory: entry instanceof Directory })), kind, collator);
 }
 
 function findCachedFile(kind: MediaKind, uri: string) {

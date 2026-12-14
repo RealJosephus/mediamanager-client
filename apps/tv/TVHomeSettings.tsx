@@ -2,7 +2,7 @@ import { useVideoPreferences, deviceVideoOptions } from '@mediamanager/app-state
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
 import { segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved,
   useHomeEditor, viewChanges } from '@mediamanager/app-state/home-editor';
-import { useLocalePreferences, type usePreference } from '@mediamanager/app-state/preferences';
+import type { useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
@@ -15,14 +15,14 @@ type Panel = 'sections' | 'libraries' | 'display' | 'language';
 type Editor = ReturnType<typeof useHomeEditor>;
 type Confirmation = { text: string; label: string; confirm(): void };
 
-export function TVHomeSettings({ hub, home, hero, close }: {
+export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
+  localePrefs: ReturnType<typeof useLocalePreferences>;
   hub: HomeClient & import('@mediamanager/app-state/preferences').PreferenceStore; home: LibraryHome; hero: ReturnType<typeof usePreference<'hero_enabled'>>; close(): void;
 }) {
   const t = useMessages(), [selected, select] = useState(home.template!.slot.slotId);
   const account = home.accounts.find(row => row.slot.slotId === selected) ?? home.template!;
   const [panel, setPanel] = useState<Panel>('sections'), [dirty, setDirty] = useState(false);
   const local = useVideoPreferences(hub, true);
-  const localePrefs = useLocalePreferences(hub);
   const [confirmation, ask] = useState<Confirmation>();
   const controller = useHomeEditor(hub, home, account);
   const { editor, error, saving, saved } = controller;

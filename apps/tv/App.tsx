@@ -1,4 +1,4 @@
-import { useMessages } from '@mediamanager/i18n/react';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { formatNumber } from '@mediamanager/i18n';
 import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import "./global.css";
@@ -64,6 +64,7 @@ function MediaGrid({ items, kind, returnTo, open, manage }: {
 
 export function App() {
   const t = useMessages();
+  const { collator, formatLocale } = useDeviceFormats();
   const { width, height } = useWindowDimensions();
   const insets = { paddingHorizontal: width * 68 / 1920, paddingVertical: height * 48 / 1080 };
   const [screen, setScreen] = useState<Screen>({ kind: "server-library" });
@@ -84,13 +85,13 @@ export function App() {
   const download = useRef<AbortController | null>(null);
   const refresh = useCallback(() => {
     try {
-      setItems(listMedia(kind));
+      setItems(listMedia(kind, collator));
       setError("");
     } catch {
       setItems([]);
       setError(t('player:cacheUnavailable'));
     }
-  }, [kind, t]);
+  }, [kind, t, collator]);
   useEffect(() => {
     refresh();
     const subscription = AppState.addEventListener("change", state => { if (state === "active") refresh(); });
@@ -186,7 +187,7 @@ export function App() {
   if (screen.kind === "confirm") return <View style={insets} className="flex-1 bg-canvas justify-center gap-5">
     <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t('player:cacheConfirm')}</Text>
     <Text numberOfLines={3} className="text-ink text-2xl">{screen.version.name}</Text>
-    <Text className="text-secondary text-lg">{t('player:cacheSize', { size: formatNumber(screen.version.size) })}</Text>
+    <Text className="text-secondary text-lg">{t('player:cacheSize', { size: formatNumber(screen.version.size, formatLocale) })}</Text>
     {error ? <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text> : null}
     <View className="flex-row gap-4">
       <Action label={t('common:cancel')} preferred press={back} />
