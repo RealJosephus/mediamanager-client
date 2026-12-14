@@ -100,7 +100,11 @@ public final class SurfaceActivity extends Activity {
                 surface.setLayoutParams(new FrameLayout.LayoutParams(stage.getWidth() / 2, stage.getHeight() / 2, Gravity.CENTER));
                 break;
             case "Document":
+                surface.setDocumentLabel("Unnamed file");
                 surface.openDocument(document);
+                if (!"Unnamed file".equals(status().optString("title"))) throw new IllegalStateException("Missing document label");
+                surface.setDocumentLabel("Local file");
+                if (!"Local file".equals(status().optString("title"))) throw new IllegalStateException("Stale document label");
                 surface.openDocument(document);
                 observeDocument(0);
                 return;

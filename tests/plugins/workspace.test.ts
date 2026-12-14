@@ -312,9 +312,12 @@ test('subscriptions are opt-in, survive a bad refresh and restore before the fir
   const cached = await storage('default').get(key);
   assert.ok(cached);
   body = '<html>offline</html>';
-  await assert.rejects(session.executeAction('subscription'), /Invalid response/);
+  await assert.rejects(session.executeAction('subscription'), { name: 'WorkspaceMessage', message: /Invalid response/ });
   body = '! Title: EasyList\n||reject.example^';
   await assert.rejects(session.executeAction('subscription'), /Compilation failed/);
+  const afterFailure = (await session.getSnapshot()).controls!.panel!;
+  assert.doesNotMatch(JSON.stringify(afterFailure), /Compilation failed/);
+  assert.match(JSON.stringify(afterFailure), /Could not update filters/);
   assert.equal(await storage('default').get(key), cached);
   const page = await session.executeAction('panel', {});
   const toggle = page.controls!.leading!.find(button => button.id === 'toggleFilter')!;

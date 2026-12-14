@@ -1,4 +1,8 @@
 {
+  "openFailed": "ワークスペースを開けませんでした。",
+  "updateFailed": "ワークスペースを更新できませんでした。",
+  "actionFailed": "このページで操作を完了できませんでした。",
+  "pluginFailed": "ワークスペースプラグインの設定を変更できませんでした。",
   "discardQuestion": "未保存の変更を破棄しますか？",
   "discard": "破棄",
   "address": "検索またはアドレスを入力",

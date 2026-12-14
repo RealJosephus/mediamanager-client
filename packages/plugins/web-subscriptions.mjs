@@ -1,4 +1,4 @@
-import { localize, localTimestamp } from './localize.mjs';
+import { workspaceMessage, localize, localTimestamp } from './localize.mjs';
 import messages from './subscriptions-labels.mjs';
 // Rule text is fetched only for subscriptions chosen by the user. Cached data
 // is workspace-wide and contains no visited URLs or profile exceptions.
@@ -32,23 +32,23 @@ export async function subscriptions(context) {
   }
 
   async function change(ids, remove) {
-    if (busy) throw Error(tr('A subscription is already updating'));
+    if (busy) throw workspaceMessage(tr('A subscription is already updating'));
     busy = true;
     failure = '';
     try {
       const updated = { ...cache };
       for (const id of ids) {
         const source = sources.find(item => item.id === id);
-        if (!source) throw Error(tr('Unknown filter subscription'));
+        if (!source) throw workspaceMessage(tr('Unknown filter subscription'));
         if (remove) {
           delete updated[id];
           continue;
         }
-        if (!context.fetch) throw Error(tr('Subscription downloads unavailable'));
+        if (!context.fetch) throw workspaceMessage(tr('Subscription downloads unavailable'));
         const reply = await context.fetch(source.url);
-        if (!reply.ok) throw Error(source.title + ' · HTTP ' + reply.status);
+        if (!reply.ok) throw workspaceMessage(source.title + ' · HTTP ' + reply.status);
         const body = await reply.text();
-        if (!valid(source, body)) throw Error(tr('Invalid response for {name}', { name: source.title }));
+        if (!valid(source, body)) throw workspaceMessage(tr('Invalid response for {name}', { name: source.title }));
         updated[id] = { body, updated: Date.now() };
         if (closed) return;
       }
@@ -65,7 +65,7 @@ export async function subscriptions(context) {
       cache = updated;
       schedule();
     } catch (reason) {
-      failure = String(reason);
+      failure = reason?.name === 'WorkspaceMessage' ? reason.message : tr('Could not update filters');
       next = Date.now() + retry;
       throw reason;
     } finally { busy = false; }
@@ -79,8 +79,8 @@ export async function subscriptions(context) {
     }
     if (Object.keys(cache).length) count = (await engine.setFilterRules(lists(cache))).ruleCount;
     schedule();
-  } catch (error) {
-    failure = String(error);
+  } catch {
+    failure = tr('Could not update filters');
     next = Date.now() + retry;
   }
 
@@ -91,7 +91,7 @@ export async function subscriptions(context) {
       }
     },
     async update(id, remove) {
-      if (remove && !id) throw Error(tr('Choose a subscription'));
+      if (remove && !id) throw workspaceMessage(tr('Choose a subscription'));
       await change(id ? [id] : Object.keys(cache), remove);
     },
     snapshot() {
@@ -110,7 +110,7 @@ export function subscriptionPanel(filters, preferences) {
   const { count, sources, failure, busy } = filters;
   const title = busy ? tr('Updating filters…') : tr('Content filters · {count} rules', { count: count.toLocaleString(preferences.formatLocale ?? preferences.locale) });
   actions.push(button('subscription', tr('Update now'), {}, { disabled: busy || !sources.some(source => source.updated) }));
-  if (failure) rows.push({ key: 'error', title: tr('Could not update filters'), detail: failure, actions: [] });
+  if (failure) rows.push({ key: 'error', title: tr('Could not update filters'), detail: failure === tr('Could not update filters') ? '' : failure, actions: [] });
   for (const item of sources) {
     const { id, updated } = item;
     const action = updated ? button('subscription', tr('Unsubscribe'), { id, remove: true }, { disabled: busy }) :

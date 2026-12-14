@@ -1,4 +1,4 @@
-import { pluginLabel } from '@mediamanager/i18n';
+import { headsetNotice, message as localText, pluginLabel } from '@mediamanager/i18n';
 import { PlayerPanels } from './player-panels';
 import { playbackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
@@ -97,7 +97,7 @@ export function NativePlayerApp() {
     let active = true;
     void nativeWorkspaces(nativeHost).then(result => {
       if (active && result) { setCatalog(result); setEntries(result.list()); }
-    }, reason => { if (active) setError(String(reason)); });
+    }, () => { if (active) setError(localText('workspace:openFailed')); });
     return () => { active = false; };
   }, []);
   useEffect(() => { if (!state.title) setImmersive(false); }, [state.title]);
@@ -116,8 +116,8 @@ export function NativePlayerApp() {
           if (libraryOpen && next.title && !download) setLibraryOpen(false);
         }
         if (active && libraryOpen === undefined) setLibraryOpen(!next?.title);
-      } catch (reason) {
-        if (active) { setError(String(reason)); if (libraryOpen === undefined) setLibraryOpen(true); }
+      } catch {
+        if (active) { setError(localText('player:stateUnavailable')); if (libraryOpen === undefined) setLibraryOpen(true); }
       }
       if (active) timer = window.setTimeout(poll, libraryOpen ? 750 : 200);
     };
@@ -127,7 +127,11 @@ export function NativePlayerApp() {
 
   async function command(name: string, args?: Record<string, unknown>) {
     try { setError(''); setState(await panelCommand<Status>(name, args)); return true; }
-    catch (reason) { setError(String(reason)); return false; }
+    catch {
+      setError(name === 'choose_file' ? localText('diagnostics:documentUnavailable')
+        : name === 'stop' ? localText('diagnostics:stopFailed') : localText('player:levelFailed'));
+      return false;
+    }
   }
   async function toggle() {
     if (state.ended) await command('seek', { seconds: 0 });
@@ -135,7 +139,7 @@ export function NativePlayerApp() {
   }
   const full = useCallback(async (enabled: boolean) => {
     try { await panelCommand<Status>('fullscreen', { enabled }); setImmersive(enabled); }
-    catch (reason) { setError(String(reason)); }
+    catch { setError(localText('diagnostics:fullscreenFailed')); }
   }, []);
   useBackAction('files', libraryOpen === false && !workspace ? () => enterLibrary(false) : undefined);
   async function stopOrReturn() {
@@ -148,7 +152,7 @@ export function NativePlayerApp() {
       setState({ title: null, time: 0, duration: 0, paused: true, ended: false, safeAreaPixels: state.safeAreaPixels });
       setError('');
       setDownload(undefined);
-    } catch (reason) { setError(String(reason)); }
+    } catch { setError(localText('workspace:restoreFailed')); }
     finally { setSwitching(false); }
   }
   useBackAction('stage', download || !libraryOpen && state.title && !workspace ? stopOrReturn : undefined);
@@ -163,7 +167,7 @@ export function NativePlayerApp() {
       setState(previous => ({ title: null, time: 0, duration: 0, paused: true, ended: false, safeAreaPixels: previous.safeAreaPixels }));
       setConnectOnEntry(connect);
       setLibraryOpen(true);
-    } catch (reason) { setError(String(reason)); }
+    } catch { setError(localText('diagnostics:stopFailed')); }
     finally { setSwitching(false); }
   }
   const photos = useLocalPhotos(setError);
@@ -181,8 +185,8 @@ export function NativePlayerApp() {
     setSwitching(true);
     try {
       const next = await panelCommand<Status>('choose_file', { audioOnly });
-      if (next.title) { setState(next); setLibraryOpen(false); }
-    } catch (reason) { setError(String(reason)); }
+      if (next.title) { setError(''); setState(next); setLibraryOpen(false); }
+    } catch { setError(localText('diagnostics:documentUnavailable')); }
     finally { setSwitching(false); }
   };
   const nativeShellActions = {
@@ -217,8 +221,9 @@ export function NativePlayerApp() {
       await invoke('open_network', { media: { url: stream.url, title: stream.title, seconds: 0, paused: false } });
       const next = await readPanelStatus<Status>();
       if (next) setState(next);
+      setError('');
       setLibraryOpen(false);
-    } catch (reason) { setError(String(reason)); }
+    } catch { setError(localText('diagnostics:networkFailed')); }
     finally { setSwitching(false); }
   }} />
   <main className="app native-library" hidden={!libraryActive} inert={!libraryActive} style={libraryActive ? safeArea : { display: 'none' }}>
@@ -275,7 +280,7 @@ export function NativePlayerApp() {
         open={openWorkspace} onChange={setEntries} onError={setError} />}
       {files}
     </header>}
-    {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
+    {(error || state.notice) && <p className="native-error" role="alert">{error || headsetNotice(state.notice)}</p>}
     {state.title && <Transport wake={wake} hide={state.keepControlsVisible ? wake : hide} levels={levels} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
       chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void stopOrReturn()} />}

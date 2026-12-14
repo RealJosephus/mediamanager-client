@@ -66,6 +66,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private String outputNotice;
     private String documentError;
     private String title;
+    private String documentLabel = "MediaManager";
     private double resumeTime;
     private double audioDelayMs, subtitleDelayMs;
     private double playbackRate = 1, volume = 100;
@@ -176,6 +177,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         scheduleTvCheck();
     }
 
+    public void setDocumentLabel(String label) {
+        if (label != null && !label.isEmpty()) documentLabel = label;
+    }
+
     /** Opens the URI granted by Android's document picker. A provider can supply a file or a pipe. */
     public void openDocument(Uri uri) {
         openDocument(uri, -1, -1);
@@ -207,7 +212,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         audioDelayMs = audioMs;
         subtitleDelayMs = subtitleMs;
         restoreLevels(levels);
-        title = "Local media";
+        title = "";
         source = null;
         documentError = null;
         outputNotice = null;
@@ -254,7 +259,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 if (!name.isEmpty()) return name;
             }
         } catch (RuntimeException error) { request.throwIfCanceled(); }
-        return "Local media";
+        return "";
     }
 
     private void cancelOpening() {
@@ -373,14 +378,14 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 android.util.Log.i("MMPlayback", "GPU dropped frames in two consecutive windows: " + state);
                 String transfer = state.optString("transfer");
                 if (hasDolbyVision(state)) {
-                    outputNotice = "Dolby Vision needs GPU color mapping for this movie.";
+                    outputNotice = "dolby-mapping";
                     tvOutput.restored();
                 } else if (!protectedSource && Build.VERSION.SDK_INT >= 24 && !"pq".equals(transfer) && !"hlg".equals(transfer))
                     compareTvOutputs();
                 else if (supportsDirectTransfer(display, transfer))
                     reopenOnOutput(true);
                 else {
-                    outputNotice = "This display needs GPU tone mapping for the movie.";
+                    outputNotice = "tone-mapping";
                     tvOutput.restored();
                 }
             } else if (change == TvVideoOutputPolicy.Change.RESTORE_GPU) {
@@ -432,7 +437,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 colorCheck = null;
                 android.util.Log.i("MMPlayback", "Automatic surface comparison: " + reason);
                 resumeTime = anchor;
-                outputNotice = accepted ? null : reason + ".";
+                outputNotice = accepted ? null : reason;
                 if (!accepted) {
                     restoreGpu();
                     return;
@@ -481,7 +486,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     private void openFailed(Exception error) {
         if (directVideo && tvOutput != null && tvOutput.automaticDirect()) {
-            outputNotice = "Direct playback failed: " + error;
+            outputNotice = "direct-failed";
             restoreGpu();
         } else {
             documentError = error.toString();
@@ -513,7 +518,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         state.put("videoShaderTier", shaderTier);
         if (outputNotice != null && tvOutput.preference() == TvVideoOutputPolicy.Mode.AUTO) state.put("outputNotice", outputNotice);
         if (colorCheck != null) state.put("paused", paused);
-        return state.put("title", title == null ? JSONObject.NULL : title);
+        String display = document != null && "".equals(title) ? documentLabel : title;
+        return state.put("title", display == null ? JSONObject.NULL : display);
     }
     public String statistics() {
         requireOpen();

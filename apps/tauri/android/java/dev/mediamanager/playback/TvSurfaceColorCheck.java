@@ -16,7 +16,7 @@ final class TvSurfaceColorCheck implements Runnable {
 
     private final Handler main;
     private final Player player;
-    private final Runnable timeout = () -> complete(false, "Timed out waiting for a settled video frame");
+    private final Runnable timeout = () -> complete(false, "frame-timeout");
     private int[] reference;
     private boolean settled, closed;
 
@@ -75,12 +75,12 @@ final class TvSurfaceColorCheck implements Runnable {
                             if (!closed) start();
                         } else {
                             boolean matches = TvVideoOutputPolicy.matchColors(reference, pixels);
-                            complete(matches, matches ? "Matched the GPU frame" : "Direct colors differ from the GPU frame");
+                            complete(matches, matches ? "matched" : "color-mismatch");
                         }
-                    } catch (RuntimeException error) { complete(false, error.toString()); }
+                    } catch (RuntimeException error) { complete(false, "check-failed"); }
                     finally { bitmap.recycle(); }
                 }, main);
             } catch (RuntimeException error) { bitmap.recycle(); throw error; }
-        } catch (RuntimeException error) { complete(false, error.toString()); }
+        } catch (RuntimeException error) { complete(false, "check-failed"); }
     }
 }

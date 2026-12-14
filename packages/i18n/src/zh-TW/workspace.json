@@ -1,4 +1,8 @@
 {
+  "openFailed": "無法開啟工作區。",
+  "updateFailed": "無法更新工作區。",
+  "actionFailed": "無法在此頁面上完成操作。",
+  "pluginFailed": "無法更改工作區外掛設定。",
   "discardQuestion": "放棄未儲存的更改？",
   "discard": "放棄",
   "address": "搜尋或輸入網址",

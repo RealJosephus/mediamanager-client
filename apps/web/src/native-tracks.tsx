@@ -1,4 +1,4 @@
-import { mediaTrackLabel } from '@mediamanager/i18n';
+import { mediaTrackLabel, message as localText } from '@mediamanager/i18n';
 import { applyDecoderTracks, useMessages } from '@mediamanager/i18n/react';
 import { nativeRenditions, type NativeManifest } from '@mediamanager/app-state/renditions';
 import { invoke } from '@tauri-apps/api/core';
@@ -73,7 +73,7 @@ export function NativeTrackMenus({ revision, media, onRead }: {
         if (current) initialized.current = true;
       }
       if (current && list.revision === revision) onRead(list);
-    }).catch(reason => { if (current) setError(String(reason)); });
+    }).catch(() => { if (current) setError(localText('player:stateUnavailable')); });
     return () => { current = false; active.current = false; };
   }, [revision, attempt, onRead]);
 
@@ -84,7 +84,7 @@ export function NativeTrackMenus({ revision, media, onRead }: {
       await invoke('select_playback_track', { revision, kind, id });
       const list = await invoke<PlaybackTracks>('playback_tracks');
       if (active.current && list.revision === revision) onRead(list);
-    } catch (reason) { if (active.current) setError(String(reason)); }
+    } catch { if (active.current) setError(localText('library:trackError')); }
     finally { if (active.current) setBusy(false); }
   }
   const tracks = media?.tracks ?? [];

@@ -11,7 +11,9 @@ export interface ProviderStart {
   canExtract?: boolean;
 }
 
-type Message = { id: number; method: string; args: unknown[] } | { reply: number; value?: unknown; error?: string };
+type Message = { id: number; method: string; args: unknown[] } | {
+  reply: number; value?: unknown; error?: string; workspaceMessage?: boolean;
+};
 
 // Each direction has its own request IDs. Calls may issue service requests while
 // awaiting a response, including aborts during a download or a device sign-in.
@@ -32,11 +34,15 @@ export function providerChannel(port: MessagePort, handle: (method: string, args
     if ('reply' in data) {
       const callback = pending.get(data.reply);
       pending.delete(data.reply);
-      if (data.error !== undefined) callback?.reject(Error(data.error));
-      else callback?.resolve(data.value);
+      if (data.error !== undefined) {
+        const error = Error(data.error);
+        if (data.workspaceMessage === true) error.name = 'WorkspaceMessage';
+        callback?.reject(error);
+      } else callback?.resolve(data.value);
     } else {
       void handle(data.method, data.args).then(value => send({ reply: data.id, value })).catch(error =>
-        send({ reply: data.id, error: error instanceof Error ? error.message : 'response' }));
+        send({ reply: data.id, error: error instanceof Error ? error.message : 'response',
+          workspaceMessage: error instanceof Error && error.name === 'WorkspaceMessage' }));
     }
   };
   return {

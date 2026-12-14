@@ -1,4 +1,8 @@
 {
+  "openFailed": "无法打开工作区。",
+  "updateFailed": "无法更新工作区。",
+  "actionFailed": "无法在此页面上完成操作。",
+  "pluginFailed": "无法更改工作区插件设置。",
   "discardQuestion": "放弃未保存的更改？",
   "discard": "放弃",
   "address": "搜索或输入网址",

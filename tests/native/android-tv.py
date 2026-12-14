@@ -248,7 +248,7 @@ try:
     if changed:
         assert "Automatic surface comparison:" in policy_log, policy_log
         if max(abs(x - y) for x, y in zip(system_pixel, decoded_palette[2])) >= 30:
-            assert observed["statistics"]["output"] == "gpu-next" and "Direct colors differ" in observed.get("outputNotice", ""), observed
+            assert observed["statistics"]["output"] == "gpu-next" and observed.get("outputNotice") == "color-mismatch", observed
     else:
         assert observed["statistics"]["output"] == "gpu-next"
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_UP")

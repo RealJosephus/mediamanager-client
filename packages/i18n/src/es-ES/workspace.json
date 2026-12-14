@@ -1,4 +1,8 @@
 {
+  "openFailed": "No se pudo abrir el espacio de trabajo.",
+  "updateFailed": "No se pudo actualizar el espacio de trabajo.",
+  "actionFailed": "No se pudo completar la acción en esta página.",
+  "pluginFailed": "No se pudo cambiar la configuración del complemento del espacio de trabajo.",
   "discardQuestion": "¿Descartar los cambios sin guardar?",
   "discard": "Descartar",
   "address": "Buscar o introducir una dirección",

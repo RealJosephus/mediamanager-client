@@ -1,4 +1,8 @@
 {
+  "openFailed": "Der Arbeitsbereich konnte nicht geöffnet werden.",
+  "updateFailed": "Der Arbeitsbereich konnte nicht aktualisiert werden.",
+  "actionFailed": "Die Aktion konnte auf dieser Seite nicht abgeschlossen werden.",
+  "pluginFailed": "Die Einstellungen des Arbeitsbereich-Plugins konnten nicht geändert werden.",
   "discardQuestion": "Ungespeicherte Änderungen verwerfen?",
   "discard": "Verwerfen",
   "address": "Suchen oder Adresse eingeben",

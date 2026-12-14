@@ -1,4 +1,4 @@
-import { localize } from './localize.mjs';
+import { workspaceMessage, localize } from './localize.mjs';
 import messages from './site-labels.mjs';
 import { subscriptions, subscriptionPanel } from './web-subscriptions.mjs';
 
@@ -10,7 +10,7 @@ export async function siteWorkspace(site, context) {
   const tr = localize(messages, context.locale);
   const profileName = row => row.builtInDefault ? tr('Default') : row.ephemeral ? tr('Private') : row.label;
   const { storage, webEngine: engine } = context;
-  if (!engine) throw Error(tr('This site requires a web engine'));
+  if (!engine) throw workspaceMessage(tr('This site requires a web engine'));
   const filters = await subscriptions(context);
   let profiles = await engine.listProfiles();
   const saved = await storage.get('profile');
@@ -28,13 +28,13 @@ export async function siteWorkspace(site, context) {
   }
 
   async function visit(input, replace = false) {
-    if (disposed) throw Error(tr('Site closed'));
+    if (disposed) throw workspaceMessage(tr('Site closed'));
     const url = site.layout(input, mode());
     if (!tab || tab.crashed || replace) {
       const next = await engine.openTab({ profileId: profile.profileId, url, contentMode: mode(), originalPage: original });
       try {
         if (tab) await engine.closeTab(tab.tabId);
-        if (disposed) throw Error(tr('Site closed'));
+        if (disposed) throw workspaceMessage(tr('Site closed'));
       } catch (reason) { await engine.closeTab(next.tabId); throw reason; }
       tab = next;
     } else tab = await engine.navigateTab(tab.tabId, url);
@@ -47,7 +47,7 @@ export async function siteWorkspace(site, context) {
     const value = () => restore !== undefined ? String(original) : override ?? 'auto';
     if (restore !== undefined) original = restore;
     else if (layouts.includes(layout) || layout === 'auto') override = layout === 'auto' ? undefined : layout;
-    else throw Error(tr('Unsupported site layout'));
+    else throw workspaceMessage(tr('Unsupported site layout'));
     try {
       await engine.setProfileValue(profile.profileId, key, value());
       await visit(tab?.url ?? home(), true);
@@ -60,7 +60,7 @@ export async function siteWorkspace(site, context) {
 
   async function selectProfile(id) {
     const next = profiles.find(row => row.profileId === id);
-    if (!next || (!next.builtInDefault && !next.ephemeral && !engine.namedProfiles)) throw Error(tr('Unknown profile'));
+    if (!next || (!next.builtInDefault && !next.ephemeral && !engine.namedProfiles)) throw workspaceMessage(tr('Unknown profile'));
     if (next.profileId !== profile.profileId) {
       await engine.hibernateInactiveProfiles(id);
       tab = undefined;
@@ -152,7 +152,7 @@ export async function siteWorkspace(site, context) {
   await visit(site.initialMedia ? site.address(site.initialMedia, mode()) : home());
   return {
     async getSnapshot() {
-      if (disposed) throw Error(tr('Site closed'));
+      if (disposed) throw workspaceMessage(tr('Site closed'));
       filters?.tick();
       if (tab && !tab.crashed && !panel) {
         const { view, popups } = await engine.readTab(tab.tabId);
@@ -163,14 +163,14 @@ export async function siteWorkspace(site, context) {
       return snapshot();
     },
     async executeAction(id, input = {}) {
-      if (disposed) throw Error(tr('Site closed'));
+      if (disposed) throw workspaceMessage(tr('Site closed'));
       if (Object.hasOwn(links(), id)) await visit(links()[id]);
       else if (id === 'go') await visit(site.address(String(input.query ?? ''), mode()));
       else if (id === 'dismiss') panel = undefined;
       else if (id === 'profiles') panel = 'profiles';
       else if (id === 'choose' && panel === 'profiles') await selectProfile(input.id);
       else if (id === 'delete' && panel === 'profiles') {
-        if (input.id === 'default') throw Error(tr('Cannot remove the default profile'));
+        if (input.id === 'default') throw workspaceMessage(tr('Cannot remove the default profile'));
         if (profile.profileId === input.id) await selectProfile('default');
         await engine.deleteProfile(input.id);
         profiles = await engine.listProfiles();
@@ -191,7 +191,7 @@ export async function siteWorkspace(site, context) {
       else if (['back', 'forward', 'reload'].includes(id) && tab) {
         await engine.controlTab(tab.tabId, id);
         panel = undefined;
-      } else throw Error(tr('Unknown site action'));
+      } else throw workspaceMessage(tr('Unknown site action'));
       return snapshot();
     },
     async dispose() {

@@ -1,4 +1,8 @@
 {
+  "openFailed": "Impossible d’ouvrir l’espace de travail.",
+  "updateFailed": "Impossible de mettre à jour l’espace de travail.",
+  "actionFailed": "Impossible de terminer l’action sur cette page.",
+  "pluginFailed": "Impossible de modifier les paramètres du module de l’espace de travail.",
   "discardQuestion": "Abandonner les modifications non enregistrées ?",
   "discard": "Abandonner",
   "address": "Rechercher ou saisir une adresse",

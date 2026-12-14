@@ -1,4 +1,8 @@
 {
+  "openFailed": "Could not open the workspace.",
+  "updateFailed": "Could not update the workspace.",
+  "actionFailed": "Could not complete the action on this page.",
+  "pluginFailed": "Could not change the workspace plugin settings.",
   "discardQuestion": "Discard unsaved changes?",
   "discard": "Discard",
   "address": "Search or enter an address",

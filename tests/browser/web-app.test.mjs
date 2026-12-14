@@ -2343,6 +2343,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await address.fill('https://user:password@wrong.example');
   await address.press('Enter');
   await omnibox.getByRole('alert').waitFor();
+  assert.equal(await omnibox.getByRole('alert').innerText(), 'Use an HTTP or HTTPS address without credentials');
   await button('Clear').click();
   await omnibox.getByRole('radio', { name: 'Bing' }).click();
   await omnibox.getByText('Search with Bing').waitFor();

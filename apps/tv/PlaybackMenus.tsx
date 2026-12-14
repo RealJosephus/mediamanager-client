@@ -139,9 +139,9 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
         if (!nextChoice) break;
         currentChoice = nextChoice;
       }
-    } catch (reason) {
+    } catch {
       queuedChoice.current = null;
-      if (pending.current === request) setError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));
+      if (pending.current === request) setError(currentChoice ? t('library:trackError') : t('player:stateUnavailable'));
     } finally {
       if (pending.current === request) pending.current = null;
     }

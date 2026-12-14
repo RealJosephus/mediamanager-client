@@ -14,6 +14,13 @@ import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
 import { VideoShaderControls, WorkspaceVideoShaderControls } from './video-shader-controls';
 import './workspace.css';
 
+function workspaceFailure(error: unknown, fallback: 'workspace:actionFailed' | 'workspace:openFailed' | 'workspace:updateFailed') {
+  if (error instanceof Error && error.name === 'WorkspaceMessage' && error.message.trim() && error.message.length <= 1024) {
+    return error.message;
+  }
+  return localText(fallback);
+}
+
 import { WorkspaceToolbar, type Execute } from './workspace-chrome';
 
 function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run: Execute }) {
@@ -96,7 +103,7 @@ export function WorkspaceMenu({ catalog, entries, disabled, open, onChange, onEr
         disabled={saving} onClick={async () => {
           setSaving(true);
           try { await catalog.enable(item.id, !item.enabled); onChange(catalog.list()); }
-          catch (reason) { setManage(false); onError(String(reason)); }
+          catch { setManage(false); onError(localText('workspace:pluginFailed')); }
           finally { setSaving(false); }
         }}>{item.name}<span>{item.enabled ? localText('common:on') : localText('common:off')}</span></button>)}
       <button className="secondary" onClick={() => setManage(false)}>{localText('common:done')}</button>
@@ -152,7 +159,9 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
             succeeded = true;
           }
         } catch (reason) {
-          if (!signal.aborted && !paused.current) setError(String(reason));
+          if (!signal.aborted && !paused.current) {
+            setError(workspaceFailure(reason, action ? 'workspace:actionFailed' : 'workspace:updateFailed'));
+          }
         }
       });
       const scheduled = pending;
@@ -179,7 +188,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     });
     void catalog.open(pluginId, signal, authorize, initialMedia).then(active => {
       if (!signal.aborted) { owner.current = active; enqueue(); }
-    }, reason => { if (!signal.aborted) setError(String(reason)); });
+    }, reason => { if (!signal.aborted) setError(workspaceFailure(reason, 'workspace:openFailed')); });
     return () => { controller.abort(); owner.current = undefined; clearTimeout(timer); };
   }, [catalog, pluginId, initialMedia]);
   const ui = snapshot?.controls;
@@ -240,7 +249,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
         setError(localText('workspace:pageChanged')); return;
       }
       try { await owner.current.downloadTarget(tabId, action.pageDownload.url); }
-      catch (reason) { setError(String(reason)); return; }
+      catch { setError(localText('player:downloadFailed')); return; }
     }
     if (file) {
       try {
@@ -254,9 +263,9 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
           onPlay(async () => { await active.resume(); });
           return;
         }
-      } catch (reason) {
+      } catch {
         paused.current = false;
-        setError(String(reason));
+        setError(file.operation === 'read' ? localText('library:readerError') : localText('library:downloadError'));
         refresh.current();
         return;
       }
@@ -268,7 +277,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     const active = owner.current;
     owner.current = undefined;
     try { await active?.close(); }
-    catch (reason) { setError(String(reason)); }
+    catch { setError(localText('workspace:actionFailed')); }
     finally { lifetime.current?.abort(); onLeave(); }
   }
   const chrome = ui?.chrome;
@@ -278,7 +287,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     if (active !== owner.current || paused.current) return;
     if (state && (state.fullscreen || state.controls || state.theater)) {
       try { await active?.pageBack(state); }
-      catch (reason) { setError(String(reason)); }
+      catch { setError(localText('workspace:actionFailed')); }
       refresh.current();
       return;
     }

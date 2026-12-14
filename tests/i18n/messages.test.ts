@@ -4,7 +4,7 @@ import { english, messageFields } from '../../packages/i18n/src/en.ts';
 import { localeLoaders } from '../../packages/i18n/src/locales.ts';
 import {
   accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatMeasurement, formatWallClockTime, i18n, languageMatchesPreference,
-  extensionLabels, ruleTransferLabels, preferredTracks, supportedLocaleCatalog, type TrackPreferences,
+  extensionLabels, headsetNotice, ruleTransferLabels, videoOutputNotice, preferredTracks, supportedLocaleCatalog, type TrackPreferences,
   inlineStep, localeTag, mediaLanguageName, message, metadataFallbackChain, resolveCjkGlyphVariant,
   resolveFormatLocale, resolveMetadataLocale, textDirection, translateServerContractTerm,
 } from '../../packages/i18n/src/index.ts';
@@ -74,6 +74,20 @@ test('resolves regional resources, interpolates ICU fields and falls back to Eng
   } finally {
     await i18n.changeLanguage(original);
   }
+});
+
+test('native notices follow the current language and never display an exception or a local path', async () => {
+  const original = i18n.language;
+  try {
+    await applyLocaleEnvironment({ uiLocale: 'zh-CN' });
+    assert.equal(videoOutputNotice('color-mismatch'), '直接输出时视频颜色失真，已切换到 GPU 渲染。');
+    assert.equal(headsetNotice('layout-read'), '无法读取已保存的头显布局。');
+    await applyLocaleEnvironment({ uiLocale: 'de-DE' });
+    assert.equal(videoOutputNotice('frame-timeout'), message('diagnostics:frameTimeout'));
+    assert.equal(headsetNotice('restore-failed'), message('diagnostics:headsetRestore'));
+    assert.equal(videoOutputNotice('IllegalStateException at /private/file'), message('player:directOutputFallback'));
+    assert.equal(headsetNotice('FileNotFound /private/movie'), message('diagnostics:immersiveFailed'));
+  } finally { await i18n.changeLanguage(original); }
 });
 
 test('only the latest request may update the interface or the root after a lazy import', async () => {

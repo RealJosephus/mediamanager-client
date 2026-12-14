@@ -161,7 +161,11 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     (host as AppCompatActivity).onBackPressedDispatcher.addCallback(host, navigationBack)
                 }
                 navigationBack.isEnabled = enabled
-                PlaybackRenderer.language = args.optString("locale").takeIf { it.isNotBlank() && it.length <= 64 && it != "null" }
+                val language = args.optString("locale").takeIf { it.isNotBlank() && it.length <= 64 && it != "null" }
+                if (PlaybackRenderer.language != language) {
+                    PlaybackRenderer.language = language
+                    video?.setDocumentLabel(PlaybackRenderer.localMedia(host))
+                }
                 lightSurface = args.getBoolean("light")
                 barsHidden = args.getBoolean("hidden")
                 videoOrientation(if (barsHidden) args.optString("orientation") else null)
@@ -225,7 +229,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     if (revision == documentRevision && layoutKey() == key) {
                         layoutPending = false
                         savedLayout = result.getOrNull()
-                        result.exceptionOrNull()?.let { headsetNotice = "Could not read the saved headset layout: " + it.message }
+                        if (result.isFailure) headsetNotice = "layout-read"
                     }
                 }
             }
@@ -254,6 +258,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (host.isDestroyed || video != null) return@post
             parent.setBackgroundColor(Color.BLACK)
             val surface = PlaybackSurface(host, Build.HARDWARE in setOf("ranchu", "goldfish", "cuttlefish"))
+            surface.setDocumentLabel(PlaybackRenderer.localMedia(host))
             surface.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             parent.addView(surface, parent.indexOfChild(webView), ViewGroup.LayoutParams(-1, -1))
@@ -342,8 +347,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     sentToHeadset = null
                     try {
                         if (data != null) restoreHeadsetMovie(surface, data)
-                        headsetNotice = data?.getStringExtra("error")
-                    } catch (error: Exception) { headsetNotice = error.message }
+                        headsetNotice = data?.getStringExtra("error")?.takeIf { it.isNotBlank() }?.let { "immersive-failed" }
+                    } catch (_: Exception) { headsetNotice = "restore-failed" }
                 }
             }
             // Keep the WebView, accessibility nodes and video in the same window coordinate space.

@@ -10,7 +10,7 @@ import { nativeRenditions, qualityMenu, retainVideoQuality, separateVideoRenditi
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
-import { diagnosticValue, formatMeasurement, formatPlaybackTime } from '@mediamanager/i18n';
+import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
@@ -661,7 +661,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   }
   const displayTime = state?.ended && duration > 0 ? duration : Math.floor(rawTime);
   const formattedNotice = state?.outputNotice
-    ? (state.outputNotice.startsWith("Direct playback failed") ? t('player:directOutputFallback') : state.outputNotice)
+    ? videoOutputNotice(state.outputNotice)
     : "";
 
   const quality = (network?.switchStream || renditions) && revision ? {

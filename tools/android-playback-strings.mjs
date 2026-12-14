@@ -16,8 +16,9 @@ function escapeAndroidXml(text) {
     .replace(/^([@?])/, '\\$1');
 }
 
-function resources({ player, common }) {
+function resources({ player, common, home }) {
   const strings = {
+    playback_local_media: home.localMedia,
     playback_controls_closed: player.controlsClosed,
     playback_reopen: player.reopen,
     playback_close: common.close,

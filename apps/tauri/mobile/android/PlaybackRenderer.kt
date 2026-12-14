@@ -18,6 +18,14 @@ object PlaybackRenderer {
     private var lastRestart = -1L
     var language: String? = null
 
+    private fun localizedResources(context: Context) = language?.let { tag ->
+        val config = Configuration(context.resources.configuration)
+        config.setLocale(Locale.forLanguageTag(tag))
+        context.createConfigurationContext(config).resources
+    } ?: context.resources
+
+    fun localMedia(context: Context) = localizedResources(context).getString(R.string.playback_local_media)
+
     private fun findActivity(context: Context?): Activity? {
         var current = context
         while (current is ContextWrapper) {
@@ -43,11 +51,7 @@ object PlaybackRenderer {
             }
             if (last < 0 || now - last !in 0L..15_000L) reopen()
             else {
-                val resources = language?.let { tag ->
-                    val config = Configuration(activity.resources.configuration)
-                    config.setLocale(Locale.forLanguageTag(tag))
-                    activity.createConfigurationContext(config).resources
-                } ?: activity.resources
+                val resources = localizedResources(activity)
                 val dialog = AlertDialog.Builder(activity)
                     .setMessage(resources.getString(R.string.playback_controls_closed))
                     .setPositiveButton(resources.getString(R.string.playback_reopen)) { _, _ -> reopen() }

@@ -586,6 +586,25 @@ export function diagnosticValue(kind: keyof typeof diagnosticTerms | 'delivery',
   return message(`diagnostics:${table[raw]!}`);
 }
 
+export function videoOutputNotice(code: string): string {
+  switch (code) {
+    case 'dolby-mapping': return message('diagnostics:dolbyMapping');
+    case 'tone-mapping': return message('diagnostics:toneMapping');
+    case 'frame-timeout': return message('diagnostics:frameTimeout');
+    case 'color-mismatch': return message('diagnostics:colorMismatch');
+    case 'check-failed': return message('diagnostics:colorCheckFailed');
+    default: return message('player:directOutputFallback');
+  }
+}
+
+export function headsetNotice(code?: string): string {
+  switch (code) {
+    case 'layout-read': return message('diagnostics:headsetLayout');
+    case 'restore-failed': return message('diagnostics:headsetRestore');
+    default: return message('diagnostics:immersiveFailed');
+  }
+}
+
 export function adminActionMessage(result: { message: string; messageCode?: string }): string {
   const code = result.messageCode;
   if (code === 'task.start') return message('admin:taskStart');

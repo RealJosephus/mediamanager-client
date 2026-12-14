@@ -1249,6 +1249,11 @@ export interface WorkspaceSnapshot {
   searchQuery?: string;
 }
 
+/**
+ * To display a localized validation failure, reject with an Error named
+ * "WorkspaceMessage". Its message must be safe to display as plain text in
+ * context.locale. Other exceptions receive a host-localized fallback.
+ */
 export interface WorkspaceSession {
   getSnapshot(): Promise<WorkspaceSnapshot>;
   executeAction(action: string, payload?: Readonly<Record<string, unknown>>): Promise<WorkspaceSnapshot>;
