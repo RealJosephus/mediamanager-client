@@ -2,7 +2,8 @@ import { useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { Modal } from './modal';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
-import { resolveSchemaText, type UiSchemaField } from '@mediamanager/plugin-sdk';
+import { schemaText } from '@mediamanager/app-state/schema-fields';
+import type { UiSchemaField } from '@mediamanager/plugin-sdk';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage } from '@mediamanager/i18n';
@@ -43,17 +44,22 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
     return () => window.removeEventListener('beforeunload', warn);
   }, [admin.dirty]);
   const schema = admin.view?.schema;
+  const pageTitle = (index: number) => {
+    const page = admin.trail.at(index);
+    return page && schemaText(schema, page.labelKey, page.label, locale);
+  };
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
   const changes = section ? admin.changes(section) : {};
   const review = schema?.sections.flatMap(group => admin.modified(group).map(field => ({ group, field }))) ?? [];
-  const text = (field: UiSchemaField) => resolveSchemaText(schema, field.labelKey, field.label, locale);
-  const title = admin.trail.at(-1)?.label ?? t('admin:title');
+  const text = (field: UiSchemaField) => schemaText(schema, field.labelKey, field.label, locale, field.textParameters);
+  const title = pageTitle(-1) ?? t('admin:title');
   const disabled = admin.busy || !!admin.conflict;
   const document = admin.view?.document;
   const summary = (field: UiSchemaField, value: unknown) => {
     if (document || field.kind === 'secret' || field.kind === 'rule-io' || field.kind === 'key-value-table') return t('admin:private');
-    if (field.options) return field.options.filter(item => Array.isArray(value) ? value.includes(item.value) : value === item.value)
-      .map(item => resolveSchemaText(schema, item.labelKey, item.label, locale)).join(', ') || '—';
+    if (typeof value === 'boolean') return t(value ? 'common:on' : 'common:off');
+    if (field.options && (field.kind === 'select' || field.kind === 'multiselect')) return field.options.filter(item => Array.isArray(value) ? value.includes(item.value) : value === item.value)
+      .map(item => schemaText(schema, item.labelKey, item.label, locale)).join(', ') || '—';
     return typeof value === 'string' ? value : JSON.stringify(value) ?? '—';
   };
   return <section className="server-library admin-panel" data-theme={theme.value} data-polarity={theme.value}>
@@ -79,21 +85,21 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
     <div className="admin-columns">
       <nav aria-label={t('admin:pages')} className="admin-tree">
         {admin.trail.length > 0 && <button className="secondary" type="button" disabled={admin.busy} onClick={exit.back}>
-          {t('admin:back', { name: admin.trail.at(-2)?.label ?? t('admin:root') })}</button>}
+          {t('admin:back', { name: pageTitle(-2) ?? t('admin:root') })}</button>}
         {schema && section && schema.sections.length > 1 && <>
           <div className="admin-sections">
             {schema.sections.map(group => <button key={group.id} type="button" aria-current={section.id === group.id ? 'page' : undefined}
               disabled={admin.busy} onClick={() => setSelectedSection(group.id)}>
-              {resolveSchemaText(schema, group.titleKey, group.title, locale)}
+              {schemaText(schema, group.titleKey, group.title, locale)}
               {admin.modified(group).length > 0 && <span className="admin-dot" aria-hidden="true" />}
             </button>)}
           </div>
           <div className="admin-picker"><ChoiceMenu<string> label={t('admin:section')} choices={schema.sections.map(group => ({
-            value: group.id, label: resolveSchemaText(schema, group.titleKey, group.title, locale),
+            value: group.id, label: schemaText(schema, group.titleKey, group.title, locale),
           }))} value={section.id} disabled={admin.busy} onChange={setSelectedSection} /></div>
         </>}
         {admin.pages?.map(page => <button key={page.value} type="button" disabled={admin.busy} onClick={() => exit.open(page)}>
-          {resolveSchemaText(schema, page.labelKey, page.label, locale)}</button>)}
+          {schemaText(schema, page.labelKey, page.label, locale)}</button>)}
       </nav>
       <div className="admin-body">
         {schema && section && (document
@@ -101,7 +107,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
             save={admin.saveDocument} disabled={disabled || admin.dirty}
             resource={(reference, kind) => source.call('readAdminResource', slot.slotId, admin.view!.revision, reference, kind)} />
           : <div className="admin-fields">
-            <h2>{resolveSchemaText(schema, section.titleKey, section.title, locale)}</h2>
+            <h2>{schemaText(schema, section.titleKey, section.title, locale)}</h2>
             <PluginFields key={admin.view!.revision + ':' + section.id} schema={schema}
               sectionId={section.id} locale={locale} scope={JSON.stringify([slot.slotId, admin.trail.at(-1)?.value, section.id])}
               values={admin.draft} change={admin.setValue} busy={disabled} {...admin.fieldActions(section)} />

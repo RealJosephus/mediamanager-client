@@ -1,7 +1,13 @@
-import { message as t, resolvedUiLocale } from '@mediamanager/i18n';
+import { message as t, resolvedUiLocale, serverSchemaText } from '@mediamanager/i18n';
 import { fieldValueIssue, schemaInputError, type FieldValueIssue, type SourcePluginFieldValues, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
   type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+
+export function schemaText(schema: UiSchemaDocument | undefined, key: string | undefined, fallback: string,
+  locale: string, args?: UiSchemaField['textParameters']) {
+  const standard = typeof key === 'string' && key.startsWith('server:') ? serverSchemaText(key, fallback, args) : fallback;
+  return resolveSchemaText(schema, key, standard, locale);
+}
 
 function issueMessage(field: UiSchemaField, issue: FieldValueIssue) {
   switch (issue) {
@@ -15,7 +21,7 @@ function issueMessage(field: UiSchemaField, issue: FieldValueIssue) {
 export function schemaError(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
   if (!schema) return;
   return schemaInputError(schema, values, (field, issue) => {
-    const label = resolveSchemaText(schema, field.labelKey, field.label, resolvedUiLocale());
+    const label = schemaText(schema, field.labelKey, field.label, resolvedUiLocale(), field.textParameters);
     return label + ' — ' + issueMessage(field, issue);
   });
 }
@@ -244,18 +250,21 @@ function SchemaField(props: FieldProps) {
 
 export function SchemaFields({ controls, schema, sectionId, locale, scope, busy, values, change, ...actions }: SchemaFieldsProps & { controls: FieldControls }) {
   const { Group, Notice } = controls;
-  const text = (key: string | undefined, fallback: string) => resolveSchemaText(schema, key, fallback, locale);
+  const text = (key: string | undefined, fallback: string, args?: UiSchemaField['textParameters']) =>
+    schemaText(schema, key, fallback, locale, args);
   return <>{schema.sections.filter(group => sectionId === undefined || group.id === sectionId).map(group =>
     <Group key={JSON.stringify([scope, group.id])} label={!sectionId && schema.sections.length > 1 ? text(group.titleKey, group.title) : undefined}>
       {group.fields.filter(field => isUiFieldVisible(field, values)).map(field => {
-        const label = text(field.labelKey, field.label);
-        const value = Object.hasOwn(values, field.id) ? values[field.id] : field.defaultValue;
+        const label = text(field.labelKey, field.label, field.textParameters);
+        const stored = Object.hasOwn(values, field.id) ? values[field.id] : field.defaultValue;
+        const value = field.kind === 'status-card' && field.statusKey && typeof stored === 'string'
+          ? text(field.statusKey, stored, field.textParameters) : stored;
         const disabled = busy || !isUiFieldEnabled(field, values) || (isInputField(field) && actions.canEdit?.(field.id) === false);
         const description = text(field.descriptionKey, field.description ?? '');
         const issue = value !== undefined && value !== '' && fieldValueIssue(field, value);
         return <Group key={field.id}>
           <SchemaField {...actions} controls={controls} field={field} value={value} scope={scope} label={label} description={description}
-            confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label)} disabled={disabled}
+            confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label, field.textParameters)} disabled={disabled}
             choices={(field.options ?? []).map(option => ({ ...option, label: text(option.labelKey, option.label) }))}
             set={next => { if (!disabled) change(field.id, next); }} />
           {!!description && field.kind !== 'status-card' && field.kind !== 'switch' && <Notice text={description} />}

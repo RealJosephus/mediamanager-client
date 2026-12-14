@@ -411,9 +411,24 @@ export function preferredTracks(tracks: readonly SelectableTrack[] | undefined, 
   return selection;
 }
 
-export type ServerContractCategory = 'task' | 'vfsState' | 'deliveryMode' | 'backupError';
+type MappedContract = 'task' | 'vfsState' | 'deliveryMode' | 'backupError';
+export type ServerContractCategory = MappedContract | 'setting' | 'choice' | 'taskState' | 'taskCategory' | 'taskDescription';
 
-const serverContractMap: Readonly<Record<ServerContractCategory, Readonly<Record<string, MessageKey>>>> = {
+// Only English constants from the server contract are keys. User names, mount
+// paths and text entered in a plugin's own settings remain opaque data.
+const taskTerms = new Map<string, string>();
+for (const [key, value] of Object.entries(english.contracts)) {
+  if (!key.startsWith('Task') && !key.startsWith('CleanupUserDataTask')) continue;
+  const kind = key.endsWith('Category') ? 'taskCategory' : key.endsWith('Description') ? 'taskDescription' : 'task';
+  taskTerms.set(kind + '/' + value, key);
+}
+
+function contractText(key: string, fallback: string) {
+  if (!Object.hasOwn(english.contracts, key) || Object.hasOwn(messageFields, 'contracts:' + key)) return fallback;
+  return message(('contracts:' + key) as Exclude<Extract<MessageKey, `contracts:${string}`>, keyof typeof messageFields>);
+}
+
+const serverContractMap: Readonly<Record<MappedContract, Readonly<Record<string, MessageKey>>>> = {
   task: {
     'Scan Media Library': 'admin:contract_ScanMediaLibrary',
     'Refresh Guide': 'admin:contract_RefreshGuide',
@@ -466,9 +481,54 @@ const serverContractMap: Readonly<Record<ServerContractCategory, Readonly<Record
 };
 
 export function translateServerContractTerm(category: ServerContractCategory, rawValue: string, fallback = rawValue): string {
+  if (category === 'setting' || category === 'choice') return contractText(category + '_' + rawValue, fallback);
+  if (category === 'taskState') return contractText('state_' + rawValue, fallback);
+  if (category === 'taskDescription' || category === 'taskCategory' || category === 'task') {
+    if (category === 'taskDescription') {
+      const age = /^Deletes log files that are more than (\d+) days old\.$/.exec(rawValue);
+      if (age) return message('contracts:TaskCleanLogsDescription', { days: age[1]! });
+    }
+    const term = taskTerms.get(category + '/' + rawValue);
+    if (term && (category !== 'task' || !Object.hasOwn(serverContractMap.task, rawValue))) return contractText(term, fallback);
+    if (category !== 'task') return fallback;
+  }
   const table = serverContractMap[category];
   const key = Object.hasOwn(table, rawValue) ? table[rawValue] : undefined;
   return key ? message(key as Exclude<MessageKey, keyof typeof messageFields>) : fallback;
+}
+
+/** Resolve only explicit server vocabulary references from a declarative schema.
+ * Parameters are always interpolation values, never keys or message templates. */
+export function serverSchemaText(key: string, fallback: string, args?: Readonly<Record<string, string | number>>): string {
+  if (!key.startsWith('server:')) return fallback;
+  const term = key.slice(7);
+  if (term === 'task') return translateServerContractTerm('task', fallback);
+  if (term === 'taskStatus') {
+    return fallback.split('\n').map(line => translateServerContractTerm('taskState', line,
+      translateServerContractTerm('taskCategory', line, translateServerContractTerm('taskDescription', line)))).join('\n');
+  }
+  if (term === 'runTask' || term === 'stopTask') {
+    if (typeof args?.name !== 'string') return fallback;
+    return message(`contracts:${term}`, { name: translateServerContractTerm('task', args.name) });
+  }
+  if (term === 'rules') return typeof args?.path === 'string' ? message('contracts:rules', { path: args.path }) : fallback;
+  if (term === 'mount' && typeof args?.id === 'string' && typeof args.path === 'string'
+    && (args.policy === 'required' || args.policy === 'optional')) {
+    return [args.id, args.path, message(`contracts:${args.policy}`)].join(' · ');
+  }
+  if (term === 'storageStatus') {
+    const notice = message('contracts:availability');
+    return typeof args?.count === 'number' && args.count > 0
+      ? message('contracts:unavailable', { count: args.count }) + '\n' + notice : notice;
+  }
+  if (term.startsWith('delivery/')) return translateServerContractTerm('deliveryMode', term.slice(9), fallback);
+  if (term.startsWith('json/') || term.startsWith('readOnly/')) {
+    const field = term.slice(term.indexOf('/') + 1);
+    const name = translateServerContractTerm('setting', field, '');
+    if (!name) return fallback;
+    return term.startsWith('json/') ? name + ' (JSON)' : message('contracts:readOnly', { name });
+  }
+  return contractText(term, fallback);
 }
 
 export function adminActionMessage(result: { message: string; messageCode?: string }): string {

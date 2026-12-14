@@ -5,7 +5,54 @@ import { defaultValuesForSchema, fieldValueIssue, schemaInputError, pluginInputV
   type SourceAdminState, type SourcePlugin, type UiSchemaDocument } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
-import { adminActionMessage, i18n } from '../../packages/i18n/src/index.ts';
+import { adminActionMessage, applyLocaleEnvironment, i18n, serverSchemaText } from '../../packages/i18n/src/index.ts';
+import chinese from '../../packages/i18n/src/zh-CN/contracts.json' with { type: 'json' };
+
+test('server vocabulary is opt-in and survives task detail, account selection and policy writes', async t => {
+  const connect: SourcePlugin['connect'] = connectSource;
+  const id = 'a'.repeat(32), name = 'Clean Log Directory';
+  const user = { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: false } };
+  const session = await connect({ address: 'https://server.example', loginMethod: 'api-key', apiKey: 'key' }, {
+    appVersion: '1', deviceId: 'test', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'test'),
+    fetch: async (url, init) => {
+      switch (new URL(String(url)).pathname) {
+        case '/Auth/Keys': return Response.json([]);
+        case '/System/Info/Public': return Response.json({ Id: 'server' });
+        case '/ScheduledTasks': case '/Users': return Response.json([{ Id: id, Name: name }]);
+        case '/ScheduledTasks/' + id: return Response.json({ Name: name, Category: 'Maintenance', State: 'Idle',
+          Description: 'Deletes log files that are more than 23 days old.', Triggers: [] });
+        case '/Users/' + id: return Response.json(user);
+        case '/Users/' + id + '/Policy': user.Policy = JSON.parse(String(init?.body)); return new Response(null, { status: 204 });
+        default: throw new Error('Unexpected request');
+      }
+    },
+  });
+  const original = i18n.language;
+  t.after(async () => { await i18n.changeLanguage(original); });
+  await applyLocaleEnvironment({ uiLocale: 'zh-CN' });
+  const task = (await session.loadAdminState!('tasks')).pages![0]!;
+  const account = (await session.loadAdminState!('users')).pages![0]!;
+  assert.equal(account.labelKey, undefined);
+  assert.equal(account.label, name);
+  assert.equal(serverSchemaText(task.labelKey!, task.label), chinese.TaskCleanLogs);
+  const detail = await session.loadAdminState!(task.value);
+  const state = detail.schema.sections[0]!.fields[0]!;
+  const action = detail.schema.sections[0]!.fields.at(-1)!;
+  assert.equal(serverSchemaText(state.statusKey!, String(detail.values.taskState)),
+    [chinese.TasksMaintenanceCategory, chinese.state_Idle, chinese.TaskCleanLogsDescription.replace('{days}', '23')].join('\n'));
+  assert.equal(serverSchemaText(action.confirmMessageKey!, action.confirmMessage!, action.textParameters),
+    chinese.runTask.replace('{name}', chinese.TaskCleanLogs));
+  const form = await session.loadAdminState!(account.value);
+  assert.equal(validateUiSchema(form.schema).valid, true);
+  const option = form.schema.sections[0]!.fields[0]!.options!.find(entry => entry.value === 'OnlyForced')!;
+  assert.equal(serverSchemaText(option.labelKey!, option.label), chinese.choice_OnlyForced);
+  const permission = form.schema.sections[1]!.fields[0]!;
+  assert.equal(serverSchemaText(permission.labelKey!, permission.label), chinese.setting_IsAdministrator);
+  await session.saveAdminState!({ [permission.id]: true }, form.baselineSnapshot);
+  assert.deepEqual(user, { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: true } });
+  assert.equal(serverSchemaText('server:rules', '', { path: '/{name}/id' }), chinese.rules.replace('{path}', '/{name}/id'));
+  assert.equal(serverSchemaText('server:setting_UnknownOption', 'Unknown option'), 'Unknown option');
+});
 
 test('form errors expose stable reasons independently of the schema language and never include user input', () => {
   const field = { id: 'gain', label: 'Gain', kind: 'number', required: true, min: 1, step: 0.5, max: 10 } as const;

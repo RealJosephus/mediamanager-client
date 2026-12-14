@@ -1343,6 +1343,10 @@ export interface UiSchemaField {
   options?: readonly UiSchemaOption[];
   confirmMessage?: string;
   confirmMessageKey?: string;
+  /** Optional translation for a read-only status, independent of the stored value. */
+  statusKey?: string;
+  /** Values for declared message parameters. Never interpreted as message templates. */
+  textParameters?: Readonly<Record<string, string | number>>;
   defaultValue?: unknown;
   visibleWhen?: { fieldId: string; equals: string | number | boolean };
   /** All conditions for an effect must hold, including conditions inherited from a group. */
@@ -1469,6 +1473,16 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
           errors.push(`Unsupported UI field kind: ${String(field.kind)}`);
         }
         if (typeof field.label !== 'string' || !field.label.trim()) errors.push(`Field ${String(field.id)} requires a label.`);
+        for (const key of ['labelKey', 'descriptionKey', 'confirmMessageKey', 'statusKey']) {
+          const value = field[key];
+          if (value !== undefined && (typeof value !== 'string' || !value.trim() || (key === 'statusKey' && field.kind !== 'status-card'))) {
+            errors.push(`Field ${String(field.id)} has an invalid ${key}.`);
+          }
+        }
+        if (field.textParameters !== undefined && (!isPlainRecord(field.textParameters)
+          || Object.values(field.textParameters).some(value => typeof value !== 'string' && !Number.isFinite(value)))) {
+          errors.push(`Field ${String(field.id)} has invalid translation parameters.`);
+        }
         if (field.kind === 'select' || field.kind === 'multiselect' || field.options !== undefined) {
           if (!Array.isArray(field.options) || ((field.kind === 'select' || field.kind === 'multiselect') && !field.options.length)) {
             errors.push(`Field ${String(field.id)} requires non-empty options.`);

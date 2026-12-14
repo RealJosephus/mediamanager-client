@@ -1061,29 +1061,34 @@ export async function connectSource(values, context) {
 
 /** @type {AdminField[]} */
 const serverFields = [
-  { id: 'ServerName', kind: 'text', label: 'Server name', required: true },
-  { id: 'EnableMetrics', kind: 'switch', label: 'Expose server metrics' },
-  { id: 'QuickConnectAvailable', kind: 'switch', label: 'Allow device code sign-in' },
+  { id: 'ServerName', kind: 'text', label: 'Server name', labelKey: 'server:name', required: true },
+  { id: 'EnableMetrics', kind: 'switch', label: 'Expose server metrics', labelKey: 'server:metrics' },
+  { id: 'QuickConnectAvailable', kind: 'switch', label: 'Allow device code sign-in', labelKey: 'server:quickConnect' },
 ];
 /** @type {AdminField[]} */
 const backupFields = [
-  { id: 'Database', kind: 'switch', label: 'Database' },
-  { id: 'Metadata', kind: 'switch', label: 'Metadata' },
-  { id: 'Subtitles', kind: 'switch', label: 'Subtitles' },
-  { id: 'Trickplay', kind: 'switch', label: 'Timeline previews' },
-  { id: 'createBackup', kind: 'danger-action', label: 'Create backup',
-    confirmMessage: 'Create a backup with the selected contents?' },
+  { id: 'Database', kind: 'switch', label: 'Database', labelKey: 'server:database' },
+  { id: 'Metadata', kind: 'switch', label: 'Metadata', labelKey: 'server:metadata' },
+  { id: 'Subtitles', kind: 'switch', label: 'Subtitles', labelKey: 'server:subtitles' },
+  { id: 'Trickplay', kind: 'switch', label: 'Timeline previews', labelKey: 'server:trickplay' },
+  { id: 'createBackup', kind: 'danger-action', label: 'Create backup', labelKey: 'server:create',
+    confirmMessage: 'Create a backup with the selected contents?', confirmMessageKey: 'server:confirmCreate' },
 ];
 const deliveryOptions = [
-  { value: 'server', label: 'Stream through server' },
-  { value: 'proxy-via-server', label: 'Proxy through server' },
-  { value: 'redirect-302', label: 'Redirect to storage' },
-  { value: 'redirect-proxy', label: 'Redirect to proxy' },
+  { value: 'server', label: 'Stream through server', labelKey: 'server:delivery/server' },
+  { value: 'proxy-via-server', label: 'Proxy through server', labelKey: 'server:delivery/proxy-via-server' },
+  { value: 'redirect-302', label: 'Redirect to storage', labelKey: 'server:delivery/redirect-302' },
+  { value: 'redirect-proxy', label: 'Redirect to proxy', labelKey: 'server:delivery/redirect-proxy' },
 ];
 
 const configurationPages = new Map([
-  ['server', 'All server settings'], ['encoding', 'Transcoding'], ['network', 'Network'],
-  ['metadata', 'Metadata'], ['xbmcmetadata', 'NFO metadata'], ['LiveTv', 'Live TV settings'], ['Branding', 'Branding'],
+  ['server', { label: 'All server settings', labelKey: 'server:all' }],
+  ['encoding', { label: 'Transcoding', labelKey: 'server:encoding' }],
+  ['network', { label: 'Network', labelKey: 'server:network' }],
+  ['metadata', { label: 'Metadata', labelKey: 'server:metadata' }],
+  ['xbmcmetadata', { label: 'NFO metadata', labelKey: 'server:xbmcmetadata' }],
+  ['LiveTv', { label: 'Live TV settings', labelKey: 'server:liveTv' }],
+  ['Branding', { label: 'Branding', labelKey: 'server:branding' }],
 ]);
 const fieldOptions = new Map(Object.entries({
   ImageSavingConvention: ['Legacy', 'Compatible'],
@@ -1119,35 +1124,37 @@ function settingsSection(name, record, prefix, values, page) {
   const fields = [];
   for (const [key, value] of Object.entries(record)) {
     const id = prefix + key, label = settingLabel(key);
+    const labelKey = page || prefix ? 'server:setting_' + key : undefined;
     if (prefix === 'policy.' && (key === 'BlockedChannels' || key === 'BlockedMediaFolders')) {
-      fields.push({ id, label: label + ' (read only)', kind: 'status-card' });
+      fields.push({ id, label: label + ' (read only)', labelKey: 'server:readOnly/' + key, kind: 'status-card',
+        statusKey: Array.isArray(value) && value.length ? undefined : 'server:choice_None' });
       values[id] = Array.isArray(value) && value.length ? value.join(', ') : 'None';
     } else if (prefix === 'policy.' && key === 'EnableLyricManagement') {
-      fields.push({ id: 'lyricPolicyNotice', kind: 'status-card', label: 'Lyric management permission' },
-        { id, label: 'Allow this account to manage lyrics', kind: 'select', required: true, options: [
-          { value: 'choose', label: 'Choose permission' }, { value: 'allow', label: 'Allow' }, { value: 'deny', label: 'Deny' },
+      fields.push({ id: 'lyricPolicyNotice', kind: 'status-card', label: 'Lyric management permission', labelKey: 'server:lyricPermission', statusKey: 'server:lyricWarning' },
+        { id, label: 'Allow this account to manage lyrics', labelKey, kind: 'select', required: true, options: [
+          { value: 'choose', label: 'Choose permission', labelKey: 'server:choose' }, { value: 'allow', label: 'Allow', labelKey: 'server:allow' }, { value: 'deny', label: 'Deny', labelKey: 'server:deny' },
         ] });
       values.lyricPolicyNotice = 'The server does not report the stored lyric permission. Choose its intended value before applying a policy change.';
       values[id] = 'choose';
     } else if (page && directorySettings.get(page)?.includes(key) && (value == null || typeof value === 'string')) {
-      fields.push({ id, label, kind: 'directory-picker' });
+      fields.push({ id, label, labelKey, kind: 'directory-picker' });
       values[id] = value ?? '';
     } else if (page === 'encoding' && key === 'HardwareDecodingCodecs' && Array.isArray(value) && value.every(codec => typeof codec === 'string' && codec)) {
       const codecs = new Set(['h264', 'hevc', 'mpeg2video', 'mpeg4', 'vc1', 'vp8', 'vp9', 'av1', ...value]);
-      fields.push({ id, label, kind: 'multiselect', options: Array.from(codecs, value => ({ value, label: value })) });
+      fields.push({ id, label, labelKey, kind: 'multiselect', options: Array.from(codecs, value => ({ value, label: value })) });
       values[id] = value;
     } else if (value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(item => typeof item === 'string')) {
-      fields.push({ id, label, kind: 'key-value-table' });
+      fields.push({ id, label, labelKey, kind: 'key-value-table' });
       values[id] = value;
     } else if (fieldOptions.get(key)?.includes(String(value))) {
-      fields.push({ id, label, kind: 'select', options: fieldOptions.get(key)?.map(value => ({ value, label: settingLabel(value) })) });
+      fields.push({ id, label, labelKey, kind: 'select', options: fieldOptions.get(key)?.map(value => ({ value, label: settingLabel(value), labelKey: labelKey ? 'server:choice_' + value : undefined })) });
       values[id] = value;
     } else if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
       const kind = typeof value === 'boolean' ? 'switch' : typeof value === 'number' ? 'number' : /password|secret|token/i.test(key) ? 'secret' : 'text';
-      fields.push({ id, label, kind });
+      fields.push({ id, label, labelKey, kind });
       values[id] = value;
     } else {
-      fields.push({ id, label: label + ' (JSON)', kind: 'rule-io' });
+      fields.push({ id, label: label + ' (JSON)', labelKey: labelKey ? 'server:json/' + key : undefined, kind: 'rule-io' });
       values[id] = JSON.stringify(value, null, 2);
     }
   }
@@ -1219,10 +1226,11 @@ function adminOperations(request, root) {
       if (!Array.isArray(items)) throw new Error('response');
       const pages = items.map(entry => {
         if (typeof entry?.Name !== 'string' || typeof entry.Id !== 'string' || !adminGuid.test(entry.Id)) throw new Error('response');
-        return { value: (users ? 'user:' : plugins ? 'plugin:' : 'task:') + entry.Id, label: entry.Name };
+        return { value: (users ? 'user:' : plugins ? 'plugin:' : 'task:') + entry.Id, label: entry.Name,
+          ...(page === 'tasks' ? { labelKey: 'server:task' } : {}) };
       });
-      return { schema: { version: 1, sections: [{ id: page, title, fields: pages.length ? [] : [
-        { id: 'empty', kind: 'status-card', label: title },
+      return { schema: { version: 1, sections: [{ id: page, title, titleKey: 'server:' + page, fields: pages.length ? [] : [
+        { id: 'empty', kind: 'status-card', label: title, labelKey: 'server:' + page, statusKey: 'server:noEntries' },
       ] }] }, pages, values: pages.length ? {} : { empty: 'No entries available.' }, baselineSnapshot: { page } };
     }
     if (page.startsWith('plugin:') || page.startsWith('html:')) {
@@ -1250,7 +1258,7 @@ function adminOperations(request, root) {
         }
         const title = resource.DisplayName || resource.Name;
         return { schema: { version: 1, sections: [{ id: 'editor', title, fields: [
-          { id: 'configuration', kind: 'rule-io', label: 'Plugin configuration' },
+          { id: 'configuration', kind: 'rule-io', label: 'Plugin configuration', labelKey: 'server:pluginSettings' },
         ] }] }, document: { title, valueField: 'configuration', origin: new URL(root).origin,
           adapterScript: configurationPageAdapter(id), html: await response.text() },
         values: { configuration: JSON.stringify(record, null, 2) }, editableFields: ['configuration'],
@@ -1259,7 +1267,7 @@ function adminOperations(request, root) {
       if (name) throw new Error('forbidden');
       /** @type {Record<string, unknown>} */
       const values = {};
-      const section = settingsSection('Plugin configuration', record, '', values);
+      const section = { ...settingsSection('Plugin configuration', record, '', values), titleKey: 'server:pluginSettings' };
       const pages = owned.filter(entry => !/\.(?:m?js|css)$/i.test(entry.Name)).map(entry => ({
           value: 'html:' + id + ':' + encodeURIComponent(entry.Name), label: entry.DisplayName || entry.Name, requiresHtml: true,
         }));
@@ -1279,22 +1287,24 @@ function adminOperations(request, root) {
     let record;
     if (configuration) {
       record = await get('System/Configuration' + (page === 'server' ? '' : '/' + page));
-      sections.push(settingsSection(configuration, settingsRecord(record), '', values, page));
+      sections.push({ ...settingsSection(configuration.label, settingsRecord(record), '', values, page), titleKey: configuration.labelKey });
     } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
       record = await get('Users/' + page.slice(5));
       if (!record?.Configuration || !record.Policy) throw new Error('response');
-      sections.push(settingsSection('Account settings', record.Configuration, 'preferences.', values),
-        settingsSection('Account permissions', record.Policy, 'policy.', values));
+      sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values), titleKey: 'server:account' },
+        { ...settingsSection('Account permissions', record.Policy, 'policy.', values), titleKey: 'server:permissions' });
     } else if (page.startsWith('task:') && adminGuid.test(page.slice(5))) {
       record = await get('ScheduledTasks/' + page.slice(5));
       if (!Array.isArray(record?.Triggers)) throw new Error('response');
-      const section = settingsSection('Schedule', { Triggers: record.Triggers }, '', values);
-      section.fields.unshift({ id: 'taskState', label: record.Name, kind: 'status-card' });
-      values.taskState = [record.State, record.Description, record.LastExecutionResult?.Status].filter(Boolean).join('\n');
+      const section = { ...settingsSection('Schedule', { Triggers: record.Triggers }, '', values, 'tasks'), titleKey: 'server:schedule' };
+      section.fields.unshift({ id: 'taskState', label: record.Name, kind: 'status-card', labelKey: 'server:task', statusKey: 'server:taskStatus' });
+      values.taskState = [record.Category, record.State, record.Description, record.LastExecutionResult?.Status].filter(Boolean).join('\n');
       if (record.State === 'Running' || record.State === 'Idle') {
         const start = record.State === 'Idle';
         section.fields.push({ id: (start ? 'startTask:' : 'stopTask:') + page.slice(5),
           label: start ? 'Run task now' : 'Stop task', kind: 'danger-action',
+          labelKey: start ? 'server:start' : 'server:stop', textParameters: { name: record.Name },
+          confirmMessageKey: start ? 'server:runTask' : 'server:stopTask',
           confirmMessage: (start ? 'Run ' : 'Stop ') + record.Name + '?' });
       }
       sections.push(section);
@@ -1322,40 +1332,45 @@ function adminOperations(request, root) {
     for (const field of fields) values[field.id] = configuration[field.id] ?? (field.kind === 'switch' ? true : '');
     const editableFields = fields.map(field => field.id);
     /** @type {AdminSection[]} */
-    const sections = fields.length ? [{ id: 'configuration', title: 'Server settings', fields }] : [];
-    /** @type {AdminField[]} */
-    const mountFields = [{ kind: 'status-card', id: 'storageStatus', label: 'Storage readiness' }];
+    const sections = fields.length ? [{ id: 'configuration', title: 'Server settings', titleKey: 'server:settings', fields }] : [];
     const pending = Array.isArray(status?.instances) ? status.instances.filter(entry => entry.available !== true).length : 0;
+    /** @type {AdminField[]} */
+    const mountFields = [{ kind: 'status-card', id: 'storageStatus', label: 'Storage readiness', labelKey: 'server:readiness',
+      statusKey: 'server:storageStatus', textParameters: { count: pending } }];
     values.storageStatus = pending ? `${pending} storage instances unavailable. All configured instances must be reachable to apply a storage change.`
       : 'All configured storage instances must be reachable to apply a storage change.';
-    if (status.portableMountContract?.mounts.length) {
-      mountFields.push({ id: 'portableMountStatus', kind: 'status-card', label: 'Portable VFS mount contract' });
-      values.portableMountStatus = status.portableMountContract.mounts.map(mount => `${mount.mountId} · ${mount.accessRoot} · ${mount.returnPolicy}`).join('\n');
+    for (const [index, mount] of (status.portableMountContract?.mounts ?? []).entries()) {
+      const id = 'portableMountStatus.' + index;
+      mountFields.push({ id, kind: 'status-card', label: 'Portable VFS mount contract', labelKey: 'server:portable',
+        statusKey: 'server:mount', textParameters: { id: mount.mountId, path: mount.accessRoot, policy: mount.returnPolicy } });
+      values[id] = [mount.mountId, mount.accessRoot, mount.returnPolicy].join(' · ');
     }
     for (const [index, mount] of storage.mounts.entries()) {
       const id = 'streamDelivery.' + mount.path;
       const writable = storage.instances.find(instance => instance.id === mount.instanceId)?.config?.writable === true;
-      mountFields.push({ id: 'mountStatus.' + index, kind: 'status-card', label: mount.path });
+      mountFields.push({ id: 'mountStatus.' + index, kind: 'status-card', label: mount.path,
+        statusKey: writable ? 'server:writable' : 'server:defaultReadOnly' });
       values['mountStatus.' + index] = writable ? 'Storage instance permits writes, subject to mount capabilities.'
         : 'Storage instance uses its default read-only setting.';
-      mountFields.push({ id, kind: 'path-rules', label: 'Delivery rules for ' + mount.path, options: deliveryOptions });
+      mountFields.push({ id, kind: 'path-rules', label: 'Delivery rules for ' + mount.path, options: deliveryOptions,
+        labelKey: 'server:rules', textParameters: { path: mount.path } });
       values[id] = (mount.streamDelivery ?? []).map(rule => ({ path: rule.pathPrefix, value: rule.mode }));
       editableFields.push(id);
     }
-    sections.push({ id: 'storage', title: 'Storage', fields: mountFields },
-      { id: 'create', title: 'Create a backup', fields: backupFields });
+    sections.push({ id: 'storage', title: 'Storage', titleKey: 'server:storage', fields: mountFields },
+      { id: 'create', title: 'Create a backup', titleKey: 'server:createBackup', fields: backupFields });
     const filenames = [...new Set(backups.flatMap(entry => typeof entry?.Path === 'string' ? [entry.Path.split(/[\\/]/).pop()] : []))]
       .filter(name => typeof name === 'string' && /\.zip$/i.test(name));
     if (filenames.length) {
       values.archive = filenames[0];
-      sections.push({ id: 'restore', title: 'Restore a backup', fields: [
-        { id: 'archive', kind: 'select', label: 'Backup archive', options: filenames.map(value => ({ value, label: value })) },
-        { id: 'restoreBackup', kind: 'danger-action', label: 'Restore backup',
-          confirmMessage: 'Replace the selected server data from this backup and reload the server?' },
+      sections.push({ id: 'restore', title: 'Restore a backup', titleKey: 'server:restoreBackup', fields: [
+        { id: 'archive', kind: 'select', label: 'Backup archive', labelKey: 'server:archive', options: filenames.map(value => ({ value, label: value })) },
+        { id: 'restoreBackup', kind: 'danger-action', label: 'Restore backup', labelKey: 'server:restore',
+          confirmMessage: 'Replace the selected server data from this backup and reload the server?', confirmMessageKey: 'server:confirmRestore' },
       ] });
     }
-    const pages = [{ value: 'users', label: 'User accounts' }, { value: 'tasks', label: 'Scheduled tasks' }, { value: 'plugins', label: 'Server plugins' },
-      ...Array.from(configurationPages, ([value, label]) => ({ value, label }))];
+    const pages = [{ value: 'users', label: 'User accounts', labelKey: 'server:users' }, { value: 'tasks', label: 'Scheduled tasks', labelKey: 'server:tasks' }, { value: 'plugins', label: 'Server plugins', labelKey: 'server:plugins' },
+      ...Array.from(configurationPages, ([value, option]) => ({ value, ...option }))];
     return { schema: { version: 1, sections }, values, editableFields, pages, baselineSnapshot: { configuration, storage } };
   }
 

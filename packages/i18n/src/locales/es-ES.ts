@@ -2,6 +2,7 @@ import type { english } from '../en.ts';
 import admin from '../es-ES/admin.json' with { type: 'json' };
 import catalog from '../es-ES/catalog.json' with { type: 'json' };
 import common from '../es-ES/common.json' with { type: 'json' };
+import contracts from '../es-ES/contracts.json' with { type: 'json' };
 import danmaku from '../es-ES/danmaku.json' with { type: 'json' };
 import errors from '../es-ES/errors.json' with { type: 'json' };
 import fields from '../es-ES/fields.json' with { type: 'json' };
@@ -12,4 +13,4 @@ import reader from '../es-ES/reader.json' with { type: 'json' };
 import vr from '../es-ES/vr.json' with { type: 'json' };
 import workspace from '../es-ES/workspace.json' with { type: 'json' };
 
-export default { admin, catalog, common, danmaku, errors, fields, home, library, player, reader, vr, workspace } satisfies typeof english;
+export default { admin, catalog, common, contracts, danmaku, errors, fields, home, library, player, reader, vr, workspace } satisfies typeof english;

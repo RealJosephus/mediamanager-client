@@ -5,7 +5,8 @@ import { createRealtimeSockets } from '@mediamanager/app-state/realtime-sockets'
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage, i18n } from '@mediamanager/i18n';
-import { resolveSchemaText, type UiSchemaField } from '@mediamanager/plugin-sdk';
+import { schemaText } from '@mediamanager/app-state/schema-fields';
+import type { UiSchemaField } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
 import { AppState, Modal, ScrollView, Text, TVFocusGuideView, useColorScheme, View } from 'react-native';
 import { ScopedTheme } from 'uniwind';
@@ -36,18 +37,29 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
   const [selectedSection, selectSection] = useState<string>();
   const locale = i18n.resolvedLanguage ?? 'en-US';
   const schema = admin.view?.schema;
+  const pageTitle = (index: number) => {
+    const page = admin.trail.at(index);
+    return page && schemaText(schema, page.labelKey, page.label, locale);
+  };
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
   const changed = section ? Object.keys(admin.changes(section)) : [];
   const review = schema?.sections.flatMap(group => admin.modified(group).map(field => ({ field, group }))) ?? [];
-  const privateValue = (field: UiSchemaField, value: unknown) =>
-    ['secret', 'key-value-table', 'rule-io'].includes(field.kind) ? t('admin:private') : String(JSON.stringify(value) ?? '—');
-  const label = (field: UiSchemaField) => resolveSchemaText(schema, field.labelKey, field.label, locale);
+  const privateValue = (field: UiSchemaField, value: unknown) => {
+    if (['secret', 'key-value-table', 'rule-io'].includes(field.kind)) return t('admin:private');
+    if (typeof value === 'boolean') return t(value ? 'common:on' : 'common:off');
+    if (field.options && (field.kind === 'select' || field.kind === 'multiselect')) {
+      return field.options.filter(item => Array.isArray(value) ? value.includes(item.value) : value === item.value)
+        .map(item => schemaText(schema, item.labelKey, item.label, locale)).join(', ') || '—';
+    }
+    return typeof value === 'string' ? value : JSON.stringify(value) ?? '—';
+  };
+  const label = (field: UiSchemaField) => schemaText(schema, field.labelKey, field.label, locale, field.textParameters);
   const exit = useAdminExit(admin, close, () => selectSection(undefined));
   useBackAction('administration', exit.back, admin.trail.length + 1);
   return <ScopedTheme theme={light ? 'light' : 'dark'}><View className="flex-1 gap-4 bg-admin-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
       <Text accessibilityRole="header" className="flex-1 text-admin-ink text-4xl font-semibold" numberOfLines={1}>
-        {admin.trail.at(-1)?.label ?? t('admin:title')}</Text>
+        {pageTitle(-1) ?? t('admin:title')}</Text>
       <Action light={light} label={t('admin:light')} checked={light} toggle press={() => appearance.update(light ? 'dark' : 'light')} />
       <Action light={light} label={t('admin:library')} disabled={admin.busy} press={exit.library} />
     </TVFocusGuideView>
@@ -58,13 +70,13 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
     </Text>}
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
       {admin.error && (!admin.view || admin.conflict?.unavailable) && <Action light={light} label={t('common:retry')} press={admin.retryLoad} />}
-      {admin.trail.length > 0 && <Action light={light} label={t('admin:back', { name: admin.trail.at(-2)?.label ?? t('admin:root') })}
+      {admin.trail.length > 0 && <Action light={light} label={t('admin:back', { name: pageTitle(-2) ?? t('admin:root') })}
         disabled={admin.busy} press={exit.back} />}
       <View className="flex-row flex-wrap gap-2">{admin.pages?.map(page => <Action light={light} key={page.value} disabled={admin.busy}
-        label={resolveSchemaText(schema, page.labelKey, page.label, locale)} press={() => exit.open(page)} />)}</View>
+        label={schemaText(schema, page.labelKey, page.label, locale)} press={() => exit.open(page)} />)}</View>
       {section && <>
       <View className="flex-row flex-wrap gap-2">{schema && schema.sections.length > 1 && schema.sections.map(group => <Action light={light} key={group.id}
-        label={resolveSchemaText(schema, group.titleKey, group.title, locale)} checked={group.id === section.id}
+        label={schemaText(schema, group.titleKey, group.title, locale)} checked={group.id === section.id}
         disabled={admin.busy} press={() => selectSection(group.id)} />)}</View>
       {schema && <PluginFields key={admin.view!.revision + ':' + section.id} schema={schema} sectionId={section.id}
         scope={JSON.stringify([slot.slotId, admin.trail.at(-1)?.value, section.id])} locale={locale} light={light}
