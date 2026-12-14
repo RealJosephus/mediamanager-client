@@ -25,6 +25,7 @@
   "installedPlugins": "已安装的插件",
   "playbackPlugins": "播放插件",
   "playbackPluginHint": "启用后可在兼容设备上使用该插件。开始播放时默认关闭效果。",
+  "pluginOnDemand": "按需启用",
   "firstUsePlugin": "首次使用时可用",
   "blockPlugin": "禁用",
   "shaderPlugin": "视频着色器",

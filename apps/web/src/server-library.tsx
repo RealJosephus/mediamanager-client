@@ -923,8 +923,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const musicSlots = accessible.filter(slot => slot.capabilities.includes('music'));
   const showMergedList = !!mergedPage && mergedView;
 
-  const pluginTogglePanel = plugins.length > 0 && <section className="sources-panel" aria-label={t('library:installedPlugins')}>
-    <strong>{t('library:installedPlugins')}</strong>
+  const pluginTogglePanel = plugins.length > 0 && <section className="mm-settings-card plugin-panel" aria-label={t('library:installedPlugins')}>
+    <h4>{t('library:installedPlugins')}</h4>
     {source.current && <InstalledPlugins source={source.current} plugins={plugins} busy={busy} toggle={togglePlugin} />}
   </section>;
 

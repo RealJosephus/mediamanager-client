@@ -1,16 +1,9 @@
-.plugin-preference {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
-}
-
-.plugin-preference > :first-child {
-  flex: 1 1 220px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
+.plugin-panel, .plugin-list { font-size: 14px; }
+.plugin-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-xs); }
+.plugin-list .choice-menu { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(50%); }
+.plugin-list .choice-menu > span:not(.sr-only) { max-width: none; }
+.plugin-list .choice-trigger { justify-self: end; }
+.plugin-list .choice-trigger span { white-space: normal; text-wrap: balance; overflow-wrap: anywhere; }
 
 /* Keep the settings page in the top layer for focus, system Back and the on-screen keyboard. */
 dialog.modal.mm-settings-modal {
@@ -55,7 +48,6 @@ dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
 .mm-settings-modal :is(.primary, .secondary, .choice-trigger, .setting-switch) { max-width: 100%; }
 .mm-settings-modal :is(.setting-switch, .choice-menu) { margin: 0; min-height: var(--control-height); }
 .mm-settings-modal .setting-switch { padding-block: 4px; }
-.mm-settings-modal .sources-list { margin: 0; gap: 0; grid-template-columns: minmax(0, 1fr); }
 .mm-settings-modal .setting-switch small, .mm-settings-card > p {
   color: var(--mm-ink-secondary);
   line-height: 1.4;
@@ -375,6 +367,7 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
 }
 .mm-connect-wizard .library-heading h1 { flex: 1; min-width: 6em; }
 .mm-connect-wizard .library-heading .secondary { margin-inline-start: auto; }
+.mm-connect-wizard .plugin-panel { padding: 0; background: transparent; }
 .mm-connect-wizard :is(.primary, .secondary) { min-height: var(--control-height); padding: var(--mm-space-xs) var(--mm-space-md); }
 .mm-connect-wizard .server-login, .mm-settings-modal .server-login { gap: var(--mm-space-sm); min-width: 0; font-size: 14px; }
 

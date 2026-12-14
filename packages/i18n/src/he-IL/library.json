@@ -25,6 +25,7 @@
   "installedPlugins": "תוספים מותקנים",
   "playbackPlugins": "תוספי הפעלה",
   "playbackPluginHint": "לאחר ההפעלה התוסף זמין במכשירים תואמים. האפקטים כבויים בתחילת הניגון.",
+  "pluginOnDemand": "לפי דרישה",
   "firstUsePlugin": "זמין בשימוש הראשון",
   "blockPlugin": "השבתה",
   "shaderPlugin": "מצללי וידאו",

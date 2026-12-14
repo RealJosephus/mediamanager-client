@@ -25,6 +25,7 @@
   "installedPlugins": "Extensions installées",
   "playbackPlugins": "Extensions de lecture",
   "playbackPluginHint": "Une extension activée est disponible sur les appareils compatibles. Les effets sont désactivés au début de la lecture.",
+  "pluginOnDemand": "À la demande",
   "firstUsePlugin": "Disponible à la première utilisation",
   "blockPlugin": "Désactiver",
   "shaderPlugin": "Shaders vidéo",

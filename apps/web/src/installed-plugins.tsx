@@ -1,10 +1,10 @@
 import { pluginLabel } from '@mediamanager/i18n';
-import { playbackSlotLabels, type PlaybackPluginInfo } from '@mediamanager/app-state/playback-plugins';
+import { playbackSlotLabels, type PlaybackPluginInfo, type PlaybackPluginPreference } from '@mediamanager/app-state/playback-plugins';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
 import type { openLibrarySource, RegisteredSourcePluginInfo } from './library-source';
 import { playbackPluginsChanged, usePlaybackPluginRevision } from './playback-plugin-events';
-import { SettingSwitch } from './selection-controls';
+import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { useShellActions } from './shell-bar';
 
 export function InstalledPlugins({ source, plugins, busy, toggle }: {
@@ -28,16 +28,16 @@ export function InstalledPlugins({ source, plugins, busy, toggle }: {
     try { await change(); } catch { setError(true); }
     finally { writing.current = false; setPending(false); }
   }
-  function change(plugin: PlaybackPluginInfo, enabled: boolean) {
+  function change(plugin: PlaybackPluginInfo, preference: PlaybackPluginPreference) {
     void save(async () => {
-      setEffects(await source.call('setPlaybackPlugin', plugin.id, enabled));
+      setEffects(await source.call('setPlaybackPlugin', plugin.id, preference));
       playbackPluginsChanged(plugin.slot);
     });
   }
   const disabled = pending || busy;
   return <>
     {error && <p role="alert">{t('common:preferenceError')}</p>}
-    <div className="sources-list">
+    <div className="plugin-list">
       {plugins.map(plugin => <SettingSwitch key={plugin.id}
         label={plugin.playable ? plugin.name : `${plugin.name} · ${t('library:metadataOnlyBadge')}`}
         checked={plugin.enabled} disabled={disabled} onChange={next => toggle(plugin.id, next)} />)}
@@ -47,15 +47,17 @@ export function InstalledPlugins({ source, plugins, busy, toggle }: {
     </div>
     {!!effects.length && <>
       <h4>{t('library:playbackPlugins')}</h4>
-      <p>{t('library:playbackPluginHint')}</p>
-      <div className="sources-list">
-        {effects.map(plugin => <div key={plugin.id} className="plugin-preference">
-          <SettingSwitch label={pluginLabel(plugin)} checked={plugin.enabled} disabled={disabled}
-            description={[t(playbackSlotLabels[plugin.slot]), plugin.version, plugin.onDemand && t('library:firstUsePlugin')].filter(Boolean).join(' · ')}
-            onChange={next => change(plugin, next)} />
-          {plugin.onDemand && <button className="secondary" type="button" disabled={disabled}
-            aria-label={t('library:blockPlugin') + ' ' + pluginLabel(plugin)} onClick={() => change(plugin, false)}>{t('library:blockPlugin')}</button>}
-        </div>)}
+      <div className="plugin-list">
+        {effects.map(plugin => <ChoiceMenu<'on-demand' | 'on' | 'off'> key={plugin.id}
+          label={pluginLabel(plugin)} disabled={disabled}
+          value={plugin.onDemand ? 'on-demand' : plugin.enabled ? 'on' : 'off'}
+          choices={[
+            { value: 'on-demand', label: t('library:pluginOnDemand'), subtitle: t('library:firstUsePlugin'),
+              group: t(playbackSlotLabels[plugin.slot]) + ' · ' + plugin.version },
+            { value: 'on', label: t('common:on'), subtitle: t('library:playbackPluginHint') },
+            { value: 'off', label: t('common:off') },
+          ]}
+          onChange={next => change(plugin, next === 'on-demand' ? next : next === 'on')} />)}
       </div>
     </>}
   </>;

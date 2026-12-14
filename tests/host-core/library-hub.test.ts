@@ -94,6 +94,7 @@ test('playback plugin choices stay isolated by category and an explicit disable 
   assert.equal(fresh.length, 5);
   assert.ok(fresh.every(item => !item.enabled && item.onDemand));
   await assert.rejects(first.set('source-emby', true), /unsupported/);
+  await assert.rejects(first.set('source-emby', 'on-demand'), /unsupported/);
   await assert.rejects(first.set('web-browser', true), /unsupported/);
   for (const { id, slot } of fresh) {
     assert.deepEqual((await first.choices(slot, fresh)).map(item => item.id), [id]);
@@ -104,11 +105,18 @@ test('playback plugin choices stay isolated by category and an explicit disable 
     const restored = playbackPluginPolicy(entries, async () => mediaStore);
     assert.deepEqual(await restored.choices(slot, fresh), []);
     await assert.rejects(restored.activate(slot, id), /forbidden/);
+    const reset = (await restored.set(id, 'on-demand')).find(plugin => plugin.id === id);
+    assert.ok(reset?.onDemand && !reset.enabled);
+    assert.equal((await mediaStore.listPluginEnabledStates()).has(id), false);
+    assert.deepEqual((await first.choices(slot, fresh)).map(plugin => plugin.id), [id]);
+    await first.activate(slot, id);
+    assert.equal((await mediaStore.listPluginEnabledStates()).get(id), true);
     await restored.set(id, true);
     await restored.activate(slot, id);
   }
   let firstRead = true;
   const stale = playbackPluginPolicy(entries, async () => ({
+    resetPluginPreference: id => mediaStore.resetPluginPreference(id),
     async listPluginEnabledStates() {
       if (!firstRead) return mediaStore.listPluginEnabledStates();
       firstRead = false;

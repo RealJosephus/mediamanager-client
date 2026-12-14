@@ -25,6 +25,7 @@
   "installedPlugins": "Complementos instalados",
   "playbackPlugins": "Complementos de reproducción",
   "playbackPluginHint": "Los complementos activados estarán disponibles en dispositivos compatibles. La reproducción comienza sin efectos.",
+  "pluginOnDemand": "A demanda",
   "firstUsePlugin": "Disponible en el primer uso",
   "blockPlugin": "Desactivar",
   "shaderPlugin": "Sombreadores de vídeo",

@@ -293,6 +293,10 @@ export class ClientMediaStore {
       ON CONFLICT(plugin_id) DO UPDATE SET enabled = excluded.enabled WHERE ?3 = 0`, [pluginId, enabled ? 1 : 0, onlyIfUnset ? 1 : 0]);
   }
 
+  async resetPluginPreference(pluginId: string): Promise<void> {
+    await this.#db.run('DELETE FROM source_plugin_preference WHERE plugin_id = ?1', [pluginId]);
+  }
+
   async linkPlaybackPlugin(pluginId: string, slotId: string): Promise<boolean> {
     const rows = await this.#db.query(
       `INSERT INTO playback_plugin_scope (slot_id, plugin_id)
@@ -552,7 +556,7 @@ export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 
   | 'rememberCatalog' | 'findCatalog'
   | 'readPreference' | 'writePreference'
   | 'readMusicQueue' | 'writeMusicQueue' | 'readQualityDefaults' | 'writeQualityDefaults'
-  | 'swapConnectionPriorities' | 'activeSlot' | 'setActiveSlot' | 'listPluginEnabledStates' | 'setPluginEnabled'
+  | 'swapConnectionPriorities' | 'activeSlot' | 'setActiveSlot' | 'listPluginEnabledStates' | 'setPluginEnabled' | 'resetPluginPreference'
   | 'linkPlaybackPlugin' | 'scopedPluginStorage' | 'clearPluginStorage' | 'upsertWatchProgress' | 'getWatchProgress' | 'listUnsyncedWatchProgress'
   | 'markWatchProgressSynced' | 'enqueueWatchEvent' | 'pendingWatchEvents' | 'acknowledgeWatchEvents'
   | 'watchSyncDestinations' | 'setWatchSyncDestination' | 'confirmConnection'>

@@ -25,6 +25,7 @@
   "installedPlugins": "已安裝的外掛",
   "playbackPlugins": "播放外掛",
   "playbackPluginHint": "啟用後可在相容裝置上使用該外掛。開始播放時預設關閉效果。",
+  "pluginOnDemand": "按需啟用",
   "firstUsePlugin": "首次使用時可用",
   "blockPlugin": "禁用",
   "shaderPlugin": "影片著色器",

@@ -17,7 +17,8 @@ export const playbackSlotLabels = {
   'playback-filter': 'library:filterPlugin', danmaku: 'library:commentPlugin',
 } as const satisfies Record<PlaybackSlot, string>;
 
-type Store = Pick<LibraryPersistence, 'listPluginEnabledStates' | 'setPluginEnabled'>;
+export type PlaybackPluginPreference = boolean | 'on-demand';
+type Store = Pick<LibraryPersistence, 'listPluginEnabledStates' | 'setPluginEnabled' | 'resetPluginPreference'>;
 
 /** Listing installed packages never opens an executable module. A default-off package may be
  * activated by a deliberate first selection in the player. An explicit disable always wins. */
@@ -36,9 +37,11 @@ export function playbackPluginPolicy(entries: readonly { manifest: unknown }[], 
     const saved = await (await storage()).listPluginEnabledStates();
     return [...installed.values()].map(item => ({ ...item, enabled: saved.get(item.id) === true, onDemand: !saved.has(item.id) }));
   }
-  async function set(id: string, enabled: boolean) {
-    if (!installed.has(id) || typeof enabled !== 'boolean') throw Error('unsupported');
-    await (await storage()).setPluginEnabled(id, enabled);
+  async function set(id: string, preference: PlaybackPluginPreference) {
+    if (!installed.has(id) || (preference !== 'on-demand' && typeof preference !== 'boolean')) throw Error('unsupported');
+    const store = await storage();
+    if (preference === 'on-demand') await store.resetPluginPreference(id);
+    else await store.setPluginEnabled(id, preference);
     return list();
   }
   async function choices<T extends { id: string }>(slot: PlaybackSlot, providers: readonly T[]) {

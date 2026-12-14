@@ -329,8 +329,6 @@ aside button[aria-current] { background: #1d1d1f; }
 .headset-options output { min-width: 3rem; font-variant-numeric: tabular-nums; }
 .headset-options label { display: flex; align-items: center; gap: .6rem; margin-block: .65rem; }
 .native-error { max-width: 100%; max-height: 35%; overflow: auto; overflow-wrap: anywhere; color: #fca5a5; }
-.sources-panel { margin-block: 12px 18px; padding: 12px 14px; border: 1px solid var(--color-line); border-radius: 10px; background: #141416; }
-.sources-panel-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .sources-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
 .sources-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; background: #1c1c1e; }
 .sources-list .source-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }

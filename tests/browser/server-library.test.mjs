@@ -2190,21 +2190,28 @@ test('the installed plugin panel persists explicit choices for every playback ca
   const panel = page.getByRole('region', { name: 'Installed plugins' });
   const names = ['DandanPlay danmaku', 'Standard video shaders', 'MediaPipe Selfie Segmentation',
     'Standard playback filters', 'ZipDepth Spatial Depth'];
-  const toggle = name => panel.getByRole('switch', { name, exact: true });
-  for (const name of names) {
-    assert.equal(await toggle(name).getAttribute('aria-checked'), 'false');
-    await toggle(name).click();
-    await panel.getByRole('switch', { name, exact: true, checked: true }).waitFor();
-  }
+  const control = (name, value) => panel.getByRole('button', { name: name + ' ' + value, exact: true });
+  const choose = async (name, from, to) => {
+    await control(name, from).click();
+    const list = page.getByRole('listbox', { name, exact: true });
+    await list.getByRole('option').getByText(to, { exact: true }).click();
+    await control(name, to).waitFor();
+  };
+  await page.setViewportSize({ width: 354, height: 760 });
+  await control(names[0], 'On demand').waitFor();
+  assert.equal(await panel.locator('.choice-trigger').count(), names.length);
+  assert.equal(await panel.getByRole('button', { name: /^Disable / }).count(), 0);
+  assert.ok(await panel.locator('.choice-menu').evaluateAll(rows => rows.every(row =>
+    row.scrollWidth <= row.clientWidth && row.querySelector('button').getBoundingClientRect().height >= 44)));
+  for (const name of names) await choose(name, 'On demand', 'On');
   await open();
-  for (const name of names) {
-    assert.equal(await toggle(name).getAttribute('aria-checked'), 'true');
-    await toggle(name).click();
-    await panel.getByRole('switch', { name, exact: true, checked: false }).waitFor();
-  }
+  for (const name of names) await choose(name, 'On', 'Off');
   await open();
-  for (const name of names) assert.equal(await toggle(name).getAttribute('aria-checked'), 'false');
-  assert.equal(await panel.getByText(/Available on first use/).count(), 0);
+  for (const name of names) await control(name, 'Off').waitFor();
+  await choose(names[0], 'Off', 'On demand');
+  await open();
+  await control(names[0], 'On demand').waitFor();
+  await control(names[1], 'Off').waitFor();
 });
 
 test('restores a filtered home, browses the selected library and renews an expired identity without deleting it', { timeout: 90000 }, async t => {

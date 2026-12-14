@@ -25,6 +25,7 @@
   "installedPlugins": "インストール済みプラグイン",
   "playbackPlugins": "再生プラグイン",
   "playbackPluginHint": "有効にしたプラグインは対応端末で使えます。再生開始時は効果がオフになります。",
+  "pluginOnDemand": "使用時のみ",
   "firstUsePlugin": "初回利用時に有効化",
   "blockPlugin": "無効にする",
   "shaderPlugin": "映像シェーダー",

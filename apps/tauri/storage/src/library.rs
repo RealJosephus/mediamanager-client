@@ -92,6 +92,9 @@ pub enum LibraryStorageRequest {
         #[serde(default)]
         only_if_unset: bool,
     },
+    ResetPluginPreference {
+        plugin_id: String,
+    },
     UpsertWatchProgress {
         progress: WatchProgress,
     },
@@ -529,6 +532,13 @@ impl MediaStore {
                 )?;
                 Ok(Value::Null)
             }
+            ResetPluginPreference { plugin_id } => {
+                self.0.execute(
+                    "DELETE FROM source_plugin_preference WHERE plugin_id = ?1",
+                    [plugin_id],
+                )?;
+                Ok(Value::Null)
+            }
             UpsertWatchProgress { progress } => {
                 self.upsert_watch_progress(&progress)?;
                 Ok(Value::Null)
@@ -903,6 +913,14 @@ mod tests {
             execute(
                 &mut store,
                 json!({ "operation": "setPluginEnabled", "pluginId": "source-metadata", "enabled": false, "onlyIfUnset": true }),
+            );
+            execute(
+                &mut store,
+                json!({ "operation": "setPluginEnabled", "pluginId": "shader-pack", "enabled": false }),
+            );
+            execute(
+                &mut store,
+                json!({ "operation": "resetPluginPreference", "pluginId": "shader-pack" }),
             );
             execute(
                 &mut store,

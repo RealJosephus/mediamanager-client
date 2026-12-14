@@ -25,6 +25,7 @@
   "installedPlugins": "설치된 플러그인",
   "playbackPlugins": "재생 플러그인",
   "playbackPluginHint": "플러그인을 켜면 호환 기기에서 사용할 수 있습니다. 재생을 시작할 때 효과는 꺼져 있습니다.",
+  "pluginOnDemand": "필요할 때",
   "firstUsePlugin": "처음 사용할 때 활성화",
   "blockPlugin": "사용 중지",
   "shaderPlugin": "동영상 셰이더",

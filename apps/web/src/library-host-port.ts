@@ -22,6 +22,7 @@ export type StorageCommand =
   | { operation: 'deleteSlot' | 'setActiveSlot'; slotId: string }
   | { operation: 'swapPriorities'; first: string; second: string }
   | { operation: 'setPluginEnabled'; pluginId: string; enabled: boolean; onlyIfUnset?: boolean }
+  | { operation: 'resetPluginPreference'; pluginId: string }
   | { operation: 'upsertWatchProgress'; progress: WatchProgressRecord }
   | ({ operation: 'getWatchProgress' } & WatchProgressKey)
   | ({ operation: 'markWatchProgressSynced'; syncedUpTo: number } & WatchProgressKey)
@@ -165,6 +166,7 @@ export function libraryServicesFromPort(port: MessagePort) {
     setActiveSlot: slotId => call({ operation: 'setActiveSlot', slotId }),
     listPluginEnabledStates: async () => new Map(await call<[string, boolean][]>({ operation: 'pluginEnabledStates' })),
     setPluginEnabled: (pluginId, enabled, onlyIfUnset) => call({ operation: 'setPluginEnabled', pluginId, enabled, onlyIfUnset }),
+    resetPluginPreference: pluginId => call({ operation: 'resetPluginPreference', pluginId }),
     upsertWatchProgress: progress => call({ operation: 'upsertWatchProgress', progress: { ...progress, updatedAt: progress.updatedAt ?? Date.now() } }),
     getWatchProgress: (slotId, itemId, mediaSourceId) => call({ operation: 'getWatchProgress', slotId, itemId, mediaSourceId }),
     listUnsyncedWatchProgress: () => call({ operation: 'listUnsyncedWatchProgress' }),

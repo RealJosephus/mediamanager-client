@@ -25,6 +25,7 @@
   "installedPlugins": "Installierte Plugins",
   "playbackPlugins": "Wiedergabe-Plugins",
   "playbackPluginHint": "Aktivierte Plugins sind auf kompatiblen Geräten verfügbar. Die Wiedergabe startet ohne Effekte.",
+  "pluginOnDemand": "Bei Bedarf",
   "firstUsePlugin": "Bei erster Verwendung verfügbar",
   "blockPlugin": "Deaktivieren",
   "shaderPlugin": "Video-Shader",

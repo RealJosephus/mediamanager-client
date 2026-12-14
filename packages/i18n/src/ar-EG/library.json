@@ -25,6 +25,7 @@
   "installedPlugins": "الإضافات المثبتة",
   "playbackPlugins": "إضافات التشغيل",
   "playbackPluginHint": "تتوفر الإضافة بعد تفعيلها على الأجهزة المتوافقة. يبدأ التشغيل والمؤثرات معطّلة.",
+  "pluginOnDemand": "عند الطلب",
   "firstUsePlugin": "متاح عند أول استخدام",
   "blockPlugin": "تعطيل",
   "shaderPlugin": "مظللات الفيديو",

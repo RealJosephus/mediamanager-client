@@ -25,6 +25,7 @@
   "installedPlugins": "Installed plugins",
   "playbackPlugins": "Playback plugins",
   "playbackPluginHint": "Enabling a plugin makes it available on compatible devices. Playback starts with effects off.",
+  "pluginOnDemand": "On demand",
   "firstUsePlugin": "Available on first use",
   "blockPlugin": "Disable",
   "shaderPlugin": "Video shaders",
