@@ -1,6 +1,6 @@
 import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
-import { accountChoices } from '@mediamanager/app-state/accounts';
-import { cardKey, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
+import { accountChoices, type SourceName } from '@mediamanager/app-state/accounts';
+import { cardBadge, cardKey, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceHomeView, SourceMediaCard } from '@mediamanager/plugin-sdk';
@@ -13,7 +13,7 @@ import type { openLibrarySource } from './library-source';
 export type OpenCard = (entry: CatalogCard, action: 'open' | 'series' | 'play' | 'download', trigger: HTMLButtonElement) => void;
 
 export interface CatalogActions {
-  sourceName(slot: CatalogCard['slot'], display?: 'badge'): string;
+  sourceName: SourceName;
   localItems?: readonly import('./search-sources').LocalSearchItem[];
   offline?: { slots: readonly string[]; open(item: import('./offline-media').DownloadItem): void };
   source: ReturnType<typeof openLibrarySource>;
@@ -42,7 +42,7 @@ export function CardButton({ entry, actions, shape, compact }: {
   const [dialog, setDialog] = useState<'actions' | 'remove'>();
   const [saving, setSaving] = useState(false), [error, setError] = useState(false);
   const url = artwork(card, shape);
-  const alternatives = entry.merged?.playableSources.length ?? 0;
+  const badge = merged && cardBadge(entry, actions.sourceName);
   const [broken, setBroken] = useState<string>();
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
   const film = ['episode', 'movie', 'trailer', 'video'].includes(card.kind);
@@ -50,7 +50,9 @@ export function CardButton({ entry, actions, shape, compact }: {
   const addable = actions.lists?.available(slot.slotId) && canAddToList(card);
   const options = !!entry.musicSources || addable || card.playable || card.seriesId || card.canSetPlayed || card.canHideFromResume || downloadable;
   const episode = card.kind === 'episode' && card.seasonNumber !== undefined && card.episodeNumber !== undefined ?
-    t('library:episodeCode', { season: card.seasonNumber, episode: card.episodeNumber }) : undefined;
+    card.episodeNumberEnd && card.episodeNumberEnd > card.episodeNumber
+      ? t('library:episodeRange', { season: card.seasonNumber, episode: card.episodeNumber, end: card.episodeNumberEnd })
+      : t('library:episodeCode', { season: card.seasonNumber, episode: card.episodeNumber }) : undefined;
   const episodeOf = episode && card.seriesName;
   const year = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
   const context = episodeOf ? [episode, card.title].join(' · ') :
@@ -78,6 +80,7 @@ export function CardButton({ entry, actions, shape, compact }: {
       event.preventDefault(); trigger.current?.focus(); show();
     }}>
     <button className={compact ? 'card-link mm-tile' : 'card-link'} data-item-key={cardKey(entry)} data-slide={card.kind === 'photo' ? cardKey(entry) : undefined} type="button" ref={trigger} disabled={busy}
+      aria-description={badge ? badge.title : undefined}
       onFocus={() => preview?.(entry)} onBlur={() => preview?.()} onPointerEnter={event => {
         if (event.pointerType === 'mouse') preview?.(entry);
       }} onPointerLeave={() => preview?.()} onClick={() => activate('open')}>
@@ -85,10 +88,7 @@ export function CardButton({ entry, actions, shape, compact }: {
         {url && broken !== url ? <img src={url} loading="lazy" decoding="async" alt="" referrerPolicy="no-referrer"
           onError={() => setBroken(url)} /> : <Icon size={32} name={card.kind === 'library' ? 'library'
             : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />}
-        {merged && (alternatives > 1 ? <span className="card-source card-source-count"
-          title={entry.merged!.playableSources.map(row => row.serverName).join(' · ')}>
-          <Icon name="layers" size={13} /><span className="sr-only">{t('library:playableSource')} </span>{alternatives}
-        </span> : <bdi className="card-source" title={actions.sourceName(slot)}>{actions.sourceName(slot, 'badge')}</bdi>)}
+        {badge && <bdi className="card-source" aria-hidden="true" dir="ltr" title={badge.title}>{badge.text}</bdi>}
         {card.played && <span className="card-flag"><Icon name="check" size={14} /></span>}
         {!!unplayed && <span className="card-flag count" title={t('catalog:unplayed') + ' · ' + unplayed}>{unplayed}</span>}
         {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
@@ -96,7 +96,7 @@ export function CardButton({ entry, actions, shape, compact }: {
       {compact && <span className="tile-icon-box"><Icon name={card.kind === 'library' ? 'library' : 'folder'} size={18} /></span>}
       <span className="card-caption"><bdi title={episodeOf || card.title}>{episodeOf || card.title}</bdi>
         {context && <small dir="auto">{context}</small>}
-        {compact && merged && <small dir="auto" title={actions.sourceName(slot)}>{actions.sourceName(slot, 'badge')}</small>}
+        {compact && badge && <small dir="ltr" aria-hidden="true" title={badge.title}>{badge.text}</small>}
       </span>
       {compact && !options && <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>}
     </button>
@@ -112,7 +112,9 @@ export function CardButton({ entry, actions, shape, compact }: {
       >
         <div className="mm-scope-menu">
           {entry.musicSources && <ChoiceMenu<string> label={t('library:playableSource')} value={slot.slotId}
-            choices={accountChoices(entry.musicSources.map(item => item.slot))} disabled={saving}
+            choices={accountChoices(entry.musicSources.map(item => item.slot)).map((item, index) => ({
+              ...item, badge: actions.sourceName(entry.musicSources![index]!.slot, 'badge'),
+            }))} disabled={saving}
             onChange={id => {
               const target = musicSource(entry, id);
               if (!target || !trigger.current) return;

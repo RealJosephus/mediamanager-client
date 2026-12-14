@@ -331,6 +331,13 @@ input[type="range"]:not(.timeline-scrubber > input)::-moz-range-thumb {
   margin: var(--menu-divider-gap) var(--menu-item-padding);
   background: var(--mm-hairline);
 }
+.source-number {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mm-ink-secondary);
+}
 .choice-option-lead {
   display: flex;
   align-items: center;

@@ -1,4 +1,4 @@
-import { accountChoices } from '@mediamanager/app-state/accounts';
+import { accountChoices, type SourceName } from '@mediamanager/app-state/accounts';
 import { newLibraryId } from '@mediamanager/app-state/library';
 import { localSearchId, workspaceSearchId, type SearchGroup, type useSearchScope } from '@mediamanager/app-state/search-scope';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -19,11 +19,14 @@ export function searchChoices(scope: ReturnType<typeof useSearchScope>, localLab
     ...(localLabel ? [{ value: localSearchId, label: localLabel }] : []),
   ];
 }
-export function SearchSources({ scope, local, current }: { scope: ReturnType<typeof useSearchScope>; local: boolean; current?: string }) {
+export function SearchSources({ scope, local, current, sourceName }: { scope: ReturnType<typeof useSearchScope>; local: boolean; current?: string; sourceName?: SourceName }) {
   const t = useMessages(), [editing, edit] = useState(false), [draft, setDraft] = useState<SearchGroup>();
   const [open, show] = useState(false), trigger = useRef<HTMLButtonElement>(null);
   const [busy, saving] = useState(false), [error, fail] = useState(false);
-  const choices = searchChoices(scope, local ? t('catalog:localFiles') : undefined);
+  const choices = searchChoices(scope, local ? t('catalog:localFiles') : undefined).map(choice => {
+    const slot = scope.searchable.find(candidate => candidate.slotId === choice.value);
+    return { ...choice, badge: slot && scope.searchable.length > 1 ? sourceName?.(slot, 'badge') : undefined };
+  });
   const active = choices.find(option => option.value === current);
   const full = scope.selected.length === choices.length;
   const total = scope.selected.length + '/' + choices.length;
@@ -58,7 +61,7 @@ export function SearchSources({ scope, local, current }: { scope: ReturnType<typ
         {active && choices.length > 1 && <button className="mm-scope-item" onClick={() => scope.selectOnly(active.value)}>
           <Icon name="library" size={16} /><bdi>{t('catalog:currentOnly', { name: active.label })}</bdi>
         </button>}
-        {choices.map(option => <SettingSwitch key={option.value} label={option.label}
+        {choices.map(option => <SettingSwitch key={option.value} label={option.label} badge={option.badge}
           checked={scope.selected.includes(option.value)} onChange={() => scope.toggleSource(option.value)} />)}
         <button className="mm-scope-item" onClick={() => { show(false); edit(true); fail(false); }}>
           <Icon name="settings" size={16} />{t('catalog:editGroups')}</button>

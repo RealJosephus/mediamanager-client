@@ -2075,6 +2075,7 @@ test('changes the server for a merged series before selecting an episode', async
   const cards = page.locator('.mm-discovery-card');
   await cards.filter({ hasText: 'Studio Archive' }).click();
   assert.equal(await cards.count(), 1);
+  assert.equal(await cards.locator('.card-source').textContent(), '#1 #2');
   const source = page.getByRole('group', { name: 'Playback source', exact: true });
   for (const [step, account] of [accounts[0], accounts[1], accounts[0]].entries()) {
     if (step) await chooseTrack(source, label(account.name) + (account.number === 1 ? ' · Air date order' : ' · Episode group · arc-five'));
@@ -2146,11 +2147,12 @@ test('a merged music card opens the selected release and rebinds its tracks when
   }
   const cards = page.locator('.media-card').filter({ hasText: 'Overture' });
   assert.equal(await cards.count(), 1);
-  assert.equal(await cards.locator('.card-source').getAttribute('title'), label('Archive'));
-  assert.match(await cards.locator('.card-source').innerText(), /^Archive · /);
+  assert.equal(await cards.locator('.card-source').getAttribute('title'), '#1 · ' + label('Archive') + '\n#2 · ' + label('Broadcast'));
+  assert.equal(await cards.locator('.card-source').innerText(), '#1 #2');
   await cards.hover();
   await button('More actions for Overture Archive').click();
   await button('Playback source ' + label('Archive')).click();
+  assert.deepEqual(await page.getByRole('option').locator('.source-number').allTextContents(), ['#1', '#2']);
   await page.getByRole('option', { name: label('Broadcast'), exact: true }).click();
   for (const [step, { user, name, album }] of [accounts[1], accounts[0]].entries()) {
     if (step) {

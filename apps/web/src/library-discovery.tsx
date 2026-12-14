@@ -1,4 +1,5 @@
 import { useMessages } from '@mediamanager/i18n/react';
+import { sourceBadge, type SourceName } from '@mediamanager/app-state/accounts';
 import { discoveryVideo, useDiscoverySeasons } from '@mediamanager/app-state/video';
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 import type { MergedBrowseResult, MergedCatalogEntry, openLibrarySource } from './library-source';
@@ -12,16 +13,18 @@ type Source = ReturnType<typeof openLibrarySource>;
 type Domain = MergedCatalogEntry['domain'];
 type Actions = { busy: boolean; open(entry: MergedCatalogEntry, button: HTMLButtonElement): void };
 
-export function DiscoveryCard({ entry, busy, open, rail, merged }: Actions & {
-  entry: MergedCatalogEntry; rail?: boolean; merged?: boolean;
+export function DiscoveryCard({ entry, busy, open, rail, sources }: Actions & {
+  entry: MergedCatalogEntry; rail?: boolean; sources?: SourceName;
 }) {
   const t = useMessages(), [broken, fail] = useState<string>();
-  const sub = [entry.year, merged && (entry.metadataOnlyFallback ? t('library:metadataOnlyBadge') : entry.cardServerName)]
+  const badge = sources && sourceBadge(entry.playableSources.length ? entry.playableSources : entry.allSources, sources);
+  const sub = [entry.year, sources && entry.metadataOnlyFallback && t('library:metadataOnlyBadge')]
     .filter(Boolean).join(' · ');
-  return <button className={rail ? 'card-link' : 'mm-discovery-card'} disabled={busy} onClick={event => open(entry, event.currentTarget)}>
+  return <button className={rail ? 'card-link' : 'mm-discovery-card'} disabled={busy} aria-description={badge?.title} onClick={event => open(entry, event.currentTarget)}>
     <span className={rail ? 'card-art' : 'mm-discovery-art'}>
       {entry.posterUrl && entry.posterUrl !== broken ? <img src={entry.posterUrl} alt="" loading="lazy"
         referrerPolicy="no-referrer" onError={() => fail(entry.posterUrl)} /> : <Icon name={entry.domain === 'movie' ? 'film' : 'tv'} size={28} />}
+      {badge && <bdi className="card-source" aria-hidden="true" dir="ltr" title={badge.title}>{badge.text}</bdi>}
     </span>
     <span className={rail ? 'card-caption' : 'mm-discovery-caption'}>
       <bdi className={rail ? undefined : 'mm-discovery-title'} lang={entry.titleLanguage} title={entry.title}>{entry.title}</bdi>

@@ -16,6 +16,7 @@ export interface ChoiceOption<T extends Value> {
   readonly label: string;
   readonly subtitle?: string;
   readonly triggerLabel?: string;
+  readonly badge?: string;
   readonly icon?: IconName;
   readonly group?: string;
   readonly dividerBefore?: boolean;
@@ -208,9 +209,10 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
           <button type="button" role="option" tabIndex={current === item.value ? 0 : -1}
             onFocus={() => { if (document.documentElement.hasAttribute('data-gamepad')) focus(item.value); }}
             aria-selected={selected(item.value)} disabled={item.disabled} aria-disabled={item.disabled || undefined}
-            data-danger={item.danger || undefined}
+            data-danger={item.danger || undefined} aria-description={item.badge}
             onClick={() => choose(item.value)}>
             <span className="choice-option-lead">
+              {item.badge && <bdi dir="ltr" className="source-number" aria-hidden="true">{item.badge}</bdi>}
               {item.icon && <Icon name={item.icon} size={16} />}
               <span className="choice-option-main">
                 <span dir="auto">{item.label}</span>
@@ -331,14 +333,15 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
   </dialog>;
 }
 
-export function SettingSwitch({ label, checked, disabled, onChange, description }: {
+export function SettingSwitch({ label, checked, disabled, onChange, description, badge }: {
+  badge?: string;
   label: string; description?: string; checked: boolean; disabled?: boolean; onChange(value: boolean): void;
 }) {
   const id = useId();
   return <button type="button" className="setting-switch" role="switch" aria-checked={checked} aria-labelledby={id}
     aria-describedby={description ? id + '-description' : undefined} disabled={disabled} aria-disabled={disabled || undefined}
     onClick={() => { if (!disabled) onChange(!checked); }}>
-    <span><span id={id}>{label}</span>{description && <small id={id + '-description'}>{description}</small>}</span>
+    <span>{badge && <><bdi className="source-number" dir="ltr">{badge}</bdi>{' '}</>}<span id={id}>{label}</span>{description && <small id={id + '-description'}>{description}</small>}</span>
     <span className="switch-track" aria-hidden="true" />
   </button>;
 }

@@ -814,16 +814,18 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   function playbackSource(item: LibraryMovie | LibrarySeries) {
     if (!activeMergedEntry || activeMergedEntry.playableSources.length < 2) {
       return detailSlot && (mediaSlots.length > 1 || detailSlot.reportedServerName) &&
-        <bdi className="edition-label">{home.sourceName(detailSlot)}</bdi>;
+        <span className="edition-label">{mediaSlots.length > 1 && <bdi dir="ltr">{home.sourceName(detailSlot, 'badge')}</bdi>}
+          <bdi title={home.sourceName(detailSlot)}>{home.sourceName(detailSlot, 'compact')}</bdi></span>;
     }
     const menu = playbackSourceChoices(activeMergedEntry.playableSources, item, locales.formatLocale);
     return <fieldset className="audio-options library-version" disabled={busy}>
       <legend>{t('library:playableSource')}</legend>
       <ChoiceMenu<string> label={t('library:playableSource')} hideLabel triggerIcon="layers" value={menu.selected} disabled={busy}
         choices={menu.choices.map(option => {
-          const slot = slots.find(row => row.slotId === option.source.slotId);
-          const triggerLabel = slot && option.label === slot.serverName ? home.sourceName(slot, 'badge') : undefined;
-          return { ...option, triggerLabel };
+          const badge = home.sourceName(option.source, 'badge');
+          const distinct = menu.choices.some(item => item !== option && item.source.slotId === option.source.slotId);
+          const triggerLabel = badge + ' · ' + (distinct ? option.label : home.sourceName(option.source, 'compact'));
+          return { ...option, badge, triggerLabel };
         })} onChange={value => {
           const target = menu.target(value);
           if (!target) return;
@@ -1118,7 +1120,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {showMergedList && mergedPage && <>
         {mergedPage.warnings.length > 0 && <p role="status">{t('library:sourceUnavailable', { names: mergedPage.warnings.join(', ') })}</p>}
         {mergedPage.entries.length ? <DiscoveryGrid>{mergedPage.entries.map(entry => <li key={entry.key}>
-          <DiscoveryCard entry={entry} merged={mergedMode && hasMultipleSlots} busy={busy} open={openDiscovery} />
+          <DiscoveryCard entry={entry} sources={mergedMode && hasMultipleSlots ? home.sourceName : undefined} busy={busy} open={openDiscovery} />
         </li>)}</DiscoveryGrid> : <p>{t(section === 'shows' ? 'library:noShows' : 'library:empty')}</p>}
         {mergedPage.nextOffset != null && <button className="secondary" disabled={busy}
           onClick={() => section === 'shows' ? browseShows(seriesSearch, mergedPage.nextOffset!) : browseMovies(search, mergedPage.nextOffset!, false)}>

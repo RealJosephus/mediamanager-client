@@ -1,4 +1,5 @@
-import { cardKey, type CatalogCard } from '@mediamanager/app-state/home';
+import { cardBadge, cardKey, type CatalogCard } from '@mediamanager/app-state/home';
+import type { SourceName } from '@mediamanager/app-state/accounts';
 import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import type { SourceCardShape } from '@mediamanager/plugin-sdk';
 import { useState, type Ref } from 'react';
@@ -7,7 +8,7 @@ import { Image, Pressable, StyleSheet, View, type PressableInstance } from 'reac
 import { Icon } from './Icon';
 
 export interface TVCardActions {
-  sourceName(slot: CatalogCard['slot'], display?: 'badge'): string;
+  sourceName: SourceName;
   preferredRef?: Ref<PressableInstance>;
   merged: boolean; reduced: boolean; width: number; selection?: string;
   select(entry: CatalogCard, action: 'open' | 'play' | 'series'): void;
@@ -38,13 +39,14 @@ export function televisionGrid(shape: SourceCardShape, width: number, adjust = 0
 
 export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { entry: CatalogCard; shape: SourceCardShape;
   actions: TVCardActions; first: boolean; adjust?: number; tileWidth?: number }) {
-  const { card, slot } = entry, layout = televisionGrid(shape, actions.width, adjust);
+  const { card } = entry, layout = televisionGrid(shape, actions.width, adjust);
+  const badge = actions.merged ? cardBadge(entry, actions.sourceName) : undefined;
   const url = shape === 'square' || shape === 'poster' ? card.posterUrl ?? card.thumbUrl : card.thumbUrl ?? card.backdropUrl ?? card.posterUrl;
   const [broken, setBroken] = useState<string>();
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
   const preferred = actions.selection ? actions.selection === cardKey(entry) : first;
   return <Pressable accessibilityRole="imagebutton" accessibilityLabel={card.title}
-    accessibilityHint={actions.merged ? actions.sourceName(slot) : undefined}
+    accessibilityHint={badge?.title}
     ref={preferred ? actions.preferredRef : undefined} hasTVPreferredFocus={preferred}
     onFocus={() => actions.preview(entry)} onBlur={() => actions.preview()} onPress={() => actions.select(entry, 'open')}
     onLongPress={() => actions.menu(entry)}
@@ -54,12 +56,12 @@ export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { en
     {tileWidth ? <Icon name={card.kind === 'library' ? 'library' : 'folder'} size={24} color={tv.colors.inkSecondary} /> : <View style={[styles.frame, { width: shape === 'list' ? 140 : layout.size, aspectRatio: layout.ratio }]}>
       {url && broken !== url ? <Image source={{ uri: url }} resizeMode="cover" accessible={false} onError={() => setBroken(url)}
         style={StyleSheet.absoluteFill} /> : <Icon name={card.kind === 'library' ? 'library' : shape === 'square' ? 'music' : 'film'} color="#a1a1a6" />}
-      {actions.merged && <View style={styles.flag}><Text numberOfLines={1} className="text-ink text-lg">{actions.sourceName(slot, 'badge')}</Text></View>}
+      {badge && <View style={styles.flag}><Text numberOfLines={1} className="text-ink text-lg">{badge.text}</Text></View>}
       {progress > 0 && <View style={{ backgroundColor: '#fff', position: 'absolute', bottom: 0, start: 0, height: 2, width: `${progress}%` }} />}
     </View>}
     <View style={tileWidth ? { flex: 1 } : undefined}>
       <Text style={[styles.title, !!tileWidth && { marginTop: 0 }]} numberOfLines={1}>{card.title}</Text>
-      {!!tileWidth && actions.merged && <Text style={styles.label} numberOfLines={1}>{actions.sourceName(slot, 'badge')}</Text>}
+      {!!tileWidth && badge && <Text style={styles.label} numberOfLines={1}>{badge.text}</Text>}
       {!!(card.seriesName || card.year) && <Text style={styles.label} numberOfLines={1}>{card.seriesName ?? card.year}</Text>}
     </View>
     {!!tileWidth && <Icon name="chevron-right" size={20} color={tv.colors.inkSecondary} />}

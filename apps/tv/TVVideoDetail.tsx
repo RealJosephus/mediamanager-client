@@ -27,6 +27,7 @@ type Common = {
   hub: Hub; busy: boolean; context?: SourceDisplaySettings; error: string; close(): void;
   insets: { paddingHorizontal: number; paddingVertical: number }; name?: string; related: Open;
   alternatives?: MergedSourceRef[]; switchSource(source: MergedSourceRef): void;
+  sourceName: import('@mediamanager/app-state/accounts').SourceName;
   formatLocale?: string; hourCycle?: 'auto' | 'h23' | 'h12';
 };
 type MovieProps = {
@@ -207,7 +208,7 @@ function Sources({ item, props }: { item: Item; props: Common }) {
   if (!alternatives || alternatives.length < 2) return name ? <Text className="text-secondary text-lg">{name}</Text> : null;
   const menu = playbackSourceChoices(alternatives, item, props.formatLocale);
   return <TVChoices label={t('library:playableSource')} selected={menu.selected ? [menu.selected] : []} disabled={busy}
-    choices={menu.choices} choose={id => {
+    choices={menu.choices.map(option => ({ ...option, label: props.sourceName(option.source, 'badge') + ' · ' + option.label }))} choose={id => {
       const target = menu.target(id);
       if (target) props.switchSource(target);
     }} />;

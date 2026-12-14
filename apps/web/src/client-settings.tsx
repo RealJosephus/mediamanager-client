@@ -1,4 +1,4 @@
-import { accountChoices, sourceLabels } from '@mediamanager/app-state/accounts';
+import { accountChoices, sourceLabels, sourceRank } from '@mediamanager/app-state/accounts';
 import { displayMenus } from '@mediamanager/app-state/home-editor';
 import type { LibraryHome } from '@mediamanager/app-state/home';
 import { newLibraryId } from '@mediamanager/app-state/library';
@@ -294,7 +294,7 @@ export function ClientSettingsModal({
                     disabled={busy}
                     choices={[
                       { value: '__merged__', label: t('library:allSources') },
-                      ...catalogs.map((slot, index) => ({ value: slot.slotId, label: catalogLabels[index]! })),
+                      ...catalogs.map((slot, index) => ({ value: slot.slotId, label: catalogLabels[index]!, badge: home.sourceName(slot, 'badge') })),
                     ]}
                     onChange={onChangeScope}
                   />
@@ -327,7 +327,7 @@ export function ClientSettingsModal({
                       <li key={slot.slotId} className="mm-source-item">
                         <div className="mm-source-heading">
                           <div className="source-meta mm-source-meta">
-                            {slots.length > 1 && <span className="source-rank mm-source-rank">#{index + 1}</span>}
+                            {slots.length > 1 && <bdi dir="ltr" className="source-rank mm-source-rank">{sourceRank(index)}</bdi>}
                             <bdi title={slot.reportedServerName}>{slot.serverName}</bdi>
                             {slot.username && <span dir="auto" className="mm-settings-note">· {slot.username}</span>}
                             {!slot.playable && (

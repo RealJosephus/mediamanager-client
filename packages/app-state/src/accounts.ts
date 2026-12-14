@@ -3,6 +3,21 @@ import { deviceFormats } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 
 type Account = Pick<ConnectionSlot, 'serverName' | 'username' | 'reportedServerName' | 'address'>;
+type Source = Account & { slotId: string };
+export type SourceName = ReturnType<typeof sourceNames>;
+
+/** Match the order shown in Sources, independent of filters or connectivity. */
+export function sourceRank(index: number) { return '#' + (index + 1); }
+
+export function sourceBadge(sources: readonly Source[], sourceName: SourceName) {
+  const distinct = [...new Map(sources.map(source => [source.slotId, source])).values()];
+  const ranks = distinct.map(source => sourceName(source, 'badge'));
+  const limit = ranks.length > 2 && ranks.some(rank => rank.length > 2) ? 1 : 2;
+  return {
+    text: [...ranks.slice(0, limit), ...(ranks.length > limit ? ['+' + (ranks.length - limit)] : [])].join(' '),
+    title: distinct.map((source, i) => ranks[i] + ' · ' + sourceName(source)).join('\n'),
+  };
+}
 
 function distinguish(names: readonly string[], locale = deviceFormats().formatLocale) {
   const reserved = new Set(names);
@@ -35,7 +50,7 @@ export function sourceLabels(sources: readonly (Account & { title?: string })[],
 }
 
 /** Resolve cards and notices against the whole scope, including unavailable profiles. */
-export function sourceNames(slots: readonly (Account & { slotId: string })[], locale?: string) {
+export function sourceNames(slots: readonly Source[], locale?: string) {
   const labels = sourceLabels(slots, locale);
   const compact = slots.map(slot => {
     if (!slot.address || slot.reportedServerName) return slot.serverName;
@@ -46,13 +61,9 @@ export function sourceNames(slots: readonly (Account & { slotId: string })[], lo
   });
   const bySlot = new Map(slots.map((slot, index) => {
     const name = labels[index]!;
-    // Narrow badges truncate at the end. Put the distinguishing part first.
-    const prefix = slot.serverName + ' · ';
     const short = compact[index]!;
-    const badge = name.startsWith(prefix) ? name.slice(prefix.length) + ' · ' + short :
-      compact.indexOf(short) === compact.lastIndexOf(short) ? short : name;
-    return [slot.slotId, { name, badge }] as const;
+    return [slot.slotId, { name, badge: sourceRank(index), compact: short }] as const;
   }));
-  return (slot: Account & { slotId: string }, display: 'name' | 'badge' = 'name') =>
+  return (slot: Source, display: 'name' | 'badge' | 'compact' = 'name') =>
     bySlot.get(slot.slotId)?.[display] ?? slot.serverName;
 }

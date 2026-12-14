@@ -840,7 +840,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const slot = slots.find(row => row.slotId === item.slotId);
     const choices = alternatives ?? series?.alternatives;
     const shared = { hub, busy, error, insets, context: displayFor(item), name: [slot?.serverName, slot?.username].filter(Boolean).join(' · '),
-      alternatives: choices?.playableSources, switchSource, related, close: closeDetail,
+      alternatives: choices?.playableSources, sourceName: home.sourceName, switchSource, related, close: closeDetail,
       formatLocale: locales.formatLocale, hourCycle: locales.hourCycle };
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
     return withMusic(<>

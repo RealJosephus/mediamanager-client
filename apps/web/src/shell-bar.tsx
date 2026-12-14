@@ -5,6 +5,7 @@ import { createContext, useContext, useRef, useState, type CSSProperties, type R
 import { FolioAppIcon, FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { LocalShelves } from './local-shelves';
+import { sourceRank } from '@mediamanager/app-state/accounts';
 import type { LocalSearchItem } from './search-sources';
 import { Modal } from './modal';
 import { AnchoredPopover } from './selection-controls';
@@ -195,7 +196,7 @@ export function BrandScopeCapsule({
               {!inStartHub && !inLocalMedia && mergedMode && <span className="mm-scope-check"><Icon name="check" size={16} /></span>}
             </button>
           )}
-          {slots.map(slot => {
+          {slots.map((slot, index) => {
             const isActive = !inStartHub && !inLocalMedia && !mergedMode && activeSlotId === slot.slotId;
             const subtitle = [
               slot.username,
@@ -210,7 +211,8 @@ export function BrandScopeCapsule({
                 data-active={isActive ? 'true' : undefined}
                 onClick={() => act(() => onSelectScope(slot.slotId))}
               >
-                <Icon name={slot.isApiKeyAdmin ? 'key' : 'server'} size={18} />
+                {slots.length > 1 ? <bdi dir="ltr" className="source-number">{sourceRank(index)}</bdi>
+                  : <Icon name={slot.isApiKeyAdmin ? 'key' : 'server'} size={18} />}
                 <span className="mm-scope-item-text">
                   <span className="mm-scope-item-title"><bdi>{slot.serverName}</bdi></span>
                   {subtitle && <span className="mm-scope-item-sub"><bdi>{subtitle}</bdi></span>}
@@ -326,6 +328,7 @@ interface BentoItem {
   readonly title: string;
   readonly subtitle?: string;
   readonly expanded?: boolean;
+  readonly rank?: string;
   onClick(): void;
 }
 
@@ -346,7 +349,7 @@ function BentoTileGrid({ items }: { readonly items: readonly BentoItem[] }) {
         >
           <button type="button" className="mm-tile mm-bento-tile" aria-expanded={item.expanded}
             title={[item.title, item.subtitle].filter(Boolean).join(' · ')} onClick={item.onClick}>
-            <span className="tile-icon-box"><Icon name={item.icon} size={18} /></span>
+            <span className="tile-icon-box">{item.rank ? <bdi dir="ltr" className="source-number">{item.rank}</bdi> : <Icon name={item.icon} size={18} />}</span>
             <span className="mm-bento-copy">
               <span className="mm-bento-title"><bdi>{item.title}</bdi></span>
               {item.subtitle && <span className="mm-bento-sub"><bdi>{item.subtitle}</bdi></span>}
@@ -462,7 +465,7 @@ export function StartHubView({
         onClick: () => onSelectScope('__merged__'),
       });
     }
-    for (const slot of slots) {
+    for (const [index, slot] of slots.entries()) {
       const subtitle = [
         slot.username,
         preferredSlotId === slot.slotId ? t('home:preferred') : undefined,
@@ -470,6 +473,7 @@ export function StartHubView({
       ].filter(Boolean).join(' · ');
       sourceTiles.push({
         key: slot.slotId,
+        rank: slots.length > 1 ? sourceRank(index) : undefined,
         icon: slot.isApiKeyAdmin ? 'key' : 'server',
         title: slot.serverName,
         subtitle: subtitle || undefined,

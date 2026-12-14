@@ -5,7 +5,7 @@ import type {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { createLibraryHub, MergedCatalogEntry } from './library.ts';
 import { mergeCatalogCards } from './catalog-merge.ts';
-import { sourceNames } from './accounts.ts';
+import { sourceBadge, sourceNames, type SourceName } from './accounts.ts';
 
 type Hub = ReturnType<typeof createLibraryHub>;
 export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'homeEditor'
@@ -49,6 +49,11 @@ export function homeSlots(scope: Scope) {
 export function cardKey(entry: CatalogCard) {
   const { slot, card } = entry.musicSources?.[0] ?? entry;
   return JSON.stringify([slot.slotId, card.id, card.versionId ?? '']);
+}
+
+export function cardBadge(entry: CatalogCard, name: SourceName) {
+  const videos = entry.merged?.playableSources;
+  return sourceBadge(videos?.length ? videos : entry.musicSources?.map(item => item.slot) ?? [entry.slot], name);
 }
 
 /** Retain the visible card as the return target while acting on an explicit source. */
@@ -252,7 +257,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   }
   function refresh() { setAttempt(i => i + 1); }
   const rows = useMemo(() => populateRows(layout.plans, current.pages, scope.merged), [layout.plans, current.pages, scope.merged]);
-  const sourceName = sourceNames(scope.slots.filter(slot => !slot.isApiKeyAdmin));
+  const sourceName = sourceNames(scope.slots);
   return { ...layout, rows, request, refresh, replace, key, scope, options, sourceName };
 }
 export type LibraryHome = ReturnType<typeof useLibraryHome>;
