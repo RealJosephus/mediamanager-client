@@ -6,6 +6,7 @@ html[data-mm-theater-page] [data-mm-theater] :is(.bpx-player-video-area, .bpx-pl
   max-height: none !important;
 }
 [data-mm-player] :is(.bpx-player-control-wrap, .bpx-player-top-wrap, .bpx-player-control-mask,
+  .bpx-player-state-play, .bpx-player-state-pause,
   .bilibili-player-video-control-wrap, .m-player-controls, .m-player-top, .bpx-player-sending-area) {
   opacity: 0 !important;
   pointer-events: none !important;

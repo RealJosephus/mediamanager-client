@@ -14,16 +14,21 @@ const parts = '#multi_page .list-box li a, .video-pod__list .video-pod__item, .v
 
 installPlayer({
   route() {
-    return (/^\/(?:video\/|bangumi\/play\/|festival\/|list\/|medialist\/play\/)/.test(location.pathname)
+    return (/^\/(?:zh-Han[st]\/)?(?:video\/|bangumi\/play\/|festival\/|list\/|medialist\/play\/)/i.test(location.pathname)
       || (location.hostname === 'live.bilibili.com' && /^\/\d+/.test(location.pathname)))
       ? location.pathname + ':' + (new URLSearchParams(location.search).get('p') || '1') : '';
   },
   players: '.bpx-player-container, #live-player, .live-player-mounter, .m-video-player, .m-player, #bilibili-player, #bofqi, #playerWrap',
   interaction,
   live: () => location.hostname === 'live.bilibili.com',
-  interrupted: player => player.classList.contains('bpx-state-ad') || list(document, interaction).some(displayed),
+  interrupted: player => player.classList.contains('bpx-state-ad') || list(document, interaction).some(node => {
+    if (!displayed(node)) return false;
+    // The persistent, zero-height wrapper also holds a hidden danmaku tip.
+    // A real dialog may be absolutely positioned inside that same wrapper.
+    return !node.matches('.bpx-player-dialog-wrap') || node.clientHeight > 0 || [...node.children].some(displayed);
+  }),
   commentLabel: 'Danmaku',
-  heatmap: ':is(.bpx-player-pbp, .bpx-player-high-energy, .bilibili-player-video-progress-shadow) :is(svg path, canvas)',
+  heatmap: '.bpx-player-pbp > svg path, :is(.bpx-player-high-energy, .bilibili-player-video-progress-shadow) :is(svg path, canvas)',
   commentLayers: '.bpx-player-row-dm-wrap, .bpx-player-dm-wrap, .bilibili-player-video-danmaku, .danmaku-screen, .danmaku-container',
   captionLayers: '.bpx-player-subtitle-panel, .bilibili-player-video-subtitle, .subtitle-wrap',
   captions(player) {

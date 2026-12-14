@@ -42,7 +42,7 @@ button svg { width: 23px; height: 23px; flex: none; }
 .timeline { position: relative; height: 44px; touch-action: none; margin-inline: 10px; }
 .heatmap { position: absolute; inset: auto 0 25px; height: clamp(14px, 4cqw, 36px); pointer-events: none; opacity: .8; }
 .heatmap:dir(rtl) { transform: scaleX(-1); }
-.heatmap svg, .heatmap canvas { width: 100%; height: 100%; }
+.heatmap svg, .heatmap canvas { position: absolute; top: 0; width: 100%; height: 100%; }
 .heatmap path { fill: #ffffff3d; stroke: white; stroke-width: 1.15; vector-effect: non-scaling-stroke; }
 .playback-flash { position: absolute; inset: 0; margin: auto; width: clamp(44px, 11cqw, 100px); height: clamp(44px, 11cqw, 100px);
   display: grid; place-items: center; border-radius: 50%; pointer-events: none; color: white; background: #0009;

@@ -228,12 +228,15 @@ export function mountControls(player, video, site, theater, original) {
   timeline.tabIndex = 0;
   const heat = element('div', timeline, 'heatmap');
   heat.setAttribute('aria-hidden', 'true');
-  let previousPath;
+  let previousPaths = [];
   // Sites create or replace their graph asynchronously. Only transfer bounded
   // geometry, never markup, links or event handlers from the underlying page.
   function updateHeatmap() {
     if (!site.heatmap || !visible()) return;
+    const parts = [];
+    let size = 0;
     if (!timeline.hidden) for (const source of player.querySelectorAll(site.heatmap)) {
+      if (parts.length >= 100) break;
       if (source instanceof HTMLCanvasElement && source.width && source.height) {
         let canvas = heat.firstElementChild;
         if (!(canvas instanceof HTMLCanvasElement)) {
@@ -241,7 +244,7 @@ export function mountControls(player, video, site, theater, original) {
           canvas.width = Math.min(1600, source.width);
           canvas.height = Math.min(120, source.height);
           heat.replaceChildren(canvas);
-          previousPath = undefined;
+          previousPaths = [];
         }
         const context = canvas.getContext('2d');
         if (!context) continue;
@@ -250,24 +253,37 @@ export function mountControls(player, video, site, theater, original) {
         return;
       }
       const svg = source.ownerSVGElement, data = source.getAttribute('d');
-      if (!svg || !data || data.length > 100000 || !/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE.,+\s-]+$/.test(data)) continue;
+      if (!svg || !data || size + data.length > 100000 || !/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE.,+\s-]+$/.test(data)) continue;
       const box = svg.viewBox.baseVal;
       const width = box.width || svg.width.baseVal.value, height = box.height || svg.height.baseVal.value;
       if (!(width > 0 && height > 0)) continue;
       const viewBox = [box.x, box.y, width, height].join(' ');
-      if (previousPath === data && heat.firstElementChild?.getAttribute('viewBox') === viewBox) return;
+      const bounds = site.heatmapSection?.(source);
+      if (bounds === null) continue;
+      const left = Math.max(0, bounds?.left ?? 0);
+      const span = Math.min(1 - left, bounds?.width ?? 1);
+      if (span <= 0) continue;
+      parts.push({ data, viewBox, left, span });
+      size += data.length;
+      if (!bounds) break;
+    }
+    if (parts.length === previousPaths.length && heat.childElementCount === parts.length &&
+        parts.every(({ data, viewBox, left, span }, i) => {
+          const last = previousPaths[i];
+          return data === last.data && viewBox === last.viewBox && left === last.left && span === last.span;
+        })) return;
+    previousPaths = parts;
+    heat.replaceChildren(...parts.map(({ data, viewBox, left, span }) => {
       const graph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       graph.setAttribute('viewBox', viewBox);
       graph.setAttribute('preserveAspectRatio', 'none');
+      graph.style.left = (left * 100) + '%';
+      graph.style.width = (span * 100) + '%';
       const path = document.createElementNS(graph.namespaceURI, 'path');
       path.setAttribute('d', data);
       graph.append(path);
-      heat.replaceChildren(graph);
-      previousPath = data;
-      return;
-    }
-    if (heat.firstElementChild) heat.replaceChildren();
-    previousPath = undefined;
+      return graph;
+    }));
   }
   const track = element('div', timeline, 'track');
   const cached = element('div', track, 'cached');

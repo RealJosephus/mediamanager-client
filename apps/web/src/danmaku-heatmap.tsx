@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 // share a little weight so isolated comments are visible on long movies.
 function density(comments: readonly DanmakuComment[], duration: number, offset: number) {
   if (!Number.isFinite(duration) || duration <= 0) return;
-  const count = Math.min(240, Math.max(32, Math.ceil(duration / 2)));
+  const count = Math.min(240, Math.max(48, Math.ceil(duration * 1.5)));
   const bins = new Float64Array(count);
   for (const comment of comments) {
     const time = comment.timeSeconds + offset;

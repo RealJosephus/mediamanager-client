@@ -26,7 +26,15 @@ installPlayer({
       list(document, interaction).some(displayed);
   },
   commentLabel: 'Captions',
-  heatmap: 'path.ytp-modern-heat-map, path.ytp-heat-map-path, .ytp-heat-map-svg path[d]',
+  heatmap: 'path.ytp-modern-heat-map, path.ytp-heat-map-path',
+  heatmapSection(path) {
+    const chapter = path.closest('.ytp-heat-map-chapter');
+    const bar = chapter?.closest('.ytp-heat-map-container')?.getBoundingClientRect();
+    if (!bar) return;
+    const box = chapter.getBoundingClientRect();
+    if (!bar.width || !box.width) return null;
+    return { left: (box.left - bar.left) / bar.width, width: box.width / bar.width };
+  },
   commentLayers: '.ytp-caption-window-container, .player-caption-window-container',
   captionLayers: '.ytp-caption-window-container, .player-caption-window-container',
   captions(player) {

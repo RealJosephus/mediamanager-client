@@ -3071,6 +3071,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
   t.after(() => browser.close());
   for (const [site, url, player] of [
     ['source-bilibili', 'https://www.bilibili.com/video/av123/', 'bilibili-player'],
+    ['source-bilibili', 'https://www.bilibili.com/zh-Hans/video/BV1xx411c7mD/', 'bilibili-player'],
     ['source-youtube', 'https://www.youtube.com/watch?v=XYZ01234567', 'movie_player'],
     ['source-youtube', 'https://m.youtube.com/shorts/XYZ01234567', 'player-container-id'],
   ]) {
@@ -3086,6 +3087,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
       body: '<!doctype html><style>body{margin:0}video,.player{display:block;width:640px;height:360px}.player{position:relative}</style>' +
         '<div id="' + player + '" class="player"><video muted playsinline preload="auto" src="data:video/webm;base64,' + video + '"></video>' +
         '<button class="bpx-player-ctrl-quality-menu-item">720p</button><div class="bpx-player-sending-area">Send</div>' +
+        '<div class="bpx-player-dialog-wrap"><div class="bpx-player-dm-tip" style="position:absolute;visibility:hidden"></div></div>' +
         '<div class="bpx-player-dm-wrap"></div><button class="bpx-player-dm-switch" aria-checked="true">Comments</button></div>' +
         '<div id="multi_page"><div class="list-box"><li><a href="?p=2">Second part</a></li></div></div>' }));
     await page.goto(url);
@@ -3127,6 +3129,23 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     assert.equal(await graph.locator('path').getAttribute('data-source-only'), null);
     await page.evaluate(() => curve.setAttribute('d', 'M0 100L700 0 1000 100Z'));
     await graph.locator('path[d*="700"]').waitFor();
+    if (site === 'source-youtube') {
+      await page.evaluate(() => {
+        graph.hidden = false;
+        graph.style.cssText = 'position:absolute;top:0;width:500px;visibility:hidden';
+        const svg = curve.ownerSVGElement;
+        for (const [left, width] of [[0, 100], [104, 396]]) {
+          const chapter = document.createElement('div');
+          chapter.className = 'ytp-heat-map-chapter';
+          chapter.style.cssText = 'position:absolute;left:' + left + 'px;width:' + width + 'px';
+          chapter.append(left ? svg.cloneNode(true) : svg);
+          graph.append(chapter);
+        }
+      });
+      await graph.nth(1).waitFor();
+      const positions = await graph.evaluateAll(nodes => nodes.map(n => [parseFloat(n.style.left), parseFloat(n.style.width)]));
+      assert.deepEqual(positions, [[0, 20], [20.8, 79.2]]);
+    }
     const box = await slider.boundingBox();
     await page.mouse.move(box.x + 5, box.y + 20);
     await page.mouse.down();
@@ -3154,8 +3173,12 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await button('4×').click();
     assert.equal(await page.evaluate(() => movie.playbackRate), 4);
     await page.evaluate(() => graph.remove());
-    await graph.waitFor({ state: 'detached' });
+    await graph.first().waitFor({ state: 'detached' });
     if (site === 'source-bilibili') {
+      await page.evaluate(() => { document.querySelector('.bpx-player-dm-tip').style.visibility = 'visible'; });
+      await layer.waitFor({ state: 'detached' });
+      await page.evaluate(() => { document.querySelector('.bpx-player-dm-tip').style.visibility = 'hidden'; });
+      await button('Play').waitFor();
       await button('Video options').click();
       await button('Quality').click();
       await button('720p').click();
