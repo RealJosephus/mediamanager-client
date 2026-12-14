@@ -164,10 +164,24 @@ export function mountControls(player, video, site, theater, original) {
     seek(target);
     hint(tr('{value} s', { value: (steps > 0 ? '+' : '') + steps }) + '  ·  ' + clock(target), 900);
   }
+  let action, flash;
   function toggle() {
     wake();
-    if (video.paused) void video.play().catch(() => { if (!signal.aborted) hint(tr('Tap Play to continue'), 2400); });
+    action = video.paused ? 'play' : 'pause';
+    if (video.paused) void video.play().catch(() => {
+      action = undefined;
+      if (!signal.aborted) hint(tr('Tap Play to continue'), 2400);
+    });
     else video.pause();
+  }
+  function confirmAction(event) {
+    if (event.type !== action || video.ended) return;
+    flash?.remove();
+    flash = element('div', stage, 'playback-flash');
+    flash.setAttribute('aria-hidden', 'true');
+    flash.append(icon(action));
+    flash.onanimationend = event => event.currentTarget.remove();
+    action = undefined;
   }
   function syncFullscreen() {
     const active = fullPlayer();
@@ -212,6 +226,49 @@ export function mountControls(player, video, site, theater, original) {
   timeline.setAttribute('aria-label', tr('Playback position'));
   timeline.setAttribute('aria-valuemin', '0');
   timeline.tabIndex = 0;
+  const heat = element('div', timeline, 'heatmap');
+  heat.setAttribute('aria-hidden', 'true');
+  let previousPath;
+  // Sites create or replace their graph asynchronously. Only transfer bounded
+  // geometry, never markup, links or event handlers from the underlying page.
+  function updateHeatmap() {
+    if (!site.heatmap || !visible()) return;
+    if (!timeline.hidden) for (const source of player.querySelectorAll(site.heatmap)) {
+      if (source instanceof HTMLCanvasElement && source.width && source.height) {
+        let canvas = heat.firstElementChild;
+        if (!(canvas instanceof HTMLCanvasElement)) {
+          canvas = document.createElement('canvas');
+          canvas.width = Math.min(1600, source.width);
+          canvas.height = Math.min(120, source.height);
+          heat.replaceChildren(canvas);
+          previousPath = undefined;
+        }
+        const context = canvas.getContext('2d');
+        if (!context) continue;
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+        return;
+      }
+      const svg = source.ownerSVGElement, data = source.getAttribute('d');
+      if (!svg || !data || data.length > 100000 || !/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE.,+\s-]+$/.test(data)) continue;
+      const box = svg.viewBox.baseVal;
+      const width = box.width || svg.width.baseVal.value, height = box.height || svg.height.baseVal.value;
+      if (!(width > 0 && height > 0)) continue;
+      const viewBox = [box.x, box.y, width, height].join(' ');
+      if (previousPath === data && heat.firstElementChild?.getAttribute('viewBox') === viewBox) return;
+      const graph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      graph.setAttribute('viewBox', viewBox);
+      graph.setAttribute('preserveAspectRatio', 'none');
+      const path = document.createElementNS(graph.namespaceURI, 'path');
+      path.setAttribute('d', data);
+      graph.append(path);
+      heat.replaceChildren(graph);
+      previousPath = data;
+      return;
+    }
+    if (heat.firstElementChild) heat.replaceChildren();
+    previousPath = undefined;
+  }
   const track = element('div', timeline, 'track');
   const cached = element('div', track, 'cached');
   const filled = element('div', track, 'filled');
@@ -219,8 +276,9 @@ export function mountControls(player, video, site, theater, original) {
   tip.hidden = true;
   const row = element('div', bottom, 'row');
   const play = button(row, tr('Play'), toggle, 'play', 'play');
-  const time = element('span', row, 'clock');
   const mute = button(row, tr('Mute'), () => { video.muted = !video.muted; }, 'sound', 'mute');
+  const time = element('span', row, 'clock');
+  const speedButton = button(row, tr('Playback speed'), () => open('speed'), undefined, 'speed');
   const wide = button(row, tr('Theater'), () => theater.set(!theater.active()), 'theater', 'theater');
   const captions = button(row, tr(site.commentLabel), () => open('comments'), 'captions');
   const queue = button(row, tr('Episodes and chapters'), () => open('queue'), 'queue');
@@ -231,6 +289,9 @@ export function mountControls(player, video, site, theater, original) {
     label(mute, silenced ? tr('Unmute') : tr('Mute'), silenced ? 'muted' : 'sound');
     wide.setAttribute('aria-pressed', String(theater.active()));
     const canSeek = seekable();
+    speedButton.hidden = !canSeek;
+    const speed = video.playbackRate + '×';
+    if (speedButton.textContent !== speed) speedButton.textContent = speed;
     timeline.hidden = !canSeek;
     const position = preview ?? video.currentTime;
     time.textContent = Number.isFinite(video.duration) ? clock(position) : tr('Live');
@@ -387,6 +448,8 @@ export function mountControls(player, video, site, theater, original) {
           close(true);
         } catch { hint(tr('This speed is unavailable'), 1600); }
       }, video.playbackRate === speed);
+      const selected = items.querySelector('[aria-pressed=true]');
+      if (selected) items.scrollTop = selected.offsetTop - items.offsetTop - (items.clientHeight - selected.offsetHeight) / 2;
     } else if (next === 'comments') comments();
     else {
       const rows = site.episodes(player);
@@ -417,7 +480,8 @@ export function mountControls(player, video, site, theater, original) {
   listen(stage, 'focusin', wake);
   listen(stage, 'focusout', wake);
   listen(window, 'mm-control-back', back);
-  for (const type of ['play', 'pause', 'ended']) listen(video, type, () => { state(); wake(); });
+  for (const type of ['play', 'pause', 'ended']) listen(video, type, event => { confirmAction(event); state(); wake(); });
+  listen(video, 'ratechange', state);
   for (const type of ['timeupdate', 'progress', 'durationchange', 'loadedmetadata', 'volumechange', 'seeked']) listen(video, type, state);
   for (const type of ['fullscreenchange', 'webkitfullscreenchange']) listen(document, type, syncFullscreen);
   gestures(surface, video, {
@@ -436,7 +500,7 @@ export function mountControls(player, video, site, theater, original) {
   state();
   syncFullscreen();
   return {
-    element: layer, update: state,
+    element: layer, update: state, updateHeatmap,
     remove() {
       sequence++;
       life.abort();

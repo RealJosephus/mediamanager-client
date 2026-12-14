@@ -40,6 +40,19 @@ button svg { width: 23px; height: 23px; flex: none; }
 .bottom { min-width: 0; }
 .clock { direction: ltr; margin-inline-end: auto; padding: 0 6px; white-space: nowrap; text-shadow: 0 1px 3px #000; }
 .timeline { position: relative; height: 44px; touch-action: none; margin-inline: 10px; }
+.heatmap { position: absolute; inset: auto 0 25px; height: clamp(14px, 4cqw, 36px); pointer-events: none; opacity: .8; }
+.heatmap:dir(rtl) { transform: scaleX(-1); }
+.heatmap svg, .heatmap canvas { width: 100%; height: 100%; }
+.heatmap path { fill: #ffffff3d; stroke: white; stroke-width: 1.15; vector-effect: non-scaling-stroke; }
+.playback-flash { position: absolute; inset: 0; margin: auto; width: clamp(44px, 11cqw, 100px); height: clamp(44px, 11cqw, 100px);
+  display: grid; place-items: center; border-radius: 50%; pointer-events: none; color: white; background: #0009;
+  animation: flash 480ms ease-out both; }
+.playback-flash svg { width: 65%; height: 65%; }
+@keyframes flash { 0%,28% { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion:no-preference) {
+  .playback-flash { animation-name: flash, grow; }
+  @keyframes grow { from { transform: scale(.82); } to { transform: scale(1.16); } }
+}
 .track { position: absolute; inset: 20px 0; border-radius: 4px; background: #ffffff47; }
 .filled, .cached { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: inherit; background: #ffffff4d; }
 .filled { background: #e5e5ea; }
@@ -55,7 +68,7 @@ aside {
   position: absolute; bottom: calc(52px + max(4px, env(safe-area-inset-bottom)));
   inset-inline-end: max(8px,env(safe-area-inset-right)); width: min(calc(100% - 16px),320px);
   max-height: min(440px,calc(100% - 68px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
-  background: #141416f5; color: #f5f5f7; border: 1px solid #ffffff20; border-radius: 16px; padding: 6px;
+  background: #151518d6; color: #f5f5f7; border: 1px solid #ffffff20; border-radius: 16px; padding: 6px;
   box-shadow: 0 12px 32px #0006; outline: none;
   -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px); display:flex; flex-direction:column;
 }
@@ -69,7 +82,7 @@ aside {
   .stage .row, .top { gap: 0; }
   .clock { font-size: 13px; padding: 0 2px; }
   .top .original { font-size: 13px; padding-inline: 10px; }
-  .theater, .mute { display: none; }
+  .theater, .mute, .speed { display: none; }
 }
 @container player (width < 358px) {
   .clock { font-size: 12px; }

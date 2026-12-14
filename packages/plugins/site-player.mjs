@@ -188,6 +188,7 @@ export function installPlayer(site) {
     if (eligible && !controls) {
       controls = mountControls(player, video, site, theater, originalPage);
     }
+    controls?.updateHeatmap();
     if (blocked || eligible) toggle.remove();
     else {
       const parent = full && full.contains(player) ? player : document.body;

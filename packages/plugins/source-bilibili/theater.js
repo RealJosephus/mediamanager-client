@@ -23,6 +23,7 @@ installPlayer({
   live: () => location.hostname === 'live.bilibili.com',
   interrupted: player => player.classList.contains('bpx-state-ad') || list(document, interaction).some(displayed),
   commentLabel: 'Danmaku',
+  heatmap: ':is(.bpx-player-pbp, .bpx-player-high-energy, .bilibili-player-video-progress-shadow) :is(svg path, canvas)',
   commentLayers: '.bpx-player-row-dm-wrap, .bpx-player-dm-wrap, .bilibili-player-video-danmaku, .danmaku-screen, .danmaku-container',
   captionLayers: '.bpx-player-subtitle-panel, .bilibili-player-video-subtitle, .subtitle-wrap',
   captions(player) {

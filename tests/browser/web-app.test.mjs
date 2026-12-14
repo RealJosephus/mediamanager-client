@@ -3100,6 +3100,33 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     });
     const slider = layer.getByRole('slider', { name: 'Playback position' });
     await slider.waitFor();
+    const heatmap = slider.locator('.heatmap');
+    assert.equal(await heatmap.locator('svg,canvas').count(), 0);
+    // Both sites can attach a graph after the controls have been mounted.
+    await page.evaluate(bili => {
+      const wrapper = document.createElement('div');
+      wrapper.className = bili ? 'bpx-player-pbp' : 'ytp-heat-map-container';
+      wrapper.hidden = true;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', bili ? 'pbp-svg' : 'ytp-heat-map-svg');
+      svg.setAttribute('viewBox', '0 0 1000 100');
+      const path = document.createElementNS(svg.namespaceURI, 'path');
+      path.setAttribute('class', bili ? 'pbp' : 'ytp-modern-heat-map');
+      path.setAttribute('d', 'M0 100Q500 0 1000 100Z');
+      path.setAttribute('data-source-only', 'true');
+      svg.append(path);
+      wrapper.append(svg);
+      document.querySelector('.player').append(wrapper);
+      window.graph = wrapper;
+      window.curve = path;
+    }, site === 'source-bilibili');
+    const graph = heatmap.locator('svg');
+    await graph.waitFor();
+    assert.equal(await graph.getAttribute('viewBox'), '0 0 1000 100');
+    assert.equal(await graph.locator('path').getAttribute('d'), 'M0 100Q500 0 1000 100Z');
+    assert.equal(await graph.locator('path').getAttribute('data-source-only'), null);
+    await page.evaluate(() => curve.setAttribute('d', 'M0 100L700 0 1000 100Z'));
+    await graph.locator('path[d*="700"]').waitFor();
     const box = await slider.boundingBox();
     await page.mouse.move(box.x + 5, box.y + 20);
     await page.mouse.down();
@@ -3114,12 +3141,20 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await page.waitForFunction(() => window.seekCount === 2 && !movie.seeking);
     assert.ok(Math.abs(await page.evaluate(() => movie.currentTime) - 40) < 0.3);
     await button('Play').click();
+    await layer.locator('.playback-flash').waitFor();
     await page.mouse.move(330, 160);
     await page.mouse.down();
     await page.waitForFunction(() => movie.playbackRate === 2);
     await page.mouse.up();
     assert.equal(await page.evaluate(() => movie.playbackRate === 1 && !movie.paused), true);
     await button('Pause').click();
+    await layer.locator('.playback-flash').waitFor();
+    await layer.locator('.playback-flash').waitFor({ state: 'detached' });
+    await button('Playback speed').click();
+    await button('4×').click();
+    assert.equal(await page.evaluate(() => movie.playbackRate), 4);
+    await page.evaluate(() => graph.remove());
+    await graph.waitFor({ state: 'detached' });
     if (site === 'source-bilibili') {
       await button('Video options').click();
       await button('Quality').click();

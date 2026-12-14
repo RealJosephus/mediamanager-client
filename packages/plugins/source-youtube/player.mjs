@@ -26,6 +26,7 @@ installPlayer({
       list(document, interaction).some(displayed);
   },
   commentLabel: 'Captions',
+  heatmap: 'path.ytp-modern-heat-map, path.ytp-heat-map-path, .ytp-heat-map-svg path[d]',
   commentLayers: '.ytp-caption-window-container, .player-caption-window-container',
   captionLayers: '.ytp-caption-window-container, .player-caption-window-container',
   captions(player) {
