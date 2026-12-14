@@ -25,8 +25,18 @@ export function validMediaLinkRule(value: unknown): value is MediaLinkRule {
     && (rule.alphabet === 'digits' || rule.alphabet === 'alphanumeric' || rule.alphabet === 'slug');
 }
 
+// Keep unrecognized addresses out of federated text search too. A host needs a
+// path, port or query marker so dotted titles and filenames remain searchable.
+function addressToken(token: string) {
+  if (token.includes('//') || /^[a-z][a-z0-9+.-]*:[/\\?]/i.test(token) || /^(?:data|magnet|mailto|blob):/i.test(token)) return true;
+  const end = token.search(/[/\\?#]/);
+  const authority = (end < 0 ? token : token.slice(0, end)).split('@').at(-1)!;
+  if (!authority || (end < 0 && !/:\d+$/.test(authority))) return false;
+  return /^(?:localhost|\[[a-f0-9:]+\]|[^.:]+(?:\.[^.:]+)+)(?::\d+)?$/i.test(authority);
+}
+
 export function isMediaAddress(text: string) {
-  return text.includes('//') || /(?:^|\s)[a-z][a-z0-9+.-]*:[/\\]/i.test(text);
+  return text.split(/\s+/).some(addressToken);
 }
 
 function accepts(rule: MediaLinkRule, id: string) {
@@ -44,11 +54,16 @@ export function matchMediaLink(rules: readonly MediaLinkRule[] | undefined, text
     if (rules.some(rule => rule.bare && accepts(rule, value))) return { id: value, input: value };
     return;
   }
-  const links = value.match(/https?:\/\/[^\s]+/gi);
-  if (links?.length !== 1 || links[0]!.includes('\\') || /[\u0000-\u001f]/.test(links[0]!)) return;
+  const links = value.split(/\s+/).filter(addressToken);
+  if (links.length !== 1) return;
+  const token = links[0]!;
+  if (token.includes('\\') || /[\u0000-\u001f]/.test(token)) return;
+  const start = token.search(/https?:\/\//i);
+  if (start > 0 && /[a-z0-9@/?#=&]/i.test(token.slice(0, start))) return;
+  const address = start >= 0 ? token.slice(start) : token.startsWith('//') ? 'https:' + token : 'https://' + token;
   let url: URL;
-  try { url = new URL(links[0]!); } catch { return; }
-  if (url.username || url.password || url.port) return;
+  try { url = new URL(address); } catch { return; }
+  if (url.username || url.password || url.port || !/^https?:\/\/[^/]/i.test(address)) return;
   url.protocol = 'https:';
   for (const rule of rules) {
     if (!rule.hosts.includes(url.hostname)) continue;

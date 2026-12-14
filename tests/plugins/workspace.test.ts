@@ -858,6 +858,9 @@ test('site link declarations are bounded, site-specific and open the requested p
     ['source-bilibili', 'ep123', 'https://www.bilibili.com/bangumi/play/ep123'],
     ['source-bilibili', 'ss123', 'https://www.bilibili.com/bangumi/play/ss123'],
     ['source-bilibili', 'Shared https://b23.tv/aB1x', 'https://b23.tv/aB1x'],
+    ['source-bilibili', 'b23.tv/aB1x', 'https://b23.tv/aB1x'],
+    ['source-youtube', 'Shared //youtu.be/XYZ01234567?t=21', 'https://m.youtube.com/watch?t=21&v=XYZ01234567'],
+    ['source-youtube', 'youtu.be/XYZ01234567?t=21', 'https://m.youtube.com/watch?t=21&v=XYZ01234567'],
     ['source-youtube', 'https://youtu.be/XYZ01234567?t=21', 'https://m.youtube.com/watch?t=21&v=XYZ01234567'],
     ['source-youtube', 'https://www.youtube.com/shorts/XYZ01234567', 'https://m.youtube.com/shorts/XYZ01234567'],
   ] as const) {
@@ -868,6 +871,8 @@ test('site link declarations are bounded, site-specific and open the requested p
     for (const bad of ['BVtooShort', 'av0', 'ep-1', 'plain words', 'https://b23.tv.bad.test/abc',
       'https://youtube.com/watch?v=XYZ01234567&v=abc', 'https://m.youtube.com:8443/watch?v=XYZ01234567',
       'https://user:pass@www.bilibili.com/video/av123', 'https://youtu.be/XYZ01234567/path',
+      'b23.tv/abc youtu.be/XYZ01234567', 'https://b23.tv/abc stream.test/path?secret=token',
+      'bad.test/?redirect=https://b23.tv/abc', 'user@b23.tv/abc', '////b23.tv/abc',
       'https://b23.tv/abc https://youtu.be/XYZ01234567', 'https://accounts.google.com/watch?v=XYZ01234567']) {
       assert.equal(matchMediaLink(manifest.mediaLinks, bad), undefined, bad);
     }

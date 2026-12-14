@@ -47,18 +47,24 @@ test('a pasted video link addresses only a selected resolver by public identifie
   const link = 'https://www.bilibili.com/video/BV1abcd12345/?share=private#time';
   const options = { limit: 48, identifiers: catalogIdentifiers(link, [plugin]) };
   assert.deepEqual(options.identifiers, [{ pluginId: plugin.id, id: 'BV1abcd12345' }]);
+  assert.deepEqual(catalogIdentifiers('www.bilibili.com/video/av12?key=private', [plugin]), [{ pluginId: plugin.id, id: 'av12' }]);
   const targets = libraryTargets({ type: 'search' }, home, options);
   assert.deepEqual(targets.map(t => [t.slot.slotId, t.identifier]), [['tv', 'BV1abcd12345']]);
   assert.deepEqual(libraryTargets({ type: 'search' }, home, { ...options, sourceIds: ['library'] }), []);
   assert.deepEqual(libraryTargets({ type: 'search' }, home, { limit: 48, text: link }), []);
   assert.deepEqual(catalogIdentifiers(link, [{ ...plugin, enabled: false }]), []);
   assert.deepEqual(catalogIdentifiers('av123', [plugin]), [{ pluginId: plugin.id, id: 'av123' }]);
-  for (const text of ['https://b23.tv/abc', 'https://www.bilibili.com/bangumi/play/ep123', 'https://video.test/path']) {
+  for (const text of ['https://b23.tv/abc', 'https://www.bilibili.com/bangumi/play/ep123', 'https://video.test/path',
+    'demo.test/film?key=signed', 'Shared //stream.test/abc', '10.0.0.1:8096/Videos/id', 'localhost:8000',
+    '[::1]/private', 'private.test?key=value', 'user:pass@server.test/video', 'magnet:?xt=private']) {
     const identifiers = catalogIdentifiers(text, [plugin]);
     assert.deepEqual(identifiers, []);
     assert.deepEqual(libraryTargets({ type: 'search' }, home, { limit: 48, identifiers }), []);
+    assert.deepEqual(libraryTargets({ type: 'search' }, home, { limit: 48, text }), []);
   }
-  assert.equal(catalogIdentifiers('nature', [plugin]), undefined);
+  for (const title of ['nature', 'Archive.2025.mkv', 'Film: A sequel', 'AC/DC', '2001: A Space Odyssey']) {
+    assert.equal(catalogIdentifiers(title, [plugin]), undefined);
+  }
   assert.equal(libraryTargets({ type: 'search' }, home, { limit: 48, text: 'nature' }).length, 2);
 });
 
