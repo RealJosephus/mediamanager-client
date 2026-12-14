@@ -670,7 +670,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }
 
   function openMergedEntry(entry: MergedCatalogEntry) {
-    if (entry.metadataOnlyFallback || !entry.playable) {
+    if (entry.allSources.some(source => !source.playable)) {
       void run(async active => {
         const updatedEntry = await active.call('resolveMergedEntry', entry);
         const primary = updatedEntry.playableSources[0];

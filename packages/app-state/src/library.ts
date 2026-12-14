@@ -1959,10 +1959,10 @@ export function createLibraryHub(
     },
 
     async resolveMergedEntry(entry: MergedCatalogEntry): Promise<MergedCatalogEntry> {
-      if (entry.playable && !entry.metadataOnlyFallback) return entry;
+      if (!entry.allSources.some(source => !source.playable)) return entry;
       const runtime = runtimes.get(entry.targetSlotId);
-      if (!runtime || runtime.slot.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
-      const read = runtime.session.catalogDetails;
+      if (!runtime || runtime.slot.playable !== entry.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
+      const read = runtime.slot.playable ? undefined : runtime.session.catalogDetails;
       if (read) {
         const detail = await read(entry.domain, entry.targetItemId, metadataLocale);
         if (runtimes.get(entry.targetSlotId) !== runtime) throw new Error('unauthorized');
@@ -1977,6 +1977,7 @@ export function createLibraryHub(
           providerIds: { ...entry.providerIds, ...ids } };
       }
       const matches = await hub.resolvePlayableSources(entry);
+      if (runtimes.get(entry.targetSlotId) !== runtime) throw new Error('unauthorized');
       const primary = matches[0];
       if (!primary) return entry;
       return { ...entry, playable: true, metadataOnlyFallback: false, targetSlotId: primary.slotId, targetItemId: primary.itemId,
@@ -1984,16 +1985,19 @@ export function createLibraryHub(
     },
 
     /**
-     * On-demand lookup across enabled playable slots when opening a metadata-only entry
-     * whose match was not in the current browse page. Strictly matches via conflict-free ProviderIds.
+     * Discovery cards can already have a lower-ranked playable source in the
+     * loaded window. Query only missing accounts and keep every known edition.
      */
-    async resolvePlayableSources(entry: Pick<MergedCatalogEntry, 'domain' | 'title' | 'providerIds'>): Promise<MergedSourceRef[]> {
+    async resolvePlayableSources(entry: Pick<MergedCatalogEntry, 'domain' | 'title' | 'providerIds'> &
+      Partial<Pick<MergedCatalogEntry, 'playableSources'>>): Promise<MergedSourceRef[]> {
       const playableRuntimes = priorityOrder
         .map(id => runtimes.get(id))
-        .filter((rt): rt is SlotRuntime => Boolean(rt && rt.slot.enabled && rt.slot.playable));
+        .filter((rt): rt is SlotRuntime => Boolean(rt && isPersonalMediaSlot(rt.slot)));
       const ids = normalizeProviderIds(entry.providerIds);
       if (!playableRuntimes.length || !Object.keys(ids).length) return [];
-      const cached = await mediaStore?.findCatalog(entry.domain, ids, Date.now()) ?? [];
+      const known = entry.playableSources ?? [];
+      const cached = playableRuntimes.every(rt => known.some(source => source.slotId === rt.slot.slotId)) ? []
+        : await mediaStore?.findCatalog(entry.domain, ids, Date.now()) ?? [];
 
       const seed: CatalogCandidate = {
         slotId: '__seed__',
@@ -2005,6 +2009,11 @@ export function createLibraryHub(
       };
       const candidates: CatalogCandidate[] = [seed];
       const settled = await Promise.allSettled(playableRuntimes.map(async rt => {
+        const present = known.filter(source => source.slotId === rt.slot.slotId);
+        if (present.length) return present.map((source): CatalogCandidate => ({
+          slotId: source.slotId, itemId: source.itemId, title: source.title ?? entry.title,
+          domain: entry.domain, playable: true, providerIds: ids, episodeOrder: source.episodeOrder,
+        }));
         const hits = cached.filter(row => row.slotId === rt.slot.slotId && providerIdsCompatible(ids, row.providerIds));
         if (hits.length) return hits.map((row): CatalogCandidate => ({ ...row, domain: entry.domain, playable: true }));
         const loader = entry.domain === 'movie' ? rt.session.browseMovies : rt.session.browseSeries;

@@ -324,12 +324,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }, saved => { applySlots(saved); setSources(false); });
   }
 
-  function open(entry: Card) {
+  function open(entry: Card, explicitSource = false) {
     if (!hub) return;
     focus.current = entry.key;
     void run(async () => {
       let target = entry;
-      if (entry.merged && (entry.merged.metadataOnlyFallback || !entry.merged.playable)) {
+      if (!explicitSource && entry.merged?.allSources.some(source => !source.playable)) {
         const merged = await hub.resolveMergedEntry(entry.merged);
         if (!merged.playable) return { discovery: merged };
         target = { ...entry, id: merged.targetItemId, slotId: merged.targetSlotId, merged };
@@ -544,7 +544,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       });
     } else if (movie) void run(() => hub.details(target.itemId, undefined, target.slotId), setMovie);
     else if (series) open({ key: series.alternatives?.key ?? target.itemId, id: target.itemId,
-      slotId: target.slotId, kind: 'series', title: series.detail.title, merged: series.alternatives });
+      slotId: target.slotId, kind: 'series', title: series.detail.title, merged: series.alternatives }, true);
   }
 
   function related(item: SourceMediaCard) {

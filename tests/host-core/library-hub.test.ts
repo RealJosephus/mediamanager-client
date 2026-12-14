@@ -937,6 +937,43 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   await hub.signOut();
 });
 
+test('opening a discovery card searches only missing accounts even with a visible playable edition', async () => {
+  const reads: string[] = [];
+  function source(name: string, playable: boolean, visible: boolean, imdb = 'tt91'): SourcePlugin {
+    return {
+      manifest: { id: 'source-' + name, name, version: '1.0.0', slot: 'source', entry: 'source.mjs',
+        sourceCapabilities: playable ? ['catalog', 'playback'] : ['catalog', 'metadata'] },
+      async connect() {
+        return { serverId: name, serverName: name, playable,
+          async browseMovies(search) {
+            if (search) reads.push(name + '/' + search);
+            return { entries: visible || search ? [{ id: name, title: name, overview: '', year: 2000, duration: 60,
+              position: 0, providerIds: { tmdb: '91', imdb } }] : [], next: null };
+          },
+          async signOut() {},
+        };
+      },
+    };
+  }
+  const plugins = [
+    source('index', false, true), source('conflict', true, false, 'tt13'),
+    source('first', true, false), source('second', true, true),
+  ];
+  const hub = createLibraryHub(plugins, '1.0.0');
+  for (const { manifest } of plugins) await hub.connectSlot({ pluginId: manifest.id, values: {}, deviceId: 'player' });
+  const page = await hub.browseMerged('movie');
+  assert.deepEqual(reads, []);
+  const card = page.entries[0]!;
+  assert.equal(card.title, 'index');
+  assert.equal(card.targetItemId, 'second');
+  const resolved = await hub.resolveMergedEntry(card);
+  assert.deepEqual(reads, ['conflict/index', 'first/index']);
+  assert.equal(resolved.targetItemId, 'first');
+  assert.deepEqual(resolved.playableSources.map(source => source.itemId), ['first', 'second']);
+  assert.deepEqual(resolved.allSources.map(source => source.itemId), ['index', 'first', 'second']);
+  await hub.signOut();
+});
+
 test('merged windows page each plugin independently and reassess provider conflicts across page boundaries', async () => {
   const reads: Record<string, number[]> = {};
   const film = (id: string, tmdb: string, year: number, imdb?: string) => ({
