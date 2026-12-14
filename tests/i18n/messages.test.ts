@@ -77,6 +77,17 @@ test('resolves regional resources, interpolates ICU fields and falls back to Eng
   }
 });
 
+test('Chinese episode labels separate the season from both single and combined episodes', async () => {
+  const original = i18n.language;
+  try {
+    for (const uiLocale of ['zh-CN', 'zh-HK', 'zh-TW']) {
+      await applyLocaleEnvironment({ uiLocale });
+      assert.equal(message('library:episodeCode', { season: 1, episode: 8 }), '第 1 季 第 8 集');
+      assert.equal(message('library:episodeRange', { season: 1, episode: 8, end: 9 }), '第 1 季 第 8–9 集');
+    }
+  } finally { await i18n.changeLanguage(original); }
+});
+
 test('native notices follow the current language and never display an exception or a local path', async () => {
   const original = i18n.language;
   try {
