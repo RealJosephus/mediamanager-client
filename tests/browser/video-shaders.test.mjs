@@ -230,17 +230,23 @@ test('a headset viewport keeps one site player, exports only active captions and
   const host = await shaderPage(t);
   const site = await host.context().browser().newPage({ viewport: { width: 640, height: 360 } });
   const renderer = await site.context().newCDPSession(site);
-  const movie = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=lime:size=320x180:rate=8',
-    '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-an', '-f', 'webm', 'pipe:1']);
+  const dir = await mkdtemp(join(tmpdir(), 'mm-spatial-site-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const clip = join(dir, 'clip.webm');
+  // Write a seekable index and duration. A live WebM pipe has neither.
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=lime:size=320x180:rate=8',
+    '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-an', clip]);
+  const movie = await readFile(clip);
   const mediaRequests = [];
   await site.route('**/*', route => {
     if (route.request().url().endsWith('/clip')) {
       mediaRequests.push(route.request().url());
       return route.fulfill({ contentType: 'video/webm', body: movie });
     }
-    return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main style="transform:translateX(10px)">' +
-      '<video controls src="/clip" muted></video><aside data-mm-screen-caption>Page subtitle</aside>' +
-      '<button style="position:fixed;inset:0;background:red;z-index:2147483647">Site controls</button></main>' });
+    return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main>' +
+      '<video style="position:fixed;inset:0;width:100vw;height:100vh" src="/clip" muted></video>' +
+      '<aside data-mm-screen-caption>Page subtitle</aside>' +
+      '<button hidden style="position:fixed;inset:0;background:red;z-index:2147483647">Site controls</button></main>' });
   });
   async function run(expression) {
     const evaluated = await renderer.send('Runtime.evaluate', { expression, returnByValue: true });
@@ -260,12 +266,32 @@ test('a headset viewport keeps one site player, exports only active captions and
   await site.evaluate(async () => {
     Object.defineProperty(navigator, 'gpu', { value: undefined });
     const video = window.original = document.querySelector('video');
+    await video.play();
+    video.pause();
+  });
+  // Use this browser's actual decoded frame as the reference, including its YUV color conversion.
+  const sample = async () => {
+    const { data, width } = PNG.sync.read(await site.screenshot());
+    return [[64, 36], [576, 36], [320, 180], [64, 324], [576, 324]].map(([x, y]) => {
+      const offset = (y * width + x) * 4;
+      return [...data.subarray(offset, offset + 3)];
+    });
+  };
+  const decoded = await sample();
+  for (const [r, g, b] of decoded) assert.ok(g > 220 && g - r > 165 && b < 30, 'Expected lime video, RGB ' + [r, g, b]);
+  await site.evaluate(async () => {
+    const video = window.original;
+    video.removeAttribute('style');
+    video.controls = true;
+    document.querySelector('main').style.transform = 'translateX(10px)';
+    document.querySelector('button').hidden = false;
     const track = video.addTextTrack('subtitles');
     track.mode = 'showing';
     track.addCue(new VTTCue(0, 4, '<i>First</i>\nSecond'));
     await video.play();
     video.pause();
   });
+  assert.ok((await sample()).some(([r, g, b]) => r > 220 && g < 30 && b < 30), 'Site overlay must cover the movie first');
   const inspect = () => host.evaluate(() => service.frames.inspect('owned'));
   const before = await inspect();
   assert.equal(before.status, 'unavailable');
@@ -280,9 +306,7 @@ test('a headset viewport keeps one site player, exports only active captions and
   assert.equal(await command('enter', { media: frame.media + 1 }), undefined);
   assert.equal((await command('enter')).caption, 'First\nSecond');
   assert.deepEqual(await site.locator('video').boundingBox(), { x: 0, y: 0, width: 640, height: 360 });
-  const pixel = async () => [...PNG.sync.read(await site.screenshot({ clip: { x: 320, y: 180, width: 1, height: 1 } })).data];
-  const [red, green, blue] = await pixel();
-  assert.ok(red < 30 && green > 220 && blue < 30, 'Site controls must be hidden on the compositor, RGB ' + [red, green, blue]);
+  assert.deepEqual(await sample(), decoded, 'Site controls must be hidden on the compositor');
   assert.equal((await command('play')).paused, false);
   assert.equal((await command('pause')).paused, true);
   await command('seek', { seconds: 6 });
@@ -295,7 +319,7 @@ test('a headset viewport keeps one site player, exports only active captions and
   await site.evaluate(() => original.dispatchEvent(new Event('encrypted')));
   assert.equal(await command('read'), undefined);
   assert.equal((await inspect()).spatial, undefined);
-  assert.deepEqual((await pixel()).slice(0, 3), [0, 0, 0]);
+  assert.deepEqual(await sample(), decoded.map(() => [0, 0, 0]));
   await command('leave');
   assert.equal(await command('enter'), undefined);
   assert.deepEqual(mediaRequests, ['https://viewport.example/clip']);
