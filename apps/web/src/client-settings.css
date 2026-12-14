@@ -45,7 +45,7 @@ dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
 .mm-settings-back { padding-inline: 8px; flex: none; }
 .mm-settings-back:hover, .mm-settings-section:hover { color: var(--mm-ink-secondary); }
 .mm-settings-modal :is(.primary, .secondary) {
-  padding: var(--mm-space-xs) var(--mm-space-md);
+  padding: var(--mm-space-xs) var(--control-padding);
   gap: var(--mm-space-xs);
   min-height: var(--control-height);
   min-width: 0;
@@ -62,7 +62,7 @@ dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
   font-size: 13px;
 }
 .mm-settings-card > h4 { font-size: 15px; font-weight: 600; }
-.mm-settings-card > h4:not(:first-child) { padding-top: 10px; border-top: 1px solid var(--mm-hairline); }
+.mm-settings-card > h4:not(:first-child) { padding-top: var(--mm-space-sm); }
 .mm-settings-modal :focus-visible { outline-color: var(--mm-ink); outline-offset: -2px; }
 
 dialog.modal.mm-settings-modal[data-polarity="light"] {
@@ -178,8 +178,7 @@ dialog.modal.mm-settings-modal[data-polarity="light"] input {
 
 .mm-settings-sidebar-foot {
   margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid var(--mm-hairline, #262628);
+  padding-top: var(--panel-gap);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -196,7 +195,6 @@ dialog.modal.mm-settings-modal[data-polarity="light"] input {
 .mm-settings-head {
   min-height: 48px;
   padding: var(--mm-space-xs) var(--panel-padding);
-  border-bottom: 1px solid var(--mm-hairline, #262628);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -224,8 +222,7 @@ dialog.modal.mm-settings-modal[data-polarity="light"] input {
 
 .mm-settings-card {
   background: var(--mm-surface-1, #121212);
-  border: 1px solid var(--mm-hairline, #262628);
-  border-radius: var(--mm-radius-lg, 16px);
+  border-radius: var(--panel-radius);
   padding: var(--panel-gap) var(--panel-padding);
   min-width: 0;
   flex: none;
@@ -266,13 +263,12 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-card {
 }
 
 .mm-settings-subcard {
-  background: var(--mm-surface-2, #1a1a1c);
-  border: 1px solid var(--mm-hairline, #262628);
-  border-radius: var(--mm-radius-md, 12px);
+  background: var(--mm-surface-2);
+  border-radius: var(--tile-radius);
   padding: var(--mm-space-sm) var(--mm-space-md);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--mm-space-xs);
 }
 
 dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
@@ -294,9 +290,8 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
 }
 
 .mm-source-item {
-  background: var(--mm-surface-2, #1a1a1c);
-  border: 1px solid var(--mm-hairline, #262628);
-  border-radius: var(--mm-radius-md, 12px);
+  background: var(--mm-surface-2);
+  border-radius: var(--tile-radius);
   padding: var(--mm-space-sm) var(--mm-space-md) var(--mm-space-xs);
   display: flex;
   flex-direction: column;
@@ -308,7 +303,7 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
 .mm-source-item .mm-source-actions .secondary:hover { background: var(--mm-surface-3); }
 .mm-source-item .mm-source-actions .remove-source { color: #ff827c; }
 .mm-settings-modal[data-polarity="light"] .mm-source-item .mm-source-actions .remove-source { color: #a3211b; }
-.mm-source-item details { width: 100%; border-top: 1px solid var(--mm-hairline); }
+.mm-source-item details { width: 100%; }
 .mm-source-item summary {
   display: flex;
   align-items: center;
@@ -359,26 +354,19 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
 }
 
 .mm-i18n-dimension {
-  padding-top: 12px;
-  border-top: 1px solid var(--mm-hairline, #262628);
   display: flex;
   flex-direction: column;
-  gap: var(--mm-space-sm);
+  gap: var(--mm-space-xs);
 }
-
-.mm-i18n-dimension:first-of-type {
-  padding-top: 0;
-  border-top: 0;
-}
+.mm-i18n-dimension .mm-settings-grid-2 { row-gap: var(--mm-space-xs); }
 
 /* Standalone Connection Wizard Card */
 .mm-connect-wizard {
-  background: var(--mm-surface-1, #121212);
-  border: 1px solid var(--mm-hairline, #262628);
-  border-radius: var(--mm-radius-xl, 20px);
-  padding: clamp(14px, 3vw, 24px);
+  background: var(--mm-surface-1);
+  border-radius: var(--panel-radius);
+  padding: var(--panel-padding);
   display: grid;
-  gap: 12px;
+  gap: var(--panel-gap);
 }
 
 .mm-connect-wizard .library-heading {
@@ -421,7 +409,6 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
   .mm-settings-section { display: inline-flex; margin-inline-start: auto; }
   .mm-settings-section span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .mm-settings-pane { flex: 1; }
-  .mm-settings-card { border-radius: var(--mm-radius-md); }
   .mm-settings-sidebar { padding: 0; border: 0; gap: 0; background: transparent; }
   .mm-settings-sidebar-foot { padding-top: 4px; margin-top: 4px; gap: 0; }
 }

@@ -242,6 +242,7 @@
 .anchored-popover[data-sheet=true] .mm-scope-item { min-height: var(--tap-target); }
 
 .mm-scope-group-label {
+  margin-block-start: var(--mm-space-xs);
   padding: var(--mm-space-xs) var(--menu-item-padding);
   font-size: 11px;
   font-weight: 600;
@@ -323,15 +324,15 @@
   .start-bar .mm-pill-btn span { display: none; }
 }
 .mm-start-page > :not(.start-bar) { max-width: 1200px; margin-inline: auto; }
-.mm-start-page .mm-connect-wizard { max-width: 560px; margin-block: clamp(12px, 3vh, 36px); }
+.mm-start-page .mm-connect-wizard { max-width: 560px; margin-block: var(--section-gap); }
 .mm-start-page .mm-connect-wizard h1 { font-size: clamp(18px, 4vw, 22px); line-height: 1.2; letter-spacing: -.02em; }
 .mm-start-content {
   display: flex;
   flex-direction: column;
-  gap: var(--mm-space-xl);
+  gap: var(--section-gap);
   width: 100%;
   margin: 0 auto;
-  padding: var(--mm-space-lg) 0 var(--mm-space-xl);
+  padding: var(--panel-padding) 0 var(--section-gap);
 }
 .mm-start-content .local-shelf { margin: 0; }
 .local-shelf header small { color: var(--color-secondary-ink); font-variant-numeric: tabular-nums; }
@@ -347,7 +348,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--panel-gap);
 }
 
 .mm-start-brand-lead {
@@ -358,7 +359,6 @@
 }
 
 .mm-start-brand-lead svg { flex: none; }
-.mm-start-brand-lead > div { min-width: 0; }
 .mm-start-content .mm-start-brand-lead h1 {
   margin: 0;
   font-size: 21px;
@@ -367,25 +367,18 @@
   letter-spacing: -0.025em;
 }
 
-.mm-start-brand-lead p {
-  margin: 4px 0 0;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--mm-ink-secondary, #a1a1a6);
-}
-
 .mm-start-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--mm-space-sm);
 }
 
 .mm-start-content :is(.primary, .secondary) {
-  min-height: 38px;
+  min-height: var(--control-height);
   max-width: 100%;
-  gap: 8px;
-  padding: 8px 16px;
+  gap: var(--mm-space-sm);
+  padding: var(--mm-space-xs) var(--control-padding);
   font-size: 13px;
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -403,7 +396,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--panel-gap);
 }
 
 .mm-start-section-head h2 {
@@ -416,7 +409,7 @@
 
 /* Balanced Equal-Column Bento Tile Grid */
 .mm-bento-grid {
-  --tile-gap: 12px;
+  --tile-gap: var(--panel-gap);
   display: flex;
   flex-wrap: wrap;
   gap: var(--tile-gap);
@@ -434,56 +427,26 @@
 
 @media (max-width: 639px) {
   .mm-bento-cell { --cols: var(--compact-cols, 2); }
-  .mm-start-content { gap: var(--mm-space-lg); padding-top: var(--mm-space-md); }
   .mm-start-section-head h2 { font-size: 18px; }
-  .mm-bento-grid { --tile-gap: 8px; }
-  .mm-bento-grid .mm-bento-tile { padding: var(--mm-space-sm); gap: var(--mm-space-sm); min-height: 48px; }
-  .mm-bento-grid .mm-bento-icon { width: 30px; height: 30px; border-radius: 8px; }
-  .mm-start-content .mm-connect-banner { padding: var(--panel-padding); gap: var(--panel-gap); }
-}
-@media (max-width: 759px), (pointer: coarse) {
-  .mm-start-content :is(.primary, .secondary) { min-height: 44px; padding-inline: 14px; }
+  .mm-start-header .mm-start-actions {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    width: 100%;
+  }
+  .mm-start-header .mm-start-actions :is(.primary, .secondary) {
+    height: 100%; min-width: 0; justify-content: center; padding-inline: var(--mm-space-xs);
+    text-align: center; text-wrap: balance; white-space: normal;
+  }
+  .mm-start-header .mm-start-actions svg { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mm-start-content .mm-bento-tile:is(:hover, :active) { transform: none; }
 }
 
-.mm-bento-tile {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 52px;
-  height: 100%;
-  padding: var(--mm-space-sm) var(--mm-space-md);
-  border-radius: var(--mm-radius-md, 12px);
-  background: var(--mm-surface-2, #1a1a1c);
-  border: 1px solid var(--mm-hairline, #262628);
-  color: var(--mm-ink, #f5f5f7);
-  text-align: start;
-  transition: transform var(--mm-motion-press, 110ms ease), opacity var(--mm-motion-press, 110ms ease);
-}
-
-.mm-bento-tile:hover {
-  background: var(--mm-surface-3, #242426);
-  transform: translateY(-1px);
-}
-
-.mm-bento-tile:active {
-  transform: scale(0.985);
-}
-
-.mm-bento-icon {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--mm-surface-1, #121212);
-  border: 1px solid var(--mm-hairline, #262628);
-  color: var(--mm-ink, #f5f5f7);
-  flex: none;
-}
+.mm-bento-tile { height: 100%; text-align: start; }
+.mm-bento-tile[aria-expanded=true] .tile-chevron { transform: rotate(180deg); }
+.mm-bento-tile:active { transform: scale(0.985); }
 
 .mm-bento-copy {
   display: flex;
@@ -511,45 +474,6 @@
   white-space: nowrap;
 }
 
-.mm-connect-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--panel-gap);
-  padding: var(--mm-space-md) var(--mm-space-lg);
-  border-radius: var(--mm-radius-lg, 16px);
-  background: var(--mm-surface-2, #1a1a1c);
-  border: 1px solid var(--mm-hairline, #262628);
-}
-
-.mm-connect-banner-lead {
-  display: flex;
-  align-items: center;
-  gap: var(--panel-gap);
-  min-width: 0;
-  flex: 1 1 260px;
-}
-
-.mm-connect-banner-lead h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.mm-connect-banner-lead p {
-  margin: 3px 0 0;
-  font-size: 13px;
-  color: var(--mm-ink-secondary, #a1a1a6);
-}
-
-.mm-connect-banner-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
 /* Global Drag-and-Drop Veil */
 .mm-drop-veil {
   position: fixed;
@@ -575,25 +499,11 @@
   gap: var(--panel-gap);
 }
 
-.mm-stream-hint {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--mm-ink-secondary, #a1a1a6);
-}
-
-.mm-stream-form label {
-  display: grid;
-  gap: 6px;
-  font-size: 14px;
-  font-weight: 500;
-}
-
 .mm-stream-form input {
   width: 100%;
-  min-height: 44px;
-  padding: 8px 12px;
-  border-radius: 10px;
+  min-height: var(--control-height);
+  padding: var(--mm-space-sm) var(--control-padding);
+  border-radius: var(--mm-radius-sm);
   border: 1px solid var(--mm-hairline, #262628);
   background: var(--mm-surface-1, #121212);
   color: var(--mm-ink, #f5f5f7);

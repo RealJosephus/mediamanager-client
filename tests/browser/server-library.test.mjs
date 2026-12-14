@@ -1388,7 +1388,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await outputTone(page, 960);
   await page.getByRole('button', { name: 'Back to episodes' }).click();
   await page.getByRole('button', { name: 'Back to TV shows' }).click();
-  await page.locator('.library-heading').getByRole('button', { name: 'Next up' }).click();
+  await page.locator('.catalog-tabs').getByRole('button', { name: 'Next up', exact: true }).click();
   await page.getByRole('button', { name: /^Starlight · S1E3 · Drift 0:/ }).waitFor();
   const stops = requests.filter(({ url }) => url.pathname.endsWith('/Stopped'));
   assert.deepEqual(stops.map(({ body }) => body.ItemId), [ep1Id, ep2Id]);

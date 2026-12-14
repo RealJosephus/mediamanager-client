@@ -192,12 +192,21 @@ class Page(BaseHTTPRequestHandler):
 
 
 def workspace_ready():
-    x, y, w, _ = geometry()
+    x, y, w, h = geometry()
     screen = ImageGrab.grab()
-    # Require the address field and its contrasting submit button on the same scanline.
-    bright = sum(min(screen.getpixel((x + w - 32, y + dy))[:3]) > 200 for dy in range(102, 140))
-    field = screen.getpixel((x + w // 2, y + 116))[:3]
-    return bright > 20 and all(16 <= channel <= 48 for channel in field)
+    # Locate the 44px submit circle next to the address field. The title and
+    # vertical inset above the form depend on window height and font metrics.
+    right = x + w // 2 + min(360, w // 2 - 16)
+    run = 0
+    for row in range(y + 64, y + min(h, 300)):
+        # Sample off centre so the dark arrow does not interrupt the circle.
+        bright = min(screen.getpixel((right - 11, row))[:3]) > 200
+        field = all(16 <= channel <= 48 for fraction in (0.50, 0.75)
+                    for channel in screen.getpixel((x + int(w * fraction), row))[:3])
+        run = run + 1 if bright and field else 0
+        if run >= 30:
+            return True
+    return False
 
 
 def exercise_workspace():

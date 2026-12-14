@@ -31,9 +31,10 @@ function Action({ item, run, text, label, trigger, expanded }: {
   </button>;
 }
 
-export function Sheet({ title, children, close, suspended, error, guard, anchor }: {
+export function Sheet({ title, children, close, suspended, error, guard, anchor, hideHeader }: {
   title: string; children: ReactNode; close(): void; suspended: boolean; error?: string; guard?: boolean;
   anchor?: RefObject<HTMLElement | null>;
+  hideHeader?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   const dirty = useRef(false), [discard, ask] = useState(false);
@@ -73,7 +74,8 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor 
       display?.removeEventListener('scroll', resize);
     };
   }, [suspended, anchor]);
-  return <dialog ref={ref} aria-labelledby={id} aria-modal="true" className="space-sheet"
+  return <dialog ref={ref} aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
+    aria-modal="true" className="space-sheet"
     {...gesture} onClickCapture={event => {
       if (guard && dirty.current && (event.target as Element).closest('[data-dismiss]')) {
         event.preventDefault(); event.stopPropagation(); ask(true);
@@ -85,10 +87,11 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor 
       const rect = event.currentTarget.getBoundingClientRect();
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
     }}>
-    <header data-handle>
+    <div className="choice-handle" data-handle="" aria-hidden="true" />
+    {!hideHeader && <header data-handle>
       <h2 id={id}>{title}</h2>
       {guard && <button onClick={dismiss}>{localText('common:cancel')}</button>}
-    </header>
+    </header>}
     {error && <p role="alert">{error}</p>}
     <div data-scroll>{children}</div>
     {discard && <Modal alert title={localText('workspace:discardQuestion')} onCancel={() => ask(false)}>
@@ -159,7 +162,12 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
     <div className="address-suggestions">
     {error && <p role="alert">{error}</p>}
     <div className="address-options">
-      {meta && <p role="status">{localText('workspace:searchWith', { engine: meta.searchEngine })}</p>}
+      {meta && <>
+        <span className="sr-only" role="status">{localText('workspace:searchWith', { engine: meta.searchEngine })}</span>
+        <div role="radiogroup" aria-label={localText('workspace:engine')} className="space-options">
+          {meta.engines.map(action => <Action key={action.label} item={action} text run={run} />)}
+        </div>
+      </>}
       <button type="button" disabled={busy} onClick={async () => {
         try {
           const text = await navigator.clipboard.readText();
@@ -169,9 +177,6 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
       }}>{localText('workspace:pasteGo')}</button>
     </div>
     {failed && <p role="alert">{localText('workspace:clipboard')}</p>}
-    {meta && <div role="radiogroup" aria-label={localText('workspace:engine')} className="space-options">
-      {meta.engines.map(action => <Action key={action.label} item={action} text run={run} />)}
-    </div>}
     {folders.length > 0 && <div className="space-options" aria-label={localText('workspace:folders')}>
       {['', ...folders].map(name => <button key={name} aria-pressed={folder === name}
         onClick={() => { setHighlight(undefined); selectFolder(name); }}>{name || localText('workspace:allFolders')}</button>)}
@@ -459,7 +464,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
     {start ? <div className="space-start"><h1><FolioAppIcon size={44} />{ui.panel?.title}</h1>{editor}</div> :
       recovery ? <div className="space-start recovery"><h2>{ui.panel?.title}</h2>{panelBody}</div> :
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}
-    {overlay === 'address' && !start && <Sheet title={meta ? localText('workspace:addressSearch') : chrome.title} close={() => show(undefined)}
+    {overlay === 'address' && !start && <Sheet hideHeader title={meta ? localText('workspace:addressSearch') : chrome.title} close={() => show(undefined)}
       suspended={suspended} error={error}>{editor}</Sheet>}
     {overlay === 'more' && <Sheet title={meta?.displayHost || chrome.title} anchor={mobile ? undefined : more} close={() => show(undefined)} suspended={suspended}>
       {chrome.siteActions?.length ? <div className="space-grid space-site-actions">

@@ -155,6 +155,19 @@ test('phone settings keep the source capsule fixed and dismiss only the active m
   const body = settings.locator('.mm-settings-body');
   await body.locator('.choice-trigger').first().waitFor();
   assert.ok(await body.evaluate(node => node.scrollWidth <= node.clientWidth && !node.scrollTop));
+  assert.equal(await body.locator('.mm-settings-note:visible').count(), 0);
+  assert.ok(await body.locator('.mm-i18n-dimension').evaluateAll(groups =>
+    groups.length > 1 && groups.every(row => getComputedStyle(row).borderTopWidth === '0px')));
+  await section.tap();
+  await menu.getByRole('button', { name: 'Playback quality defaults' }).tap();
+  const quality = body.locator('.mm-settings-subcard');
+  await quality.nth(1).waitFor();
+  assert.deepEqual(await quality.locator('.choice-menu > span:visible:not(.sr-only)').allTextContents(), ['Videos', 'Music', 'Videos', 'Music']);
+  await quality.getByRole('button', { name: 'Video on cellular or metered networks Source default', exact: true }).tap();
+  await page.getByRole('listbox', { name: 'Video on cellular or metered networks' }).waitFor();
+  await page.keyboard.press('Escape');
+  await section.tap();
+  await menu.getByRole('button', { name: 'Language and region' }).tap();
   await section.tap();
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });
@@ -187,6 +200,15 @@ test('the start bar keeps the source control still and reopens real local files 
     assert.deepEqual(box, { x: width < 640 ? 12 : 20, y: 7, width: width < 640 ? 139 : 171, height: 34 });
     assert.ok(await start.locator('.mm-bento-title').evaluateAll(nodes =>
       nodes.every(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)));
+    if (width === 354) {
+      const actions = await start.locator('.mm-start-header .mm-start-actions button').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect()));
+      assert.equal(actions.length, 3);
+      assert.ok(actions.every(box => box.y === actions[0].y && box.height >= 44 && box.right <= width));
+      const tile = start.getByRole('button', { name: 'Media library' });
+      assert.equal((await tile.boundingBox()).height, 48);
+      assert.equal((await tile.locator('.tile-icon-box').boundingBox()).height, 32);
+    }
     await start.getByRole('button', { name: 'Media library' }).click();
     await page.locator('.mm-connect-wizard').waitFor();
     assert.deepEqual(await brand.boundingBox(), box);
@@ -2586,7 +2608,9 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await omnibox.getByRole('alert').innerText(), 'Use an HTTP or HTTPS address without credentials');
   await button('Clear').click();
   await omnibox.getByRole('radio', { name: 'Bing' }).click();
-  await omnibox.getByText('Search with Bing').waitFor();
+  await omnibox.getByRole('radio', { name: 'Bing', checked: true }).waitFor();
+  assert.equal(await omnibox.getByRole('status').textContent(), 'Search with Bing');
+  assert.equal(await omnibox.getByRole('heading', { name: 'Address and search' }).count(), 0);
   await omnibox.getByText('The current page').first().waitFor();
   await page.keyboard.press('Escape');
   await omnibox.waitFor({ state: 'detached' });

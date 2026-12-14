@@ -494,7 +494,6 @@ export function ClientSettingsModal({
                 />
                 <SettingSwitch
                   label={t('home:spoilerBlur')}
-                  description={t('home:spoilerBlurHint')}
                   checked={videoPrefs.spoilerBlur.value === 'true'}
                   onChange={next => videoPrefs.spoilerBlur.update(next ? 'true' : 'false')}
                 />
@@ -520,6 +519,7 @@ export function ClientSettingsModal({
                 <div className="mm-i18n-dimension">
                   <ChoiceMenu<string>
                     label={t('home:uiLanguage')}
+                    description={t('home:uiLanguageHint')}
                     value={localePrefs.uiLocale.value}
                     choices={[
                       { value: 'system', label: t('common:automatic') },
@@ -527,13 +527,13 @@ export function ClientSettingsModal({
                     ]}
                     onChange={value => localePrefs.uiLocale.update(value)}
                   />
-                  <p className="mm-settings-note">{t('home:uiLanguageHint')}</p>
                 </div>
 
                 <div className="mm-i18n-dimension">
                   <div className="mm-settings-grid-2">
                     <ChoiceMenu<string>
                       label={t('home:formatLocale')}
+                      description={t('home:formatLocaleHint')}
                       value={localePrefs.formatLocale.value}
                       choices={[
                         { value: 'follow-ui', label: t('home:uiLanguage') },
@@ -552,12 +552,12 @@ export function ClientSettingsModal({
                       onChange={value => localePrefs.hourCycle.update(value)}
                     />
                   </div>
-                  <p className="mm-settings-note">{t('home:formatLocaleHint')}</p>
                 </div>
 
                 <div className="mm-i18n-dimension">
                   <ChoiceMenu<string>
                     label={t('home:metadataLocale')}
+                    description={t('home:metadataLocaleHint')}
                     value={localePrefs.metadataLocale.value}
                     choices={[
                       { value: 'follow-ui', label: t('home:uiLanguage') },
@@ -565,11 +565,9 @@ export function ClientSettingsModal({
                     ]}
                     onChange={value => localePrefs.metadataLocale.update(value)}
                   />
-                  <p className="mm-settings-note">{t('home:metadataLocaleHint')}</p>
                 </div>
 
                 <div className="mm-i18n-dimension">
-                  <strong>{t('home:trackPreferences')}</strong>
                   <div className="mm-settings-grid-2">
                     <ChoiceMenu<string>
                       label={t('home:audioPreference')}
@@ -630,6 +628,7 @@ export function ClientSettingsModal({
                     />
                     <ChoiceMenu<typeof localePrefs.cjkGlyphVariant.value>
                       label={t('home:cjkGlyphs')}
+                      description={t('home:cjkGlyphsHint')}
                       value={localePrefs.cjkGlyphVariant.value}
                       choices={[
                         { value: 'auto', label: t('home:cjkAuto') },
@@ -642,7 +641,6 @@ export function ClientSettingsModal({
                       onChange={value => localePrefs.cjkGlyphVariant.update(value)}
                     />
                   </div>
-                  <p className="mm-settings-note">{t('home:cjkGlyphsHint')}</p>
                 </div>
 
                 {localePrefs.failed && <p role="alert">{t('common:preferenceError')}</p>}
@@ -683,8 +681,10 @@ function QualitySettingsPanel({ source }: { readonly source: Source }) {
   }, []);
 
   const networkField = qualitySettings.find(field => field.key === 'network')!;
-  const standardFields = qualitySettings.filter(field => field.key === 'standardVideo' || field.key === 'standardMusic');
-  const meteredFields = qualitySettings.filter(field => field.key === 'meteredVideo' || field.key === 'meteredMusic');
+  const networkGroups = [
+    { title: t('library:networkStandard'), video: 'standardVideo', music: 'standardMusic' },
+    { title: t('library:networkMetered'), video: 'meteredVideo', music: 'meteredMusic' },
+  ] as const;
 
   return (
     <section className="mm-settings-card" aria-label={t('library:qualityDefaults')}>
@@ -698,32 +698,22 @@ function QualitySettingsPanel({ source }: { readonly source: Source }) {
           onChange={value => void update(parseQualityDefaults({ ...values, network: value }))}
         />
         <div className="mm-settings-grid-2">
-          <div className="mm-settings-subcard">
-            <strong>{t('library:networkStandard')}</strong>
-            {standardFields.map(field => (
-              <ChoiceMenu<string>
-                key={field.key}
-                label={t(field.labelKey)}
-                value={values[field.key]}
-                choices={field.choices.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))}
-                disabled={pending}
-                onChange={value => void update(parseQualityDefaults({ ...values, [field.key]: value }))}
-              />
-            ))}
-          </div>
-          <div className="mm-settings-subcard">
-            <strong>{t('library:networkMetered')}</strong>
-            {meteredFields.map(field => (
-              <ChoiceMenu<string>
-                key={field.key}
-                label={t(field.labelKey)}
-                value={values[field.key]}
-                choices={field.choices.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))}
-                disabled={pending}
-                onChange={value => void update(parseQualityDefaults({ ...values, [field.key]: value }))}
-              />
-            ))}
-          </div>
+          {networkGroups.map(group => (
+            <div className="mm-settings-subcard" key={group.video} role="group" aria-label={group.title}>
+              <strong>{group.title}</strong>
+              {qualitySettings.filter(field => field.key === group.video || field.key === group.music).map(field => (
+                <ChoiceMenu<string>
+                  key={field.key}
+                  label={t(field.labelKey)}
+                  shortLabel={t(field.key === group.video ? 'player:videos' : 'library:music')}
+                  value={values[field.key]}
+                  choices={field.choices.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))}
+                  disabled={pending}
+                  onChange={value => void update(parseQualityDefaults({ ...values, [field.key]: value }))}
+                />
+              ))}
+            </div>
+          ))}
         </div>
       </>}
       {error && <p role="alert">{t('library:qualityError')}</p>}

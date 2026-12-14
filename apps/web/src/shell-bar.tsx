@@ -138,7 +138,6 @@ export function BrandScopeCapsule({
       width={308}
     >
       <div className="mm-scope-menu">
-        <div className="mm-scope-group-label">{t('home:quickAccess')}</div>
         <button
           type="button"
           className="mm-scope-item"
@@ -181,7 +180,6 @@ export function BrandScopeCapsule({
         ))}
 
         {slots.length > 0 && onSelectScope && <>
-          <div className="mm-scope-divider" role="separator" />
           <div className="mm-scope-group-label">{t('library:sources')}</div>
           {catalogSlots.length > 1 && (
             <button
@@ -225,7 +223,6 @@ export function BrandScopeCapsule({
 
         {(shell.onChooseFiles || shell.onOpenFolder || shell.onOpenStreamModal || onAddSource || onOpenSettings) && <>
           <div className="mm-scope-divider" role="separator" />
-          <div className="mm-scope-group-label">{t('home:quickActions')}</div>
           {shell.onChooseFiles && (
             <button type="button" className="mm-scope-item" onClick={() => act(shell.onChooseFiles)}>
               <Icon name="film" size={18} />
@@ -297,24 +294,22 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
           onPlay(parsed);
         }}
       >
-        <p className="mm-stream-hint">{t('home:networkUrlHint')}</p>
-        <label>
-          {t('home:networkUrlLabel')}
-          <input
-            type="url"
-            required
-            autoComplete="off"
-            spellCheck={false}
-            autoFocus
-            dir="ltr"
-            placeholder="https://example.com/stream.m3u8"
-            value={draft}
-            onChange={event => {
-              setDraft(event.currentTarget.value);
-              if (invalid) setInvalid(false);
-            }}
-          />
-        </label>
+        <input
+          type="url"
+          aria-label={t('home:networkUrlLabel')}
+          aria-description={t('home:networkUrlHint')}
+          required
+          autoComplete="off"
+          spellCheck={false}
+          autoFocus
+          dir="ltr"
+          placeholder="https://example.com/stream.m3u8"
+          value={draft}
+          onChange={event => {
+            setDraft(event.currentTarget.value);
+            if (invalid) setInvalid(false);
+          }}
+        />
         {invalid && <p role="alert" className="error">{t('home:networkUrlError')}</p>}
         <div className="library-detail-actions">
           <button type="submit" className="primary"><Icon name="play" size={16} />{t('home:playStream')}</button>
@@ -330,6 +325,7 @@ interface BentoItem {
   readonly icon: IconName;
   readonly title: string;
   readonly subtitle?: string;
+  readonly expanded?: boolean;
   onClick(): void;
 }
 
@@ -348,13 +344,14 @@ function BentoTileGrid({ items }: { readonly items: readonly BentoItem[] }) {
             '--large-cols': cols[2]![i],
           } as CSSProperties}
         >
-          <button type="button" className="mm-bento-tile" title={[item.title, item.subtitle].filter(Boolean).join(' · ')} onClick={item.onClick}>
-            <span className="mm-bento-icon"><Icon name={item.icon} size={18} /></span>
+          <button type="button" className="mm-tile mm-bento-tile" aria-expanded={item.expanded}
+            title={[item.title, item.subtitle].filter(Boolean).join(' · ')} onClick={item.onClick}>
+            <span className="tile-icon-box"><Icon name={item.icon} size={18} /></span>
             <span className="mm-bento-copy">
               <span className="mm-bento-title"><bdi>{item.title}</bdi></span>
               {item.subtitle && <span className="mm-bento-sub"><bdi>{item.subtitle}</bdi></span>}
             </span>
-            <span className="tile-chevron"><Icon name="chevron-right" size={14} /></span>
+            <span className="tile-chevron"><Icon name={item.expanded === undefined ? 'chevron-right' : 'down'} size={14} /></span>
           </button>
         </div>
       ))}
@@ -450,28 +447,35 @@ export function StartHubView({
   }
 
   const sourceTiles: BentoItem[] = [];
-  if (catalogSlots.length > 1) {
-    sourceTiles.push({
-      key: 'all-sources',
-      icon: 'layers',
-      title: t('library:allSources'),
-      subtitle: catalogSlots.map(slot => slot.serverName).join(' / '),
-      onClick: () => onSelectScope('__merged__'),
+  if (!connected) {
+    sourceTiles.push({ key: 'connect', icon: 'library', title: t('library:library'), onClick: onConnect });
+    if (onTogglePlugins) sourceTiles.push({
+      key: 'plugins', icon: 'layers', title: t('library:managePlugins'), expanded: !!pluginsPanel, onClick: onTogglePlugins,
     });
-  }
-  for (const slot of slots) {
-    const subtitle = [
-      slot.username,
-      preferredSlotId === slot.slotId ? t('home:preferred') : undefined,
-      !slot.playable ? (slot.isApiKeyAdmin ? t('home:admin') : t('library:metadataOnlyBadge')) : undefined,
-    ].filter(Boolean).join(' · ');
-    sourceTiles.push({
-      key: slot.slotId,
-      icon: slot.isApiKeyAdmin ? 'key' : 'server',
-      title: slot.serverName,
-      subtitle: subtitle || undefined,
-      onClick: () => onSelectScope(slot.slotId),
-    });
+  } else {
+    if (catalogSlots.length > 1) {
+      sourceTiles.push({
+        key: 'all-sources',
+        icon: 'layers',
+        title: t('library:allSources'),
+        subtitle: catalogSlots.map(slot => slot.serverName).join(' / '),
+        onClick: () => onSelectScope('__merged__'),
+      });
+    }
+    for (const slot of slots) {
+      const subtitle = [
+        slot.username,
+        preferredSlotId === slot.slotId ? t('home:preferred') : undefined,
+        !slot.playable ? (slot.isApiKeyAdmin ? t('home:admin') : t('library:metadataOnlyBadge')) : undefined,
+      ].filter(Boolean).join(' · ');
+      sourceTiles.push({
+        key: slot.slotId,
+        icon: slot.isApiKeyAdmin ? 'key' : 'server',
+        title: slot.serverName,
+        subtitle: subtitle || undefined,
+        onClick: () => onSelectScope(slot.slotId),
+      });
+    }
   }
 
   return (
@@ -480,10 +484,7 @@ export function StartHubView({
         <div className="mm-start-header">
           <div className="mm-start-brand-lead">
             <FolioAppIcon size={44} />
-            <div>
-              <h1>{t(connected ? 'home:start' : 'home:welcome')}</h1>
-              <p>{t(shell.isNative ? 'home:local' : 'player:dropMedia')}</p>
-            </div>
+            <h1>{t(connected ? 'home:start' : 'home:welcome')}</h1>
           </div>
           {hasShellQuickOpen && (
             <div className="mm-start-actions">
@@ -514,7 +515,7 @@ export function StartHubView({
       {!busy && (
         <section className="mm-start-section">
           <div className="mm-start-section-head">
-            <h2>{t('home:contentSources')}</h2>
+            <h2>{t(connected ? 'home:contentSources' : 'library:connect')}</h2>
             {connected && (
               <div className="mm-start-actions">
                 <button type="button" className="secondary" onClick={onConnect}>
@@ -528,27 +529,7 @@ export function StartHubView({
               </div>
             )}
           </div>
-          {connected ? (
-            <BentoTileGrid items={sourceTiles} />
-          ) : (
-            <div className="mm-connect-banner">
-              <div className="mm-connect-banner-lead">
-                <span className="mm-bento-icon"><Icon name="library" size={20} /></span>
-                <div>
-                  <h3>{t('library:connect')}</h3>
-                  <p>{t('home:connect')}</p>
-                </div>
-              </div>
-              <div className="mm-connect-banner-actions">
-                <button type="button" className="secondary" onClick={onConnect}><Icon name="plus" size={16} />{t('library:library')}</button>
-                {onTogglePlugins && (
-                  <button type="button" className="secondary" disabled={busy} onClick={onTogglePlugins}>
-                    <Icon name="layers" size={16} />{t('library:managePlugins')}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
+          <BentoTileGrid items={sourceTiles} />
           {pluginsPanel}
         </section>
       )}

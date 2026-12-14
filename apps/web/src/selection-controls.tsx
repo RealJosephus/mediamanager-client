@@ -24,6 +24,9 @@ export interface ChoiceOption<T extends Value> {
 
 interface MenuProps<T extends Value> {
   label: string;
+  /** Use a shorter row label when the surrounding group already names the context. */
+  shortLabel?: string;
+  description?: string;
   hideLabel?: boolean;
   triggerIcon?: IconName;
   placeholder?: string;
@@ -64,8 +67,10 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
     if (!unavailable) setOpening({ touch, fromEnd });
   }
   return <div className={'choice-menu' + (className ? ' ' + className : '')}>
-    <span className={hideLabel ? 'sr-only' : undefined} id={id + '-label'}>{label}</span>
+    {props.shortLabel && !hideLabel && <span aria-hidden="true">{props.shortLabel}</span>}
+    <span className={hideLabel || props.shortLabel ? 'sr-only' : undefined} id={id + '-label'}>{label}</span>
     <button ref={trigger} type="button" className="choice-trigger" aria-haspopup="listbox" aria-expanded={!!opening}
+      aria-description={props.description}
       aria-controls={opening ? id : undefined} aria-labelledby={id + '-label ' + id + '-value'}
       aria-disabled={unavailable || undefined} tabIndex={unavailable ? -1 : 0} disabled={!choices.length}
       onPointerDown={event => { pointer.current = event.pointerType; }}
@@ -197,7 +202,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
         const showGroup = item.group && item.group !== lastGroup;
         if (item.group) lastGroup = item.group;
         return <Fragment key={String(item.value)}>
-          {item.dividerBefore && idx > 0 && <div className="choice-divider" role="separator" aria-hidden="true" />}
+          {item.dividerBefore && idx > 0 && !showGroup && <div className="choice-divider" role="separator" aria-hidden="true" />}
           {showGroup && <div className="choice-group-label" role="presentation">{item.group}</div>}
           <button type="button" role="option" tabIndex={current === item.value ? 0 : -1}
             onFocus={() => { if (document.documentElement.hasAttribute('data-gamepad')) focus(item.value); }}
