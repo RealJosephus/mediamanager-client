@@ -774,7 +774,10 @@ test('only the declared site can probe its own profile and the engine relays pre
   const { manifest } = await portablePlugin('packages/plugins/source-bilibili/manifest.json');
   const authProbe = { origin: 'https://account.example.org', cookieNames: ['site_session'] };
   const webMatches = [{ matches: ['https://*.example.org/*'] }];
-  const valid = { ...manifest, webMatches, authProbe };
+  assert.equal(validatePluginManifest({ ...manifest, webMatches, authProbe }).valid, false,
+    'Moving a site to another origin must invalidate the old link declarations');
+  const mediaLinks = [{ hosts: ['account.example.org'], path: '/video/', alphabet: 'digits' }];
+  const valid = { ...manifest, webMatches, authProbe, mediaLinks };
   assert.ok(validatePluginManifest(valid).valid);
   for (const patch of [
     { origin: 'http://account.example.org' }, { origin: 'https://notexample.org' },
