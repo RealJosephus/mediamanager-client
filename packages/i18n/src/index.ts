@@ -536,9 +536,19 @@ export function serverSchemaText(key: string, fallback: string, args?: Readonly<
     return fallback.split('\n').map(line => translateServerContractTerm('taskState', line,
       translateServerContractTerm('taskCategory', line, translateServerContractTerm('taskDescription', line)))).join('\n');
   }
-  if (term === 'runTask' || term === 'stopTask') {
+  const [action, task, category] = term.split('.');
+  if (action === 'taskStatus' && task) {
+    if (typeof args?.category !== 'string' || typeof args.state !== 'string'
+        || typeof args.description !== 'string' || typeof args.result !== 'string') return fallback;
+    const description = task === 'TaskCleanLogs' ? translateServerContractTerm('taskDescription', args.description)
+      : contractText(task + 'Description', args.description);
+    return [contractText(category ?? '', args.category), translateServerContractTerm('taskState', args.state),
+      description, translateServerContractTerm('taskState', args.result)].filter(Boolean).join('\n');
+  }
+  if (action === 'runTask' || action === 'stopTask') {
     if (typeof args?.name !== 'string') return fallback;
-    return message(`contracts:${term}`, { name: translateServerContractTerm('task', args.name) });
+    const name = task ? contractText(task, args.name) : translateServerContractTerm('task', args.name);
+    return message(`contracts:${action}`, { name });
   }
   if (term === 'rules') return typeof args?.path === 'string' ? message('contracts:rules', { path: args.path }) : fallback;
   if (term === 'mount' && typeof args?.id === 'string' && typeof args.path === 'string'

@@ -528,9 +528,16 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const encoder = await reopenedAdmin.loadAdminState('encoding');
     assert.equal(encoder.schema.sections[0].fields.find(field => field.id === 'HardwareAccelerationType').kind, 'select');
     const tasks = await reopenedAdmin.loadAdminState('tasks');
-    assert.ok(tasks.pages.length > 0);
-    const task = await reopenedAdmin.loadAdminState(tasks.pages[0].value);
-    assert.ok(Array.isArray(JSON.parse(task.values.Triggers)));
+    for (const key of ['TaskExtractMediaSegments', 'TaskRefreshChannels']) {
+      const page = tasks.pages.find(entry => entry.labelKey === 'server:' + key);
+      assert.ok(page, key);
+      const task = await reopenedAdmin.loadAdminState(page.value);
+      const fields = task.schema.sections[0].fields;
+      assert.equal(fields[0].labelKey, page.labelKey);
+      assert.ok(fields[0].statusKey.startsWith('server:taskStatus.' + key + '.'));
+      assert.ok(fields.at(-1).confirmMessageKey.endsWith('.' + key));
+      assert.ok(Array.isArray(JSON.parse(task.values.Triggers)));
+    }
     const settings = await reopenedAdmin.loadAdminState();
     const edited = await reopenedAdmin.saveAdminState({ ServerName: 'Validated library' }, settings.baselineSnapshot);
     assert.equal(edited.values.ServerName, 'Validated library');

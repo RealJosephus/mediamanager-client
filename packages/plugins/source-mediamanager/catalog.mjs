@@ -1206,6 +1206,34 @@ function configurationPageAdapter(id) {
   ].join('\n');
 }
 
+// A task's wire key survives resource changes and a different server UI language.
+// Only known built-in tasks opt into standard contract terms.
+/** @type {Map<string, [string, string]>} */
+const taskVocabulary = new Map([
+  ['RefreshLibrary', ['TaskRefreshLibrary', 'TasksLibraryCategory']],
+  ['RefreshPeople', ['TaskRefreshPeople', 'TasksLibraryCategory']],
+  ['RefreshChapterImages', ['TaskRefreshChapterImages', 'TasksLibraryCategory']],
+  ['RefreshTrickplayImages', ['TaskRefreshTrickplayImages', 'TasksLibraryCategory']],
+  ['AudioNormalization', ['TaskAudioNormalization', 'TasksLibraryCategory']],
+  ['KeyframeExtraction', ['TaskKeyframeExtractor', 'TasksLibraryCategory']],
+  ['TaskExtractMediaSegments', ['TaskExtractMediaSegments', 'TasksLibraryCategory']],
+  ['DownloadLyrics', ['TaskDownloadMissingLyrics', 'TasksLibraryCategory']],
+  ['DownloadSubtitles', ['TaskDownloadMissingSubtitles', 'TasksLibraryCategory']],
+  ['RefreshInternetChannels', ['TaskRefreshChannels', 'TasksChannelsCategory']],
+  ['RefreshGuide', ['TaskRefreshGuide', 'TasksLiveTvCategory']],
+  ['CleanActivityLog', ['TaskCleanActivityLog', 'TasksMaintenanceCategory']],
+  ['CleanLogFiles', ['TaskCleanLogs', 'TasksMaintenanceCategory']],
+  ['DeleteCacheFiles', ['TaskCleanCache', 'TasksMaintenanceCategory']],
+  ['DeleteTranscodeFiles', ['TaskCleanTranscode', 'TasksMaintenanceCategory']],
+  ['MoveTrickplayImages', ['TaskMoveTrickplayImages', 'TasksMaintenanceCategory']],
+  ['CleanupUserDataTask', ['CleanupUserDataTask', 'TasksMaintenanceCategory']],
+]);
+/** @param {string | undefined} key */
+function taskLabel(key) {
+  const terms = key && taskVocabulary.get(key);
+  return terms ? { labelKey: 'server:' + terms[0] } : key ? {} : { labelKey: 'server:task' };
+}
+
 /** @param {ReturnType<typeof createRequest>} request @param {string} root */
 function adminOperations(request, root) {
   /** @param {string} resource */
@@ -1228,7 +1256,7 @@ function adminOperations(request, root) {
       const pages = items.map(entry => {
         if (typeof entry?.Name !== 'string' || typeof entry.Id !== 'string' || !adminGuid.test(entry.Id)) throw new Error('response');
         return { value: (users ? 'user:' : plugins ? 'plugin:' : 'task:') + entry.Id, label: entry.Name,
-          ...(page === 'tasks' ? { labelKey: 'server:task' } : {}) };
+          ...(page === 'tasks' ? taskLabel(entry.Key) : {}) };
       });
       return { schema: { version: 1, sections: [{ id: page, title, titleKey: 'server:' + page, fields: pages.length ? [] : [
         { id: 'empty', kind: 'status-card', label: title, labelKey: 'server:' + page, statusKey: 'server:noEntries' },
@@ -1298,14 +1326,20 @@ function adminOperations(request, root) {
       record = await get('ScheduledTasks/' + page.slice(5));
       if (!Array.isArray(record?.Triggers)) throw new Error('response');
       const section = { ...settingsSection('Schedule', { Triggers: record.Triggers }, '', values, 'tasks'), titleKey: 'server:schedule' };
-      section.fields.unshift({ id: 'taskState', label: record.Name, kind: 'status-card', labelKey: 'server:task', statusKey: 'server:taskStatus' });
-      values.taskState = [record.Category, record.State, record.Description, record.LastExecutionResult?.Status].filter(Boolean).join('\n');
+      const terms = taskVocabulary.get(record.Key);
+      const taskType = terms?.[0] ?? (record.Key ? 'custom' : '');
+      const status = { category: String(record.Category ?? ''), state: String(record.State ?? ''),
+        description: String(record.Description ?? ''), result: String(record.LastExecutionResult?.Status ?? '') };
+      section.fields.unshift({ id: 'taskState', label: record.Name, kind: 'status-card', ...taskLabel(record.Key),
+        statusKey: 'server:taskStatus' + (terms ? '.' + terms[0] + '.' + terms[1] : taskType ? '.custom' : ''),
+        textParameters: status });
+      values.taskState = Object.values(status).filter(Boolean).join('\n');
       if (record.State === 'Running' || record.State === 'Idle') {
         const start = record.State === 'Idle';
         section.fields.push({ id: (start ? 'startTask:' : 'stopTask:') + page.slice(5),
           label: start ? 'Run task now' : 'Stop task', kind: 'danger-action',
           labelKey: start ? 'server:start' : 'server:stop', textParameters: { name: record.Name },
-          confirmMessageKey: start ? 'server:runTask' : 'server:stopTask',
+          confirmMessageKey: (start ? 'server:runTask' : 'server:stopTask') + (taskType ? '.' + taskType : ''),
           confirmMessage: (start ? 'Run ' : 'Stop ') + record.Name + '?' });
       }
       sections.push(section);

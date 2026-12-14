@@ -11,6 +11,8 @@ import chinese from '../../packages/i18n/src/zh-CN/contracts.json' with { type: 
 test('server vocabulary is opt-in and survives task detail, account selection and policy writes', async t => {
   const connect: SourcePlugin['connect'] = connectSource;
   const id = 'a'.repeat(32), name = 'Clean Log Directory';
+  const channels = { Id: 'b'.repeat(32), Key: 'RefreshInternetChannels', Name: 'Remote feed' };
+  const external = { Id: 'c'.repeat(32), Key: 'custom-task', Name: name };
   const user = { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: false } };
   const session = await connect({ address: 'https://server.example', loginMethod: 'api-key', apiKey: 'key' }, {
     appVersion: '1', deviceId: 'test', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'test'),
@@ -18,7 +20,12 @@ test('server vocabulary is opt-in and survives task detail, account selection an
       switch (new URL(String(url)).pathname) {
         case '/Auth/Keys': return Response.json([]);
         case '/System/Info/Public': return Response.json({ Id: 'server' });
-        case '/ScheduledTasks': case '/Users': return Response.json([{ Id: id, Name: name }]);
+        case '/Users': return Response.json([{ Id: id, Name: name }]);
+        case '/ScheduledTasks': return Response.json([{ Id: id, Name: name }, channels, external]);
+        case '/ScheduledTasks/' + channels.Id: return Response.json({ ...channels, Category: 'Remote category',
+          Description: 'Remote wording', State: 'Running', Triggers: [] });
+        case '/ScheduledTasks/' + external.Id: return Response.json({ ...external, Category: 'Maintenance',
+          Description: 'Running', State: 'Idle', Triggers: [] });
         case '/ScheduledTasks/' + id: return Response.json({ Name: name, Category: 'Maintenance', State: 'Idle',
           Description: 'Deletes log files that are more than 23 days old.', Triggers: [] });
         case '/Users/' + id: return Response.json(user);
@@ -30,7 +37,8 @@ test('server vocabulary is opt-in and survives task detail, account selection an
   const original = i18n.language;
   t.after(async () => { await i18n.changeLanguage(original); });
   await applyLocaleEnvironment({ uiLocale: 'zh-CN' });
-  const task = (await session.loadAdminState!('tasks')).pages![0]!;
+  const directory = (await session.loadAdminState!('tasks')).pages!;
+  const task = directory[0]!;
   const account = (await session.loadAdminState!('users')).pages![0]!;
   assert.equal(account.labelKey, undefined);
   assert.equal(account.label, name);
@@ -42,6 +50,21 @@ test('server vocabulary is opt-in and survives task detail, account selection an
     [chinese.TasksMaintenanceCategory, chinese.state_Idle, chinese.TaskCleanLogsDescription.replace('{days}', '23')].join('\n'));
   assert.equal(serverSchemaText(action.confirmMessageKey!, action.confirmMessage!, action.textParameters),
     chinese.runTask.replace('{name}', chinese.TaskCleanLogs));
+  assert.equal(serverSchemaText(directory[1]!.labelKey!, directory[1]!.label), chinese.TaskRefreshChannels);
+  const feed = await session.loadAdminState!(directory[1]!.value);
+  const feedState = feed.schema.sections[0]!.fields[0]!, stop = feed.schema.sections[0]!.fields.at(-1)!;
+  assert.equal(serverSchemaText(feedState.statusKey!, String(feed.values.taskState), feedState.textParameters),
+    [chinese.TasksChannelsCategory, chinese.state_Running, chinese.TaskRefreshChannelsDescription].join('\n'));
+  assert.equal(serverSchemaText(stop.confirmMessageKey!, stop.confirmMessage!, stop.textParameters),
+    chinese.stopTask.replace('{name}', chinese.TaskRefreshChannels));
+  assert.equal(directory[2]!.labelKey, undefined);
+  const other = await session.loadAdminState!(directory[2]!.value);
+  const custom = other.schema.sections[0]!.fields[0]!, run = other.schema.sections[0]!.fields.at(-1)!;
+  assert.equal(custom.labelKey, undefined);
+  assert.equal(serverSchemaText(custom.statusKey!, String(other.values.taskState), custom.textParameters),
+    ['Maintenance', chinese.state_Idle, 'Running'].join('\n'));
+  assert.equal(serverSchemaText(run.confirmMessageKey!, run.confirmMessage!, run.textParameters),
+    chinese.runTask.replace('{name}', name));
   const form = await session.loadAdminState!(account.value);
   assert.equal(validateUiSchema(form.schema).valid, true);
   const option = form.schema.sections[0]!.fields[0]!.options!.find(entry => entry.value === 'OnlyForced')!;
