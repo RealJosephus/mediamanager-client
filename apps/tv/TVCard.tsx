@@ -3,11 +3,11 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceName, SourceBadge } from '@mediamanager/app-state/accounts';
 import Svg, { Path } from 'react-native-svg';
 import { TVFolioSymbol } from './Brand';
-import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
+import { sourceBadgeCells, tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import type { SourceCardShape } from '@mediamanager/plugin-sdk';
 import { useEffect, useState, type Ref } from 'react';
 import { Text } from './LocalizedText';
-import { Image, Pressable, StyleSheet, View, type PressableInstance } from 'react-native';
+import { Animated, Easing, Image, Pressable, StyleSheet, View, type PressableInstance } from 'react-native';
 import { Icon } from './Icon';
 
 export interface TVCardActions {
@@ -25,8 +25,8 @@ export const styles = StyleSheet.create({
   focused: { outlineColor: tv.focusRingColor, outlineWidth: tv.focusRingWidth, outlineOffset: 4, borderRadius: 12 },
   title: { fontSize: tv.typography.cardTitle.fontSizePx, fontWeight: '500', color: '#f5f5f7', marginTop: 10 },
   label: { fontSize: tv.typography.caption.fontSizePx, color: tv.colors.inkSecondary },
-  flag: { position: 'absolute', bottom: 8, left: 8, flexDirection: 'column-reverse', gap: 5, direction: 'ltr' },
-  mark: { width: 40, height: 36, borderRadius: 7, backgroundColor: 'rgba(12,13,16,.76)', padding: 4, direction: 'ltr' },
+  flag: { position: 'absolute', direction: 'ltr' },
+  mark: { position: 'absolute', borderRadius: 7, backgroundColor: 'rgba(12,13,16,.76)', padding: 4, direction: 'ltr' },
   rank: { position: 'absolute', right: 3, bottom: 1, paddingHorizontal: 1, borderRadius: 5,
     backgroundColor: '#0c0d10CC', color: '#fff', fontSize: 17, fontWeight: '600', fontVariant: ['tabular-nums'] },
   unplayed: { position: 'absolute', top: 8, right: 8, backgroundColor: '#0c0d10cc', color: '#fff',
@@ -46,27 +46,49 @@ export function televisionGrid(shape: SourceCardShape, width: number, adjust = 0
     ratio: shape === 'poster' ? 2 / 3 : shape === 'square' ? 1 : shape === 'banner' ? 3 : 16 / 9 };
 }
 
-function ServerMarks({ badge, compact, list }: { badge: SourceBadge; compact?: boolean; list?: boolean }) {
+function ServerMarks({ badge, compact, list, reduced, height }: {
+  badge: SourceBadge; compact?: boolean; list?: boolean; reduced: boolean; height: number;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const [elapsed] = useState(() => new Animated.Value(0));
+  const cells = sourceBadgeCells(badge.marks.length);
+  const duration = 155 + (cells.at(-1)?.delay ?? 0);
   useEffect(() => {
     if (!badge.stacked) return;
-    const timer = setTimeout(() => setExpanded(true), 450);
-    return () => clearTimeout(timer);
-  }, [badge.stacked]);
+    const timer = setTimeout(() => {
+      setExpanded(true);
+      if (!reduced) Animated.timing(elapsed, { toValue: duration, duration, easing: Easing.linear, useNativeDriver: true }).start();
+    }, 450);
+    return () => { clearTimeout(timer); elapsed.stopAnimation(); };
+  }, [badge.stacked, duration, elapsed, reduced]);
   const stack = badge.stacked && !expanded;
-  return <View style={[styles.flag, list && { left: 4, bottom: 4, gap: 4 },
-    expanded && { flexDirection: 'row', flexWrap: 'wrap-reverse', right: list ? 4 : 8 },
-    compact && { bottom: 0, left: 0, right: undefined, flexDirection: 'row' }]}>
+  const inset = compact ? 0 : list ? 4 : 8, gap = list || compact ? 3 : 5;
+  const rows = 1 + Math.max(...cells.map(cell => cell.y));
+  const h = Math.min(36, Math.floor((height - 2 * inset - (rows - 1) * gap) / rows));
+  const width = (list || compact) && badge.stacked ? 28 : 40;
+  const small = h < 30 || width < 40;
+  return <View pointerEvents="none" style={[styles.flag, { left: inset, bottom: inset, width, height: h }]}>
     {stack && <>
-      <View style={[styles.mark, { position: 'absolute', left: 8, bottom: 8, backgroundColor: '#27292fcc' }]} />
-      <View style={[styles.mark, { position: 'absolute', left: 4, bottom: 4, backgroundColor: '#80828adb' }]} />
+      <View style={[styles.mark, { width, height: h, left: 8, bottom: 8, backgroundColor: '#27292fcc' }]} />
+      <View style={[styles.mark, { width, height: h, left: 4, bottom: 4, backgroundColor: '#80828adb' }]} />
     </>}
-    {(stack ? badge.marks.slice(0, 1) : badge.marks).map(({ rank, symbol }) => <View key={rank} style={[styles.mark, list && { height: 33 }]}>
-      {symbol === 'app' ? <TVFolioSymbol size={22} /> : symbol
-        ? <Svg viewBox="0 0 24 24" width={22} height={22} accessible={false}><Path d={symbol} fill="#eee" /></Svg>
-        : <Icon name="server" size={22} color="#eee" />}
-      <Text style={styles.rank} numberOfLines={1}>{rank}</Text>
-    </View>)}
+    {(stack ? cells.slice(0, 1) : cells).map(({ x, y, delay, more }, index) => {
+      const { rank, symbol } = badge.marks[index]!, size = small ? 15 : 22;
+      const animated = index > 0 && badge.stacked && !reduced;
+      const progress = (from: number, to: number) => elapsed.interpolate({
+        inputRange: [delay, delay + 155], outputRange: [from, to], extrapolate: 'clamp',
+      });
+      return <Animated.View key={rank} style={[styles.mark, { width, height: h, left: x * (width + gap), bottom: y * (h + gap) },
+        small && { padding: 2 }, more && { alignItems: 'center', justifyContent: 'center' },
+        animated && { opacity: progress(0, 1), transform: [{ translateX: progress(-x * 10, 0) }, { translateY: progress(y * 10, 0) }] }]}>
+        {more ? <Icon name="more" size={size} color="#fff" /> : <>
+          {symbol === 'app' ? <TVFolioSymbol size={size} /> : symbol
+            ? <Svg viewBox="0 0 24 24" width={size} height={size} accessible={false}><Path d={symbol} fill="#eee" /></Svg>
+            : <Icon name="server" size={size} color="#eee" />}
+          <Text style={[styles.rank, small && { fontSize: 13 }]} numberOfLines={1}>{rank}</Text>
+        </>}
+      </Animated.View>;
+    })}
   </View>;
 }
 
@@ -94,13 +116,14 @@ export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { en
       !!tileWidth && { padding: 16, minHeight: 72, alignItems: 'center', backgroundColor: '#1a1a1c', borderWidth: 1, borderColor: '#262628', borderRadius: 12 },
       focused && styles.focused, focused && !actions.reduced && { transform: [{ scale: 1.035 }] }]}>
     {({ focused }) => <>
-      {tileWidth ? <View style={{ width: 40, height: 36, alignItems: 'center', justifyContent: 'center' }}>
-        {focused && badge ? <ServerMarks badge={badge} compact /> :
+      {tileWidth ? <View style={{ width: badge?.stacked ? 90 : 40, height: badge?.stacked ? 68 : 36, alignItems: 'center', justifyContent: 'center' }}>
+        {focused && badge ? <ServerMarks badge={badge} compact height={badge.stacked ? 68 : 36} reduced={actions.reduced} /> :
           <Icon name={card.kind === 'library' ? 'library' : 'folder'} size={24} color={tv.colors.inkSecondary} />}
       </View> : <View style={[styles.frame, { width: shape === 'list' ? 140 : layout.size, aspectRatio: layout.ratio }]}>
         {url && broken !== url ? <Image source={{ uri: url }} resizeMode="cover" accessible={false} onError={() => setBroken(url)}
           style={StyleSheet.absoluteFill} /> : <Icon name={card.kind === 'library' ? 'library' : shape === 'square' ? 'music' : 'film'} color="#a1a1a6" />}
-        {focused && badge && <ServerMarks badge={badge} list={shape === 'list'} />}
+        {focused && badge && <ServerMarks badge={badge} list={shape === 'list'} reduced={actions.reduced}
+          height={(shape === 'list' ? 140 : layout.size) / layout.ratio} />}
         {!card.played && (card.kind === 'series' || card.kind === 'season') && !!card.unplayedCount &&
           <Text style={styles.unplayed}>{card.unplayedCount}</Text>}
         {progress > 0 && <View style={{ backgroundColor: '#fff', position: 'absolute', bottom: 0, start: 0, height: 2, width: `${progress}%` }} />}

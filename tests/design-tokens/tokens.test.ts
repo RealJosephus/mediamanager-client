@@ -3,8 +3,23 @@ import test from 'node:test';
 import { workspaceIconIds } from '../../packages/plugin-sdk/src/index.ts';
 import { readingColors } from '../../packages/app-state/src/reading.ts';
 import {
-  chrome, folioVectors, icons, isIconName, mediaGrid, tileColumns, viewportClass, buildCssVariables, colors, contrastRatio, readerFontStack, renderDesignTokenStylesheet, rounded, spacing, tvDesignTokens, typography,
+  chrome, folioVectors, icons, isIconName, mediaGrid, sourceBadgeCells, tileColumns, viewportClass, buildCssVariables, colors, contrastRatio, readerFontStack, renderDesignTokenStylesheet, rounded, spacing, tvDesignTokens, typography,
 } from '../../packages/design-tokens/src/index.ts';
+
+test('source badges grow from the lower left and reserve the far corner for overflow', () => {
+  const cells = sourceBadgeCells(8);
+  assert.deepEqual(cells.map(({ x, y }) => [x, y]), [[0, 0], [0, 1], [1, 0], [1, 1], [0, 2], [2, 0], [1, 2], [2, 1]]);
+  assert.equal(cells.some(cell => cell.more), false);
+  for (let count = 1; count <= 8; count++) assert.deepEqual(sourceBadgeCells(count), cells.slice(0, count));
+  assert.equal(cells[1]!.delay, cells[2]!.delay);
+  assert.ok(cells[3]!.delay > cells[2]!.delay);
+  const overflow = sourceBadgeCells(9);
+  assert.deepEqual(overflow.slice(0, 8), cells);
+  assert.equal(overflow[8]!.more, true);
+  assert.equal(overflow[8]!.x, 2);
+  assert.equal(overflow[8]!.y, 2);
+  assert.deepEqual(sourceBadgeCells(100), overflow);
+});
 
 test('neutral dark, light, and sepia token pairs meet WCAG 2.1 AA contrast and video void zero-radius rules', () => {
   assert.ok(contrastRatio(colors.primary, colors.onPrimary) >= 19);

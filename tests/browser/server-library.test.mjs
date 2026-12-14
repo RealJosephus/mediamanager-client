@@ -2050,6 +2050,8 @@ test('changes the server for a merged series before selecting an episode', async
     { user: 'a'.repeat(32), name: 'Archive', season: '3'.repeat(32), number: 1, title: 'Festival cut', end: 2 },
     { user: 'b'.repeat(32), name: 'Broadcast', season: '4'.repeat(32), number: 5, title: 'Daily edition', end: undefined },
     { user: 'c'.repeat(32), name: 'Studio', season: '5'.repeat(32), number: 8, title: 'International cut', end: undefined },
+    ...Array.from({ length: 7 }, (_, i) => ({ user: String(i + 1).repeat(32), name: 'Region ' + (i + 1),
+      season: '6'.repeat(32), number: 9 + i, title: 'Regional edition ' + (i + 1) })),
   ];
   const reads = [];
   const api = await listen(t, createServer(async (req, res) => {
@@ -2102,7 +2104,7 @@ test('changes the server for a merged series before selecting an episode', async
     await login.getByRole('button', { name: index ? 'Add source' : 'Sign in', exact: true }).click();
   }
   const label = name => 'MediaManager (' + new URL(api).host + ') · ' + name;
-  await button('Sources (3)').click();
+  await button('Sources (' + accounts.length + ')').click();
   await button('Active source All sources').click();
   for (const { name } of accounts) await page.getByRole('option', { name: label(name), exact: true }).waitFor();
   await page.keyboard.press('Escape');
@@ -2119,27 +2121,38 @@ test('changes the server for a merged series before selecting an episode', async
   await cards.hover();
   assert.deepEqual(await marks.allTextContents(), ['1']);
   await marks.first().hover();
-  assert.deepEqual(await marks.allTextContents(), ['1', '2', '3']);
+  assert.deepEqual(await marks.allTextContents(), ['1', '2', '3', '4', '5', '6', '7', '8', '']);
+  await badge.evaluate(async node => {
+    await Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished));
+  });
   await marks.last().hover();
-  assert.equal(await marks.locator('svg').count(), 3);
+  assert.equal(await marks.locator('svg').count(), 9);
+  assert.equal((await badge.getAttribute('title')).split('\n').length, accounts.length);
   assert.ok(await badge.evaluate(node => {
-    const [bottom, next] = [...node.children].map(item => item.getBoundingClientRect());
+    const cells = [...node.children].map(item => item.getBoundingClientRect());
+    const [bottom, up, right] = cells, more = cells.at(-1);
     const art = node.parentElement.getBoundingClientRect();
-    return next.left > bottom.right && bottom.top === next.top && bottom.left - art.left < 10 &&
-      art.bottom - bottom.bottom < 10 && node.scrollWidth <= node.clientWidth;
+    return up.bottom < bottom.top && up.left === bottom.left && right.left > bottom.right && right.top === bottom.top &&
+      bottom.left - art.left < 10 && art.bottom - bottom.bottom < 10 && node.lastElementChild.hasAttribute('data-more') &&
+      cells.every(r => r.left <= more.left && r.top >= more.top && r.right <= art.right && r.top >= art.top) &&
+      new Set(cells.map(r => r.left)).size === 3 && new Set(cells.map(r => r.top)).size === 3;
   }));
-  await cards.hover();
+  await cards.hover({ position: { x: 10, y: 10 } });
   assert.equal(await marks.count(), 1);
   await page.mouse.move(1, 1);
   assert.equal(await badge.isVisible(), false);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await cards.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  assert.equal(await marks.count(), 3);
+  assert.equal(await marks.count(), 9);
+  assert.equal(await marks.last().evaluate(node => node.getAnimations().length), 0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.keyboard.press('Enter');
   const source = page.getByRole('group', { name: 'Playback source', exact: true });
-  for (const [step, account] of [accounts[0], accounts[1], accounts[0]].entries()) {
-    if (step) await chooseTrack(source, label(account.name) + (account.number === 1 ? ' · Air date order' : ' · Episode group · arc-five'));
+  for (const [step, account] of [accounts[0], accounts[1], accounts.at(-1), accounts[0]].entries()) {
+    const order = account.number === 1 ? 'Air date order' : account.number === 5 ? 'Episode group · arc-five' : 'DVD order';
+    if (step) await chooseTrack(source, label(account.name) + ' · ' + order);
     await page.getByText(account.name + ' schedule.', { exact: true }).waitFor();
     await page.locator('.episode-list').getByRole('button', { name: new RegExp('^S' + account.number + 'E1' +
       (account.end ? '–2' : '') + ' · ' + account.title) }).waitFor();

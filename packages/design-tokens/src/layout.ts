@@ -9,6 +9,15 @@ export const chrome = {
 
 export type CardShape = 'poster' | 'landscape' | 'square';
 
+// Offset from the lower left. Keep the two original marks in place, then grow out
+// along both axes. The far corner always stands for the remaining sources.
+const sourceCells = [[0, 0], [0, 1], [1, 0], [1, 1], [0, 2], [2, 0], [1, 2], [2, 1], [2, 2]] as const;
+export function sourceBadgeCells(count: number) {
+  return sourceCells.slice(0, count).map(([x, y], index) => ({
+    x, y, delay: Math.max(0, x + y - 1) * 38, more: index === sourceCells.length - 1,
+  }));
+}
+
 /** Give each item the number of equal-width columns in its own row. */
 export function tileColumns(count: number, width: number, television = false): number[] {
   if (!count) return [];

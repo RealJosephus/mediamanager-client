@@ -1,10 +1,11 @@
 import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
 import { accountChoices, type SourceName, type SourceBadge as Badge } from '@mediamanager/app-state/accounts';
 import { cardBadge, cardKey, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
+import { sourceBadgeCells } from '@mediamanager/design-tokens';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceHomeView, SourceMediaCard } from '@mediamanager/plugin-sdk';
-import { useRef, useState } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { Modal } from './modal';
@@ -37,14 +38,22 @@ export function artwork(card: SourceMediaCard, shape: SourceCardShape) {
 }
 
 export function SourceBadge({ badge, compact }: { badge: Badge; compact?: boolean }) {
+  const cells = sourceBadgeCells(badge.marks.length);
   return <bdi className={compact ? 'server-badge' : 'card-source server-badge'} data-stacked={badge.stacked || undefined}
-    aria-hidden="true" dir="ltr" title={badge.title}>
-    {badge.marks.map(({ rank, symbol }) => <span className="server-mark" key={rank}>
-      {symbol === 'app' ? <FolioSymbol size={15} /> : symbol ?
-        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path fill="currentColor" d={symbol} /></svg>
-        : <Icon name="server" size={15} />}
-      <span>{rank}</span>
-    </span>)}
+    data-tall={cells.some(cell => cell.y === 2) || undefined} aria-hidden="true" dir="ltr" title={badge.title}>
+    {cells.map(({ x, y, delay, more }, index) => {
+      const { rank, symbol } = badge.marks[index]!;
+      return <span className="server-mark" key={rank} data-more={more || undefined}
+        style={badge.stacked ? { gridColumn: x + 1, gridRowEnd: -y - 1, animationDelay: delay + 'ms',
+          '--from-x': -x * 7 + 'px', '--from-y': y * 7 + 'px' } as CSSProperties : undefined}>
+        {more ? <Icon name="more" size={17} /> : <>
+          {symbol === 'app' ? <FolioSymbol size={15} /> : symbol ?
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path fill="currentColor" d={symbol} /></svg>
+            : <Icon name="server" size={15} />}
+          <span>{rank}</span>
+        </>}
+      </span>;
+    })}
   </bdi>;
 }
 
