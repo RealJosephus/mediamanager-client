@@ -1,7 +1,7 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { accountChoices } from '@mediamanager/app-state/accounts';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-source';
 import { downloadChannel, type DownloadEntry, type DownloadItem } from './offline-media';
@@ -96,6 +96,16 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     void work.catch(() => { if (active.current) setError(true); }).finally(() => { if (active.current) void refresh(); });
   }
   const selected = entries?.findIndex(entry => entry.removalRevision === confirm?.removalRevision) ?? -1;
+  const removed = useRef<{ index: number; revision: string } | null>(null);
+  useLayoutEffect(() => {
+    const target = removed.current;
+    if (!target || confirm || entries?.some(entry => entry.removalRevision === target.revision)) return;
+    removed.current = null;
+    if (document.querySelector('dialog[open]')) return;
+    const rows = list.current?.children;
+    const neighbor = rows?.item(Math.min(target.index, rows.length - 1));
+    (neighbor?.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? closeButton.current)?.focus();
+  }, [confirm, entries]);
   async function remove() {
     if (!confirm || removing || selected < 0 || slot.slotId !== confirm.item.slotId) return;
     setRemoving(true);
@@ -105,13 +115,8 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
       if (!active.current) return;
       await refresh();
       if (!active.current) return;
+      removed.current = { index: selected, revision: confirm.removalRevision };
       setConfirm(undefined);
-      requestAnimationFrame(() => {
-        if (!active.current || document.querySelector('dialog[open]')) return;
-        const rows = list.current?.children;
-        const neighbor = rows?.item(Math.min(selected, rows.length - 1));
-        (neighbor?.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? closeButton.current)?.focus();
-      });
     } catch {
       if (active.current) { setRemoveFailed(true); void refresh(); }
     } finally { if (active.current) setRemoving(false); }
