@@ -40,6 +40,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   getVolume(): number;
   setVolume(value: number, immediate?: boolean): void;
   getSelectedVideoStreamId(): number;
+  resize(width: number, height: number): void;
   bufferedCue: MatroskaPreviewSource['bufferedCue'];
   getStats(): { width: number; height: number; videocodec: string; videoFrameRenderCount: bigint; videoFrameDropCount: number;
     bandwidth: number; videoPacketQueueLength: number; videoEncodeFramerate: number };
@@ -185,9 +186,12 @@ function videoCaptions(video: HTMLVideoElement, signal: AbortSignal): FilePlayba
     } };
 }
 
-function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
+function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['captions'] {
   const subtitles = player.getStreams().filter(s => s.mediaType === 'Subtitle');
   if (!subtitles.length) return;
+  const layout = (id: number) => host.toggleAttribute('data-plain-captions',
+    subtitles.some(stream => stream.id === id && !stream.styledSubtitle));
+  layout(player.getSelectedSubtitleStreamId());
   let enabled = true;
   let desiredDelay = player.getSubtitleDelay();
   return {
@@ -214,6 +218,7 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
       enabled = id !== -1;
       if (enabled && desiredDelay !== player.getSubtitleDelay()) player.setSubtitleDelay(desiredDelay);
       await player.setSubtitleEnable(enabled);
+      layout(id);
     },
   };
 }
@@ -469,7 +474,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   }
   async function playHybrid(Engine: EngineConstructor, audio: AssociatedAudioFile<EngineInput>,
     prepared?: { host: HTMLDivElement; player: EnginePlayer; audioIndex?: number }): Promise<FilePlayback> {
-    const choices = prepared && engineCaptions(prepared.player);
+    const choices = prepared && engineCaptions(prepared.player, prepared.host);
     const volumes = new Map<EnginePlayer, number>();
     let opening = true;
     const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: decoderInput(Engine), audio, libraryAudio: media.libraryAudio, loadOptions, signal,
@@ -611,6 +616,16 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
           const video = player.isMSE() ? host.querySelector('video') ?? undefined : undefined;
+          // A software canvas keeps its original viewport until the renderer
+          // redraws it, including the cached frame when rotation happens paused.
+          if (!player.isMSE() && player.getSelectedVideoStreamId() >= 0) {
+            const resize = new ResizeObserver(() => {
+              const { clientWidth, clientHeight } = host;
+              if (!lifetime.signal.aborted && clientWidth && clientHeight) player.resize(clientWidth, clientHeight);
+            });
+            resize.observe(host);
+            lifetime.signal.addEventListener('abort', () => resize.disconnect(), { once: true });
+          }
           const manifest = adaptive
             ? await waitForMedia(player.getVideoList(), signal) : undefined;
           if (failedToOpen) throw Error(file ? t('player:decoderFailed') : 'media-decoder');
@@ -668,7 +683,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             return { pipeline: serverPipeline ?? t('player:softwareDecoder'), fallback, audioTrack, width: stats.width, height: stats.height,
               videoCodec: stats.videocodec, frames: Number(stats.videoFrameRenderCount), dropped: stats.videoFrameDropCount };
           }, audio: audio.tracks.length > 1 && audio.selected() !== -1 ? audio : undefined,
-            captions: engineCaptions(player), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
+            captions: engineCaptions(player, host), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
             seek: navigation.seek,
             state: () => ({ time: Number(player.currentTime) / 1000, duration: Number(player.getDuration()) / 1000, paused, ended }) };
         } catch (error) { await releaseEngine(); throw error; }

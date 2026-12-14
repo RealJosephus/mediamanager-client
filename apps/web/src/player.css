@@ -138,6 +138,14 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .library-detail > dl { display: grid; grid-template-columns: max-content auto; gap: .35rem 1rem; font-variant-numeric: tabular-nums; }
 .content { padding-top: clamp(16px, 3vh, 36px); }
 .stage { isolation: isolate; position: relative; aspect-ratio: 16 / 9; background: #000; color: #e5e5ea; border-radius: 0; filter: none; backdrop-filter: none; }
+@media (pointer: coarse), (max-width: 639px), (max-height: 540px) {
+  .stage {
+    width: 100%; aspect-ratio: var(--video-aspect, 16 / 9);
+    max-height: max(168px, calc(100dvh - 100px - var(--safe-top, 0px) - var(--safe-bottom)));
+  }
+  .now > .stage { max-height: max(168px, calc(100dvh - 76px - var(--safe-top, 0px) - var(--safe-bottom))); }
+}
+.stage[data-immersive] { --safe-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px)); }
 .stage, .native-stage, .book-reader {
   --safe-left: max(env(safe-area-inset-left, 0px), var(--host-left, 0px));
   --safe-right: max(env(safe-area-inset-right, 0px), var(--host-right, 0px));
@@ -174,6 +182,19 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 :is(.stage, .native-stage):not(.inactive):has(> .controls) .text-subtitle-overlay { inset-block-end: max(10%, calc(var(--safe-bottom, 0px) + 114px)); }
 :is(.stage, .native-stage):not(.inactive):has(> .skip-media-segment) .text-subtitle-overlay { inset-block-end: max(10%, calc(var(--safe-bottom, 0px) + 162px)); }
 .engine-surface > svg { position: absolute; inset: 0; pointer-events: none; }
+/* The software decoder also renders plain cues through ASS. Keep authored
+   typesetting intact and only reflow plain dialogue inside the picture. */
+.engine-surface[data-plain-captions], [data-plain-captions] .ASS-box { container-type: size; }
+[data-plain-captions] .ASS-dialogue, [data-plain-captions] .ASS-dialogue > [data-text] {
+  max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: balance;
+}
+[data-plain-captions] .ASS-dialogue > [data-text] {
+  font-size: clamp(14px, 5cqh, min(5.2cqw, 38px)); line-height: 1.24;
+}
+/* Subtract the lower letterbox bar from the space the controls occupy. */
+.stage:not(.inactive, [data-controls-locked]):has(> .controls) [data-plain-captions] .ASS-box {
+  translate: 0 min(0px, calc((100cqh - 100%) / 2 - 98px - max(4px, var(--safe-bottom))));
+}
 .transport-row > button { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
 :is(.stage, .native-stage) > .start {
   position: absolute; inset: 0; margin: auto; display: grid; place-items: center;
@@ -200,6 +221,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .inactive .center-transport button { pointer-events: none; }
 :is(.stage,.native-stage):has([data-player-drawer=open]) .center-transport { display: none; }
 [data-short-picture] > .center-transport { display: none; }
+@media (max-height: 480px) { .stage .center-transport { top: calc(50% - 20px); } }
 @media (max-height: 320px) { .center-transport { display: none; } }
 .timeline-row, .transport-row { display: flex; align-items: center; gap: .5rem; }
 .timeline-row { position: relative; padding-inline: 8px; }

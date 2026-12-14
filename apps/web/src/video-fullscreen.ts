@@ -31,11 +31,12 @@ export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player:
   }, [active, stage]);
 
   useLayoutEffect(() => {
-    if (!active || !player || '__TAURI_INTERNALS__' in window || !navigator.maxTouchPoints) return;
-    const orientation: MobileOrientation | undefined = window.screen.orientation;
-    if (!orientation?.lock) return;
+    const node = stage.current;
+    if (!node || !player || '__TAURI_INTERNALS__' in window) return;
+    const orientation: MobileOrientation | undefined = active && navigator.maxTouchPoints ? window.screen.orientation : undefined;
     let disposed = false;
     let requested: Direction | undefined;
+    let aspect: number | undefined;
     let reading = false, changed = false;
     const release = () => {
       if (!requested) return;
@@ -43,7 +44,8 @@ export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player:
       try { orientation?.unlock?.(); } catch { /* The browser may already have released it. */ }
     };
     const sync = async () => {
-      if (disposed || document.hidden) return;
+      if (disposed) return;
+      if (document.hidden) { release(); return; }
       if (reading) { changed = true; return; }
       reading = true;
       try {
@@ -51,15 +53,21 @@ export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player:
         if (disposed) return;
         const video = player.video;
         const frame = video ? { width: video.videoWidth, height: video.videoHeight }
-          : player.subtitleFrame?.() ?? await player.statistics();
+          : player.subtitleFrame?.() ?? (orientation?.lock ? await player.statistics() : undefined);
         if (disposed || document.hidden) return;
-        const next = videoOrientation(frame.width && frame.height ? frame.width / frame.height : undefined).orientation;
+        const ratio = frame?.width && frame.height ? frame.width / frame.height : undefined;
+        if (ratio && ratio > 0 && Number.isFinite(ratio) && ratio !== aspect) {
+          aspect = ratio;
+          node.style.setProperty('--video-aspect', String(Math.max(9 / 16, Math.min(16 / 9, ratio))));
+        }
+        if (!orientation?.lock) return;
+        const next = videoOrientation(ratio).orientation;
         if (next === requested) return;
         if (!next) { release(); return; }
         requested = next;
         // Ordinary web pages can require fullscreen first. Standalone apps may
         // accept a lock even if the Fullscreen API is unavailable.
-        await orientation.lock!(next);
+        await orientation.lock(next);
       } catch {
         // The viewport presentation remains usable when the browser denies rotation.
       } finally {
@@ -71,7 +79,7 @@ export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player:
     video?.addEventListener('resize', sync);
     video?.addEventListener('loadedmetadata', sync);
     document.addEventListener('visibilitychange', sync);
-    const timer = !video ? window.setInterval(sync, 500) : undefined;
+    const timer = !video && (player.subtitleFrame || orientation?.lock) ? window.setInterval(sync, 500) : undefined;
     void sync();
     return () => {
       disposed = true;
@@ -79,9 +87,10 @@ export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player:
       video?.removeEventListener('resize', sync);
       video?.removeEventListener('loadedmetadata', sync);
       document.removeEventListener('visibilitychange', sync);
+      node.style.removeProperty('--video-aspect');
       release();
     };
-  }, [active, player, player?.video]);
+  }, [active, player, player?.video, stage]);
 
   return () => {
     if (!player) return;

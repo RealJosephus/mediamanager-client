@@ -378,7 +378,7 @@ function PlayerApp() {
         {error && <p role="alert" className="error">{error}</p>}
       </section>}
       {!libraryOpen && !reading && (file || networkStream) && <div className="content"><section className="now">
-        <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
+        <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} data-immersive={immersive || undefined} aria-label={t('player:mediaPlayer')}>
           <div className="surface" ref={surface} />
           <PlayerPanels stage={stage} wake={wake} title={activeMediaName ?? ''} chapters={session.current?.chapters}
             quality={phase === 'playing' && session.current?.renditions && <DirectQuality renditions={session.current.renditions} />}

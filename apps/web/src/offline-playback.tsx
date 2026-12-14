@@ -148,7 +148,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
     {!native && !player && <><button className="secondary" onClick={back}>{t('library:backToDownloads')}</button>
       <h1 dir="auto">{item.title}</h1></>}
     <section className={(native ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
-      ref={stage} tabIndex={-1} aria-label={t('player:mediaPlayer')} style={safeArea}>
+      ref={stage} data-immersive={immersive || undefined} tabIndex={-1} aria-label={t('player:mediaPlayer')} style={safeArea}>
       <div className="surface" ref={surface} />
       {panels}
       {native && !player && <header className="native-header"><h1 dir="auto">{item.title}</h1>

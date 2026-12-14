@@ -957,6 +957,41 @@ test('touch fullscreen follows video dimensions and releases orientation on syst
   assert.deepEqual(await page.evaluate(() => window.rotations), ['landscape', 'release', 'portrait', 'release']);
 });
 
+test('a paused software picture follows rotation and keeps plain captions above the controls', { timeout: 60000 }, async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', hasTouch: true, viewport: { width: 390, height: 844 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error));
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const control = name => page.getByRole('button', { name, exact: true });
+  const buffer = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=180x320:r=8:d=20',
+    '-f', 'srt', '-i', 'pipe:0', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:s', 'srt', '-disposition:s:0', 'default',
+    '-f', 'matroska', '-'], { input: '1\n00:00:00,000 --> 00:00:19,000\nA long line of dialogue beside the shoreline.\n\n' });
+  await page.getByLabel('Media files').setInputFiles({ name: 'Coast.mkv', mimeType: 'video/x-matroska', buffer });
+  await control('Start playback').tap();
+  const cue = page.locator('.ASS-dialogue').first();
+  await cue.waitFor();
+  await page.waitForFunction(() => document.querySelector('.stage').clientHeight > 500);
+  await control('Pause').tap();
+  for (const [width, height] of [[390, 844], [844, 390], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector('.avplayer-canvas'), stage = document.querySelector('.stage');
+      return canvas.width === stage.clientWidth && canvas.height === stage.clientHeight &&
+        (innerWidth > innerHeight ? stage.clientHeight < 390 : stage.clientHeight > 500);
+    });
+    const controls = await page.locator('.controls').boundingBox(), subtitle = await cue.boundingBox();
+    assert.ok(controls.y + controls.height <= height);
+    assert.ok(subtitle.x >= 0 && subtitle.x + subtitle.width <= width && subtitle.y + subtitle.height <= controls.y);
+    assert.ok(await control('Play').isVisible());
+  }
+  assert.deepEqual(errors, []);
+});
+
 test('disambiguates touch playback, lock, immersion and window gestures on a phone', { timeout: 60000 }, async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
