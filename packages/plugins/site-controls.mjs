@@ -500,9 +500,9 @@ export function mountControls(player, video, site, theater, original) {
     sheet.focus({ preventScroll: true });
     if (next === 'options') {
       option(tr('Quality'), () => open('quality'));
-      if (seekable()) option(tr('Playback speed'), () => open('speed'));
-      option(theater.active() ? tr('Show page') : tr('Theater'), () => { close(true); theater.set(!theater.active()); });
-      option(video.muted ? tr('Unmute') : tr('Mute'), () => { video.muted = !video.muted; close(true); });
+      if (seekable() && !speedButton.offsetWidth) option(tr('Playback speed'), () => open('speed'));
+      if (!wide.offsetWidth) option(theater.active() ? tr('Show page') : tr('Theater'), () => { close(true); theater.set(!theater.active()); });
+      if (!sound.offsetWidth) option(video.muted ? tr('Unmute') : tr('Mute'), () => { video.muted = !video.muted; close(true); });
     } else if (next === 'quality') void quality(request);
     else if (next === 'speed') {
       for (let speed = 4; speed >= .5; speed -= .5) option(rateLabel(speed), () => {

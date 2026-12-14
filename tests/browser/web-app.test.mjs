@@ -816,14 +816,18 @@ test('desktop transport keys respect editing, focus, delayed clocks, live media 
     ['set_paused', false], ['set_paused', true], ['fullscreen', true], ['fullscreen', false],
   ]);
   await page.waitForFunction(() => document.querySelector('.controls input')?.getAttribute('aria-valuetext')?.includes('Intro'));
-  const queue = page.locator('.transport-menus [data-panel=queue]');
-  await queue.click();
-  const panel = page.getByRole('dialog', { name: 'Chapters and queue' });
-  const [triggerBox, panelBox] = await Promise.all([queue.boundingBox(), panel.boundingBox()]);
+  assert.equal(await page.locator('[data-panel=queue],[data-panel=episodes]').count(), 0);
+  const settings = page.locator('.transport-menus [data-panel=settings]');
+  await settings.click();
+  await page.locator('[data-go=chapterList]').click();
+  const panel = page.getByRole('dialog', { name: 'Chapters', exact: true });
+  const [triggerBox, panelBox] = await Promise.all([settings.boundingBox(), panel.boundingBox()]);
   assert.equal(await panel.getAttribute('data-side'), 'above');
   assert.ok(Math.abs(triggerBox.y - panelBox.y - panelBox.height - 8) <= 1);
   await press('Escape');
-  assert.equal(await queue.evaluate(node => document.activeElement === node), true);
+  await page.locator('[data-go=chapterList]').waitFor();
+  await press('Escape');
+  assert.equal(await settings.evaluate(node => document.activeElement === node), true);
   await page.evaluate(() => document.activeElement.blur());
   for (const key of ['Home', 'ArrowRight', 'Shift+ArrowRight', 'PageUp', 'j', 'l', '5', 'End']) await press(key);
   await page.waitForFunction(() => window.keys.length >= 12);
@@ -1025,6 +1029,8 @@ test('a paused software picture follows rotation and keeps plain captions above 
     assert.equal(await page.evaluate(() => document.activeElement.textContent), '0.5x');
     await page.keyboard.press('Home');
     assert.equal(await page.evaluate(() => document.activeElement.textContent), '4.0x');
+    const positions = await speeds.getByRole('option').evaluateAll(rows => rows.map(row => [row.offsetLeft, row.offsetTop]));
+    assert.ok(positions.every(([x, y], i) => x === positions[0][0] && (!i || y > positions[i - 1][1])));
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(() => document.activeElement.textContent), '3.5x');
     await page.keyboard.press('Escape');
@@ -3286,6 +3292,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
       await page.evaluate(() => { document.querySelector('.bpx-player-dm-tip').style.visibility = 'hidden'; });
       await button('Play').waitFor();
       await button('Video options').click();
+      assert.deepEqual(await layer.locator('.items button').allInnerTexts(), ['Quality']);
       await button('Quality').click();
       await button('720p').click();
       assert.equal(await page.evaluate(() => window.selected), true);

@@ -301,13 +301,14 @@ export function TechnicalInfo({ movie, source }: { movie: LibraryMovie; source: 
 
 type Sequence = { playing: LibraryMovie; steps: VideoStep[]; index: number; serial: number };
 export function EditionPlayer({ movie, settings, source, release, disabled, playback, autoplay, selection, stopped, active,
-  versionRecovery, children, onNext, receiverServer, seriesLogo, onSyncPlay }: {
+  versionRecovery, children, onNext, renderEpisodes, receiverServer, seriesLogo, onSyncPlay }: {
   children(action: ReactNode, source: Source): ReactNode;
   movie: LibraryMovie; source: Source; settings?: SourceDisplaySettings; selection: Preselection;
   versionRecovery?: ReactNode;
   release: RefObject<((continueEpisode?: boolean) => Promise<boolean>) | null>; disabled: boolean; playback?: LibraryPlaybackBackend;
   autoplay: boolean; stopped(completed: boolean): void; active(playing: boolean): void;
   onNext?(): void; onSyncPlay?(): void; receiverServer?: string; seriesLogo?: string;
+  renderEpisodes?(close: (resumeCurrent: boolean) => void): ReactNode;
 }) {
   const cinema = useVideoPreferences(source, false).cinema;
   const [sequence, play] = useState<Sequence>(), [busy, setBusy] = useState(false);
@@ -364,7 +365,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
       {!main && <h2 dir="auto">{playing.title}</h2>}
       <LibraryMoviePlayer key={serial} movie={playing} autoplay source={source} release={pending} disabled={disabled}
         receiverServer={main ? receiverServer : undefined} onNext={main ? onNext : undefined} seriesLogo={main ? seriesLogo : undefined}
-        onSyncPlay={main ? onSyncPlay : undefined}
+        onSyncPlay={main ? onSyncPlay : undefined} renderEpisodes={main ? renderEpisodes : undefined}
         playback={playback} selection={main ? selection : undefined} versionRecovery={main ? versionRecovery : undefined} onStopped={complete => {
           play(undefined); active(false);
           if (complete && index < steps.length - 1) void begin(position, 'all', { steps, index: index + 1 });

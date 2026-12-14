@@ -70,9 +70,9 @@ export async function openPanel(page, group) {
     if (await parent.isVisible()) await parent.click();
     else await closePanel(page);
   }
-  if (!await current.isVisible()) {
-    const control = key => page.locator(':is(.player-strip, .transport-menus) [data-panel="' + key + '"]');
-    await control(group === 'effects' ? 'settings' : group).waitFor({ state: 'attached' });
+  const control = key => page.locator(':is(.player-strip, .transport-menus) [data-panel="' + key + '"]');
+  if (!await current.isVisible() || await control(group).isVisible()) {
+    await control(['effects', 'chapterList'].includes(group) ? 'settings' : group).waitFor({ state: 'attached' });
     const direct = await control(group).isVisible();
     const button = control(direct ? group : 'settings');
     await button.focus();

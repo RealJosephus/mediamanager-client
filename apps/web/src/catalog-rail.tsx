@@ -4,21 +4,24 @@ import type { SourceCardShape } from '@mediamanager/plugin-sdk';
 import { Icon } from './icon';
 
 /** Touch scrolls natively. A mouse press remains a normal card click until it travels 6px. */
-function bindRailDrag(track: HTMLElement) {
-  let press: { id: number; x: number; left: number; dragging: boolean } | undefined;
-  let samples: { x: number; time: number }[] = [];
+export function bindRailDrag(track: HTMLElement, vertical = false) {
+  const offset = vertical ? 'scrollTop' : 'scrollLeft';
+  const coordinate = vertical ? 'clientY' : 'clientX';
+  let press: { id: number; start: number; offset: number; dragging: boolean } | undefined;
+  let samples: { point: number; time: number }[] = [];
   let animation = 0, suppress = false;
   function stop() { cancelAnimationFrame(animation); }
   function down(event: PointerEvent) {
     stop();
     suppress = false;
-    if (event.button || !event.isPrimary || event.pointerType === 'touch' || track.clientWidth >= track.scrollWidth) return;
-    press = { id: event.pointerId, x: event.clientX, left: track.scrollLeft, dragging: false };
-    samples = [{ x: event.clientX, time: event.timeStamp }];
+    if (event.button || !event.isPrimary || event.pointerType === 'touch') return;
+    if (vertical ? track.clientHeight >= track.scrollHeight : track.clientWidth >= track.scrollWidth) return;
+    press = { id: event.pointerId, start: event[coordinate], offset: track[offset], dragging: false };
+    samples = [{ point: event[coordinate], time: event.timeStamp }];
   }
   function move(event: PointerEvent) {
     if (!press || event.pointerId !== press.id) return;
-    const distance = event.clientX - press.x;
+    const distance = event[coordinate] - press.start;
     if (!press.dragging) {
       if (Math.abs(distance) < 6) return;
       press.dragging = true;
@@ -26,9 +29,9 @@ function bindRailDrag(track: HTMLElement) {
       track.dataset.dragging = 'true';
     }
     event.preventDefault();
-    track.scrollLeft = press.left - distance;
+    track[offset] = press.offset - distance;
     samples = samples.filter(sample => event.timeStamp - sample.time <= 100);
-    samples.push({ x: event.clientX, time: event.timeStamp });
+    samples.push({ point: event[coordinate], time: event.timeStamp });
   }
   function finish(event: PointerEvent) {
     if (!press || press.id !== event.pointerId) return;
@@ -40,15 +43,15 @@ function bindRailDrag(track: HTMLElement) {
     const first = samples.find(sample => event.timeStamp - sample.time <= 100);
     suppress = event.type === 'pointerup';
     if (!suppress || !first || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    let velocity = (first.x - event.clientX) / Math.max(1, event.timeStamp - first.time);
-    let previous = performance.now(), left = track.scrollLeft;
+    let velocity = (first.point - event[coordinate]) / Math.max(1, event.timeStamp - first.time);
+    let previous = performance.now(), position = track[offset];
     function coast(now: number) {
       const elapsed = Math.min(48, now - previous), decay = Math.exp(-elapsed / 325);
       previous = now;
-      left += velocity * 325 * (1 - decay);
+      position += velocity * 325 * (1 - decay);
       velocity *= decay;
-      track.scrollLeft = left;
-      if (Math.abs(left - track.scrollLeft) < 1 && Math.abs(velocity) > .014) animation = requestAnimationFrame(coast);
+      track[offset] = position;
+      if (Math.abs(position - track[offset]) < 1 && Math.abs(velocity) > .014) animation = requestAnimationFrame(coast);
     }
     if (Math.abs(velocity) > .08) animation = requestAnimationFrame(coast);
   }

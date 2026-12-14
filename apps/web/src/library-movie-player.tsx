@@ -17,7 +17,7 @@ import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { retainVideoQuality } from '@mediamanager/app-state/renditions';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { probeBrowserPlaybackTypes } from './playback-probe';
 import { playNetworkMovie, type FilePlayback, type NetworkMovie } from './file-player';
 import type { NativePlaybackStatus } from './native-library-playback';
@@ -152,7 +152,7 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
 }
 
 export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group,
-  groupControls, selection, versionRecovery, onNext, receiverServer, seriesLogo, onSyncPlay }: {
+  groupControls, selection, versionRecovery, onNext, renderEpisodes, receiverServer, seriesLogo, onSyncPlay }: {
   movie: LibraryMovie | (Omit<LibraryMovie, 'type'> & { type: 'recording' }) | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<((continueEpisode?: boolean) => Promise<boolean>) | null>;
@@ -160,6 +160,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   autoplay?: boolean;
   onStopped(completed: boolean): void;
   onNext?(): void;
+  renderEpisodes?(close: (resumeCurrent: boolean) => void): ReactNode;
   onSyncPlay?(): void;
   receiverServer?: string;
   seriesLogo?: string;
@@ -629,12 +630,16 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const episodeCode = episode && movie.episodeNumber !== undefined
     ? (movie.seasonNumber !== undefined ? 'S' + movie.seasonNumber + ':' : '') + 'E' + movie.episodeNumber +
       (movie.episodeNumberEnd && movie.episodeNumberEnd > movie.episodeNumber ? '–' + movie.episodeNumberEnd : '') : '';
+  const episodePanel = useMemo(() => renderEpisodes && player ? (close: () => void) => renderEpisodes(resume => {
+    close();
+    if (resume && player.state().paused) control(Promise.resolve(player.play()));
+  }) : undefined, [player, renderEpisodes]);
   const panels = phase === 'playing' && player && !inHeadset && <PlayerPanels stage={stage} wake={wake}
     exitImmersive={immersive ? full : undefined}
     exitPlayback={stopFromControls} title={episode && movie.seriesName || movie.title} chapters={chapters} time={state.time}
     episode={episode ? [episodeCode, movie.seriesName && !movie.spoilerHidden ? movie.title : ''].filter(Boolean).join(' - ') : undefined}
     logo={live || movie.spoilerHidden ? undefined : movie.logoUrl || seriesLogo}
-    onSyncPlay={onSyncPlay}
+    onSyncPlay={onSyncPlay} renderEpisodes={episodePanel}
     cast={receiverServer && movie.slotId && (movie.type === 'movie' || movie.type === 'episode') &&
       <div className="playback-devices"><DevicePanel movie={movie} source={source} server={receiverServer} disabled={disabled}
         resume={state.time} tracks={stream ? trackSelection(player, stream, active?.rewind) : selection ?? {}} /></div>}

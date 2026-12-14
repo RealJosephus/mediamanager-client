@@ -391,13 +391,22 @@ export async function resolveEpisodeSource(client: Pick<ReturnType<typeof create
   return { ...context, movie: next };
 }
 
-export async function followingEpisode(client: Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes'>,
-  current: LibraryMovie, context?: EpisodeContext) {
+type EpisodeSource = Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes'>;
+
+export async function playbackEpisodes(client: EpisodeSource, current: LibraryMovie, context?: EpisodeContext) {
   if (current.type !== 'episode' || !current.slotId || !current.seriesId && !context) return;
-  const detail = context?.detail ?? await client.seriesSeasons(current.seriesId!, current.slotId);
-  const seasonId = context ? context.seasonId : detail.display === 'episodes' ? undefined :
+  if (context) return context;
+  const detail = await client.seriesSeasons(current.seriesId!, current.slotId);
+  const seasonId = detail.display === 'episodes' ? undefined :
     detail.seasons.find(season => season.number === current.seasonNumber)?.id;
-  const episodes = context?.episodes ?? await client.seasonEpisodes(detail.id, seasonId, current.slotId);
+  const episodes = await client.seasonEpisodes(detail.id, seasonId, current.slotId);
+  return { detail, episodes, seasonId };
+}
+
+export async function followingEpisode(client: EpisodeSource, current: LibraryMovie, context?: EpisodeContext) {
+  const list = await playbackEpisodes(client, current, context);
+  if (!list) return;
+  const { detail, episodes, seasonId } = list;
   const index = episodes.findIndex(ep => ep.id === current.id);
   if (index < 0) return;
   const next = episodes.slice(index + 1).find(ep => !ep.missing);

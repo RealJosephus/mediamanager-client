@@ -468,7 +468,9 @@ try:
     find("Play")
     find(filename)
     color((0, 255, 0))
-    tap(find("Playback settings"))
+    direct_tracks = any(label(node) == "Audio and subtitles" for node in screen())
+    if not direct_tracks:
+        tap(find("Playback settings"))
     tap(find("Audio and subtitles"))
     tap(find("Expand panel"))
     tap(find("Audio track Main · English"))
@@ -483,10 +485,11 @@ try:
     tap(initial)
     tap(find("Right · French"))
     find("Subtitle track Right · French")
-    # Tracks was opened from Settings. System Back retraces each level.
+    # System Back retraces the actual path, including settings only on compact screens.
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    find("Playback statistics")
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    if not direct_tracks:
+        find("Playback statistics")
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
     find(filename)
     color((0, 0, 255), point=(240, 32))
     tap(find("Seek"), 0.72)

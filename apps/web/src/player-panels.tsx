@@ -3,7 +3,7 @@ import type { IconName } from '@mediamanager/design-tokens';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode, type RefObject } from 'react';
 import { PlayerIcon as Icon } from './icon';
 import { createPortal } from 'react-dom';
@@ -33,13 +33,14 @@ export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void, ownSt
 }
 
 const icons = { tracks: 'subtitles', comments: 'comments', effects: 'shader', headset: 'vr-headset', quality: 'quality',
-  queue: 'list-tree', settings: 'settings', room: 'people', cast: 'tv' } satisfies Record<string, IconName>;
+  episodes: 'list-tree', queue: 'list-tree', chapterList: 'list-tree', settings: 'settings', room: 'people', cast: 'tv' } satisfies Record<string, IconName>;
 type Group = keyof typeof icons;
 const order = Object.keys(icons) as Group[];
 type Props = Partial<Record<Group, ReactNode>> & {
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
   chapters?: readonly PlaybackChapter[]; time: number; seek?(seconds: number): void;
   logo?: string; episode?: string; onSyncPlay?(): void;
+  renderEpisodes?(close: () => void): ReactNode;
 };
 
 function ChapterList({ chapters, time, jump }: {
@@ -48,7 +49,7 @@ function ChapterList({ chapters, time, jump }: {
   const t = useMessages();
   const next = chapters.findIndex(chapter => chapter.start > time);
   const index = (next < 0 ? chapters.length : next) - 1;
-  return <section className="panel-chapters"><h3>{t('player:chapters')}</h3>
+  return <section className="panel-chapters">
     {chapters.map((chapter, i) => <button key={i} aria-current={index === i ? 'true' : undefined}
       onClick={() => jump(chapter.start)}><time>{formatPlaybackTime(chapter.start)}</time>
       <bdi>{chapter.title || t('player:numberedChapter', { number: i + 1 })}</bdi></button>)}</section>;
@@ -60,16 +61,19 @@ export function PlayerPanels(props: Props) {
   const { stage, title, exitPlayback, exitImmersive, files, wake, chapters, seek, time } = props;
   const t = useMessages();
   const labels = { cast: t('library:cast'), room: t('library:syncPlay'), tracks: t('player:audioAndSubtitles'), comments: t('danmaku:title'), effects: t('player:effects'),
-    headset: t('vr:headsetPlayback'), quality: t('library:quality'), queue: t('player:chaptersAndQueue'), settings: t('player:playbackSettings') };
+    headset: t('vr:headsetPlayback'), quality: t('library:quality'), queue: t('player:queue'), episodes: t('player:selectEpisode'),
+    chapterList: t('player:chapters'), settings: t('player:playbackSettings') };
   const id = useId();
   const [failedLogo, setFailedLogo] = useState<string>();
   const hasCast = !!props.cast;
+  const hasEpisodes = !!props.renderEpisodes;
   const [active, setActive] = useState<Group>();
   const [expanded, setExpanded] = useState(false);
   const [fromDirectory, setFromDirectory] = useState(false);
   const [available, setAvailable] = useState<Group[]>([]);
   const [values, setValues] = useState<Partial<Record<Group, string>>>({});
-  const [wide, setWide] = useState(false);
+  const [layout, setLayout] = useState<'phone' | 'medium' | 'wide'>('phone');
+  const [directory, setDirectory] = useState<Group[]>([]);
   const [transport, setTransport] = useState<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const header = useRef<HTMLElement>(null), drawer = useRef<HTMLElement>(null);
@@ -84,6 +88,8 @@ export function PlayerPanels(props: Props) {
     (previous?.getClientRects().length ? previous : fallback)?.focus({ preventScroll: true });
     opener.current = null;
   }, [stage, wake]);
+  const episodePanel = useMemo(() => active === 'episodes' ? props.renderEpisodes?.(close) : null,
+    [active, props.renderEpisodes, close]);
   function showDirectory() {
     returnTo.current = active;
     setFromDirectory(false);
@@ -111,7 +117,7 @@ export function PlayerPanels(props: Props) {
     mounted.observe(host, { childList: true });
     locateTransport();
     const refresh = () => {
-      const current = order.filter(key => key === 'cast' ? hasCast : key === 'settings' ||
+      const current = order.filter(key => key === 'cast' ? hasCast : key === 'episodes' ? hasEpisodes : key === 'settings' ||
         Boolean(panel.querySelector('[data-group="' + key + '"]')?.childElementCount));
       setAvailable(old => old.join() === current.join() ? old : current);
     };
@@ -135,14 +141,36 @@ export function PlayerPanels(props: Props) {
       size.disconnect();
       host.removeAttribute('data-short-picture');
     };
-  }, [stage, hasCast]);
+  }, [stage, hasCast, hasEpisodes]);
   useLayoutEffect(() => {
     const bar = transport?.closest('.controls');
     if (!bar) return;
-    const observer = new ResizeObserver(([entry]) => setWide(entry!.contentRect.width >= 640));
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry!.contentRect.width;
+      setLayout(width >= 640 ? 'wide' : width >= 452 ? 'medium' : 'phone');
+    });
     observer.observe(bar);
     return () => observer.disconnect();
   }, [transport]);
+  // CSS can hide a shortcut when safe insets or rotation leave too little room.
+  // Only surface that action in settings while it has no visible button.
+  useLayoutEffect(() => {
+    const strip = header.current!;
+    const refresh = () => {
+      const groups = available.filter(item => {
+        if (item === 'settings') return false;
+        const selector = '[data-panel="' + item + '"]';
+        const shortcut = strip.querySelector(selector) ?? transport?.querySelector(selector);
+        return !shortcut?.getClientRects().length;
+      });
+      setDirectory(before => before.join() === groups.join() ? before : groups);
+    };
+    const observer = new ResizeObserver(refresh);
+    observer.observe(strip);
+    if (transport) observer.observe(transport);
+    refresh();
+    return () => observer.disconnect();
+  }, [available, layout, transport]);
   // The decoder-specific menus are mounted even while closed. Mirror their
   // confirmed, localized choices without starting a second playback session.
   useLayoutEffect(() => {
@@ -174,9 +202,9 @@ export function PlayerPanels(props: Props) {
     const trigger = preferred && preferred.getClientRects().length ? preferred : fallback;
     if (!trigger) return;
     opener.current = trigger;
-    const width = active === 'quality' ? 248 : active === 'settings' || active === 'queue' ? 288 : 328;
-    return anchorPanel(node, trigger, { player: host, width, height: expanded ? undefined : 368 });
-  }, [active, expanded, stage, transport, available, wide]);
+    const width = active === 'episodes' ? 390 : active === 'quality' ? 248 : active === 'settings' || active === 'queue' ? 288 : 328;
+    return anchorPanel(node, trigger, { player: host, width, height: expanded ? undefined : active === 'episodes' ? 492 : 368 });
+  }, [active, expanded, stage, transport, available, layout]);
   useLayoutEffect(() => {
     if (!active) return;
     const panel = drawer.current!;
@@ -217,7 +245,7 @@ export function PlayerPanels(props: Props) {
       <Icon name={icons[group]} size={24} /></button>;
   }
   const atBottom = (group: Group) => !!transport && (group === 'queue' || group === 'quality' ||
-    wide && (group === 'tracks' || group === 'settings'));
+    layout !== 'phone' && group === 'episodes' || layout === 'wide' && (group === 'tracks' || group === 'settings'));
   return <StageContext.Provider value={stage}>
     {/* Keep the strip identifiable in a newly attached WebView accessibility tree,
         including when the visible title is truncated on a phone. */}
@@ -238,14 +266,14 @@ export function PlayerPanels(props: Props) {
         {available.includes('comments') && button('comments')}
         {props.onSyncPlay && <button className="panel-button" aria-label={labels.room} title={labels.room}
           aria-haspopup="dialog" onClick={props.onSyncPlay}><Icon name="people" size={23} /></button>}
-        {available.filter(group => group !== 'comments' && group !== 'effects' && !atBottom(group)).map(button)}
+        {available.filter(group => group !== 'comments' && group !== 'effects' && group !== 'chapterList' && !atBottom(group)).map(button)}
       </div>
     </header>
     {transport && createPortal(<div className="osd-title">
       <h1 title={title} dir="auto">{title}</h1>
       {props.episode && <bdi>{props.episode}</bdi>}
     </div>, transport.closest('.controls')!)}
-    {transport && createPortal((['queue', 'quality', 'tracks', 'settings'] as const)
+    {transport && createPortal((['episodes', 'queue', 'quality', 'tracks', 'settings'] as const)
       .filter(group => atBottom(group) && available.includes(group)).map(button), transport)}
     <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={labels[active ?? 'settings']}
       data-player-drawer={active ? 'open' : 'closed'} data-menu={active} data-expanded={expanded} inert={!active} aria-hidden={!active}>
@@ -267,11 +295,12 @@ export function PlayerPanels(props: Props) {
           onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'shrink' : 'expand'} size={20} /></button>
       </div>
       {order.map(group => <div data-group={group} key={group} hidden={active !== group}>
-        {group === 'settings' && active === 'settings' && <div className="player-directory">{available.map(item => item === 'settings' ? null :
+        {group === 'settings' && active === 'settings' && directory.length > 0 && <div className="player-directory">{directory.map(item =>
           <button key={item} data-go={item} onClick={() => open(item)}><Icon name={icons[item]} size={20} /><span>{labels[item]}</span>
             {values[item] && <bdi title={values[item]} aria-hidden="true">{values[item]}</bdi>}
             <Icon name="chevron-right" size={16} /></button>)}</div>}
-        {group === 'queue' && seek && !!chapters?.length && <ChapterList chapters={chapters} time={time}
+        {group === 'episodes' && episodePanel}
+        {group === 'chapterList' && seek && !!chapters?.length && <ChapterList chapters={chapters} time={time}
           jump={seconds => { close(); seek(seconds); }} />}
         {(group !== 'cast' || active === 'cast') && props[group]}
       </div>)}
