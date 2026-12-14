@@ -1,19 +1,13 @@
-import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from 'react';
+import { createContext, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { LibraryPlayer } from './library-movie-player';
 import { videoOrientation } from './window-appearance';
 
 type Direction = 'landscape' | 'portrait';
 type MobileOrientation = ScreenOrientation & { lock?(direction: Direction): Promise<void> };
 
-// Keep captions and overlays in the fullscreen element. On WebViews the native
-// presentation owns both system bars and rotation, including downloaded video.
-export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player: LibraryPlayer | null | undefined,
-  active: boolean, setActive: (enabled: boolean) => void) {
+function useSystemFullscreen(stage: RefObject<HTMLElement | null>, active: boolean, onExit: () => void) {
   const pending = useRef<Promise<void> | undefined>(undefined);
-  const exited = useEffectEvent(() => {
-    player?.setImmersive(false);
-    setActive(false);
-  });
+  const exited = useEffectEvent(onExit);
   useLayoutEffect(() => {
     const node = stage.current;
     if (!active || !node || !pending.current) return;
@@ -29,6 +23,36 @@ export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player:
       if (document.fullscreenElement === node) void document.exitFullscreen().catch(() => {});
     };
   }, [active, stage]);
+  function enter() {
+    const node = stage.current;
+    if (!node || '__TAURI_INTERNALS__' in window || !navigator.maxTouchPoints ||
+      !document.fullscreenEnabled || document.fullscreenElement) return;
+    pending.current = node.requestFullscreen({ navigationUI: 'hide' }).then(() => {
+      if (document.fullscreenElement === node && !pending.current) {
+        void document.exitFullscreen().catch(() => {});
+      }
+    }, () => { /* Keep the in-page player when the system refuses fullscreen. */ });
+  }
+  return { pending, enter };
+}
+
+// Keep the browser's fullscreen element mounted while a new episode replaces the decoder.
+export function useEpisodeScreen() {
+  const host = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(false);
+  const system = useSystemFullscreen(host, active, () => setActive(false));
+  return { host, active, setActive, system };
+}
+export const EpisodeScreen = createContext<ReturnType<typeof useEpisodeScreen> | undefined>(undefined);
+
+// On WebViews the native presentation owns both system bars and rotation.
+export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player: LibraryPlayer | null | undefined,
+  active: boolean, setActive: (enabled: boolean) => void, shared?: ReturnType<typeof useSystemFullscreen>) {
+  const local = useSystemFullscreen(stage, active && !shared, () => {
+    player?.setImmersive(false);
+    setActive(false);
+  });
+  const { pending, enter } = shared ?? local;
 
   useLayoutEffect(() => {
     const node = stage.current;
@@ -90,19 +114,12 @@ export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player:
       node.style.removeProperty('--video-aspect');
       release();
     };
-  }, [active, player, player?.video, stage]);
+  }, [active, player, player?.video, stage, pending]);
 
   return () => {
     if (!player) return;
-    const node = stage.current;
-    player.setImmersive(!active);
+    if (!shared) player.setImmersive(!active);
     setActive(!active);
-    if (active || !node || '__TAURI_INTERNALS__' in window || !navigator.maxTouchPoints ||
-      !document.fullscreenEnabled || document.fullscreenElement) return;
-    pending.current = node.requestFullscreen({ navigationUI: 'hide' }).then(() => {
-      if (document.fullscreenElement === node && !pending.current) {
-        void document.exitFullscreen().catch(() => {});
-      }
-    }, () => { /* Keep the in-page player when the system refuses fullscreen. */ });
+    if (!active) enter();
   };
 }

@@ -3,7 +3,7 @@ import { PlayerPanels } from './player-panels';
 import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediamanager/app-state/rewind-subtitles';
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
-import { useVideoFullscreen } from './video-fullscreen';
+import { EpisodeScreen, useVideoFullscreen } from './video-fullscreen';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
@@ -17,7 +17,7 @@ import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { retainVideoQuality } from '@mediamanager/app-state/renditions';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { probeBrowserPlaybackTypes } from './playback-probe';
 import { playNetworkMovie, type FilePlayback, type NetworkMovie } from './file-player';
 import type { NativePlaybackStatus } from './native-library-playback';
@@ -155,7 +155,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   groupControls, selection, versionRecovery, onNext, receiverServer, seriesLogo, onSyncPlay }: {
   movie: LibraryMovie | (Omit<LibraryMovie, 'type'> & { type: 'recording' }) | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
-  release: RefObject<(() => Promise<boolean>) | null>;
+  release: RefObject<((continueEpisode?: boolean) => Promise<boolean>) | null>;
   disabled: boolean;
   autoplay?: boolean;
   onStopped(completed: boolean): void;
@@ -176,7 +176,11 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const [round, newRound] = useState(0);
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing' | 'stopping'>('idle');
   useForegroundPlayback(phase !== 'idle');
-  const [state, setState] = useState<TransportState>(idle), [immersive, setImmersive] = useState(false);
+  const [state, setState] = useState<TransportState>(idle);
+  const [localFull, setLocalFull] = useState(false);
+  const screen = useContext(EpisodeScreen);
+  const immersive = screen?.active ?? localFull, setImmersive = screen?.setActive ?? setLocalFull;
+  const sharedScreen = screen?.host;
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
   const delays = useRef({ audio: 0, subtitle: 0 });
   delays.current = { audio: audioDelay, subtitle: subtitleDelay };
@@ -225,7 +229,12 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   } : undefined);
   useLayoutEffect(() => {
     mounted.current = true;
-    release.current = () => { setPhase('idle'); setImmersive(false); return stop(); };
+    release.current = async (continueEpisode = false) => {
+      setPhase('idle');
+      if (!continueEpisode) setImmersive(false);
+      try { return await stop(); }
+      catch (error) { setImmersive(false); throw error; }
+    };
     const leaving = () => {
       void stop().catch(() => {});
       setPhase('idle'); setImmersive(false);
@@ -601,7 +610,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const nativeActive = playback.nativeSurface && phase !== 'idle';
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
   useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive, videoOrientation(player?.nativeDisplay?.displayAspect));
-  const full = useVideoFullscreen(stage, player, immersive, setImmersive);
+  const full = useVideoFullscreen(stage, player, immersive, setImmersive, screen?.system);
+  useLayoutEffect(() => {
+    if (sharedScreen && player) player.setImmersive(immersive);
+  }, [player, immersive, sharedScreen]);
   const rendition = player?.renditions;
   const negotiated = rendition?.videoQualityIds ? rendition.current() : stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}

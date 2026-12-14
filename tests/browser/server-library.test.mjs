@@ -19,9 +19,9 @@ async function listen(t, server) {
   return 'http://127.0.0.1:' + server.address().port;
 }
 
-async function openTrackedPage(t, browser) {
+async function openTrackedPage(t, browser, options = {}) {
   // This suite locates translated controls by their English accessible names.
-  const page = await browser.newPage({ locale: 'en-US' });
+  const page = await browser.newPage({ locale: 'en-US', ...options });
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error));
   t.after(() => assert.deepEqual(pageErrors, []));
@@ -1321,7 +1321,13 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       return;
     }
     if (url.pathname === '/media/Users/AuthenticateByName') {
-      json(200, { User: { Id: user, Name: 'Series viewer' }, AccessToken: token });
+      json(200, { User: { Id: user, Name: 'Series viewer', Policy: { SyncPlayAccess: 'CreateAndJoinGroups' } },
+        AccessToken: token, ServerId: 'film-server' });
+      return;
+    }
+    if (url.pathname === '/media/Items/' + seriesId + '/Images/Logo') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml' }).end(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="32"><text x="0" y="24" font-family="sans-serif" font-size="24" fill="white">STARLIGHT</text></svg>');
       return;
     }
     if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
@@ -1354,6 +1360,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       ], TotalRecordCount: 1 });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + ep1Id) {
       json(200, { Id: ep1Id, Type: 'Episode', Name: 'Launch', SeriesId: seriesId, SeriesName: 'Starlight',
+        ParentLogoItemId: seriesId, ParentLogoImageTag: 'show-logo',
         ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, Overview: 'Double premiere.', RunTimeTicks: 100000000,
         UserData: { PlaybackPositionTicks: saved.get(ep1Id) } });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + ep2Id) {
@@ -1375,7 +1382,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await openTrackedPage(t, browser);
+  const page = await openTrackedPage(t, browser, { hasTouch: true });
   await page.goto(player);
   await page.getByRole('button', { name: 'Media library' }).click();
   await page.getByLabel('Server URL').fill(api + '/media');
@@ -1403,11 +1410,20 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await pause.waitFor();
   await outputTone(page, 480);
 
-  await page.locator('.transport-row').getByRole('button', { name: 'Next episode' }).click();
+  await page.getByRole('button', { name: 'Enter immersive view' }).tap();
+  await page.waitForFunction(() => document.fullscreenElement?.contains(document.querySelector('.stage')));
+  await page.waitForFunction(() => document.querySelector('.osd-brand img')?.naturalWidth === 160, null, { timeout: 3500 });
+  const toolbar = page.locator('.player-strip');
+  await toolbar.getByRole('button', { name: 'Play on another device' }).waitFor({ timeout: 3500 });
+  await toolbar.getByRole('button', { name: 'Watch together' }).waitFor({ timeout: 3500 });
+  await page.locator('.transport-row').getByRole('button', { name: 'Next episode' }).tap();
   await page.getByText('Starlight · S1E3').waitFor();
   await page.locator('.osd-title').getByText('S1:E3 - Drift').waitFor();
   await pause.waitFor();
   await outputTone(page, 960);
+  assert.ok(await page.evaluate(() => document.fullscreenElement?.contains(document.querySelector('.stage[data-immersive]'))));
+  await page.getByRole('button', { name: 'Exit immersive view' }).tap();
+  await page.waitForFunction(() => !document.fullscreenElement && !document.querySelector('.stage[data-immersive]'));
   await page.getByRole('button', { name: 'Back to episodes' }).click();
   await page.getByRole('button', { name: 'Back to TV shows' }).click();
   await page.locator('.catalog-tabs').getByRole('button', { name: 'Next up', exact: true }).click();

@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { EpisodeScreen, useEpisodeScreen } from './video-fullscreen';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime } from '@mediamanager/i18n';
 import { describeTrack, displayTrack, editionFor, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
@@ -18,11 +19,12 @@ type Open = (card: SourceMediaCard, button: HTMLButtonElement) => void;
 
 export function DetailSheet({ children, name, tools, busy, depth }: { depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean }) {
   const panel = useRef<HTMLDialogElement>(null);
+  const screen = useEpisodeScreen();
   useModal(panel, undefined, true, 'detail', depth);
   function back() {
     const node = panel.current;
     if (!node || busy) return;
-    const stop = node.querySelector<HTMLButtonElement>('.controls [aria-keyshortcuts="MediaStop"]');
+    const stop = node.querySelector<HTMLButtonElement>('.player-strip [aria-keyshortcuts="MediaStop"]');
     if (stop) { stop.click(); return; }
     node.querySelector<HTMLButtonElement>('.detail-back')?.click();
   }
@@ -30,11 +32,11 @@ export function DetailSheet({ children, name, tools, busy, depth }: { depth: num
     event.preventDefault();
     if (!document.fullscreenElement) back();
   }} onClick={event => { if (event.target === panel.current) back(); }}>
-    <div className="detail-scroll" onScroll={({ currentTarget }) => {
+    <div ref={screen.host} className="detail-scroll" data-episode-full={screen.active || undefined} onScroll={({ currentTarget }) => {
       currentTarget.toggleAttribute('data-scrolled', currentTarget.scrollTop > 8);
     }}>
       <div className="detail-tools">{tools}</div>
-      {children}
+      <EpisodeScreen.Provider value={screen}>{children}</EpisodeScreen.Provider>
     </div>
   </dialog>;
 }
@@ -303,7 +305,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   children(action: ReactNode, source: Source): ReactNode;
   movie: LibraryMovie; source: Source; settings?: SourceDisplaySettings; selection: Preselection;
   versionRecovery?: ReactNode;
-  release: RefObject<(() => Promise<boolean>) | null>; disabled: boolean; playback?: LibraryPlaybackBackend;
+  release: RefObject<((continueEpisode?: boolean) => Promise<boolean>) | null>; disabled: boolean; playback?: LibraryPlaybackBackend;
   autoplay: boolean; stopped(completed: boolean): void; active(playing: boolean): void;
   onNext?(): void; onSyncPlay?(): void; receiverServer?: string; seriesLogo?: string;
 }) {
@@ -312,18 +314,21 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   const [problem, setProblem] = useState<{ stage: string; retry(): void; position: number }>();
   const t = useMessages(), request = useRef(0), once = useRef(false);
   const position = resumeAt(movie, settings);
-  const pending = useRef<(() => Promise<boolean>) | null>(null);
+  const pending = useRef<((continueEpisode?: boolean) => Promise<boolean>) | null>(null);
+  const screen = useContext(EpisodeScreen);
+  const setScreenActive = screen?.setActive;
   const generation = useRef(0);
   useEffect(() => {
-    const stop = async () => {
+    const stop = async (continueEpisode = false) => {
       ++request.current;
-      const result = pending.current ? await pending.current() : false;
+      if (!continueEpisode) setScreenActive?.(false);
+      const result = pending.current ? await pending.current(continueEpisode) : false;
       setBusy(false); play(undefined); setProblem(undefined); active(false);
       return result;
     };
     release.current = stop;
     return () => { ++request.current; if (release.current === stop) release.current = null; active(false); };
-  }, [release, active]);
+  }, [release, active, setScreenActive]);
 
   async function begin(at: number, mode: 'all' | 'main' | 'skip' = 'all', next?: { steps: VideoStep[]; index: number }) {
     const serial = ++request.current;
@@ -338,6 +343,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
       play({ playing, steps, index, serial: ++generation.current });
     } catch (reason) {
       if (serial === request.current) {
+        screen?.setActive(false);
         const stage = next ? next.steps[next.index]?.role === 'intro' ? 'intros' : 'parts' : reason instanceof Error ? reason.message : '';
         setProblem({ stage, retry: () => void begin(at, mode, next), position: at });
       }

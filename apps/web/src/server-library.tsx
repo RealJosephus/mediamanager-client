@@ -108,7 +108,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const locales = useAppliedLocales(localePrefs.values);
   const videoPrefs = useVideoPreferences(source.current, false);
   const locale = locales.uiLocale;
-  const release = useRef<(() => Promise<boolean>) | null>(null);
+  const release = useRef<((continueEpisode?: boolean) => Promise<boolean>) | null>(null);
   const pendingDeviceId = useRef<string | undefined>(undefined);
   const deviceSignIn = useDeviceSignIn();
 
@@ -927,7 +927,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       const next = knownNext ?? await nextPlayable(active.episodes, movie, series && episodes ? { detail: series, seasonId, episodes } : undefined);
       const detail = next ? await active.call('details', next.next.id, undefined, movie.slotId)
         : await active.call('details', movie.id, movie.versionId, movie.slotId);
-      await release.current?.();
+      await release.current?.(!!next && !detail.missing);
       return { next, detail };
     }, ({ next, detail }) => {
       if (series && next) { setEpisodes(next.episodes); setSeasonId(next.seasonId); }
