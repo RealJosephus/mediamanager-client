@@ -425,6 +425,17 @@ aside button[aria-current] { background: #1d1d1f; }
 .book-files { display: flex; flex-wrap: wrap; gap: 12px; }
 .book-files h2 { flex-basis: 100%; }
 .book-files button { max-width: 100%; overflow-wrap: anywhere; }
+.file-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 12px; }
+.file-notice details { min-width: 0; flex: 1 1 100%; }
+.file-notice summary { font-weight: 600; cursor: pointer; }
+.file-notice ul { max-height: 25dvh; overflow-y: auto; overflow-wrap: anywhere; padding-inline-start: 1rem; }
+.file-notice li { padding-block: 4px; color: var(--color-secondary-ink); }
+.file-notice bdi { color: var(--color-ink); }
+.local-title { min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; text-align: start; }
+.local-title bdi { flex: 1 1 100%; overflow-wrap: anywhere; }
+.local-title > span { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.local-title > span:empty { display: none; }
+.local-title small { font-size: .75rem; color: var(--color-secondary-ink); overflow-wrap: anywhere; }
 
 .headset-review { padding-block: 16px; border-block: 1px solid #ffffff26; margin-block: 16px; }
 .headset-review h3 { font-size: 15px; margin: 0 0 12px; }

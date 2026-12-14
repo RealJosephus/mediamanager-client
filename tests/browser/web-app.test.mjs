@@ -13,6 +13,61 @@ import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-medi
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
 import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
+test('walks dropped directories across batches and preserves the queue after rejected selections', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  await page.locator('.mm-start-hub').waitFor();
+  await page.evaluate(() => {
+    const entry = name => ({ isFile: true, name, file: read => read(new File(['fixture'], name)) });
+    const folder = (name, ...pages) => ({ name, isDirectory: true, createReader() {
+      return { readEntries(receive, reject) {
+        const batch = pages.shift() ?? [];
+        if (batch === 'block') window.finishDrop = () => receive([entry('Interrupted.mkv')]);
+        else if (batch === 'error') reject(Error('Unavailable folder'));
+        else receive(batch);
+      } };
+    } });
+    window.dropFixtures = (...entries) => {
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { files: [],
+        items: entries.map(value => ({ kind: 'file', webkitGetAsEntry: () => value })) } });
+      document.querySelector('.app').dispatchEvent(event);
+    };
+    window.folderFixture = folder;
+    window.dropFixtures(folder('Films', [entry('Movie.mkv')], [entry('Movie.en.mka'), entry('Movie.en.vtt')],
+      [folder('Extras', [entry('Movie.srt')])]), folder('Films', [entry('Movie.mp4'), entry('Movie.xml')]));
+  });
+  await page.getByText('Films/Extras/Movie.srt', { exact: true }).waitFor();
+  const verify = async () => {
+    await openPanel(page, 'queue');
+    const queue = page.getByRole('complementary', { name: 'Play queue' });
+    assert.equal(await queue.getByRole('button').count(), 2);
+    const first = queue.getByRole('button', { name: 'Movie.mkv' });
+    const second = queue.getByRole('button', { name: 'Movie.mp4' });
+    assert.equal(await first.getAttribute('title'), 'Films/Movie.mkv');
+    assert.equal(await second.getAttribute('title'), 'Films (2)/Movie.mp4');
+    assert.deepEqual(await first.locator('small').allTextContents(), ['Films', '+1 Audio tracks', '+1 Subtitles']);
+    assert.deepEqual(await second.locator('small').allTextContents(), ['Films (2)', '+1 Comment files']);
+    await closePanel(page);
+  };
+  await verify();
+  await page.evaluate(() => window.dropFixtures(window.folderFixture('Empty')));
+  await page.getByText('This folder contains no supported media files.').waitFor();
+  await page.evaluate(() => window.dropFixtures(window.folderFixture('Locked', 'error')));
+  await page.getByText(/Could not read the entire folder/).waitFor();
+  await page.evaluate(() => window.dropFixtures(window.folderFixture('Slow', 'block')));
+  await page.locator('.file-notice').getByRole('button', { name: 'Cancel' }).click();
+  await page.evaluate(() => window.finishDrop());
+  await page.getByLabel('Media files').setInputFiles({ name: 'Orphan.en.srt', mimeType: 'text/plain', buffer: Buffer.from('subtitle') });
+  await page.getByText('Orphan.en.srt', { exact: true }).waitFor();
+  await verify();
+});
+
 test('opens local albums, releases object URLs and finds individual photos without connecting a server', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

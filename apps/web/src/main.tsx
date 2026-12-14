@@ -8,7 +8,8 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
-import { groupLocalMedia, localAudio, localPhoto } from '@mediamanager/libmedia-custom/local-library';
+import { inspectLocalSelection, localAudio, localPhoto, type UnmatchedFile } from '@mediamanager/libmedia-custom/local-library';
+import { droppedFiles } from './dropped-files';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { loadPlaybackDecoder, playFile, playNetworkMovie, type FilePlayback } from './file-player';
 import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
@@ -50,7 +51,10 @@ function PlayerApp() {
   const [reading, setReading] = useState<File>();
   const [books, setBooks] = useState<File[]>([]);
   const [libraryOpen, setLibraryOpen] = useState(true);
-  const [titles, setTitles] = useState<ReturnType<typeof groupLocalMedia>>([]), [index, setIndex] = useState(0);
+  const [titles, setTitles] = useState<ReturnType<typeof inspectLocalSelection>['titles']>([]), [index, setIndex] = useState(0);
+  const [unmatched, explain] = useState<UnmatchedFile[]>([]);
+  const pendingDrop = useRef<AbortController | null>(null);
+  const [scanning, scan] = useState(false);
   const [audioIndex, setAudioIndex] = useState(0), [delay, setDelay] = useState(0);
   const [loadingAudioTracks, setLoadingAudioTracks] = useState(false);
   const [subtitleDelay, setSubtitleDelay] = useState(0);
@@ -65,7 +69,10 @@ function PlayerApp() {
   const audio = session.current?.audio;
   const hasUnlistedAudio = session.current?.hasUnlistedAudioTracks?.();
   const captions = session.current?.captions;
-  const photos = useLocalPhotos(setError, () => { if (session.current || operation.current) void stop(); });
+  const photos = useLocalPhotos(setError, () => {
+    cancelDrop(); explain([]);
+    if (session.current || operation.current) void stop();
+  });
   function stop() {
     selection.current++;
     operation.current?.abort(); operation.current = null;
@@ -73,13 +80,34 @@ function PlayerApp() {
     setPhase('idle'); setImmersive(false); setLoadingAudioTracks(false); setState(empty);
     return previous?.destroy().catch(e => setError(String(e)));
   }
+  function cancelDrop() {
+    pendingDrop.current?.abort(); pendingDrop.current = null; scan(false);
+  }
+  async function drop(data: DataTransfer) {
+    if (reading || document.querySelector('dialog[open], .book-reader')) return;
+    cancelDrop();
+    const request = new AbortController();
+    pendingDrop.current = request;
+    scan(true);
+    try {
+      const { files, directory } = await droppedFiles(data, request.signal);
+      if (request.signal.aborted) return;
+      choose(files, directory);
+    } catch { if (!request.signal.aborted) setError(t('player:folderReadError')); }
+    finally { if (pendingDrop.current === request) cancelDrop(); }
+  }
   function choose(items: FileList | File[], directory = false) {
     if (reading || document.querySelector('dialog[open], .book-reader')) return;
+    cancelDrop();
     const files = Array.from(items);
-    if (!files.length) return;
+    if (!files.length) {
+      if (directory) { explain([]); setError(t('player:emptyFolder')); }
+      return;
+    }
     const readable = files.filter(item => bookFormat(item.name));
     const pictures = files.filter(localPhoto);
-    const selected = groupLocalMedia(files.filter(item => !bookFormat(item.name)), directory);
+    const { titles: selected, unmatched } = inspectLocalSelection(files.filter(item => !bookFormat(item.name)), directory);
+    explain(unmatched);
     if (pictures.length) {
       const standalone = !readable.length && !selected.length;
       photos.replace(pictures, standalone);
@@ -88,12 +116,12 @@ function PlayerApp() {
     if (readable.length && !selected.length && !directory && readable.length === 1) {
       void stop(); setNetworkStream(undefined); setBooks(readable); setError(''); setReading(readable[0]); return;
     }
-    setBooks(readable);
+    if (readable.length || selected.length) setBooks(readable);
     if (readable.length && !selected.length) {
       void stop(); setNetworkStream(undefined); setError(''); setLibraryOpen(false); setTitles([]); setPrepared(undefined); return;
     }
     if (!selected.length) {
-      if (directory || items.length) setError(t(directory ? 'player:emptyFolder' : 'player:subtitlesWithoutVideo'));
+      setError(t(unmatched.length ? 'player:subtitlesWithoutVideo' : 'player:emptyFolder'));
       return;
     }
     void stop(); setNetworkStream(undefined); setLibraryOpen(false); setPrepared(undefined); setError(''); setTitles(selected); setIndex(0); setAudioIndex(0); setDelay(0); setSubtitleDelay(0);
@@ -116,7 +144,7 @@ function PlayerApp() {
     const timer = window.setInterval(update, 200);
     return () => clearInterval(timer);
   }, [phase]);
-  useEffect(() => () => { operation.current?.abort(); void session.current?.destroy(); }, []);
+  useEffect(() => () => { pendingDrop.current?.abort(); operation.current?.abort(); void session.current?.destroy(); }, []);
   useWindowAppearance(immersive ? 'video' : undefined, immersive);
   useBackAction('files', !libraryOpen ? () => { setConnectOnEntry(false); setLibraryOpen(true); } : undefined);
   useBackAction('stage', !libraryOpen && phase !== 'idle' ? () => stop() : undefined);
@@ -261,10 +289,10 @@ function PlayerApp() {
 
   return <ShellActionsProvider value={shellActions}><div className={'app' + (dragging ? ' dragging' : '')} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
-    onDrop={e => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files); }}>
+    onDrop={e => { e.preventDefault(); setDragging(false); void drop(e.dataTransfer); }}>
     {dragging && <div className="mm-drop-veil" aria-hidden="true"><Icon name="folder" size={36} /><strong>{t('home:quick')}</strong><span>{t('player:dropMedia')}</span></div>}
     <NetworkStreamModal open={streamModalOpen} onClose={() => setStreamModalOpen(false)} onPlay={stream => {
-      void stop(); setError(''); setReading(undefined); setTitles([]); setPrepared(undefined);
+      cancelDrop(); explain([]); void stop(); setError(''); setReading(undefined); setTitles([]); setPrepared(undefined);
       setNetworkStream(stream); setLibraryOpen(false);
     }} />
     <header className="top mm-topbar" data-shell={libraryOpen} hidden={!!reading}>
@@ -295,6 +323,20 @@ function PlayerApp() {
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
     <main>
+      {scanning && <section className="file-notice" role="status">{t('player:readingFolder')}
+        <button className="secondary" onClick={cancelDrop}>{t('common:cancel')}</button>
+      </section>}
+      {!reading && unmatched.length > 0 && <section className="file-notice" aria-label={t('player:unmatchedFiles')}>
+        <details open={phase === 'idle'}>
+          <summary>{t('player:unmatchedFiles')} ({unmatched.length})</summary>
+          <ul>{unmatched.map(({ file, reason }, i) => <li key={i}>
+            <bdi>{file.webkitRelativePath || file.name}</bdi> · {t(`player:${reason}` as const)}
+          </li>)}</ul>
+        </details>
+        <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
+        <button className="secondary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
+        <button className="secondary" aria-label={t('common:close')} onClick={() => explain([])}><Icon name="close" /></button>
+      </section>}
       {reading && <LocalReader file={reading} back={() => setReading(undefined)} />}
       <ServerLibrary foreground={libraryOpen && !reading} connectOnEntry={connectOnEntry} files={() => setLibraryOpen(false)}
         localItems={[...titles.map(({ file }, i) => ({ key: 'media-' + i, title: file.webkitRelativePath || file.name,
@@ -353,9 +395,17 @@ function PlayerApp() {
               <AudioTracks audio={audio} select={changeTrack} delay={delay} onDelay={setDelay} disabled={phase === 'opening'}
                 more={hasUnlistedAudio ? { loading: loadingAudioTracks, open: () => void reopen(audioIndex, true) } : undefined} />
             </>}
-            queue={titles.length > 0 ? <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item }, i) => <li key={i}>
-              <button aria-current={i === index ? 'true' : undefined} onClick={() => select(i)}>
-                <Icon name={i === index ? 'play' : 'film'} /><span>{item.name}</span></button>
+            queue={titles.length > 0 ? <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item, companions, captions, commentFiles }, i) => <li key={i}>
+              <button aria-current={i === index ? 'true' : undefined} aria-label={item.name} aria-describedby={'queue-details-' + i}
+                title={item.webkitRelativePath || item.name} onClick={() => select(i)}>
+                <Icon name={i === index ? 'play' : localAudio(item) ? 'music' : 'film'} /><span className="local-title"><bdi>{item.name}</bdi>
+                  <span id={'queue-details-' + i}>
+                  {item.webkitRelativePath && <small dir="auto">{item.webkitRelativePath.slice(0, -item.name.length - 1)}</small>}
+                  {!!companions.length && <small>+{companions.length} {t('player:audioTracks')}</small>}
+                  {!!captions.length && <small>+{captions.length} {t('player:subtitles')}</small>}
+                  {!!commentFiles.length && <small>+{commentFiles.length} {t('player:commentFiles')}</small>}
+                  </span>
+                </span></button>
             </li>)}</ol></aside> : undefined} />
           {phase !== 'playing' && <button className="start" disabled={phase === 'opening' || (!!file && prepared?.file !== file)}
             aria-label={phase === 'opening' ? t('player:opening') : t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}

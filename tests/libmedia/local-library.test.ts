@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupLocalMedia, localAudio, localPhoto, readVobSubTracks } from '../../packages/libmedia-custom/src/local-library.ts';
+import { groupLocalMedia, inspectLocalSelection, localAudio, localPhoto, readVobSubTracks } from '../../packages/libmedia-custom/src/local-library.ts';
 import { vobSubTiming } from '../../packages/libmedia-custom/src/vobsub-index.ts';
 
 function file(path: string) {
@@ -54,6 +54,23 @@ test('matches explicitly picked subtitles to one title and keeps standalone audi
   const ambiguous = groupLocalMedia([movie, new File([], 'Film.mkv'), new File([], 'Film.en.ssa')], false);
   assert.deepEqual(ambiguous.map(t => t.captions), [[], []]);
   assert.deepEqual(groupLocalMedia([caption], false), []);
+});
+
+test('reports ambiguous, orphaned and incomplete companions while retaining independently playable audio', () => {
+  const files = ['Box/Scene.mp4', 'Box/Scene.mkv', 'Box/Scene.en.vtt', 'Box/Scene.flac', 'Box/Scene.xml',
+    'Box/Scene.Extended.mkv', 'Box/Scene.Extended.en.vtt', 'Box/Other.xml', 'Box/Other.sub', 'Box/Other.idx',
+    'Box/Other.ja.idx', 'Box/Scene.Extended.en.mka'].map(file);
+  const { titles, unmatched } = inspectLocalSelection(files, true);
+  assert.deepEqual(titles.map(({ file }) => file.name), ['Scene.mp4', 'Scene.mkv', 'Scene.flac', 'Scene.Extended.mkv']);
+  assert.deepEqual(titles.map(entry => [entry.captions.length, entry.companions.length, entry.commentFiles.length]),
+    [[0, 0, 0], [0, 0, 0], [0, 0, 0], [1, 1, 0]]);
+  assert.deepEqual(unmatched.map(({ file, reason }) => [file.name, reason]), [
+    ['Scene.en.vtt', 'ambiguousVideo'], ['Scene.flac', 'ambiguousVideo'], ['Scene.xml', 'ambiguousVideo'],
+    ['Other.xml', 'missingVideo'], ['Other.idx', 'missingVideo'], ['Other.ja.idx', 'missingVobSub'],
+  ]);
+  const loose = inspectLocalSelection([file('Film.mov'), file('Film.fr.flac')], false);
+  assert.equal(loose.titles.length, 2);
+  assert.equal(loose.unmatched[0]?.reason, 'audioNeedsFolder');
 });
 
 test('requires a unique matching DVD index and data file in the same selection', () => {

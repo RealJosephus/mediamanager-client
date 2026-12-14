@@ -2,8 +2,8 @@ import { companionAudioFiles, type AssociatedAudioFile } from './companion-audio
 import { companionOwner, companionStem } from '../../plugin-sdk/src/companion-names.ts';
 export { readVobSubTracks, maxVobSubBytes } from './vobsub-index.ts';
 
-const video = /\.(?:mp4|m4v|mov|mkv|webm|avi|flv|m2?ts|ts|mpg|mpeg|vob|ogv)$/i;
-const audio = /\.(?:mka|flac|dts|truehd|ac3|eac3|wav|mp3|m4[ab]|aac|oga|ogg|opus|alac|aiff?)$/i;
+const video = /\.(?:mp4|m4v|mov|mkv|webm|avi|flv|m2?ts|ts|mpg|mpeg|vob|ogv|ssif|wmv|3gp)$/i;
+const audio = /\.(?:mka|flac|dts|truehd|ac3|eac3|wav|mp3|m4[ab]|aac|oga|ogg|opus|alac|aiff?|ape|wma|wv|dff|dsf)$/i;
 const sidecar = /\.(?:mka|flac|dts)$/i;
 const caption = /\.(?:vtt|srt|ass|ssa|sup|mks|idx|sub)$/i;
 const xml = /\.xml$/i;
@@ -15,6 +15,7 @@ export function localPhoto(file: File) {
     || /^image\/(?:jpeg|png|gif|webp|avif|bmp|heic|heif|tiff)$/i.test(file.type);
 }
 export interface LocalCaption { input: File; language: string; label: string; vobSubData?: File }
+export interface UnmatchedFile { file: File; reason: 'ambiguousVideo' | 'missingVideo' | 'missingVobSub' | 'audioNeedsFolder' }
 
 const stem = (file: File) => companionStem(file.name);
 
@@ -36,6 +37,11 @@ function vobSubPairs(items: readonly { file: File }[], directorySelection: boole
 
 /** Match sidecars by the most specific video basename. Audio requires a known directory. */
 export function groupLocalMedia(files: readonly File[], directorySelection: boolean) {
+  return inspectLocalSelection(files, directorySelection).titles;
+}
+
+export function inspectLocalSelection(files: readonly File[], directorySelection: boolean) {
+  const unmatched: UnmatchedFile[] = [];
   const media = files.filter(file => !localPhoto(file) && (!directorySelection || video.test(file.name) || audio.test(file.name) || caption.test(file.name) || xml.test(file.name)
     || /^(audio|video)\//.test(file.type)));
   const titles = media.map(file => ({ file, companions: [] as AssociatedAudioFile<File>[], captions: [] as LocalCaption[], commentFiles: [] as File[] }));
@@ -44,13 +50,14 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
   for (const title of titles) {
     const path = title.file.webkitRelativePath || '';
     const split = path.lastIndexOf('/');
-    if (directorySelection && split < 1) continue;
-    const key = directorySelection ? path.slice(0, split) : '';
+    const key = directorySelection && split > 0 ? path.slice(0, split) : '';
     const items = directories.get(key);
     if (items) items.push(title); else directories.set(key, [title]);
   }
   for (const [directoryKey, items] of directories) {
-    const pairs = vobSubPairs(items, directorySelection);
+    const knownDirectory = !!directoryKey;
+    const pairs = vobSubPairs(items, knownDirectory);
+    const pairedData = new Set(pairs.values());
     const videos = items.filter(({ file }) => !caption.test(file.name) && !xml.test(file.name) && (video.test(file.name) || file.type.startsWith('video/')));
     const byName = new Map<string, typeof titles>();
     for (const title of videos) {
@@ -60,19 +67,40 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
     }
     const seen = new Set<string | File>();
     for (const { file } of items) {
-      if (/\.sub$/i.test(file.name) || (/\.idx$/i.test(file.name) && !pairs.has(file))) continue;
       const isCaption = caption.test(file.name);
       const isXml = xml.test(file.name);
-      if (!isCaption && !isXml && !(directorySelection && sidecar.test(file.name))) continue;
+      const isAudio = sidecar.test(file.name);
+      if (!isCaption && !isXml && !isAudio) continue;
+      const identity = knownDirectory ? file.webkitRelativePath : file;
+      if (seen.has(identity)) {
+        if (isAudio && knownDirectory) attached.add(file);
+        continue;
+      }
+      seen.add(identity);
+      if (/\.sub$/i.test(file.name)) {
+        if (!pairedData.has(file)) unmatched.push({ file, reason: 'missingVobSub' });
+        continue;
+      }
+      if (/\.idx$/i.test(file.name) && !pairs.has(file)) {
+        unmatched.push({ file, reason: 'missingVobSub' });
+        continue;
+      }
       const basename = stem(file);
       const key = companionOwner(basename, byName);
       const matches = byName.get(key);
-      // Individually picked files expose no parent path to disambiguate equally named videos.
-      if (!matches || (!directorySelection && matches.length !== 1)) continue;
+      if (!matches) {
+        if (!isAudio) unmatched.push({ file, reason: 'missingVideo' });
+        continue;
+      }
+      if (matches.length !== 1) {
+        unmatched.push({ file, reason: 'ambiguousVideo' });
+        continue;
+      }
+      if (isAudio && !knownDirectory) {
+        unmatched.push({ file, reason: 'audioNeedsFolder' });
+        continue;
+      }
       attached.add(file);
-      const identity = directorySelection ? file.webkitRelativePath : file;
-      if (seen.has(identity)) continue;
-      seen.add(identity);
       for (const title of matches) {
         if (isXml) title.commentFiles.push(file);
         else if (isCaption) {
@@ -84,5 +112,5 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
     }
     for (const title of videos) title.companions = companionAudioFiles(directoryKey, title.companions);
   }
-  return titles.filter(title => !attached.has(title.file) && !caption.test(title.file.name) && !xml.test(title.file.name));
+  return { titles: titles.filter(title => !attached.has(title.file) && !caption.test(title.file.name) && !xml.test(title.file.name)), unmatched };
 }
