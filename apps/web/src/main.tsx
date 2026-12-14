@@ -404,9 +404,9 @@ function PlayerApp() {
                 <ChoiceMenu<number> label={t('player:audioSource')} hideLabel value={audioIndex}
                   choices={[{ value: -1, label: t('player:originalAudio') }, ...title.companions.map((item, i) => ({ value: i, label: item.input.name }))]}
                   onChange={next => void changeSource(next)} /></fieldset>}
-              {captions && <SubtitleTracks captions={captions} select={changeTrack} delay={subtitleDelay} onDelay={setSubtitleDelay} />}
               <AudioTracks audio={audio} select={changeTrack} delay={delay} onDelay={setDelay} disabled={phase === 'opening'}
                 more={hasUnlistedAudio ? { loading: loadingAudioTracks, open: () => void reopen(audioIndex, true) } : undefined} />
+              {captions && <SubtitleTracks captions={captions} select={changeTrack} delay={subtitleDelay} onDelay={setSubtitleDelay} />}
             </>}
             queue={titles.length > 0 ? <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item, companions, captions, commentFiles }, i) => <li key={i}>
               <button aria-current={i === index ? 'true' : undefined} aria-label={item.name} aria-describedby={'queue-details-' + i}

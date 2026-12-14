@@ -30,6 +30,7 @@ interface MenuProps<T extends Value> {
   shortLabel?: string;
   description?: string;
   hideLabel?: boolean;
+  inlineLabel?: string;
   triggerIcon?: IconName;
   placeholder?: string;
   className?: string;
@@ -83,7 +84,9 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
         }
       }}>
       {triggerIcon && <Icon name={triggerIcon} size={15} />}
-      <span id={id + '-value'} dir="auto">{summary || placeholder || t('common:choose')}</span><Icon name="down" size={16} />
+      {props.inlineLabel && <span className="choice-kind" aria-hidden="true">{props.inlineLabel}</span>}
+      <span id={id + '-value'} dir="auto">{summary || placeholder || t('common:choose')}</span>
+      <Icon name={props.inlineLabel ? 'chevron-right' : 'down'} size={16} />
     </button>
     {opening && !unavailable && <ChoicePanel id={id} source={props} trigger={trigger} opening={opening}
       dismiss={() => setOpening(undefined)} />}

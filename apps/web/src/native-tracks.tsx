@@ -95,12 +95,12 @@ export function NativeTrackMenus({ revision, media, onRead }: {
   return <div className="native-tracks">
     <fieldset aria-busy={busy} aria-label={t('player:audioAndSubtitles')}>
       {audio.length > 0 && <div className="track-group">
-        {audio.length > 1 && <ChoiceMenu label={t('player:audioTrack')} hideLabel triggerIcon="volume" choices={audio.map(choice)} disabled={busy}
+        {audio.length > 1 && <ChoiceMenu label={t('player:audioTrack')} inlineLabel={t('player:audioTrack')} hideLabel triggerIcon="volume" choices={audio.map(choice)} disabled={busy}
           value={audio.find(track => track.selected)?.id} onChange={id => void select('audio', id)} />}
         <TrackDelayField value={media?.audioDelayMs ?? 0} write={ms => delay('audio', ms)} />
       </div>}
       {subtitles.length > 0 && <div className="track-group">
-        <ChoiceMenu label={t('player:subtitleTrack')} hideLabel triggerIcon="subtitles" disabled={busy}
+        <ChoiceMenu label={t('player:subtitleTrack')} inlineLabel={t('player:subtitles')} hideLabel triggerIcon="subtitles" disabled={busy}
           choices={[{ value: 0, label: t('common:off') }, ...subtitles.map(choice)]}
           value={subtitles.find(track => track.selected)?.id ?? 0} onChange={id => void select('subtitle', id)} />
         <TrackDelayField subtitle value={media?.subtitleDelayMs ?? 0} write={ms => delay('subtitle', ms)} />

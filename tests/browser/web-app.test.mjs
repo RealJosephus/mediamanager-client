@@ -799,10 +799,15 @@ test('desktop transport keys respect editing, focus, delayed clocks, live media 
   const control = name => page.getByRole('button', { name, exact: true });
   const press = key => page.keyboard.press(key);
   await control('Play').waitFor();
+  assert.equal(await page.locator('.playback-flash').count(), 0);
   await press('Space');
   await control('Pause').waitFor();
+  await page.locator('.playback-flash[data-action=play]').waitFor();
   await press('k');
   await control('Play').waitFor();
+  await page.locator('.playback-flash[data-action=pause]').waitFor();
+  assert.equal(await page.locator('.playback-flash').count(), 1);
+  await page.locator('.playback-flash').waitFor({ state: 'detached' });
   await press('f');
   await control('Exit immersive view').waitFor();
   await press('Escape');
@@ -814,7 +819,7 @@ test('desktop transport keys respect editing, focus, delayed clocks, live media 
   const queue = page.locator('.transport-menus [data-panel=queue]');
   await queue.click();
   const panel = page.getByRole('dialog', { name: 'Chapters and queue' });
-  const [triggerBox, panelBox] = await Promise.all([queue.boundingBox(), panel.boundingBox()]);
+  const [triggerBox, panelBox] = await Promise.all([page.locator('.controls').boundingBox(), panel.boundingBox()]);
   assert.equal(await panel.getAttribute('data-side'), 'above');
   assert.ok(Math.abs(triggerBox.y - panelBox.y - panelBox.height - 8) <= 1);
   await press('Escape');
@@ -985,6 +990,7 @@ test('a paused software picture follows rotation and keeps plain captions above 
   await cue.waitFor();
   await page.waitForFunction(() => document.querySelector('.stage').clientHeight > 500);
   await control('Pause').tap();
+  await control('Play').waitFor();
   for (const [width, height] of [[390, 844], [844, 390], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await page.waitForFunction(() => {
@@ -1071,6 +1077,11 @@ test('disambiguates touch playback, lock, immersion and window gestures on a pho
   assert.deepEqual(await page.evaluate(() => window.seeks), [180, 110, 100]);
   await tap(200); await tap(200);
   await control('Play').waitFor();
+  await page.locator('.playback-flash[data-action=pause]').waitFor();
+  assert.equal(await page.locator('.playback-flash').evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.width === box.height && getComputedStyle(node).pointerEvents === 'none';
+  }), true);
   assert.equal(await page.evaluate(() => window.full), true, 'Touch double tap must only toggle playback');
   await tap(210);
   await page.locator('.native-stage.inactive').waitFor();
@@ -1247,7 +1258,7 @@ test('keeps native controls reachable with a long title and a track list on a na
   await strip.getByRole('button', { name: 'Open file', exact: true }).waitFor();
   await strip.getByRole('button', { name: 'Playback settings', exact: true }).waitFor();
   assert.equal(await page.locator('[data-player-drawer="open"]').count(), 0);
-  assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('button')?.getAttribute('aria-label')), 'Play video');
+  assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.tagName), 'MAIN');
   assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight * .35)?.tagName), 'MAIN');
   for (const control of await page.locator('.native-header button:visible').all()) {
     const box = await control.boundingBox();
@@ -1345,7 +1356,7 @@ test('keeps native controls reachable with a long title and a track list on a na
   await strip.getByRole('button', { name: 'Playback settings', exact: true }).tap();
   await drawer.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 780, height: 354 });
-  await strip.getByRole('button', { name: 'Audio and subtitles' }).tap();
+  await page.locator('.transport-menus').getByRole('button', { name: 'Audio and subtitles' }).tap();
   await drawer.waitFor();
   assert.equal(await drawer.getByRole('button', { name: 'All playback controls' }).count(), 0);
   const groups = drawer.locator('.track-group');
@@ -1931,7 +1942,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       // Seek into the authored 6–9 s gap, then into the second cue, while playback is paused.
       await closePanel(page);
       await seek.click({ position: { x: seekBox.width * 0.375, y: seekBox.height / 2 } });
-      await page.locator('.center-transport .picture-play').waitFor();
+      await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
       await pixels(false);
       await seek.click({ position: { x: seekBox.width * 0.55, y: seekBox.height / 2 } });
       await pixels(true);

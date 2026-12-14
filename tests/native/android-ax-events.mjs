@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const [port, mode] = process.argv.slice(2);
 const deadline = Date.now() + 7000;
 const trace = `(() => {
-  const stop = document.querySelector('.controls button:last-child');
+  const stop = document.querySelector('.controls button[aria-keyshortcuts="MediaStop"]');
   if (!stop) return null;
   const events = window.mmControlEvents = [];
   for (const type of ['focusin', 'pointerdown', 'pointerup', 'click']) {

@@ -68,9 +68,10 @@ def color(magenta=False):
     return rgb if green > 170 and max(red, blue) < 65 else None
 
 
-def click(fraction=None, right=None, *, offset=36):
+def click(fraction=None, *, left=None, right=None, offset=36):
     x, y, width, height = geometry()
-    assert cursor(x + (width - right if right else round(width * fraction)), y + height - offset)
+    cx = left if left is not None else width - right if right else round(width * fraction)
+    assert cursor(x + cx, y + height - offset)
     time.sleep(0.15)
     mouse(2, 0, 0, 0, 0)
     mouse(4, 0, 0, 0, 0)
@@ -83,18 +84,18 @@ try:
     window = wait("React title update", lambda: find(None, fixture.name + " | MediaManager"))
     activate(window)
     green = wait("Green video through WebView2", color)
-    click(fraction=0.045)
+    click(left=36)
     wait("Pause via WebView2", lambda: find(None, fixture.name + " (Paused) | MediaManager") == window)
     assert position(window, None, 45, 50, 660, 425, 0x0004)
     resized = wait("Resized video", lambda: geometry()[2:] if 600 <= geometry()[2] <= 660 and color() else None)
     click(fraction=0.68, offset=80)
     magenta = wait("Paused frame after seeking", lambda: color(True))
-    click(right=85)
+    click(right=36)
     wait("Fullscreen video", lambda: geometry()[2] == user.GetSystemMetrics(0) and color(True))
     key(0x1B, 0, 0, 0)
     key(0x1B, 0, 2, 0)
     wait("Restored window", lambda: geometry()[2:] == resized)
-    click(right=40)
+    click(left=80)
     wait("Stopped playback", lambda: find(None, "MediaManager") == window)
     print(json.dumps({"green": green, "afterSeek": magenta, "resized": resized, "fullscreen": True, "stopped": True}))
 finally:

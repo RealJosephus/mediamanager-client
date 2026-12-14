@@ -634,10 +634,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         disabled={disabled} select={quality => void switchStream({ quality })}
         selectLocal={id => { if (rendition) changeTrack(() => rendition.select(id)); }} />}
     tracks={<>
+      <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />
       {player.captions && <SubtitleTracks captions={player.captions} titles={titles} temporary={temporary !== undefined}
         select={change => { active?.rewind?.cancel(); changeTrack(change); }} delay={subtitleDelay}
         onDelay={setSubtitleDelay} />}
-      <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />
     </>} />;
   const message = error ?? (player?.nativeDisplay?.headsetViewFailed ? 'library:playError' : undefined);
   const alert = message && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>

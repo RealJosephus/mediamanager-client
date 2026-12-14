@@ -95,7 +95,7 @@ if !application.isActive {
     send(.leftMouseUp, titleBar)
 }
 let _: Bool = try wait("frontmost playback window") { application.isActive ? true : nil }
-click(opened.frame, x: opened.frame.width * 0.045)
+click(opened.frame, x: 36)
 let _: Window = try wait("pause") {
     guard let w = current(), w.title.contains("(Paused)") else { return nil }
     return w
@@ -113,7 +113,7 @@ let resized: Window = try wait("resize") {
 _ = try waitColor(resized.id)
 click(resized.frame, x: resized.frame.width * 0.68, offset: 80)
 let magenta = try waitColor(resized.id, magenta: true)
-click(resized.frame, x: resized.frame.width - 85)
+click(resized.frame, x: resized.frame.width - 36)
 // AppKit can expose both final frame sizes while it is still animating the same Space.
 var enteredAt: Date?
 let full: Window = try wait("fullscreen") {
@@ -150,7 +150,7 @@ let stopped: Window = try wait("stop") {
     if w.title == "MediaManager" { return w }
     // AppKit can restore the frame before the Space transition starts accepting clicks.
     if w.frame.size == restored.frame.size && w.title.contains("(Paused)") && Date().timeIntervalSince(lastStopClick) > 1 {
-        if application.isActive { click(w.frame, x: w.frame.width - 40) }
+        if application.isActive { click(w.frame, x: 80) }
         else { _ = application.activate(options: []) }
         lastStopClick = Date()
     }

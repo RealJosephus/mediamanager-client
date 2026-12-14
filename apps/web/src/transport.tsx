@@ -214,15 +214,15 @@ function useTransportKeys({ state, settings, levels, mediaId, video, chapters, o
   return toolbar;
 }
 
-function LevelControls({ controller }: { controller: LevelController }) {
+function LevelControls({ controller, time, duration }: { controller?: LevelController; time: string; duration: string }) {
   const t = useMessages(), { rate, volume, muted, failed } = usePlaybackLevels(controller);
   const silent = !!muted || volume === 0;
   const effectiveVolume = muted ? 0 : (volume ?? 0);
   const muteLabel = t(silent ? 'player:unmute' : 'player:mute');
   return <>
-    {muted !== undefined && <button aria-label={muteLabel} title={muteLabel} aria-keyshortcuts="M"
+    {controller && muted !== undefined && <button aria-label={muteLabel} title={muteLabel} aria-keyshortcuts="M"
       onClick={() => void controller.toggleMute()}><Icon name={silent ? 'mute' : 'volume'} size={24} /></button>}
-    {volume !== undefined && <span className="mm-vol-wrap">
+    {controller && volume !== undefined && <span className="mm-vol-wrap">
       <input className="level-volume" type="range" min={0} max={100} step={1}
         value={effectiveVolume} style={rangeFillStyle(effectiveVolume, 0, 100)}
         aria-label={t('player:volume')} aria-valuetext={String(effectiveVolume) + '%'}
@@ -234,7 +234,9 @@ function LevelControls({ controller }: { controller: LevelController }) {
         onChange={event => void controller.volume(event.currentTarget.valueAsNumber)} />
       <span className="mm-vol-pct" aria-hidden="true">{effectiveVolume}%</span>
     </span>}
-    {rate !== undefined && <ChoiceMenu<number> hideLabel label={t('player:playbackSpeed')} value={rate}
+    <span className="time transport-clock" dir="ltr">{time}<span> / {duration}</span></span>
+    <span className="transport-spacer" />
+    {controller && rate !== undefined && <ChoiceMenu<number> hideLabel label={t('player:playbackSpeed')} value={rate}
       choices={rateSteps(controller.maximum).map(value => ({ value, label: String(value) + '×' }))}
       onChange={rate => void controller.update({ rate })} />}
     {failed && <span className="level-error" role="alert">{t('player:levelFailed')}</span>}
@@ -242,11 +244,27 @@ function LevelControls({ controller }: { controller: LevelController }) {
 }
 
 export function Transport(props: TransportProps) {
-  const toolbar = useTransportKeys(props);
-  const { locked, lock, unlock, hint } = useTransportGestures(toolbar, props);
-  const { state, immersive, onToggle, onFull, onStop } = props;
+  const { state, immersive, onFull, onStop } = props;
+  const source = props.mediaId ?? props.video;
+  const requested = useRef<{ source: typeof source; paused: boolean } | null>(null);
+  const [flash, setFlash] = useState<'play' | 'pause'>();
+  const onToggle = () => {
+    requested.current = { source, paused: !state.paused && !state.ended };
+    props.onToggle();
+  };
+  // Only confirm a user command once the decoder has actually changed state.
+  useLayoutEffect(() => {
+    const action = requested.current;
+    requested.current = null;
+    setFlash(action && action.source === source && !state.ended && action.paused === state.paused
+      ? state.paused ? 'pause' : 'play' : undefined);
+  }, [source, state.paused, state.ended]);
+  const commands = { ...props, onToggle };
+  const toolbar = useTransportKeys(commands);
+  const { locked, lock, unlock, hint } = useTransportGestures(toolbar, commands);
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
+  const time = formatPlaybackTime(state.time), duration = formatPlaybackTime(state.duration > 0 ? state.duration : NaN);
   const canSeek = state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0;
   const nextChapter = canSeek && props.chapters?.find(chapter => chapter.start > state.time && chapter.start <= state.duration);
   function skipButton(forward: boolean) {
@@ -259,6 +277,8 @@ export function Transport(props: TransportProps) {
   }
   const stop = <button title={t('player:stop')} aria-label={t('player:stop')} aria-keyshortcuts="MediaStop" onClick={onStop}><Icon name="stop" size={21} /></button>;
   return <>
+    {flash && <div key={flash} className="playback-flash" data-action={flash} hidden={locked || !!hint}
+      aria-hidden="true" onAnimationEnd={() => setFlash(undefined)}><Icon name={flash} size={48} /></div>}
     {hint && <output className="transport-feedback" dir="auto">{hint}</output>}
     {!hint && !locked && <div className="center-transport" role="group" aria-label={t('player:mediaPlayer')}>
       {canSeek && skipButton(false)}
@@ -272,17 +292,16 @@ export function Transport(props: TransportProps) {
     </div>}
     <div className="controls" ref={toolbar}>
     <div className="timeline-row">
-      <span className="time">{formatPlaybackTime(state.time)}</span>
+      <span className="time">{time}</span>
       <TimelineScrubber {...props} />
-      <span className="time">{formatPlaybackTime(state.duration > 0 ? state.duration : NaN)}</span>
+      <span className="time">{duration}</span>
     </div>
     <div className="transport-row">
     <button title={playLabel} aria-label={playLabel} aria-keyshortcuts="Space K MediaPlayPause" onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} size={24} /></button>
     {(!props.stopInHeader || immersive) && stop}
     {nextChapter && <button className="next-chapter" aria-label={t('player:nextChapter')} title={t('player:nextChapter')}
       aria-keyshortcuts="PageUp" onClick={() => props.onSeek(nextChapter.start)}><Icon name="next" /></button>}
-    {props.levels && <LevelControls controller={props.levels} />}
-    <span className="transport-spacer" />
+    <LevelControls controller={props.levels} time={time} duration={duration} />
     <span className="transport-menus" />
     {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')} title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={24} /></button>}
     <button title={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} aria-keyshortcuts="F" aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>

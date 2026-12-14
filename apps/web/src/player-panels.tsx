@@ -66,6 +66,8 @@ export function PlayerPanels(props: Props) {
   const [expanded, setExpanded] = useState(false);
   const [fromDirectory, setFromDirectory] = useState(false);
   const [available, setAvailable] = useState<Group[]>([]);
+  const [values, setValues] = useState<Partial<Record<Group, string>>>({});
+  const [wide, setWide] = useState(false);
   const [transport, setTransport] = useState<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const header = useRef<HTMLElement>(null), drawer = useRef<HTMLElement>(null);
@@ -76,10 +78,10 @@ export function PlayerPanels(props: Props) {
     setExpanded(false);
     wake();
     const previous = opener.current;
-    const fallback = header.current?.querySelector<HTMLButtonElement>('[data-panel="settings"]');
+    const fallback = stage.current?.querySelector<HTMLButtonElement>('[data-panel="settings"]');
     (previous?.getClientRects().length ? previous : fallback)?.focus({ preventScroll: true });
     opener.current = null;
-  }, [wake]);
+  }, [stage, wake]);
   function showDirectory() {
     returnTo.current = active;
     setFromDirectory(false);
@@ -97,8 +99,8 @@ export function PlayerPanels(props: Props) {
     setActive(group);
   };
   usePlayerAction('c', available.includes('tracks') ? () => {
-    const direct = header.current?.querySelector<HTMLElement>('[data-panel=tracks]');
-    open('tracks', direct?.getClientRects().length ? direct : header.current?.querySelector<HTMLElement>('[data-panel=settings]') ?? undefined);
+    const direct = stage.current?.querySelector<HTMLElement>('[data-panel=tracks]');
+    open('tracks', direct?.getClientRects().length ? direct : stage.current?.querySelector<HTMLElement>('[data-panel=settings]') ?? undefined);
   } : undefined, stage);
   useLayoutEffect(() => {
     const panel = drawer.current!, host = header.current!.parentElement!;
@@ -134,13 +136,47 @@ export function PlayerPanels(props: Props) {
     };
   }, [stage]);
   useLayoutEffect(() => {
+    const bar = transport?.closest('.controls');
+    if (!bar) return;
+    const observer = new ResizeObserver(([entry]) => setWide(entry!.contentRect.width >= 640));
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [transport]);
+  // The decoder-specific menus are mounted even while closed. Mirror their
+  // confirmed, localized choices without starting a second playback session.
+  useLayoutEffect(() => {
+    if (active !== 'settings') return;
+    const root = drawer.current!;
+    const refresh = () => {
+      const tracks = [...root.querySelectorAll('[data-group=tracks] .track-group .choice-trigger span[dir]')];
+      const toggle = root.querySelector('[data-group=comments] [role=switch]');
+      const quality = root.querySelector('[data-group=quality] :is(.choice-trigger span[dir],fieldset > span)');
+      setValues({
+        tracks: tracks.map(node => node.textContent).join(' · '),
+        comments: toggle ? t(toggle.getAttribute('aria-checked') === 'true' ? 'common:on' : 'common:off') : '',
+        quality: quality?.textContent ?? '',
+      });
+    };
+    const observer = new MutationObserver(refresh);
+    for (const section of root.querySelectorAll('[data-group=tracks],[data-group=comments],[data-group=quality]')) {
+      observer.observe(section, { subtree: true, childList: true, characterData: true, attributeFilter: ['aria-checked'] });
+    }
+    refresh();
+    return () => observer.disconnect();
+  }, [active, t]);
+  useLayoutEffect(() => {
     const node = drawer.current, host = stage.current;
     if (!active || !node || !host) return;
-    const preferred = opener.current, fallback = header.current?.querySelector<HTMLElement>('[data-panel=settings]');
-    const trigger = preferred ?? fallback;
+    const previous = opener.current?.dataset.panel;
+    const preferred = previous && host.querySelector<HTMLElement>('[data-panel="' + previous + '"]');
+    const fallback = host.querySelector<HTMLElement>('[data-panel=settings]');
+    const trigger = preferred && preferred.getClientRects().length ? preferred : fallback;
     if (!trigger) return;
-    return anchorPanel(node, trigger, {
-      above: !!trigger.closest('.transport-menus'), fallback,
+    opener.current = trigger;
+    const bar = trigger.closest<HTMLElement>('.controls');
+    const byHeader = bar && active === 'tracks' && visibleHeight(window) <= 480 && host.clientWidth >= 520;
+    return anchorPanel(node, byHeader ? header.current! : bar ?? trigger, {
+      above: !!bar && !byHeader, fallback,
       width: () => {
         if (active === 'tracks' && visibleHeight(window) <= 480 && host.clientWidth >= 520 &&
             node.querySelectorAll('[data-group=tracks] .track-group').length > 1) return 528;
@@ -151,7 +187,7 @@ export function PlayerPanels(props: Props) {
       preferBelowBoundary: host.classList.contains('stage') && navigator.maxTouchPoints > 0,
       height: expanded ? undefined : () => Math.max(240, visibleHeight(window) * .64),
     });
-  }, [active, expanded, stage, transport, available]);
+  }, [active, expanded, stage, transport, available, wide]);
   useLayoutEffect(() => {
     if (!active) return;
     const panel = drawer.current!;
@@ -190,7 +226,8 @@ export function PlayerPanels(props: Props) {
       title={labels[group]} data-panel={group} onClick={event => open(group, event.currentTarget)}>
       <Icon name={icons[group]} size={24} /></button>;
   }
-  const atBottom = (group: Group) => !!transport && (group === 'queue' || group === 'quality');
+  const atBottom = (group: Group) => !!transport && (group === 'queue' || group === 'quality' ||
+    wide && (group === 'tracks' || group === 'settings'));
   return <StageContext.Provider value={stage}>
     {/* Keep the strip identifiable in a newly attached WebView accessibility tree,
         including when the visible title is truncated on a phone. */}
@@ -205,7 +242,8 @@ export function PlayerPanels(props: Props) {
       {files}
       <div className="player-tools">{available.filter(group => !atBottom(group)).map(button)}</div>
     </header>
-    {transport && createPortal(available.filter(atBottom).map(button), transport)}
+    {transport && createPortal((['queue', 'quality', 'tracks', 'settings'] as const)
+      .filter(group => atBottom(group) && available.includes(group)).map(button), transport)}
     <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={labels[active ?? 'settings']}
       data-player-drawer={active ? 'open' : 'closed'} data-menu={active} data-expanded={expanded} inert={!active} aria-hidden={!active}>
       <div className="player-drawer-title" onPointerDown={event => {
@@ -228,6 +266,7 @@ export function PlayerPanels(props: Props) {
       {order.map(group => <div data-group={group} key={group} hidden={active !== group}>
         {group === 'settings' && active === 'settings' && <div className="player-directory">{available.map(item => item === 'settings' ? null :
           <button key={item} data-go={item} onClick={() => open(item)}><Icon name={icons[item]} size={20} /><span>{labels[item]}</span>
+            {values[item] && <bdi title={values[item]} aria-hidden="true">{values[item]}</bdi>}
             <Icon name="chevron-right" size={16} /></button>)}</div>}
         {group === 'queue' && seek && !!chapters?.length && <ChapterList chapters={chapters} time={time}
           jump={seconds => { close(); seek(seconds); }} />}

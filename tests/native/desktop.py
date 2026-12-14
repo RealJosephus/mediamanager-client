@@ -72,9 +72,9 @@ def magenta_pixel():
     return p if min(p[0], p[2]) > 150 and p[1] < 65 else None
 
 
-def click(x_fraction=None, right=None, *, offset=36):
+def click(x_fraction=None, *, left=None, right=None, offset=36):
     x, y, w, h = geometry()
-    cx = x + (w - right if right else round(w * x_fraction))
+    cx = x + (left if left is not None else w - right if right else round(w * x_fraction))
     command("xdotool", "mousemove", "--sync", str(cx), str(y + h - offset))
     time.sleep(0.15)
     command("xdotool", "click", "1")
@@ -318,18 +318,18 @@ try:
     window = wait_for("The React controls did not receive the native file", lambda: find_window(re.escape(fixture.name) + r" \| MediaManager$"))
     command("xdotool", "windowactivate", "--sync", window)
     green = wait_for("Transparent WebKitGTK did not reveal the native video", green_pixel)
-    click(x_fraction=0.045)
+    click(left=36)
     wait_for("The on-screen pause button did not pause mpv", lambda: "(Paused)" in command("xdotool", "getwindowname", window))
     command("xdotool", "windowsize", "--sync", window, "660", "425")
     wait_for("The video surface did not follow the resized controls", lambda: geometry()[2:] == (660, 425) and green_pixel())
     click(x_fraction=0.68, offset=80)
     magenta = wait_for("Seeking from the WebView did not change the decoded picture", magenta_pixel)
-    click(right=85)
+    click(right=36)
     wait_for("The native window did not enter fullscreen", lambda: "_NET_WM_STATE_FULLSCREEN" in command("xprop", "-id", window, "_NET_WM_STATE"))
     wait_for("The native video did not follow fullscreen", magenta_pixel)
     command("xdotool", "key", "Escape")
     wait_for("Escape did not exit fullscreen", lambda: "_NET_WM_STATE_FULLSCREEN" not in command("xprop", "-id", window, "_NET_WM_STATE"))
-    click(right=40)
+    click(left=80)
     wait_for("Stop did not release the active file", lambda: command("xdotool", "getwindowname", window) == "MediaManager")
     exercise_workspace()
     print(json.dumps({"green": green, "afterSeek": magenta, "resized": [660, 425], "fullscreen": True, "stopped": True}))

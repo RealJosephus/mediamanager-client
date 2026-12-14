@@ -139,9 +139,9 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       <VideoShaderControls host={source.host} target={player.shaderTarget} scope={item.slotId} />
     </>}
     tracks={<>
+      <AudioTracks audio={player?.audio} select={control} delay={audioDelay} onDelay={setAudioDelay} />
       {player?.captions && <SubtitleTracks captions={player.captions} select={control} delay={subtitleDelay}
         onDelay={setSubtitleDelay} />}
-      <AudioTracks audio={player?.audio} select={control} delay={audioDelay} onDelay={setAudioDelay} />
     </>}
     comments={<DanmakuPanel stage={stage} host={source.host} scope={item.slotId} media={file} maskSource={player.maskSource}
       fingerprint={{ title: item.title, fileName: file?.name, durationSeconds: state.duration }} clock={native ? state : () => player.state().time} />} />;
