@@ -201,7 +201,7 @@ export function createLibraryHub(
   let lockRevision = 0;
   const pendingDeviceSignIns = new Map<string, PendingDeviceSignIn>();
   const starting = new Map<string, { pluginId: string; controller: AbortController }>();
-  const reauthenticating = new Map<string, { target: ConnectionSlot; promote(): Promise<void> }>();
+  const reauthenticating = new Map<string, { target: ConnectionSlot; revision: number; promote(): Promise<void> }>();
   const disconnecting = new Map<string, Promise<void>>();
   const disabling = new Set<string>();
   const negotiating = new Map<Promise<LibraryStream>, string>();
@@ -254,6 +254,7 @@ export function createLibraryHub(
     const address = connectionAddress(plugin.manifest, input.values);
     const targetId = input.reauthenticateSlotId;
     if (!targetId) return contextFor(plugin.manifest.id, id, input.deviceId, address);
+    const revision = lockRevision;
     const slots = mediaStore ? await mediaStore.listConnectionSlots() : savedSlots();
     const target = slots.find(slot => slot.slotId === targetId && slot.pluginId === plugin.manifest.id && slot.enabled);
     if (!target || !enabledPlugins.has(target.pluginId) || disconnecting.has(targetId) ||
@@ -277,7 +278,7 @@ export function createLibraryHub(
         pending.delete(key);
       },
     };
-    reauthenticating.set(id, { target, async promote() {
+    reauthenticating.set(id, { target, revision, async promote() {
       if (mediaStore) {
         if (!await mediaStore.confirmConnection(target, false, Object.fromEntries(pending))) throw new Error('unavailable');
       } else {
@@ -747,6 +748,7 @@ export function createLibraryHub(
 
   async function registerConnection(plugin: SourcePlugin, input: ConnectSlotRequest, slotId: string,
     session: SourceSession, signal?: AbortSignal): Promise<ConnectionSlot> {
+    let transferred = false;
     try {
       if (signal?.aborted) throw new Error('device-sign-in-cancelled');
       const slot = createConnectionSlot({
@@ -770,16 +772,34 @@ export function createLibraryHub(
         if (target.serverId !== slot.serverId || target.userId !== slot.userId || target.address !== slot.address
           || target.playable !== slot.playable || target.isApiKeyAdmin !== slot.isApiKeyAdmin) throw new Error('identity-mismatch');
         const old = runtimes.get(target.slotId) ?? locked.get(target.slotId);
+        const relocked = () => protectedSlots.has(target.slotId) && renewal.revision !== lockRevision;
         await stopPlayback(target.slotId);
-        if (closed || signal?.aborted || disconnecting.has(target.slotId)) throw new Error('unavailable');
+        if (closed || signal?.aborted || disconnecting.has(target.slotId) || relocked()) throw new Error('unavailable');
         await renewal.promote();
         reauthenticating.delete(slotId);
         const refreshed = { ...target, capabilities: slot.capabilities };
         adminSnapshots.delete(target.slotId);
-        locked.delete(target.slotId);
-        runtimes.set(target.slotId, { slot: refreshed, session });
-        if (!priorityOrder.includes(target.slotId)) priorityOrder.push(target.slotId);
+        if (closed || signal?.aborted || disconnecting.has(target.slotId)) {
+          // The saved account already owns these credentials. Only release the local handle.
+          transferred = true;
+          await session.dispose?.();
+          throw new Error('unavailable');
+        }
+        transferred = true;
+        if (relocked()) {
+          // A switch or background lock during the credential write takes
+          // precedence over password recovery, just as it does for PINs.
+          removeRuntime(target.slotId);
+          protectedSlots.add(target.slotId);
+          locked.set(target.slotId, { slot: refreshed, session });
+        } else {
+          locked.delete(target.slotId);
+          runtimes.set(target.slotId, { slot: refreshed, session });
+          if (!priorityOrder.includes(target.slotId)) priorityOrder.push(target.slotId);
+          activeSlotId ??= target.slotId;
+        }
         try { await old?.session.dispose?.(); } catch { /* The replacement already owns the verified scope. */ }
+        if (runtimes.get(target.slotId)?.session !== session) throw new Error('unavailable');
         flushWatchQueue();
         return refreshed;
       }
@@ -794,6 +814,7 @@ export function createLibraryHub(
       flushWatchQueue();
       return slot;
     } catch (error) {
+      if (transferred) throw error;
       await session.signOut().catch(() => undefined);
       await session.dispose?.();
       throw error;

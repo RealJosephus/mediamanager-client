@@ -1698,7 +1698,7 @@ test('a folder breadcrumb returns to the selected ancestor and removes deeper pa
 
 test('protects a signed-in profile on return and recovers it with a password', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
-  const user = '1'.repeat(32), library = '3'.repeat(32);
+  const user = '1'.repeat(32), other = '2'.repeat(32), library = '3'.repeat(32);
   let logins = 0, views = 0;
   const submissions = [];
   const api = await listen(t, createServer(async (req, res) => {
@@ -1713,7 +1713,8 @@ test('protects a signed-in profile on return and recovers it with a password', {
     submissions.push([req.url, req.headers, body]);
     if (path === '/Users/AuthenticateByName') {
       if (JSON.parse(body).Pw !== 'server-password') return res.writeHead(401).end();
-      return json({ User: { Id: user, Name: 'Ava' }, ServerId: 'film-server', AccessToken: 'login-' + ++logins });
+      const account = JSON.parse(body).Username === 'Bob' ? { Id: other, Name: 'Bob' } : { Id: user, Name: 'Ava' };
+      return json({ User: account, ServerId: 'film-server', AccessToken: 'login-' + ++logins });
     }
     if (path === '/System/Info/Public') return json({ Version: '4.8.1.0', Id: 'film-server' });
     if (path === '/Users/' + user) return json({ Id: user, HasConfiguredPassword: true, Configuration: { ProfilePin: '016819' } });
@@ -1721,6 +1722,9 @@ test('protects a signed-in profile on return and recovers it with a password', {
       views++;
       return json({ Items: [{ Id: '7', Guid: library, Name: 'Private cinema', CollectionType: 'movies' }] });
     }
+    if (path === '/Users/' + other + '/Views') return json({
+      Items: [{ Id: '8', Guid: '4'.repeat(32), Name: 'Family cinema', CollectionType: 'movies' }],
+    });
     if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(Array.from({ length: 7 },
       (_, i) => ['homesection' + i, i ? 'none' : 'smalllibrarytiles'])) });
     return json({ Items: [], TotalRecordCount: 0 });
@@ -1731,6 +1735,17 @@ test('protects a signed-in profile on return and recovers it with a password', {
   const button = name => page.getByRole('button', { name, exact: true });
   const panel = name => page.getByRole('dialog', { name, exact: true });
   const enable = 'Require profile PIN', unlock = 'Unlock profile', disable = 'Turn off profile lock';
+  const forget = button('Forgot PIN? Sign in with password');
+  const login = panel('Sources').locator('.server-login');
+  const password = login.getByLabel('Password', { exact: true });
+  async function recover() {
+    await forget.click();
+    assert.equal(await button('Use a sign-in code').count(), 0);
+    await password.fill('server-password');
+    await login.getByRole('button', { name: 'Sign in again' }).click();
+    await panel('Sources').waitFor({ state: 'hidden' });
+    await button('Private cinema').waitFor();
+  }
   async function confirm(title, pin) {
     if (pin) await panel(title).getByLabel('Profile PIN', { exact: true }).fill(pin);
     await panel(title).getByRole('button', { name: title, exact: true }).click();
@@ -1763,19 +1778,39 @@ test('protects a signed-in profile on return and recovers it with a password', {
   assert.doesNotMatch(JSON.stringify(submissions), /016819/);
   await page.reload();
   await button(unlock).click();
-  await button('Forgot PIN? Sign in with password').click();
-  assert.equal(await button('Use a sign-in code').count(), 0);
-  await panel('Sources').getByLabel('Password', { exact: true }).fill('server-password');
-  await panel('Sources').locator('.server-login').getByRole('button', { name: 'Sign in again' }).click();
-  await button('Private cinema').waitFor();
+  await forget.click();
+  await password.fill('incomplete');
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await button(unlock).click();
+  await recover();
   assert.equal(logins, 2);
   await button('Sources (1)').click();
+  await button('Add source').click();
+  await login.getByLabel('Server URL').fill(api);
+  await login.getByLabel('Username').fill('Bob');
+  await password.fill('server-password');
+  await login.getByLabel('Display name (optional)').fill('Family');
+  await login.getByRole('button', { name: 'Add source' }).click();
+  await button('Sources (2)').click();
+  await button('Active source All sources').click();
+  await page.getByRole('option', { name: 'Family', exact: true }).click();
+  await button('Family cinema').waitFor();
+  assert.equal(await button('Private cinema').count(), 0);
+  await button('Sources (2)').click();
+  await button('Active source Family').click();
+  await page.getByRole('option', { name: 'Emby (' + new URL(api).host + ')', exact: true }).click();
+  await recover();
+  assert.equal(logins, 4);
+  assert.equal(await button('Family cinema').count(), 0);
+  await button('Sources (2)').click();
   await button(disable).click();
   await confirm(disable);
-  await button(enable).waitFor();
+  await button(enable).nth(1).waitFor();
+  assert.equal(await button(disable).count(), 0);
   await page.reload();
   await button('Private cinema').waitFor();
-  await button('Sources (1)').click();
+  assert.equal(await button('Family cinema').count(), 0);
+  await button('Sources (2)').click();
   const source = panel('Sources').getByRole('switch', { name: 'Emby Server', exact: true });
   await source.click();
   const review = page.getByRole('alertdialog', { name: 'Disable this source plugin?' });

@@ -300,6 +300,8 @@ test('a profile PIN protects only its signed-in account across restores, switche
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const user = '1'.repeat(32), other = '2'.repeat(32);
   let version = '4.8.0.47', profile = user, configured = false, pin = '0817', logins = 0;
+  const recovering = Promise.withResolvers<void>(), finishRecovery = Promise.withResolvers<void>();
+  let pauseRecovery = false;
   const outgoing: string[] = [];
   const make = () => createLibraryHub(sources, '1', { mediaStore, fetchSource: () => async (input, init) => {
     const url = new URL(String(input));
@@ -308,6 +310,10 @@ test('a profile PIN protects only its signed-in account across restores, switche
       logins++;
       const { Username, Pw } = JSON.parse(String(init?.body));
       if (Pw !== 'password') return new Response(null, { status: 401 });
+      if (pauseRecovery) {
+        recovering.resolve();
+        await finishRecovery.promise;
+      }
       return Response.json({ AccessToken: 'token-' + Username, ServerId: 'server',
         User: { Id: Username === 'Ava' ? user : other, Name: Username, Configuration: { ProfilePin: pin } } });
     }
@@ -361,7 +367,17 @@ test('a profile PIN protects only its signed-in account across restores, switche
   await assert.rejects(pending, /unavailable/);
   await assert.rejects(hub.connectSlot({ ...input, reauthenticateSlotId: slotId, values: { ...input.values, password: 'bad' } }), /unauthorized/);
   assert.deepEqual((await hub.connectionOverview()).locked, [slotId]);
+  pauseRecovery = true;
+  const recovery = hub.connectSlot({ ...input, reauthenticateSlotId: slotId });
+  await recovering.promise;
+  await hub.selectSlot(bob.slotId);
+  finishRecovery.resolve();
+  await assert.rejects(recovery, /unavailable/);
+  assert.deepEqual((await hub.connectionOverview()).locked, [slotId]);
+  assert.deepEqual(hub.realtimeSlots().map(slot => slot.slotId), [bob.slotId]);
+  pauseRecovery = false;
   assert.equal((await hub.connectSlot({ ...input, reauthenticateSlotId: slotId })).slotId, slotId);
+  assert.equal((await hub.listSlots()).activeSlotId, bob.slotId);
   assert.equal(await hub.setProfileLock(slotId, null), 'accepted');
   await hub.close();
   const final = make();

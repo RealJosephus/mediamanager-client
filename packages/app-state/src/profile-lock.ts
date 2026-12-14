@@ -6,6 +6,7 @@ import type { createLibraryHub } from './library.ts';
 type Hub = ReturnType<typeof createLibraryHub>;
 type LockState = Pick<ConnectionOverview, 'locked' | 'protectedSlots'>;
 type Request = { slot: ConnectionSlot; action: 'enable' | 'disable' | 'unlock'; select: boolean };
+export type ProfileRenewal = ConnectionSlot & { selectAfterSignIn?: boolean };
 type Result = Awaited<ReturnType<Hub['unlockProfile']>>;
 const actions = {
   enable: { title: 'library:enableProfileLock', hint: 'library:profileLockHint' },

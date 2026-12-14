@@ -12,7 +12,7 @@ import { deviceVideoOptions, firstSeasonId, followingEpisode, hasWatchHistory, r
   useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVVideoDetail, VideoFailure, type VideoIssue } from './TVVideoDetail';
 import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
-import { useProfileLock } from '@mediamanager/app-state/profile-lock';
+import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { playbackSlotLabels } from '@mediamanager/app-state/playback-plugins';
 import { usePlaybackPlugins } from './playback-plugins';
 import { TVHome, type HomeLocation } from './TVHome';
@@ -121,7 +121,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
   const [overview, setOverview] = useState<ConnectionOverview>();
   const [revision, setRevision] = useState(0);
-  const [renewing, setRenewing] = useState<ConnectionSlot>();
+  const [renewing, setRenewing] = useState<ProfileRenewal>();
   const [location, navigate] = useState<HomeLocation>({ path: [] });
   const [legacy, setLegacy] = useState(false);
   const [targetCard, setTargetCard] = useState<CatalogCard>();
@@ -174,12 +174,13 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       return refreshSlots(hub!);
     }, (next, select) => { applySlots(next); if (select) setSources(false); });
   const prompt = profile.prompt;
+  const sensitive = profile.sensitive || !!renewing && profile.enabled(renewing.slotId);
   useEffect(() => {
-    if (!profile.sensitive) return;
+    if (!sensitive) return;
     const subscription = AppState.addEventListener('change', state => { if (state === 'background') suspend(); });
     if (AppState.currentState === 'background') suspend();
     return () => subscription.remove();
-  }, [profile.sensitive, suspend]);
+  }, [sensitive, suspend]);
   const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin && !profile.isLocked(slot.slotId));
   const syncApi = useMemo<SyncLibraryView | undefined>(() => hub ? ({
     open: id => openTvGroup(hub, id), details: (id, slotId) => hub.details(id, undefined, slotId),
@@ -584,7 +585,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     else if (adminSlot) setAdminSlotId(undefined);
     else if (login) {
       deviceSignIn.cancel();
-      if (!deviceSignIn.challenge) { setLogin(undefined); setValues({}); }
+      if (!deviceSignIn.challenge) { setLogin(undefined); setRenewing(undefined); setValues({}); device.current = null; }
     }
     else if (sources) { if (overview?.landing === 'administration') close(); else setSources(false); }
     else if (discovery) setDiscovery(undefined);
@@ -628,7 +629,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     void run(async () => {
       const connected = withCode ? await deviceSignIn.connect(hub, request) : await hub.connectSlot(request);
       if (!connected) return;
-      if (connected.playable && !renewing) await hub.selectSlot(connected.slotId);
+      if (connected.playable && (!renewing || renewing.selectAfterSignIn)) await hub.selectSlot(connected.slotId);
+      if (renewing?.selectAfterSignIn) await hub.writePreference('view_scope', 'single');
       return { connected, saved: await refreshSlots(hub) };
     }, result => {
       if (!result) return;
@@ -637,13 +639,13 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       if (connected.isApiKeyAdmin) { setAdminSlotId(connected.slotId); setSources(true); }
     });
   };
-  const startLogin = (plugin: RegisteredSourcePluginInfo, target?: ConnectionSlot) => {
+  const startLogin = (plugin: RegisteredSourcePluginInfo, target?: ProfileRenewal) => {
     setRenewing(target); setError('');
     setValues({ ...defaultValuesForSchema(plugin.uiSchema), ...target?.address && { address: target.address },
       ...target?.username && { username: target.username }, ...target?.isApiKeyAdmin && { loginMethod: 'api-key' } });
     device.current = target?.deviceId ?? createLibraryDeviceId(); setLogin(plugin);
   };
-  function reauthenticate(slot: ConnectionSlot) {
+  function reauthenticate(slot: ProfileRenewal) {
     const plugin = plugins.find(item => item.id === slot.pluginId);
     if (plugin) startLogin(plugin, slot);
   }
@@ -722,7 +724,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       <Action primary label={t(prompt.title)} disabled={!prompt.ready} press={() => void prompt.submit()} />
       <Action label={t('common:cancel')} preferred={prompt.action === 'disable'} disabled={prompt.busy} press={prompt.close} />
       {prompt.action === 'unlock' && <Action label={t('library:profilePassword')} disabled={prompt.busy}
-        press={() => { prompt.close(); reauthenticate(prompt.slot); }} />}
+        press={() => { prompt.close(); reauthenticate({ ...prompt.slot, selectAfterSignIn: prompt.select }); }} />}
     </View>
   </View>);
   if (adminSlot && hub) return withMusic(<LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}

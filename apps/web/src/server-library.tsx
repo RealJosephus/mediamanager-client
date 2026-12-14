@@ -5,7 +5,7 @@ import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sy
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { LibraryPlaylists } from './library-playlists';
 import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
-import { useProfileLock } from '@mediamanager/app-state/profile-lock';
+import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { Icon } from './transport';
 import { Modal } from './modal';
 import { DevicePlayback } from './device-playback';
@@ -123,7 +123,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [preferredSlotId, setPreferredSlotId] = useState<string>();
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [locks, setLocks] = useState<Pick<ConnectionOverview, 'locked' | 'protectedSlots'>>({});
-  const [renewing, setRenewing] = useState<ConnectionSlot>();
+  const [renewing, setRenewing] = useState<ProfileRenewal>();
   const [notice, setNotice] = useState('');
   const [showForm, setShowForm] = useState(!!connectOnEntry || !quickStart);
   const [revision, setRevision] = useState(0);
@@ -236,15 +236,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     if (select) { returnHome(); setSourcesOpen(false); }
   });
   const prompt = profile.prompt;
+  const sensitive = profile.sensitive || !!renewing && profile.enabled(renewing.slotId);
   useEffect(() => {
-    if (!profile.sensitive) return;
+    if (!sensitive) return;
     // Drop every account-derived component, including retained pages, media handles and the worker.
     const hide = () => { if (document.visibilityState === 'hidden') suspend(); };
     document.addEventListener('visibilitychange', hide);
     window.addEventListener('pagehide', suspend);
     hide();
     return () => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', suspend); };
-  }, [profile.sensitive, suspend]);
+  }, [sensitive, suspend]);
   function applyOverview(saved: ConnectionOverview) {
     setLocks({ locked: saved.locked, protectedSlots: saved.protectedSlots });
     setSlots(saved.slots);
@@ -455,7 +456,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setSourceLabel('');
   }
 
-  function reauthenticate(slot: ConnectionSlot) {
+  function reauthenticate(slot: ProfileRenewal) {
     const plugin = plugins.find(item => item.id === slot.pluginId);
     if (!plugin) return;
     setError(undefined);
@@ -559,6 +560,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         cancelDeviceSignIn: id => active.call('cancelDeviceSignIn', id),
       }, request) : await active.call('connectSlot', request);
       if (!created) return;
+      if (renewing?.selectAfterSignIn) {
+        await active.call('selectSlot', created.slotId);
+        await active.writePreference('view_scope', 'single');
+      }
       const list = await active.call('connectionOverview');
       const discovery = list.landing === 'discovery' ? await active.call('browseMerged', 'movie', '') : undefined;
       return { created, list, discovery };
@@ -1102,7 +1107,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             <button type="submit" className="primary" disabled={!prompt.ready}>{t(prompt.title)}</button>
             <button type="button" className="secondary" disabled={prompt.busy} onClick={prompt.close}>{t('common:cancel')}</button>
             {prompt.action === 'unlock' && <button type="button" className="secondary" disabled={prompt.busy}
-              onClick={() => { prompt.close(); reauthenticate(prompt.slot); }}>{t('library:profilePassword')}</button>}
+              onClick={() => { prompt.close(); reauthenticate({ ...prompt.slot, selectAfterSignIn: prompt.select }); }}>{t('library:profilePassword')}</button>}
           </div>
         </form>
       </Modal>}
