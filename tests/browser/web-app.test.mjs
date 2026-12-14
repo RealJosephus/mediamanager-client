@@ -1178,6 +1178,8 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   await page.getByRole('button', { name: 'Forget saved layout' }).waitFor();
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
   const args = await page.evaluate(() => window.headsetRequest);
+  assert.equal(args.controlLabels.recenter, 'Recenter');
+  assert.equal(args.controlLabels.backTen, '−10 s');
   assert.equal(await conversion.count(), 0);
   assert.equal(args.depth, undefined);
   assert.equal(args.projection, 'cylinder'); assert.equal(args.packing, 'half-sbs');
@@ -2361,6 +2363,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(view.layout.subtitleDistanceMetres, 2);
   assert.equal(view.layout.projection, 'flat');
   assert.equal(view.layout.packing, 'mono');
+  assert.equal(view.layout.controlLabels.exit, 'Exit to 2D');
   assert.equal(view.url, undefined);
   await consent.click();
   await page.keyboard.press('Escape');

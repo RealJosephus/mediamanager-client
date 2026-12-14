@@ -527,6 +527,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             width % 2 == 0 && height % 2 == 0 && metres in 0.6..6.0 && distance in 0.5..6.0 && arc in 20.0..160.0 &&
             convergence in -2.0..2.0 && (subtitles == 0.0 || subtitles in 0.5..6.0)) { "Invalid web screen geometry" }
         val request = Intent(host, QuestActivity::class.java)
+            .putExtra("controlLabels", layout.optJSONObject("controlLabels")?.toString()?.takeIf { it.length <= 8192 })
             .putExtra("width", width).putExtra("height", height).putExtra("projection", projection)
             .putExtra("widthMetres", metres.toFloat()).putExtra("distanceMetres", distance.toFloat())
             .putExtra("arcDegrees", arc.toFloat()).putExtra("subtitleDistanceMetres", subtitles.toFloat())
@@ -771,6 +772,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val paused = state.getBoolean("paused")
         val pose = info.optJSONArray("projectionPose")
         val request = Intent(host, QuestActivity::class.java)
+            .putExtra("controlLabels", args.optJSONObject("controlLabels")?.toString()?.takeIf { it.length <= 8192 })
             .putExtra("playbackLevels", surface.playbackLevels())
             .putExtra("duration", state.optDouble("duration", 0.0))
             .putExtra("position", surface.currentTime()).putExtra("paused", paused)

@@ -52,7 +52,9 @@ final class QuestControlsCheck {
 
     static void run() {
         try (ImageReader output = ImageReader.newInstance(WIDTH, HEIGHT + CAPTIONS, PixelFormat.RGBA_8888, 3);
-             QuestControls panel = new QuestControls(true)) {
+             QuestControls panel = new QuestControls(true, "{\"play\":\"Start\",\"audio\":false}")) {
+            if (!"Start".equals(panel.word("play", "Play")) || !"Audio".equals(panel.word("audio", "Audio")))
+                throw new AssertionError("Session labels or fallback unavailable");
             Surface captions = panel.captureCaptions(514, 288);
             Canvas canvas = captions.lockCanvas(null);
             try {

@@ -64,10 +64,29 @@ final class QuestControls implements AutoCloseable {
         }
     }
 
-    QuestControls(boolean shared) {
+    private final JSONObject labels;
+    private final Locale uiLocale;
+    private final boolean rtl;
+
+    QuestControls(boolean shared, String snapshot) {
+        JSONObject data = null;
+        if (snapshot != null && snapshot.length() <= 8192) {
+            try { data = new JSONObject(snapshot); } catch (JSONException ignored) { }
+        }
+        labels = data == null ? new JSONObject() : data;
+        uiLocale = Locale.forLanguageTag(word("locale", "en-US"));
+        rtl = labels.optBoolean("rtl", false);
         this.shared = shared;
         paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        paint.setTextLocale(uiLocale);
         paint.setTextAlign(Paint.Align.CENTER);
+    }
+
+    String word(String key, String fallback) {
+        Object value = labels.opt(key);
+        if (!(value instanceof String)) return fallback;
+        String text = ((String) value).trim();
+        return text.isEmpty() || text.length() > 256 ? fallback : text;
     }
 
     Surface captureCaptions(int width, int height) {
@@ -117,13 +136,16 @@ final class QuestControls implements AutoCloseable {
                 String name = row.isNull("title") ? "" : row.getString("title").trim();
                 String language = row.isNull("language") ? "" : row.getString("language").trim();
                 int id = row.getInt("id");
-                if (name.isEmpty()) name = (caption ? "Subtitles " : "Audio ") + id;
-                if (!language.isEmpty()) name += " · " + language;
+                if (name.isEmpty()) name = (caption ? word("subtitles", "Subtitles") : word("audio", "Audio")) + " " + id;
+                if (!language.isEmpty() && !language.equalsIgnoreCase("und")) {
+                    String localized = Locale.forLanguageTag(language).getDisplayLanguage(uiLocale);
+                    name += " · " + (localized.isEmpty() ? language : localized);
+                }
                 (caption ? subtitles : audio).add(new Choice(name, id, row.getBoolean("selected")));
             }
             boolean enabled = false;
             for (Choice item : subtitles) enabled |= item.selected;
-            if (!subtitles.isEmpty()) subtitles.add(0, new Choice("Off", 0, !enabled));
+            if (!subtitles.isEmpty()) subtitles.add(0, new Choice(word("off", "Off"), 0, !enabled));
             rows = data.optJSONArray("chapters");
             for (int i = 0; rows != null && i < rows.length(); ++i) {
                 JSONObject item = rows.getJSONObject(i);
@@ -148,6 +170,7 @@ final class QuestControls implements AutoCloseable {
     }
 
     private void row(int id, int column, int count, int line, String label, boolean selected) {
+        if (rtl && (menu != 0 || line != 1)) column = count - column - 1;
         float width = (WIDTH - 32f) / count, left = 16 + column * width, top = 14 + line * 74;
         buttons.add(new Button(id, new RectF(left + 4, top, left + width - 4, top + 64), label, selected));
     }
@@ -158,9 +181,9 @@ final class QuestControls implements AutoCloseable {
             ArrayList<Choice> choices = choices();
             int active = selected(position), pages = Math.max(1, (choices.size() + PAGE_SIZE - 1) / PAGE_SIZE);
             page = Math.min(page, pages - 1);
-            row(DISMISS, 0, 4, 0, "Back", false);
-            if (page > 0) row(PREVIOUS, 1, 4, 0, "Previous", false);
-            if (page + 1 < pages) row(NEXT, 3, 4, 0, "Next", false);
+            row(DISMISS, 0, 4, 0, word("back", "Back"), false);
+            if (page > 0) row(PREVIOUS, 1, 4, 0, word("previous", "Previous"), false);
+            if (page + 1 < pages) row(NEXT, 3, 4, 0, word("next", "Next"), false);
             for (int n = 0; n < PAGE_SIZE; ++n) {
                 int i = PAGE_SIZE * page + n;
                 if (i >= choices.size()) break;
@@ -170,16 +193,17 @@ final class QuestControls implements AutoCloseable {
         }
         if (seekable) {
             buttons.add(new Button(TIMELINE, new RectF(START - 20, 10, END + 20, 78), "", false));
-            row(EARLIER, 0, 5, 1, "−30 s", false);
-            row(BACK_TEN, 1, 5, 1, "−10 s", false);
-            row(NEXT_TEN, 3, 5, 1, "+10 s", false);
-            row(LATER, 4, 5, 1, "+30 s", false);
+            row(EARLIER, 0, 5, 1, word("earlier", "−30 s"), false);
+            row(BACK_TEN, 1, 5, 1, word("backTen", "−10 s"), false);
+            row(NEXT_TEN, 3, 5, 1, word("nextTen", "+10 s"), false);
+            row(LATER, 4, 5, 1, word("later", "+30 s"), false);
         }
-        row(PLAY, 2, 5, 1, paused ? "Play" : "Pause", true);
+        row(PLAY, 2, 5, 1, paused ? word("play", "Play") : word("pause", "Pause"), true);
         int[] commands = { CHAPTERS, AUDIO, SUBTITLES, PASSTHROUGH, DEPTH_TOGGLE, RECENTER, RETURN };
         boolean[] available = { seekable && !chapters.isEmpty(), audio.size() > 1, !subtitles.isEmpty() && (flags & SPATIAL) != 0,
             (flags & SUPPORTS_ROOM) != 0, (flags & SUPPORTS_DEPTH) != 0, true, true };
-        String[] names = { "Chapters", "Audio", "Subtitles", "Room", "Depth", "Recenter", "Exit to 2D" };
+        String[] names = { word("chapters", "Chapters"), word("audio", "Audio"), word("subtitles", "Subtitles"),
+            word("room", "Room"), word("depth", "Depth"), word("recenter", "Recenter"), word("exit", "Exit to 2D") };
         int count = 0, column = 0;
         for (boolean active : available) if (active) ++count;
         for (int i = 0; i < commands.length; ++i) if (available[i]) {
@@ -274,8 +298,9 @@ final class QuestControls implements AutoCloseable {
             if (lastSeekable) canvas.drawCircle(cursor, 44, hovered == TIMELINE || capture == TIMELINE ? 12 : 7, paint);
         } else {
             int pages = Math.max(1, (choices().size() + PAGE_SIZE - 1) / PAGE_SIZE);
-            String title = menu == CHAPTERS ? "Chapters" : menu == AUDIO ? "Audio" : "Subtitles";
-            label(canvas, title + "   " + (page + 1) + " / " + pages, 716, 46, 260, INK);
+            String title = menu == CHAPTERS ? word("chapters", "Chapters") :
+                menu == AUDIO ? word("audio", "Audio") : word("subtitles", "Subtitles");
+            label(canvas, title + "   " + (page + 1) + " / " + pages, rtl ? WIDTH - 716 : 716, 46, 260, INK);
         }
         for (Button button : buttons) {
             if (button.id == TIMELINE) continue;
@@ -315,7 +340,7 @@ final class QuestControls implements AutoCloseable {
         if (now < errorUntil) {
             color(0xff3a1212);
             canvas.drawRoundRect(278, 12, 874, 76, 14, 14, paint);
-            label(canvas, "Playback control unavailable. Try again.", 576, 44, 570, INK);
+            label(canvas, word("failure", "Playback control unavailable. Try again."), 576, 44, 570, INK);
         }
         if (hit) {
             color(Color.BLACK); canvas.drawCircle(x, y, 9, paint);

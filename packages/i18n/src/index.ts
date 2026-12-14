@@ -87,6 +87,21 @@ export function mediaTrackLabel(track: { title?: string | null; language?: strin
   return language && title.toLowerCase() !== language.toLowerCase() ? title + ' · ' + language : title;
 }
 
+/** Only text for the current headset session crosses the native process boundary. */
+export function headsetControlLabels() {
+  const locale = resolvedUiLocale();
+  const seconds = (value: string) => message('vr:seconds', { value });
+  return {
+    locale, rtl: textDirection(locale) === 'rtl',
+    play: message('common:play'), pause: message('common:pause'), off: message('common:off'),
+    previous: message('home:previous'), next: message('home:next'), back: message('library:guideBack'),
+    chapters: message('player:chapters'), audio: message('library:techAudio'), subtitles: message('player:subtitles'),
+    room: message('vr:room'), depth: message('vr:depth'), recenter: message('vr:recenter'),
+    exit: message('vr:exitTo2D'), failure: message('vr:controlFailed'),
+    earlier: seconds('−30'), backTen: seconds('−10'), nextTen: seconds('+10'), later: seconds('+30'),
+  };
+}
+
 export function formatPlaybackTime(seconds: number) {
   if (!Number.isFinite(seconds)) return '–:––';
   const value = Math.max(0, Math.floor(seconds)), hours = Math.floor(value / 3600);

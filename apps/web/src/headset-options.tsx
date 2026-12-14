@@ -1,5 +1,5 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { i18n } from '@mediamanager/i18n';
+import { headsetControlLabels, i18n } from '@mediamanager/i18n';
 import { pluginInputValues, type SourceSpatialVideo } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -169,6 +169,7 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
           depthOptions = { ...descriptor, pluginId: depth.id, strength: strength / 100 };
         }
         await enter({ ...layout, widthMetres, distanceMetres, arcDegrees, surroundings,
+          controlLabels: headsetControlLabels(),
           ...(depthOptions && { depth: depthOptions, swapEyes: !!eyeChoice, convergenceDegrees }),
           subtitleDistanceMetres: hasSubtitles && subtitles ? subtitleDistance : null });
       } catch { setDepthError(true); }

@@ -383,6 +383,7 @@ async fn enter_immersive(
     convergence_degrees: Option<f64>,
     subtitle_distance_metres: Option<f64>,
     surroundings: Option<bool>,
+    control_labels: Option<Value>,
     depth: Option<Value>,
 ) -> Result<Value, String> {
     if webview.label() != "player" {
@@ -398,7 +399,7 @@ async fn enter_immersive(
             "convergenceDegrees": convergence_degrees.unwrap_or(0.0), "subtitleDistanceMetres": subtitle_distance_metres,
             "lensDegrees": lens_degrees.unwrap_or(180.0), "surroundings": surroundings.unwrap_or(false),
             "lensModel": lens_model.as_deref().unwrap_or("equidistant"),
-            "depth": depth
+            "depth": depth, "controlLabels": control_labels
         }),
     )
     .await

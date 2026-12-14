@@ -165,7 +165,7 @@ public class QuestActivity extends Activity {
 
     // JNI calls these methods on the thread that owns the EGL context and the libmpv handle.
     final void prepareControls(boolean sharedCaptions) {
-        controls = new QuestControls(sharedCaptions);
+        controls = new QuestControls(sharedCaptions, getIntent().getStringExtra("controlLabels"));
         dismissMenu.set(false);
         menuOpen = false;
         seekable = false;

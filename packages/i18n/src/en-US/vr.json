@@ -1,5 +1,11 @@
 {
   "headsetPlayback": "Headset playback",
+  "room": "Room",
+  "depth": "Depth",
+  "recenter": "Recenter",
+  "exitTo2D": "Exit to 2D",
+  "seconds": "{value} s",
+  "controlFailed": "Playback control unavailable. Try again.",
   "screen": "Screen",
   "stereoLayout": "Stereo layout",
   "flat": "Flat",
