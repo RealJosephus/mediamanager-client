@@ -12,7 +12,8 @@ import home from '../fr-FR/home.json' with { type: 'json' };
 import library from '../fr-FR/library.json' with { type: 'json' };
 import player from '../fr-FR/player.json' with { type: 'json' };
 import reader from '../fr-FR/reader.json' with { type: 'json' };
+import transfer from '../fr-FR/transfer.json' with { type: 'json' };
 import vr from '../fr-FR/vr.json' with { type: 'json' };
 import workspace from '../fr-FR/workspace.json' with { type: 'json' };
 
-export default { admin, catalog, common, contracts, danmaku, diagnostics, errors, extensions, fields, home, library, player, reader, vr, workspace } satisfies typeof english;
+export default { admin, catalog, common, contracts, danmaku, diagnostics, errors, extensions, fields, home, library, player, reader, transfer, vr, workspace } satisfies typeof english;

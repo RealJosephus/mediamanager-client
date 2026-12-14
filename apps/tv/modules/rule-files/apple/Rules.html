@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{lang}}" dir="{{dir}}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{action}} rules · MediaManager</title>
+<title>{{title}} · MediaManager</title>
 <style>
   :root { color-scheme: light dark; font: 110%/1.5 system-ui, sans-serif }
   main { max-width: 32rem; margin: 8vh auto; padding: 1rem }
@@ -11,15 +11,15 @@
   input, button { font: inherit; max-width: 100%; padding: .5rem }
 </style>
 <main>
-  <h1>{{action}} rules</h1>
+  <h1>{{title}}</h1>
   <form method="post" action="/download">
-    <label>Pairing code on your Apple TV
-      <input name="code" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" required>
+    <label>{{code}}
+      <input name="code" type="text" dir="ltr" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" required>
     </label>
     {{fileInput}}
-    <button>{{action}} file</button>
+    <button>{{action}}</button>
   </form>
-  <p role="status"></p>
+  <p role="status" data-size="{{size}}" data-sending="{{sending}}" data-unreachable="{{unreachable}}"></p>
 </main>
 <script>
   const form = document.querySelector('form');
@@ -30,12 +30,12 @@
     const selected = file.files[0];
     if (!selected) return;
     if (selected.size > {{limit}}) {
-      status.textContent = 'Choose a file up to 1 MiB.';
+      status.textContent = status.dataset.size;
       return;
     }
     const button = form.querySelector('button');
     button.disabled = true;
-    status.textContent = 'Sending…';
+    status.textContent = status.dataset.sending;
     try {
       const response = await fetch('/upload', {
         method: 'POST', credentials: 'omit',
@@ -44,7 +44,7 @@
       status.textContent = await response.text();
       button.disabled = response.ok;
     } catch {
-      status.textContent = 'Could not reach the TV. Check the transfer screen and try again.';
+      status.textContent = status.dataset.unreachable;
       button.disabled = false;
     }
   });

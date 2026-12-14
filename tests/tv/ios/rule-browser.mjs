@@ -89,6 +89,9 @@ try {
       assert.equal(new URL(address).hostname, '127.0.0.1', 'A simulator transfer must be confined to its host');
       if (!['cancelled', 'menu', 'background'].includes(action)) {
         await openTransfer(page, address);
+        assert.equal(await page.locator('html').getAttribute('lang'), 'en-US');
+        assert.equal(await page.locator('html').getAttribute('dir'), 'ltr');
+        assert.ok(!(await page.content()).includes('{{'), 'all page labels were resolved');
         assert.ok(!(await page.content()).includes(code), 'pairing code is available only on TV');
         const pairing = page.getByLabel('Pairing code on your Apple TV');
         const wrong = (code[0] === '0' ? '1' : '0') + code.slice(1);

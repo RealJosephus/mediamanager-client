@@ -1,4 +1,4 @@
-import { message as localText } from '@mediamanager/i18n';
+import { message as localText, ruleTransferLabels } from '@mediamanager/i18n';
 import { RuleFileError, SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { requireOptionalNativeModule } from 'expo';
@@ -29,7 +29,7 @@ type TransferResult = { status: 'uploaded'; text: string } | { status: 'failed';
   | { status: 'downloaded' | 'restore' | 'cancelled' };
 
 const transferModule = appleTV ? requireOptionalNativeModule<{
-  transfer(id: string, regex: boolean, text: string | null, recover: boolean): Promise<TransferResult>;
+  transfer(id: string, regex: boolean, text: string | null, recover: boolean, labels: Record<string, string>): Promise<TransferResult>;
   cancel(id: string): void;
 }>('TVRuleFiles') : null;
 export const canImportRules = !!transferModule || (Platform.OS === 'android' && typeof File.pickFileAsync === 'function');
@@ -43,7 +43,7 @@ async function transferOnTV(field: UiSchemaField, text: string | null, recover: 
   const cancel = () => native.cancel(id);
   signal?.addEventListener('abort', cancel);
   try {
-    const result = await native.transfer(id, field.ruleFormat === 'regex', text, recover);
+    const result = await native.transfer(id, field.ruleFormat === 'regex', text, recover, ruleTransferLabels());
     if (signal?.aborted) return;
     if (result.status === 'failed') throw new RuleFileError(result.message);
     return result;

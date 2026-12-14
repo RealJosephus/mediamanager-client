@@ -11,14 +11,16 @@ import danmaku from './en-US/danmaku.json' with { type: 'json' };
 import home from './en-US/home.json' with { type: 'json' };
 import library from './en-US/library.json' with { type: 'json' };
 import player from './en-US/player.json' with { type: 'json' };
+import transfer from './en-US/transfer.json' with { type: 'json' };
 import vr from './en-US/vr.json' with { type: 'json' };
 import workspace from './en-US/workspace.json' with { type: 'json' };
 
-export const english = { common, catalog, contracts, danmaku, diagnostics, home, library, player, vr, admin, errors, extensions, fields, reader, workspace };
+export const english = { common, catalog, contracts, danmaku, diagnostics, home, library, player, transfer, vr, admin, errors, extensions, fields, reader, workspace };
 type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
+  'transfer:steps': ['code', 'minutes', 'url'],
   'diagnostics:channels': ['count'],
   'extensions:prompt': ['name'],
   'contracts:readOnly': ['name'],

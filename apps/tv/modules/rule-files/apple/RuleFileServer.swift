@@ -31,6 +31,33 @@ enum RuleFileResult {
     case uploaded(String), downloaded, failed(String)
 }
 
+struct RuleFileLabels: Decodable {
+    let lang, dir, importTitle, exportTitle, opening, cancel, restore, steps: String
+    let openError, port, permission, file, utf8, sent, incorrect, lockout, expired, lost: String
+    let uploadRules, downloadRules, code, uploadFile, downloadFile, size, sending, unreachable: String
+
+    func isolate(_ value: String) -> String {
+        dir == "rtl" ? "\u{2066}" + value + "\u{2069}" : value
+    }
+
+    func page(_ template: String, upload: Bool, limit: Int) -> Data {
+        let strings = ["lang": lang, "dir": dir, "title": upload ? uploadRules : downloadRules,
+                       "action": upload ? uploadFile : downloadFile, "file": file, "code": code,
+                       "size": size, "sending": sending, "unreachable": unreachable]
+        var html = template.replacingOccurrences(of: "{{fileInput}}", with: upload
+            ? "<label>{{file}}<input type=\"file\" name=\"file\" required></label>" : "")
+            .replacingOccurrences(of: "{{limit}}", with: String(limit))
+        // Translations enter text nodes and double-quoted attributes only.
+        for (key, value) in strings {
+            let escaped = value.replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+                .replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "{", with: "&#123;")
+            html = html.replacingOccurrences(of: "{{" + key + "}}", with: escaped)
+        }
+        return Data(html.utf8)
+    }
+}
+
 // All callbacks, including listener admission and the one-file claim, run on the
 // main queue. A session has no file paths, plugin handles or other host capabilities.
 final class RuleFileServer {
@@ -41,6 +68,7 @@ final class RuleFileServer {
     private let export: Data?
     private let regex: Bool
     private let page: Data
+    private let labels: RuleFileLabels
     private var listener: NWListener?
     private var expiry: DispatchSourceTimer?
     private var clients: [ObjectIdentifier: RuleFileRequest] = [:]
@@ -51,20 +79,16 @@ final class RuleFileServer {
     var ready: ((String, String) -> Void)?
     var ended: ((RuleFileResult) -> Void)?
 
-    init(text: String?, regex: Bool) throws {
+    init(text: String?, regex: Bool, labels: RuleFileLabels) throws {
         guard (text?.utf8.count ?? 0) <= Self.fileLimit else { throw CocoaError(.fileReadTooLarge) }
         self.regex = regex
+        self.labels = labels
         export = text.map { Data($0.utf8) }
         let bundles = [Bundle.main, Bundle(for: TVRuleFilesModule.self)]
         guard let resource = bundles.compactMap({ $0.url(forResource: "TVRuleFiles", withExtension: "bundle") }).first,
               let url = Bundle(url: resource)?.url(forResource: "Rules", withExtension: "html")
         else { throw CocoaError(.fileNoSuchFile) }
-        let html = try String(contentsOf: url, encoding: .utf8)
-            .replacingOccurrences(of: "{{action}}", with: text == nil ? "Upload" : "Download")
-            .replacingOccurrences(of: "{{fileInput}}", with: text == nil
-                ? "<label>Rules file (up to 1 MiB)<input type=\"file\" name=\"file\" required></label>" : "")
-            .replacingOccurrences(of: "{{limit}}", with: String(Self.fileLimit))
-        page = Data(html.utf8)
+        page = labels.page(try String(contentsOf: url, encoding: .utf8), upload: text == nil, limit: Self.fileLimit)
     }
 
     func start() throws {
@@ -86,11 +110,11 @@ final class RuleFileServer {
             guard let self, self.active, !self.claimed else { return }
             switch state {
             case .ready:
-                guard let port = listener?.port else { finish(.failed("No local port available.")); return }
+                guard let port = listener?.port else { finish(.failed(labels.port)); return }
                 authority = (address.contains(":") ? "[\(address)]" : address) + ":\(port.rawValue)"
                 ready?("http://" + authority, code)
             case .failed:
-                finish(.failed("Could not open the transfer. Check the TV’s local network connection and permission."))
+                finish(.failed(labels.permission))
             default: break
             }
         }
@@ -131,9 +155,9 @@ final class RuleFileServer {
             client.readBody(length: count) { data in
                 // Match TextDecoder's handling of a UTF-8 BOM from desktop editors.
                 let bytes = data.starts(with: [0xef, 0xbb, 0xbf]) ? data.dropFirst(3) : data
-                guard let text = String(data: bytes, encoding: .utf8) else { client.reject("422 Unprocessable Content", "Choose a UTF-8 rules file."); return }
+                guard let text = String(data: bytes, encoding: .utf8) else { client.reject("422 Unprocessable Content", self.labels.utf8); return }
                 guard self.claim(client) else { return }
-                client.reply("200 OK", body: Data("File sent. Check the result on your Apple TV.".utf8),
+                client.reply("200 OK", body: Data(self.labels.sent.utf8),
                              sent: { self.sent($0, .uploaded(text)) })
             }
         } else if let export {
@@ -150,14 +174,14 @@ final class RuleFileServer {
 
     private func wrongCode(_ client: RuleFileRequest) {
         attempts -= 1
-        let message = "Incorrect pairing code. Check the code on the TV and try again."
+        let message = labels.incorrect
         if attempts > 0 { client.reject("403 Forbidden", message); return }
         guard claim(client) else { return }
-        let reason = "Too many incorrect pairing codes. Start a new transfer."
+        let reason = labels.lockout
         client.reply("403 Forbidden", body: Data(reason.utf8), sent: { _ in self.finish(.failed(reason)) })
     }
 
-    private func expire() { finish(.failed("Transfer expired. Start a new transfer for a fresh pairing code.")) }
+    private func expire() { finish(.failed(labels.expired)) }
 
     private func claim(_ winner: RuleFileRequest) -> Bool {
         guard active && !claimed else { return false }
@@ -169,7 +193,7 @@ final class RuleFileServer {
     }
 
     private func sent(_ delivered: Bool, _ result: RuleFileResult) {
-        finish(delivered ? result : .failed("Connection lost. Start a new transfer to try again."))
+        finish(delivered ? result : .failed(labels.lost))
     }
 
     private func finish(_ result: RuleFileResult) {

@@ -12,7 +12,8 @@ import home from '../ko-KR/home.json' with { type: 'json' };
 import library from '../ko-KR/library.json' with { type: 'json' };
 import player from '../ko-KR/player.json' with { type: 'json' };
 import reader from '../ko-KR/reader.json' with { type: 'json' };
+import transfer from '../ko-KR/transfer.json' with { type: 'json' };
 import vr from '../ko-KR/vr.json' with { type: 'json' };
 import workspace from '../ko-KR/workspace.json' with { type: 'json' };
 
-export default { admin, catalog, common, contracts, danmaku, diagnostics, errors, extensions, fields, home, library, player, reader, vr, workspace } satisfies typeof english;
+export default { admin, catalog, common, contracts, danmaku, diagnostics, errors, extensions, fields, home, library, player, reader, transfer, vr, workspace } satisfies typeof english;

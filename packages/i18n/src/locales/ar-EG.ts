@@ -12,7 +12,8 @@ import home from '../ar-EG/home.json' with { type: 'json' };
 import library from '../ar-EG/library.json' with { type: 'json' };
 import player from '../ar-EG/player.json' with { type: 'json' };
 import reader from '../ar-EG/reader.json' with { type: 'json' };
+import transfer from '../ar-EG/transfer.json' with { type: 'json' };
 import vr from '../ar-EG/vr.json' with { type: 'json' };
 import workspace from '../ar-EG/workspace.json' with { type: 'json' };
 
-export default { admin, catalog, common, contracts, danmaku, diagnostics, errors, extensions, fields, home, library, player, reader, vr, workspace } satisfies typeof english;
+export default { admin, catalog, common, contracts, danmaku, diagnostics, errors, extensions, fields, home, library, player, reader, transfer, vr, workspace } satisfies typeof english;

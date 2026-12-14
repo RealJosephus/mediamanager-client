@@ -12,7 +12,8 @@ import home from '../zh-TW/home.json' with { type: 'json' };
 import library from '../zh-TW/library.json' with { type: 'json' };
 import player from '../zh-TW/player.json' with { type: 'json' };
 import reader from '../zh-TW/reader.json' with { type: 'json' };
+import transfer from '../zh-TW/transfer.json' with { type: 'json' };
 import vr from '../zh-TW/vr.json' with { type: 'json' };
 import workspace from '../zh-TW/workspace.json' with { type: 'json' };
 
-export default { admin, catalog, common, contracts, danmaku, diagnostics, errors, extensions, fields, home, library, player, reader, vr, workspace } satisfies typeof english;
+export default { admin, catalog, common, contracts, danmaku, diagnostics, errors, extensions, fields, home, library, player, reader, transfer, vr, workspace } satisfies typeof english;

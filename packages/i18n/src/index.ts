@@ -103,6 +103,14 @@ export function extensionLabels() {
     ? message('extensions:prompt', { name: '{name}' }) : message(`extensions:${key}`)]));
 }
 
+/** The TV generates the address and pairing code after opening the one-file transfer. */
+export function ruleTransferLabels() {
+  const keys = Object.keys(english.transfer) as (keyof typeof english.transfer)[];
+  const lang = resolvedUiLocale();
+  return { lang, dir: textDirection(lang), ...Object.fromEntries(keys.map(key => [key, key === 'steps'
+    ? message('transfer:steps', { url: '{url}', code: '{code}', minutes: '{minutes}' }) : message(`transfer:${key}`)])) };
+}
+
 /** Only text for the current headset session crosses the native process boundary. */
 export function headsetControlLabels() {
   const locale = resolvedUiLocale();
