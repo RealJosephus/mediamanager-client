@@ -146,6 +146,11 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   }
   await open('EPUB Text');
   const first = await chapter('The first chapter');
+  assert.equal(await first.locator('html').getAttribute('lang'), 'en');
+  const family = (frame, selector) => frame.locator(selector).evaluate(node => getComputedStyle(node).fontFamily);
+  assert.match(await family(first, 'body'), /Source Serif 4/);
+  assert.match(await family(first, 'span[lang="ja"]'), /Noto Serif CJK JP/);
+  assert.equal(await family(first, 'span[lang="ko"]'), 'monospace');
   assert.match(await first.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /script-src 'none'/u);
   await appearance('Sepia');
   await first.locator('body').evaluate(body => {
@@ -169,6 +174,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await page.getByRole('button', { name: 'Table of contents' }).click();
   await page.getByRole('button', { name: 'second.xhtml' }).click();
   const second = await chapter('The second chapter');
+  assert.match(await family(second, 'span[lang="ja"]'), /Noto Serif CJK JP/);
   assert.equal(await second.locator('body').evaluate(body => getComputedStyle(body).backgroundColor), 'rgb(246, 244, 238)');
   await page.getByText(/^[1-9]\d*% read$/).waitFor();
   await back();

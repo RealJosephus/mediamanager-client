@@ -7,6 +7,7 @@ enum BookError: Error { case invalid, tooLarge, closed }
 struct TextRun: Decodable {
     var anchor: String?
     var text: String?
+    var language: String?
     var image: String?
     var bold: Bool?
     var italic: Bool?
@@ -105,11 +106,20 @@ final class BookPages {
                 let base = max(20, min(34, size.height / 23))
                 let pointSize = run.heading.map { base * ($0 <= 2 ? 1.5 : 1.2) } ?? base
                 let font = UIFont.systemFont(ofSize: pointSize, weight: run.bold == true ? .bold : .regular)
-                let descriptor = run.italic == true ? font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)) : nil
-                text.append(NSAttributedString(string: value, attributes: [
-                    .font: descriptor.map { UIFont(descriptor: $0, size: pointSize) } ?? font,
+                var descriptor = font.fontDescriptor.withDesign(.serif) ?? font.fontDescriptor
+                if run.italic == true {
+                    descriptor = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitItalic))
+                        ?? font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic))
+                        ?? descriptor
+                }
+                var attributes: [NSAttributedString.Key: Any] = [
+                    .font: UIFont(descriptor: descriptor, size: pointSize),
                     .foregroundColor: UIColor.black, .paragraphStyle: paragraph
-                ]))
+                ]
+                if let language = run.language {
+                    attributes[NSAttributedString.Key(kCTLanguageAttributeName as String)] = language
+                }
+                text.append(NSAttributedString(string: value, attributes: attributes))
             }
         }
         try paginate()

@@ -1,4 +1,5 @@
-import { epubPagePosition, readingColors, readDirection, type Chapter, type ReadingTheme } from '@mediamanager/app-state/reading';
+import { epubPagePosition, readingColors, readingLanguage, readDirection, type Chapter, type ReadingTheme } from '@mediamanager/app-state/reading';
+import { readerFontStack } from '@mediamanager/design-tokens';
 import { BlobWriter, TextWriter } from '@zip.js/zip.js/external';
 import DOMPurify from 'dompurify';
 import { EPUB } from 'foliate-js/epub.js';
@@ -14,8 +15,17 @@ async function safeSection(data: unknown, type: string) {
     return DOMPurify.sanitize(text, { USE_PROFILES: { svg: true, svgFilters: true }, FORBID_TAGS: ['script', 'foreignObject'],
       ALLOWED_URI_REGEXP: /^(?:#|blob:|data:image\/(?:png|jpeg|gif|webp);base64,)/i });
   }
-  const sanitized = DOMPurify.sanitize(text, { WHOLE_DOCUMENT: true, FORBID_TAGS: activeTags, FORBID_ATTR: ['srcdoc', 'ping'] });
+  const sanitized = DOMPurify.sanitize(text, {
+    WHOLE_DOCUMENT: true, ADD_ATTR: ['xml:lang'], FORBID_TAGS: activeTags, FORBID_ATTR: ['srcdoc', 'ping'],
+  });
   const parsed = new DOMParser().parseFromString(sanitized, 'text/html');
+  // Normalize before Foliate applies the OPF language to an untagged chapter.
+  for (const element of parsed.querySelectorAll('[lang],[xml\\:lang]')) {
+    const language = readingLanguage(element.getAttribute('xml:lang')) ?? readingLanguage(element.getAttribute('lang'));
+    if (language) element.setAttribute('lang', language);
+    else element.removeAttribute('lang');
+    element.removeAttribute('xml:lang');
+  }
   const head = parsed.querySelector('head');
   if (!head) throw new Error('Invalid EPUB section');
   const policy = parsed.createElementNS(head.namespaceURI, 'meta');
@@ -26,13 +36,26 @@ async function safeSection(data: unknown, type: string) {
   return '<!doctype html>' + parsed.documentElement.outerHTML;
 }
 
+// All font names come from fixed stacks. A book can only select a language,
+// and its own font declarations take precedence over these defaults.
+function fontRules(cjk?: string) {
+  return '@layer readerDefaults{' +
+    ':where(html){font-family:' + readerFontStack(cjk) + '}' +
+    ':where([lang]:lang(zh)){font-family:' + readerFontStack('zh-CN') + '}' +
+    ':where([lang]:lang(zh-Hant),[lang]:lang(zh-TW)){font-family:' + readerFontStack('zh-TW') + '}' +
+    ':where([lang]:lang(zh-HK),[lang]:lang(zh-MO),[lang]:lang(zh-Hant-HK),[lang]:lang(zh-Hant-MO)){font-family:' + readerFontStack('zh-HK') + '}' +
+    ':where([lang]:lang(ja)){font-family:' + readerFontStack('ja-JP') + '}' +
+    ':where([lang]:lang(ko)){font-family:' + readerFontStack('ko-KR') + '}}';
+}
+
 export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: AbortSignal,
-  position: (fraction: number) => void, navigate: (event: KeyboardEvent) => void, wake?: () => void,
-  tap?: (x: number) => void) {
-  let paper: ReadingTheme | undefined, hidePointer = false;
+  position: (fraction: number) => void, navigate: (event: KeyboardEvent) => void,
+  initial: { paper: ReadingTheme; cjk?: string; wake?: () => void; tap?: (x: number) => void }) {
+  const { wake, tap } = initial;
+  let paper = initial.paper, hidePointer = false, fonts = fontRules(initial.cjk);
   const styles = new WeakMap<Document, HTMLElement>();
   function paint(doc: Document) {
-    if (!paper || !doc.head) return;
+    if (!doc.head) return;
     let style = styles.get(doc);
     if (!style) {
       style = doc.createElementNS('http://www.w3.org/1999/xhtml', 'style');
@@ -40,7 +63,7 @@ export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: A
       styles.set(doc, style);
     }
     const { ink, paper: background } = readingColors(paper);
-    style.textContent = 'html,body{background-color:' + background + '!important;color:' + ink + '!important}' +
+    style.textContent = fonts + 'html,body{background-color:' + background + '!important;color:' + ink + '!important}' +
       'body :where(p,div,section,span,article,blockquote,pre,li,h1,h2,h3,h4,h5,h6){color:inherit!important;background-color:transparent!important}' +
       (paper === 'dark' ? 'a:any-link{color:#90c7ff!important}' : '') +
       (hidePointer ? '*{cursor:none!important}' : '');
@@ -124,8 +147,9 @@ export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: A
     if (book.position && book.position > 0) await reading.goToFraction(Math.min(1, book.position));
     else await reading.init({ showTextStart: true });
     signal.throwIfAborted();
-    function appearance(theme: ReadingTheme, inactive: boolean) {
+    function appearance(theme: ReadingTheme, inactive: boolean, cjk?: string) {
       paper = theme;
+      fonts = fontRules(cjk);
       hidePointer = inactive;
       for (const { doc } of reading.renderer.getContents()) if (doc) paint(doc);
     }

@@ -69,12 +69,16 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
     }
     if (format === 'epub' || format === 'pdf') {
       for (const [theme, background] of [['sepia', 'rgb(246, 244, 238)'], ['dark', 'rgb(10, 10, 10)'], ['light', 'rgb(255, 255, 255)']]) {
-        const painted = await message(() => page.evaluate(value => window.tvBook.configure(JSON.stringify({ paper: value, paired: false })), theme));
+        const cjk = theme === 'sepia' ? 'ko-KR' : theme === 'dark' ? 'zh-HK' : 'zh-CN';
+        const painted = await message(() => page.evaluate(options => window.tvBook.configure(JSON.stringify(options)), { paper: theme, paired: false, cjk }));
         assert.deepEqual(painted, first);
         assert.equal(await page.locator('main').evaluate(el => getComputedStyle(el).backgroundColor), background);
         if (index === 0) {
           const chapter = page.frames().find(frame => frame.url().startsWith('blob:'));
           assert.equal(await chapter.locator('body').evaluate(el => getComputedStyle(el).backgroundColor), background);
+          const family = await chapter.locator('body').evaluate(el => getComputedStyle(el).fontFamily);
+          assert.ok(family.includes('Noto Serif CJK ' + ({ 'ko-KR': 'KR', 'zh-HK': 'HK', 'zh-CN': 'SC' })[cjk]));
+          assert.match(await chapter.locator('span[lang="ja"]').evaluate(el => getComputedStyle(el).fontFamily), /CJK JP/);
         }
       }
       if (index === 5) await color([0, 255, 0]);

@@ -6,7 +6,7 @@ import { useReaderProgress } from '@mediamanager/app-state/reader-session';
 import { pageSpread, pageTap, pageTurn, readingColors, spreadsEnabled, type ReadingDirection,
   type ReadingLayout, type ReadingPhase, type ReadingTheme } from '@mediamanager/app-state/reading';
 import { useReaderDisplay } from './reader-display';
-import { useMessages } from '@mediamanager/i18n/react';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import type { ReaderBook } from './book-reader-io';
 import Contents from './reader-contents';
 import { Modal } from './modal';
@@ -48,6 +48,7 @@ export default function BookReader({ book, source, release, back }: {
   const closeReader = useRef<(() => Promise<void>) | undefined>(undefined);
 
   const paperPreference = usePreference(source, 'reader_theme', 'light');
+  const { cjk } = useDeviceFormats();
   const pageMode = usePreference(source, 'reader_spread', 'auto');
   const theme = paperPreference.value;
   const [height, setHeight] = useState(0);
@@ -66,8 +67,8 @@ export default function BookReader({ book, source, release, back }: {
     return () => window.removeEventListener('resize', resize);
   }, []);
   useEffect(() => {
-    if (reader?.mode === 'epub') reader.book.appearance(theme, inactive);
-  }, [reader, theme, inactive]);
+    if (reader?.mode === 'epub') reader.book.appearance(theme, inactive, cjk);
+  }, [reader, theme, inactive, cjk]);
 
   useEffect(() => {
     if (reader?.mode !== 'epub') return;
@@ -133,7 +134,7 @@ export default function BookReader({ book, source, release, back }: {
           const epub = await openEpub(book, host, signal, fraction => {
             setFraction(fraction);
             accept({ fraction }, initialized);
-          }, event => keyboard.current(event), wake, x => tap.current(x));
+          }, event => keyboard.current(event), { paper: theme, cjk, wake, tap: x => tap.current(x) });
           activeReader = { mode: 'epub', book: epub };
         } else if (book.format === 'pdf') {
           const { openPdf } = await import('./pdf-reader');

@@ -54,6 +54,7 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
   let comic: { name: string; file?: string }[] = [], count = 0, page = 0, sequence = 0;
   let chapterAssets: File[] = [], warmed: { index: number; file: Promise<File> } | undefined;
   let options = initialDisplay, publication: ReadingDirection | undefined;
+  let publicationLanguage: string | undefined;
   let chapters: PublicationChapter[] = [], toc: Chapter[] = [];
   let lastProgress = 0;
   function report(value: ReadingPhase) {
@@ -88,7 +89,7 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
     chapterAssets = [];
     const item = spine[index]!;
     const runs: EpubRun[] = item.type.startsWith('image/') && item.type !== 'image/svg+xml'
-      ? [{ image: item.path }] : epubRuns(item.path, await readText(item.path), item.type);
+      ? [{ image: item.path }] : epubRuns(item.path, await readText(item.path), item.type, publicationLanguage ?? options.cjk);
     const names = new Map<string, string>();
     let bytes = 0;
     for (const run of runs) {
@@ -174,6 +175,7 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
         spine = metadata.spine;
         chapters = metadata.toc;
         publication = metadata.direction;
+        publicationLanguage = metadata.language;
         toc = chapters.map(({ label, depth }, target) => ({ label, depth, target }));
         event({ kind: 'contents', entries: toc, direction: publication });
         const fraction = Math.max(0, Math.min(1, book.position ?? 0));
@@ -210,7 +212,7 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
     open() { run(open); },
     configure(next: ReaderDisplay) {
       run(async () => {
-        const reflow = chapter >= 0 && next.paired !== options.paired;
+        const reflow = chapter >= 0 && (next.paired !== options.paired || next.cjk !== options.cjk);
         options = next;
         if (reflow) {
           const item = spine[chapter]!;

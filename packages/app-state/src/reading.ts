@@ -4,6 +4,13 @@ import { colors, type ThemePolarity } from '@mediamanager/design-tokens';
 export const readingThemes = ['light', 'sepia', 'dark'] as const;
 export type ReadingTheme = ThemePolarity;
 
+/** Ignore malformed publication metadata without replacing a valid enclosing language. */
+export function readingLanguage(value?: string | null): string | undefined {
+  const tag = value?.trim();
+  if (!tag || tag.length > 64) return;
+  try { return Intl.getCanonicalLocales(tag)[0]; } catch { return; }
+}
+
 export function readingColors(theme: ReadingTheme) {
   return { paper: theme === 'dark' ? colors.dark.canvas : colors[theme].surface1, ink: colors[theme].ink };
 }

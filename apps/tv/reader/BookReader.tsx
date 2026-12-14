@@ -1,7 +1,7 @@
 import { usePreference, type PreferenceStore } from '@mediamanager/app-state/preferences';
 import { useReaderProgress } from '@mediamanager/app-state/reader-session';
 import { colors } from '@mediamanager/design-tokens';
-import { useMessages } from '@mediamanager/i18n/react';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { pageSpread, pageTurn, readingThemes, spreadsEnabled, type Chapter,
   type ReadingDirection, type ReadingPhase } from '@mediamanager/app-state/reading';
 import type { LibraryBook } from '@mediamanager/app-state/library';
@@ -42,7 +42,8 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
   const [available, setAvailable] = useState(0);
   const paired = spreadsEnabled(layout.value, width, height, available);
   const direction = override ?? book.readingDirection ?? publication ?? 'ltr';
-  const display: ReaderDisplay = { paper: theme.value, direction: override ?? book.readingDirection, paired };
+  const { cjk } = useDeviceFormats();
+  const display: ReaderDisplay = { paper: theme.value, direction: override ?? book.readingDirection, paired, cjk };
   const initialDisplay = useRef<ReaderDisplay>(display);
   if (!surface.current) initialDisplay.current = display;
   const [initial, setInitial] = useState(book);
@@ -94,6 +95,13 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
   const previous = location && ('page' in location ? spread && spread.previous !== undefined : location.previous);
   const next = location && ('page' in location ? spread && spread.next !== undefined : location.next);
   const locked = busy || !!failed || progress.exiting || !!prompt || progress.confirm;
+  const appliedCjk = useRef(cjk);
+  useEffect(() => {
+    if (book.format === 'epub' && !locked && surface.current && appliedCjk.current !== cjk) {
+      appliedCjk.current = cjk;
+      repaint({ cjk });
+    }
+  }, [cjk, locked, book.format]);
   function turn(step: -1 | 1) {
     if (locked || drawer || turning.current || !(step > 0 ? next : previous) || !surface.current) return;
     turning.current = true;

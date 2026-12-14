@@ -46,7 +46,7 @@ with zipfile.ZipFile(root / "text.epub", "w") as archive:
             passages = "".join(f"<p>Passage {i}. The reader follows the numbered paragraphs across several pages.</p>"
                                for i in range(1, 81))
         archive.writestr(name, f"""<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{heading}</title></head>
-          <body><h1>{heading}</h1><p>MediaManager reader fixture</p>{passages}</body></html>""", compress_type=zipfile.ZIP_DEFLATED)
+          <body><h1>{heading}</h1><p>MediaManager <span xml:lang="ja">reader</span> <span lang="ko" style="font-family:monospace">fixture</span></p>{passages}</body></html>""", compress_type=zipfile.ZIP_DEFLATED)
 
 
 def rar_header(kind, flags, body=b""):

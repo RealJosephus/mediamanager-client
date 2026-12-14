@@ -52,7 +52,7 @@ async function open(format: SourceBookManifest['format'], position: number) {
     } };
   if (format === 'epub') {
     host.className = 'epub';
-    const epub = await openEpub(book, host, signal, () => {}, () => {});
+    const epub = await openEpub(book, host, signal, () => {}, () => {}, display);
     release = epub.close;
     contents(epub.toc, epub.direction);
     const view = epub.view as typeof epub.view & {
@@ -83,7 +83,7 @@ async function open(format: SourceBookManifest['format'], position: number) {
       const { paper, paired, direction } = display;
       host.dir = direction ?? epub.direction ?? 'ltr';
       host.style.background = readingColors(paper).paper;
-      epub.appearance(paper, false);
+      epub.appearance(paper, false, display.cjk);
       view.renderer.setAttribute('max-column-count', paired ? '2' : '1');
       view.renderer.setAttribute('max-inline-size', paired ? Math.floor(host.clientWidth / 2) + 'px' : '720px');
     }

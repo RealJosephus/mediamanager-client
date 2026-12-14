@@ -3,7 +3,7 @@ import test from 'node:test';
 import { workspaceIconIds } from '../../packages/plugin-sdk/src/index.ts';
 import { readingColors } from '../../packages/app-state/src/reading.ts';
 import {
-  chrome, folioVectors, icons, isIconName, mediaGrid, tileColumns, viewportClass, buildCssVariables, colors, contrastRatio, renderDesignTokenStylesheet, rounded, spacing, tvDesignTokens, typography,
+  chrome, folioVectors, icons, isIconName, mediaGrid, tileColumns, viewportClass, buildCssVariables, colors, contrastRatio, readerFontStack, renderDesignTokenStylesheet, rounded, spacing, tvDesignTokens, typography,
 } from '../../packages/design-tokens/src/index.ts';
 
 test('neutral dark, light, and sepia token pairs meet WCAG 2.1 AA contrast and video void zero-radius rules', () => {
@@ -34,6 +34,16 @@ test('neutral dark, light, and sepia token pairs meet WCAG 2.1 AA contrast and v
   assert.equal(tvDesignTokens.safeInsetX, spacing.tvSafeX);
   assert.equal(tvDesignTokens.safeInsetY, spacing.tvSafeY);
   assert.equal(tvDesignTokens.focusScale, 1.035);
+});
+
+test('reader defaults only use known regional font stacks, including inside book frames', () => {
+  const css = renderDesignTokenStylesheet();
+  for (const [region, glyphs] of Object.entries({ 'zh-CN': 'SC', 'zh-TW': 'TC', 'zh-HK': 'HK', 'ko-KR': 'KR', 'ja-JP': 'JP' })) {
+    const stack = readerFontStack(region);
+    assert.ok(stack.includes('Noto Serif CJK ' + glyphs));
+    assert.ok(css.includes('--mm-font-reader: ' + stack + ';'));
+  }
+  assert.equal(readerFontStack('ja-JP; color: red'), typography.readerSerif.fontFamily);
 });
 
 test('generates dark, light, sepia CSS variable blocks with reduced-motion guard', () => {

@@ -26,6 +26,17 @@ const EDITORIAL_SERIF_STACK =
   "'New York', 'Newsreader', 'Source Serif 4', 'Songti SC', 'STSong', 'Noto Serif CJK SC', Georgia, serif";
 const READER_SERIF_STACK =
   "'Source Serif 4', 'New York', 'Songti SC', 'STSong', 'Noto Serif CJK SC', Georgia, serif";
+
+export function readerFontStack(variant?: string) {
+  switch (variant) {
+    case 'zh-TW': return "'Source Serif 4', 'New York', 'Songti TC', 'Noto Serif CJK TC', Georgia, serif";
+    case 'zh-HK': return "'Source Serif 4', 'New York', 'Noto Serif CJK HK', 'Songti TC', 'Noto Serif CJK TC', Georgia, serif";
+    case 'ja-JP': return "'Source Serif 4', 'New York', 'Hiragino Mincho ProN', 'Noto Serif CJK JP', Georgia, serif";
+    case 'ko-KR': return "'Source Serif 4', 'New York', 'AppleMyungjo', 'Noto Serif CJK KR', Georgia, serif";
+    default: return READER_SERIF_STACK;
+  }
+}
+
 const LYRICS_STACK =
   "'SF Pro Display', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif";
 const TV_DISPLAY_STACK = "'SF Pro Display', 'Inter', -apple-system, 'PingFang SC', sans-serif";
@@ -462,9 +473,9 @@ export function renderDesignTokenStylesheet(): string {
     formatBlock(':root, [data-theme="dark"], [data-polarity="dark"]', buildCssVariables('dark')),
     formatBlock('[data-theme="light"], [data-polarity="light"]', buildCssVariables('light')),
     formatBlock('[data-theme="sepia"], [data-polarity="sepia"]', buildCssVariables('sepia')),
-    `html[data-cjk="zh-TW"], html[data-cjk="zh-HK"] {\n  --mm-font-sans: 'SF Pro Text', 'Inter', -apple-system, 'PingFang TC', 'Noto Sans CJK TC', system-ui, sans-serif;\n  --mm-font-display: 'SF Pro Display', 'Inter', -apple-system, 'PingFang TC', 'Noto Sans CJK TC', system-ui, sans-serif;\n  --mm-font-reader: 'Source Serif 4', 'New York', 'Songti TC', 'Noto Serif CJK TC', Georgia, serif;\n}`,
-    `html[data-cjk="ja-JP"] {\n  --mm-font-sans: 'SF Pro Text', 'Inter', -apple-system, 'Hiragino Sans', 'Noto Sans CJK JP', system-ui, sans-serif;\n  --mm-font-display: 'SF Pro Display', 'Inter', -apple-system, 'Hiragino Sans', 'Noto Sans CJK JP', system-ui, sans-serif;\n  --mm-font-reader: 'Source Serif 4', 'New York', 'Hiragino Mincho ProN', 'Noto Serif CJK JP', Georgia, serif;\n}`,
-    `html[data-cjk="ko-KR"] {\n  --mm-font-sans: 'SF Pro Text', 'Inter', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans CJK KR', system-ui, sans-serif;\n  --mm-font-display: 'SF Pro Display', 'Inter', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans CJK KR', system-ui, sans-serif;\n}`,
+    `html[data-cjk="zh-TW"], html[data-cjk="zh-HK"] {\n  --mm-font-sans: 'SF Pro Text', 'Inter', -apple-system, 'PingFang TC', 'Noto Sans CJK TC', system-ui, sans-serif;\n  --mm-font-display: 'SF Pro Display', 'Inter', -apple-system, 'PingFang TC', 'Noto Sans CJK TC', system-ui, sans-serif;\n  --mm-font-reader: ${readerFontStack('zh-TW')};\n}\nhtml[data-cjk="zh-HK"] {\n  --mm-font-reader: ${readerFontStack('zh-HK')};\n}`,
+    `html[data-cjk="ja-JP"] {\n  --mm-font-sans: 'SF Pro Text', 'Inter', -apple-system, 'Hiragino Sans', 'Noto Sans CJK JP', system-ui, sans-serif;\n  --mm-font-display: 'SF Pro Display', 'Inter', -apple-system, 'Hiragino Sans', 'Noto Sans CJK JP', system-ui, sans-serif;\n  --mm-font-reader: ${readerFontStack('ja-JP')};\n}`,
+    `html[data-cjk="ko-KR"] {\n  --mm-font-sans: 'SF Pro Text', 'Inter', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans CJK KR', system-ui, sans-serif;\n  --mm-font-display: 'SF Pro Display', 'Inter', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans CJK KR', system-ui, sans-serif;\n  --mm-font-reader: ${readerFontStack('ko-KR')};\n}`,
     `:root[data-spatial], [data-device="quest"] {\n  --mm-tap-target: ${chrome.spatialTarget}px;\n}`,
     `@media (prefers-reduced-motion: reduce) {\n  :root, [data-theme], [data-polarity] {\n    --mm-motion-press: 80ms linear;\n    --mm-motion-card: 80ms linear;\n    --mm-motion-card-lift: 80ms linear;\n    --mm-motion-sheet-in: 80ms linear;\n    --mm-motion-sheet-enter: 80ms linear;\n    --mm-motion-sheet-out: 80ms linear;\n    --mm-motion-sheet-exit: 80ms linear;\n    --mm-motion-crossfade: 80ms linear;\n  }\n}`,
   ].join('\n\n');

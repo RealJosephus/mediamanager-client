@@ -73,10 +73,24 @@ test('native EPUB follows the OPF spine, reflows XHTML runs and resumes within a
   for (const path of ['//host/p', '../../outside', 'file:///x', 'a%2fb']) assert.equal(memberPath('Book/page', path), undefined);
 });
 
+test('native EPUB text inherits language from the book, section and nearest valid passage', () => {
+  const xhtml = '<html xml:lang="zh-TW"><body><p>First<span lang="ja"><i>Second</i></span>' +
+    '<span xml:lang="ko-kr"><b lang="not_a_tag">Third</b></span>Fourth</p></body></html>';
+  assert.deepEqual(epubRuns('page.xhtml', xhtml, undefined, 'en-US').slice(0, 4), [
+    { text: 'First', language: 'zh-TW' }, { text: 'Second', language: 'ja', italic: true },
+    { text: 'Third', language: 'ko-KR', bold: true }, { text: 'Fourth', language: 'zh-TW' },
+  ]);
+  assert.deepEqual(epubRuns('page.xhtml', '<html><body>Text</body></html>', undefined, 'zh-Hant-HK'),
+    [{ text: 'Text', language: 'zh-Hant-HK' }]);
+  assert.equal(epubRuns('page.xhtml', '<p lang="invalid_tag">Text</p>', undefined, 'a'.repeat(65))[0]?.language, undefined);
+});
+
 test('native EPUB navigation follows EPUB3 and NCX links including publication direction and local fragment targets', async () => {
   const members = new Map([
     ['META-INF/container.xml', '<container><rootfile full-path="Book/package.opf"/></container>'],
-    ['Book/package.opf', '<package><manifest><item id="toc" properties="nav" href="toc.xhtml"/>' +
+    ['Book/package.opf', '<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">' +
+      '<dc:language>bad_tag</dc:language><dc:language> zh-hant-hk </dc:language></metadata>' +
+      '<manifest><item id="toc" properties="nav" href="toc.xhtml"/>' +
       '<item id="ncx" href="index.ncx"/><item id="text" href="part.xhtml"/></manifest>' +
       '<spine page-progression-direction="rtl" toc="ncx"><itemref idref="text"/></spine></package>'],
     ['Book/part.xhtml', '<html><body><p id="one">Page one</p></body></html>'],
@@ -88,6 +102,7 @@ test('native EPUB navigation follows EPUB3 and NCX links including publication d
     async name => members.get(name)!);
   const book = await read();
   assert.equal(book.direction, 'rtl');
+  assert.equal(book.language, 'zh-Hant-HK');
   assert.deepEqual(book.toc.map(c => [c.label, c.depth, c.section, c.fragment]), [['Intro', 0, 0, undefined], ['Part one', 1, 0, 'one']]);
   assert.deepEqual(epubRuns('Book/part.xhtml', members.get('Book/part.xhtml')!)[0], { anchor: 'one' });
   members.delete('Book/toc.xhtml');
