@@ -9,7 +9,8 @@ import type { SourceBookProgressInput } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTvOverlay } from '../useTvOverlay';
 import { Modal } from '../LocalizedModal';
-import { Animated, AppState, BackHandler, findNodeHandle, Platform, Pressable, Text, TextInput,
+import { Text } from '../LocalizedText';
+import { Animated, AppState, BackHandler, findNodeHandle, Platform, Pressable, TextInput,
   TVFocusGuideView, useTVEventHandler, useWindowDimensions, View, type PressableInstance } from 'react-native';
 import { Action } from '../Action';
 import { TVChoices } from '../PluginFields';

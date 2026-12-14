@@ -1,6 +1,7 @@
 import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { Text } from './LocalizedText';
+import { Animated, Easing, StyleSheet, View } from 'react-native';
 import type { CommentSession } from './danmaku-runtime';
 import { lineMetrics, windowSeconds, type TVComment } from './danmaku-timeline';
 import type { PlaybackState } from './VideoPlayer';

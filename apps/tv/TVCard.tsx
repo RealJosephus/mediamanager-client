@@ -2,7 +2,8 @@ import { cardKey, type CatalogCard } from '@mediamanager/app-state/home';
 import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import type { SourceCardShape } from '@mediamanager/plugin-sdk';
 import { useState, type Ref } from 'react';
-import { Image, Pressable, StyleSheet, Text, View, type PressableInstance } from 'react-native';
+import { Text } from './LocalizedText';
+import { Image, Pressable, StyleSheet, View, type PressableInstance } from 'react-native';
 import { Icon } from './Icon';
 
 export interface TVCardActions {

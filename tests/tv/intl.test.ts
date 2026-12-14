@@ -9,12 +9,18 @@ test('TV initializes the message catalog with only the platform date, number and
     assert.ok(Reflect.deleteProperty(Intl, key));
   }
   await import('../../apps/tv/intl.ts');
-  const { applyLocaleEnvironment, i18n, mediaLanguageName, message, textDirection, supportedLocaleCatalog } =
+  const { applyLocaleEnvironment, i18n, inferCjkFromTag, mediaLanguageName, message, textDirection, supportedLocaleCatalog } =
     await import('../../packages/i18n/src/index.ts');
   assert.deepEqual([Intl.DateTimeFormat, Intl.NumberFormat, Intl.Collator], builtins);
   assert.equal(new Intl.Locale('eng').language, 'en');
   assert.equal(textDirection('es-AR'), 'ltr');
   assert.equal(textDirection('he-IL'), 'rtl');
+  assert.equal(inferCjkFromTag('zh-Hant-HK'), 'zh-HK');
+  assert.equal(inferCjkFromTag('zh-Hans-HK'), 'zh-CN');
+  assert.equal(inferCjkFromTag('zh-Hant'), 'zh-TW');
+  assert.equal(inferCjkFromTag('ja'), 'ja-JP');
+  assert.equal(inferCjkFromTag('ko'), 'ko-KR');
+  assert.equal(inferCjkFromTag('es-AR'), undefined);
   for (const { value } of supportedLocaleCatalog) {
     await applyLocaleEnvironment({ uiLocale: value });
     assert.equal(i18n.resolvedLanguage, value);

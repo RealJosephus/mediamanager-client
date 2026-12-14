@@ -3,7 +3,8 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceLyricLine } from '@mediamanager/plugin-sdk';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { useCallback, useEffect, useMemo, useRef, type ComponentType } from 'react';
-import { Pressable, Text, TVTextScrollView, View, type ScrollViewProps } from 'react-native';
+import { Text } from './LocalizedText';
+import { Pressable, TVTextScrollView, View, type ScrollViewProps } from 'react-native';
 import { Action } from './Action';
 
 // The TV component forwards ScrollView props, which its generated declaration omits.

@@ -7,7 +7,8 @@ import { checkHostCapabilities, defaultValuesForSchema, pluginInputValues, schem
   type SourcePluginFieldValues, type VideoMaskDescriptor } from '@mediamanager/plugin-sdk';
 import { i18n } from '@mediamanager/i18n';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, Text, View, type PressableInstance } from 'react-native';
+import { Text } from './LocalizedText';
+import { ScrollView, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { Action } from './Action';
 import { PluginFields } from './PluginFields';

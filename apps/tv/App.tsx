@@ -5,8 +5,9 @@ import "./global.css";
 import { FlashList, type ListRenderItemInfo } from "@shopify/flash-list";
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Text } from './LocalizedText';
 import {
-  AppState, BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TVEventControl, TVFocusGuideView, useWindowDimensions, View, type ViewProps,
+  AppState, BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, TextInput, TVEventControl, TVFocusGuideView, useWindowDimensions, View, type ViewProps,
 } from "react-native";
 import { TVPhotoLightbox } from "./TVPhotoLightbox";
 import { Action } from "./Action";

@@ -4,7 +4,8 @@ import { formatPlaybackTime, inlineStep } from '@mediamanager/i18n';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import type { SourceChapter, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, findNodeHandle, Image, Pressable, type PressableInstance, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View } from 'react-native';
+import { Text } from './LocalizedText';
+import { AppState, BackHandler, findNodeHandle, Image, Pressable, type PressableInstance, StyleSheet, TVFocusGuideView, useTVEventHandler, View } from 'react-native';
 import { TVControlsActive } from './Action';
 
 const styles = StyleSheet.create({

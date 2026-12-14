@@ -2,7 +2,8 @@ import { inlineStep } from '@mediamanager/i18n';
 import { usePhotoViewer, type PhotoFeed } from '@mediamanager/app-state/photos';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef } from 'react';
-import { AppState, Image, Pressable, ScrollView, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View } from 'react-native';
+import { Text } from './LocalizedText';
+import { AppState, Image, Pressable, ScrollView, StyleSheet, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { Action } from './Action';
 

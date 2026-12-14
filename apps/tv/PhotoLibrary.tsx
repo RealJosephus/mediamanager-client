@@ -3,7 +3,8 @@ import type { ConnectionSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, Image, Pressable, StyleSheet, Text, TextInput, TVFocusGuideView, View } from 'react-native';
+import { Text } from './LocalizedText';
+import { BackHandler, Image, Pressable, StyleSheet, TextInput, TVFocusGuideView, View } from 'react-native';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { Action } from './Action';
 

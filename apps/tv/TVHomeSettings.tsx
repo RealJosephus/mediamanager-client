@@ -6,7 +6,8 @@ import type { useLocalePreferences, usePreference } from '@mediamanager/app-stat
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
-import { BackHandler, ScrollView, Text, TextInput, TVFocusGuideView, View } from 'react-native';
+import { Text } from './LocalizedText';
+import { BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { Action } from './Action';
 import { TVChoices } from './PluginFields';

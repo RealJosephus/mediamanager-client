@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, Text, TextInput, View } from 'react-native';
+import { Text } from './LocalizedText';
+import { ScrollView, TextInput, View } from 'react-native';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { LibraryMovie, LibraryStream } from '@mediamanager/app-state/library';

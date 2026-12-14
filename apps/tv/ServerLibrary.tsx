@@ -29,7 +29,8 @@ import type { ConnectionSlot } from '@mediamanager/host-core';
 import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
-import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View, type PressableInstance } from 'react-native';
+import { Text } from './LocalizedText';
+import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, TextInput, TVEventControl, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
 import { TVFolioAppIcon } from './Brand';
@@ -823,7 +824,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }
   return withMusic(<View className="flex-1 gap-4 bg-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
-      <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{heading}</Text>
+      <Text accessibilityRole="header" lang={discovery?.titleLanguage} className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{heading}</Text>
       {hub && !sources && !movie && !series && !discovery && <Action label={t('library:sources')} press={() => setSources(true)} />}
       <Action label={t('common:close')} preferred={!!discovery || !!login && !challenge}
         nextFocusDown={login && !challenge ? formEntry : undefined} press={() => { if (!backAction()) close(); }} />
@@ -934,7 +935,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       <ScrollView className="flex-1" contentContainerStyle={{ gap: 16, padding: 4 }}>
         <Text className="text-ink text-xl">{[discovery.cardServerName, discovery.year, t('library:metadataOnlyBadge')].filter(Boolean).join(' · ')}</Text>
         <Text className="text-secondary text-lg">{t('library:metadataOnlyNotice')}</Text>
-        {!!discovery.overview && <Text className="text-ink text-xl">{discovery.overview}</Text>}
+        {!!discovery.overview && <Text lang={discovery.overviewLanguage} className="text-ink text-xl">{discovery.overview}</Text>}
       </ScrollView>
     </View> : hub && <>
       <View className="flex-row flex-wrap gap-3">
@@ -970,7 +971,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           className="m-1 rounded-xl p-2 border-2 border-transparent focus:border-white">
           <View className="bg-stage rounded-lg aspect-[16/9] overflow-hidden">{item.poster && target === 'Cell'
             && <Image source={{ uri: item.poster }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />}</View>
-          <Text className="text-ink text-lg pt-1" numberOfLines={1}>{item.title}</Text>
+          <Text lang={item.merged?.titleLanguage} className="text-ink text-lg pt-1" numberOfLines={1}>{item.title}</Text>
         </Pressable>} />
     </>}
   </View>);

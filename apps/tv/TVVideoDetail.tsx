@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Image, Linking, Pressable, type PressableInstance, ScrollView, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
+import { Text } from './LocalizedText';
+import { Image, Linking, Pressable, type PressableInstance, ScrollView, StyleSheet, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
 import { Modal } from './LocalizedModal';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';

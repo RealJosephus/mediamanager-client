@@ -1,7 +1,8 @@
 import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import type { MaskPlan } from '@mediamanager/host-core/video-mask';
 import { useEffect, useMemo, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Text } from './LocalizedText';
+import { View } from 'react-native';
 import { nativeMaskConfiguration, type NativeMaskUpdate } from '../tauri/playback/foreground-mask';
 import { lineMetrics, type TVComment } from './danmaku-timeline';
 

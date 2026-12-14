@@ -1,7 +1,8 @@
 import { adjacentProgram, channelLabel, programTags, programTime, useGuideGrid, type LiveGuide, type Placement } from '@mediamanager/app-state/live-tv';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
-import { findNodeHandle, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type PressableInstance } from 'react-native';
+import { Text } from './LocalizedText';
+import { findNodeHandle, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type PressableInstance } from 'react-native';
 
 const laneHeight = 94, channelWidth = 240;
 const styles = StyleSheet.create({

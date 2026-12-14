@@ -199,12 +199,13 @@ export function createMediaCollator(collatorPreference?: string | null, uiLocale
 
 const explicitCjkVariants = new Set<CjkGlyphVariant>(['zh-CN', 'zh-TW', 'zh-HK', 'ja-JP', 'ko-KR']);
 
-function inferCjkFromTag(tag: string): CjkGlyphVariant | undefined {
+export function inferCjkFromTag(tag: string): CjkGlyphVariant | undefined {
   try {
     const parsed = new Intl.Locale(localeTag(tag));
     if (parsed.language === 'ja') return 'ja-JP';
     if (parsed.language === 'ko') return 'ko-KR';
     if (parsed.language === 'zh') {
+      if (parsed.script === 'Hans') return 'zh-CN';
       const region = (parsed.region ?? '').toUpperCase();
       if (region === 'HK' || region === 'MO') return 'zh-HK';
       const max = parsed.maximize();

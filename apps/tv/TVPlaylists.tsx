@@ -2,7 +2,8 @@ import { removalMessage, useMediaList, type ListProps } from '@mediamanager/app-
 import { useMessages } from '@mediamanager/i18n/react';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { FlashList } from '@shopify/flash-list';
-import { Image, Pressable, ScrollView, Text, TextInput, TVFocusGuideView, View } from 'react-native';
+import { Text } from './LocalizedText';
+import { Image, Pressable, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { Action } from './Action';

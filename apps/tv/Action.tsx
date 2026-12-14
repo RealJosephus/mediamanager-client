@@ -1,7 +1,8 @@
 import { colors, tvDesignTokens as tv, type IconName } from "@mediamanager/design-tokens";
 import { Icon } from "./Icon";
 import { createContext, useContext, type Ref } from "react";
-import { Pressable, StyleSheet, Text, View, type PressableInstance } from "react-native";
+import { Text } from './LocalizedText';
+import { Pressable, StyleSheet, View, type PressableInstance } from "react-native";
 
 export const TVControlsActive = createContext(true);
 

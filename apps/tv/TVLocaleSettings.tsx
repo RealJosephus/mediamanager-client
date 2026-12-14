@@ -9,7 +9,8 @@ import {
 } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { Text } from './LocalizedText';
+import { View } from 'react-native';
 import { Action } from './Action';
 import { TVChoices } from './PluginFields';
 

@@ -11,7 +11,8 @@ import { pluginInputValues, restoreSchemaValues, type DanmakuFilterRule, type Da
   type DanmakuMatches, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { File } from 'expo-file-system';
 import { memo, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Platform, ScrollView, Text, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
+import { Text } from './LocalizedText';
+import { Platform, ScrollView, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { Action } from './Action';
 import { canExportRules, canImportRules, exportRuleFile, importRuleFile, PluginFields } from './PluginFields';

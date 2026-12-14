@@ -34,7 +34,8 @@ export interface LocalePreferenceInputs extends TrackPreferences {
 }
 
 const observers = new Set<() => void>();
-let device = { formatLocale: resolveFormatLocale(), hourCycle: 'auto' as HourCyclePreference, collator: createMediaCollator() };
+let device = { formatLocale: resolveFormatLocale(), hourCycle: 'auto' as HourCyclePreference,
+  collator: createMediaCollator(), cjk: resolveCjkGlyphVariant() };
 function observeDevice(update: () => void) {
   observers.add(update);
   return () => { observers.delete(update); };
@@ -68,9 +69,10 @@ export function useAppliedLocales(preferences: LocalePreferenceInputs) {
     if (preferences.ready === false) return;
     const formatLocale = resolveFormatLocale(preferences.formatLocale, activeUi);
     const collator = createMediaCollator(preferences.collatorLocale, activeUi);
-    if (device.formatLocale !== formatLocale || device.hourCycle !== preferences.hourCycle ||
+    const cjk = resolveCjkGlyphVariant(preferences.cjkGlyphVariant, preferences.collatorLocale, activeUi);
+    if (device.formatLocale !== formatLocale || device.hourCycle !== preferences.hourCycle || device.cjk !== cjk ||
         device.collator.resolvedOptions().locale !== collator.resolvedOptions().locale) {
-      device = { formatLocale, hourCycle: preferences.hourCycle, collator };
+      device = { formatLocale, hourCycle: preferences.hourCycle, collator, cjk };
       for (const update of observers) update();
     }
     void applyLocaleEnvironment({
