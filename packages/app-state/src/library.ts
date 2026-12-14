@@ -141,11 +141,19 @@ export interface MergedCatalogEntry {
   allSources: MergedSourceRef[];
 }
 
+// Kept by the view, never persisted. Preserve each original provider ID set so
+// a later conflicting match can repartition an earlier group without data loss.
+export interface MergedBrowseCursor {
+  scope: string;
+  sources: { entries: CatalogCandidate[]; next: number | null; failed: boolean }[];
+}
+
 export interface MergedBrowseResult {
   entries: MergedCatalogEntry[];
   totalCountKnown: boolean;
   warnings: string[];
   nextOffset: number | null;
+  cursor?: MergedBrowseCursor;
 }
 
 interface SlotRuntime {
@@ -1838,7 +1846,7 @@ export function createLibraryHub(
     async browseMerged(
       domain: 'movie' | 'series',
       search = '',
-      browseOptions: { excludeUnreleased?: boolean; nowMs?: number; offset?: number; discoverySlotId?: string } = {},
+      browseOptions: { excludeUnreleased?: boolean; nowMs?: number; offset?: number; discoverySlotId?: string; cursor?: MergedBrowseCursor } = {},
     ): Promise<MergedBrowseResult> {
       const enabledRuntimes = priorityOrder
         .map(id => runtimes.get(id))
@@ -1851,19 +1859,21 @@ export function createLibraryHub(
         (discoverySlotId === undefined || !slot.playable && slot.slotId === discoverySlotId));
       if (discoverySlotId !== undefined && !activeRuntimes.length) throw new Error('unavailable');
 
-      const offset = typeof browseOptions.offset === 'number' && Number.isFinite(browseOptions.offset) && browseOptions.offset >= 0
+      const scope = JSON.stringify([domain, search, discoverySlotId, metadataLocale, lockRevision,
+        activeRuntimes.map(runtime => runtime.slot.slotId)]);
+      const previous = browseOptions.cursor?.scope === scope ? browseOptions.cursor.sources : undefined;
+      const start = !browseOptions.cursor && typeof browseOptions.offset === 'number' && Number.isFinite(browseOptions.offset) && browseOptions.offset >= 0
         ? Math.floor(browseOptions.offset) : 0;
-      const candidates: CatalogCandidate[] = [];
-      const warnings: string[] = [];
-      let nextOffset: number | null = null;
-
-      const settled = await Promise.allSettled(activeRuntimes.map(async runtime => {
+      const settled = await Promise.allSettled(activeRuntimes.map(async (runtime, index) => {
+        const prior = previous?.[index];
+        if (prior?.next === null) return prior;
+        const offset = prior?.next ?? start;
         const loader = domain === 'movie' ? runtime.session.browseMovies : runtime.session.browseSeries;
-        if (!loader) return { entries: [] as CatalogCandidate[], next: null as number | null };
+        if (!loader) return { entries: [], next: null, failed: false };
         const page = await catalogPage(runtime, domain, search, offset);
-        return {
-          next: page.next,
-          entries: page.entries.map((entry): CatalogCandidate => ({
+        const entries = new Map<string, CatalogCandidate>(prior?.entries.map(entry => [entry.itemId, entry]));
+        for (const entry of page.entries) {
+          entries.set(entry.id, {
             slotId: runtime.slot.slotId,
             itemId: entry.id,
             domain,
@@ -1877,26 +1887,22 @@ export function createLibraryHub(
             overview: entry.overview,
             posterUrl: entry.posterUrl,
             providerIds: entry.providerIds,
-          })),
-        };
+          });
+        }
+        const invalid = page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset);
+        return { entries: [...entries.values()], next: invalid ? null : page.next, failed: invalid };
       }));
 
-      settled.forEach((outcome, index) => {
-        const runtime = activeRuntimes[index]!;
-        if (outcome.status === 'fulfilled') {
-          candidates.push(...outcome.value.entries);
-          if (outcome.value.next !== null && (nextOffset === null || outcome.value.next < nextOffset)) {
-            nextOffset = outcome.value.next;
-          }
-        } else {
-          warnings.push(runtime.slot.serverName);
-        }
-      });
-
-      const merged = mergeCatalogEntries(candidates, {
+      if (activeRuntimes.some(runtime => runtimes.get(runtime.slot.slotId) !== runtime)) throw new Error('unavailable');
+      const sources = settled.map((outcome, index) => outcome.status === 'fulfilled' ? outcome.value
+        : { entries: previous?.[index]?.entries ?? [], next: null, failed: true });
+      const warnings = sources.flatMap((source, i) => source.failed ? [activeRuntimes[i]!.slot.serverName] : []);
+      const offsets = sources.flatMap(source => source.next === null ? [] : [source.next]);
+      const nextOffset = offsets.length ? Math.min(...offsets) : null;
+      const merged = mergeCatalogEntries(sources.flatMap(source => source.entries), {
         participatingSlotCount: activeRuntimes.length,
         hasPartialFailure: warnings.length > 0,
-        hasMorePages: nextOffset !== null || offset > 0,
+        hasMorePages: nextOffset !== null || start > 0,
       });
       const entries: MergedCatalogEntry[] = merged.groups.map(group => {
         const card = resolveCardPresentation(group, priorityOrder);
@@ -1942,7 +1948,8 @@ export function createLibraryHub(
         nowMs: browseOptions.nowMs,
         locale: collatorLocale,
       });
-      return { entries: sorted, totalCountKnown: merged.totalCountKnown, warnings, nextOffset };
+      return { entries: sorted, totalCountKnown: merged.totalCountKnown, warnings, nextOffset,
+        ...nextOffset !== null && { cursor: { scope, sources } } };
     },
 
     async resolveMergedEntry(entry: MergedCatalogEntry): Promise<MergedCatalogEntry> {

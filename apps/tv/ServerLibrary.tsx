@@ -4,7 +4,7 @@ import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { openTvGroup } from './group-connection';
 import { openPlaybackReceiver, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
-import type { DeviceTransport } from '@mediamanager/app-state/library';
+import type { DeviceTransport, MergedBrowseCursor } from '@mediamanager/app-state/library';
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
@@ -51,7 +51,7 @@ type TextInputHandle = ComponentRef<typeof TextInput>;
 type Inset = { paddingHorizontal: number; paddingVertical: number };
 type Shelf = 'movie' | 'series' | 'resume' | 'next';
 type Card = { key: string; id: string; title: string; kind: 'movie' | 'series' | 'episode'; slotId?: string; poster?: string; merged?: MergedCatalogEntry };
-type Catalog = { entries: Card[]; next: number | null };
+type Catalog = { entries: Card[]; next: number | null; cursor?: MergedBrowseCursor; warnings?: string[] };
 type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
 type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection };
 type Run = { queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
@@ -224,15 +224,15 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return () => cancelAnimationFrame(frame);
   }, [expanded, occupied, sync.visible]);
 
-  async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number): Promise<Catalog> {
+  async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number, cursor?: MergedBrowseCursor): Promise<Catalog> {
     if (kind === 'next') {
       const { entries, next } = await target.nextUp(offset, slotId || undefined);
       return { next, entries: entries.map(entry => ({ key: `${slotId}:${entry.id}`, id: entry.id, kind: 'episode',
         title: `${entry.seriesName} · ${entry.title}`, slotId: slotId || undefined })) };
     }
     if ((!slotId || overview?.landing === 'discovery') && kind !== 'resume') {
-      const result = await target.browseMerged(kind, term, { offset, discoverySlotId: slotId || undefined });
-      return { next: result.nextOffset, entries: result.entries.map(entry => ({ key: entry.key, id: entry.targetItemId,
+      const result = await target.browseMerged(kind, term, { cursor, discoverySlotId: slotId || undefined });
+      return { next: result.nextOffset, cursor: result.cursor, warnings: result.warnings, entries: result.entries.map(entry => ({ key: entry.key, id: entry.targetItemId,
         kind: entry.domain, title: entry.title, slotId: entry.targetSlotId, poster: entry.posterUrl, merged: entry })) };
     }
     const result = kind === 'series' ? await target.browseSeries(term, offset, slotId)
@@ -960,11 +960,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         className="bg-stage text-ink rounded-lg px-4 py-2 text-xl" onSubmitEditing={() => {
           if (query !== search.trim()) { focus.current = null; setCatalog(undefined); setQuery(search.trim()); }
         }} />}
+      {!!catalog?.warnings?.length && <Text className="text-secondary text-lg">{t('library:sourceUnavailable', { names: catalog.warnings.join(', ') })}</Text>}
       <FlashList data={catalog?.entries ?? []} numColumns={4} drawDistance={480} keyExtractor={entry => entry.key}
         ListEmptyComponent={catalog ? <Text className="text-secondary text-lg">{t('library:empty')}</Text> : undefined}
         ListFooterComponent={catalog?.next != null ? <Action label={t('library:loadMore')} press={() => {
           const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
-          void run(() => load(hub, shelf, slot ?? '', query, catalog.next!), page => setCatalog({ ...page,
+          void run(() => load(hub, shelf, slot ?? '', query, catalog.next!, catalog.cursor), page => setCatalog(catalog.cursor ? page : { ...page,
             entries: [...new Map([...catalog.entries, ...page.entries].map(entry => [entry.key, entry])).values()] }));
         }} /> : undefined}
         renderItem={({ item, target, index }) => <Pressable focusable={target === 'Cell'} accessibilityRole="imagebutton" accessibilityLabel={item.title}

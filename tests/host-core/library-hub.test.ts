@@ -937,6 +937,67 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   await hub.signOut();
 });
 
+test('merged windows page each plugin independently and reassess provider conflicts across page boundaries', async () => {
+  const reads: Record<string, number[]> = {};
+  const film = (id: string, tmdb: string, year: number, imdb?: string) => ({
+    id, title: id, year, overview: '', duration: 60, position: 0, providerIds: { tmdb, imdb },
+  });
+  type Page = { entries: ReturnType<typeof film>[]; next: number | null };
+  function source(name: string, playable: boolean, pages: Record<number, Page>): SourcePlugin {
+    reads[name] = [];
+    return {
+      manifest: { id: 'source-' + name, name, version: '1.0.0', slot: 'source', entry: 'source.mjs',
+        sourceCapabilities: playable ? ['catalog', 'playback'] : ['catalog', 'metadata'] },
+      async connect() {
+        return { serverId: name, serverName: name, playable,
+          async browseMovies(_search, offset) {
+            reads[name]!.push(offset);
+            const page = pages[offset];
+            if (!page) throw new Error('offline');
+            return page;
+          },
+          async signOut() {},
+        };
+      },
+    };
+  }
+  const plugins = [
+    source('discovery', false, {
+      0: { entries: [film('translation', '14', 2001)], next: 20 },
+      20: { entries: [film('another', '40', 2010)], next: null },
+    }),
+    source('home', true, {
+      0: { entries: [film('archive', '55', 1990)], next: 100 },
+      100: { entries: [film('playable', '14', 2001, 'tt123'), film('recent', '60', 2025)], next: 200 },
+      200: { entries: [film('conflicting', '14', 1997, 'tt567')], next: null },
+    }),
+    source('guest', true, { 0: { entries: [film('other', '40', 2010)], next: 7 } }),
+  ];
+  const hub = createLibraryHub(plugins, '1.0.0');
+  for (const { manifest } of plugins) await hub.connectSlot({ pluginId: manifest.id, values: {}, deviceId: 'player' });
+  const first = await hub.browseMerged('movie');
+  assert.ok(first.cursor);
+  assert.equal(first.entries.find(item => item.title === 'translation')?.playable, false);
+  const second = await hub.browseMerged('movie', '', { cursor: structuredClone(first.cursor) });
+  assert.ok(second.cursor);
+  assert.deepEqual(second.entries.map(item => [item.title, item.targetItemId]), [
+    ['recent', 'recent'], ['another', 'other'], ['translation', 'playable'], ['archive', 'archive'],
+  ]);
+  const last = await hub.browseMerged('movie', '', { cursor: second.cursor });
+  assert.equal(last.cursor, undefined);
+  assert.equal(last.nextOffset, null);
+  assert.equal(last.totalCountKnown, false);
+  assert.deepEqual(last.warnings, ['guest']);
+  const matches = last.entries.filter(item => item.providerIds.tmdb === '14');
+  assert.equal(matches.length, 2);
+  assert.deepEqual(matches.map(item => item.playableSources.length), [1, 1]);
+  assert.deepEqual(reads, { discovery: [0, 20], home: [0, 100, 200], guest: [0, 7] });
+  const changed = await hub.browseMerged('movie', 'another query', { cursor: first.cursor });
+  assert.deepEqual(changed.entries, first.entries);
+  assert.deepEqual(reads, { discovery: [0, 20, 0], home: [0, 100, 200, 0], guest: [0, 7, 0] });
+  await hub.signOut();
+});
+
 test('library hub seamlessly operates with an arbitrary third-party SourcePlugin without host code changes', async () => {
   const customPlugin: SourcePlugin = {
     manifest: {

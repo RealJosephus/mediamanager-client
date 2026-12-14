@@ -392,15 +392,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         if (active) { setSeries(detail); setSeasonId(season); setEpisodes(refreshed); }
       } else if (mergedView) {
         const domain = section === 'shows' ? 'series' : 'movie';
-        const warnings = new Set<string>();
-        let totalCountKnown = true;
-        const result = await refreshVisiblePages(async offset => {
-          const page = await worker.call('browseMerged', domain, domain === 'series' ? seriesSearch : search, { offset, discoverySlotId });
-          for (const warning of page.warnings) warnings.add(warning);
-          totalCountKnown &&= page.totalCountKnown;
-          return { entries: page.entries, next: page.nextOffset };
-        }, entry => entry.key, visibleRows, cancelled);
-        if (active) setMergedPage({ entries: result.entries, nextOffset: result.next, warnings: [...warnings], totalCountKnown });
+        const term = domain === 'series' ? seriesSearch : search;
+        let result = await worker.call('browseMerged', domain, term, { discoverySlotId });
+        while (active && result.cursor && result.entries.length < visibleRows) {
+          result = await worker.call('browseMerged', domain, term, { discoverySlotId, cursor: result.cursor });
+        }
+        if (active) setMergedPage(result);
       } else if (section === 'books') {
         if (!scopedSlotId) return;
         const result = await refreshVisiblePages(offset => worker.call('browseBooks', bookSearch, offset, scopedSlotId), rowId, visibleRows, cancelled);
@@ -591,19 +588,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   function browseMovies(query: string, offset = 0, resumeList = section === 'resume', targetSlotId = activeSlotId, useMerged = mergedMode) {
     if (!resumeList && (useMerged && hasMultipleSlots || discovery)) {
-      void run(active => active.call('browseMerged', 'movie', query, { offset, discoverySlotId }), result => {
+      void run(active => active.call('browseMerged', 'movie', query, { discoverySlotId, cursor: offset ? mergedPage?.cursor : undefined }), result => {
         setSearch(query); setSection('movies');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
         setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
-        setMergedPage(current => {
-          if (!offset || !current) return result;
-          const keys = new Set(current.entries.map(entry => entry.key));
-          return {
-            ...result,
-            warnings: [...new Set([...current.warnings, ...result.warnings])],
-            entries: current.entries.concat(result.entries.filter(entry => !keys.has(entry.key))),
-          };
-        });
+        setMergedPage(result);
       });
       return;
     }
@@ -622,19 +611,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   function browseShows(query: string, offset = 0, targetSlotId = activeSlotId, useMerged = mergedMode) {
     if (useMerged && hasMultipleSlots || discovery) {
-      void run(active => active.call('browseMerged', 'series', query, { offset, discoverySlotId }), result => {
+      void run(active => active.call('browseMerged', 'series', query, { discoverySlotId, cursor: offset ? mergedPage?.cursor : undefined }), result => {
         setSeriesSearch(query); setSection('shows');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
         setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
-        setMergedPage(current => {
-          if (!offset || !current) return result;
-          const keys = new Set(current.entries.map(entry => entry.key));
-          return {
-            ...result,
-            warnings: [...new Set([...current.warnings, ...result.warnings])],
-            entries: current.entries.concat(result.entries.filter(entry => !keys.has(entry.key))),
-          };
-        });
+        setMergedPage(result);
       });
       return;
     }
