@@ -94,7 +94,7 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
               ? <Action light={light} label={label(field)} press={() => selectSection(group.id)} />
               : <Text className="text-admin-ink text-lg">{label(field)}</Text>}
             {!Object.hasOwn(admin.changes(group), field.id) && <Text className="text-admin-secondary text-lg">{t('admin:hidden')}</Text>}
-            {admin.conflict && <View className="flex-row gap-3">
+            {admin.conflict && !admin.conflict.unavailable && <View className="flex-row gap-3">
               <Text className="flex-1 text-admin-ink text-xl">{t('admin:server')}{' · '}{privateValue(field, admin.view!.values[field.id])}</Text>
               <Text className="flex-1 text-admin-ink text-xl">{t('admin:draft')}{' · '}{privateValue(field, admin.draft[field.id])}</Text>
             </View>}

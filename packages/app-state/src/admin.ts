@@ -111,9 +111,12 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     setResult(undefined);
     try { await perform(view); return true; }
     catch (error) {
+      if (token !== lifetime.current) return false;
       const code = error instanceof Error ? error.message : 'request';
-      setError(code);
-      if (code === 'configuration-changed' && token === lifetime.current) await reconcile(view, submitted);
+      // Only announce a conflict with the matching snapshot and rebased draft.
+      // A failed refresh has no current server values to compare against.
+      if (code === 'configuration-changed') await reconcile(view, submitted);
+      else setError(code);
       return false;
     } finally {
       if (token === lifetime.current) { operation.current = false; setBusy(false); }

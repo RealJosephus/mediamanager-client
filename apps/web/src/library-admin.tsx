@@ -120,7 +120,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
               <button type="button" onClick={() => setSelectedSection(group.id)}>{text(field)}</button>}
             {!Object.hasOwn(admin.changes(group), field.id) && <p>{t('admin:hidden')}</p>}
             {field.kind === 'secret' && <span> · {t('admin:changed')}</span>}
-            {admin.conflict && field.kind !== 'secret' && <div className="admin-compare">
+            {admin.conflict && !admin.conflict.unavailable && field.kind !== 'secret' && <div className="admin-compare">
               <div>{t('admin:server')}<bdi>{summary(field, admin.view!.values[field.id])}</bdi></div>
               <div>{t('admin:draft')}<bdi>{summary(field, admin.draft[field.id])}</bdi></div>
             </div>}

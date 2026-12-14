@@ -280,6 +280,7 @@ for (const engine of [chromium, firefox, webkit]) {
 async function editAdminSchema(t, engine) {
   const player = await listen(t, await createPlayerServer());
   const token = 'schema-admin';
+  let conflictReads = 0;
   let encoding = { HardwareDecodingCodecs: ['h264'], TranscodingTempPath: '', Aliases: { name: 'first' },
     Filters: [{ enabled: true }], Concurrent: 1 };
   let storage = { instances: [], mounts: [{ path: '/media', instanceId: 'movies', streamDelivery: [] }] };
@@ -306,6 +307,8 @@ async function editAdminSchema(t, engine) {
         return json(200, storage);
       case '/System/Configuration/encoding':
         if (body) encoding = body;
+        // Let the save observe the conflict, then fail the first refresh.
+        if (!body && encoding.Concurrent === 7 && ++conflictReads === 2) return json(400, {});
         return json(200, encoding);
       case '/Environment/Drives': browsed.push('roots'); return json(200, [{ Type: 'Directory', Name: 'Media volume', Path: '/media' }]);
       case '/Environment/DirectoryContents':
@@ -392,11 +395,23 @@ async function editAdminSchema(t, engine) {
   await concurrent.fill('4');
   encoding.Concurrent = 7;
   await button('Apply changes').click();
+  const diff = page.locator('.admin-compare bdi');
+  await page.getByRole('alert').filter({ hasText: 'could not be refreshed' }).waitFor();
+  assert.equal(await concurrent.inputValue(), '4');
+  assert.equal(await diff.count(), 0);
+  assert.equal(await button('Keep my edits').count(), 0);
+  assert.equal(await button('Apply changes').count(), 0);
+  await button('Retry').click();
   await page.getByRole('alert').filter({ hasText: 'configuration changed' }).waitFor();
   assert.equal(await concurrent.inputValue(), '4');
-  const diff = page.locator('.admin-compare bdi');
   assert.deepEqual(await diff.allTextContents(), ['7', '4']);
   assert.equal(encoding.Concurrent, 7);
+  await button('Keep my edits').click();
+  encoding.Concurrent = 9;
+  await button('Apply changes').click();
+  await page.getByRole('alert').filter({ hasText: 'configuration changed' }).waitFor();
+  assert.deepEqual(await diff.allTextContents(), ['9', '4']);
+  assert.equal(encoding.Concurrent, 9);
   await button('Keep my edits').click();
   await button('Apply changes').click();
   await page.getByText('Changes saved.', { exact: true }).waitFor();
