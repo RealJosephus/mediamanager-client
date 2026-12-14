@@ -26,6 +26,7 @@ test('host packages and apps remain strictly protocol-neutral with zero hardcode
   const hostRoots = [
     join(repoRoot, 'packages', 'design-tokens', 'src'),
     join(repoRoot, 'packages', 'host-core', 'src'),
+    join(repoRoot, 'packages', 'plugin-sdk', 'src'),
     join(repoRoot, 'packages', 'sqlite-engine', 'src'),
     join(repoRoot, 'packages', 'sqlite-engine', 'schema'),
     join(repoRoot, 'packages', 'app-state', 'src'),
@@ -34,10 +35,15 @@ test('host packages and apps remain strictly protocol-neutral with zero hardcode
     join(repoRoot, 'apps', 'tv'),
     join(repoRoot, 'apps', 'tauri', 'desktop', 'src'),
     join(repoRoot, 'apps', 'tauri', 'mobile', 'src'),
+    join(repoRoot, 'apps', 'tauri', 'mobile', 'android'),
+    join(repoRoot, 'apps', 'tauri', 'mobile', 'ios'),
     join(repoRoot, 'apps', 'tauri', 'playback'),
   ];
 
-  const forbiddenTokens = /\b(source-mediamanager|source-jellyfin|source-emby|source-tmdb|source-bilibili|danmaku-dandanplay|mask-mediapipe-selfie|shader-pack|standard-playback-filters|zipdepth|web-browser|jellyfin|emby|dandanplay|x-stream-strip-mode|x-connect-usertoken|misaka_danmu|serverKind|server_kind|sourceMediaManager|sourceJellyfin|sourceEmby|sourceTmdb)\b/i;
+  const plugins = await readdir(join(repoRoot, 'packages', 'plugins'), { withFileTypes: true });
+  const ids = plugins.filter(entry => entry.isDirectory()).map(entry => entry.name.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'));
+  const forbiddenIds = new RegExp('\\b(?:' + ids.join('|') + ')\\b', 'i');
+  const forbiddenTokens = /\b(jellyfin|emby|bilibili|youtube|dandanplay|x-stream-strip-mode|x-connect-usertoken|misaka_danmu|serverKind|server_kind|sourceMediaManager|sourceJellyfin|sourceEmby|sourceTmdb|sourceBilibili|sourceYoutube)\b/i;
   const forbiddenPluginImport = /packages\/plugins\/[a-z0-9-]+/i;
   const forbiddenNativeControls = /<select\b|type=['"]checkbox['"]/i;
   const forbiddenPreReleaseMigration = /user_version|001-vertical|002-multi/i;
@@ -46,9 +52,10 @@ test('host packages and apps remain strictly protocol-neutral with zero hardcode
     for (const file of await collectFiles(root)) {
       const rel = relative(repoRoot, file).replaceAll('\\', '/');
       if (rel.startsWith('apps/tauri/')) {
-        if (!rel.endsWith('.rs') || rel.includes('/tests/')) continue;
+        if (!/\.(rs|kt|swift|m|mm)$/.test(rel) || rel.includes('/tests/')) continue;
       } else if (!/\.(ts|tsx|js|mjs|json|sql)$/.test(file)) continue;
       const content = await readFile(file, 'utf8');
+      assert.equal(forbiddenIds.test(content), false, 'Plugin identity in host file: ' + rel);
 
       assert.equal(forbiddenTokens.test(content), false, `Protocol/plugin name leak in host file: ${rel}`);
       assert.equal(forbiddenPluginImport.test(content), false, `Hardcoded plugin directory import in host file: ${rel}`);
