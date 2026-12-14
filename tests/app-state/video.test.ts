@@ -13,9 +13,11 @@ test('playback recovery keeps plain identities and only offers a declared server
   const abr = { ...automatic, deliveryKind: 'rendition' } as const;
   const transcode = { ...automatic, id: 'server-auto', deliveryKind: 'transcode' } as const;
   const stream = { playMethod: 'DirectPlay', qualities: [abr, transcode] };
-  assert.equal(retryTranscode(stream), transcode);
+  assert.equal(retryTranscode(stream, playbackFailure('media-format')), transcode);
+  for (const reason of ['media-http-403', 'media-http-429', 'forbidden', 'unauthorized', 'playback-limit', 'expired'])
+    assert.equal(retryTranscode(stream, playbackFailure(reason)), undefined);
   for (const patch of [{ qualities: [abr] }, { playMethod: 'Transcode' }, { protectedContent: true }, { isLive: true }])
-    assert.equal(retryTranscode({ ...stream, ...patch }), undefined);
+    assert.equal(retryTranscode({ ...stream, ...patch }, playbackFailure('media-open')), undefined);
 });
 
 test('stream statistics distinguish the active server fallback from measured savings', () => {

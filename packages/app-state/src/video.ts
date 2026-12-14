@@ -18,8 +18,10 @@ export function diagnosticId(value: unknown) {
   return typeof value === 'string' && /^(?:[A-Za-z0-9_-]{1,128}|bitrate:[1-9]\d{0,9})$/.test(value) ? value : undefined;
 }
 
-export function retryTranscode(stream: { playMethod: string; qualities: readonly QualityOption[]; protectedContent?: boolean; isLive?: boolean }) {
+export function retryTranscode(stream: { playMethod: string; qualities: readonly QualityOption[]; protectedContent?: boolean; isLive?: boolean }, failure: PlaybackFailure) {
   if (stream.playMethod === 'Transcode' || stream.isLive || stream.protectedContent) return;
+  if (failure !== 'library:playError' && failure !== 'library:unsupported' &&
+      failure !== 'player:decoderFailed' && failure !== 'diagnostics:networkFailed') return;
   return stream.qualities.find(option => option.deliveryKind === 'transcode' && option.auto && !option.original);
 }
 

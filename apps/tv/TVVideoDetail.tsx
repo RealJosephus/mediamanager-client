@@ -19,7 +19,10 @@ import type { openLibrary } from './library';
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type Item = LibraryMovie | LibrarySeries;
 type Open = (card: SourceMediaCard) => void;
-export type VideoIssue = { stage: string; retry(): void; skip?(): void };
+export type VideoIssue = {
+  stage: string; retry(): void; skip?(): void; transcode?(): void;
+  problem?: ReturnType<typeof import('@mediamanager/app-state/video').playbackFailure>;
+};
 type Common = {
   hub: Hub; busy: boolean; context?: SourceDisplaySettings; error: string; close(): void;
   insets: { paddingHorizontal: number; paddingVertical: number }; name?: string; related: Open;
@@ -62,10 +65,13 @@ function Panel({ title, children, close }: { title: string; children: ReactNode;
 
 export function VideoFailure({ issue, close }: { issue: VideoIssue; close(): void }) {
   const t = useMessages();
-  return <Panel close={close} title={t(issue.stage === 'parts' ? 'library:partsUnavailable' :
+  const problem = issue.problem;
+  return <Panel close={close} title={problem ? typeof problem === 'string' ? t(problem) : t('diagnostics:mediaHttp', problem)
+    : t(issue.stage === 'parts' ? 'library:partsUnavailable' :
     issue.stage === 'intros' ? 'library:introsUnavailable' : 'library:playError')}>
-    <View className="flex-row gap-4">
+    <View className="flex-row flex-wrap gap-4">
       <Action primary label={t('common:retry')} press={issue.retry} />
+      {issue.transcode && <Action label={t('library:tryTranscode')} press={issue.transcode} />}
       {issue.skip && <Action label={t(issue.stage === 'parts' ? 'library:playHere' : 'library:noIntro')} press={issue.skip} />}
     </View>
   </Panel>;

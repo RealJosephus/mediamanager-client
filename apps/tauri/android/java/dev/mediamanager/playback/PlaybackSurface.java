@@ -503,6 +503,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 state = new JSONObject(snapshot(player));
             }
             catch (IllegalStateException error) {
+                // Changing the video surface cannot resolve a refused HTTP request.
+                if (error.getMessage() != null && error.getMessage().startsWith("media-http-")) throw error;
                 if (tvOutput == null || !tvOutput.automaticDirect()) throw error;
                 restoreGpu();
             }

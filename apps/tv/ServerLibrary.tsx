@@ -8,7 +8,7 @@ import type { DeviceTransport, MergedBrowseCursor } from '@mediamanager/app-stat
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
-import { deviceVideoOptions, firstSeasonId, followingEpisode, hasWatchHistory, resolveEpisodeSource, resolveVideoStep, resumeAt,
+import { deviceVideoOptions, firstSeasonId, followingEpisode, hasWatchHistory, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
   useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVVideoDetail, VideoFailure, type VideoIssue } from './TVVideoDetail';
 import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
@@ -444,6 +444,31 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             return () => { if (session.transport === receive) session.transport = undefined; };
           } : undefined,
           restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex,
+          failed(reason) {
+            if (session.stopped || playerRef.current !== session || !mounted.current) return;
+            session.stopped = true;
+            const state = session.seen ?? { time: position, duration: target.duration, paused: true, ended: false };
+            const problem = playbackFailure(reason);
+            const transcode = target.protectedContent ? undefined : retryTranscode(stream, problem);
+            void run(async () => {
+              const tracks = await session.readTracks?.().catch(() => undefined);
+              try { await report(hub, session, 'stop', state, async () => tracks ?? {}); }
+              finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
+              return tracks;
+            }, tracks => {
+              if (receiver) {
+                setError(typeof problem === 'string' ? t(problem) : t('diagnostics:mediaHttp', problem));
+                return;
+              }
+              const retry = (quality = resume.quality) => {
+                setIssue(undefined);
+                void play(queue, target, state.time, { ...resume, quality,
+                  audioStreamIndex: tracks?.audio ?? resume.audioStreamIndex ?? stream.audioIndex,
+                  subtitleStreamIndex: tracks?.subtitle ?? resume.subtitleStreamIndex });
+              };
+              setIssue({ stage: 'playback', problem, retry: () => retry(), transcode: transcode ? () => retry(transcode) : undefined });
+            });
+          },
           async switchStream(change, delays, levels) {
             if (session.stopped || !session.seen || playerRef.current !== session) return;
             const quality = stream.qualities.find(entry => entry.id === (change.qualityId ?? stream.selectedQualityId));

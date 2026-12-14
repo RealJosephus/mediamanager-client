@@ -61,6 +61,10 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
         } catch (error: Exception) {
             setAwake(false)
             playbackError = error.message ?: "Cannot read playback state"
+            if (playbackError?.startsWith("media-") == true) {
+                return org.json.JSONObject().put("time", 0).put("duration", 0).put("paused", true)
+                    .put("ended", false).put("error", playbackError).toString()
+            }
             throw error
         }
         if (includeStatistics) {

@@ -215,6 +215,18 @@ final class TVPlaybackView: ExpoView {
     }
 
     func state(includeStatistics: Bool) throws -> String {
+        do {
+            return try currentState(includeStatistics: includeStatistics)
+        } catch {
+            // Return decoder status codes in the state just like Android.
+            // Expo can wrap a thrown NSError in a platform-specific sentence.
+            guard let failure, failure.hasPrefix("media-") else { throw error }
+            let state: [String: Any] = ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false, "error": failure]
+            return String(decoding: try JSONSerialization.data(withJSONObject: state), as: UTF8.self)
+        }
+    }
+
+    private func currentState(includeStatistics: Bool) throws -> String {
         if let failure {
             updateIdleTimer(playing: false)
             throw playbackError(failure)

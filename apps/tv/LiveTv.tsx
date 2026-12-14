@@ -1,4 +1,5 @@
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
+import { playbackFailure } from '@mediamanager/app-state/video';
 import { channelLabel, guideSections, programTags, programTime, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { i18n } from '@mediamanager/i18n';
@@ -195,7 +196,7 @@ function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId
   const position = recording?.position ?? 0;
   onClose.current = close;
   const [network, setNetwork] = useState<NetworkPlayback>();
-  const [error, setError] = useState<'library:recordingError' | 'library:livePlaybackError' | 'library:tunerBusy' | 'library:playbackLimit'>();
+  const [error, setError] = useState<ReturnType<typeof playbackFailure> | 'library:recordingError'>();
   useEffect(() => {
     let active = true, stopped = false, started = false, lastReport = 0;
     let id: string | undefined, previous: PlaybackState | undefined;
@@ -210,8 +211,8 @@ function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId
       stop();
       if (active) {
         setNetwork(undefined);
-        const code = reason instanceof Error ? reason.message : '';
-        setError(code === 'playback-limit' ? 'library:playbackLimit' : recording ? 'library:recordingError' : code === 'tuner-busy' ? 'library:tunerBusy' : 'library:livePlaybackError');
+        const problem = playbackFailure(reason, !recording);
+        setError(problem === 'library:playError' && recording ? 'library:recordingError' : problem);
       }
     }
     const supported = ['application/vnd.apple.mpegurl'];
@@ -241,7 +242,9 @@ function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId
   }, [hub, slotId, channel.id, position, recording]);
   if (network) return <VideoPlayer item={{ uri: network.stream.url, name: 'name' in channel ? channel.name : channel.title }} network={network} insets={insets} close={close} />;
   return <View style={insets} className="flex-1 bg-canvas gap-3">
-    <Text accessibilityRole={error ? 'alert' : 'header'} className="text-ink text-xl">{t(error ?? 'library:loading')}</Text>
+    <Text accessibilityRole={error ? 'alert' : 'header'} className="text-ink text-xl">
+      {typeof error === 'object' ? t('diagnostics:mediaHttp', error) : t(error ?? 'library:loading')}
+    </Text>
     <Action preferred label={t('library:guideBack')} press={close} />
   </View>;
 }

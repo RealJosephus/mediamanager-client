@@ -92,6 +92,7 @@ const server = createServer(async (req, res) => {
   if (path === `Videos/${movieId}/stream` || audio.has(song)) {
     if (query.get('ApiKey') !== token) return json(401, {});
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, {});
+    if (!song && movieRevision === 1) return json(403, { Message: 'Private fixture reason' });
     if (song && (query.get('Static') !== 'true' || query.get('MediaSourceId') !== song ||
         query.get('PlaySessionId') !== sessions.get(song).id)) return json(400, {});
     const bytes = audio.get(song) ?? video;

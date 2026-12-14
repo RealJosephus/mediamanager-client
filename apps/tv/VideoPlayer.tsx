@@ -85,7 +85,7 @@ export interface NetworkPlayback {
   bindTransport?(receive: (command: import('@mediamanager/app-state/library').DeviceTransport) => void): () => void;
   comments?: CommentMedia;
   group?: GroupPlayback;
-  failed?(): void;
+  failed?(reason?: unknown): void;
   stream: LibraryStream;
   refreshStream?(id: string, deadline: number): Promise<LibraryStream>;
   position: number;
@@ -148,7 +148,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
       if (!active) return;
       active = false;
       setNetwork(undefined);
-      if (network.failed) network.failed();
+      if (network.failed) network.failed('expired');
       else close.current();
     };
     const cancel = watchStreamLease(network.stream, network.refreshStream, next => {
@@ -489,7 +489,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           void remoteOpen.current.catch(() => undefined);
         } else if (active) {
           setPollError(playbackFailureText(reason, !!network));
-          network?.failed?.();
+          network?.failed?.(reason);
         }
       } finally {
         reading = false;

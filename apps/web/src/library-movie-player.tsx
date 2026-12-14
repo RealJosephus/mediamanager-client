@@ -245,12 +245,11 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       const problem = playbackFailure(reason, live);
       // Discard the signed stream, decoder and session before allowing a retry.
       // The details sheet must survive an asynchronous error or lease expiry.
-      const canRetry = !group && !live && !movie.protectedContent && (problem === 'library:playError'
-        || problem === 'library:unsupported' || problem === 'player:decoderFailed' || problem === 'diagnostics:networkFailed');
+      const canRetry = !group && !live && !movie.protectedContent;
       setFailure({ position: time, audioStreamIndex: stream && active.player
         ? trackSelection(active.player, stream, active.rewind).audio : options.audioStreamIndex ?? stream?.audioIndex,
         mediaSourceId: diagnosticId(stream?.mediaSourceId), selectedQualityId: diagnosticId(stream?.selectedQualityId),
-        playMethod: stream?.playMethod, transcode: canRetry && stream ? retryTranscode(stream) : undefined });
+        playMethod: stream?.playMethod, transcode: canRetry && stream ? retryTranscode(stream, problem) : undefined });
       setError(problem);
       setPhase('stopping'); setImmersive(false);
       group?.failed();

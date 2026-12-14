@@ -14,7 +14,14 @@ function session(item, id) {
 }
 
 assert.equal(requests.filter(request => request.path === 'Users/AuthenticateByName').length, 1, 'The same account must survive restart');
-const decisions = requests.filter(r => r.path === 'Items/' + '2'.repeat(32) + '/PlaybackInfo');
+const [denied, ...decisions] = requests.filter(r => r.path === 'Items/' + '2'.repeat(32) + '/PlaybackInfo');
+assert.equal(denied.direct, true);
+assert.equal(denied.position, 320000000);
+assert.equal(decisions[0].position, denied.position);
+assert.notEqual(denied.session, decisions[0].session);
+const deniedRead = requests.find(r => r.path === 'Videos/' + '2'.repeat(32) + '/stream' && r.status === 403);
+assert.ok(requests.indexOf(denied) < requests.indexOf(deniedRead) && requests.indexOf(deniedRead) < requests.indexOf(decisions[0]));
+assert.equal(requests.some(r => r.path.startsWith(start) && r.session === denied.session), false, 'A refused open must not mark the movie as watched');
 assert.deepEqual(decisions.map(r => [r.direct, r.bitrate]), [[true, 2147483647], [false, 720000], [true, 2147483647]]);
 assert.equal(new Set(decisions.map(r => r.session)).size, 3);
 const [movie, transcode, original] = decisions.map(r => session('Network television', r.session));
