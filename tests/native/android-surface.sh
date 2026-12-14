@@ -31,15 +31,6 @@ await writeFile(out + '/assets/viewport.html', '<!doctype html><meta name="viewp
 JS
 ffmpeg -v error -f lavfi -i 'color=lime:s=128x72:r=8:d=30' -f lavfi -i 'color=magenta:s=128x72:r=8:d=30' \
   -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact -y "$out/assets/colors.mkv"
-# Short white markers identify the paused frames at 0 and 40 seconds. A jump
-# to the next keyframe otherwise leaves the entire background unchanged.
-ffmpeg -v error -f lavfi -i 'color=lime:s=256x144:r=30:d=30' -f lavfi -i 'color=magenta:s=256x144:r=30:d=30' \
-  -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=60' -i tests/native/android-app/tv-captions.ass \
-  -filter_complex "concat=n=2:v=1:a=0,drawbox=x=208:y=56:w=32:h=32:color=white:t=fill:enable='lt(n,3)+between(n,1197,1202)'[v]" \
-  -map '[v]' -map 2:a -map 3:s -map 2:a -threads 1 -c:v libx264 -preset ultrafast \
-  -profile:v baseline -bf 0 -g 30 -c:a:0 aac -c:a:1 ac3 -ac:a:1 2 -c:s ass -disposition:s:0 default -fflags +bitexact -map_metadata -1 \
-  -attach /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf -metadata:s:t:0 mimetype=application/x-truetype-font \
-  -y "$out/assets/tv-colors.mkv"
 cp /usr/share/doc/fonts-dejavu-core/copyright "$out/assets/DejaVuSans-LICENSE"
 python3 - "$out/spatial-captions.ass" <<'PY'
 from pathlib import Path
@@ -50,10 +41,19 @@ for x, glyph in zip((40, 104, 168), ("A", "\u6f22", "\u5b57")):
                f"{{\\an7\\pos({x},68)\\fnsans-serif\\fs24}}{glyph}\n")
 Path(sys.argv[1]).write_text(script, encoding="utf-8")
 PY
-# The fixture has four simultaneous ASS packets and a sparse second cue. Keep them
-# beside their video frames, and omit attachments to exercise Android system fonts.
-ffmpeg -v error -i "$out/assets/tv-colors.mkv" -i "$out/spatial-captions.ass" \
-  -map 0:v:0 -map 0:a:0 -map 1:s:0 -c copy -disposition:s:0 default -max_interleave_delta 0 -map_metadata -1 -y "$out/assets/spatial-captions.mkv"
+# Mark frames at 0 and 40 seconds only on the TV seek fixture. The spatial
+# test scans every movie pixel for contamination from the caption surface.
+# Keep its four simultaneous ASS packets beside the matching video frames
+# and omit attachments to exercise Android system fonts.
+ffmpeg -v error -y -f lavfi -i 'color=lime:s=256x144:r=30:d=30' -f lavfi -i 'color=magenta:s=256x144:r=30:d=30' \
+  -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=60' -i tests/native/android-app/tv-captions.ass -i "$out/spatial-captions.ass" \
+  -filter_complex "concat=n=2:v=1:a=0,split[spatial][tv];[tv]drawbox=x=208:y=56:w=32:h=32:color=white:t=fill:enable='lt(n,3)+between(n,1197,1202)'[marked]" \
+  -map '[marked]' -map 2:a -map 3:s -map 2:a -threads 1 -c:v libx264 -preset ultrafast \
+  -profile:v baseline -bf 0 -g 30 -c:a:0 aac -c:a:1 ac3 -ac:a:1 2 -c:s ass -disposition:s:0 default -fflags +bitexact -map_metadata -1 \
+  -attach /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf -metadata:s:t:0 mimetype=application/x-truetype-font \
+  "$out/assets/tv-colors.mkv" \
+  -map '[spatial]' -map 2:a -map 4:s -threads 1 -c:v libx264 -preset ultrafast -profile:v baseline -bf 0 -g 30 \
+  -c:a aac -c:s ass -disposition:s:0 default -max_interleave_delta 0 -map_metadata -1 -fflags +bitexact "$out/assets/spatial-captions.mkv"
 ffprobe -v error -show_entries packet=stream_index,pts_time -of csv=p=0 "$out/assets/spatial-captions.mkv" |
   awk -F, '$1 == 0 { video = $2 }
     $1 == 2 { cues++; if ($2 < video - 0.1 || $2 > video + 0.1) {
