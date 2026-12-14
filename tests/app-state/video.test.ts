@@ -3,6 +3,22 @@ import test from 'node:test';
 import { displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
+import { mediaFailureCode, playbackFailure, playbackFailureText } from '../../packages/app-state/src/video.ts';
+
+test('playback errors separate server refusals from decoder failures without exposing a URL or reason phrase', () => {
+  assert.deepEqual(playbackFailure(new Error('media-http-403')), { status: '403' });
+  assert.deepEqual(playbackFailure('plugin rejected: media-http-503'), { status: '503' });
+  assert.equal(playbackFailure('media-http-200'), 'library:playError');
+  assert.equal(playbackFailure('media-video-output'), 'diagnostics:videoFailed');
+  assert.equal(playbackFailure('media-format'), 'library:unsupported');
+  assert.equal(playbackFailure(new Error('forbidden')), 'library:forbidden');
+  assert.equal(playbackFailure(new Error('unauthorized')), 'library:expired');
+  assert.equal(playbackFailure('expired'), 'diagnostics:streamExpired');
+  assert.equal(mediaFailureCode('media-http-403 reason'), undefined);
+  assert.equal(mediaFailureCode('https://example.test/?token=media-http-401'), undefined);
+  assert.doesNotMatch(playbackFailureText(new Error('https://example.test/?token=private'), true), /token|private/);
+  assert.match(playbackFailureText(new Error('media-http-429'), true), /HTTP 429/);
+});
 
 test('technical details localize ISO languages while keeping track names and transport identifiers intact', async t => {
   const original = i18n.language;

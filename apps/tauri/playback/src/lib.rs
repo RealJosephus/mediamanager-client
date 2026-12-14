@@ -38,6 +38,7 @@ pub struct NativePlayer<S> {
     music_from: Cell<Option<u64>>,
     mask_assets: Option<foreground_mask::MaskAssets>,
     pending_error: RefCell<Option<String>>,
+    opening_http_status: Cell<Option<u16>>,
     shader_files: RefCell<Option<tempfile::TempDir>>,
     shaders_active: Cell<bool>,
     shader_frame_ready: Cell<bool>,
@@ -293,6 +294,7 @@ impl<S> NativePlayer<S> {
             music_from: Cell::new(None),
             mask_assets: None,
             pending_error: RefCell::new(None),
+            opening_http_status: Cell::new(None),
             shader_files: RefCell::new(None),
             shaders_active: Cell::new(false),
             shader_frame_ready: Cell::new(false),
@@ -356,6 +358,10 @@ impl<S> NativePlayer<S> {
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         unsafe {
             mpv::mpv_request_log_messages(core.as_ptr(), c"v".as_ptr());
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        unsafe {
+            mpv::mpv_request_log_messages(core.as_ptr(), c"warn".as_ptr());
         }
         check(unsafe { mpv::mpv_initialize(core.as_ptr()) })?;
         Ok(player)
@@ -1020,8 +1026,21 @@ impl<S> NativePlayer<S> {
             }
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             self.read_shader_adapter(event);
+            if event.event_id == mpv::mpv_event_id_MPV_EVENT_LOG_MESSAGE
+                && self.track_revision.get() == 0
+            {
+                let log = unsafe { &*event.data.cast::<mpv::mpv_event_log_message>() };
+                let prefix = unsafe { CStr::from_ptr(log.prefix) }.to_bytes();
+                if prefix.starts_with(b"ffmpeg")
+                    && let Ok(text) = unsafe { CStr::from_ptr(log.text) }.to_str()
+                    && let Some(code) = opening_http_status(text)
+                {
+                    self.opening_http_status.set(Some(code));
+                }
+            }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_START_FILE {
                 *error_slot = None;
+                self.opening_http_status.set(None);
                 self.set_track_revision(0);
                 let start = unsafe { &*event.data.cast::<mpv::mpv_event_start_file>() };
                 self.playlist_entry.set(start.playlist_entry_id);
@@ -1033,6 +1052,7 @@ impl<S> NativePlayer<S> {
                 );
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_FILE_LOADED {
+                self.opening_http_status.set(None);
                 self.set_track_revision(NEXT_TRACK_REVISION.fetch_add(1, Ordering::Relaxed));
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_SEEK {
@@ -1046,8 +1066,19 @@ impl<S> NativePlayer<S> {
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_END_FILE {
                 self.set_track_revision(0);
                 let end = unsafe { &*event.data.cast::<mpv::mpv_event_end_file>() };
+                let http_status = self.opening_http_status.take();
                 if end.reason == mpv::mpv_end_file_reason_MPV_END_FILE_REASON_ERROR {
-                    *error_slot = Some(mpv::mpv_error_str(end.error).to_owned());
+                    *error_slot = Some(match end.error {
+                        mpv::mpv_error_MPV_ERROR_LOADING_FAILED => http_status
+                            .map(|code| format!("media-http-{code}"))
+                            .unwrap_or_else(|| "media-open".to_owned()),
+                        mpv::mpv_error_MPV_ERROR_UNKNOWN_FORMAT
+                        | mpv::mpv_error_MPV_ERROR_UNSUPPORTED
+                        | mpv::mpv_error_MPV_ERROR_NOTHING_TO_PLAY => "media-format".to_owned(),
+                        mpv::mpv_error_MPV_ERROR_AO_INIT_FAILED => "media-audio-output".to_owned(),
+                        mpv::mpv_error_MPV_ERROR_VO_INIT_FAILED => "media-video-output".to_owned(),
+                        _ => "media-decoder".to_owned(),
+                    });
                 }
             }
         }
@@ -1120,6 +1151,24 @@ impl<S> NativePlayer<S> {
             ended,
         }
     }
+}
+
+// Read the transport diagnostic only while opening. Never retain or forward
+// the text, which can include a signed media URL or server-provided reason.
+fn opening_http_status(message: &str) -> Option<u16> {
+    let line = message.trim_start();
+    let transport = line
+        .strip_prefix("http: ")
+        .or_else(|| line.strip_prefix("https: "))
+        .unwrap_or(line);
+    let status = transport
+        .strip_prefix("HTTP error ")?
+        .split_ascii_whitespace()
+        .next()?;
+    if status.len() != 3 {
+        return None;
+    }
+    status.parse().ok().filter(|n| (400..=599).contains(n))
 }
 
 impl<S> Drop for NativePlayer<S> {

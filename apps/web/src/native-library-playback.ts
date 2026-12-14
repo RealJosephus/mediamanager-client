@@ -1,5 +1,6 @@
 import { playbackLevels, type LevelController, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { alignMusicDecoder } from '@mediamanager/app-state/music-playback';
+import { mediaFailureCode } from '@mediamanager/app-state/video';
 import { invoke } from '@tauri-apps/api/core';
 import { nativeRenditions, separateVideoRenditions } from '@mediamanager/app-state/renditions';
 import { nativeMovieStage, runNative } from './native-stage';
@@ -128,8 +129,8 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
     async function readStatus() {
       const previous = status;
       status = await invoke<NativePlaybackStatus>('playback_status');
-      if (status.networkPlaybackFailed || (movie.expiresAtMs !== undefined && Date.now() >= movie.expiresAtMs))
-        throw new Error('Playback authorization ended');
+      if (movie.expiresAtMs !== undefined && Date.now() >= movie.expiresAtMs) throw new Error('expired');
+      if (status.networkPlaybackFailed) throw new Error('media-open');
       const revision = status.trackRevision;
       const values = status.levels && { ...status.levels, rate: movie.isLive || movie.groupTransport ? undefined : status.levels.rate };
       if (!revision || !values) levels = undefined;
@@ -179,7 +180,7 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
     async function open(url?: string) {
       signal.throwIfAborted();
       if (movie.expiresAtMs !== undefined && (!Number.isSafeInteger(movie.expiresAtMs) || Date.now() >= movie.expiresAtMs))
-        throw new Error('Playback authorization ended');
+        throw new Error('expired');
       if (movie.local) await invoke('open_downloaded', { key: movie.local });
       else await invoke('open_network', { media: { url, title: movie.title, seconds: movie.startTime, paused: true,
         protectedContent: movie.protectedContent, headsetMovie: grant, mediaReferrer: movie.mediaReferrer,
@@ -191,7 +192,7 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
         if (status.trackRevision && status.trackRevision === tracks.revision) return;
         await delay(signal, 100);
       } while (performance.now() < deadline);
-      throw new Error('Playback did not open');
+      throw new Error('media-open');
     }
     function selected(kind: TrackKind) {
       return tracks.tracks.find(track => track.kind === kind && track.selected)?.id ?? -1;
@@ -218,14 +219,16 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
         return !!status.immersiveActive;
       });
     }
+    function reportFailure(reason: unknown) {
+      if (!closed && !signal.aborted) onError(mediaFailureCode(reason) ??
+        (reason instanceof Error && reason.message === 'expired' ? 'expired' : 'playback'));
+    }
     function headsetClock() {
-      void refresh().catch(() => { if (!closed && !signal.aborted) onError('playback'); });
+      void refresh().catch(reportFailure);
     }
     function poll() {
       timer = window.setTimeout(() => {
-        void refresh().then(() => { if (!closed && !signal.aborted) poll(); }, () => {
-          if (!closed && !signal.aborted) onError('playback');
-        });
+        void refresh().then(() => { if (!closed && !signal.aborted) poll(); }, reportFailure);
       }, 200);
     }
     const split = separateVideoRenditions({ ...movie, qualities: movie.qualities ?? [], selectedQualityId: movie.selectedQualityId ?? '' },

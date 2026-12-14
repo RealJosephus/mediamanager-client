@@ -5,6 +5,7 @@ import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
+import { playbackFailure } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
@@ -70,8 +71,8 @@ interface StartOptions {
   position?: number; paused?: boolean; quality?: QualityOption; audioStreamIndex?: number;
   restore?: { tracks: ReturnType<typeof trackSelection>; levels?: PlaybackLevels };
 }
-type PlayerError = 'library:playbackLimit' | 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError'
-  | 'library:livePlaybackError' | 'library:tunerBusy' | 'library:liveTapToPlay';
+type PlayerError = ReturnType<typeof playbackFailure> | 'library:reportError' | 'library:tapToPlay' | 'library:trackError'
+  | 'library:outputError' | 'library:liveTapToPlay';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
 
 function selectedStream(tracks: { tracks: readonly { id: number; index?: number }[]; selected(): number }, indices: readonly number[]) {
@@ -272,7 +273,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         const expire = () => {
           if (signal.aborted) return;
           group?.failed();
-          setError(live ? 'library:livePlaybackError' : 'library:playError');
+          setError('diagnostics:streamExpired');
           void finish();
         };
         const releaseLease = watchStreamLease(stream, (id, deadline) => source.call('refreshStream', id, deadline), next => {
@@ -296,11 +297,11 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         await source.call('update', stream.id, 'opening', 0, true);
         if (signal.aborted) return;
       }
-      let failed = false;
-      const playbackFailed = () => {
+      let failed: string | undefined;
+      const playbackFailed = (code = 'playback') => {
         if (signal.aborted) return;
         group?.failed();
-        failed = true; setError(live ? 'library:livePlaybackError' : 'library:playError');
+        failed = code; setError(playbackFailure(code, live));
         if (active.player && live) {
           void stop().catch(() => {}).finally(() => { if (mounted.current) setPhase('idle'); });
         } else if (active.player) void finish();
@@ -340,7 +341,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         }, () => { if (!signal.aborted) setError('library:trackError'); });
         signal.addEventListener('abort', active.rewind.cancel, { once: true });
       }
-      if (failed) throw new Error('playback');
+      if (failed) throw new Error(failed);
       if (stream.preferredTier && player.renditions && !player.renditions.videoQualityIds) {
         const match = matchingTier(player.renditions.options, stream.preferredTier);
         if (match) await player.renditions.select(match.id).catch(() => {});
@@ -396,7 +397,13 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         for (const event of ['play', 'pause', 'timeupdate', 'durationchange', 'seeked'])
           video.addEventListener(event, () => { if (video === player.video) sample(event === 'seeked'); }, options);
         video.addEventListener('ended', () => { if (video === player.video) complete(); }, options);
-        video.addEventListener('error', () => { if (video === player.video) playbackFailed(); }, options);
+        video.addEventListener('error', () => {
+          if (video !== player.video) return;
+          const code = video.error?.code;
+          playbackFailed(code === MediaError.MEDIA_ERR_NETWORK ? 'media-open'
+            : code === MediaError.MEDIA_ERR_DECODE ? 'media-decoder'
+            : code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ? 'media-format' : 'playback');
+        }, options);
       }
       function sample(immediate = false) {
         if (signal.aborted) return;
@@ -437,10 +444,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       }
       else {
         group?.failed();
-        const code = reason instanceof Error ? reason.message : '';
-        setError(code === 'playback-limit' ? 'library:playbackLimit'
-          : live ? (code === 'tuner-busy' ? 'library:tunerBusy' : 'library:livePlaybackError')
-          : code === 'unsupported' ? 'library:unsupported' : 'library:playError');
+        setError(playbackFailure(reason, live));
         await stop().catch(() => {});
       }
       if (mounted.current) setPhase('idle');
@@ -549,9 +553,11 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />
     </>} />;
   const message = error ?? (player?.nativeDisplay?.headsetViewFailed ? 'library:playError' : undefined);
-  const alert = message && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>{t(message)}</p>;
+  const alert = message && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>
+    {typeof message === 'string' ? t(message) : t('diagnostics:mediaHttp', message)}
+  </p>;
   const diagnosticSummary = message && [
-    `Code: ${message.replace(/^library:/, '')}`,
+    'Code: ' + (typeof message === 'string' ? message.replace(/^(library|diagnostics|player):/, '') : 'HTTP ' + message.status),
     `Slot: ${movie.slotId}`,
     `Item: ${movie.id}`,
     version ? `Version: ${version}` : undefined,

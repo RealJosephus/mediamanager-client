@@ -20,6 +20,7 @@ type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
+  'diagnostics:mediaHttp': ["status"],
   'transfer:steps': ['code', 'minutes', 'url'],
   'diagnostics:channels': ['count'],
   'extensions:prompt': ['name'],

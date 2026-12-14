@@ -7,6 +7,39 @@ import { usePreference, type PreferenceStore } from './preferences.ts';
 
 export type VideoClient = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'videoExtras'>;
 export type Preselection = { audio?: number; subtitle?: number };
+
+// Native bridges reject with strings or Errors. A transport diagnostic must
+// never expose a server reason phrase, request headers or the media URL.
+export function mediaFailureCode(reason: unknown) {
+  const raw = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : '';
+  return /(?:^|: )(media-(?:http-[45]\d\d|open|format|audio-output|video-output|decoder))$/.exec(raw)?.[1];
+}
+
+export function playbackFailure(reason: unknown, live = false) {
+  const code = mediaFailureCode(reason) ?? (reason instanceof Error ? reason.message : reason);
+  if (typeof code === 'string' && /^media-http-[45]\d\d$/.test(code)) return { status: code.slice(-3) };
+  switch (code) {
+    case 'unauthorized': return 'library:expired';
+    case 'forbidden': return 'library:forbidden';
+    case 'playback-limit': return 'library:playbackLimit';
+    case 'tuner-busy': return 'library:tunerBusy';
+    case 'unsupported': case 'media-format': return 'library:unsupported';
+    case 'expired': return 'diagnostics:streamExpired';
+    case 'media-open': case 'request': return 'diagnostics:networkFailed';
+    case 'media-audio-output': return 'diagnostics:audioFailed';
+    case 'media-video-output': return 'diagnostics:videoFailed';
+    case 'media-decoder': return 'player:decoderFailed';
+    default: return live ? 'library:livePlaybackError' : 'library:playError';
+  }
+}
+
+export function playbackFailureText(reason: unknown, network: boolean) {
+  const code = mediaFailureCode(reason);
+  if (!code) return message('player:playbackFailed');
+  if (!network && code === 'media-open') return message('diagnostics:documentUnavailable');
+  const failure = playbackFailure(code);
+  return typeof failure === 'string' ? message(failure) : message('diagnostics:mediaHttp', failure);
+}
 export function useVideoPreferences(store: PreferenceStore | null | undefined, television: boolean) {
   const cinema = usePreference(store, 'cinema_mode', 'false');
   const poster = usePreference(store, television ? 'detail_poster_tv' : 'detail_poster', television ? 'false' : 'true');

@@ -11,6 +11,7 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
+import { playbackFailureText } from '@mediamanager/app-state/video';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
@@ -487,7 +488,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
             !!network.stream.protectedContent, network.stream.mediaReferrer ?? '', network.stream.sourcePluginId ?? '');
           void remoteOpen.current.catch(() => undefined);
         } else if (active) {
-          setPollError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));
+          setPollError(playbackFailureText(reason, !!network));
           network?.failed?.();
         }
       } finally {
@@ -583,7 +584,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         refreshClock.current?.();
       })
       .catch(reason => {
-        if (handle === surface.current) setCommandError(reason instanceof Error && reason.message ? reason.message : t('player:playbackFailed'));
+        if (handle === surface.current) setCommandError(playbackFailureText(reason, !!network));
       });
   }, [t, wakeOsd]);
 
@@ -696,7 +697,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       </>}
       {!compactAudio && <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>}
     </View>
-    {error && <Text accessibilityRole="alert" className="text-osd">{t('player:playbackFailed')}</Text>}
+    {error && <Text accessibilityRole="alert" className="text-osd">{error}</Text>}
   </View>;
 
   return <View className="flex-1 bg-black">

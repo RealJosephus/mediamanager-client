@@ -250,6 +250,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       const code = reason instanceof Error ? reason.message : '';
       if (operation.current === token) setError(t(code === 'identity-mismatch' ? 'library:differentIdentity' : code === 'unauthorized' ? login ? 'library:loginError' : 'library:expired'
         : code === 'playback-limit' ? 'library:playbackLimit'
+        : code === 'forbidden' ? 'library:forbidden'
+        : code === 'unsupported' ? 'library:unsupported'
         : code === 'stop-failed' ? 'library:disableSourceFailed'
         : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
         : code === 'device-sign-in-unavailable' ? 'library:deviceSignInUnavailable' : 'library:requestError'));
