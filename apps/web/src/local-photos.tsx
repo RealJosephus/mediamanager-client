@@ -4,6 +4,7 @@ import { localPhoto } from '@mediamanager/libmedia-custom/local-library';
 import { useMessages } from '@mediamanager/i18n/react';
 import { Icon } from './icon';
 import { Modal } from './modal';
+import { ChoiceMenu } from './selection-controls';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import './local-photos.css';
 
@@ -107,11 +108,9 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
       <div className="local-photo-actions">
         <input type="search" aria-label={t('player:searchPhotos')} placeholder={t('player:searchPhotos')} value={query}
           onChange={event => search(event.currentTarget.value)} />
-        {collection.folders.length > 0 && <select aria-label={t('player:photoFolders')} value={folder}
-          onChange={event => setFolder(event.currentTarget.value)}>
-          <option value="">{t('player:allPhotos')}</option>
-          {collection.folders.map(path => <option key={path} value={path} dir="auto">{path}</option>)}
-        </select>}
+        {collection.folders.length > 0 && <ChoiceMenu<string> label={t('player:photoFolders')} hideLabel value={folder}
+          choices={[{ value: '', label: t('player:allPhotos') }, ...collection.folders.map(path => ({ value: path, label: path }))]}
+          onChange={setFolder} />}
       </div>
       <PhotoGrid entries={slides} root={root} select={select} />
     </Modal>}

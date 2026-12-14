@@ -11,7 +11,9 @@ dialog.modal.local-photo-album {
   margin-block-end: 18px;
 }
 .local-photo-actions h2 { flex: 1; margin: 0; min-width: 7em; }
-.local-photo-actions :is(input, select) { flex: 1 1 220px; width: 0; min-width: 0; max-width: 100%; min-height: 44px; }
+.local-photo-actions :is(input, .choice-menu) { flex: 1 1 220px; width: 0; min-width: 0; max-width: 100%; min-height: 44px; }
+.local-photo-actions .choice-trigger { width: 100%; max-width: 100%; justify-content: space-between; }
+.local-photo-actions .choice-trigger span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .local-photo-grid {
   display: grid;
   gap: clamp(8px, 1.5vw, 16px);

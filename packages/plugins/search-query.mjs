@@ -10,7 +10,7 @@ import { cardPage } from './presentation-cards.mjs';
 /** @type {Record<Group, string>} */
 const types = { movies: 'Movie', series: 'Series', episodes: 'Episode', persons: 'Person', studios: 'Studio',
   artists: 'MusicArtist', albums: 'MusicAlbum', songs: 'Audio', books: 'Book,AudioBook', videos: 'Video,MusicVideo',
-  channels: 'TvChannel', programs: 'Program' };
+  photos: 'Photo,PhotoAlbum', channels: 'TvChannel', programs: 'Program' };
 
 /** @param {View[]} views @param {boolean} live @param {boolean} variant @param {boolean} recent @returns {Search} */
 export function searchable(views, live, variant, recent) {
@@ -23,6 +23,7 @@ export function searchable(views, live, variant, recent) {
   if (groups.length) groups.push('persons', 'studios');
   if (mixed || available.has('music')) groups.push('artists', 'albums', 'songs');
   if (mixed || available.has('books') || available.has('audiobooks')) groups.push('books');
+  if (mixed || available.has('photos') || available.has('home-videos')) groups.push('photos');
   if (mixed || available.has('home-videos') || available.has('music-videos')) groups.push('videos');
   if (live && available.has('live-tv')) groups.push('channels', 'programs');
   return { groups, empty: recent ? 'recent' : variant ? 'none' : 'suggestions', shortTermHint: variant };
@@ -64,6 +65,10 @@ export async function searchItems({ variant, userId, query, search, hideMissing,
       if (variant) params.set('GroupProgramsBySeries', 'true');
     }
   }
-  const page = cardPage(await get(path + '?' + params), offset, limit, value => map(value, kind));
+  const page = cardPage(await get(path + '?' + params), offset, limit, value => {
+    const card = map(value, kind);
+    if (group === 'photos' && card?.kind !== 'photo' && card?.kind !== 'photo-album') return;
+    return card;
+  });
   return term ? page : { ...page, next: null };
 }

@@ -334,6 +334,28 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
 }
 
 for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
+  test(name + ' searches photo libraries and keeps album navigation separate from live photo clips', async () => {
+    const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Pictures', CollectionType: 'photos' }],
+      pager(path, query) {
+        assert.equal(path, 'Users/' + user + '/Items');
+        assert.equal(query.get('SearchTerm'), 'spring');
+        assert.equal(query.get('IncludeItemTypes'), 'Photo,PhotoAlbum');
+        assert.equal(query.get('StartIndex'), '4');
+        assert.equal(query.get('Limit'), '4');
+        return Response.json({ Items: [
+          { Id: a, Name: 'Spring', Type: 'PhotoAlbum', IsFolder: true },
+          { Id: b, Name: 'Spring lake', Type: 'Photo', MediaType: 'Photo' },
+          { Id: episode, Name: 'Spring lake', Type: 'Photo', MediaType: 'Video' },
+          { Id: show, Name: 'Spring lake', Type: 'Video' },
+        ], TotalRecordCount: 12 });
+      } });
+    const model = await session.presentation!({ television: false });
+    assert.ok(model.search?.groups.includes('photos'));
+    const page = await session.searchCatalog!(model.revision, { group: 'photos', text: ' spring ', offset: 4, limit: 4 });
+    assert.deepEqual(page.entries.map(item => [item.kind, item.id]), [['photo-album', a], ['photo', b]]);
+    assert.equal(page.next, 8);
+  });
+
   test(name + ' preserves the still image identity, page offset and available exposure data', async () => {
     const still = { Id: a, Name: 'Lake', Type: 'Photo', CameraMake: 'Camera', CameraModel: 'Model', Latitude: 45,
       Longitude: 2, DateCreated: '2021-01-05T05:23:00Z', ShutterSpeed: -1, ExposureTime: 2, Aperture: 0,

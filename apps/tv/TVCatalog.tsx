@@ -40,9 +40,13 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets }: { rout
   const scope = useSearchScope(hub, home.scope.slots, true, search);
   const accounts = search ? home.accounts.filter(row => scope.selected.includes(row.slot.slotId)) : home.accounts;
   const groups = [...new Set(accounts.flatMap(a => a.model.search?.groups ?? []))];
-  const currentGroup = group && groups.includes(group) ? group : undefined;
   const local = search && scope.selected.includes(localSearchId);
   const [cache, setCache] = useState<(CachedMedia & { kind: MediaKind })[]>([]);
+  if (local) {
+    if (cache.some(item => item.kind === 'video') && !groups.includes('videos')) groups.push('videos');
+    if (cache.some(item => item.kind === 'photo') && !groups.includes('photos')) groups.push('photos');
+  }
+  const currentGroup = group && groups.includes(group) ? group : undefined;
   const [playing, play] = useState<(typeof cache)[number]>();
   useEffect(() => {
     if (!local) return;
@@ -50,7 +54,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets }: { rout
     catch { setCache([]); fail(true); }
   }, [local]);
   const identifiers = search ? catalogIdentifiers(term, plugins) : undefined;
-  const matches = term && local && !identifiers ? cache.filter(item => (!currentGroup || currentGroup === 'videos' && item.kind === 'video') &&
+  const matches = term && local && !identifiers ? cache.filter(item => (!currentGroup || currentGroup === (item.kind === 'video' ? 'videos' : 'photos')) &&
     item.name.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
   const pages = useCatalogPages(hub, home, route, { tab, sort, descending, filters, group: identifiers ? 'videos' : currentGroup,
     text: identifiers ? undefined : term, identifiers, limit: 48, letter,
@@ -110,8 +114,8 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets }: { rout
         {matches.map(item => <Action label={item.name} key={item.uri} press={() => play(item)} />)}
       </ScrollView>}
       {!!term && !identifiers && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
-        <Action label={t('catalog:all')} checked={!group} press={() => choose(undefined)} />
-        {groups.map(key => <Action key={key} label={t(`catalog:${key}` as const)} checked={group === key} press={() => choose(key)} />)}
+        <Action label={t('catalog:all')} checked={!currentGroup} press={() => choose(undefined)} />
+        {groups.map(key => <Action key={key} label={t(`catalog:${key}` as const)} checked={currentGroup === key} press={() => choose(key)} />)}
       </ScrollView>}
       {!term && history.length > 0 && pages.entries.length > 0 && <Action label={t('catalog:clearHistory')} press={() => void clearHistory()} />}
     </> : <>

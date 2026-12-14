@@ -78,10 +78,8 @@ test('opens local albums, releases object URLs and finds individual photos witho
     await writeFile(join(root, folder, 'Sea.png'), buffer);
   }
   await page.getByLabel('Media folder').setInputFiles(root);
-  const folders = album.getByRole('combobox', { name: 'Photo folders' });
-  await folders.waitFor();
-  const east = await folders.locator('option').filter({ hasText: /East$/ }).getAttribute('value');
-  await folders.selectOption(east);
+  await album.getByRole('button', { name: 'Photo folders All photos' }).click();
+  await page.getByRole('option', { name: /East$/ }).click();
   assert.equal(await album.locator('[data-slide]').count(), 1);
   await album.getByRole('button', { name: 'Sea.png' }).click();
   await visible('Sea.png');
