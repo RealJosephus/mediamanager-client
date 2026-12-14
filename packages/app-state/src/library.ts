@@ -4,9 +4,10 @@ import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
 import { defaultQualitySettings, parseQualityDefaults, playbackTier, preferredSeparateVideo,
   type QualityDefaults, type QualityNetwork } from './quality-preferences.ts';
 import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
+import { videoCandidate, videoGroup } from './catalog-merge.ts';
 import {
   canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries,
-  normalizeProviderIds, providerIdsCompatible, resolveCardPresentation,
+  normalizeProviderIds, providerIdsCompatible,
   resolveDetailTarget, resolveStreamDeliveryRoute, sortByLatestRelease,
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
 } from '@mediamanager/host-core';
@@ -1877,22 +1878,7 @@ export function createLibraryHub(
         const page = await catalogPage(runtime, domain, search, offset);
         const entries = new Map<string, CatalogCandidate>(prior?.entries.map(entry => [entry.itemId, entry]));
         for (const entry of page.entries) {
-          entries.set(entry.id, {
-            slotId: runtime.slot.slotId,
-            itemId: entry.id,
-            domain,
-            playable: runtime.slot.playable,
-            title: entry.title,
-            episodeOrder: entry.episodeOrder,
-            titleLanguage: entry.titleLanguage,
-            overviewLanguage: entry.overviewLanguage,
-            year: entry.year,
-            premiereDate: entry.premiereDate,
-            latestEpisodeAiredAt: entry.latestEpisodeAiredAt,
-            overview: entry.overview,
-            posterUrl: entry.posterUrl,
-            providerIds: entry.providerIds,
-          });
+          entries.set(entry.id, videoCandidate(entry, domain, runtime.slot));
         }
         const invalid = page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset);
         return { entries: [...entries.values()], next: invalid ? null : page.next, failed: invalid };
@@ -1909,45 +1895,7 @@ export function createLibraryHub(
         hasPartialFailure: warnings.length > 0,
         hasMorePages: nextOffset !== null || start > 0,
       });
-      const entries: MergedCatalogEntry[] = merged.groups.map(group => {
-        const card = resolveCardPresentation(group, priorityOrder);
-        const detail = resolveDetailTarget(group, priorityOrder);
-        const cardRuntime = runtimes.get(card.slotId);
-        const toRef = (source: CatalogCandidate): MergedSourceRef => {
-          const rt = runtimes.get(source.slotId);
-          return {
-            slotId: source.slotId,
-            pluginId: rt?.slot.pluginId ?? '',
-            serverName: rt?.slot.serverName ?? source.slotId,
-            username: rt?.slot.username,
-            title: source.title,
-            ...source.episodeOrder && { episodeOrder: source.episodeOrder },
-            itemId: source.itemId,
-            playable: source.playable,
-          };
-        };
-        return {
-          key: group.key,
-          domain,
-          title: card.title,
-          titleLanguage: card.titleLanguage,
-          overviewLanguage: card.overview ? card.overviewLanguage : detail.target.overviewLanguage,
-          year: card.year ?? detail.target.year,
-          premiereDate: card.premiereDate ?? detail.target.premiereDate,
-          latestEpisodeAiredAt: card.latestEpisodeAiredAt ?? detail.target.latestEpisodeAiredAt,
-          overview: card.overview || detail.target.overview || '',
-          posterUrl: card.posterUrl ?? detail.target.posterUrl,
-          providerIds: group.providerIds,
-          cardSlotId: card.slotId,
-          cardServerName: cardRuntime?.slot.serverName ?? card.slotId,
-          targetSlotId: detail.target.slotId,
-          targetItemId: detail.target.itemId,
-          playable: !detail.metadataOnlyFallback,
-          metadataOnlyFallback: detail.metadataOnlyFallback,
-          playableSources: detail.playableAlternatives.map(toRef),
-          allSources: group.sources.map(toRef),
-        };
-      });
+      const entries = merged.groups.map(group => videoGroup(group, priorityOrder, id => runtimes.get(id)?.slot));
 
       const sorted = sortByLatestRelease(entries, {
         excludeUnreleased: browseOptions.excludeUnreleased ?? true,

@@ -388,6 +388,22 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
 }
 
 for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
+  test(name + ' keeps the series order and external identity on search cards', async () => {
+    const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Shows', CollectionType: 'tvshows' }],
+      pager(_path, query) {
+        assert.ok(query.get('Fields')?.split(',').includes('ProviderIds'));
+        return Response.json({ Items: [
+          { Id: a, Name: 'Winter', Type: 'Series', DisplayOrder: 'dvd', ProviderIds: { Tvdb: '123' } },
+          { Id: b, Name: 'Spring', Type: 'Series', ProviderIds: { Tvdb: '234', TmdbEpisodeGroup: 'spring' } },
+        ], TotalRecordCount: 2 });
+      } });
+    const model = await session.presentation!({ television: false });
+    const page = await session.searchCatalog!(model.revision, { group: 'series', text: 'in', offset: 0, limit: 48 });
+    assert.deepEqual(page.entries.map(item => [item.kind, item.providerIds?.tvdb, item.episodeOrder]), [
+      ['series', '123', { kind: 'dvd' }], ['series', '234', { kind: 'group', id: 'spring' }],
+    ]);
+  });
+
   test(name + ' searches photo libraries and keeps album navigation separate from live photo clips', async () => {
     const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Pictures', CollectionType: 'photos' }],
       pager(path, query) {

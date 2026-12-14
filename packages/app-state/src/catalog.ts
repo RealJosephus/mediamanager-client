@@ -1,6 +1,7 @@
 import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { appendCards, cardKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
+import { mergeVideoCards } from './catalog-merge.ts';
 
 type Folder = { id: string; title: string };
 export type LibraryRoute = {
@@ -202,12 +203,13 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
         known.set(cardKey(entry), entry);
       }
     }
-    const entries = [...known.values()];
+    const cards = [...known.values()];
+    const entries = targets.length > 1 ? mergeVideoCards(cards, home.scope.slots.map(slot => slot.slotId)) : cards;
     return { entries, pending, failed, previous, more };
   }, [pages, sources]);
-  const [random, shuffle] = useState<{ key: string; entries: CatalogCard[] }>();
+  const [random, shuffle] = useState<{ key: string; original: CatalogCard[]; entries: CatalogCard[] }>();
   const only = targets.length === 1 ? pages.get(targets[0]!.id) : undefined;
-  const mixed = random?.key === key && random.entries.length === result.entries.length;
+  const mixed = random?.key === key && random.original === result.entries;
   const first = targets[0];
   const parents = folderAncestors(route, first?.view);
   useEffect(() => {
@@ -216,7 +218,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     if (target) visitFolder(target);
   }, [foreground, key, only, mixed, sources, visitFolder]);
   return { ...result, key, targets, mixed, single: only, parents, entries: mixed ? random.entries : result.entries,
-    shuffle: () => shuffle(mixed ? undefined : { key, entries: shuffled(result.entries) }),
+    shuffle: () => shuffle(mixed ? undefined : { key, original: result.entries, entries: shuffled(result.entries) }),
     retry(target: Target) { request(target, pages.get(target.id)?.retryPrevious); },
     loadMore() { if (!mixed) result.more.forEach(item => request(item)); },
     loadPrevious() { result.previous.forEach(item => request(item, true)); },

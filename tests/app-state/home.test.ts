@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendCards, homeRows, homeSlots, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
+import { mergeVideoCards } from '../../packages/app-state/src/catalog-merge.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
@@ -143,6 +144,34 @@ test('aggregate home preserves template order, section multiplicity and source-l
   assert.equal(rows[0]?.section.viewType, 'landscape-cards');
   assert.equal(homeRows([b], b, false)[0]?.section.viewType, 'spotlight');
   assert.deepEqual(homeRows([a], account('empty'), true), []);
+});
+
+test('multi-account catalog and release rows select a real priority owner without joining activity or distinct cuts', () => {
+  const a = account('a', 'movie-releases', 'resume-video'), b = account('b', 'movie-releases', 'resume-video');
+  const film = (id: string, version: string): SourceMediaCard => ({
+    ...card(id, version), kind: 'movie', title: 'Film ' + id, providerIds: { tmdb: '45', imdb: 'tt102' },
+  });
+  const first = { slot: a.slot, card: film('original', 'long') };
+  const second = { slot: b.slot, card: film('local', 'short') };
+  const conflict = { slot: b.slot, card: { ...film('another', ''), providerIds: { tmdb: '45', imdb: 'tt103' } } };
+  const show = (owner: typeof first, order: SourceMediaCard['episodeOrder']) => ({ slot: owner.slot,
+    card: { ...owner.card, kind: 'series' as const, playable: false, episodeOrder: order } });
+  const entries = mergeVideoCards([second, first, conflict, show(first, { kind: 'aired' }), show(second, { kind: 'dvd' })], ['a', 'b']);
+  assert.deepEqual(entries.map(row => [row.card.kind, row.card.title]), [
+    ['movie', 'Film original'], ['movie', 'Film another'], ['series', 'Film original'],
+  ]);
+  assert.equal(entries[0]?.card.versionId, 'long');
+  assert.deepEqual(entries[0]?.merged?.playableSources.map(row => [row.slotId, row.itemId]), [['a', 'original'], ['b', 'local']]);
+  assert.deepEqual(entries[2]?.merged?.playableSources.map(row => row.episodeOrder?.kind), ['aired', 'dvd']);
+  assert.equal(mergeVideoCards([first, second, { slot: b.slot, card: film('local', 'other') }], ['a', 'b']).length, 3);
+  const rows = homeRows([b, a], a, true);
+  const pages = new Map<string, HomePage>();
+  for (const row of rows) for (const source of row.sources)
+    pages.set(source.key, { entries: [source.slot === a.slot ? first.card : second.card], next: null });
+  const result = populateRows(rows, pages, true);
+  assert.deepEqual(result.map(row => row.entries.map(entry => entry.slot.slotId)), [['b'], ['b', 'a']]);
+  assert.equal(result[0]!.entries[0]!.merged?.targetItemId, 'local');
+  assert.equal(result[1]!.entries[1]!.merged, undefined);
 });
 
 test('resume wins over next up only for the same slot, item and version, even if next up comes first', () => {

@@ -689,7 +689,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       return;
     }
     if (action === 'series' || item.kind === 'series' || item.kind === 'season') {
-      open({ ...card(item, 'series', slot.slotId), id: item.seriesId ?? item.id });
+      open({ ...card(item, 'series', slot.slotId), id: item.seriesId ?? item.id, merged: entry.merged });
     } else if (item.kind === 'book') {
       setTargetCard(entry); setBooksOpen(true);
     } else if (item.kind === 'photo') {
@@ -700,7 +700,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       if (groupPlaying) { sync.resume(); return; }
       setTargetCard(entry); setLiveOpen(true);
     } else void run(() => hub.details(item.id, item.versionId, slot.slotId), detail => {
-      setMovie(detail);
+      setMovie(detail); setAlternatives(entry.merged);
       if (action === 'play' && !group) queueMicrotask(() => { if (mounted.current) begin(detail, resumeAt(detail, displayFor(detail))); });
     });
   }

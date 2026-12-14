@@ -3,7 +3,8 @@ import type {
   SourceCardPage, SourceHomeSection, SourceHomeView, SourceLibraryView, SourceMediaCard, SourcePresentation, SourcePresentationRequest,
 } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { createLibraryHub } from './library.ts';
+import type { createLibraryHub, MergedCatalogEntry } from './library.ts';
+import { mergeVideoCards } from './catalog-merge.ts';
 
 type Hub = ReturnType<typeof createLibraryHub>;
 export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'homeEditor'
@@ -25,6 +26,7 @@ export interface HomeRow {
 export interface CatalogCard {
   slot: ConnectionSlot;
   card: SourceMediaCard;
+  merged?: MergedCatalogEntry;
 }
 export interface CatalogView extends AccountHome {
   view: SourceLibraryView;
@@ -123,8 +125,10 @@ export function populateRows(rows: readonly HomeRow[], pages: ReadonlyMap<string
       }
     }
     const entries = [...cards.values()];
-    return { ...row, pending, failed, more, entries: merged && (row.section.kind.startsWith('resume-') || row.section.kind === 'next-up')
-      ? activityOrder(entries) : entries };
+    const activity = row.section.kind.startsWith('resume-') || row.section.kind === 'next-up';
+    const movies = row.section.kind === 'latest' || row.section.kind === 'movie-releases';
+    return { ...row, pending, failed, more, entries: merged && activity ? activityOrder(entries)
+      : merged && movies ? mergeVideoCards(entries, row.sources.map(source => source.slot.slotId)) : entries };
   });
   return populated.map(row => row.section.kind === 'next-up' ? { ...row, entries: row.entries.filter(e => !resumed.has(cardKey(e))) } : row)
     .filter(row => row.entries.length || row.pending.length || row.failed.length || row.more.length ||

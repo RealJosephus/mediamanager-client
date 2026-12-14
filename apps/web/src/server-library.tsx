@@ -774,6 +774,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     }
     if (action === 'series' && card.seriesId || card.kind === 'series' || card.kind === 'season') {
       selectedSeries.current = trigger;
+      setActiveMergedEntry(entry.merged);
       openSeries(card.seriesId ?? card.id, slotId);
     } else if (card.kind === 'book') {
       void run(active => active.call('bookManifest', card.id, slotId), setBook);
@@ -792,7 +793,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           void worker.call('startDownload', item).catch(() => { if (worker === source.current) setFailedDownloadSlot(slotId); });
           return;
         }
-        setAutoplay(!group && action === 'play'); setMovie(detail);
+        setActiveMergedEntry(entry.merged); setAutoplay(!group && action === 'play'); setMovie(detail);
       });
     }
   }

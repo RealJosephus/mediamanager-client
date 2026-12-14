@@ -1,5 +1,5 @@
 // @ts-check
-import { cardPage, checkedId, image, key, mediaCard, record, validId } from './presentation-cards.mjs';
+import { cardPage, checkedId, episodeOrder, image, key, mediaCard, record, validId } from './presentation-cards.mjs';
 import { photoLibrary } from './photos.mjs';
 import { playbackSettings } from './segment-preferences.mjs';
 import { presentationMethods } from './presentation.mjs';
@@ -16,23 +16,7 @@ import { presentationMethods } from './presentation.mjs';
 const images = { EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop,Logo', ImageTypeLimit: '1', EnableUserData: 'true' };
 const pageSize = 40;
 
-/** @param {Row} item @returns {import('../plugin-sdk/src/index.ts').SourceEpisodeOrder | undefined} */
-export function episodeOrder(item) {
-  const ids = item.ProviderIds;
-  const group = ids && typeof ids === 'object' && !Array.isArray(ids)
-    ? Object.entries(ids).find(([key]) => key.toLowerCase() === 'tmdbepisodegroup')?.[1] : undefined;
-  if (typeof group === 'string' && group.trim()) return { kind: 'group', id: group.trim() };
-  switch (typeof item.DisplayOrder === 'string' && item.DisplayOrder.trim().toLowerCase()) {
-    case 'aired': case 'originalairdate': return { kind: 'aired' };
-    case 'absolute': return { kind: 'absolute' };
-    case 'dvd': return { kind: 'dvd' };
-    case 'digital': return { kind: 'digital' };
-    case 'storyarc': return { kind: 'storyArc' };
-    case 'production': return { kind: 'production' };
-    case 'tv': return { kind: 'tv' };
-    default: return undefined;
-  }
-}
+export { episodeOrder };
 
 /** @param {unknown} value @returns {Row[]} */
 function list(value) {

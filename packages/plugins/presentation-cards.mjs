@@ -6,6 +6,24 @@
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceCardPage} Page */
 /** @typedef {Record<string, any>} Row */
 
+/** @param {Row} item @returns {import('../plugin-sdk/src/index.ts').SourceEpisodeOrder | undefined} */
+export function episodeOrder(item) {
+  const ids = item.ProviderIds;
+  const group = ids && typeof ids === 'object' && !Array.isArray(ids)
+    ? Object.entries(ids).find(([key]) => key.toLowerCase() === 'tmdbepisodegroup')?.[1] : undefined;
+  if (typeof group === 'string' && group.trim()) return { kind: 'group', id: group.trim() };
+  switch (typeof item.DisplayOrder === 'string' && item.DisplayOrder.trim().toLowerCase()) {
+    case 'aired': case 'originalairdate': return { kind: 'aired' };
+    case 'absolute': return { kind: 'absolute' };
+    case 'dvd': return { kind: 'dvd' };
+    case 'digital': return { kind: 'digital' };
+    case 'storyarc': return { kind: 'storyArc' };
+    case 'production': return { kind: 'production' };
+    case 'tv': return { kind: 'tv' };
+    default: return undefined;
+  }
+}
+
 /** @param {unknown} id @returns {id is string} */
 export function validId(id) {
   return typeof id === 'string' && id.length > 0 && id.length <= 512 && !/[/\\?#\s\x00-\x1f]/.test(id) && id !== '.' && id !== '..';
@@ -170,6 +188,7 @@ export function mediaCard(row, options) {
     posterUrl: own ?? wide, thumbUrl: kind === 'episode' && !options.episodeImages ? wide ?? thumb : thumb ?? wide,
     backdropUrl: backdrop ?? wide, logoUrl: hide ? undefined : image(root, id, 'Logo', row.ImageTags?.Logo, 800),
     spoilerHidden: hide, missing, providerIds: options.providerIds?.(row.ProviderIds),
+    episodeOrder: kind === 'series' ? episodeOrder(row) : undefined,
     playable: !missing && !row.IsFolder && (video || ['track', 'audiobook', 'channel'].includes(kind)),
     canDownload: !!options.canDownload && !missing && row.CanDownload === true && (video || ['track', 'audiobook', 'book'].includes(kind)),
     canSetPlayed: !missing && (video || ['series', 'season', 'track', 'audiobook'].includes(kind)), canHideFromResume: options.canHide === true,
