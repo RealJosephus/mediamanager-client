@@ -241,7 +241,11 @@ test('a headset viewport keeps one site player, exports only active captions and
   await site.route('**/*', route => {
     if (route.request().url().endsWith('/clip')) {
       mediaRequests.push(route.request().url());
-      return route.fulfill({ contentType: 'video/webm', body: movie });
+      const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
+      const start = range ? Number(range[1]) : 0;
+      const end = range?.[2] ? Math.min(Number(range[2]), movie.length - 1) : movie.length - 1;
+      return route.fulfill({ status: range ? 206 : 200, contentType: 'video/webm', body: movie.subarray(start, end + 1),
+        headers: { 'Accept-Ranges': 'bytes', ...range && { 'Content-Range': 'bytes ' + start + '-' + end + '/' + movie.length } } });
     }
     return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main>' +
       '<video style="position:fixed;inset:0;width:100vw;height:100vh" src="/clip" muted></video>' +
@@ -309,8 +313,10 @@ test('a headset viewport keeps one site player, exports only active captions and
   assert.deepEqual(await sample(), decoded, 'Site controls must be hidden on the compositor');
   assert.equal((await command('play')).paused, false);
   assert.equal((await command('pause')).paused, true);
-  await command('seek', { seconds: 6 });
-  await site.waitForFunction(() => !original.seeking && original.currentTime === 6);
+  const seek = await command('seek', { seconds: 6 });
+  assert.ok(seek?.seekable && seek.duration === 12, 'Expected a seekable 12-second asset, got ' + JSON.stringify(seek));
+  assert.equal(seek.time, 6);
+  await site.waitForFunction(() => !original.seeking && original.currentTime === 6, null, { polling: 50 });
   assert.equal((await command('read')).caption, 'Page subtitle');
   await command('leave');
   assert.deepEqual(await site.evaluate(() => [original === document.querySelector('video'), original.controls,
