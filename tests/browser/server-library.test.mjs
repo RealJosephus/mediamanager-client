@@ -1191,7 +1191,11 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
     if (url.pathname === '/media/Users/' + user + '/Items') {
       json(200, { Items: [{ Id: itemId, Type: 'Movie', Name: 'Captioned Film', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
-      json(200, { Id: itemId, Type: 'Movie', Name: 'Captioned Film', ProductionYear: 2026, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: 0 } });
+      json(200, { Id: itemId, Type: 'Movie', Name: 'Captioned Film', ProductionYear: 2026, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: 0 },
+        MediaSources: [{ Id: itemId, MediaStreams: [
+          { Type: 'Subtitle', Index: 4, Codec: 'srt', IsExternal: true, Language: 'eng', Title: 'Team North' },
+          { Type: 'Subtitle', Index: 5, Codec: 'ass', IsExternal: true, Language: 'eng', DisplayTitle: 'Team South · Restored translation' },
+        ] }] });
     } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
       json(200, {
         PlaySessionId: 'd'.repeat(32),
@@ -1200,9 +1204,9 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
           MediaStreams: [
             { Type: 'Video', Index: 0, Codec: 'vp8' },
             { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true },
-            { Type: 'Subtitle', Index: 4, Codec: 'srt', IsExternal: true, Language: 'eng', Title: 'Plain', DeliveryMethod: 'External',
+            { Type: 'Subtitle', Index: 4, Codec: 'srt', IsExternal: true, Language: 'eng', Title: 'Team North', DeliveryMethod: 'External',
               DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/4/0/Stream.srt?ApiKey=${token}` },
-            { Type: 'Subtitle', Index: 5, Codec: 'ass', IsExternal: true, Language: 'jpn', Title: 'Styled', DeliveryMethod: 'External',
+            { Type: 'Subtitle', Index: 5, Codec: 'ass', IsExternal: true, Language: 'eng', DeliveryMethod: 'External',
               DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/5/0/Stream.ass?ApiKey=${token}` },
           ],
         }],
@@ -1222,18 +1226,23 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Captioned Film 2026', exact: true }).click();
+  await page.locator('.detail-tracks .choice-trigger').click();
+  for (const title of ['Team North', 'Team South · Restored translation']) {
+    await page.getByRole('option').getByText(title, { exact: true }).waitFor();
+  }
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   assert.deepEqual(subtitleFetches, []);
 
   await openPanel(page, 'tracks');
   const subtitles = page.getByRole('group', { name: 'Subtitles' });
-  await chooseTrack(subtitles, 'Plain · English');
+  await chooseTrack(subtitles, 'Team North · English');
   await page.waitForFunction(() => Array.from(document.querySelector('.surface video')?.textTracks ?? [])
     .some(track => track.mode === 'showing' && Array.from(track.activeCues ?? []).some(cue => cue.text === 'External SRT line')));
   assert.deepEqual(subtitleFetches, ['srt']);
 
-  await chooseTrack(subtitles, 'Styled · Japanese');
+  await chooseTrack(subtitles, /Team South · Restored translation/);
   let greenPixels = 0;
   const deadline = Date.now() + 10000;
   while (greenPixels < 20 && Date.now() < deadline) {

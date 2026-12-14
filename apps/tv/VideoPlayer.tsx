@@ -87,6 +87,7 @@ export interface NetworkPlayback {
   failed?(reason?: unknown, delays?: TrackDelays, levels?: PlaybackLevels): void;
   localRecovery?: import('@mediamanager/app-state/playback-recovery').LocalRecovery;
   stream: LibraryStream;
+  subtitleTitles?: ReadonlyMap<number, string>;
   refreshStream?(id: string, deadline: number): Promise<LibraryStream>;
   position: number;
   paused?: boolean;
@@ -758,6 +759,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           timeline={canSeek ? timelineAnchor : undefined} onChapters={setLocalChapters}
           bookChapters={network?.chapters} hideChapters={network?.hideChapters}
           libraryAudio={audioControls} external={network?.stream.externalSubtitles}
+          stream={network?.stream} subtitleTitles={network?.subtitleTitles}
           attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined} />
         {duration > 0 && <TVTimeline key={'timeline/' + item.uri} onAnchor={setTimelineAnchor} time={state?.ended ? duration : rawTime} duration={duration} seekable={canSeek}
           back={back} forward={forward} preview={network?.timelinePreview} peek={previewTime}

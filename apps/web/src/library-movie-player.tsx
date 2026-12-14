@@ -7,7 +7,7 @@ import { useVideoFullscreen } from './video-fullscreen';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
-import { diagnosticId, playbackFailure, retryTranscode } from '@mediamanager/app-state/video';
+import { diagnosticId, playbackFailure, retryTranscode, subtitleTitles } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
@@ -101,9 +101,7 @@ function selectedStream(tracks: { tracks: readonly { id: number; index?: number 
   return indices.length === list.length ? indices[ordinal] : undefined;
 }
 
-function captionMenu(player: LibraryPlayer, stream: LibraryStream) {
-  const menu = player.captions;
-  if (!menu) return;
+function captionIds(menu: NonNullable<LibraryPlayer['captions']>, stream: LibraryStream) {
   const byIndex = new Map<number, number>();
   const embedded = stream.subtitleIndices.filter(index => !stream.externalSubtitles.some(entry => entry.index === index));
   const embeddedTracks = menu.tracks.filter(track => !stream.externalSubtitles.some(entry => entry.index === track.index));
@@ -111,6 +109,13 @@ function captionMenu(player: LibraryPlayer, stream: LibraryStream) {
     const index = track.index ?? (embeddedTracks.length === embedded.length ? embedded[embeddedTracks.indexOf(track)] : undefined);
     if (index !== undefined && stream.subtitleIndices.includes(index)) byIndex.set(index, track.id);
   }
+  return byIndex;
+}
+
+function captionMenu(player: LibraryPlayer, stream: LibraryStream) {
+  const menu = player.captions;
+  if (!menu) return;
+  const byIndex = captionIds(menu, stream);
   const id = menu.selected();
   return { menu, byIndex, selected: id === -1 ? -1 : [...byIndex].find(([, candidate]) => candidate === id)?.[0] };
 }
@@ -542,6 +547,14 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const controls = group && groupTransport(group);
   const stopFromControls = () => group ? control(group.request({ type: 'stop' })) : void finish();
   const matchingVersion = !live && stream?.mediaSourceId === movie.versionId;
+  const titles = new Map<number, string>();
+  if (!live && stream && player?.captions) {
+    const ids = captionIds(player.captions, stream);
+    for (const [index, title] of subtitleTitles(movie, stream)) {
+      const id = ids.get(index);
+      if (id !== undefined) titles.set(id, title);
+    }
+  }
   const prompt = useSegmentSkip(JSON.stringify([movie.slotId, movie.id, version, round, group?.revision]),
     matchingVersion && phase === 'playing' && !player?.nativeDisplay?.immersiveActive && (!group || group.active)
       ? movie.segments : undefined, state, live ? undefined : movie.playbackSettings,
@@ -620,7 +633,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         disabled={disabled} select={quality => void switchStream({ quality })}
         selectLocal={id => { if (rendition) changeTrack(() => rendition.select(id)); }} />}
     tracks={<>
-      {player.captions && <SubtitleTracks captions={player.captions} temporary={temporary !== undefined}
+      {player.captions && <SubtitleTracks captions={player.captions} titles={titles} temporary={temporary !== undefined}
         select={change => { active?.rewind?.cancel(); changeTrack(change); }} delay={subtitleDelay}
         onDelay={setSubtitleDelay} />}
       <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />

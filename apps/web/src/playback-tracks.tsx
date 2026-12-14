@@ -54,7 +54,8 @@ export function AudioTracks({ audio, select, delay, onDelay, more, disabled }: {
   </fieldset>;
 }
 
-export function SubtitleTracks({ captions, select, delay, onDelay, temporary }: {
+export function SubtitleTracks({ captions, titles, select, delay, onDelay, temporary }: {
+  titles?: ReadonlyMap<number, string>;
   temporary?: boolean;
   captions: NonNullable<FilePlayback['captions']>;
   select: SelectTrack;
@@ -64,8 +65,13 @@ export function SubtitleTracks({ captions, select, delay, onDelay, temporary }: 
   const t = useMessages();
   return <fieldset className="audio-options track-group" aria-label={t('player:subtitles')}>
     <ChoiceMenu<number> label={t('player:subtitleTrack')} hideLabel triggerIcon="subtitles" value={captions.selected()}
-      choices={[{ value: -1, label: t('common:off') }, ...captions.tracks.map(track => ({ value: track.id,
-        label: temporary && track.id === captions.selected() ? t('player:rewoundSubtitle', { track: track.label }) : track.label }))]}
+      choices={[{ value: -1, label: t('common:off') }, ...captions.tracks.map(track => {
+        const title = titles?.get(track.id);
+        const supplement = title && !track.label.includes(title);
+        const label = supplement ? title : track.label;
+        return { value: track.id, subtitle: supplement ? track.label : undefined,
+          label: temporary && track.id === captions.selected() ? t('player:rewoundSubtitle', { track: label }) : label };
+      })]}
       onChange={next => select(() => captions.select(next))} />
     <TrackDelayField subtitle value={delay} changed={onDelay} write={ms => captions.delay(ms)} />
   </fieldset>;

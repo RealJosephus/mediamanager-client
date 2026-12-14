@@ -33,8 +33,10 @@ function ticks(value) { return count(typeof value === 'string' && /^\d+$/.test(v
 /** Keep language variants in external track names such as zh-Hant.Traditional. @param {Row} stream */
 function trackName(stream) {
   let language = label(stream.Language);
-  let title = label(stream.Title) ?? (!language || language === 'und' ? label(stream.DisplayTitle) : undefined);
-  if (!title || /^(?:sound|audio|subtitle|text)(?: media)? ?handler$/i.test(title)) return { language };
+  // Subtitles in the same language may have different translators or editions.
+  const subtitle = stream.Type === 'Subtitle';
+  let title = label(stream.Title) ?? (subtitle || !language || language === 'und' ? label(stream.DisplayTitle) : undefined);
+  if (!title || !subtitle && /^(?:sound|audio|subtitle|text)(?: media)? ?handler$/i.test(title)) return { language };
   const tag = /^([a-z]{2,3}(?:-[a-z]{4})?(?:-[a-z]{2}|-\d{3})?)(?:\.(.+))?$/i.exec(title);
   if (tag?.[1] && language) {
     try {
@@ -42,12 +44,25 @@ function trackName(stream) {
       const named = new Intl.Locale(tag[1]);
       if (base.language === named.language) {
         if (named.script || named.region) language = named.baseName;
-        title = tag[2];
-        if (named.script === 'Hans' && title === 'Simplified' || named.script === 'Hant' && title === 'Traditional') title = undefined;
+        if (!subtitle) {
+          title = tag[2];
+          if (named.script === 'Hans' && title === 'Simplified' || named.script === 'Hant' && title === 'Traditional') title = undefined;
+        }
       }
     } catch { /* A nonstandard server tag is still useful as a title. */ }
   }
   return { language, title };
+}
+
+/** @param {Row[]} streams @param {readonly number[]} indices */
+export function subtitleTracks(streams, indices) {
+  const available = new Set(indices);
+  return streams.flatMap(stream => {
+    const index = count(stream.Index);
+    if (stream.Type !== 'Subtitle' || index === undefined || !available.delete(index)) return [];
+    const title = label(stream.Title) ?? label(stream.DisplayTitle);
+    return title ? [{ index, title }] : [];
+  });
 }
 
 /** @param {Row} row @returns {Pick<Edition, 'tracks' | 'videoCodec' | 'width' | 'height' | 'dynamicRange'>} */
@@ -61,7 +76,6 @@ function summary(row) {
     if (index === undefined || !['Audio', 'Subtitle'].includes(stream.Type)) continue;
     const kind = /** @type {'audio' | 'subtitle'} */ (stream.Type === 'Audio' ? 'audio' : 'subtitle');
     if (tracks.some(track => track.kind === kind && track.index === index)) continue;
-    // DisplayTitle often repeats the locale, codec and flags already supplied as fields.
     const preferred = kind === 'audio' ? row.DefaultAudioStreamIndex : row.DefaultSubtitleStreamIndex;
     tracks.push({ index, kind, ...trackName(stream), hearingImpaired: stream.IsHearingImpaired === true,
       channelLayout: label(stream.ChannelLayout),

@@ -2,7 +2,7 @@
 import { key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
-import { episodeOrder, videoLibrary } from '../video-library.mjs';
+import { episodeOrder, subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
@@ -1056,7 +1056,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
             contentType: playlist ? (supported.includes(hlsMime) ? hlsMime : undefined)
               : matchedFormat?.codec === 'h264' ? 'video/mp4' : matchedFormat?.mime,
             extension: playlist ? 'm3u8' : matchedDecoder?.extension,
-            hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, rewindSubtitles: rewindSubtitles(subtitleIndices),
+            hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, subtitleTracks: subtitleTracks(streams, subtitleIndices), rewindSubtitles: rewindSubtitles(subtitleIndices),
             audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
             playMethod: originalFile ? /** @type {const} */ ('DirectPlay') : playback.playMethod, isHls: playlist,
             qualities, selectedQualityId: allowDirectPlay ? 'original' : options.qualityId ?? (requestedBitrate ? 'bitrate:' + requestedBitrate : 'auto'),
@@ -1090,7 +1090,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
           recovery: recovery(playback.playMethod, url),
           contentType, extension,
-          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, rewindSubtitles: rewindSubtitles(subtitleIndices),
+          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, subtitleTracks: subtitleTracks(streams, subtitleIndices), rewindSubtitles: rewindSubtitles(subtitleIndices),
           audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
           playMethod: playback.playMethod, isHls,
           qualities, selectedQualityId,

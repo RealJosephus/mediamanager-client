@@ -102,9 +102,22 @@ export function finishTime(
   });
 }
 
-export function editionFor(movie: LibraryMovie) {
+export function editionFor(movie: Pick<LibraryMovie, 'versions' | 'versionId'>) {
   return movie.versions.find(version => version.id === movie.versionId);
 }
+
+/** Keep server indices separate from decoder track IDs, which change on each load. */
+export function subtitleTitles(movie: Pick<LibraryMovie, 'versions' | 'versionId'>,
+  stream: Pick<import('./library.ts').LibraryStream, 'mediaSourceId' | 'subtitleTracks' | 'subtitleIndices'>) {
+  const titles = new Map(stream.subtitleTracks?.map(track => [track.index, track.title]));
+  if (stream.mediaSourceId === movie.versionId) {
+    for (const track of editionFor(movie)?.tracks ?? []) {
+      if (track.kind === 'subtitle' && track.title && stream.subtitleIndices.includes(track.index)) titles.set(track.index, track.title);
+    }
+  }
+  return titles;
+}
+
 export function displayTrack(track: SourceTrackSummary) {
   const language = mediaLanguageName(track.language);
   const title = track.title?.trim();

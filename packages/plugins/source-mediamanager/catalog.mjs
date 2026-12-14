@@ -1,7 +1,7 @@
 // @ts-check
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
-import { episodeOrder, videoLibrary } from '../video-library.mjs';
+import { episodeOrder, subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { isManagementIdentity } from '../media-browser-auth.mjs';
@@ -982,7 +982,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
             extension: decoder?.extension, hasAudio: Boolean(audio),
             // The remux contains one track. Keep the full menu for server-side switches.
-            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices, audioIndex, audioTracks,
+            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices, subtitleTracks: subtitleTracks(streams, subtitleIndices), audioIndex, audioTracks,
             ...(externalAudio.length ? { externalAudio } : associatedTracks.length ? { serverAudioSelection: true } : {}),
             externalSubtitles, playMethod: playback.playMethod, isHls: false, qualities, selectedQualityId: 'original',
           };
@@ -1013,7 +1013,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         return {
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
           recovery: recovery(source, playback.playMethod, metadata.protectedContent),
-          audioIndices, subtitleIndices, audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
+          audioIndices, subtitleIndices, subtitleTracks: subtitleTracks(streams, subtitleIndices), audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
           ...(associatedTracks.length ? { serverAudioSelection: true } : {}),
         };
       });

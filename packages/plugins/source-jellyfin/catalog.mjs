@@ -1,7 +1,7 @@
 // @ts-check
 import { devicePlayback } from '../device-playback.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
-import { episodeOrder, videoLibrary } from '../video-library.mjs';
+import { episodeOrder, subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
@@ -931,7 +931,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
             extension: playlist ? 'm3u8' : matchedDecoder?.extension,
             hasAudio: audioStreams.length > 0,
             // The remux contains one track. Keep the full menu for server-side switches.
-            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices,
+            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices, subtitleTracks: subtitleTracks(streams, subtitleIndices),
             audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
             playMethod: playback.playMethod, isHls: playlist,
             qualities, selectedQualityId: 'original',
@@ -965,7 +965,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
           recovery: recovery(source, playback.playMethod, metadata.protectedContent),
           contentType, extension,
-          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
+          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, subtitleTracks: subtitleTracks(streams, subtitleIndices),
           audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
           playMethod: playback.playMethod, isHls,
           qualities, selectedQualityId,

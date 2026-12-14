@@ -12,6 +12,7 @@ import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
 import type { SourceChapter, QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
 import { Action } from './Action';
+import { sourceTracks } from './source-tracks';
 
 const systemNames = requireOptionalNativeModule<{ displayLanguage(tag: string, locale: string): string | null }>('TVPlayback');
 const styles = StyleSheet.create({
@@ -66,7 +67,7 @@ function TrackDelay({ kind, revision, surface, delays }: {
 
 type Menu = 'tracks' | 'chapters' | 'quality' | 'sleep' | 'levels';
 
-export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, onAnchor, timeline, enteringFromTimeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
+export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, onAnchor, timeline, enteringFromTimeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, subtitleTitles }: {
   sleep?: SleepMenu;
   levels?: LevelController;
   expectTracks?: boolean;
@@ -88,6 +89,8 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
   onInteract?: () => void;
   external?: readonly SourceExternalSubtitle[];
   attachedSubtitles?: ReadonlyMap<number, number>;
+  stream?: import('@mediamanager/plugin-sdk').SourcePreparedStream;
+  subtitleTitles?: ReadonlyMap<number, string>;
   loadExternal?: (revision: number, entry: SourceExternalSubtitle) => Promise<number>;
 }) {
   const t = useMessages();
@@ -185,11 +188,23 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
   }, [open, onOpenChange]);
 
   const locale = i18n.resolvedLanguage ?? i18n.language;
-  const labelled = useMemo(() => (list?.tracks ?? []).map(track => {
-    let language = mediaLanguageName(track.language);
-    if (language && language === track.language?.trim()) language = systemNames?.displayLanguage(language, locale) || language;
-    return { ...track, label: mediaTrackLabel(track, track.id, language) };
-  }), [list, locale]);
+  const labelled = useMemo(() => {
+    const titles = new Map<number, string>();
+    if (stream && list && subtitleTitles?.size) {
+      const { subtitle } = sourceTracks(list, stream, attachedSubtitles ?? new Map());
+      for (const [index, title] of subtitleTitles) {
+        const id = subtitle.id(index);
+        if (id !== undefined) titles.set(id, title);
+      }
+    }
+    return (list?.tracks ?? []).map(track => {
+      let language = mediaLanguageName(track.language);
+      if (language && language === track.language?.trim()) language = systemNames?.displayLanguage(language, locale) || language;
+      const server = track.kind === 'subtitle' && titles.get(track.id);
+      const title = server && !track.title?.includes(server) ? [server, track.title].filter(Boolean).join(' · ') : track.title;
+      return { ...track, label: mediaTrackLabel({ ...track, title }, track.id, language) };
+    });
+  }, [list, locale, subtitleTitles, stream, attachedSubtitles]);
   const audio = labelled.filter(track => track.kind === 'audio');
   const subtitles = labelled.filter(track => track.kind === 'subtitle');
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
@@ -324,7 +339,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
               {subtitles.map(option)}
               {external?.filter(track => !subtitles.some(subtitle => subtitle.id ===
                 (attachedSubtitles?.get(track.index) ?? loadedExternal.current.get(track.index)))).map(track =>
-                <Action key={`external-${track.index}`} overlay label={mediaTrackLabel(track, track.index)} checked={false}
+                <Action key={`external-${track.index}`} overlay label={mediaTrackLabel({ ...track, title: track.title ?? subtitleTitles?.get(track.index) }, track.index)} checked={false}
                   press={() => { onInteract?.(); void load(track); }} />)}
             </>}
             {current && delays && (audio.length > 0 || !!libraryAudio) &&

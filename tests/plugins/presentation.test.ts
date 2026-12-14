@@ -286,6 +286,8 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
         { Index: 2, Type: 'Audio', Language: 'jpn', Codec: 'ac3', Channels: 6, ChannelLayout: '5.1', Title: 'Audio Media Handler' },
         { Index: 4, Type: 'Subtitle', Language: 'zho', Title: 'zh-Hant.Traditional', Codec: 'ass', IsExternal: true, IsDefault: true },
         { Index: 5, Type: 'Subtitle', Language: 'eng', Title: 'en', Codec: 'srt', IsHearingImpaired: true },
+        { Index: 6, Type: 'Subtitle', Language: 'eng', Title: ' en.Team A ', DisplayTitle: 'English (ASS)' },
+        { Index: 7, Type: 'Subtitle', Language: 'eng', Title: ' ', DisplayTitle: 'English · Team B' },
       ] }, { Id: set, Name: 'Archive' }] };
     const { session, calls } = await fixture(connect, { pager(path, query) {
       if (path.endsWith('/' + a)) return Response.json(item);
@@ -308,8 +310,10 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     assert.deepEqual(detail.versions[1]?.tracks?.map(track => [track.index, track.kind, track.language, track.title,
       track.default, track.channelLayout, track.hearingImpaired]), [
       [2, 'audio', 'jpn', undefined, true, '5.1', false],
-      [4, 'subtitle', 'zh-Hant', undefined, false, undefined, false],
-      [5, 'subtitle', 'eng', undefined, false, undefined, true],
+      [4, 'subtitle', 'zh-Hant', 'zh-Hant.Traditional', false, undefined, false],
+      [5, 'subtitle', 'eng', 'en', false, undefined, true],
+      [6, 'subtitle', 'eng', 'en.Team A', false, undefined, false],
+      [7, 'subtitle', 'eng', 'English · Team B', false, undefined, false],
     ]);
     assert.deepEqual(detail.versions.map(v => [v.position, v.positionKnown]), [[0, true], [15, true], [0, false]]);
     for (const kind of ['parts', 'intros', 'features', 'trailers', 'themes'] as const) {

@@ -177,12 +177,18 @@ export function TrailerLinks({ trailers }: { trailers: SourceCatalogDetail['remo
 
 function trackOptions(tracks: readonly SourceTrackSummary[], t: ReturnType<typeof useMessages>) {
   const rows = tracks.map(track => {
-    const name = mediaLanguageName(track.language) || track.title || t('player:numberedTrack', { number: track.index });
-    const variant = [track.title !== name && track.title, track.forced && t('library:forcedTrack'), track.hearingImpaired && 'SDH']
+    const language = mediaLanguageName(track.language);
+    const title = track.title?.trim();
+    const namedSubtitle = track.kind === 'subtitle' && title && language && mediaLanguageName(title) !== language &&
+      !/^zh-(?:Hans\.Simplified|Hant\.Traditional)$/i.test(title);
+    const name = namedSubtitle ? title : language || title || t('player:numberedTrack', { number: track.index });
+    const context = namedSubtitle ? language : title;
+    const variant = [track.kind === 'audio' && title !== name && title, track.forced && t('library:forcedTrack'), track.hearingImpaired && 'SDH']
       .filter(Boolean).join(' · ');
     const codec = track.codec?.toUpperCase() === 'SUBRIP' ? 'SRT' : track.codec?.toUpperCase();
     const layout = track.channelLayout ?? (track.channels && t('diagnostics:channels', { count: track.channels }));
-    return { track, name: [name, variant].filter(Boolean).join(' · '), format: [codec, layout].filter(Boolean).join(' · ') };
+    const detail = track.kind === 'subtitle' && context && !name.toLowerCase().includes(context.toLowerCase()) && context;
+    return { track, name: [name, variant].filter(Boolean).join(' · '), format: [detail, codec, layout].filter(Boolean).join(' · ') };
   });
   const counts = new Map<string, number>();
   for (const row of rows) counts.set(row.name, (counts.get(row.name) ?? 0) + 1);

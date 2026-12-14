@@ -4,7 +4,7 @@ import test from 'node:test';
 import { displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
-import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics } from '../../packages/app-state/src/video.ts';
+import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTitles } from '../../packages/app-state/src/video.ts';
 
 test('playback recovery keeps plain identities and only offers a declared server transcode', () => {
   for (const id of ['cut_1', 'slot-2', 'bitrate:720000']) assert.equal(diagnosticId(id), id);
@@ -63,6 +63,15 @@ const feature: LibraryMovie = { id: 'film', slotId: 'owner', versionId: 'edition
   overview: '', position: 0, duration: 300, chapters: [], versions: [{ id: 'edition', name: 'Festival', position: 0, duration: 300,
     chapters: [], partCount: 3, width: 3840, height: 2160, dynamicRange: 'HDR10' }] };
 const part = (id: string) => ({ id, kind: 'video' as const, playable: true, title: id, overview: '', position: 0, duration: 30 });
+test('subtitle titles follow the edition and the exact available stream indices', () => {
+  const movie: LibraryMovie = { ...feature, versions: [{ ...feature.versions[0]!, tracks: [
+    { kind: 'subtitle', index: 4, title: 'Team A' }, { kind: 'subtitle', index: 5, title: 'Team B' },
+  ] }] };
+  const stream = { mediaSourceId: 'edition', subtitleIndices: [5, 6], subtitleTracks: [{ index: 6, title: 'Team C' }] };
+  assert.deepEqual([...subtitleTitles(movie, stream)], [[6, 'Team C'], [5, 'Team B']]);
+  assert.deepEqual([...subtitleTitles(movie, { ...stream, mediaSourceId: 'other' })], [[6, 'Team C']]);
+});
+
 test('cinema planning requests only continuation metadata and resolves each step on its own turn', async () => {
   const calls: string[] = [];
   const client: VideoClient = {
