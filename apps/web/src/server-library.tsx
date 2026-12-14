@@ -31,7 +31,7 @@ import { downloadableEdition, LibraryDownloads } from './library-downloads';
 import { OfflinePlayback } from './offline-playback';
 import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import { firstSeasonId, editionFor, hasWatchHistory, playbackSourceChoices, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type Preselection } from '@mediamanager/app-state/video';
+import { firstSeasonId, editionFor, hasWatchHistory, playbackSourceChoices, resolveEpisodeSource, sourceLabels, followingEpisode as nextPlayable, useVideoPreferences, type Preselection } from '@mediamanager/app-state/video';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
@@ -1029,8 +1029,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const downloads = !groupPlaying && downloadSlots.length ? () => { setStartHubOpen(false); setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId); } : undefined;
   const detail = !!movie || !!series || !!metadataOnlyItem;
   const inHome = section === 'home' && hasPlayableSlot;
+  const scopeName = sourceLabels(mediaSlots, locales.formatLocale)[mediaSlots.findIndex(slot => slot.slotId === activeSlotId)];
   const capsuleProps: ScopeCapsuleProps = {
-    scopeLabel: startHubOpen ? t('home:start') : mergedMode ? t('library:allSources') : (activeSlot?.serverName ?? accountLabel ?? t('home:start')),
+    scopeLabel: startHubOpen ? t('home:start') : mergedMode ? t('library:allSources') : (scopeName ?? activeSlot?.serverName ?? accountLabel ?? t('home:start')),
     inStartHub: startHubOpen,
     slots,
     activeSlotId,

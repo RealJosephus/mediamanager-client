@@ -1811,13 +1811,18 @@ test('changes the server for a merged series before selecting an episode', async
     await login.getByLabel('Username').fill(account.name);
     await login.getByRole('button', { name: index ? 'Add source' : 'Sign in', exact: true }).click();
   }
+  const label = name => 'MediaManager (' + new URL(api).host + ') · ' + name;
+  await button('Sources (2)').click();
+  await button('Active source All sources').click();
+  for (const { name } of accounts) await page.getByRole('option', { name: label(name), exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   await button('Library').click();
   await button('TV shows').click();
   const cards = page.locator('.mm-discovery-card');
   await cards.filter({ hasText: 'Studio Archive' }).click();
   assert.equal(await cards.count(), 1);
   const source = page.getByRole('group', { name: 'Playback source', exact: true });
-  const label = name => 'MediaManager (' + new URL(api).host + ') · ' + name;
   for (const [step, account] of [accounts[0], accounts[1], accounts[0]].entries()) {
     if (step) await chooseTrack(source, label(account.name));
     await page.getByText(account.name + ' schedule.', { exact: true }).waitFor();

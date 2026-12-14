@@ -60,20 +60,22 @@ export function firstSeasonId(show: LibrarySeries) {
 
 // Separate item identity from the named media versions inside that item.
 // One account may have several records with the same external provider ID.
-export function playbackSourceChoices(sources: readonly MergedSourceRef[], item: LibraryMovie | LibrarySeries, locale?: string) {
-  const itemId = 'type' in item && item.type === 'episode' ? item.seriesId ?? item.id : item.id;
+export function sourceLabels(sources: readonly Pick<MergedSourceRef, 'serverName' | 'username' | 'title'>[], locale?: string) {
   const labels = sources.map(source => {
     const sameName = sources.filter(other => other.serverName === source.serverName);
     if (sameName.length < 2) return source.serverName;
     const repeated = sameName.filter(other => other.username === source.username).length > 1;
     return [source.serverName, source.username, repeated && source.title].filter(Boolean).join(' · ');
   });
-  const choices = sources.map((source, index) => {
-    const name = labels[index]!;
-    const label = labels.indexOf(name) === labels.lastIndexOf(name) ? name :
-      name + ' · ' + formatMeasurement(labels.slice(0, index + 1).filter(value => value === name).length, locale);
-    return { label, value: JSON.stringify([source.slotId, source.itemId]), source };
-  });
+  return labels.map((name, index) => labels.indexOf(name) === labels.lastIndexOf(name) ? name :
+    name + ' · ' + formatMeasurement(labels.slice(0, index + 1).filter(value => value === name).length, locale));
+}
+export function playbackSourceChoices(sources: readonly MergedSourceRef[], item: LibraryMovie | LibrarySeries, locale?: string) {
+  const itemId = 'type' in item && item.type === 'episode' ? item.seriesId ?? item.id : item.id;
+  const labels = sourceLabels(sources, locale);
+  const choices = sources.map((source, index) => ({
+    label: labels[index]!, value: JSON.stringify([source.slotId, source.itemId]), source,
+  }));
   const active = choices.filter(choice => choice.source.slotId === item.slotId);
   const selected = (active.find(choice => choice.source.itemId === itemId) ?? (active.length === 1 ? active[0] : undefined))?.value;
   return { choices, selected, target(value: string) {

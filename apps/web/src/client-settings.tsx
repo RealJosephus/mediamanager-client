@@ -5,10 +5,10 @@ import { usePreference, type useLocalePreferences } from '@mediamanager/app-stat
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useSearchScope, type SearchGroup } from '@mediamanager/app-state/search-scope';
 import { searchChoices } from './search-sources';
-import { useVideoPreferences } from '@mediamanager/app-state/video';
+import { sourceLabels, useVideoPreferences } from '@mediamanager/app-state/video';
 import type { IconName } from '@mediamanager/design-tokens';
 import {
-  accountTrackSettings, supportedCollatorCatalog, supportedLocaleCatalog, supportedTrackLanguageCatalog,
+  accountTrackSettings, resolveFormatLocale, supportedCollatorCatalog, supportedLocaleCatalog, supportedTrackLanguageCatalog,
   type HourCyclePreference, type MessageKey,
 } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -108,6 +108,7 @@ export function ClientSettingsModal({
   const [trackSyncBusy, setTrackSyncBusy] = useState(false);
 
   const catalogs = slots.filter(slot => !slot.isApiKeyAdmin);
+  const catalogLabels = sourceLabels(catalogs, resolveFormatLocale(localePrefs.formatLocale.value));
   const hasMultipleSlots = catalogs.length > 1;
   const adminSlots = slots.filter(slot => !unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin'));
   const preferredAccount = home.accounts.find(acc => acc.slot.slotId === preferredSlotId) ?? home.accounts[0];
@@ -224,7 +225,7 @@ export function ClientSettingsModal({
                     disabled={busy}
                     choices={[
                       { value: '__merged__', label: t('library:allSources') },
-                      ...catalogs.map(slot => ({ value: slot.slotId, label: slot.serverName })),
+                      ...catalogs.map((slot, index) => ({ value: slot.slotId, label: catalogLabels[index]! })),
                     ]}
                     onChange={onChangeScope}
                   />
