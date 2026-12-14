@@ -66,11 +66,19 @@ test('track labels localize server defaults without losing named editions', asyn
   const audio = { kind: 'audio' as const, index: 1, language: 'ger', title: 'German', codec: 'eac3', channelLayout: '5.1' };
   assert.deepEqual(describeTrack(audio), { label: '德语', detail: 'EAC3 · 5.1' });
   assert.equal(describeTrack({ ...audio, title: 'German Commentary' }).label, '德语 · German Commentary');
+  assert.deepEqual(describeTrack({ kind: 'audio', index: 1, codec: 'aac', channelLayout: 'stereo' }),
+    { label: 'AAC · 2 声道', detail: '' });
+  assert.deepEqual(describeTrack({ ...audio, title: '5.1ch Audio' }), { label: '德语 · 5.1', detail: 'EAC3' });
+  assert.deepEqual(describeTrack({ ...audio, title: '2.0ch Audio', channelLayout: 'stereo' }),
+    { label: '德语 · 2 声道', detail: 'EAC3' });
+  assert.equal(describeTrack({ ...audio, title: '5.1ch Audio · Director' }).label, '德语 · 5.1ch Audio · Director');
   const sub = { kind: 'subtitle' as const, index: 3, language: 'chi', codec: 'subrip' };
-  for (const title of ['Simplified', 'Chinese Simplified', 'zh-Hans.Simplified']) {
+  for (const title of ['Simplified', 'Chinese Simplified', 'zh-Hans.Simplified', '简体']) {
     assert.deepEqual(describeTrack({ ...sub, title }), { label: '简体中文', detail: 'SRT' });
   }
   assert.equal(describeTrack({ ...sub, title: 'Traditional' }).label, '繁体中文');
+  assert.equal(describeTrack({ ...sub, title: '繁體' }).label, '繁体中文');
+  assert.equal(describeTrack({ ...sub, title: '简日双语' }).label, '简日双语');
   assert.equal(describeTrack({ ...sub, title: 'Traditional · Team A' }).label, 'Traditional · Team A');
   assert.equal(describeTrack({ ...sub, language: 'ara', title: 'Arabic (SUBRIP)' }).label, '阿拉伯语');
   assert.equal(describeTrack({ ...sub, language: 'ara', title: 'Team B (SUBRIP)' }).label, 'Team B (SUBRIP)');

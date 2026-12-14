@@ -102,8 +102,8 @@ export function mediaLanguageName(value: unknown) {
 
 // Some servers supply a generic ISO code and put the script or region in the title.
 const trackVariants = [
-  ['zh-Hans', /^(?:zh-Hans\.Simplified|Chinese Simplified|Simplified(?: Chinese)?)$/i],
-  ['zh-Hant', /^(?:zh-Hant\.Traditional|Chinese Traditional|Traditional(?: Chinese)?)$/i],
+  ['zh-Hans', /^(?:zh-Hans\.Simplified|Chinese Simplified|Simplified(?: Chinese)?|(?:简体|簡體)(?:中文)?)$/i],
+  ['zh-Hant', /^(?:zh-Hant\.Traditional|Chinese Traditional|Traditional(?: Chinese)?|(?:繁体|繁體)(?:中文)?)$/i],
   ['pt-BR', /^Brazilian(?: Portuguese)?$/i],
   ['pt-PT', /^European(?: Portuguese)?$/i],
   ['es-419', /^Latin American(?: Spanish)?$/i],

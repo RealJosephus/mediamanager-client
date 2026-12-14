@@ -327,6 +327,9 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
         { Index: 5, Type: 'Subtitle', Language: 'eng', Title: 'en', Codec: 'srt', IsHearingImpaired: true },
         { Index: 6, Type: 'Subtitle', Language: 'eng', Title: ' en.Team A ', DisplayTitle: 'English (ASS)' },
         { Index: 7, Type: 'Subtitle', Language: 'eng', Title: ' ', DisplayTitle: 'English · Team B' },
+        { Index: 8, Type: 'Audio', Codec: 'aac', ChannelLayout: 'stereo', IsDefault: true, DisplayTitle: 'AAC - Stereo - Default' },
+        { Index: 9, Type: 'Audio', Codec: 'eac3', ChannelLayout: '5.1', DisplayTitle: 'Dolby Digital Plus + Dolby Atmos - 5.1' },
+        { Index: 10, Type: 'Audio', Codec: 'aac', Title: 'Interview - AAC', DisplayTitle: 'Interview - AAC - Stereo' },
       ] }, { Id: set, Name: 'Archive' }] };
     const { session, calls } = await fixture(connect, { pager(path, query) {
       if (path.endsWith('/' + a)) return Response.json(item);
@@ -353,6 +356,9 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
       [5, 'subtitle', 'eng', 'en', false, undefined, true],
       [6, 'subtitle', 'eng', 'en.Team A', false, undefined, false],
       [7, 'subtitle', 'eng', 'English · Team B', false, undefined, false],
+      [8, 'audio', undefined, undefined, false, 'stereo', false],
+      [9, 'audio', undefined, 'Dolby Digital Plus + Dolby Atmos', false, '5.1', false],
+      [10, 'audio', undefined, 'Interview - AAC', false, undefined, false],
     ]);
     assert.deepEqual(detail.versions.map(v => [v.position, v.positionKnown]), [[0, true], [15, true], [0, false]]);
     for (const kind of ['parts', 'intros', 'features', 'trailers', 'themes'] as const) {

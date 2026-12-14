@@ -143,12 +143,23 @@ export function describeTrack(track: SourceTrackSummary) {
       title = undefined;
     }
   }
+  const channels = track.channelLayout?.trim().toLowerCase();
+  const count = channels === 'stereo' ? 2 : channels === 'mono' ? 1 : channels ? undefined : track.channels;
+  let layout = count ? message('diagnostics:channels', { count }) : track.channelLayout;
+  if (track.kind === 'audio' && layout && title) {
+    const reported = /^(\d+\.\d+)ch Audio$/i.exec(title)?.[1];
+    if (reported && reported === (count ? count + '.0' : channels)) {
+      title = layout;
+      layout = undefined;
+    }
+  }
   const named = track.kind === 'subtitle' && title;
-  const main = named || language || title || message('player:numberedTrack', { number: track.index });
+  const format = [codec, layout].filter(Boolean).join(' · ');
+  const byFormat = track.kind === 'audio' && !language && !title;
+  const main = named || language || title || (byFormat && format) || message('player:numberedTrack', { number: track.index });
   const label = [main, track.kind === 'audio' && title !== main && title, track.forced && message('library:forcedTrack'),
     track.hearingImpaired && 'SDH'].filter(Boolean).join(' · ');
-  const layout = track.channelLayout ?? (track.channels && message('diagnostics:channels', { count: track.channels }));
-  const detail = [named && language && !main.toLowerCase().includes(language.toLowerCase()) && language, codec, layout]
+  const detail = [named && language && !main.toLowerCase().includes(language.toLowerCase()) && language, !byFormat && format]
     .filter(Boolean).join(' · ');
   return { label, detail };
 }
