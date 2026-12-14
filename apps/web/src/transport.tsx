@@ -69,6 +69,7 @@ export interface TransportProps extends TimelineProps {
   levels?: LevelController;
   state: TransportState;
   immersive: boolean;
+  stopInHeader?: boolean;
   wake(): void;
   onToggle(): void;
   onFull(): void;
@@ -284,7 +285,7 @@ export function Transport(props: TransportProps) {
     <span className="transport-menus" />
     {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')} title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={24} /></button>}
     <button title={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} aria-keyshortcuts="F" aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
-    {stop}
+    {!props.stopInHeader && stop}
     </div>
   </div></>;
 }

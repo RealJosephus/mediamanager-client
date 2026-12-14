@@ -10,7 +10,7 @@ import { downloadChannel, type DownloadItem } from './offline-media';
 import { mediaGrid } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceLibraryTab, SourceSearchGroup } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, type CatalogActions } from './catalog-card';
 import { Icon } from './icon';
 import { Modal } from './modal';
@@ -21,6 +21,23 @@ type Filters = NonNullable<SourceLibraryRequest['filters']>;
 const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 const sizes = ['large', 'medium', 'small'] as const;
 const localIcons = { videos: 'film', songs: 'music', books: 'book-open', photos: 'photo' } as const;
+
+export function DiscoveryGrid({ landscape = false, children }: { landscape?: boolean; children: ReactNode }) {
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const node = list.current!;
+    const update = () => {
+      const pinned = !!node.closest('.home-shell[data-pinned]');
+      const { columns } = mediaGrid(innerWidth, landscape ? 'landscape' : 'poster', { pinned });
+      node.style.setProperty('--columns', String(columns));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [landscape]);
+  return <ul ref={list} className="catalog-grid mm-discovery-grid" data-shape={landscape ? 'landscape' : 'poster'}>{children}</ul>;
+}
 
 export function CatalogScreen({ route, home, actions, pinned, back, foreground, visitFolder }: {
   foreground: boolean;

@@ -13,7 +13,7 @@ import { Modal } from './modal';
 import { DevicePlayback } from './device-playback';
 import { resumeAt } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen, HomeSkeleton } from './library-home';
-import { CatalogScreen } from './library-catalog';
+import { CatalogScreen, DiscoveryGrid } from './library-catalog';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime, preferredTracks, type MessageKey } from '@mediamanager/i18n';
@@ -1035,13 +1035,18 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     </Suspense>);
     return null;
   }
+  const videoSections = mediaSlots.length > 0 && <>
+    <button aria-current={section === 'movies' ? 'page' : undefined} disabled={busy}
+      onClick={() => browseMovies(search, 0, false)}><Icon name="film" size={17} />{t('library:allMovies')}</button>
+    {hasPersonalFeed && <button aria-current={section === 'resume' ? 'page' : undefined} disabled={busy}
+      onClick={() => browseMovies(search, 0, true)}><Icon name="history" size={17} />{t('library:continueWatching')}</button>}
+    <button aria-current={section === 'shows' ? 'page' : undefined} disabled={busy}
+      onClick={() => browseShows(seriesSearch, 0)}><Icon name="tv" size={17} />{t('library:shows')}</button>
+    {hasPersonalFeed && <button aria-current={section === 'nextUp' ? 'page' : undefined} disabled={busy}
+      onClick={() => browseNextUp(0)}><Icon name="next" size={17} />{t('library:nextUp')}</button>}
+  </>;
   const tools = <div className="library-nav">
-    {mediaSlots.length > 0 && <>
-      <button disabled={busy} onClick={() => browseMovies(search, 0, false)}><Icon name="film" size={17} />{t('library:allMovies')}</button>
-      {hasPersonalFeed && <button disabled={busy} onClick={() => browseMovies(search, 0, true)}><Icon name="history" size={17} />{t('library:continueWatching')}</button>}
-      <button disabled={busy} onClick={() => browseShows(seriesSearch, 0)}><Icon name="tv" size={17} />{t('library:shows')}</button>
-      {hasPersonalFeed && <button disabled={busy} onClick={() => browseNextUp(0)}><Icon name="next" size={17} />{t('library:nextUp')}</button>}
-    </>}
+    {videoSections}
     {accountChoices(home.accounts.filter(row => row.model.playlists).map(row => row.slot)).map(({ value, label }) =>
       <button key={value} disabled={busy} onClick={() => lists.push({ slot: value })}>
         <Icon name="list-tree" size={17} />{t('catalog:playlistTitle')}{mergedMode && ' · ' + label}</button>)}
@@ -1049,9 +1054,141 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     {photoSlots.length > 0 && <button disabled={busy} onClick={() => setPhotosOpen(true)}><Icon name="photo" size={17} />{t('player:photos')}</button>}
     {musicSlots.length > 0 && <button disabled={busy} onClick={() => setMusicOpen(true)}><Icon name="music" size={17} />{t('library:music')}</button>}
   </div>;
-  const downloads = !groupPlaying && downloadSlots.length ? () => { setStartHubOpen(false); setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId); } : undefined;
   const detail = !!movie || !!series || !!metadataOnlyItem;
   const inHome = section === 'home' && hasPlayableSlot;
+  const browsePage = (
+    <div className="home-body discovery-view" hidden={detail || inHome || startHubOpen || !mediaSlots.length}>
+      <div className="library-heading">
+        <h1 ref={listHeading} tabIndex={-1}>{t(headingKey)}</h1>
+      </div>
+      {section !== 'books' && <nav className="catalog-tabs" aria-label={t('home:library')}>{videoSections}</nav>}
+      {section === 'movies' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseMovies(draft.trim(), 0, false); }}>
+        <input type="search" aria-label={t('library:searchMovies')} placeholder={t('library:searchMovies')} value={draft} onChange={event => setDraft(event.target.value)} />
+        <button className="secondary" aria-label={t('library:search')} title={t('library:search')} disabled={busy}><Icon name="search" size={18} /></button>
+      </form>}
+      {section === 'shows' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseShows(seriesDraft.trim(), 0); }}>
+        <input type="search" aria-label={t('library:searchShows')} placeholder={t('library:searchShows')} value={seriesDraft} onChange={event => setSeriesDraft(event.target.value)} />
+        <button className="secondary" aria-label={t('library:search')} title={t('library:search')} disabled={busy}><Icon name="search" size={18} /></button>
+      </form>}
+      {section === 'books' && bookPage && <>
+        {readerSlots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={bookPage.slotId} disabled={busy}
+          choices={accountChoices(readerSlots, locales.formatLocale)}
+          onChange={slotId => browseBooks(bookSearch, 0, slotId)} />}
+        <form className="library-search" role="search" onSubmit={event => {
+          event.preventDefault(); browseBooks(bookDraft.trim(), 0, bookPage.slotId);
+        }}>
+          <input type="search" aria-label={t('library:searchBooks')} placeholder={t('library:searchBooks')} value={bookDraft} onChange={event => setBookDraft(event.target.value)} />
+          <button className="secondary" aria-label={t('library:search')} title={t('library:search')} disabled={busy}><Icon name="search" size={18} /></button>
+        </form>
+        {bookPage.entries.length ? <DiscoveryGrid>{bookPage.entries.map(entry => <li key={entry.id}>
+          <button className="mm-discovery-card" disabled={busy} onClick={event => {
+            selected.current = event.currentTarget;
+            void run(active => active.call('bookManifest', entry.id, bookPage.slotId), setBook);
+          }}>
+            <span className="mm-discovery-art">
+              {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="book-open" size={28} />}
+            </span>
+            <span className="mm-discovery-caption">
+              <span className="mm-discovery-title" dir="auto">{entry.title}</span>
+            </span>
+          </button>
+        </li>)}</DiscoveryGrid> : <p>{t('library:noBooks')}</p>}
+        {bookPage.next != null && <button className="secondary" disabled={busy}
+          onClick={() => browseBooks(bookSearch, bookPage.next!, bookPage.slotId)}>{t('library:loadMoreBooks')}</button>}
+      </>}
+      {showMergedList && mergedPage && <>
+        {mergedPage.warnings.length > 0 && <p role="status">{t('library:sourceUnavailable', { names: mergedPage.warnings.join(', ') })}</p>}
+        {mergedPage.entries.length ? <DiscoveryGrid>{mergedPage.entries.map(entry => {
+          const sub = [entry.year, entry.metadataOnlyFallback ? t('library:metadataOnlyBadge') : entry.cardServerName].filter(Boolean).join(' · ');
+          return <li key={entry.key}>
+            <button className="mm-discovery-card" disabled={busy} onClick={event => {
+              if (entry.domain === 'series') selectedSeries.current = event.currentTarget;
+              else selected.current = event.currentTarget;
+              openMergedEntry(entry);
+            }}>
+              <span className="mm-discovery-art">
+                {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
+              </span>
+              <span className="mm-discovery-caption">
+                <span className="mm-discovery-title" lang={entry.titleLanguage} dir="auto">{entry.title}</span>
+                {sub && <>{' '}<span className="mm-discovery-sub">{sub}</span></>}
+              </span>
+            </button>
+          </li>;
+        })}</DiscoveryGrid> : <p>{t(section === 'shows' ? 'library:noShows' : 'library:empty')}</p>}
+        {mergedPage.nextOffset != null && <button className="secondary" disabled={busy}
+          onClick={() => section === 'shows' ? browseShows(seriesSearch, mergedPage.nextOffset!) : browseMovies(search, mergedPage.nextOffset!, false)}>
+          {t(section === 'shows' ? 'library:loadMoreShows' : 'library:loadMore')}
+        </button>}
+      </>}
+      {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <DiscoveryGrid landscape={section === 'resume'}>{page.entries.map(entry => {
+        const sub = section === 'resume' ? formatPlaybackTime(entry.position) : (entry.year !== undefined ? String(entry.year) : '');
+        const progress = section === 'resume' && entry.duration > 0 && entry.position > 0
+          ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
+        return <li key={entry.id}>
+          <button className="mm-discovery-card" disabled={busy} onClick={event => {
+            selected.current = event.currentTarget;
+            setActiveMergedEntry(undefined);
+            void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
+          }}>
+            <span className="mm-discovery-art">
+              {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
+              {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
+            </span>
+            <span className="mm-discovery-caption">
+              <span className="mm-discovery-title" dir="auto">{entry.title}</span>
+              {sub && <>{' '}<span className="mm-discovery-sub">{sub}</span></>}
+            </span>
+          </button>
+        </li>;
+      })}</DiscoveryGrid> : <p>{t(section === 'resume' ? 'library:noResume' : 'library:empty')}</p>)}
+      {!showMergedList && (section === 'movies' || section === 'resume') && page?.next != null && <button className="secondary" disabled={busy}
+        onClick={() => browseMovies(search, page.next!, section === 'resume')}>{t('library:loadMore')}</button>}
+      {!showMergedList && section === 'shows' && seriesPage && (seriesPage.entries.length ? <DiscoveryGrid>{seriesPage.entries.map(entry => <li key={entry.id}>
+        <button className="mm-discovery-card" disabled={busy} onClick={event => {
+          selectedSeries.current = event.currentTarget;
+          setActiveMergedEntry(undefined);
+          openSeries(entry.id, activeSlotId);
+        }}>
+          <span className="mm-discovery-art">
+            {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="tv" size={28} />}
+          </span>
+          <span className="mm-discovery-caption">
+            <span className="mm-discovery-title" dir="auto">{entry.title}</span>
+            {entry.year !== undefined && <>{' '}<span className="mm-discovery-sub">{entry.year}</span></>}
+          </span>
+        </button>
+      </li>)}</DiscoveryGrid> : <p>{t('library:noShows')}</p>)}
+      {!showMergedList && section === 'shows' && seriesPage?.next != null && <button className="secondary" disabled={busy}
+        onClick={() => browseShows(seriesSearch, seriesPage.next!)}>{t('library:loadMoreShows')}</button>}
+      {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <DiscoveryGrid landscape>{nextUpPage.entries.map(entry => {
+        const code = formatEpisodeTag(t, entry);
+        const subtitle = [entry.seriesName, code, entry.title].filter(Boolean).join(' · ');
+        const timeText = entry.position > 0 ? formatPlaybackTime(entry.position) : entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
+        const progress = entry.duration > 0 && entry.position > 0
+          ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
+        return <li key={entry.id}>
+          <button className="mm-discovery-card" disabled={busy} onClick={event => {
+            selected.current = event.currentTarget;
+            setActiveMergedEntry(undefined);
+            void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
+          }}>
+            <span className="mm-discovery-art">
+              {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
+              {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
+            </span>
+            <span className="mm-discovery-caption">
+              <span className="mm-discovery-title" dir="auto">{subtitle}</span>
+              {timeText && <>{' '}<span className="mm-discovery-sub">{timeText}</span></>}
+            </span>
+          </button>
+        </li>;
+      })}</DiscoveryGrid> : <p>{t('library:noNextUp')}</p>)}
+      {section === 'nextUp' && nextUpPage?.next != null && <button className="secondary" disabled={busy}
+        onClick={() => browseNextUp(nextUpPage.next!)}>{t('library:loadMoreNextUp')}</button>}
+    </div>
+  );
+  const downloads = !groupPlaying && downloadSlots.length ? () => { setStartHubOpen(false); setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId); } : undefined;
   const scopeName = sourceLabels(mediaSlots, locales.formatLocale)[mediaSlots.findIndex(slot => slot.slotId === activeSlotId)];
   const capsuleProps: ScopeCapsuleProps = {
     scopeLabel: startHubOpen ? t('home:start') : mergedMode ? t('library:allSources') : (scopeName ?? activeSlot?.serverName ?? accountLabel ?? t('home:start')),
@@ -1116,8 +1253,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         {busy && <HomeSkeleton />}
       </> : <div className="mm-connect-wizard">
         <div className="library-heading">
-          {quickStart && <button type="button" className="connect-back" aria-label={t('home:home')} title={t('home:home')}
-            onClick={() => { setShowForm(false); resetForm(); }}><Icon name="back" /></button>}
           <h1>{t('library:connect')}</h1>
           <button type="button" className="secondary" disabled={busy} aria-expanded={pluginsPanelOpen}
             onClick={() => setPluginsPanelOpen(open => !open)}>{t('library:managePlugins')}</button>
@@ -1157,6 +1292,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                 />
               </div>
             )}
+          {browsePage}
         </LibraryHomeScreen>
       </div>}
       {notice && <p role="status">{notice}</p>}
@@ -1189,136 +1325,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           </div>
         </form>
       </Modal>}
-      <div hidden={detail || inHome || startHubOpen || !mediaSlots.length}>
-        <div className="library-heading">
-          <h1 ref={listHeading} tabIndex={-1}>{t(headingKey)}</h1>
-          {tools}
-        </div>
-        {section === 'movies' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseMovies(draft.trim(), 0, false); }}>
-          <label>{t('library:searchMovies')}<input type="search" value={draft} onChange={event => setDraft(event.target.value)} /></label>
-          <button className="secondary" disabled={busy}>{t('library:search')}</button>
-        </form>}
-        {section === 'shows' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseShows(seriesDraft.trim(), 0); }}>
-          <label>{t('library:searchShows')}<input type="search" value={seriesDraft} onChange={event => setSeriesDraft(event.target.value)} /></label>
-          <button className="secondary" disabled={busy}>{t('library:search')}</button>
-        </form>}
-        {section === 'books' && bookPage && <>
-          {readerSlots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={bookPage.slotId} disabled={busy}
-            choices={accountChoices(readerSlots, locales.formatLocale)}
-            onChange={slotId => browseBooks(bookSearch, 0, slotId)} />}
-          <form className="library-search" role="search" onSubmit={event => {
-            event.preventDefault(); browseBooks(bookDraft.trim(), 0, bookPage.slotId);
-          }}>
-            <label>{t('library:searchBooks')}<input type="search" value={bookDraft} onChange={event => setBookDraft(event.target.value)} /></label>
-            <button className="secondary" disabled={busy}>{t('library:search')}</button>
-          </form>
-          {bookPage.entries.length ? <ul className="mm-discovery-grid">{bookPage.entries.map(entry => <li key={entry.id}>
-            <button className="mm-discovery-card" disabled={busy} onClick={event => {
-              selected.current = event.currentTarget;
-              void run(active => active.call('bookManifest', entry.id, bookPage.slotId), setBook);
-            }}>
-              <span className="mm-discovery-art">
-                {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="book-open" size={28} />}
-              </span>
-              <span className="mm-discovery-caption">
-                <span className="mm-discovery-title" dir="auto">{entry.title}</span>
-              </span>
-            </button>
-          </li>)}</ul> : <p>{t('library:noBooks')}</p>}
-          {bookPage.next != null && <button className="secondary" disabled={busy}
-            onClick={() => browseBooks(bookSearch, bookPage.next!, bookPage.slotId)}>{t('library:loadMoreBooks')}</button>}
-        </>}
-        {showMergedList && mergedPage && <>
-          {mergedPage.warnings.length > 0 && <p role="status">{t('library:sourceUnavailable', { names: mergedPage.warnings.join(', ') })}</p>}
-          {mergedPage.entries.length ? <ul className="mm-discovery-grid">{mergedPage.entries.map(entry => {
-            const sub = [entry.year, entry.metadataOnlyFallback ? t('library:metadataOnlyBadge') : entry.cardServerName].filter(Boolean).join(' · ');
-            return <li key={entry.key}>
-              <button className="mm-discovery-card" disabled={busy} onClick={event => {
-                if (entry.domain === 'series') selectedSeries.current = event.currentTarget;
-                else selected.current = event.currentTarget;
-                openMergedEntry(entry);
-              }}>
-                <span className="mm-discovery-art">
-                  {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
-                </span>
-                <span className="mm-discovery-caption">
-                  <span className="mm-discovery-title" lang={entry.titleLanguage} dir="auto">{entry.title}</span>
-                  {sub && <>{' '}<span className="mm-discovery-sub">{sub}</span></>}
-                </span>
-              </button>
-            </li>;
-          })}</ul> : <p>{t(section === 'shows' ? 'library:noShows' : 'library:empty')}</p>}
-          {mergedPage.nextOffset != null && <button className="secondary" disabled={busy}
-            onClick={() => section === 'shows' ? browseShows(seriesSearch, mergedPage.nextOffset!) : browseMovies(search, mergedPage.nextOffset!, false)}>
-            {t(section === 'shows' ? 'library:loadMoreShows' : 'library:loadMore')}
-          </button>}
-        </>}
-        {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <ul className="mm-discovery-grid" data-shape={section === 'resume' ? 'landscape' : undefined}>{page.entries.map(entry => {
-          const sub = section === 'resume' ? formatPlaybackTime(entry.position) : (entry.year !== undefined ? String(entry.year) : '');
-          const progress = section === 'resume' && entry.duration > 0 && entry.position > 0
-            ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
-          return <li key={entry.id}>
-            <button className="mm-discovery-card" disabled={busy} onClick={event => {
-              selected.current = event.currentTarget;
-              setActiveMergedEntry(undefined);
-              void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
-            }}>
-              <span className="mm-discovery-art">
-                {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
-                {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
-              </span>
-              <span className="mm-discovery-caption">
-                <span className="mm-discovery-title" dir="auto">{entry.title}</span>
-                {sub && <>{' '}<span className="mm-discovery-sub">{sub}</span></>}
-              </span>
-            </button>
-          </li>;
-        })}</ul> : <p>{t(section === 'resume' ? 'library:noResume' : 'library:empty')}</p>)}
-        {!showMergedList && (section === 'movies' || section === 'resume') && page?.next != null && <button className="secondary" disabled={busy}
-          onClick={() => browseMovies(search, page.next!, section === 'resume')}>{t('library:loadMore')}</button>}
-        {!showMergedList && section === 'shows' && seriesPage && (seriesPage.entries.length ? <ul className="mm-discovery-grid">{seriesPage.entries.map(entry => <li key={entry.id}>
-          <button className="mm-discovery-card" disabled={busy} onClick={event => {
-            selectedSeries.current = event.currentTarget;
-            setActiveMergedEntry(undefined);
-            openSeries(entry.id, activeSlotId);
-          }}>
-            <span className="mm-discovery-art">
-              {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="tv" size={28} />}
-            </span>
-            <span className="mm-discovery-caption">
-              <span className="mm-discovery-title" dir="auto">{entry.title}</span>
-              {entry.year !== undefined && <>{' '}<span className="mm-discovery-sub">{entry.year}</span></>}
-            </span>
-          </button>
-        </li>)}</ul> : <p>{t('library:noShows')}</p>)}
-        {!showMergedList && section === 'shows' && seriesPage?.next != null && <button className="secondary" disabled={busy}
-          onClick={() => browseShows(seriesSearch, seriesPage.next!)}>{t('library:loadMoreShows')}</button>}
-        {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <ul className="mm-discovery-grid" data-shape="landscape">{nextUpPage.entries.map(entry => {
-          const code = formatEpisodeTag(t, entry);
-          const subtitle = [entry.seriesName, code, entry.title].filter(Boolean).join(' · ');
-          const timeText = entry.position > 0 ? formatPlaybackTime(entry.position) : entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
-          const progress = entry.duration > 0 && entry.position > 0
-            ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
-          return <li key={entry.id}>
-            <button className="mm-discovery-card" disabled={busy} onClick={event => {
-              selected.current = event.currentTarget;
-              setActiveMergedEntry(undefined);
-              void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
-            }}>
-              <span className="mm-discovery-art">
-                {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
-                {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
-              </span>
-              <span className="mm-discovery-caption">
-                <span className="mm-discovery-title" dir="auto">{subtitle}</span>
-                {timeText && <>{' '}<span className="mm-discovery-sub">{timeText}</span></>}
-              </span>
-            </button>
-          </li>;
-        })}</ul> : <p>{t('library:noNextUp')}</p>)}
-        {section === 'nextUp' && nextUpPage?.next != null && <button className="secondary" disabled={busy}
-          onClick={() => browseNextUp(nextUpPage.next!)}>{t('library:loadMoreNextUp')}</button>}
-      </div>
       {!covered && detail && <DetailSheet depth={1 + trail.length + Number(!!series && !!movie)} name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
         tools={<>{roomStatus}<button className="secondary profile-pill" aria-haspopup="dialog"
           aria-label={t('library:sources') + ' (' + slots.length + ')'}

@@ -127,7 +127,8 @@ export function controls(state, ui) {
     result.actions.push(button('match', tr('Previous'), { backwards: true }, { disabled: !ui.findText }));
   }
   if (!panel) return result;
-  const actions = tab && !tab.crashed ? [section(undefined, tr('Return to page'))] : [];
+  const editing = panel === 'edit' || panel === 'scriptEditor';
+  const actions = tab && !tab.crashed && !editing ? [section(undefined, tr('Return to page'))] : [];
   const forms = [], rows = [];
   let title = '', empty;
   if (panel === 'history' || panel === 'profiles') actions.push(section('privacy', tr('Clear browsing data')));

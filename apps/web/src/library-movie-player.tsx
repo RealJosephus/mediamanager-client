@@ -580,6 +580,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const captionName = temporary !== undefined && player?.captions?.tracks.find(track => track.id === player.captions?.selected())?.label;
   const inHeadset = !!player?.nativeDisplay?.immersiveActive;
   const nativeActive = playback.nativeSurface && phase !== 'idle';
+  const stopInHeader = !group && (nativeActive || immersive);
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
   useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive, videoOrientation(player?.nativeDisplay?.displayAspect));
   const full = useVideoFullscreen(stage, player, immersive, setImmersive);
@@ -595,7 +596,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     readSidecar={movie.canReadDanmakuSidecar && movie.slotId ? () => source.call('readDanmakuSidecar', movie.slotId!, movie.id) : undefined} />;
   const chapters = live || movie.spoilerHidden ? undefined : matchingVersion && movie.chapters.length ? movie.chapters : player?.chapters;
   const panels = phase === 'playing' && player && !inHeadset && <PlayerPanels stage={stage} wake={wake}
-    back={stopFromControls} title={movie.title} chapters={chapters} time={state.time}
+    exitPlayback={stopInHeader ? stopFromControls : undefined} title={movie.title} chapters={chapters} time={state.time}
     seek={!live && state.seekable !== false && state.duration > 0
       ? seconds => control(Promise.resolve((controls ?? player).seek(seconds))) : undefined}
     headset={headset && player.nativeDisplay?.immersiveAvailable && <HeadsetOptions host={source.host} scope={movie.slotId} key={player.nativeDisplay.documentRevision}
@@ -657,7 +658,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}
         onSeek={seconds => control(Promise.resolve((controls ?? player).seek(seconds)))}
-        onFull={full} onStop={stopFromControls} />}
+        onFull={full} onStop={stopFromControls} stopInHeader={stopInHeader} />}
       {nativeActive && alert}
     </section>
     {!nativeActive && <>{groupControls}{message ? <div className="mm-player-error-card">

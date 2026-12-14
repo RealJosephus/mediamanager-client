@@ -190,6 +190,7 @@ test('the start bar keeps the source control still and reopens real local files 
     await start.getByRole('button', { name: 'Media library' }).click();
     await page.locator('.mm-connect-wizard').waitFor();
     assert.deepEqual(await brand.boundingBox(), box);
+    assert.equal(await page.locator('.mm-connect-wizard').getByRole('button', { name: 'Home', exact: true }).count(), 0);
     await brand.locator('.mm-brand-capsule-home').click();
     await start.waitFor();
     assert.deepEqual(await brand.boundingBox(), box);
@@ -1175,6 +1176,11 @@ test('keeps native controls reachable with a long title and a track list on a na
   const drawer = page.locator('[data-player-drawer="open"]');
   const compact = await drawer.boundingBox();
   assert.equal(await drawer.getByRole('button', { name: 'Close playback panel' }).count(), 0);
+  assert.ok(await drawer.evaluate(panel => {
+    const title = panel.querySelector('h2').getBoundingClientRect();
+    const icon = panel.querySelector('.player-directory button svg').getBoundingClientRect();
+    return Math.abs(title.left - icon.left) <= 1;
+  }));
   assert.equal(await drawer.getAttribute('data-side'), 'below');
   assert.ok(Math.abs(compact.y - anchorBox.y - anchorBox.height - 8) <= 1);
   assert.ok(compact.x >= 0 && compact.x + compact.width <= 274 && compact.y + compact.height <= 488);
@@ -2559,6 +2565,16 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(open.bounds.height, 1128);
   assert.equal((await page.locator('.space-bar').boundingBox()).y, 0);
   assert.equal(await button('Edit address').innerText(), 'video.example');
+  await button('Return to media center').waitFor();
+  await button('More').click();
+  const menuSheet = page.locator('.space-sheet');
+  assert.equal(await menuSheet.getByRole('button', { name: 'Return to media center' }).count(), 0);
+  assert.ok(await menuSheet.evaluate(panel => {
+    const label = panel.querySelector('header h2').getBoundingClientRect();
+    const icon = panel.querySelector('.space-grid button svg').getBoundingClientRect();
+    return Math.abs(label.left - icon.left) <= 1;
+  }));
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Control+l');
   const omnibox = page.getByRole('dialog', { name: 'Address and search' });
   await omnibox.waitFor();
@@ -2705,6 +2721,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await play.click();
   await button('Confirm').click();
   await page.locator('.native-header').getByText('Sample.mp4').waitFor();
+  assert.equal(await button('Stop playback').count(), 1);
+  assert.equal(await button('Back to downloads').count(), 0);
   assert.equal((await presentation()).pauseMedia, true);
   await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
   await play.waitFor();

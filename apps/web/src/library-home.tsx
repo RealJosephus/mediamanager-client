@@ -160,7 +160,8 @@ export function LibraryHomeScreen(props: Props) {
   }, [home.key, foreground, trail.scope, trail.index, trail.pages]);
   const [wide, setWide] = useState(() => innerWidth >= 1280);
   const pin = usePreference(source, 'drawer_pinned', 'false'), hero = usePreference(source, 'hero_enabled', 'false');
-  const docked = wide && pin.value === 'true' && !props.capsule?.inStartHub;
+  const canBrowse = home.accounts.length + home.pending.length + home.failed.length > 0;
+  const docked = canBrowse && wide && pin.value === 'true' && !props.capsule?.inStartHub;
   const root = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const search = () => {
@@ -232,7 +233,6 @@ export function LibraryHomeScreen(props: Props) {
     </> : home.views.map(shelf)}
     <div onClick={event => { if ((event.target as Element).closest('button')) showDrawer(false); }}>{tools}</div>
   </div>;
-  const canBrowse = home.accounts.length + home.pending.length + home.failed.length > 0;
   return <div className="home-shell" data-pinned={docked || undefined} data-scrolled={scrolled || undefined}>
     {photo && <PhotoLightbox first={cardKey(photo.entry)} feed={homePhotos(source.home, home, photo.entry)} close={(key, index) => {
       restoreThumbnail(photo.row, key, index); viewPhoto(undefined);
@@ -249,7 +249,7 @@ export function LibraryHomeScreen(props: Props) {
         {canBrowse && <>
           <button aria-current={active && !props.capsule?.inStartHub && !path.length ? 'page' : undefined} onClick={() => { props.onHome(); setPath([]); }}>
             <Icon name="home" size={18} />{t('home:home')}</button>
-          <button aria-current={active && !props.capsule?.inStartHub && path.length && path[0]?.type !== 'search' ? 'page' : undefined}
+          <button aria-current={!props.capsule?.inStartHub && (!active || path.length && path[0]?.type !== 'search') ? 'page' : undefined}
             ref={libraryTrigger} aria-haspopup={docked ? undefined : 'dialog'} aria-expanded={drawer || docked}
             onClick={libraryButton}><Icon name="library" size={18} />{t('home:library')}</button>
         </>}

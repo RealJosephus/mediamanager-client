@@ -31,8 +31,8 @@ function Action({ item, run, text, label, trigger, expanded }: {
   </button>;
 }
 
-export function Sheet({ title, children, close, full, suspended, error, guard, anchor }: {
-  title: string; children: ReactNode; close(): void; full?: boolean; suspended: boolean; error?: string; guard?: boolean;
+export function Sheet({ title, children, close, suspended, error, guard, anchor }: {
+  title: string; children: ReactNode; close(): void; suspended: boolean; error?: string; guard?: boolean;
   anchor?: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
@@ -56,7 +56,7 @@ export function Sheet({ title, children, close, full, suspended, error, guard, a
     }
     function resize() {
       const height = visibleHeight(window);
-      node.dataset.sheet = String(window.innerWidth < 640 && !full);
+      node.dataset.sheet = String(window.innerWidth < 640);
       node.style.setProperty('--extent', height + 'px');
       node.style.top = (display?.offsetTop ?? 0) + 'px';
       node.style.bottom = Math.max(0, innerHeight - height - (display?.offsetTop ?? 0)) + 'px';
@@ -72,8 +72,8 @@ export function Sheet({ title, children, close, full, suspended, error, guard, a
       display?.removeEventListener('resize', resize);
       display?.removeEventListener('scroll', resize);
     };
-  }, [full, suspended, anchor]);
-  return <dialog ref={ref} aria-labelledby={id} aria-modal="true" className={'space-sheet' + (full ? ' full' : '')}
+  }, [suspended, anchor]);
+  return <dialog ref={ref} aria-labelledby={id} aria-modal="true" className="space-sheet"
     {...gesture} onClickCapture={event => {
       if (guard && dirty.current && (event.target as Element).closest('[data-dismiss]')) {
         event.preventDefault(); event.stopPropagation(); ask(true);
@@ -86,8 +86,8 @@ export function Sheet({ title, children, close, full, suspended, error, guard, a
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
     }}>
     <header data-handle>
-      {(full || guard) && <button aria-label={localText('common:cancel')} onClick={dismiss}><Icon name="back" /></button>}
       <h2 id={id}>{title}</h2>
+      {guard && <button onClick={dismiss}>{localText('common:cancel')}</button>}
     </header>
     {error && <p role="alert">{error}</p>}
     <div data-scroll>{children}</div>
@@ -307,6 +307,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
     return false;
   });
   const primary = buttons.filter(item => !collapsed.includes(item));
+  const homeInBar = !mobile || start || primary.some(item => item.icon === 'back' && item.disabled && !chrome.back);
   const tabButton = primary.find(item => item.icon === 'tabs');
   const secondary = desktop;
   const switchingTabs = chrome.activeSheet === 'tabs' && chrome.tabs;
@@ -472,9 +473,9 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
           <div className="space-grid">{items.map((item, index) => <Action key={index} item={item} text run={action} />)}</div>
         </section>;
       })}
-      <div className="space-grid">
+      {!homeInBar && <div className="space-grid">
         <button onClick={leave}><Icon name="home" />{localText('workspace:returnHome')}</button>
-      </div>
+      </div>}
     </Sheet>}
     {manage && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={mobile ? undefined : anchor}
       guard={chrome.activeSheet === 'script-editor' || chrome.activeSheet === 'bookmark-editor'} close={closePanel}>

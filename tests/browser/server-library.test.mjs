@@ -1857,6 +1857,15 @@ test('one personal account can combine a discovery catalog or browse it in isola
   await button('All movies').click();
   await cards.filter({ hasText: discovery.title }).waitFor();
   await cards.filter({ hasText: 'Family album' }).waitFor();
+  for (const [width, columns] of [[354, 2], [390, 3], [820, 5]]) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.waitForFunction(count => {
+      const grid = document.querySelector('.mm-discovery-grid');
+      return grid && getComputedStyle(grid).gridTemplateColumns.split(' ').length === count &&
+        grid.scrollWidth <= grid.clientWidth;
+    }, columns);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
   const before = reads.length;
   await button('Sources (2)').click();
   await button('Active source All sources').click();

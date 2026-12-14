@@ -176,8 +176,8 @@ export function NativePlayerApp() {
   const libraryActive = libraryOpen && !workspace && !reading;
   const returnTitle = download ? error ? t('home:retry') : t('library:backToDownloads') : t('library:library');
   const returnButton = <button className={state.title ? 'panel-button' : 'secondary'} aria-label={returnTitle} title={returnTitle}
-    disabled={switching} onClick={() => download ? void stopOrReturn() : void enterLibrary(!state.title)}>
-    <Icon name={download || state.title ? 'back' : 'film'} />{!state.title && <span>{returnTitle}</span>}</button>;
+    disabled={switching} onClick={() => download ? void stopOrReturn() : void enterLibrary()}>
+    <Icon name={download ? 'back' : 'library'} />{!state.title && <span>{returnTitle}</span>}</button>;
   const files = !download && <>
     <button className={state.title ? 'panel-button' : 'secondary'} aria-label={t('player:openFile')} title={t('player:openFile')}
       disabled={switching} onClick={() => void command('choose_file')}>
@@ -254,7 +254,8 @@ export function NativePlayerApp() {
   {reading && <LocalReader host={nativeHost} file={reading} back={() => setReading(undefined)} />}
   {!reading && (download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
-    {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} leading={returnButton} files={files} chapters={media?.chapters}
+    {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} leading={download ? undefined : returnButton}
+      exitPlayback={download ? () => void stopOrReturn() : undefined} files={files} chapters={media?.chapters}
       quality={media?.manifest && <NativeDirectQuality key={media.revision} manifest={media.manifest} revision={media.revision} clock={state} />}
       time={state.time} seek={state.seekable !== false && state.duration > 0 ? seconds => void command('seek', { seconds }) : undefined}
       tracks={state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
@@ -285,7 +286,7 @@ export function NativePlayerApp() {
     {(error || state.notice) && <p className="native-error" role="alert">{error || headsetNotice(state.notice)}</p>}
     {state.title && <Transport wake={wake} hide={state.keepControlsVisible ? wake : hide} levels={levels} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
       chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
-      onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void stopOrReturn()} />}
+      onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void stopOrReturn()} stopInHeader={!!download} />}
   </main>}
   </ShellActionsProvider>;
 }
