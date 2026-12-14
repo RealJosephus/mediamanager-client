@@ -55,6 +55,7 @@ export function useIdleControls(playingTitle: string | null | undefined) {
 
 import { PlayerIcon as Icon } from './icon';
 import { boostCycle, rateLabel, skipSeconds } from '../../../packages/plugins/player-osd.mjs';
+import { feedbackStyles } from '../../../packages/plugins/player-feedback.mjs';
 export { Icon } from './icon';
 
 export interface TransportState {
@@ -264,7 +265,7 @@ export function Transport(props: TransportProps) {
   }, [source, state.paused, state.ended]);
   const commands = { ...props, onToggle };
   const toolbar = useTransportKeys(commands);
-  const { locked, lock, unlock, hint, pictureLight, skip } = useTransportGestures(toolbar, commands);
+  const { locked, lock, unlock, hint, level, pictureLight, skip } = useTransportGestures(toolbar, commands);
   const { boosting, rate } = usePlaybackLevels(props.levels);
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
@@ -283,7 +284,14 @@ export function Transport(props: TransportProps) {
     </button>;
   }
   return <>
+    <style href="mm-player-feedback" precedence="player">{feedbackStyles}</style>
     {pictureLight < 100 && <div className="picture-dimmer" aria-hidden="true" style={{ opacity: (100 - pictureLight) / 100 }} />}
+    {level && <div className="gesture-level" data-kind={level.kind} data-active={level.active || undefined}
+      role="meter" aria-valuenow={level.value} aria-hidden={!level.active}
+      aria-label={t(level.kind === 'brightness' ? 'player:brightness' : 'player:volume')}>
+      <span style={{ '--level': level.value + '%' } as React.CSSProperties} />
+      <Icon name={level.kind === 'brightness' ? 'sun' : level.value ? 'volume' : 'mute'} />
+    </div>}
     {flash && <div key={flash} className="playback-flash" data-action={flash} hidden={locked || !!hint}
       aria-hidden="true" onAnimationEnd={() => setFlash(undefined)}><Icon name={flash} size={48} /></div>}
     {hint && <output className="transport-feedback" dir="auto">{hint}</output>}

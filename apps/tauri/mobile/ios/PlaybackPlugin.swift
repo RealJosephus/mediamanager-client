@@ -13,6 +13,7 @@ private struct FullscreenArgs: Decodable { let enabled: Bool }
 private struct NavigationArgs: Decodable { let enabled: Bool; let light: Bool; let hidden: Bool; let rtl: Bool
     let edgeLocked: Bool?
     let orientation: String?
+    let brightness: Int?
 }
 private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool?; let mediaReferrer: String?; let sourcePluginId: String?; let localRecovery: String? }
 private struct MaskArgs: Decodable { let revision: UInt64; let update: String }
@@ -48,6 +49,9 @@ final class PlaybackPlugin: Plugin {
     @MainActor private var webStage: WebStage?
     @MainActor private var backGesture: UIScreenEdgePanGestureRecognizer?
     @MainActor private var savedInterfaceStyle: UIUserInterfaceStyle?
+    @MainActor private weak var adjustedScreen: UIScreen?
+    @MainActor private var previousBrightness: CGFloat?
+    @MainActor private var appliedBrightness: CGFloat?
 
     override func load(webview: WKWebView) {
         DispatchQueue.main.async {
@@ -63,12 +67,46 @@ final class PlaybackPlugin: Plugin {
             NotificationCenter.default.removeObserver(self, name: UIScene.didDisconnectNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(self.sceneDisconnected(_:)),
                                                    name: UIScene.didDisconnectNotification, object: nil)
+            NotificationCenter.default.removeObserver(self, name: UIScene.willDeactivateNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.sceneDeactivating(_:)),
+                                                   name: UIScene.willDeactivateNotification, object: nil)
         }
     }
 
     @MainActor @objc private func sceneDisconnected(_ notification: Notification) {
         guard let scene = notification.object as? UIWindowScene else { return }
         if web?.window == nil || web?.window?.windowScene === scene { releaseSurface() }
+    }
+
+    @MainActor @objc private func sceneDeactivating(_ notification: Notification) {
+        guard let scene = notification.object as? UIWindowScene, scene === web?.window?.windowScene else { return }
+        restoreBrightness()
+    }
+
+    @MainActor private func restoreBrightness() {
+        if let screen = adjustedScreen, let previous = previousBrightness, let applied = appliedBrightness,
+           abs(screen.brightness - applied) < 0.01 {
+            screen.brightness = previous
+        }
+        adjustedScreen = nil
+        previousBrightness = nil
+        appliedBrightness = nil
+    }
+
+    @MainActor private func playerBrightness(_ percent: Int?) -> Int? {
+        guard let scene = web?.window?.windowScene, scene.activationState == .foregroundActive else {
+            restoreBrightness()
+            return nil
+        }
+        let screen = scene.screen
+        if adjustedScreen !== screen || percent == nil { restoreBrightness() }
+        if let value = percent, (0...100).contains(value) {
+            if previousBrightness == nil { previousBrightness = screen.brightness }
+            adjustedScreen = screen
+            screen.brightness = CGFloat(value) / 100
+            appliedBrightness = screen.brightness
+        }
+        return Int((screen.brightness * 100).rounded())
     }
 
     @MainActor private var previousOrientation: UIInterfaceOrientationMask?
@@ -106,6 +144,7 @@ final class PlaybackPlugin: Plugin {
     }
 
     @MainActor private func releaseSurface() {
+        restoreBrightness()
         updateOrientation(nil)
         previousOrientation = nil
         requestedOrientation = nil
@@ -371,7 +410,9 @@ final class PlaybackPlugin: Plugin {
                 host.setNeedsStatusBarAppearanceUpdate()
                 self.updateOrientation(args.hidden ? args.orientation : nil)
                 try self.setBarsHidden(args.hidden, host: host)
-                invoke.resolve()
+                if let level = self.playerBrightness(args.brightness) {
+                    invoke.resolve(JsonValue.dictionary(["brightness": level]))
+                } else { invoke.resolve() }
             } catch { invoke.reject(error.localizedDescription) }
         }
     }

@@ -31,6 +31,7 @@ export function gestures(surface, video, controls, signal) {
   }
   function reset() {
     keyHeld = false;
+    controls.level();
     down = undefined;
     stopHold();
     cancelTap();
@@ -80,7 +81,8 @@ export function gestures(surface, video, controls, signal) {
     if (speed !== undefined || distance <= 12) return;
     if (!down.axis) {
       if (Math.abs(dx) > Math.abs(dy) * 1.5) down.axis = 'time';
-      if (Math.abs(dy) > Math.abs(dx) * 1.5) down.axis = x - box.left < box.width / 2 ? 'brightness' : 'volume';
+      if (event.pointerType !== 'mouse' && Math.abs(dy) > Math.abs(dx) * 1.5)
+        down.axis = x - box.left < box.width / 2 ? 'brightness' : 'volume';
     }
     if (!down.axis) return;
     cancelTap();
@@ -94,14 +96,14 @@ export function gestures(surface, video, controls, signal) {
     } else if (down.axis === 'brightness') {
       brightness = clamp(down.brightness + dy * 2 / box.height);
       controls.dim(1 - brightness);
-      hint(tr('Brightness') + ' ' + Math.round(brightness * 100) + '%');
+      controls.level('brightness', brightness);
     } else {
       const value = clamp(down.volume + dy * 2 / box.height);
       try {
         video.volume = value;
         if (Math.abs(video.volume - value) < 0.01) {
           video.muted = !value;
-          hint(tr('Volume') + ' ' + Math.round(value * 100) + '%');
+          controls.level('volume', value);
         } else hint(tr('Use device volume'));
       } catch { hint(tr('Use device volume')); }
     }
@@ -112,6 +114,7 @@ export function gestures(surface, video, controls, signal) {
     event.stopPropagation();
     const start = down;
     down = undefined;
+    controls.level();
     const held = stopHold();
     if (held || start.moved) {
       cancelTap();

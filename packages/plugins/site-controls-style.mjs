@@ -1,3 +1,5 @@
+import { feedbackStyles } from './player-feedback.mjs';
+
 export const skin = `
 :host { all: initial; position: absolute !important; inset: 0 !important; display: block !important;
   z-index: 2147483600 !important; pointer-events: none; direction: inherit; color-scheme: dark; }
@@ -75,25 +77,8 @@ button svg { width: 23px; height: 23px; flex: none; }
   padding: 8px 14px; text-align:center; }
 .tip { bottom: 40px; width: 102px; }
 .hint { left: 50%; top: 43%; max-width: 88%; white-space: normal; transform: translate(-50%,-50%); }
-.playback-boost {
-  position: absolute; z-index: 4; left: 50%; top: max(calc(var(--safe-top, env(safe-area-inset-top)) + 12px), 10%);
-  transform: translateX(-50%); pointer-events: none; padding: 9px 18px; border-radius: 22px;
-  background: rgb(12 12 16 / 76%); color: white; font: 600 14px/20px system-ui, sans-serif;
-  white-space: nowrap; box-shadow: inset 0 0 0 1px #ffffff1a, 0 2px 10px #0002;
-}
-.playback-boost > span { display: flex; align-items: center; gap: 9px; }
-.playback-boost > span::before {
-  content: ''; width: 29px; height: 12px; background: currentColor;
-  clip-path: polygon(0 0, 31% 50%, 0 100%, 0 0, 34% 0, 65% 50%, 34% 100%, 34% 0, 69% 0, 100% 50%, 69% 100%, 69% 0);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .playback-boost > span {
-    -webkit-mask: linear-gradient(105deg, #0009 35%, black 47% 53%, #0009 65%) 100% 0 / 280% 100% no-repeat;
-    mask: linear-gradient(105deg, #0009 35%, black 47% 53%, #0009 65%) 100% 0 / 280% 100% no-repeat;
-    animation: boost-sweep var(--boost-cycle) linear infinite;
-  }
-  @keyframes boost-sweep { to { -webkit-mask-position: 0 0; mask-position: 0 0; } }
-}
+${feedbackStyles}
+.stage:has(.gesture-level[data-active]) .controls { opacity: 0; }
 .cover { pointer-events: auto; }
 aside {
   position: absolute; width: min(calc(100% - 28px),var(--width,288px));

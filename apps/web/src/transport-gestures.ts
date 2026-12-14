@@ -1,6 +1,5 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { formatPlaybackTime } from '@mediamanager/i18n';
-import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { TransportProps } from './transport';
 import { brightnessControl } from './window-appearance';
@@ -35,7 +34,7 @@ function picture(stage: HTMLElement, event: Event) {
 
 export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, props: TransportProps) {
   const latest = useRef(props);
-  const t = useMessages();
+  const [level, setLevel] = useState<{ kind: 'volume' | 'brightness'; value: number; active: boolean }>();
   const [locked, setLocked] = useState(false);
   const [hint, setHint] = useState('');
   const [pictureLight, setPictureLight] = useState(100);
@@ -70,6 +69,9 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       window.clearTimeout(tapTimer);
       last = undefined;
     }
+    function hideLevel() {
+      setLevel(previous => previous?.active ? { ...previous, active: false } : previous);
+    }
     function cancel() {
       clearTap();
       window.clearTimeout(mouseTimer);
@@ -79,6 +81,7 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       const touch = down;
       down = undefined;
       touch?.release?.();
+      hideLevel();
       if (touch && stage!.hasPointerCapture(touch.id)) stage!.releasePointerCapture(touch.id);
       feedback('');
     }
@@ -187,7 +190,8 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
         if (touch.axis === 'brightness' && brightness.read() === undefined) setPictureLight(next);
         else if (touch.axis === 'brightness') brightness.write(next);
         else void current.levels?.volume(next);
-        feedback(t(touch.axis === 'brightness' ? 'player:brightness' : 'player:volume') + ' ' + next + '%');
+        feedback('');
+        setLevel({ kind: touch.axis, value: next, active: true });
       }
     }
     stage.addEventListener('pointermove', move, { signal });
@@ -199,6 +203,7 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       window.clearTimeout(holdTimer);
       suppressUntil = performance.now() + 550;
       down = undefined;
+      hideLevel();
       if (touch.release) { touch.release(); feedback(''); }
       else if (touch.moved) {
         if (touch.seek !== undefined && valid(latest.current)) {
@@ -240,6 +245,6 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
     window.addEventListener('pagehide', cancel, { signal });
     document.addEventListener('visibilitychange', cancel, { signal });
     return () => { skipButton.current = null; events.abort(); cancel(); };
-  }, [toolbar, source, props.levels, locked, t, brightness]);
-  return { locked, lock: () => setLocked(true), unlock, hint, pictureLight, skip: (seconds: number) => skipButton.current?.(seconds) };
+  }, [toolbar, source, props.levels, locked, brightness]);
+  return { locked, lock: () => setLocked(true), unlock, hint, level, pictureLight, skip: (seconds: number) => skipButton.current?.(seconds) };
 }

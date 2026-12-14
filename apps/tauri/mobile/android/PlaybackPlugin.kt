@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.provider.Settings
 import android.graphics.Color
+import android.media.AudioManager
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
@@ -93,6 +94,24 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var lightSurface = false
     private var previousOrientation: Int? = null
     private var originalBrightness: Float? = null
+    private val audioManager by lazy { host.getSystemService(AudioManager::class.java) }
+
+    // Use the media stream only for explicit volume controls. Mute and saved decoder
+    // settings stay local to the player. Never replay a system volume on opening a file.
+    private fun mediaVolume(percent: Double? = null): Int? {
+        val manager = audioManager ?: return null
+        if (headTracking || manager.isVolumeFixed) return null
+        val stream = AudioManager.STREAM_MUSIC
+        val low = if (Build.VERSION.SDK_INT >= 28) manager.getStreamMinVolume(stream) else 0
+        val high = manager.getStreamMaxVolume(stream)
+        if (high <= low) return null
+        if (percent != null) {
+            require(percent in 0.0..100.0)
+            val index = low + kotlin.math.round(percent * (high - low) / 100).toInt()
+            if (index != manager.getStreamVolume(stream)) manager.setStreamVolume(stream, index, 0)
+        }
+        return kotlin.math.round((manager.getStreamVolume(stream) - low) * 100.0 / (high - low)).toInt().coerceIn(0, 100)
+    }
 
     // Keep the system's automatic/manual policy intact. A negative window value
     // means the activity inherits the current system setting and must be restored as-is.
@@ -604,6 +623,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         selectionError?.let { message -> throw IllegalStateException(message) }
         val movie = network
         val flat = it.status()
+        val levels = flat.optJSONObject("levels")
+        if (levels != null && !levels.isNull("volume")) {
+            runCatching { mediaVolume() }.getOrNull()?.let { volume -> levels.put("volume", volume) }
+        }
         if (restoredPanel != null) {
             if (restoredRevision != documentRevision) clearRestoredPanel()
             else if (flat.optLong("trackRevision") > 0 && restoredStatusSamples < 2) {
@@ -1012,7 +1035,16 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     }
     @Command fun playbackLevel(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
-        surface.setPlaybackLevel(args.getLong("revision"), args.getString("key"), args.getDouble("value"))
+        val revision = args.getLong("revision")
+        val key = args.getString("key")
+        val value = args.getDouble("value")
+        if (key == "volume") {
+            val current = surface.status()
+            require(revision > 0 && current.optLong("trackRevision") == revision &&
+                current.optJSONObject("levels")?.isNull("volume") == false) { "Volume unavailable" }
+            if (runCatching { mediaVolume(value) }.getOrNull() != null) return@withVideo null
+        }
+        surface.setPlaybackLevel(revision, key, value)
         network?.levels = surface.playbackLevels()
         null
     }

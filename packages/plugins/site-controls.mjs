@@ -67,6 +67,24 @@ export function mountControls(player, video, site, theater, original) {
   hintBox.setAttribute('role', 'status');
   hintBox.hidden = true;
   const boostBox = element('div', stage, 'playback-boost');
+  const gauge = element('div', stage, 'gesture-level');
+  const railFill = element('span', gauge);
+  gauge.setAttribute('role', 'meter');
+  function level(kind, value) {
+    gauge.toggleAttribute('data-active', !!kind);
+    if (!kind) return;
+    hint('');
+    const glyph = kind === 'brightness' ? 'sun' : value ? 'volume' : 'mute';
+    if (gauge.dataset.glyph !== glyph) {
+      gauge.dataset.glyph = glyph;
+      gauge.dataset.kind = kind;
+      gauge.setAttribute('aria-label', tr(kind === 'brightness' ? 'Brightness' : 'Volume'));
+      gauge.replaceChildren(railFill, icon(glyph));
+    }
+    const percent = Math.round(value * 100);
+    gauge.setAttribute('aria-valuenow', String(percent));
+    railFill.style.setProperty('--level', percent + '%');
+  }
   boostBox.setAttribute('role', 'status');
   element('span', boostBox, '', tr('Speed boost'));
   boostBox.hidden = true;
@@ -530,7 +548,7 @@ export function mountControls(player, video, site, theater, original) {
   for (const type of ['timeupdate', 'progress', 'durationchange', 'loadedmetadata', 'volumechange', 'seeked']) listen(video, type, state);
   for (const type of ['fullscreenchange', 'webkitfullscreenchange']) listen(document, type, syncFullscreen);
   gestures(surface, video, {
-    toggle, step, seek, wake, hide, hint, boost, clock, fullscreen, fullPlayer, back, seekable, visible, locked: () => locked,
+    toggle, step, seek, wake, hide, hint, boost, level, clock, fullscreen, fullPlayer, back, seekable, visible, locked: () => locked,
     dim: amount => { dimmer.style.opacity = String(amount); }, busy: () => !!section || seekId !== undefined,
   }, signal);
   const position = player.style.position;

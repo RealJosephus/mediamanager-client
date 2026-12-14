@@ -1118,9 +1118,18 @@ test('disambiguates touch playback, lock, immersion and window gestures on a pho
   await up();
   await page.waitForFunction(() => window.seeks.length === 1);
   assert.deepEqual(await page.evaluate(() => window.seeks), [165]);
-  await start(300); await drag(300, 100); await up();
+  await start(300); await drag(300, 100);
+  const level = page.locator('.gesture-level[data-active]');
+  assert.equal(await level.getAttribute('aria-valuenow'), '70');
+  assert.ok((await level.boundingBox()).x > 320);
+  await up();
   await page.waitForFunction(() => window.movie.levels.volume === 70);
-  await start(80); await drag(80, 100); await up();
+  await start(80); await drag(80, 100);
+  assert.equal(await level.getAttribute('aria-valuenow'), '85');
+  assert.ok((await level.boundingBox()).x < 60);
+  assert.equal(await page.locator('.transport-feedback').count(), 0);
+  await up();
+  await level.waitFor({ state: 'detached' });
   await page.waitForFunction(() => window.navigationState.brightness === 85);
   await tap(80); await tap(81); await tap(82);
   await page.waitForFunction(() => window.seeks.length === 3);
@@ -1960,11 +1969,8 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       for (const extension of ['.srt', '.vtt', '.ass', '.ssa', '.sup', '.mks', '.idx', '.sub']) assert.ok(accepted.includes(extension));
       const names = ['Film.mp4', 'Film.it.SRT', 'Film.fr.vtt', 'Film.en.ass', 'Film.de.srt', 'Film.en.sup', 'Film.ja.mks', 'Film.bad.sup', 'Film.bad.mks'];
       await chooser.setFiles([...names, 'Film.dvd.idx', 'Film.dvd.sub', 'Film.bad.idx', 'Film.bad.sub'].map(name => join(root, 'direct', name)));
-      await openPanel(page, 'queue');
-      const queue = page.getByRole('complementary', { name: 'Play queue' });
-      await queue.getByRole('button', { name: 'Film.mp4' }).waitFor();
-      assert.equal(await queue.getByRole('button').count(), 1);
-      await closePanel(page);
+      await page.locator('.player-strip').getByRole('heading', { name: 'Film.mp4', exact: true }).waitFor();
+      assert.equal(await page.locator('[data-panel=queue]').count(), 0, 'Subtitle companions are not separate movies');
     } else {
       await page.getByLabel('Media folder').setInputFiles(join(root, route === 'offline' ? 'direct' : route));
     }
@@ -2489,9 +2495,7 @@ test('opens local media online and offline and loads the pinned engine only for 
     '-metadata:s:a:1', 'language=jpn', '-c:a', 'flac', '-t', '18', audio]);
   await page.getByLabel('Media folder').setInputFiles(folder);
   assert.equal(await page.getByRole('region', { name: 'Media player' }).count(), 1);
-  await openPanel(page, 'queue');
-  assert.equal(await page.getByRole('complementary', { name: 'Play queue' }).getByRole('button').count(), 1);
-  await closePanel(page);
+  assert.equal(await page.locator('[data-panel=queue]').count(), 0, 'Audio companions are not separate movies');
   await start();
   await openPanel(page, 'tracks');
   const tracks = page.getByRole('group', { name: 'Audio tracks' });
