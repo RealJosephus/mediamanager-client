@@ -1893,6 +1893,83 @@ test('changes the server for a merged series before selecting an episode', async
   }
 });
 
+test('a merged music card opens the selected release and rebinds its tracks when switching accounts', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const accounts = [
+    { name: 'Archive', user: 'a'.repeat(32), album: '3'.repeat(32), track: '5'.repeat(32) },
+    { name: 'Broadcast', user: 'b'.repeat(32), album: '4'.repeat(32), track: '6'.repeat(32) },
+  ];
+  const library = '7'.repeat(32), reads = [];
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const { pathname, searchParams } = new URL(req.url, 'http://localhost');
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (pathname === '/Users/AuthenticateByName') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const owner = accounts.find(row => row.name === JSON.parse(body).Username);
+      if (!owner) return res.writeHead(401).end();
+      return json({ User: { Id: owner.user, Name: owner.name }, AccessToken: owner.user, ServerId: 'record-store' });
+    }
+    const owner = accounts.find(row => req.headers.authorization?.includes('Token="' + row.user + '"'));
+    if (!owner) return res.writeHead(401).end();
+    const { name, user, album, track } = owner;
+    if (pathname === '/Users/' + user) return json({ Id: user, Configuration: {} });
+    if (pathname === '/UserViews') return json({ Items: [{ Id: library, Name: 'Records', CollectionType: 'music' }] });
+    if (pathname === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => ['homesection' + i, i ? 'none' : 'latestmedia'])) });
+    if (pathname === '/Users/' + user + '/Items/Latest') return json([
+      { Id: album, Name: 'Overture ' + name, Type: 'MusicAlbum', ProviderIds: { MusicBrainzAlbum: 'same-release' } },
+      { Id: '9'.repeat(32), Name: 'Exclusive ' + name, Type: 'MusicAlbum' },
+    ]);
+    if (pathname === '/Users/' + user + '/Items' && searchParams.get('IncludeItemTypes') === 'Audio') {
+      reads.push([user, searchParams.get('UserId'), searchParams.get('ParentId')]);
+      if (searchParams.get('ParentId') !== album) return res.writeHead(403).end();
+      return json({ Items: [{ Id: track, Name: 'Solo ' + name, Type: 'Audio', RunTimeTicks: 1e9 }], TotalRecordCount: 1 });
+    }
+    if (pathname === '/Artists' || pathname === '/Users/' + user + '/Items') return json({ Items: [], TotalRecordCount: 0 });
+    return res.writeHead(404).end();
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const label = name => 'MediaManager (' + new URL(api).host + ') · ' + name;
+  await page.goto(player);
+  await button('Media library').click();
+  const login = page.locator('.server-login');
+  for (const [index, account] of accounts.entries()) {
+    if (index) {
+      await button('Sources (1)').click();
+      await button('Add source').click();
+    }
+    await login.getByLabel('Server URL').fill(api);
+    await login.getByLabel('Username').fill(account.name);
+    await login.getByRole('button', { name: index ? 'Add source' : 'Sign in', exact: true }).click();
+    await page.locator('.card-link').filter({ hasText: 'Exclusive ' + account.name }).waitFor();
+  }
+  const cards = page.locator('.media-card').filter({ hasText: 'Overture' });
+  assert.equal(await cards.count(), 1);
+  await cards.hover();
+  await button('More actions for Overture Archive').click();
+  await button('Playback source ' + label('Archive')).click();
+  await page.getByRole('option', { name: label('Broadcast'), exact: true }).click();
+  for (const [step, { user, name, album }] of [accounts[1], accounts[0]].entries()) {
+    if (step) {
+      await button('Active source ' + label('Broadcast')).click();
+      await page.getByRole('option', { name: label(name), exact: true }).click();
+    }
+    await page.getByRole('heading', { name: 'Overture ' + name, exact: true }).waitFor();
+    await page.locator('.music-item').filter({ hasText: 'Solo ' + name }).waitFor();
+    assert.equal(await page.locator('.music-item').count(), 1);
+    assert.deepEqual(reads.at(-1), [user, user, album]);
+  }
+  assert.deepEqual(reads.map(row => row[0]), [accounts[1].user, accounts[0].user]);
+});
+
 test('protects a signed-in profile on return and recovers it with a password', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const user = '1'.repeat(32), other = '2'.repeat(32), library = '3'.repeat(32);
