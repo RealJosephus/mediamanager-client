@@ -22,6 +22,7 @@ pub struct NativePlayer<S> {
     core: NonNull<mpv::mpv_handle>,
     track_revision: Cell<u64>,
     paused_audio_seek: Cell<Option<f64>>,
+    paused_picture: Cell<Option<f64>>,
     playlist_entry: Cell<i64>,
     music_mode: Cell<bool>,
     #[cfg(target_os = "android")]
@@ -276,6 +277,7 @@ impl<S> NativePlayer<S> {
             core,
             track_revision: Cell::new(0),
             paused_audio_seek: Cell::new(None),
+            paused_picture: Cell::new(None),
             playlist_entry: Cell::new(-1),
             music_mode: Cell::new(false),
             #[cfg(target_os = "android")]
@@ -602,6 +604,7 @@ impl<S> NativePlayer<S> {
         self.command(&["set", "pause", if paused { "yes" } else { "no" }])?;
         if !paused {
             self.paused_audio_seek.set(None);
+            self.paused_picture.set(None);
         }
         Ok(())
     }
@@ -652,11 +655,13 @@ impl<S> NativePlayer<S> {
             return Err("Invalid playback position".into());
         }
         self.drain_events();
-        let paused_audio = self.track_revision.get() != 0
-            && self.property(c"pause").as_deref() == Some("yes")
-            && self.property(c"current-tracks/video/id").is_none();
+        let paused =
+            self.track_revision.get() != 0 && self.property(c"pause").as_deref() == Some("yes");
+        let paused_audio = paused && self.property(c"current-tracks/video/id").is_none();
         self.command(&["seek", &seconds.to_string(), "absolute+exact"])?;
         self.paused_audio_seek.set(paused_audio.then_some(seconds));
+        self.paused_picture
+            .set((paused && !paused_audio).then_some(seconds));
         Ok(())
     }
 
@@ -788,10 +793,14 @@ impl<S> NativePlayer<S> {
             && self.seekable() == Some(true)
             && self.property(c"eof-reached").as_deref() != Some("yes")
         {
-            [c"video-pts", c"time-pos"].iter().find_map(|key| {
-                self.property(key)
-                    .and_then(|value| value.parse::<f64>().ok())
-                    .filter(|time| time.is_finite() && *time >= 0.0)
+            // MediaCodec can queue a later picture during a subtitle refresh.
+            // Never use that transient PTS as the next switch's seek target.
+            self.paused_picture.get().or_else(|| {
+                [c"video-pts", c"time-pos"].iter().find_map(|key| {
+                    self.property(key)
+                        .and_then(|value| value.parse::<f64>().ok())
+                        .filter(|time| time.is_finite() && *time >= 0.0)
+                })
             })
         } else {
             None
@@ -800,7 +809,8 @@ impl<S> NativePlayer<S> {
         self.command(&["set", property, &value])?;
         if let Some(time) = anchor {
             // Keep the selection even if the source stops accepting seeks.
-            let _ = self.command(&["seek", &time.to_string(), "absolute+exact"]);
+            let restored = self.command(&["seek", &time.to_string(), "absolute+exact"]);
+            self.paused_picture.set(restored.ok().map(|()| time));
         }
         Ok(())
     }
@@ -934,6 +944,7 @@ impl<S> NativePlayer<S> {
         let previous = self.track_revision.replace(next);
         if previous != next {
             self.paused_audio_seek.set(None);
+            self.paused_picture.set(None);
             *self.filters.borrow_mut() = Default::default();
             self.shaders_active.set(false); // mpv restores file-local options between entries.
             self.shader_frame_ready.set(false);
@@ -1001,6 +1012,7 @@ impl<S> NativePlayer<S> {
         let ended = self.property(c"eof-reached").as_deref() == Some("yes");
         if !paused || ended {
             self.paused_audio_seek.set(None);
+            self.paused_picture.set(None);
         }
         let position = self
             .property(c"time-pos")

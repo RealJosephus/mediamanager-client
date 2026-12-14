@@ -498,6 +498,15 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
         true,
         "seeking back with indexed subtitles",
     );
+    for at in [2.0, 18.0, 2.0] {
+        player.seek(at)?;
+        for _ in 0..3 {
+            player.select_track(restored.revision, TrackKind::Subtitle, 0)?;
+            check_cues(&mut player, at, false, "clearing paused subtitles");
+            player.select_track(restored.revision, TrackKind::Subtitle, 2)?;
+            check_cues(&mut player, at, true, "restoring paused subtitles");
+        }
+    }
     drop(player);
     let mut player = NativePlayer::attach(surface.handle(), true)?;
     player.open_at_with_tracks(&movie, 18.0, true, Some(2), Some(2))?;
