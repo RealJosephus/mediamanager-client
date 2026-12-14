@@ -84,6 +84,7 @@ export const icons = {
   up: line('m6 15 6-6 6 6'),
   film: line('M3 5h18v14H3zM7 5v14M17 5v14M3 9h4m-4 6h4m10-6h4m-4 6h4'),
   menu: line('M3 6h18M3 12h18M3 18h18'),
+  'queue-add': line('M3 5h17M3 11h10M3 17h7m8-3v8m-4-4h8'),
   pin: line('M8 3h8v2l-1 2v4l4 4H5l4-4V7L8 5Zm4 12v6'),
   library: line('M4 4v16M9 4v16m5-15 6 14'),
   volume: line('M3 9h4l5-4v14l-5-4H3Zm13 0q3 3 0 6m3-9q6 6 0 12'),

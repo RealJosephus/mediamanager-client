@@ -46,6 +46,8 @@ for (const quality of [false, true]) test(quality
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
   browser = await chromium.launch();
   const page = await browser.newPage();
+  const mini = page.locator('.music-player.compact');
+  const more = () => mini.getByRole('button', { name: /More actions for/ }).click();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(12_000);
@@ -101,9 +103,11 @@ for (const quality of [false, true]) test(quality
     await button('Last verse').click();
     await page.waitForFunction(() => window.scheduled.at(-1)?.offset === 8.25 && window.scheduled[0].context.state === 'suspended');
     async function choose(label) {
+      await button('Playback settings').click();
       const field = page.getByRole('group', { name: 'Quality' });
       await field.getByRole('button', { expanded: false }).click();
       await field.getByRole('option', { name: label, exact: true }).click();
+      await page.keyboard.press('Escape');
     }
     await choose('MP3 · 128 kbps');
     await page.waitForFunction(() => {
@@ -143,7 +147,9 @@ for (const quality of [false, true]) test(quality
       const audio = document.querySelector('audio');
       return !audio?.currentSrc.includes('Static=true') && audio?.readyState >= 2 && audio.paused && !audio.seeking;
     });
+    await button('Playback settings').click();
     await page.getByRole('group', { name: 'Quality' }).getByRole('button', { name: /96 kbps/, disabled: false }).waitFor();
+    await page.keyboard.press('Escape');
     const tail = fixture.plans.at(-1);
     assert.equal(tail.StartTimeTicks, 150_000_000);
     assert.equal(tail.lastReport.PlaySessionId, originalPlan.PlaySessionId);
@@ -212,6 +218,7 @@ for (const quality of [false, true]) test(quality
     assert.equal(fixture.opened.at(-1), fixture.spoken);
     assert.equal(fixture.plans.at(-1).StartTimeTicks, 70_000_000);
     assert.equal(await button('Lyrics').count(), 0);
+    await button('Playback settings').click();
     const chapters = page.getByRole('group', { name: 'Chapters' });
     await chapters.getByRole('button', { name: /Arrival/ }).click();
     await chapters.getByRole('option', { name: /Return/ }).click();
@@ -226,6 +233,7 @@ for (const quality of [false, true]) test(quality
     await setSleep('Off');
     assert.equal(await sleep.locator('time').count(), 0);
     await setSleep('End of track');
+    await page.keyboard.press('Escape');
     await page.locator('.music-row').getByRole('button', { name: /Add to queue/ }).first().click();
     await button('Queue (2)').click();
     const [closed] = await Promise.all([stopped(), page.locator('audio').evaluate(audio => {
@@ -239,6 +247,11 @@ for (const quality of [false, true]) test(quality
     assert.deepEqual(errors, []);
     return;
   }
+  await page.setViewportSize({ width: 354, height: 780 });
+  const bar = await page.locator('.music-player').boundingBox();
+  assert.ok(bar.height <= 180);
+  assert.equal(await page.locator('.music-transport button').evaluateAll(nodes =>
+    new Set(nodes.map(button => button.getBoundingClientRect().top)).size), 1);
   await button('Minimize player').click();
   await button('Library').click();
   await button('Photos').click();
@@ -247,6 +260,21 @@ for (const quality of [false, true]) test(quality
   await page.waitForFunction(audio => audio === document.querySelector('.music-player.compact audio') && !audio.paused && audio.currentTime > 0.3, original);
   await button('Pause').click();
   assert.deepEqual(lyricReads, []);
+  const pill = await mini.boundingBox();
+  assert.equal(pill.height, 58);
+  assert.equal(await mini.locator('.mm-mini-player-controls button:visible').count(), 3);
+  assert.ok((await mini.locator('.mm-mini-player-meta').boundingBox()).width >= 110);
+  const slider = mini.getByRole('slider', { name: 'Seek' });
+  const box = await slider.boundingBox();
+  const originalTime = await original.evaluate(audio => audio.currentTime);
+  await page.mouse.move(box.x + box.width / 4, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+  await page.waitForFunction(() => document.querySelector('.mm-mini-player-arc-fill')?.getAttribute('stroke-dashoffset') === '50.00');
+  assert.equal(await original.evaluate(audio => audio.currentTime), originalTime, 'Drag only previews the new position');
+  await page.mouse.up();
+  await page.waitForFunction(audio => audio.paused && Math.abs(audio.currentTime - 10) < 0.02, original);
+  await more();
   await button('Lyrics').click();
   await page.getByRole('alert').filter({ hasText: 'This account does not have access.' }).waitFor();
   fixture.lyrics = 'timed';
@@ -262,6 +290,7 @@ for (const quality of [false, true]) test(quality
   await button('Minimize player').click();
   await page.getByRole('heading', { name: 'Photos' }).waitFor();
   assert.equal(await page.getByRole('searchbox').inputValue(), 'Studio', 'Minimizing must restore the underlying library view');
+  await more();
   await button('Queue (2)').click();
   assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Prelude', 'Finale']);
   assert.equal(await page.locator('.music-item[aria-current] strong').innerText(), 'Finale');
@@ -272,6 +301,7 @@ for (const quality of [false, true]) test(quality
   await Promise.all([stopped(), button('Local playback').click()]);
   await page.reload();
   await page.locator('.music-player.compact').waitFor();
+  await more();
   await button('Queue (2)').click();
   assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Prelude', 'Finale']);
   assert.equal(await page.locator('.music-item[aria-current] strong').innerText(), 'Finale');
@@ -292,7 +322,6 @@ for (const quality of [false, true]) test(quality
   await button('Library').click();
   await button('All movies').click();
   await page.getByRole('button', { name: /Listening room/ }).click();
-  const mini = page.locator('.music-player.compact');
   await page.waitForFunction(() => document.querySelector('.music-player.compact audio')?.paused === false);
   await Promise.all([stopped(), page.locator('.detail-start button.start').click()]);
   await page.locator('.detail-sheet [role=alert]').first().waitFor();
@@ -301,6 +330,7 @@ for (const quality of [false, true]) test(quality
   assert.equal(await mini.locator('audio').getAttribute('src'), null, 'Foreground playback must release the music decoder');
   await mini.getByRole('button', { name: 'Play' }).click();
   await mini.getByRole('button', { name: 'Pause' }).waitFor();
+  await more();
   await mini.getByRole('button', { name: 'Queue (2)' }).click();
   await Promise.all([stopped(), button('Stop playback').click()]);
   await page.locator('.music-player').waitFor({ state: 'detached' });

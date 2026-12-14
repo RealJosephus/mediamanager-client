@@ -15,8 +15,9 @@ import { PlaybackFilterControls } from './playback-filter-controls';
 import { browserPlaybackFilters } from './playback-filter-target';
 import { shaderLifetime } from './video-shader-target';
 import type { FilterTarget } from '@mediamanager/host-core/playback-filters';
-import { ChoiceMenu, rangeFillStyle } from './selection-controls';
-import { computeMiniPlayerArchPath } from './mini-player-arc';
+import { AnchoredPopover, ChoiceMenu, rangeFillStyle } from './selection-controls';
+import { IconButton } from './library-heading';
+import { MiniPlayer } from './music-mini-player';
 import { Icon } from './transport';
 
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
@@ -34,7 +35,10 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
   const next = library.next ? () => queue.step(entry.key, 1) : undefined;
   const audio = useRef<HTMLAudioElement>(null), surface = useRef<HTMLDivElement>(null), frame = useRef<HTMLElement>(null);
   const restoreButton = useRef<HTMLButtonElement>(null), wasCompact = useRef(compact);
+  const settings = useRef<HTMLButtonElement>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => {
+    if (compact) setSettingsOpen(false);
     if (compact && !wasCompact.current) restoreButton.current?.focus({ preventScroll: true });
     wasCompact.current = compact;
   }, [compact]);
@@ -328,75 +332,46 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
   }
   const chapters = entry.track.chapters?.length ? entry.track.chapters : book && book.stream === output?.stream.id ? book.chapters : [];
   const chapter = chapters.reduce((chosen, item, index) => item.start <= time ? index : chosen, -1);
-  const [pillWidth, setPillWidth] = useState(504);
-  const [isRtl, setIsRtl] = useState(() => document.documentElement.dir === 'rtl');
-  useEffect(() => {
-    if (!compact || !frame.current) return;
-    const pill = frame.current;
-    const sync = () => {
-      const measured = Math.round(pill.getBoundingClientRect().width) || pill.offsetWidth;
-      if (measured > 0) setPillWidth(measured);
-      setIsRtl(document.documentElement.dir === 'rtl');
-    };
-    sync();
-    const resize = new ResizeObserver(sync);
-    resize.observe(pill);
-    const dirObserver = new MutationObserver(sync);
-    dirObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['dir'] });
-    return () => { resize.disconnect(); dirObserver.disconnect(); };
-  }, [compact]);
-  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (time / duration) * 100)) : 0;
-  const archPath = compact ? computeMiniPlayerArchPath(pillWidth, isRtl) : '';
-  const compactSubtitle = [
-    entry.track.artist,
-    duration > 0 ? formatPlaybackTime(time) + ' / ' + formatPlaybackTime(duration) : formatPlaybackTime(time),
-  ].filter(Boolean).join(' · ');
+  const skips = entry.track.isAudiobook && canSeek && duration > 0;
+  const stopButton = <IconButton icon="stop" label={t('player:stop')} onClick={stopAtClock} />;
+  const hasOptions = library.attached || chapters.length > 0 || !!filterTarget;
+  const optionsLabel = t('player:playbackSettings');
   const expandedTitle = (
     <div className="mm-listening-header">
       <span className="mm-listening-cover" aria-hidden="true">
         {entry.track.posterUrl ? <img src={entry.track.posterUrl} alt="" referrerPolicy="no-referrer" /> : <Icon name="music" size={24} />}
       </span>
       <div className="mm-listening-meta">
-        <strong dir="auto">{entry.track.title}</strong>
+        <strong dir="auto" title={entry.track.title}>{entry.track.title}</strong>
         {(entry.track.artist || entry.track.albumTitle) && (
           <span className="mm-listening-sub" dir="auto">{[entry.track.artist, entry.track.albumTitle].filter(Boolean).join(' · ')}</span>
         )}
       </div>
+      {skips && stopButton}
+      {hasOptions && <IconButton ref={settings} icon="sliders" label={optionsLabel} aria-expanded={settingsOpen}
+        aria-haspopup="dialog" onClick={() => setSettingsOpen(true)} />}
     </div>
   );
   const queueLabel = t('library:musicQueue') + ' (' + library.count + ')';
   const playPaused = !library.attached || clock.paused;
+  const toggle = library.attached && (!ready || !output) ? undefined : () => {
+    if (!library.attached) queue.select(entry.key);
+    else command(player => clock.paused ? player.play() : player.pause());
+  };
+  const error = failed ? t(failed === 'playback-limit' ? 'library:playbackLimit' : 'player:playbackFailed')
+    : reportError ? t('library:reportError') : undefined;
   return <section className={'music-player' + (compact ? ' compact' : '')} aria-label={t('player:mediaPlayer')} ref={frame}
     onKeyDown={event => event.stopPropagation()}>
     {playback ? <div ref={surface} /> : <audio key={output?.decoderId} ref={audio} preload="metadata" />}
-    {compact && <div className="mm-mini-player-progress" aria-hidden="true">
-      <svg className="mm-mini-player-progress-svg" viewBox={`0 0 ${pillWidth} 58`}>
-        <path className="mm-mini-player-arc-track" d={archPath} />
-        <path className="mm-mini-player-arc-fill" d={archPath} pathLength={100} strokeDasharray={100}
-          strokeDashoffset={(100 - progressPct).toFixed(2)} style={{ opacity: progressPct <= 0.2 ? 0 : 1 }} />
-      </svg>
-    </div>}
-    {compact && canSeek && duration > 0 && <div className="mm-mini-player-scrub-hit" aria-hidden="true" onClick={event => {
-      const rect = event.currentTarget.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const raw = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-      seek((isRtl ? 1 - raw : raw) * duration);
-    }} />}
-    {compact ? <button className="music-playing-title mm-mini-player-lead" ref={restoreButton} onClick={restore} title={t('library:nowPlaying')}>
-      <span className="mm-mini-player-cover" aria-hidden="true">
-        {entry.track.posterUrl ? <img src={entry.track.posterUrl} alt="" referrerPolicy="no-referrer" /> : <Icon name="music" size={18} />}
-      </span>
-      <span className="mm-mini-player-meta">
-        <strong className="mm-mini-player-title" dir="auto">{entry.track.title}</strong>
-        {compactSubtitle && <span className="mm-mini-player-sub" dir="auto">{compactSubtitle}</span>}
-      </span>
-    </button>
-      : <div className="music-playing-title">{expandedTitle}</div>}
-    {failed ? <p role="alert">{t(failed === 'playback-limit' ? 'library:playbackLimit' : 'player:playbackFailed')}{' '}
-      <button className="secondary" onClick={retry}>{t('common:retry')}</button></p>
-      : library.attached && !output && !compact && <p role="status">{t('library:loading')}</p>}
-    {filterTarget && <div hidden={compact}><PlaybackFilterControls target={filterTarget} host={host} /></div>}
-    {!compact && <div className="music-listening-options">
+    {compact && <MiniPlayer key={entry.key} track={entry.track} time={time} duration={duration} seek={canSeek ? seek : undefined}
+      restoreButton={restoreButton} restore={restore} toggle={toggle} previous={previous} next={next} paused={playPaused}
+      queue={{ icon: 'menu', label: queueLabel, run: listening.openQueue }} lyrics={entry.track.isAudiobook ? undefined : listening.openLyrics}
+      stop={stopAtClock} error={error} retry={failed ? retry : undefined} />}
+    {!compact && <div className="music-playing-title">{expandedTitle}</div>}
+    {!compact && (error ? <p role="alert">{error}{failed && <> <button className="secondary" onClick={retry}>{t('common:retry')}</button></>}</p>
+      : library.attached && !output && <p role="status">{t('library:loading')}</p>)}
+    <AnchoredPopover visible={settingsOpen && hasOptions && !compact} trigger={settings} align="end"
+      title={optionsLabel} className="music-listening-options" onClose={() => setSettingsOpen(false)}>
       {output && <PlaybackQuality options={output.stream.qualities} selected={output.stream.selectedQualityId}
         disabled={!ready} select={quality => output.selectQuality(quality.id)} />}
       {chapters.length > 0 && <fieldset className="audio-options">
@@ -414,39 +389,27 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
         {library.sleep?.until && <time dateTime={new Date(library.sleep.until).toISOString()}>
           {(formatTime ?? formatWallClockTime)(library.sleep.until)}</time>}
       </fieldset>}
-    </div>}
+      {filterTarget && <PlaybackFilterControls target={filterTarget} host={host} />}
+    </AnchoredPopover>
     {listening.readingLyrics && <MusicLyrics lyrics={listening.lyrics} time={time} seek={canSeek ? seek : undefined} />}
     {!compact && canSeek && duration > 0 && <label className="mm-music-seek-row">
-      <span>{t('player:seekPosition', { position: formatPlaybackTime(time), duration: formatPlaybackTime(duration) })}</span>
+      <bdi>{formatPlaybackTime(time)}</bdi>
       <input type="range" min={0} max={duration} step="any" value={Math.min(duration, time)}
         style={rangeFillStyle(Math.min(duration, time), 0, duration)} aria-label={t('player:seek')}
+        aria-valuetext={t('player:seekPosition', { position: formatPlaybackTime(time), duration: formatPlaybackTime(duration) })}
         onChange={event => seek(Number(event.target.value))} />
+      <bdi>{formatPlaybackTime(duration)}</bdi>
     </label>}
-    <div className={'library-nav' + (compact ? ' mm-mini-player-controls' : '')}>
-      <button className={compact ? 'mm-mini-player-btn' : 'secondary'} disabled={!previous} onClick={previous} aria-label={t('library:previousTrack')}>
-        {compact ? <Icon name="previous" size={16} /> : t('library:previousTrack')}</button>
-      {!compact && entry.track.isAudiobook && canSeek && duration > 0 && (
-        <button className="secondary" onClick={() => seek(time - 15)} aria-label={t('player:backSeconds', { value: 15 })}><bdi>−15s</bdi></button>
-      )}
-      <button className={compact ? 'primary mm-mini-player-btn mm-mini-player-btn--play' : 'primary'} disabled={library.attached && (!ready || !output)} onClick={() => {
-        if (!library.attached) queue.select(entry.key);
-        else command(player => clock.paused ? player.play() : player.pause());
-      }} aria-label={t(playPaused ? 'common:play' : 'common:pause')}>
-        {compact ? <Icon name={playPaused ? 'play' : 'pause'} size={17} /> : t(playPaused ? 'common:play' : 'common:pause')}
-      </button>
-      {!compact && entry.track.isAudiobook && canSeek && duration > 0 && (
-        <button className="secondary" onClick={() => seek(time + 30)} aria-label={t('player:forwardSeconds', { value: 30 })}><bdi>+30s</bdi></button>
-      )}
-      <button className={compact ? 'mm-mini-player-btn' : 'secondary'} disabled={!next} onClick={next} aria-label={t('library:nextTrack')}>
-        {compact ? <Icon name="next" size={16} /> : t('library:nextTrack')}</button>
-      {!compact && <button className="secondary" onClick={stopAtClock}>{t('player:stop')}</button>}
-      {(compact || listening.readingLyrics) && <button className={compact ? 'mm-mini-player-btn mm-mini-player-btn--pill' : 'secondary'}
-        onClick={listening.openQueue} aria-label={queueLabel} title={queueLabel}>
-        {compact ? <><Icon name="menu" size={15} /><span>{library.count}</span></> : queueLabel}</button>}
-      {!entry.track.isAudiobook && !listening.readingLyrics && <button className={compact ? 'mm-mini-player-btn' : 'secondary'}
-        onClick={listening.openLyrics} aria-label={t('library:lyrics')} title={t('library:lyrics')}>
-        {compact ? <Icon name="subtitles" size={16} /> : t('library:lyrics')}</button>}
-    </div>
-    {reportError && <p role="alert">{t('library:reportError')}</p>}
+    {!compact && <div className="music-transport">
+      {!skips && stopButton}
+      <IconButton icon="previous" size={21} disabled={!previous} onClick={previous} label={t('library:previousTrack')} />
+      {skips && <button onClick={() => seek(time - 15)} aria-label={t('player:backSeconds', { value: 15 })}><bdi>−15s</bdi></button>}
+      <IconButton className="music-toggle" disabled={!toggle} onClick={toggle} label={t(playPaused ? 'common:play' : 'common:pause')}
+        icon={playPaused ? 'play' : 'pause'} size={23} />
+      {skips && <button onClick={() => seek(time + 30)} aria-label={t('player:forwardSeconds', { value: 30 })}><bdi>+30s</bdi></button>}
+      <IconButton icon="next" size={21} disabled={!next} onClick={next} label={t('library:nextTrack')} />
+      {listening.readingLyrics && <IconButton icon="menu" onClick={listening.openQueue} label={queueLabel} />}
+      {!entry.track.isAudiobook && !listening.readingLyrics && <IconButton icon="subtitles" onClick={listening.openLyrics} label={t('library:lyrics')} />}
+    </div>}
   </section>;
 }

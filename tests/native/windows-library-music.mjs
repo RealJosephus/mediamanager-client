@@ -41,6 +41,7 @@ export async function playNativeMusic(page, fixture) {
   await button(page, 'Library').click();
   await button(page, 'Photos').click();
   await page.locator('.music-player.compact').getByRole('button', { name: 'Pause' }).click();
+  await page.locator('.music-player.compact').getByRole('button', { name: /More actions for/ }).click();
   await button(page, 'Lyrics').click();
   await button(page, 'Last verse').click();
   await page.locator('.music-lyrics button[aria-current="time"]').filter({ hasText: 'Last verse' }).waitFor();
@@ -56,6 +57,7 @@ export async function playNativeMusic(page, fixture) {
 
 export async function restoreNativeMusic(page, fixture) {
   await page.locator('.music-player.compact').waitFor();
+  await page.locator('.music-player.compact').getByRole('button', { name: /More actions for/ }).click();
   await button(page, 'Queue (2)').click();
   assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Prelude', 'Finale']);
   assert.equal(await page.locator('.music-item[aria-current] strong').innerText(), 'Finale');
@@ -68,6 +70,7 @@ export async function restoreNativeMusic(page, fixture) {
   await button(page, 'Lyrics').click();
   await button(page, 'Coda').click();
   await untilClock(page, clock => clock.paused && Math.abs(clock.time - 18.5) < 0.1);
+  await button(page, 'Playback settings').click();
   const field = page.getByRole('group', { name: 'Quality' });
   await field.getByRole('button', { expanded: false }).click();
   const [[original]] = await Promise.all([
@@ -76,6 +79,7 @@ export async function restoreNativeMusic(page, fixture) {
   ]);
   assert.ok(Math.abs(original.PositionTicks / 1e7 - 18.5) < 0.1);
   await field.getByRole('button', { name: /96 kbps/, disabled: false }).waitFor();
+  await page.keyboard.press('Escape');
   const tail = fixture.plans.at(-1);
   assert.equal(tail.StartTimeTicks, 150_000_000);
   assert.equal(tail.MediaSourceId, fixture.main);
@@ -97,5 +101,5 @@ export async function restoreNativeMusic(page, fixture) {
   assert.deepEqual(fixture.opened, [fixture.intro, fixture.main, fixture.main, fixture.main]);
   assert.equal(new Set(fixture.reports.map(event => event.PlaySessionId)).size, 4);
   await button(page, 'Back').click();
-  await button(page, 'Close').click();
+  await button(page, 'Back').click();
 }

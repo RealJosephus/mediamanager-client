@@ -6,8 +6,11 @@ import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediama
 import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { IconButton, LibraryHeading } from './library-heading';
+import { Icon } from './icon';
 import type { LibraryPlaybackBackend } from './library-movie-player';
+import { MusicActions } from './music-mini-player';
 import { LibraryMusicPlayer } from './library-music-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
@@ -61,27 +64,21 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     consumed();
   }, [expanded, target, library.slot.slotId, library.queueReady]);
 
-  useBackAction('page', expanded && !occupied
-    ? listening.readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize
-    : undefined, 1 + Number(library.nested) + Number(listening.readingLyrics));
+  const nested = listening.readingLyrics || library.nested;
+  const back = listening.readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;
+  useBackAction('page', expanded && !occupied ? back : undefined, 1 + Number(library.nested) + Number(listening.readingLyrics));
   if (occupied || (!expanded && !current)) return null;
   return <>
-    {expanded && <section className="server-library music-library" onKeyDown={event => event.stopPropagation()}>
-      <header className="library-heading">
-        <div className="library-item-title">
-          {cover && !listening.readingLyrics && <img className="music-cover" src={cover} alt="" referrerPolicy="no-referrer" />}
-          <div><h1 ref={heading} tabIndex={-1} dir="auto">{listening.readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}</h1>
-            {!listening.readingLyrics && route.album?.artist && <p dir="auto">{route.album.artist}</p>}</div>
-        </div>
-        <div className="library-nav">
-          {!listening.readingLyrics && slots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={library.slot.slotId}
-            choices={accountChoices(slots)}
-            onChange={library.chooseSource} />}
-          <button className="secondary" onClick={listening.readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize}>
-            {t(listening.readingLyrics || library.nested ? 'library:musicBack' : 'common:close')}</button>
-          {current && <button className="secondary" onClick={listening.minimize}>{t('library:minimizePlayer')}</button>}
-        </div>
-      </header>
+    {expanded && <section className="server-library library-page music-library" onKeyDown={event => event.stopPropagation()}>
+      <LibraryHeading heading={heading}
+        title={listening.readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
+        subtitle={!listening.readingLyrics ? route.album?.artist : undefined}
+        cover={cover && !listening.readingLyrics && <img className="music-cover" src={cover} alt="" referrerPolicy="no-referrer" />}
+        action={current && !nested ? { run: back, label: t('library:minimizePlayer'), icon: 'down' } : { run: back, label: t('library:musicBack') }}>
+        {!listening.readingLyrics && slots.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:activeSource')}
+          value={library.slot.slotId} choices={accountChoices(slots)} onChange={library.chooseSource} />}
+        {current && nested && <IconButton icon="down" label={t('library:minimizePlayer')} onClick={listening.minimize} />}
+      </LibraryHeading>
       {library.storageError && <p role="alert">{t('library:musicStorageError')} <button className="secondary" onClick={library.retryStorage}>{t('common:retry')}</button></p>}
       {!library.queueReady && !library.storageError && <p role="status">{t('library:loading')}</p>}
       {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} />}
@@ -93,9 +90,14 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
 
 function MusicCatalog({ library, lists }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary> }) {
   const t = useMessages(), { route, current } = library;
+  const tab = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    tab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [route.shelf]);
+  const play = t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc');
   return <>
-    <nav className="library-nav" aria-label={t('library:music')}>
-      {library.shelves.map(shelf => <button key={shelf} className={route.shelf === shelf ? 'primary' : 'secondary'}
+    <nav className="catalog-tabs" aria-label={t('library:music')}>
+      {library.shelves.map(shelf => <button key={shelf} ref={route.shelf === shelf ? tab : undefined}
         aria-pressed={route.shelf === shelf} onClick={() => library.chooseShelf(shelf)}>
         {t(musicShelfLabel[shelf])}{shelf === 'queue' && library.count > 0 ? ' (' + library.count + ')' : ''}
       </button>)}
@@ -106,15 +108,14 @@ function MusicCatalog({ library, lists }: { lists: ReturnType<typeof useListNavi
       <LibrarySearchFields value={library.draft} onChange={event => library.setDraft(event.target.value)} />
     </form>}
     {library.visibleTracks.length > 0 && <div className="library-detail-actions">
-      {library.discs.length > 1 && <ChoiceMenu<string> label={t('library:musicDiscs')} value={String(library.discNumber ?? 'all')}
+      {library.discs.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:musicDiscs')} value={String(library.discNumber ?? 'all')}
         choices={[{ value: 'all', label: t('library:allDiscs') }, ...library.discs.map(number => ({ value: String(number), label: t('library:musicDisc', { number }) }))]}
         onChange={value => library.chooseDisc(value === 'all' ? undefined : Number(value))} />}
-      <button className="primary" onClick={() => library.enqueue(library.visibleTracks, 0)}>
-        {t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc')}
+      <button className="primary" aria-label={play} title={play} onClick={() => library.enqueue(library.visibleTracks, 0)}>
+        <Icon name="play" size={16} />{t('common:play')}
       </button>
-      <button className="secondary" onClick={() => library.enqueue(library.visibleTracks)}>
-        {t(library.discNumber === undefined ? 'library:queueAlbum' : 'library:queueDisc')}
-      </button>
+      <IconButton icon="queue-add" label={t(library.discNumber === undefined ? 'library:queueAlbum' : 'library:queueDisc')}
+        onClick={() => library.enqueue(library.visibleTracks)} />
     </div>}
     {library.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={library.retry}>{t('common:retry')}</button></p>}
     {library.loading && <p role="status">{t('library:loading')}</p>}
@@ -126,6 +127,12 @@ function MusicCatalog({ library, lists }: { lists: ReturnType<typeof useListNavi
       const detail = item.kind === 'album' ? [item.artist, item.year] : item.kind === 'track'
         ? [item.artist, !route.album && item.albumTitle, item.duration > 0 && (item.isAudiobook && item.position > 0
             ? formatPlaybackTime(item.position) + ' / ' + formatPlaybackTime(item.duration) : formatPlaybackTime(item.duration))] : [];
+      const playlist = item.kind !== 'artist' && lists.available(origin) ? { icon: 'plus' as const, label: t('catalog:addToPlaylist'),
+        run: () => lists.add(origin, [item.id], item.title) } : undefined;
+      const queue = item.kind !== 'track' ? undefined : queueId === undefined
+        ? { icon: 'queue-add' as const, label: t('library:queueTrack'), run: () => library.enqueue([item]) }
+        : { icon: 'minus' as const, label: t('library:removeTrack'), run: () => library.remove(queueId) };
+      const action = playlist ?? queue;
       return <li key={queueId ?? item.id}>
         {disc !== undefined && <h2>{t('library:musicDisc', { number: disc })}</h2>}
         <div className="music-row">
@@ -136,11 +143,8 @@ function MusicCatalog({ library, lists }: { lists: ReturnType<typeof useListNavi
             {item.kind === 'track' && route.album && item.trackNumber !== undefined && <span className="music-number">{item.trackNumber}</span>}
             <span><strong dir="auto">{item.title}</strong><small dir="auto">{detail.filter(Boolean).join(' · ')}</small></span>
           </button>
-          {item.kind !== 'artist' && lists.available(origin) && <button className="secondary" aria-label={t('catalog:addToPlaylist')}
-            onClick={() => lists.add(origin, [item.id], item.title)}>{t('catalog:addToPlaylist')}</button>}
-          {item.kind === 'track' && <button className="secondary" onClick={() => queueId === undefined ? library.enqueue([item]) : library.remove(queueId)}>
-            {t(queueId === undefined ? 'library:queueTrack' : 'library:removeTrack')}
-          </button>}
+          {playlist && queue ? <MusicActions title={item.title} actions={[queue, playlist]} />
+            : action && <IconButton icon={action.icon} label={action.label} onClick={action.run} />}
         </div>
       </li>;
     })}</ul>

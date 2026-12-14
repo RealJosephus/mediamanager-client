@@ -231,8 +231,10 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   </dialog>;
 }
 
-export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, className = '', onClose, children }: {
+export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, className = '', visible = true, onClose, children }: {
   title: string;
+  /** Keep stateful controls mounted while their dialog is closed. */
+  visible?: boolean;
   hideHeader?: boolean;
   trigger: RefObject<HTMLElement | null>;
   align?: 'start' | 'end';
@@ -247,11 +249,11 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
   const dialog = useRef<HTMLDialogElement>(null);
   const drag = usePullDown(onClose);
   // A popover can be opened from another modal. Let the most recently opened dialog handle Back.
-  useModal(dialog, trigger);
+  useModal(dialog, trigger, visible);
   useLayoutEffect(() => {
     const node = dialog.current;
     const anchor = trigger.current;
-    if (!node) return;
+    if (!visible || !node) return;
     let releaseAnchor: (() => void) | undefined;
     function sync() {
       releaseAnchor?.();
@@ -294,7 +296,7 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
       window.removeEventListener('host-insets-changed', sync);
       window.visualViewport?.removeEventListener('resize', sync);
     };
-  }, [trigger, align, width, maxHeight, sheetOnCompact]);
+  }, [trigger, align, width, maxHeight, sheetOnCompact, visible]);
 
   return <dialog onToggle={event => event.stopPropagation()} ref={dialog} aria-modal="true"
     aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
