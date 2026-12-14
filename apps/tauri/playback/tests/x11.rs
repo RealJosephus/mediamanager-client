@@ -396,6 +396,8 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
     assert_eq!(player.status().levels.rate, Some(1.0));
     assert_eq!(player.status().levels.volume, Some(100.0));
     assert_eq!(player.status().levels.muted, Some(false));
+    player.set_playback_level(revision, "rate", 4.0)?;
+    assert_eq!(player.status().levels.rate, Some(4.0));
     player.set_playback_level(revision, "rate", 1.5)?;
     player.set_playback_level(revision, "volume", 65.0)?;
     player.set_playback_level(revision, "muted", 1.0)?;
@@ -404,7 +406,7 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
     assert_eq!(levels.volume, Some(65.0));
     assert_eq!(levels.muted, Some(true));
     for (key, value) in [
-        ("rate", 3.25),
+        ("rate", 4.25),
         ("muted", 2.0),
         ("volume", 101.0),
         ("ao-volume", 0.0),
