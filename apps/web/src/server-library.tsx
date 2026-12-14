@@ -238,7 +238,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     if (select) { returnHome(); setSourcesOpen(false); }
   });
   const prompt = profile.prompt;
-  const sensitive = profile.sensitive || !!renewing && profile.enabled(renewing.slotId);
+  const sensitive = profile.sensitive || !!renewing && (profile.enabled(renewing.slotId)
+    || renewing.capabilities.includes('profileLock') && unavailable.includes(renewing.slotId));
   useEffect(() => {
     if (!sensitive) return;
     // Drop every account-derived component, including retained pages, media handles and the worker.

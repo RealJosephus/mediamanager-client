@@ -174,7 +174,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       return refreshSlots(hub!);
     }, (next, select) => { applySlots(next); if (select) setSources(false); });
   const prompt = profile.prompt;
-  const sensitive = profile.sensitive || !!renewing && profile.enabled(renewing.slotId);
+  const sensitive = profile.sensitive || !!renewing && (profile.enabled(renewing.slotId)
+    || renewing.capabilities.includes('profileLock') && !!overview?.unavailable.includes(renewing.slotId));
   useEffect(() => {
     if (!sensitive) return;
     const subscription = AppState.addEventListener('change', state => { if (state === 'background') suspend(); });

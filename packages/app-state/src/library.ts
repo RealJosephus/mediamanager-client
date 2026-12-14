@@ -213,7 +213,11 @@ export function createLibraryHub(
   let lockRevision = 0;
   const pendingDeviceSignIns = new Map<string, PendingDeviceSignIn>();
   const starting = new Map<string, { pluginId: string; controller: AbortController }>();
-  const reauthenticating = new Map<string, { target: ConnectionSlot; revision: number; promote(): Promise<void> }>();
+  const reauthenticating = new Map<string, {
+    target: ConnectionSlot; revision: number;
+    savedLock(session: SourceSession): Promise<boolean>;
+    promote(): Promise<void>;
+  }>();
   const disconnecting = new Map<string, Promise<void>>();
   const disabling = new Set<string>();
   const negotiating = new Map<Promise<LibraryStream>, string>();
@@ -264,6 +268,12 @@ export function createLibraryHub(
     return context;
   }
 
+  function hasPassword(plugin: SourcePlugin, input: ConnectSlotRequest) {
+    return plugin.manifest.uiSchema?.sections.some(section => section.fields.some(field =>
+      field.kind === 'secret' && field.autocomplete === 'current-password'
+      && typeof input.values[field.id] === 'string' && input.values[field.id]));
+  }
+
   async function beginAuthentication(plugin: SourcePlugin, id: string, input: ConnectSlotRequest) {
     const address = connectionAddress(plugin.manifest, input.values);
     const targetId = input.reauthenticateSlotId;
@@ -277,11 +287,11 @@ export function createLibraryHub(
     const pending = new Map<string, string>();
     const existing = mediaStore?.scopedPluginStorage(target.pluginId, targetId, true)
       ?? createScopedStorage(storageBackend, target.pluginId, targetId);
-    let promoted = false;
+    let promoted = false, readingLock = false;
     // A login may return another user or even another server at the same URL. Keep all its writes isolated until verified.
     const storage = {
-      async get(key: string) { return promoted ? existing.get(key) : pending.get(key) ?? null; },
-      async listKeys() { return promoted ? existing.listKeys() : [...pending.keys()]; },
+      async get(key: string) { return promoted || readingLock ? existing.get(key) : pending.get(key) ?? null; },
+      async listKeys() { return promoted || readingLock ? existing.listKeys() : [...pending.keys()]; },
       async set(key: string, value: string) {
         if (promoted) return existing.set(key, value);
         if (!key || key.includes('::')) throw new Error('request');
@@ -292,7 +302,12 @@ export function createLibraryHub(
         pending.delete(key);
       },
     };
-    reauthenticating.set(id, { target, revision, async promote() {
+    reauthenticating.set(id, { target, revision, async savedLock(session) {
+      // Only after matching the account. Pending login writes must not mask a saved lock.
+      readingLock = true;
+      try { return await session.profileLockEnabled!(); }
+      finally { readingLock = false; }
+    }, async promote() {
       if (mediaStore) {
         if (!await mediaStore.confirmConnection(target, false, Object.fromEntries(pending))) throw new Error('unavailable');
       } else {
@@ -408,6 +423,7 @@ export function createLibraryHub(
         const admin = session.accountKind === 'admin-api-key' || session.isApiKeyAdmin === true;
         if (admin !== slot.isApiKeyAdmin || (!admin && session.playable !== slot.playable)) continue;
         const capabilities = sessionCapabilities(plugin, session);
+        if (slot.capabilities.includes('profileLock') && !capabilities.includes('profileLock')) continue;
         const restored = capabilities.length === slot.capabilities.length && capabilities.every(capability => slot.capabilities.includes(capability))
           ? slot : { ...slot, capabilities };
         if (!await mediaStore.confirmConnection(restored, restored !== slot)) continue;
@@ -797,8 +813,12 @@ export function createLibraryHub(
         const { target } = renewal;
         if (target.serverId !== slot.serverId || target.userId !== slot.userId || target.address !== slot.address
           || target.playable !== slot.playable || target.isApiKeyAdmin !== slot.isApiKeyAdmin) throw new Error('identity-mismatch');
+        if (target.capabilities.includes('profileLock') && !slot.capabilities.includes('profileLock')) throw new Error('unavailable');
+        const savedLock = slot.capabilities.includes('profileLock') && await renewal.savedLock(session);
+        const requiresPassword = savedLock || protectedSlots.has(target.slotId);
+        if (requiresPassword && (pendingDeviceSignIns.has(slotId) || !hasPassword(plugin, input))) throw new Error('unauthorized');
         const old = runtimes.get(target.slotId) ?? locked.get(target.slotId);
-        const relocked = () => protectedSlots.has(target.slotId) && renewal.revision !== lockRevision;
+        const relocked = () => (requiresPassword || protectedSlots.has(target.slotId)) && renewal.revision !== lockRevision;
         await stopPlayback(target.slotId);
         if (closed || signal?.aborted || disconnecting.has(target.slotId) || relocked()) throw new Error('unavailable');
         await renewal.promote();
@@ -812,6 +832,7 @@ export function createLibraryHub(
           throw new Error('unavailable');
         }
         transferred = true;
+        if (savedLock) protectedSlots.add(target.slotId);
         if (relocked()) {
           // A switch or background lock during the credential write takes
           // precedence over password recovery, just as it does for PINs.
@@ -1099,10 +1120,7 @@ export function createLibraryHub(
       const plugin = pluginMap.get(input.pluginId);
       if (!plugin) throw new Error('response');
       if (!enabledPlugins.has(input.pluginId) || disabling.has(input.pluginId)) throw new Error('forbidden');
-      if (input.reauthenticateSlotId && locked.has(input.reauthenticateSlotId)
-        && !plugin.manifest.uiSchema?.sections.some(section => section.fields.some(field =>
-          field.kind === 'secret' && field.autocomplete === 'current-password'
-          && typeof input.values[field.id] === 'string' && input.values[field.id]))) throw new Error('unauthorized');
+      if (input.reauthenticateSlotId && locked.has(input.reauthenticateSlotId) && !hasPassword(plugin, input)) throw new Error('unauthorized');
       const slotId = createId();
       const context = await beginAuthentication(plugin, slotId, input);
       try {

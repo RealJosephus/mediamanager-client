@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { playbackPluginPolicy } from '../../packages/app-state/src/playback-plugins.ts';
 import { HOST_PLAYBACK_MIME_TYPES } from '../../apps/web/src/playback-probe.ts';
-import { buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '../../packages/host-core/src/index.ts';
+import { accessibleMediaSlots, buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '../../packages/host-core/src/index.ts';
 import { createMemoryBackend, type CrossSourceWatchEvent, type QualityOption, type SourcePreparedStream, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import { ClientMediaStore, initializeSchema, type SqlRow, type SqlValue } from '../../packages/sqlite-engine/src/index.ts';
 
@@ -479,6 +479,65 @@ test('sign-out in another window fences late authentication writes and an in-fli
   assert.deepEqual((await reader.listSlots()).slots, []);
   assert.deepEqual(await storage.listKeys(), []);
   await Promise.all([reader.close(), first.close()]);
+});
+
+test('recovering a PIN profile after failed restore verifies the saved lock before replacing credentials', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const plugin: SourcePlugin = {
+    manifest: {
+      id: 'personal-archive', name: 'Archive', version: '1', slot: 'source',
+      sourceCapabilities: ['playback', 'profileLock', 'offlineDownload', 'deviceSignIn'],
+      uiSchema: { version: 1, sections: [{ id: 'login', title: 'Login', fields: [
+        { id: 'pass', kind: 'secret', label: 'Password', autocomplete: 'current-password' },
+      ] }] },
+    },
+    async connect(values, { storage }) {
+      assert.equal(await storage.get('lock'), null);
+      await storage.set('token', String(values.ticket));
+      return {
+        serverId: 's1', serverName: 'Server', userId: 'u1', accountKind: 'user', playable: true,
+        async profileLockEnabled() { return await storage.get('lock') === 'on'; },
+        async setProfileLock(enabled) { await storage.set('lock', enabled ? 'on' : 'off'); },
+        async verifyProfilePin(pin) { return pin === '7412' ? 'accepted' : 'rejected'; },
+        async openDownload() { return new Response('media'); },
+        async signOut() {},
+      };
+    },
+    async beginDeviceSignIn(values, context) {
+      return { code: 'ABCD', expiresAtMs: Date.now() + 60000, pollIntervalMs: 1000, poll: () => plugin.connect(values, context) };
+    },
+    async restore() { throw new Error('unavailable'); },
+  };
+  const make = () => createLibraryHub([plugin], '1', { mediaStore });
+  const first = make();
+  const input = { pluginId: plugin.manifest.id, deviceId: 'tv', values: { ticket: 'original', pass: 'password' } };
+  const { slotId } = await first.connectSlot(input);
+  assert.equal(await first.setProfileLock(slotId, '7412'), 'accepted');
+  await first.release();
+
+  const hub = make();
+  await hub.restorePersistedState();
+  const unavailable = await hub.connectionOverview();
+  assert.deepEqual(unavailable.unavailable, [slotId]);
+  assert.deepEqual(accessibleMediaSlots(unavailable, 'downloads'), []);
+  const retry = { ...input, reauthenticateSlotId: slotId, values: { pass: 'password', ticket: 'next' } };
+  await assert.rejects(hub.connectSlot({ ...retry, values: { ...retry.values, pass: '' } }), /unauthorized/);
+  const challenge = await hub.beginDeviceSignIn(retry);
+  await assert.rejects(hub.pollDeviceSignIn(challenge.id), /unauthorized/);
+  const storage = mediaStore.scopedPluginStorage(input.pluginId, slotId);
+  assert.equal(await storage.get('token'), 'original');
+  assert.deepEqual((await hub.listSlots()).slots, []);
+
+  await hub.connectSlot(retry);
+  assert.equal(await storage.get('token'), 'next');
+  const renewed = await hub.connectionOverview();
+  assert.deepEqual(renewed.protectedSlots, [slotId]);
+  assert.deepEqual(accessibleMediaSlots(renewed, 'downloads').map(slot => slot.slotId), [slotId]);
+  await hub.lockProfiles();
+  assert.deepEqual((await hub.connectionOverview()).locked, [slotId]);
+  assert.deepEqual(accessibleMediaSlots(await hub.connectionOverview(), 'downloads'), []);
+  assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
+  await hub.release();
 });
 
 test('a provider cannot change the credential kind of a persisted identity during restoration', async t => {
