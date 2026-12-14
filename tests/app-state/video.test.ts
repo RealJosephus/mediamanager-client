@@ -114,13 +114,22 @@ test('account pickers keep identities distinct even when a server name already c
   assert.deepEqual(sourceLabels(slots, 'en-US'), choices.map(choice => choice.label));
   const name = sourceNames(slots, 'en-US');
   assert.equal(name({ ...slots[1]! }), 'Home · Ava · 3');
-  assert.equal(name(slots[1]!, 'badge'), '#2');
-  assert.equal(name(slots[2]!, 'badge'), '#3');
+  assert.equal(name(slots[1]!, 'badge'), '2');
+  assert.equal(name(slots[2]!, 'badge'), '3');
   assert.deepEqual(sourceBadge([slots[0]!, slots[0]!, slots[2]!], name), {
-    text: '#1 #3', title: '#1 · Home · Ava · 2\n#3 · Home · Ava · 1',
+    marks: [{ rank: '1', symbol: undefined }, { rank: '3', symbol: undefined }], stacked: false,
+    title: '1 · Home · Ava · 2\n3 · Home · Ava · 1',
   });
-  assert.equal(sourceBadge(slots, name).text, '#1 #2 +1');
-  assert.equal(sourceNames([...slots].reverse())(slots[2]!, 'badge'), '#1');
+  const many = sourceBadge(slots, name);
+  assert.equal(many.stacked, true);
+  assert.deepEqual(many.marks.map(mark => mark.rank), ['1', '2', '3']);
+  assert.equal(many.title.split('\n').length, 3);
+  const numbered = Array.from({ length: 12 }, (_, i) => ({ slotId: String(i), serverName: 'Media ' + i,
+    pluginId: i % 2 ? 'one' : 'two' }));
+  const labels = sourceNames(numbered, 'en-US', [{ id: 'one', sourceMark: 'app' }]);
+  assert.deepEqual(sourceBadge([numbered[1]!, numbered[11]!], labels).marks,
+    [{ rank: '2', symbol: 'app' }, { rank: '12', symbol: 'app' }]);
+  assert.equal(sourceNames([...slots].reverse())(slots[2]!, 'badge'), '1');
   assert.equal(name({ slotId: 'other', serverName: 'Cinema' }), 'Cinema');
   const automatic = { slotId: 'auto', serverName: 'Gallery (example.org)', address: 'https://example.org/' };
   const aliased = { ...automatic, slotId: 'named', serverName: 'Studio (example.org)', reportedServerName: automatic.serverName };
@@ -129,8 +138,8 @@ test('account pickers keep identities distinct even when a server name already c
   assert.equal(badges(automatic), 'Gallery (example.org)');
   assert.equal(badges(aliased, 'compact'), aliased.serverName);
   const another = { ...automatic, slotId: 'other', serverName: 'Gallery (other.org)', address: 'https://other.org/' };
-  assert.equal(sourceNames([automatic, another])(automatic, 'badge'), '#1');
-  assert.equal(sourceNames([automatic, another])(another, 'badge'), '#2');
+  assert.equal(sourceNames([automatic, another])(automatic, 'badge'), '1');
+  assert.equal(sourceNames([automatic, another])(another, 'badge'), '2');
   assert.deepEqual(accountChoices(slots.slice(0, 2), 'ar-EG').map(choice => choice.label),
     ['Home · Ava · ١', 'Home · Ava · ٢']);
 });

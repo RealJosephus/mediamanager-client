@@ -119,7 +119,9 @@ export function libraryView(row, config, prefs, variant, root) {
     const candidate = saved === 'shows' ? 'series' : kind === 'movies' && variant && saved === 'movies' ? 'videos' : saved;
     return available.find(tab => tabName(tab, variant) === candidate);
   }).find(Boolean);
-  return { id, kind, name: row.Name, tabs: available, defaultLandingTab: landing ?? /** @type {Tab} */ (available[0]),
+  const first = kind === 'series' && available.includes('episodes') ? 'episodes' : /** @type {Tab} */ (available[0]);
+  return { id, kind, name: row.Name, tabs: available, defaultLandingTab: landing ?? first,
+    landingConfigured: !!landing,
     defaultSort: 'title', defaultViewShape: kind === 'music' || kind === 'audiobooks' ? 'square'
       : ['home-videos', 'photos', 'live-tv', 'music-videos'].includes(kind) ? 'landscape' : 'poster',
     collectionGrouping: ['movies', 'series', 'mixed'].includes(kind) ? variant ? 'optional' : 'server' : 'none',
@@ -195,6 +197,7 @@ export function mediaCard(row, options) {
     overview: !hide && typeof row.Overview === 'string' ? row.Overview : '',
     position: seconds(row.UserData?.PlaybackPositionTicks), duration: seconds(row.RunTimeTicks),
     activityAt: typeof activity === 'string' && Number.isFinite(Date.parse(activity)) ? new Date(activity).toISOString() : undefined,
+    dateAdded: typeof row.DateCreated === 'string' && Number.isFinite(Date.parse(row.DateCreated)) ? row.DateCreated : undefined,
     year: integer(row.ProductionYear) ?? (typeof row.PremiereDate === 'string' && /^\d{4}-/.test(row.PremiereDate) ? Number(row.PremiereDate.slice(0, 4)) : undefined),
     premiereDate: typeof row.PremiereDate === 'string' ? row.PremiereDate : undefined,
     endYear: kind === 'series' && typeof row.EndDate === 'string' && /^\d{4}-/.test(row.EndDate) ? Number(row.EndDate.slice(0, 4)) : undefined,

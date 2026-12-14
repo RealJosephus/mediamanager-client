@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
+import { routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
@@ -9,7 +9,7 @@ import { SearchSources } from './search-sources';
 import { downloadChannel, type DownloadItem } from './offline-media';
 import { mediaGrid } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceLibraryTab, SourceSearchGroup } from '@mediamanager/plugin-sdk';
+import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, type CatalogActions } from './catalog-card';
 import { Icon } from './icon';
@@ -103,14 +103,11 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   route: CatalogRoute; home: LibraryHome; actions: CatalogActions; pinned: boolean; back(): void;
 }) {
   const t = useMessages(), search = route.type === 'search';
-  const views = routeViews(route, home), tabs = libraryTabs(views), first = views[0]?.view;
+  const views = routeViews(route, home), first = views[0]?.view;
   const [photo, viewPhoto] = useState<string>();
-  const [picked, setTab] = useState<SourceLibraryTab>();
-  const initial = route.type === 'library' && route.tab || first?.defaultLandingTab;
-  const tab = picked && tabs.includes(picked) ? picked : first && initial ? normalizedTab(initial, first.kind) : undefined;
+  const { tabs, tab, setTab, sort, descending, order, releaseLabel } = useCatalogOrder(route, views, home.orders);
   const [draft, type] = useState(''), [term, commit] = useState(''), [group, choose] = useState<SourceSearchGroup>();
-  const [sort, order] = useState<SourceLibrarySort>(first?.defaultSort ?? 'title');
-  const [descending, reverse] = useState(false), [filters, filter] = useState<Filters>({});
+  const [filters, filter] = useState<Filters>({});
   const [style, changeShape] = useState<SourceCardShape>();
   const shape = style ?? (tab === 'episodes' || tab === 'videos' || tab === 'photos' ? 'landscape' : first?.defaultViewShape ?? 'poster');
   const [size, resize] = useState<-1 | 0 | 1>(0), [letter, jump] = useState<string>();
@@ -282,7 +279,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     </> : <>
       {tabs.length > 1 && !(route.type === 'library' && (route.parentId || route.filters)) && <nav className="catalog-tabs">
         {tabs.map(value => <button key={value} aria-pressed={tab === value} onClick={() => {
-          setTab(value); filter({}); order('title'); reverse(false); jump(undefined);
+          if (tab !== value) { setTab(value); filter({}); jump(undefined); }
         }}>{sheet && route.type === 'category' && value === route.kind ? t('catalog:all') : t(`catalog:${value}` as const)}</button>)}
       </nav>}
       <div className="catalog-tools">
@@ -290,13 +287,13 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         {tab !== 'suggestions' && tab !== 'upcoming' && <>
           <ChoiceMenu<SourceLibrarySort> label={t('catalog:sort')} hideLabel value={pages.mixed ? 'random' : sort}
             choices={(['title', 'date-added', 'release', 'year', 'rating', 'recent', 'duration', 'random'] as const)
-              .map(value => ({ value, label: t(`catalog:${value}` as const), disabled: value === 'random' && (loading || !pages.entries.length) }))}
+              .map(value => ({ value, label: t(`catalog:${value === 'release' ? releaseLabel : value}` as const), disabled: value === 'random' && (loading || !pages.entries.length) }))}
             onChange={value => {
               if (value === 'random') { pages.shuffle(); return; }
               if (pages.mixed) pages.shuffle();
               order(value); jump(undefined);
             }} />
-          {!pages.mixed && <button aria-label={t('catalog:descending')} aria-pressed={descending} onClick={() => { reverse(!descending); jump(undefined); }}>
+          {!pages.mixed && <button aria-label={t('catalog:descending')} aria-pressed={descending} onClick={() => { order(sort, !descending); jump(undefined); }}>
             <Icon name="down" /></button>}
         </>}
         {canFilter && <button aria-label={t('catalog:filter')} onClick={() => open('filters')}>

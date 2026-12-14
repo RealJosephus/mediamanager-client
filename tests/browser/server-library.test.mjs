@@ -1896,18 +1896,23 @@ test('a standalone discovery source has a searchable home, real details and seas
   await card('Daily show').waitFor();
   const trending = page.locator('[data-discovery=trending]');
   assert.deepEqual(await trending.locator('.card-caption bdi').allTextContents(), ['Daily show', 'Daily film']);
-  assert.match(await trending.locator('.card-caption small').first().textContent(), /2021/);
+  assert.equal(await trending.locator('.card-caption small').first().textContent(), '2021');
   await trending.getByRole('button', { name: 'This week', exact: true }).click();
   await card('Weekly film').waitFor();
   await card('Audience favorite').waitFor();
   await page.reload();
   await card('Audience favorite').waitFor();
   await card('Weekly film').waitFor();
-  const movieOrder = page.locator('[data-discovery=movie] .media-scope .choice-trigger');
-  assert.equal(await movieOrder.innerText(), 'Popular');
-  await movieOrder.click();
-  await page.getByRole('option', { name: 'Trending today' }).click();
-  assert.equal(await page.locator('[data-discovery=series] .media-scope .choice-trigger').innerText(), 'Popular');
+  assert.equal(await page.locator('[data-discovery] .choice-trigger').count(), 0);
+  await page.locator('[data-discovery=movie] .discovery-more').click();
+  const ranking = page.locator('.discovery-order');
+  assert.equal(await ranking.locator('[aria-pressed=true]').innerText(), 'Popular');
+  await ranking.getByRole('button', { name: 'Trending today' }).click();
+  await page.locator('.mm-discovery-card').filter({ hasText: 'Recent but second' }).waitFor();
+  await button('Home').click();
+  await page.locator('[data-discovery=series] .discovery-more').click();
+  assert.equal(await ranking.locator('[aria-pressed=true]').innerText(), 'Popular');
+  await button('Home').click();
   await card('Recent but second').waitFor();
   assert.equal(await page.locator('[data-discovery=movie] .card-caption bdi').first().textContent(), film.title);
   await card(film.title).click();
@@ -2044,6 +2049,7 @@ test('changes the server for a merged series before selecting an episode', async
   const accounts = [
     { user: 'a'.repeat(32), name: 'Archive', season: '3'.repeat(32), number: 1, title: 'Festival cut', end: 2 },
     { user: 'b'.repeat(32), name: 'Broadcast', season: '4'.repeat(32), number: 5, title: 'Daily edition', end: undefined },
+    { user: 'c'.repeat(32), name: 'Studio', season: '5'.repeat(32), number: 8, title: 'International cut', end: undefined },
   ];
   const reads = [];
   const api = await listen(t, createServer(async (req, res) => {
@@ -2088,7 +2094,7 @@ test('changes the server for a merged series before selecting an episode', async
   const login = page.locator('.server-login');
   for (const [index, account] of accounts.entries()) {
     if (index) {
-      await button('Sources (1)').click();
+      await button('Sources (' + index + ')').click();
       await button('Add source').click();
     }
     await login.getByLabel('Server URL').fill(api);
@@ -2096,7 +2102,7 @@ test('changes the server for a merged series before selecting an episode', async
     await login.getByRole('button', { name: index ? 'Add source' : 'Sign in', exact: true }).click();
   }
   const label = name => 'MediaManager (' + new URL(api).host + ') · ' + name;
-  await button('Sources (2)').click();
+  await button('Sources (3)').click();
   await button('Active source All sources').click();
   for (const { name } of accounts) await page.getByRole('option', { name: label(name), exact: true }).waitFor();
   await page.keyboard.press('Escape');
@@ -2104,9 +2110,33 @@ test('changes the server for a merged series before selecting an episode', async
   await button('Library').click();
   await button('TV shows').click();
   const cards = page.locator('.mm-discovery-card');
-  await cards.filter({ hasText: 'Studio Archive' }).click();
+  await cards.filter({ hasText: 'Studio Archive' }).waitFor();
   assert.equal(await cards.count(), 1);
-  assert.equal(await cards.locator('.card-source').textContent(), '#1 #2');
+  const badge = cards.locator('.server-badge[data-stacked]'), marks = badge.locator('.server-mark:visible');
+  await page.mouse.move(1, 1);
+  await badge.waitFor({ state: 'attached' });
+  assert.equal(await badge.isVisible(), false);
+  await cards.hover();
+  assert.deepEqual(await marks.allTextContents(), ['1']);
+  await marks.first().hover();
+  assert.deepEqual(await marks.allTextContents(), ['1', '2', '3']);
+  await marks.last().hover();
+  assert.equal(await marks.locator('svg').count(), 3);
+  assert.ok(await badge.evaluate(node => {
+    const [bottom, next] = [...node.children].map(item => item.getBoundingClientRect());
+    const art = node.parentElement.getBoundingClientRect();
+    return next.left > bottom.right && bottom.top === next.top && bottom.left - art.left < 10 &&
+      art.bottom - bottom.bottom < 10 && node.scrollWidth <= node.clientWidth;
+  }));
+  await cards.hover();
+  assert.equal(await marks.count(), 1);
+  await page.mouse.move(1, 1);
+  assert.equal(await badge.isVisible(), false);
+  await cards.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  assert.equal(await marks.count(), 3);
+  await page.keyboard.press('Enter');
   const source = page.getByRole('group', { name: 'Playback source', exact: true });
   for (const [step, account] of [accounts[0], accounts[1], accounts[0]].entries()) {
     if (step) await chooseTrack(source, label(account.name) + (account.number === 1 ? ' · Air date order' : ' · Episode group · arc-five'));
@@ -2180,6 +2210,23 @@ test('a merged music card opens the selected release and rebinds its tracks when
     await page.locator('.card-link').filter({ hasText: 'Exclusive ' + account.name }).waitFor();
   }
   const category = page.locator('.category-tile');
+  const badges = page.locator('.home-row .server-badge');
+  await badges.first().waitFor({ state: 'attached' });
+  const visibility = page.getByRole('switch', { name: 'Show source badges on hover or focus' });
+  for (const enabled of [true, false]) {
+    await button('Sources (2)').click();
+    await button('Display and playback').click();
+    assert.equal(await visibility.getAttribute('aria-checked'), String(enabled));
+    await visibility.click();
+    await page.keyboard.press('Escape');
+    if (enabled) {
+      assert.equal(await badges.count(), 0);
+      await page.reload();
+      await category.waitFor();
+      await page.getByText('Overture Archive', { exact: true }).waitFor();
+      assert.equal(await badges.count(), 0);
+    } else await badges.first().waitFor({ state: 'attached' });
+  }
   await page.setViewportSize({ width: 354, height: 760 });
   assert.deepEqual(await category.allTextContents(), ['Music']);
   await category.click();
@@ -2203,12 +2250,22 @@ test('a merged music card opens the selected release and rebinds its tracks when
   await page.setViewportSize({ width: 1280, height: 720 });
   const cards = page.locator('.media-card').filter({ hasText: 'Overture' });
   assert.equal(await cards.count(), 1);
-  assert.equal(await cards.locator('.card-source').getAttribute('title'), '#1 · ' + label('Archive') + '\n#2 · ' + label('Broadcast'));
-  assert.equal(await cards.locator('.card-source').innerText(), '#1 #2');
+  assert.equal(await cards.locator('.card-source').getAttribute('title'), '1 · ' + label('Archive') + '\n2 · ' + label('Broadcast'));
   await cards.hover();
+  assert.deepEqual(await cards.locator('.server-mark:visible').allTextContents(), ['1', '2']);
+  assert.ok(await cards.locator('.server-badge').evaluate(stack => {
+    const [first, second] = [...stack.children].map(item => item.getBoundingClientRect());
+    const probe = stack.firstElementChild.cloneNode(true);
+    probe.lastElementChild.textContent = '12';
+    stack.append(probe);
+    const rect = probe.getBoundingClientRect();
+    probe.remove();
+    return first.top > second.bottom && first.left === second.left && first.width === rect.width &&
+      first.height === rect.height && getComputedStyle(stack.firstElementChild).borderWidth === '0px';
+  }));
   await button('More actions for Overture Archive').click();
   await button('Playback source ' + label('Archive')).click();
-  assert.deepEqual(await page.getByRole('option').locator('.source-number').allTextContents(), ['#1', '#2']);
+  assert.deepEqual(await page.getByRole('option').locator('.source-number').allTextContents(), ['1', '2']);
   await page.getByRole('option', { name: label('Broadcast'), exact: true }).click();
   for (const [step, { user, name, album }] of [accounts[1], accounts[0]].entries()) {
     if (step) {
@@ -2439,7 +2496,13 @@ test('restores a filtered home, browses the selected library and renews an expir
       }
       return json(200, { CustomPrefs: prefs, Client: 'emby' });
     }
-    if (path.endsWith('/Latest')) return json(200, []);
+    if (path.endsWith('/Latest')) return json(200, [{
+      Id: '7'.repeat(32), Name: 'Older addition', Type: 'Movie', DateCreated: '2025-03-10T12:00:00Z',
+    }]);
+    if (path.endsWith('/Items') && url.searchParams.get('Limit') === '12') {
+      return json(200, { Items: [{ Id: '6'.repeat(32), Name: 'New release', Type: 'Movie',
+        PremiereDate: '2025-01-21T00:00:00Z' }], TotalRecordCount: 1 });
+    }
     if (path === '/Users/' + user + '/Items/' + movie) return json(200, { ...item, PartCount: 2,
       Overview: 'The cinema on the hill overlooks the town. '.repeat(11),
       MediaStreams: [{ Type: 'Audio', Index: 3, DisplayTitle: 'French' }, { Type: 'Audio', Index: 6, DisplayTitle: 'English' }] });
@@ -2480,8 +2543,17 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.mouse.up();
   assert.ok(await rail.locator('.home-strip').evaluate(node => node.scrollLeft > 6));
   assert.equal(await page.getByRole('dialog').count(), 0);
-  assert.equal(reads.some(url => url.pathname.endsWith('/Items')), false);
-  assert.deepEqual(reads.filter(url => url.pathname.endsWith('/Latest')).map(url => url.searchParams.get('ParentId')), [library]);
+  const releases = page.locator('[data-shelf=movies]');
+  await releases.getByText('New release', { exact: true }).waitFor();
+  assert.equal(await releases.locator('h2').innerText(), 'Cinema');
+  assert.equal(await releases.locator('.card-caption small').innerText(), '2025');
+  assert.equal(await releases.locator('.choice-trigger').count(), 0);
+  const initialFilms = reads.filter(url => url.pathname.endsWith('/Items')).map(url => url.searchParams);
+  assert.deepEqual(initialFilms.map(query => query.get('ParentId')), [library]);
+  assert.equal(initialFilms[0].get('SortBy'), 'PremiereDate,SortName');
+  assert.equal(initialFilms[0].get('SortOrder'), 'Descending,Ascending');
+  assert.ok(initialFilms[0].has('MaxPremiereDate'));
+  assert.equal(reads.some(url => url.pathname.endsWith('/Latest')), false);
   await button('More actions for A rainy afternoon').click();
   assert.equal(await button('Remove from Continue Watching').count(), 0);
   await page.keyboard.press('Escape');
@@ -2489,6 +2561,8 @@ test('restores a filtered home, browses the selected library and renews an expir
   const gridCard = page.locator('.catalog-grid .card-link');
   await gridCard.waitFor();
   assert.equal(reads.at(-1).searchParams.get('ParentId'), library);
+  assert.equal(reads.at(-1).searchParams.get('SortBy'), 'PremiereDate');
+  assert.equal(reads.at(-1).searchParams.get('SortOrder'), 'Descending');
   const loaded = reads.filter(url => url.pathname.endsWith('/Items')).length;
   const view = page.locator('.catalog-tools > button[aria-haspopup=dialog]').first();
   await view.click();
@@ -2533,7 +2607,14 @@ test('restores a filtered home, browses the selected library and renews an expir
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await dialog.getByText('Saved', { exact: true }).waitFor();
   assert.equal(prefs.homesection2, 'resume');
+  await dialog.getByRole('button', { name: 'Display and playback' }).click();
+  const order = dialog.locator('.home-local-settings .choice-trigger');
+  assert.equal(await order.innerText(), 'Release date');
+  await order.click();
+  await page.getByRole('option', { name: 'Date added' }).click();
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await releases.getByText('Older addition', { exact: true }).waitFor();
+  assert.deepEqual(reads.filter(url => url.pathname.endsWith('/Latest')).map(url => url.searchParams.get('ParentId')), [library]);
   await page.setViewportSize(originalViewport);
   const editAlias = async () => {
     await button('Sources (1)').click();
@@ -2556,6 +2637,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   await button('Cinema').waitFor();
   await capsule.getByText('Family room', { exact: true }).waitFor();
   assert.equal(login, 1);
+  await releases.getByText('Older addition', { exact: true }).waitFor();
   await page.setViewportSize({ width: 360, height: 760 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   const card = page.locator('.card-link').filter({ hasText: item.Name });

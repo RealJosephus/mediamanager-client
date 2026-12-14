@@ -1,10 +1,11 @@
 import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
-import { accountChoices, type SourceName } from '@mediamanager/app-state/accounts';
+import { accountChoices, type SourceName, type SourceBadge as Badge } from '@mediamanager/app-state/accounts';
 import { cardBadge, cardKey, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceHomeView, SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { useRef, useState } from 'react';
+import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { Modal } from './modal';
 import { AnchoredPopover, ChoiceMenu } from './selection-controls';
@@ -22,6 +23,7 @@ export interface CatalogActions {
   lists?: { available(slotId: string): boolean; add: AddToPlaylist };
   busy: boolean;
   merged: boolean;
+  showSourceBadges?: boolean;
   refresh(): void;
   preview?(entry?: CatalogCard): void;
 }
@@ -34,6 +36,18 @@ export function artwork(card: SourceMediaCard, shape: SourceCardShape) {
   return shape === 'poster' || shape === 'square' ? card.posterUrl ?? card.thumbUrl : card.thumbUrl ?? card.backdropUrl ?? card.posterUrl;
 }
 
+export function SourceBadge({ badge, compact }: { badge: Badge; compact?: boolean }) {
+  return <bdi className={compact ? 'server-badge' : 'card-source server-badge'} data-stacked={badge.stacked || undefined}
+    aria-hidden="true" dir="ltr" title={badge.title}>
+    {badge.marks.map(({ rank, symbol }) => <span className="server-mark" key={rank}>
+      {symbol === 'app' ? <FolioSymbol size={15} /> : symbol ?
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path fill="currentColor" d={symbol} /></svg>
+        : <Icon name="server" size={15} />}
+      <span>{rank}</span>
+    </span>)}
+  </bdi>;
+}
+
 export function CardButton({ entry, actions, shape, compact }: {
   entry: CatalogCard; actions: CatalogActions; shape: SourceCardShape; compact?: boolean;
 }) {
@@ -42,7 +56,7 @@ export function CardButton({ entry, actions, shape, compact }: {
   const [dialog, setDialog] = useState<'actions' | 'remove'>();
   const [saving, setSaving] = useState(false), [error, setError] = useState(false);
   const url = artwork(card, shape);
-  const badge = merged && cardBadge(entry, actions.sourceName);
+  const badge = merged && actions.showSourceBadges && cardBadge(entry, actions.sourceName);
   const [broken, setBroken] = useState<string>();
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
   const film = ['episode', 'movie', 'trailer', 'video'].includes(card.kind);
@@ -55,7 +69,9 @@ export function CardButton({ entry, actions, shape, compact }: {
       : t('library:episodeCode', { season: card.seasonNumber, episode: card.episodeNumber }) : undefined;
   const episodeOf = episode && card.seriesName;
   const year = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
-  const context = episodeOf ? [episode, card.title].join(' · ') :
+  const duplicate = episode && [episode, t('library:episodeNumber', { episode: card.episodeNumber! })]
+    .some(value => value.replace(/\s/g, '') === card.title.replace(/\s/g, ''));
+  const context = episodeOf && !duplicate ? [episode, card.title].join(' · ') :
     episode ?? year ?? (card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined);
   const unplayed = !card.played && (card.kind === 'series' || card.kind === 'season') ? card.unplayedCount : undefined;
   function show() { setError(false); setDialog('actions'); }
@@ -88,15 +104,17 @@ export function CardButton({ entry, actions, shape, compact }: {
         {url && broken !== url ? <img src={url} loading="lazy" decoding="async" alt="" referrerPolicy="no-referrer"
           onError={() => setBroken(url)} /> : <Icon size={32} name={card.kind === 'library' ? 'library'
             : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />}
-        {badge && <bdi className="card-source" aria-hidden="true" dir="ltr" title={badge.title}>{badge.text}</bdi>}
+        {badge && <SourceBadge badge={badge} />}
         {card.played && <span className="card-flag"><Icon name="check" size={14} /></span>}
         {!!unplayed && <span className="card-flag count" title={t('catalog:unplayed') + ' · ' + unplayed}>{unplayed}</span>}
         {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
       </span>}
-      {compact && <span className="tile-icon-box"><Icon name={card.kind === 'library' ? 'library' : 'folder'} size={18} /></span>}
+      {compact && <span className="tile-icon-box">
+        <Icon name={card.kind === 'library' ? 'library' : 'folder'} size={18} />
+        {badge && <SourceBadge badge={badge} compact />}
+      </span>}
       <span className="card-caption"><bdi title={episodeOf || card.title}>{episodeOf || card.title}</bdi>
-        {context && <small dir="auto">{context}</small>}
-        {compact && badge && <small dir="ltr" aria-hidden="true" title={badge.title}>{badge.text}</small>}
+        {context && <small dir="auto" title={String(context)}>{context}</small>}
       </span>
       {compact && !options && <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>}
     </button>

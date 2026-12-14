@@ -510,6 +510,11 @@ export function ClientSettingsModal({
                   onChange={next => hero.update(next ? 'true' : 'false')}
                 />
                 <SettingSwitch
+                  label={t(matchMedia('(any-hover: hover)').matches ? 'home:sourceBadges' : 'home:focusedSourceBadges')}
+                  checked={home.sourceBadges.value === 'true'}
+                  onChange={next => home.sourceBadges.update(next ? 'true' : 'false')}
+                />
+                <SettingSwitch
                   label={t('library:poster')}
                   checked={videoPrefs.poster.value === 'true'}
                   onChange={next => videoPrefs.poster.update(next ? 'true' : 'false')}
@@ -539,7 +544,7 @@ export function ClientSettingsModal({
                   checked={settingsTheme.value === 'light'}
                   onChange={next => settingsTheme.update(next ? 'light' : 'dark')}
                 />
-                {(hero.failed || settingsTheme.failed || videoPrefs.poster.failed || videoPrefs.showFinish.failed
+                {(hero.failed || home.sourceBadges.failed || settingsTheme.failed || videoPrefs.poster.failed || videoPrefs.showFinish.failed
                   || videoPrefs.showMedia.failed || videoPrefs.spoilerBlur.failed || videoPrefs.cinema.failed) && (
                   <p role="alert">{t('common:preferenceError')}</p>
                 )}

@@ -231,7 +231,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const mediaSlots = slots.filter(slot => !slot.isApiKeyAdmin);
   const hasMultipleSlots = mediaSlots.length > 1;
   const home = useLibraryHome(source.current?.home, { slots, activeSlotId, preferredSlotId, merged: mergedMode, unavailable, locked: locks.locked },
-    { locale, television: false }, String(revision));
+    { locale, television: false }, String(revision), source.current, plugins);
   const lists = useListNavigation(home);
   const profile = useProfileLock(locks, (id, pin, unlock) => unlock ? source.current!.call('unlockProfile', id, pin!)
     : source.current!.call('setProfileLock', id, pin), async id => {
@@ -1078,13 +1078,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const inHome = section === 'home' && hasPlayableSlot;
   const browsePage = (
     <div className="home-body discovery-view" hidden={inHome || startHubOpen || !mediaSlots.length}>
-      <div className="library-heading">
+      <div className={standaloneDiscovery && section === 'home' ? 'sr-only' : 'library-heading'}>
         <h1 ref={listHeading} tabIndex={-1}>{t(section === 'home' ? 'home:home' : headingKey)}</h1>
       </div>
       {discovery && (discoveryOrder.failed || seriesOrder.failed) && <p role="alert">{t('common:preferenceError')}</p>}
       {standaloneDiscovery && discoveryOrder.loaded && seriesOrder.loaded && source.current && <div hidden={section !== 'home'}>
         <DiscoveryHome key={JSON.stringify([home.key, localePrefs.metadataLocale.value])} slotId={discoverySlotId} source={source.current} busy={busy} open={openDiscovery}
-          orders={{ movie: discoveryOrder, series: seriesOrder }}
+          orders={{ movie: discoveryOrder.value, series: seriesOrder.value }}
           browse={(domain, query) => {
             if (domain === 'movie') { setDraft(query); browseMovies(query, 0, false); }
             else { setSeriesDraft(query); browseShows(query, 0); }
@@ -1131,7 +1131,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {showMergedList && mergedPage && <>
         {mergedPage.warnings.length > 0 && <p role="status">{t('library:sourceUnavailable', { names: mergedPage.warnings.join(', ') })}</p>}
         {mergedPage.entries.length ? <DiscoveryGrid>{mergedPage.entries.map(entry => <li key={entry.key}>
-          <DiscoveryCard entry={entry} sources={mergedMode && hasMultipleSlots ? home.sourceName : undefined} busy={busy} open={openDiscovery} />
+          <DiscoveryCard entry={entry} sources={mergedMode && hasMultipleSlots ? home.sourceName : undefined}
+            showBadge={home.sourceBadges.loaded && home.sourceBadges.value === 'true'} busy={busy} open={openDiscovery} />
         </li>)}</DiscoveryGrid> : <p>{t(section === 'shows' ? 'library:noShows' : 'library:empty')}</p>}
         {mergedPage.nextOffset != null && <button className="secondary" disabled={busy}
           onClick={() => section === 'shows' ? browseShows(seriesSearch, mergedPage.nextOffset!) : browseMovies(search, mergedPage.nextOffset!, false)}>

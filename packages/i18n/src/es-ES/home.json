@@ -1,4 +1,8 @@
 {
+  "sourceBadges": "Mostrar fuentes al pasar el cursor o seleccionar",
+  "focusedSourceBadges": "Mostrar fuentes al seleccionar",
+  "movieOrder": "Orden de películas",
+  "episodeOrder": "Orden de episodios",
   "home": "Inicio",
   "files": "Archivos",
   "spaces": "Espacios",

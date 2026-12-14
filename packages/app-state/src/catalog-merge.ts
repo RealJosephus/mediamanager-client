@@ -2,7 +2,7 @@ import {
   mergeCatalogEntries, resolveCardPresentation, resolveDetailTarget,
   type CatalogCandidate, type ConnectionSlot, type MergedMediaGroup,
 } from '@mediamanager/host-core';
-import type { SourceCatalogEntry } from '@mediamanager/plugin-sdk';
+import type { SourceCatalogEntry, SourceLibrarySort } from '@mediamanager/plugin-sdk';
 import type { MergedCatalogEntry, MergedSourceRef } from './library.ts';
 import type { CatalogCard } from './home.ts';
 
@@ -65,6 +65,22 @@ function identity(domain: string, slot: string, item: string) {
   return JSON.stringify([domain, slot, item]);
 }
 
+// Each server sorts its own page. Interleave loaded pages without using account priority
+// as a substitute for a date, or changing the selected playback source of a merged card.
+export function orderCatalogCards(entries: CatalogCard[], sort: SourceLibrarySort | undefined, descending = false) {
+  if (sort !== 'release' && sort !== 'date-added') return entries;
+  const rows = entries.map(entry => {
+    const { card } = entry;
+    const date = sort === 'date-added' ? card.dateAdded : card.premiereDate ?? entry.merged?.premiereDate;
+    const time = date && Date.parse(date);
+    const fallback = sort === 'release' && card.year ? Date.UTC(card.year, 0) : undefined;
+    return { entry, time: typeof time === 'number' && Number.isFinite(time) ? time : fallback };
+  });
+  rows.sort((a, b) => a.time === undefined ? Number(b.time !== undefined) : b.time === undefined ? -1
+    : descending ? b.time - a.time : a.time - b.time);
+  return rows.map(row => row.entry);
+}
+
 // Combine only the loaded results of the user's query. A scoped search must
 // never fetch another account, even to fill in a better poster or title.
 export function mergeCatalogCards(entries: CatalogCard[], order: readonly string[]): CatalogCard[] {
@@ -104,7 +120,12 @@ export function mergeCatalogCards(entries: CatalogCard[], order: readonly string
       winner = { ...musicSources[0]!, musicSources };
     } else {
       const merged = videoGroup(group, order, id => slots.get(id));
-      winner = { ...byItem.get(identity(group.domain, merged.targetSlotId, merged.targetItemId))!, merged };
+      const owner = byItem.get(identity(group.domain, merged.targetSlotId, merged.targetItemId))!;
+      const copies = keys.map(key => byItem.get(key)!.card);
+      const premiereDate = owner.card.premiereDate ?? copies.find(card => card.premiereDate)?.premiereDate;
+      const dateAdded = copies.reduce<string | undefined>((latest, item) => item.dateAdded &&
+        (!latest || Date.parse(item.dateAdded) > Date.parse(latest)) ? item.dateAdded : latest, undefined);
+      winner = { ...owner, card: { ...owner.card, premiereDate, dateAdded }, merged };
     }
     keys.forEach((key, index) => replacements.set(byItem.get(key)!, index === 0 ? winner : null));
   }

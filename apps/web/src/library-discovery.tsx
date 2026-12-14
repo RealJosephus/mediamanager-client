@@ -1,5 +1,4 @@
-import { deviceFormats, useMessages } from '@mediamanager/i18n/react';
-import { formatDateShort } from '@mediamanager/i18n';
+import { useMessages } from '@mediamanager/i18n/react';
 import { sourceBadge, type SourceName } from '@mediamanager/app-state/accounts';
 import { discoveryOrders, usePreference } from '@mediamanager/app-state/preferences';
 import type { SourceDiscoveryOrder } from '@mediamanager/plugin-sdk';
@@ -7,6 +6,7 @@ import { discoveryVideo, useDiscoverySeasons } from '@mediamanager/app-state/vid
 import { useCallback, useEffect, useState, type ReactNode, type RefObject } from 'react';
 import type { MergedBrowseResult, MergedCatalogEntry, openLibrarySource } from './library-source';
 import { CatalogRail } from './catalog-rail';
+import { SourceBadge } from './catalog-card';
 import { Icon } from './icon';
 import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields } from './library-search';
@@ -16,21 +16,19 @@ type Source = ReturnType<typeof openLibrarySource>;
 type Domain = MergedCatalogEntry['domain'];
 type Actions = { busy: boolean; open(entry: MergedCatalogEntry, button: HTMLButtonElement): void };
 
-export function DiscoveryCard({ entry, busy, open, rail, sources }: Actions & {
-  entry: MergedCatalogEntry; rail?: boolean; sources?: SourceName;
+export function DiscoveryCard({ entry, busy, open, rail, sources, showBadge }: Actions & {
+  entry: MergedCatalogEntry; rail?: boolean; sources?: SourceName; showBadge?: boolean;
 }) {
   const t = useMessages(), [broken, fail] = useState<string>();
-  const badge = sources && sourceBadge(entry.playableSources.length ? entry.playableSources : entry.allSources, sources);
-  // Release dates are calendar dates. Do not shift them into yesterday in western time zones.
-  const date = entry.premiereDate?.match(/^\d{4}-\d{2}-\d{2}/)?.[0];
-  const sub = [date && !entry.playable ? formatDateShort(date + 'T12:00:00', deviceFormats().formatLocale) : entry.year,
+  const badge = sources && showBadge ? sourceBadge(entry.playableSources.length ? entry.playableSources : entry.allSources, sources) : undefined;
+  const sub = [entry.year,
     sources && entry.metadataOnlyFallback && t('library:metadataOnlyBadge')]
     .filter(Boolean).join(' · ');
   return <button className={rail ? 'card-link' : 'mm-discovery-card'} disabled={busy} aria-description={badge?.title} onClick={event => open(entry, event.currentTarget)}>
     <span className={rail ? 'card-art' : 'mm-discovery-art'}>
       {entry.posterUrl && entry.posterUrl !== broken ? <img src={entry.posterUrl} alt="" loading="lazy"
         referrerPolicy="no-referrer" onError={() => fail(entry.posterUrl)} /> : <Icon name={entry.domain === 'movie' ? 'film' : 'tv'} size={28} />}
-      {badge && <bdi className="card-source" aria-hidden="true" dir="ltr" title={badge.title}>{badge.text}</bdi>}
+      {badge && <SourceBadge badge={badge} />}
     </span>
     <span className={rail ? 'card-caption' : 'mm-discovery-caption'}>
       <bdi className={rail ? undefined : 'mm-discovery-title'} lang={entry.titleLanguage} title={entry.title}>{entry.title}</bdi>
@@ -65,8 +63,8 @@ function DiscoveryRow({ domain, query, source, slotId, browse, order, children, 
     return () => { active = false; };
   }, [source, slotId, domain, query, order, attempt]);
   return <section className="home-row" data-discovery={domain}>
-    <header><h2>{domain === 'trending' ? t('catalog:trending') : results?.nextOffset != null
-      ? <button className="discovery-more" onClick={() => browse(domain, query)}>
+    <header><h2>{domain === 'trending' ? t('catalog:trending') : !query || results?.nextOffset != null
+      ? <button className="discovery-more" disabled={actions.busy} onClick={() => browse(domain, query)}>
         {t(domain === 'movie' ? 'library:movies' : 'library:shows')}<Icon name="chevron-right" size={16} /></button>
       : t(domain === 'movie' ? 'library:movies' : 'library:shows')}</h2>
       {children}</header>
@@ -83,7 +81,7 @@ function DiscoveryRow({ domain, query, source, slotId, browse, order, children, 
 }
 
 export function DiscoveryHome({ orders, ...props }: Omit<Browse, 'order'> & {
-  orders: Record<Domain, { value: SourceDiscoveryOrder; update(order: SourceDiscoveryOrder): void }>;
+  orders: Record<Domain, SourceDiscoveryOrder>;
 }) {
   const [draft, setDraft] = useState(''), [query, search] = useState('');
   const t = useMessages(), period = usePreference(props.source, 'trending_window', 'day');
@@ -98,11 +96,8 @@ export function DiscoveryHome({ orders, ...props }: Omit<Browse, 'order'> & {
       </nav>
     </DiscoveryRow>}
     {period.failed && <p role="alert">{t('common:preferenceError')}</p>}
-    {(['movie', 'series'] as const).map(domain => <DiscoveryRow key={domain + query} {...props} domain={domain} query={query} order={orders[domain].value}>
-      {!query && <ChoiceMenu<SourceDiscoveryOrder> label={t('catalog:sort')} hideLabel className="media-scope" disabled={props.busy}
-        choices={discoveryOrders.map(value => ({ value, label: t(`catalog:rank-${value}` as const) }))}
-        onChange={orders[domain].update} value={orders[domain].value} />}
-    </DiscoveryRow>)}
+    {(['movie', 'series'] as const).map(domain =>
+      <DiscoveryRow key={domain + query} {...props} domain={domain} query={query} order={orders[domain]} />)}
   </>;
 }
 

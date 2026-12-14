@@ -2,14 +2,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendCards, cardKey, homeRows, homeSlots, mediaCategories, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
 import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
-import { mergeCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
+import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogIdentifiers, catalogTarget, folderAncestors, folderPath, libraryTargets, singleFolderDestination,
+import { catalogIdentifiers, catalogLanding, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, singleFolderDestination,
   type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
+
+test('source marks accept the app symbol and monochrome paths without markup or external references', async () => {
+  // The Emby and Jellyfin paths are from Simple Icons (CC0), icons/emby.svg and icons/jellyfin.svg.
+  for (const id of ['source-emby', 'source-jellyfin', 'source-mediamanager']) {
+    const raw = JSON.parse(await readFile('packages/plugins/' + id + '/manifest.json', 'utf8'));
+    const check = validatePluginManifest(raw);
+    assert.ok(check.valid && check.manifest.sourceMark);
+    for (const sourceMark of ['<svg onload="x"/>', 'M0 0 url(x)', 'M' + '1'.repeat(4096), 42]) {
+      assert.equal(validatePluginManifest({ ...raw, sourceMark }).valid, false);
+    }
+  }
+});
 
 test('overlapping search groups retain independent selections and explicit source overrides', async () => {
   const slots = ['a', 'b', 'c'].map(id => ({ ...account(id).slot, capabilities: ['search'] as const }));
@@ -164,6 +176,46 @@ test('aggregate home preserves template order, section multiplicity and source-l
   assert.equal(rows[0]?.section.viewType, 'landscape-cards');
   assert.equal(homeRows([b], b, false)[0]?.section.viewType, 'spotlight');
   assert.deepEqual(homeRows([a], account('empty'), true), []);
+});
+
+test('new episodes use the air date across servers and libraries while an explicit landing is preserved', () => {
+  const a = account('a', 'latest', 'latest'), b = account('b', 'latest');
+  for (const owner of [a, b]) {
+    owner.model.library.views = owner.model.home.sections.map(section => {
+      section.libraryName = section.libraryId = section.id;
+      section.releaseCategory = 'series';
+      return { id: section.id, kind: 'series', name: section.id, tabs: ['series', 'favorites', 'episodes'],
+        defaultLandingTab: 'episodes', defaultSort: 'title', defaultViewShape: 'poster', collectionGrouping: 'none', excludeFromHome: false };
+    });
+  }
+  const rows = homeRows([a, b], b, true);
+  assert.deepEqual(rows.map(row => row.section.kind), ['episode-releases']);
+  assert.equal(rows[0]!.section.libraryName, undefined);
+  assert.equal(rows[0]!.section.viewType, 'landscape-cards');
+  const releases = rows[0]!.sources;
+  assert.deepEqual(releases.map(row => [row.slot.slotId, row.order]), [['a', 'release'], ['a', 'release'], ['b', 'release']]);
+  const added = homeRows([a, b], b, true, { movies: 'release', series: 'date-added' });
+  assert.equal(added[0]!.section.kind, 'latest');
+  assert.notEqual(releases[0]!.key, added[0]!.sources[0]!.key);
+  const pages = new Map<string, HomePage>();
+  const shows = [
+    { ...card('old'), premiereDate: '2002-05-01', dateAdded: '2025-03-10' },
+    { ...card('unknown'), dateAdded: '2024-12-10' },
+    { ...card('new'), premiereDate: '2025-02-01', dateAdded: '2025-02-10' },
+  ];
+  for (const source of [releases, added[0]!.sources]) source.forEach((row, i) => pages.set(row.key, { entries: [shows[i]!], next: null }));
+  const entries = populateRows(rows, pages, true)[0]!.entries;
+  assert.deepEqual(entries.map(row => row.card.id), ['new', 'old', 'unknown']);
+  assert.deepEqual(orderCatalogCards(entries, 'release', false).map(row => row.card.id), ['old', 'new', 'unknown']);
+  assert.deepEqual(populateRows(added, pages, true)[0]!.entries.map(row => row.card.id), ['old', 'new', 'unknown']);
+  assert.equal(homeRows([a], a, false).length, 2);
+  const views = [a, b].map(owner => ({ ...owner, view: owner.model.library.views[0]! }));
+  const route = { type: 'category', kind: 'series' } as const;
+  assert.deepEqual(libraryTabs(views), ['episodes', 'series', 'favorites']);
+  assert.equal(catalogLanding(route, views), 'episodes');
+  views[0]!.view = { ...views[0]!.view, landingConfigured: true, defaultLandingTab: 'series' };
+  assert.equal(catalogLanding(route, views), 'series');
+  assert.equal(catalogLanding({ type: 'library', viewId: '0', slotId: 'a', tab: 'favorites' }, views), 'favorites');
 });
 
 test('multi-account catalog and release rows select a real priority owner without joining activity or distinct cuts', () => {

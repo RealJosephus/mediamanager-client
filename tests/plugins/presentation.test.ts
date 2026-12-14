@@ -52,6 +52,45 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   return { session, calls, prefs, config };
 }
 
+test('a release shelf queries the visible parent for aired episodes and keeps the original addition feed selectable', async () => {
+  for (const connect of [jellyfin, mediaManager, emby]) {
+    const { session, calls } = await fixture(connect, {
+      version: connect === emby ? '4.8.11.0' : undefined,
+      views: [{ Id: a, Name: 'Shows', CollectionType: 'tvshows' }, ...defaults.slice(0, 1)],
+      pager(path) {
+        return path.endsWith('/Latest') ? Response.json([]) : Response.json({ Items: [
+          { ...showCard, TopParentId: a, PremiereDate: '2025-04-04T00:00:00Z', DateCreated: '2025-04-11T08:13:00Z' },
+        ], TotalRecordCount: 18 });
+      },
+    });
+    const model = await session.presentation!({ television: false });
+    const sections = model.home.sections.filter(s => s.releaseCategory);
+    assert.deepEqual(sections.map(s => [s.releaseCategory, s.libraryId]), [['series', a]]);
+    assert.equal(model.library.views.find(v => v.id === a)?.defaultLandingTab, 'episodes');
+    const page = await session.fetchPage!(model.revision, sections[0]!.id, 0, 'release');
+    const { query, path } = calls.at(-1)!;
+    assert.ok(path.endsWith('/Items'));
+    assert.equal(query.get('ParentId'), a);
+    assert.equal(query.get('IncludeItemTypes'), 'Episode');
+    assert.equal(query.get('SortBy'), 'PremiereDate,SortName');
+    assert.equal(query.get('SortOrder'), 'Descending,Ascending');
+    assert.equal(query.get('IsMissing'), 'false');
+    assert.equal(query.get('IsPlayed'), 'false');
+    assert.ok(Math.abs(Date.parse(query.get('MaxPremiereDate')!) - Date.now()) < 10000);
+    assert.equal(page.entries[0]!.premiereDate, '2025-04-04T00:00:00Z');
+    assert.equal(page.entries[0]!.dateAdded, '2025-04-11T08:13:00Z');
+    await session.fetchPage!(model.revision, sections[0]!.id, 12, 'release');
+    assert.equal(calls.at(-1)!.query.get('StartIndex'), '12');
+    await session.fetchPage!(model.revision, sections[0]!.id, 0, 'date-added');
+    assert.ok(calls.at(-1)!.path.endsWith('/Items/Latest'));
+    await session.libraryPage!(model.revision, { viewId: a, tab: 'episodes', offset: 0, limit: 48, sort: 'release', descending: true });
+    assert.ok(calls.at(-1)!.query.has('MaxPremiereDate'));
+    assert.equal(calls.at(-1)!.query.get('IsMissing'), 'false');
+    await session.libraryPage!(model.revision, { viewId: a, tab: 'upcoming', offset: 0, limit: 48 });
+    assert.equal(calls.at(-1)!.query.has('MaxPremiereDate'), false);
+  }
+});
+
 test('folder navigation uses the account preference and requests only direct children', async () => {
   for (const [connect, pref, jump] of [[emby, undefined, true], [emby, false, false], [emby, 'false', false],
     [jellyfin, 'true', false], [mediaManager, 'true', false]] as const) {

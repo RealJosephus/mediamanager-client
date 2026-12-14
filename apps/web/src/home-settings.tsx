@@ -37,14 +37,24 @@ export function HomeSettings(props: Props) {
       choices={accountChoices(home.accounts.map(row => row.slot))}
       onChange={id => change(() => select(id))} />}
     <SettingSwitch label={t('home:hero')} checked={hero.value === 'true'} onChange={value => hero.update(value ? 'true' : 'false')} />
-    {panel === 'display' && deviceVideoOptions.map(name => <SettingSwitch key={name} label={t(`library:${name}` as const)}
-      checked={local[name].value === 'true'} onChange={value => local[name].update(value ? 'true' : 'false')} />)}
-    {(hero.failed || deviceVideoOptions.some(name => local[name].failed)) && <p role="alert">{t('common:preferenceError')}</p>}
+    {(hero.failed || home.sourceBadges.failed || home.orders.movies.failed || home.orders.series.failed ||
+      deviceVideoOptions.some(name => local[name].failed)) && <p role="alert">{t('common:preferenceError')}</p>}
     <nav className="catalog-tabs">
       {(['sections', 'libraries', 'display'] as const).map(key => <button key={key} aria-pressed={key === panel} disabled={saving}
         onClick={() => { if (key !== panel) change(() => setPanel(key)); }}>
         {t(key === 'sections' ? 'catalog:sections' : key === 'libraries' ? 'home:libraries' : 'home:display')}</button>)}
     </nav>
+    {panel === 'display' && <div className="home-local-settings">
+      {(['movies', 'series'] as const).map(category => home.views.some(({ view }) => view.kind === category) &&
+        <ChoiceMenu<'release' | 'date-added'> key={category} label={t(category === 'movies' ? 'home:movieOrder' : 'home:episodeOrder')}
+          value={home.orders[category].value} onChange={home.orders[category].update}
+          choices={[{ value: 'release', label: t(category === 'movies' ? 'catalog:movieDate' : 'catalog:airDate') },
+            { value: 'date-added', label: t('catalog:date-added') }]} />)}
+      <SettingSwitch label={t(matchMedia('(any-hover: hover)').matches ? 'home:sourceBadges' : 'home:focusedSourceBadges')} checked={home.sourceBadges.value === 'true'}
+        onChange={value => home.sourceBadges.update(value ? 'true' : 'false')} />
+      {deviceVideoOptions.map(name => <SettingSwitch key={name} label={t(`library:${name}` as const)}
+        checked={local[name].value === 'true'} onChange={value => local[name].update(value ? 'true' : 'false')} />)}
+    </div>}
     {error && <div role="alert">{t(error === 'configuration-changed' ? 'home:changed' : error === 'unauthorized' ? 'library:expired'
       : error === 'forbidden' ? 'catalog:noPermission' : 'library:requestError')}
       <button className="secondary" onClick={() => change(error === 'configuration-changed' ? home.refresh : controller.retry)}>{t('catalog:refresh')}</button>

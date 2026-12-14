@@ -30,6 +30,7 @@ export interface SourceMediaCard extends SourceCatalogEntry {
   played?: boolean;
   favorite?: boolean;
   activityAt?: string;
+  dateAdded?: string;
   missing?: boolean;
   spoilerHidden?: boolean;
   playable: boolean;
@@ -52,6 +53,7 @@ export interface SourceLibraryView {
   kind: SourceLibraryKind;
   tabs: readonly SourceLibraryTab[];
   defaultLandingTab: SourceLibraryTab;
+  landingConfigured?: boolean;
   defaultSort: SourceLibrarySort;
   defaultViewShape: SourceCardShape;
   collectionGrouping: 'server' | 'optional' | 'none';
@@ -90,6 +92,8 @@ export interface SourceHomeSection {
   direction: 'auto' | 'horizontal' | 'vertical';
   libraryId?: string;
   libraryName?: string;
+  /** Latest items that can instead be queried by movie release or individual episode air date. */
+  releaseCategory?: 'movies' | 'series';
   temporary?: boolean;
 }
 export interface SourceHomeLayout {
@@ -201,7 +205,7 @@ export interface SourcePresentationPatch {
 /** Only data crosses the source boundary. Page plans and authorization remain in the session that issued the revision. */
 export interface SourcePresentationContract extends SourcePlaylistContract {
   presentation(request: SourcePresentationRequest): Promise<SourcePresentation>;
-  fetchPage(revision: string, sectionId: string, offset: number): Promise<SourceCardPage>;
+  fetchPage(revision: string, sectionId: string, offset: number, order?: 'release' | 'date-added'): Promise<SourceCardPage>;
   libraryPage(revision: string, query: SourceLibraryRequest): Promise<SourceCardPage>;
   searchCatalog(revision: string, query: SourceSearchRequest): Promise<SourceCardPage>;
   recordSearch(revision: string, ids: readonly string[], selected: boolean): Promise<void>;

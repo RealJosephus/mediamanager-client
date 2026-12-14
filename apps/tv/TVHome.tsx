@@ -3,7 +3,7 @@ import { homePhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { canAddToList, type useListNavigation } from '@mediamanager/app-state/playlists';
 import { catalogTarget, folderPath, type CatalogRoute } from '@mediamanager/app-state/catalog';
-import { cardKey, homeSlots, mediaCategories, musicSource, useSearchLibrary, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
+import { cardKey, homeSectionTitle, homeSlots, mediaCategories, musicSource, useSearchLibrary, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
 import { TVChoices } from './PluginFields';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { styles, televisionGrid, TVCard, type TVCardActions } from './TVCard';
@@ -161,6 +161,7 @@ export function TVHome(props: Props) {
   const push = (value: Page) => navigate({ path: [...location.path, value] });
   const actions: TVCardActions = {
     preferredRef: props.preferredRef, sourceName: home.sourceName, merged, width, reduced, selection: location.selection, menu: setMenu,
+    showSourceBadges: home.sourceBadges.loaded && home.sourceBadges.value === 'true',
     select(entry, action) {
       if (props.busy) return;
       if (entry.card.kind === 'photo') { viewPhoto(entry); return; }
@@ -265,7 +266,7 @@ export function TVHome(props: Props) {
             const tileWidth = (index: number) => (width - 16 + 20) / columns[index]! - 20;
             return <View key={key}>
               <Text className="text-ink text-2xl font-semibold px-2" numberOfLines={1}>
-                {section.title ?? [t(`home:${section.kind}` as const), section.libraryName].filter(Boolean).join(' · ')}
+                {homeSectionTitle(section, t)}
               </Text>
               {section.kind === 'information' ? <Text className="text-secondary text-xl">{section.text}</Text> :
                 section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> :

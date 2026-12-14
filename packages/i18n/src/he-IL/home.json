@@ -1,4 +1,8 @@
 {
+  "sourceBadges": "הצגת תגי מקור בריחוף או בבחירה",
+  "focusedSourceBadges": "הצגת תגי מקור בבחירה",
+  "movieOrder": "סדר הסרטים",
+  "episodeOrder": "סדר הפרקים",
   "home": "בית",
   "files": "קבצים",
   "spaces": "מרחבים",

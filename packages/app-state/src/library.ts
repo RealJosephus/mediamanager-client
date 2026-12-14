@@ -58,6 +58,7 @@ export interface RegisteredSourcePluginInfo {
   enabled: boolean;
   playable: boolean;
   capabilities: readonly SourceDomainCapability[];
+  sourceMark?: string;
   mediaLinks?: readonly MediaLinkRule[];
   uiSchema?: UiSchemaDocument;
 }
@@ -468,6 +469,7 @@ export function createLibraryHub(
         enabled: enabledPlugins.has(id),
         playable: caps.includes('playback'),
         capabilities: caps,
+        sourceMark: plugin.manifest.sourceMark,
         mediaLinks: plugin.manifest.mediaLinks,
         uiSchema: plugin.manifest.uiSchema,
       };
@@ -973,10 +975,10 @@ export function createLibraryHub(
       void storage.set(key, JSON.stringify({ account, views })).catch(() => {});
       return model;
     },
-    async fetchPage(slotId: string, revision: string, sectionId: string, offset: number) {
+    async fetchPage(slotId: string, revision: string, sectionId: string, offset: number, order?: 'release' | 'date-added') {
       const session = requirePlayable(slotId).session;
       if (!session.fetchPage) throw new Error('unsupported');
-      return session.fetchPage(revision, sectionId, offset);
+      return session.fetchPage(revision, sectionId, offset, order);
     },
     async libraryPage(slotId: string, revision: string, query: SourceLibraryRequest) {
       const session = requirePlayable(slotId).session;

@@ -27,7 +27,7 @@ export function viewportClass(width: number) {
 
 // Each tuple holds minimum count, maximum count and target width in logical pixels.
 const grids = {
-  compact: { gap: 12, padding: 20, poster: [2, 3, 104], landscape: [1, 2, 200], square: [2, 3, 104] },
+  compact: { gap: 12, padding: 20, poster: [2, 3, 104], landscape: [1, 2, 144], square: [2, 3, 104] },
   medium: { gap: 16, padding: 32, poster: [4, 5, 128], landscape: [2, 3, 272], square: [4, 5, 128] },
   expanded: { gap: 20, padding: 64, poster: [6, 7, 144], landscape: [3, 4, 272], square: [5, 6, 164] },
   wide: { gap: 20, padding: 64, poster: [8, 10, 144], landscape: [4, 6, 292], square: [7, 9, 164] },

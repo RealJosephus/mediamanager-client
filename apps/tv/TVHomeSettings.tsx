@@ -53,7 +53,8 @@ export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
       <Action toggle label={t('home:spoilerBlur')} checked={local.spoilerBlur.value === 'true'}
         press={() => local.spoilerBlur.update(local.spoilerBlur.value === 'true' ? 'false' : 'true')} />
     </View>
-    {(hero.failed || local.spoilerBlur.failed || deviceVideoOptions.some(name => local[name].failed)) && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('common:preferenceError')}</Text>}
+    {(hero.failed || home.sourceBadges.failed || home.orders.movies.failed || home.orders.series.failed || local.spoilerBlur.failed ||
+      deviceVideoOptions.some(name => local[name].failed)) && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('common:preferenceError')}</Text>}
     <View className="flex-row flex-wrap gap-3">
       {(['sections', 'libraries', 'display', 'language'] as const).map(key => <Action key={key} checked={panel === key} disabled={saving}
         label={t(key === 'sections' ? 'catalog:sections' : key === 'libraries' ? 'home:libraries' : key === 'display' ? 'home:display' : 'home:languageAndRegion')}
@@ -70,7 +71,7 @@ export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
         <TVLocaleSettings localePrefs={localePrefs} preferredAccount={account} homeClient={hub} home={home} />
       </ScrollView>
     ) : editor ? <SettingsPanel key={JSON.stringify([panel, account.slot.slotId, editor.revision])}
-      account={account} editor={editor} controller={controller} panel={panel} dirty={dirty} ask={ask}
+      home={home} account={account} editor={editor} controller={controller} panel={panel} dirty={dirty} ask={ask}
       changed={value => { setDirty(value); if (value) controller.dirty(); }} /> :
       !error && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
     {confirmation && <Modal transparent onRequestClose={() => ask(undefined)}>
@@ -94,7 +95,7 @@ function Reorder({ index, count, move }: { index: number; count: number; move(to
   </>;
 }
 
-function SettingsPanel({ account, editor, controller, panel, dirty, changed, ask }: { account: AccountHome;
+function SettingsPanel({ home, account, editor, controller, panel, dirty, changed, ask }: { home: LibraryHome; account: AccountHome;
   editor: SourceHomeEditor; controller: Editor; panel: Panel; dirty: boolean; changed(value: boolean): void; ask(value: Confirmation): void;
 }) {
   const t = useMessages(), fixed = account.model.home.format === 'fixed';
@@ -126,6 +127,14 @@ function SettingsPanel({ account, editor, controller, panel, dirty, changed, ask
             press={() => changeView({ ...view, excludeFromHome: !view.excludeFromHome })} />
         </View>
       </View>) : panel === 'display' ? <>
+        {(['movies', 'series'] as const).map(category => home.views.some(({ view }) => view.kind === category) &&
+          <TVChoices key={category} label={t(category === 'movies' ? 'home:movieOrder' : 'home:episodeOrder')}
+            selected={[home.orders[category].value]} disabled={saving}
+            choices={[{ value: 'release', label: t(category === 'movies' ? 'catalog:movieDate' : 'catalog:airDate') },
+              { value: 'date-added', label: t('catalog:date-added') }]}
+            choose={value => home.orders[category].update(value === 'release' ? value : 'date-added')} />)}
+        <Action toggle label={t('home:focusedSourceBadges')} checked={home.sourceBadges.value === 'true'}
+          press={() => home.sourceBadges.update(home.sourceBadges.value === 'true' ? 'false' : 'true')} />
         {displayToggles.map(name => typeof values[name] === 'boolean' && <Action key={name} label={t(`catalog:${name}` as const)}
           toggle checked={!!values[name]} press={() => display({ [name]: !values[name] })} />)}
         {(['audioLanguage', 'subtitleLanguage'] as const).map(name => values[name] !== undefined && <View key={name}>

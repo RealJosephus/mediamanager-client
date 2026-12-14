@@ -1,4 +1,8 @@
 {
+  "sourceBadges": "游標停留或選取時顯示來源角標",
+  "focusedSourceBadges": "選取時顯示來源角標",
+  "movieOrder": "電影排序",
+  "episodeOrder": "劇集排序",
   "home": "首頁",
   "files": "檔案",
   "spaces": "空間",

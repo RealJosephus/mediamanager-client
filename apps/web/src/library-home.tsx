@@ -2,7 +2,7 @@ import { backStack, useBackAction } from '@mediamanager/app-state/back-stack';
 import { RetainedPage } from './retained-page';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { cardKey, homeSlots, mediaCategories, useSearchLibrary, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
+import { cardKey, homeSectionTitle, homeSlots, mediaCategories, useSearchLibrary, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { tileColumns, breakpoints, type IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -84,7 +84,7 @@ type BrowseCategory = (route: CategoryRoute) => void;
 function HomeStrip({ row, actions, home, browse }: { row: ReadyHomeRow; actions: CatalogActions; home: LibraryHome; browse: BrowseCategory }) {
   const t = useMessages(), { section, entries } = row;
   const [picked, select] = useState('');
-  const title = section.title ?? [t(`home:${section.kind}` as const), section.libraryName].filter(Boolean).join(' · ');
+  const title = homeSectionTitle(section, t);
   if (section.kind === 'downloads') return actions.download && <button className="secondary" onClick={actions.download}>{title}</button>;
   if (section.kind === 'information') return <section className="home-row"><h2 dir="auto">{title}</h2><p dir="auto">{section.text}</p></section>;
   if (row.pending.length && !entries.length && !row.failed.length) return <section className="home-row home-skeleton">
@@ -111,9 +111,9 @@ function HomeStrip({ row, actions, home, browse }: { row: ReadyHomeRow; actions:
   if (row.more.length) cards.push(<button key="more" className="load-card" onClick={() => row.more.forEach(home.request)}>
     <Icon name="plus" />{t('home:more')}</button>);
   const columns = tiles && [0, breakpoints.medium, breakpoints.expanded].map(width => tileColumns(cards.length, width));
-  return <section className="home-row" data-row-key={section.id} data-library-art={libraryArt || undefined}>
+  return <section className="home-row" data-row-key={section.id} data-library-art={libraryArt || undefined} data-shelf={section.releaseCategory}>
     {section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> : <>
-      <header><h2 dir="auto">{title}</h2>
+      <header><h2 dir="auto" title={title}>{title}</h2>
         {sources.length > 1 && <ChoiceMenu<string> className="media-scope" label={t('library:sources')} hideLabel
           value={selected?.slot.slotId ?? ''} onChange={select}
           choices={[{ value: '', label: t('library:allSources') }, ...sources.map(({ slot }) => ({
@@ -246,7 +246,8 @@ export function LibraryHomeScreen(props: Props) {
     if (merged) { browse({ type: 'category', kind: view.view.kind, slotId: view.slot.slotId, viewId: view.view.id }); return; }
     push({ type: 'library', viewId: view.view.id, slotId: view.slot.slotId });
   }
-  const actions: CatalogActions = { ...props, sourceName: home.sourceName, refresh: home.refresh, openCard(entry, action, trigger) {
+  const actions: CatalogActions = { ...props, sourceName: home.sourceName, refresh: home.refresh,
+    showSourceBadges: home.sourceBadges.loaded && home.sourceBadges.value === 'true', openCard(entry, action, trigger) {
     if (entry.card.kind === 'photo') { viewPhoto({ entry, row: trigger.closest('.home-strip, .home-body') }); return; }
     if (entry.card.kind === 'library') {
       const match = catalog.views.find(v => v.slot.slotId === entry.slot.slotId && v.view.id === entry.card.id);
@@ -314,7 +315,7 @@ export function LibraryHomeScreen(props: Props) {
       onClose={() => showDrawer(false)}>{drawerBody}</AnchoredPopover>}
     {docked && canBrowse && <aside>{drawerBody}</aside>}
     {props.children}
-    {(pin.failed || hero.failed) && <p role="alert">{t('common:preferenceError')}</p>}
+    {(pin.failed || hero.failed || home.orders.movies.failed || home.orders.series.failed) && <p role="alert">{t('common:preferenceError')}</p>}
     {home.failed.map(slot => home.scope.locked?.includes(slot.slotId) ? <div role="status" key={slot.slotId} className="catalog-notice">
       <span><bdi>{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</bdi> · {t('library:profileLocked')}</span>
       <button className="secondary" disabled={props.busy} onClick={() => props.reconnect(slot)}>{t('library:unlockProfile')}</button>

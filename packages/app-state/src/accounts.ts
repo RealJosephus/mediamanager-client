@@ -3,21 +3,23 @@ import { deviceFormats } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 
 type Account = Pick<ConnectionSlot, 'serverName' | 'username' | 'reportedServerName' | 'address'>;
-type Source = Account & { slotId: string };
+type Source = Account & { slotId: string; pluginId?: string };
 export type SourceName = ReturnType<typeof sourceNames>;
 
 /** Match the order shown in Sources, independent of filters or connectivity. */
-export function sourceRank(index: number) { return '#' + (index + 1); }
+export function sourceRank(index: number) { return String(index + 1); }
 
 export function sourceBadge(sources: readonly Source[], sourceName: SourceName) {
   const distinct = [...new Map(sources.map(source => [source.slotId, source])).values()];
-  const ranks = distinct.map(source => sourceName(source, 'badge'));
-  const limit = ranks.length > 2 && ranks.some(rank => rank.length > 2) ? 1 : 2;
+  const marks = distinct.map(source => ({ rank: sourceName(source, 'badge'), symbol: sourceName.symbol(source) }));
   return {
-    text: [...ranks.slice(0, limit), ...(ranks.length > limit ? ['+' + (ranks.length - limit)] : [])].join(' '),
-    title: distinct.map((source, i) => ranks[i] + ' · ' + sourceName(source)).join('\n'),
+    marks,
+    stacked: marks.length > 2,
+    title: distinct.map((source, i) => marks[i]!.rank + ' · ' + sourceName(source)).join('\n'),
   };
 }
+
+export type SourceBadge = ReturnType<typeof sourceBadge>;
 
 function distinguish(names: readonly string[], locale = deviceFormats().formatLocale) {
   const reserved = new Set(names);
@@ -50,7 +52,7 @@ export function sourceLabels(sources: readonly (Account & { title?: string })[],
 }
 
 /** Resolve cards and notices against the whole scope, including unavailable profiles. */
-export function sourceNames(slots: readonly Source[], locale?: string) {
+export function sourceNames(slots: readonly Source[], locale?: string, plugins: readonly { id: string; sourceMark?: string }[] = []) {
   const labels = sourceLabels(slots, locale);
   const compact = slots.map(slot => {
     if (!slot.address || slot.reportedServerName) return slot.serverName;
@@ -62,8 +64,10 @@ export function sourceNames(slots: readonly Source[], locale?: string) {
   const bySlot = new Map(slots.map((slot, index) => {
     const name = labels[index]!;
     const short = compact[index]!;
-    return [slot.slotId, { name, badge: sourceRank(index), compact: short }] as const;
+    const symbol = plugins.find(plugin => plugin.id === slot.pluginId)?.sourceMark;
+    return [slot.slotId, { name, badge: sourceRank(index), compact: short, symbol }] as const;
   }));
-  return (slot: Source, display: 'name' | 'badge' | 'compact' = 'name') =>
+  const resolve = (slot: Source, display: 'name' | 'badge' | 'compact' = 'name') =>
     bySlot.get(slot.slotId)?.[display] ?? slot.serverName;
+  return Object.assign(resolve, { symbol: (slot: Source) => bySlot.get(slot.slotId)?.symbol });
 }

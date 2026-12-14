@@ -1,7 +1,7 @@
-import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
+import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibrarySort, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { appendCards, cardKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
-import { mergeCatalogCards } from './catalog-merge.ts';
+import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
 
 type Folder = { id: string; title: string };
 export type LibraryRoute = {
@@ -93,7 +93,37 @@ export function normalizedTab(tab: SourceLibraryTab, kind: SourceLibraryKind) {
   return tab === 'videos' && kind === 'movies' ? 'movies' : tab;
 }
 export function libraryTabs(views: readonly CatalogView[]) {
-  return [...new Set(views.flatMap(({ view }) => view.tabs.map(tab => normalizedTab(tab, view.kind))))];
+  const tabs = [...new Set(views.flatMap(({ view }) => view.tabs.map(tab => normalizedTab(tab, view.kind))))];
+  if (tabs.includes('episodes') && views.every(({ view }) => view.kind === 'series' && view.tabs.includes('episodes'))) {
+    tabs.splice(tabs.indexOf('episodes'), 1);
+    tabs.splice(views[0]!.view.landingConfigured ? 1 : 0, 0, 'episodes');
+  }
+  return tabs;
+}
+
+export function catalogLanding(route: CatalogRoute, views: readonly CatalogView[], tabs = libraryTabs(views)) {
+  const view = views[0]?.view;
+  if (!view) return;
+  if (route.type === 'library' && route.tab) return normalizedTab(route.tab, view.kind);
+  if (view.kind === 'series' && !view.landingConfigured && view.defaultLandingTab === 'episodes' && tabs.includes('series')
+    && (tabs[0] !== 'episodes' || route.type === 'library' && (route.parentId || route.filters))) return 'series';
+  return normalizedTab(view.defaultLandingTab, view.kind);
+}
+
+export function useCatalogOrder(route: CatalogRoute, views: readonly CatalogView[], orders: LibraryHome['orders']) {
+  const tabs = libraryTabs(views);
+  const [picked, setTab] = useState<SourceLibraryTab>();
+  const tab = picked && tabs.includes(picked) ? picked : catalogLanding(route, views, tabs);
+  const [choices, set] = useState<Partial<Record<SourceLibraryTab, { sort: SourceLibrarySort; descending: boolean }>>>({});
+  const pref = tab === 'episodes' ? orders.series : tab === 'movies' ? orders.movies : undefined;
+  const { sort, descending } = tab && choices[tab] || {
+    sort: pref?.value ?? views[0]?.view.defaultSort ?? 'title', descending: !!pref,
+  };
+  function order(next: SourceLibrarySort, down = next === sort ? descending : next !== 'title') {
+    if (tab) set(current => ({ ...current, [tab]: { sort: next, descending: down } }));
+  }
+  const releaseLabel = tab === 'episodes' || tab === 'series' ? 'airDate' : tab === 'movies' ? 'movieDate' : 'release';
+  return { tabs, tab, setTab, sort, descending, order, releaseLabel } as const;
 }
 
 interface Cursor extends SourceCardPage {
@@ -207,7 +237,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       }
     }
     const cards = [...known.values()];
-    const entries = targets.length > 1 ? mergeCatalogCards(cards, home.scope.slots.map(slot => slot.slotId)) : cards;
+    const combined = targets.length > 1 ? mergeCatalogCards(cards, home.scope.slots.map(slot => slot.slotId)) : cards;
+    const entries = targets.length > 1 && route.type !== 'search' ? orderCatalogCards(combined, options.sort, options.descending) : combined;
     return { entries, pending, failed, previous, more };
   }, [pages, sources]);
   const [random, shuffle] = useState<{ key: string; original: CatalogCard[]; entries: CatalogCard[] }>();

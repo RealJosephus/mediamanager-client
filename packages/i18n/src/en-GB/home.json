@@ -1,4 +1,8 @@
 {
+  "sourceBadges": "Show source badges on hover or focus",
+  "focusedSourceBadges": "Show source badges on focus",
+  "movieOrder": "Movie order",
+  "episodeOrder": "Episode order",
   "home": "Home",
   "files": "Files",
   "spaces": "Spaces",

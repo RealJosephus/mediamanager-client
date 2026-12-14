@@ -1420,6 +1420,8 @@ export interface PluginManifest {
   entry?: string;
   defaultEnabled?: boolean;
   sourceCapabilities?: readonly SourceDomainCapability[];
+  /** One monochrome path in a 24-unit square, or the application symbol. No SVG markup. */
+  sourceMark?: string;
   requiredHostCapabilities?: readonly HostCapability[];
   /** Fixed HTTPS API origins in addition to the user's configured connection endpoints. */
   networkOrigins?: readonly string[];
@@ -1693,6 +1695,10 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     } else {
       hasWebEngineCapability = raw.requiredHostCapabilities.includes('webEngine');
     }
+  }
+  if (raw.sourceMark !== undefined && (raw.slot !== 'source' || typeof raw.sourceMark !== 'string' ||
+    raw.sourceMark !== 'app' && (raw.sourceMark.length > 4096 || !/^[Mm][MmLlHhVvCcQqSsTtAaZz0-9., +\-]+$/.test(raw.sourceMark)))) {
+    errors.push('Invalid source mark.');
   }
   if (raw.sourceCapabilities !== undefined) {
     if (raw.slot !== 'source') errors.push('sourceCapabilities is only valid for source plugins.');

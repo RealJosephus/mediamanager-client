@@ -206,7 +206,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const sourceSlot = overview?.landing === 'discovery' ? undefined :
     originSlots.find(slot => slot.slotId === (scope || overview?.activeSlotId)) ?? (scope ? undefined : originSlots[0]);
   const home = useLibraryHome(hub, overview ?? { slots: [], unavailable: [], merged: false },
-    { television: true, locale: locales.uiLocale }, String(revision));
+    { television: true, locale: locales.uiLocale }, String(revision), hub, plugins);
   const lists = useListNavigation(home);
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
   const liveSlots = originSlots.filter(slot => slot.capabilities.includes('liveTvDvr'));
@@ -1021,11 +1021,13 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       </> : settingsTab === 'display' ? <View className="gap-3 rounded-xl bg-stage p-4 border border-[#262628]">
         <Action toggle label={t('home:hero')} checked={heroPref.value === 'true'}
           press={() => heroPref.update(heroPref.value === 'true' ? 'false' : 'true')} />
+        <Action toggle label={t('home:focusedSourceBadges')} checked={home.sourceBadges.value === 'true'}
+          press={() => home.sourceBadges.update(home.sourceBadges.value === 'true' ? 'false' : 'true')} />
         {deviceVideoOptions.map(name => <Action key={name} toggle label={t(`library:${name}` as const)} checked={videoPrefs[name].value === 'true'}
           press={() => videoPrefs[name].update(videoPrefs[name].value === 'true' ? 'false' : 'true')} />)}
         <Action toggle label={t('home:spoilerBlur')} description={t('home:spoilerBlurHint')} checked={videoPrefs.spoilerBlur.value === 'true'}
           press={() => videoPrefs.spoilerBlur.update(videoPrefs.spoilerBlur.value === 'true' ? 'false' : 'true')} />
-        {(heroPref.failed || videoPrefs.spoilerBlur.failed || deviceVideoOptions.some(name => videoPrefs[name].failed)) && (
+        {(heroPref.failed || home.sourceBadges.failed || videoPrefs.spoilerBlur.failed || deviceVideoOptions.some(name => videoPrefs[name].failed)) && (
           <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('common:preferenceError')}</Text>
         )}
       </View> : settingsTab === 'language' ? (

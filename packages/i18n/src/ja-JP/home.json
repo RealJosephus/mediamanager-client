@@ -1,4 +1,8 @@
 {
+  "sourceBadges": "ホバー時・選択時にソースバッジを表示",
+  "focusedSourceBadges": "選択時にソースバッジを表示",
+  "movieOrder": "映画の並び順",
+  "episodeOrder": "エピソードの並び順",
   "home": "ホーム",
   "files": "ファイル",
   "spaces": "スペース",

@@ -1,4 +1,8 @@
 {
+  "sourceBadges": "悬停或选中时显示来源角标",
+  "focusedSourceBadges": "选中时显示来源角标",
+  "movieOrder": "电影排序",
+  "episodeOrder": "剧集排序",
   "home": "首页",
   "files": "文件",
   "spaces": "空间",

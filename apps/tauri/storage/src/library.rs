@@ -214,7 +214,7 @@ fn check_preference(name: &str, value: Option<&str>) -> Result<()> {
         "view_scope" => &["all", "single"],
         "discovery_order" | "discovery_series_order" => &["day", "week", "popular", "release"],
         "trending_window" => &["day", "week"],
-        "video_shelf_order" => &["release", "date-added"],
+        "video_shelf_order" | "episode_shelf_order" => &["release", "date-added"],
         "drawer_pinned"
         | "hero_enabled"
         | "cinema_mode"
@@ -222,7 +222,8 @@ fn check_preference(name: &str, value: Option<&str>) -> Result<()> {
         | "detail_poster_tv"
         | "detail_end_time"
         | "detail_media_info"
-        | "spoiler_blur_synopsis" => &["true", "false"],
+        | "spoiler_blur_synopsis"
+        | "show_source_badges" => &["true", "false"],
         "admin_theme" | "settings_theme" => &["light", "dark"],
         "reader_theme" => &["light", "sepia", "dark"],
         "reader_spread" => &["auto", "single", "paired"],
@@ -925,6 +926,8 @@ mod tests {
                 ("discovery_series_order", "week"),
                 ("trending_window", "day"),
                 ("video_shelf_order", "date-added"),
+                ("episode_shelf_order", "release"),
+                ("show_source_badges", "false"),
             ] {
                 execute(
                     &mut store,
@@ -935,6 +938,7 @@ mod tests {
                 ("discovery_order", "unknown"),
                 ("trending_window", "popular"),
                 ("video_shelf_order", "week"),
+                ("show_source_badges", "off"),
                 ("admin_theme", "sepia"),
                 ("active_slot", "one"),
                 ("preferred_slot", "unknown"),
@@ -1060,6 +1064,8 @@ mod tests {
             ("discovery_series_order", json!("week")),
             ("trending_window", json!("day")),
             ("video_shelf_order", json!("date-added")),
+            ("episode_shelf_order", json!("release")),
+            ("show_source_badges", json!("false")),
         ] {
             assert_eq!(
                 execute(

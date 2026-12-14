@@ -1,4 +1,8 @@
 {
+  "sourceBadges": "마우스를 올리거나 선택할 때 소스 배지 표시",
+  "focusedSourceBadges": "선택할 때 소스 배지 표시",
+  "movieOrder": "영화 정렬",
+  "episodeOrder": "에피소드 정렬",
   "home": "홈",
   "files": "파일",
   "spaces": "공간",

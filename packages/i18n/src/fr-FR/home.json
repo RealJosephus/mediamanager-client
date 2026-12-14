@@ -1,4 +1,8 @@
 {
+  "sourceBadges": "Afficher les sources au survol ou à la sélection",
+  "focusedSourceBadges": "Afficher les sources à la sélection",
+  "movieOrder": "Tri des films",
+  "episodeOrder": "Tri des épisodes",
   "home": "Accueil",
   "files": "Fichiers",
   "spaces": "Espaces",

@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { catalogIdentifiers, libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { catalogIdentifiers, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore } from '@mediamanager/app-state/search-scope';
 import { TVSearchSources } from './TVSearchSources';
@@ -8,7 +8,7 @@ import { listMedia } from './media-cache';
 import type { CachedMedia, MediaKind } from './media-files';
 import { VideoPlayer } from './VideoPlayer';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceLibraryTab, SourceSearchGroup } from '@mediamanager/plugin-sdk';
+import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { FlashList } from '@shopify/flash-list';
 import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
@@ -26,13 +26,10 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   visitFolder(next: import('@mediamanager/app-state/catalog').LibraryRoute): void;
   plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
   insets: { paddingHorizontal: number; paddingVertical: number } }) {
-  const t = useMessages(), search = route.type === 'search', views = routeViews(route, home), tabs = libraryTabs(views);
-  const first = views[0]?.view, initial = route.type === 'library' && route.tab || first?.defaultLandingTab;
-  const [picked, setTab] = useState<SourceLibraryTab>();
-  const tab = picked && tabs.includes(picked) ? picked : first && initial ? normalizedTab(initial, first.kind) : undefined;
+  const t = useMessages(), search = route.type === 'search', views = routeViews(route, home), first = views[0]?.view;
+  const { tabs, tab, setTab, sort, descending, order, releaseLabel } = useCatalogOrder(route, views, home.orders);
   const [query, type] = useState(''), [term, commit] = useState(''), [group, choose] = useState<SourceSearchGroup>();
-  const [sort, order] = useState<SourceLibrarySort>(first?.defaultSort ?? 'title');
-  const [descending, reverse] = useState(false), [filters, filter] = useState<Filters>({});
+  const [filters, filter] = useState<Filters>({});
   const [draft, edit] = useState<Filters>();
   const [style, changeShape] = useState<SourceCardShape>();
   const shape = style ?? (tab === 'episodes' || tab === 'videos' || tab === 'photos' ? 'landscape' : first?.defaultViewShape ?? 'poster');
@@ -129,20 +126,20 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
       {!(route.type === 'library' && (route.parentId || route.filters)) && <ScrollView horizontal style={{ maxHeight: 76 }}
         contentContainerStyle={{ gap: 12, padding: 8 }}>
         {tabs.map(value => <Action key={value} label={t(`catalog:${value}` as const)} checked={tab === value}
-          press={() => { setTab(value); filter({}); order('title'); reverse(false); jump(undefined); remember(undefined); }} />)}
+          press={() => { if (tab !== value) { setTab(value); filter({}); jump(undefined); remember(undefined); } }} />)}
       </ScrollView>}
       <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8, alignItems: 'center' }}>
         <Text className="text-secondary text-lg">{t('catalog:shown', { count: pages.entries.length })}</Text>
         {tab !== 'suggestions' && tab !== 'upcoming' && <>
           <TVChoices label={t('catalog:sort')} disabled={false} selected={[pages.mixed ? 'random' : sort]}
             choices={(['title', 'date-added', 'release', 'year', 'rating', 'recent', 'duration', 'random'] as const)
-              .map(value => ({ value, label: t(`catalog:${value}` as const), disabled: value === 'random' && !pages.entries.length }))}
+              .map(value => ({ value, label: t(`catalog:${value === 'release' ? releaseLabel : value}` as const), disabled: value === 'random' && !pages.entries.length }))}
             choose={value => {
               if (value === 'random') { pages.shuffle(); return; }
               if (pages.mixed) pages.shuffle();
               order(value as SourceLibrarySort); jump(undefined);
             }} />
-          {!pages.mixed && <Action label={t('catalog:descending')} checked={descending} toggle press={() => { reverse(!descending); jump(undefined); }} />}
+          {!pages.mixed && <Action label={t('catalog:descending')} checked={descending} toggle press={() => { order(sort, !descending); jump(undefined); }} />}
         </>}
         {tab && ['movies', 'episodes', 'series', 'videos', 'music-videos', 'mixed', 'albums', 'songs', 'books', 'audiobooks'].includes(tab) &&
           <Action label={t('catalog:filter')} press={() => edit(filters)} />}

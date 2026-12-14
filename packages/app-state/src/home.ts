@@ -1,10 +1,12 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
+import type { message } from '@mediamanager/i18n';
 import type {
   SourceCardPage, SourceHomeSection, SourceHomeView, SourceLibraryView, SourceMediaCard, SourcePresentation, SourcePresentationRequest,
 } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { createLibraryHub, MergedCatalogEntry } from './library.ts';
-import { mergeCatalogCards } from './catalog-merge.ts';
+import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
+import { usePreference, type PreferenceStore } from './preferences.ts';
 import { sourceBadge, sourceNames, type SourceName } from './accounts.ts';
 
 type Hub = ReturnType<typeof createLibraryHub>;
@@ -19,6 +21,7 @@ export interface AccountHome {
 export interface HomeSectionSource extends AccountHome {
   section: SourceHomeSection;
   key: string;
+  order?: 'release' | 'date-added';
 }
 export interface HomeRow {
   section: SourceHomeSection;
@@ -96,7 +99,8 @@ function blocks(account: AccountHome) {
   return groups;
 }
 
-export function homeRows(accounts: readonly AccountHome[], template: AccountHome, merged: boolean): HomeRow[] {
+export function homeRows(accounts: readonly AccountHome[], template: AccountHome, merged: boolean,
+  order: Record<'movies' | 'series', 'release' | 'date-added'> = { movies: 'release', series: 'release' }): HomeRow[] {
   const rows = blocks(template);
   if (merged) {
     const latest = new Map<string, HomeSectionSource[]>();
@@ -122,13 +126,35 @@ export function homeRows(accounts: readonly AccountHome[], template: AccountHome
       }
     }
   }
+  const combine = merged && accounts.length > 1;
   const priority = new Map(accounts.map(({ slot }, i) => [slot.slotId, i]));
-  return [...rows.values()].map(sources => {
+  const video = new Map<string, HomeSectionSource[]>();
+  const plans: HomeRow[] = [];
+  for (const sources of rows.values()) {
     const base = sources[0]!.section;
-    const section: SourceHomeSection = merged && base.viewType === 'spotlight' ? { ...base, viewType: 'landscape-cards' } : base;
-    sources.sort((a, b) => priority.get(a.slot.slotId)! - priority.get(b.slot.slotId)!);
-    return { section, sources };
-  });
+    const section: SourceHomeSection = { ...base };
+    if (merged && section.viewType === 'spotlight') section.viewType = 'landscape-cards';
+    const category = base.releaseCategory;
+    if (category && sources.every(source => source.section.releaseCategory === category)) {
+      for (const source of sources) {
+        source.order = order[category];
+        if (source.order === 'release') source.key = JSON.stringify([source.key, source.order]);
+      }
+      if (combine && !base.title) {
+        const group = video.get(category);
+        if (group) { group.push(...sources); continue; }
+        video.set(category, sources);
+        section.libraryName = undefined;
+      }
+      if (order[category] === 'release') {
+        section.kind = category === 'series' ? 'episode-releases' : 'movie-releases';
+        section.viewType = category === 'series' ? 'landscape-cards' : 'poster-cards';
+      }
+    } else section.releaseCategory = undefined;
+    plans.push({ section, sources });
+  }
+  for (const { sources } of plans) sources.sort((a, b) => priority.get(a.slot.slotId)! - priority.get(b.slot.slotId)!);
+  return plans;
 }
 
 function activityOrder(cards: CatalogCard[]) {
@@ -157,9 +183,12 @@ export function populateRows(rows: readonly HomeRow[], pages: ReadonlyMap<string
     }
     const entries = [...cards.values()];
     const activity = row.section.kind.startsWith('resume-') || row.section.kind === 'next-up';
-    const releases = row.section.kind === 'latest' || row.section.kind === 'movie-releases';
+    const releases = row.section.kind.endsWith('-releases');
+    const combined = merged && (releases || row.section.kind === 'latest')
+      ? mergeCatalogCards(entries, [...new Set(row.sources.map(source => source.slot.slotId))]) : entries;
+    const sort = releases ? 'release' : row.section.releaseCategory ? 'date-added' : undefined;
     return { ...row, pending, failed, more, entries: merged && activity ? activityOrder(entries)
-      : merged && releases ? mergeCatalogCards(entries, row.sources.map(source => source.slot.slotId)) : entries };
+      : row.sources.length > 1 ? orderCatalogCards(combined, sort, true) : combined };
   });
   return populated.map(row => row.section.kind === 'next-up' ? { ...row, entries: row.entries.filter(e => !resumed.has(cardKey(e))) } : row)
     .filter(row => row.entries.length || row.pending.length || row.failed.length || row.more.length ||
@@ -167,6 +196,14 @@ export function populateRows(rows: readonly HomeRow[], pages: ReadonlyMap<string
 }
 
 export type ReadyHomeRow = ReturnType<typeof populateRows>[number];
+
+export function homeSectionTitle(section: SourceHomeSection, t: typeof message) {
+  if (section.title) return section.title;
+  const category = section.releaseCategory ?? (section.kind === 'movie-releases' ? 'movies'
+    : section.kind === 'episode-releases' ? 'series' : undefined);
+  if (category) return section.libraryName || t(`catalog:${category}` as const);
+  return [t(`home:${section.kind}` as const), section.libraryName].filter(Boolean).join(' · ');
+}
 
 export function appendCards(existing: readonly SourceMediaCard[], incoming: SourceCardPage) {
   const cards = new Map<string, SourceMediaCard>();
@@ -181,7 +218,11 @@ function reason(error: unknown) {
   return error instanceof Error ? error.message : 'unavailable';
 }
 
-export function useLibraryHome(client: HomeClient | undefined, scope: Scope, options: SourcePresentationRequest, version: string) {
+export function useLibraryHome(client: HomeClient | undefined, scope: Scope, options: SourcePresentationRequest, version: string,
+  store: PreferenceStore | null | undefined, plugins: readonly { id: string; sourceMark?: string }[]) {
+  const movies = usePreference(store, 'video_shelf_order', 'release');
+  const series = usePreference(store, 'episode_shelf_order', 'release');
+  const sourceBadges = usePreference(store, 'show_source_badges', 'true');
   const [attempt, setAttempt] = useState(0);
   const slots = homeSlots(scope);
   const key = JSON.stringify([slots, scope.merged, scope.preferredSlotId, scope.unavailable, options, version, attempt]);
@@ -228,10 +269,10 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     const preferred = scope.merged ? scope.preferredSlotId : scope.activeSlotId;
     const template = accounts.find(row => row.slot.slotId === preferred) ??
       (pending.some(slot => slot.slotId === preferred) ? undefined : accounts[0]);
-    const plans = template ? homeRows(accounts, template, scope.merged) : [];
+    const plans = template ? homeRows(accounts, template, scope.merged, { movies: movies.value, series: series.value }) : [];
     return { accounts, views, failed, pending, template, plans,
       structure: current.accounts.get(preferred ?? '')?.structure ?? [] };
-  }, [current.accounts, initial]);
+  }, [current.accounts, initial, movies.value, series.value]);
 
   function request(source: HomeSectionSource) {
     if (!client || requests.current.has(source.key)) return;
@@ -251,29 +292,34 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     }
     const entries = previous?.entries ?? [];
     publish({ entries, next: offset, pending: true });
-    void client.fetchPage(source.slot.slotId, source.model.revision, source.section.id, offset)
+    void client.fetchPage(source.slot.slotId, source.model.revision, source.section.id, offset, source.order)
       .then(page => publish(appendCards(entries, page)), error => publish({ entries, next: offset, failed: reason(error) }))
       .finally(() => active.delete(source.key));
   }
   useEffect(() => {
     for (const row of layout.plans) {
       if (row.section.kind === 'information' || row.section.kind === 'downloads') continue;
+      if (row.section.releaseCategory === 'movies' && !movies.loaded || row.section.releaseCategory === 'series' && !series.loaded) continue;
       for (const source of row.sources) if (!current.pages.has(source.key)) request(source);
     }
-  }, [layout.plans]);
+  }, [layout.plans, movies.loaded, series.loaded]);
 
   function replace(slotId: string, model: SourcePresentation) {
     setState(prev => {
       if (prev.scope !== key) return prev;
       const pages = new Map(prev.pages);
-      for (const row of layout.plans) for (const item of row.sources) if (item.slot.slotId === slotId) pages.delete(item.key);
+      for (const row of layout.plans) for (const item of row.sources) if (item.slot.slotId === slotId) {
+        const raw = sectionKey(item, item.section);
+        pages.delete(raw);
+        pages.delete(JSON.stringify([raw, 'release']));
+      }
       return { ...prev, pages, accounts: new Map(prev.accounts).set(slotId, { model }) };
     });
   }
   function refresh() { setAttempt(i => i + 1); }
   const rows = useMemo(() => populateRows(layout.plans, current.pages, scope.merged), [layout.plans, current.pages, scope.merged]);
-  const sourceName = sourceNames(scope.slots);
-  return { ...layout, rows, request, refresh, replace, key, scope, options, sourceName };
+  const sourceName = sourceNames(scope.slots, undefined, plugins);
+  return { ...layout, rows, request, refresh, replace, key, scope, options, sourceName, sourceBadges, orders: { movies, series } };
 }
 export type LibraryHome = ReturnType<typeof useLibraryHome>;
 

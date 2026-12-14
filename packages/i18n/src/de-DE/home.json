@@ -1,4 +1,8 @@
 {
+  "sourceBadges": "Quellen beim Zeigen oder Auswählen einblenden",
+  "focusedSourceBadges": "Quellen bei Auswahl einblenden",
+  "movieOrder": "Filme sortieren",
+  "episodeOrder": "Folgen sortieren",
   "home": "Startseite",
   "files": "Dateien",
   "spaces": "Bereiche",
