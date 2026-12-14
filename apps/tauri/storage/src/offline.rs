@@ -152,6 +152,17 @@ struct Manifest {
     error: Option<String>,
 }
 
+impl Manifest {
+    fn removal_revision(&self) -> String {
+        let state = if self.phase == Phase::Ready {
+            "ready"
+        } else {
+            "transfer"
+        };
+        format!("{}:{state}", self.file)
+    }
+}
+
 fn valid_name(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -329,7 +340,10 @@ impl MediaStore {
             } else {
                 "paused"
             };
-            list.push(json!({ "item":row.item, "state":state, "bytes":row.bytes, "total":row.total, "error":row.error }));
+            list.push(
+                json!({ "item":row.item, "state":state, "bytes":row.bytes, "total":row.total,
+                "error":row.error, "removalRevision":row.removal_revision() }),
+            );
         }
         transaction.commit().map_err(database)?;
         Ok(Value::Array(list))
@@ -528,23 +542,32 @@ impl MediaStore {
         })
     }
 
-    pub fn interrupt_download(&self, key: &DownloadKey, remove: bool) -> Result<Option<String>> {
+    pub fn interrupt_download(
+        &self,
+        key: &DownloadKey,
+        expected: Option<&str>,
+    ) -> Result<Option<String>> {
         let transaction = self.download_transaction()?;
         self.download_account(&key.slot_id)?;
         let Some(mut row) = self.manifest(key)? else {
             return Ok(None);
         };
         let owner = row.owner.take();
-        if remove {
+        if let Some(expected) = expected {
+            if expected != row.removal_revision() {
+                return Err("download-changed".into());
+            }
             self.0.execute("DELETE FROM offline_download WHERE slot_id=?1 AND item_id=?2 AND version_id=?3",
                 params![key.slot_id,key.item_id,key.version_id]).map_err(database)?;
+            match fs::remove_file(self.download_root()?.join(&row.file)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(disk(error)),
+            }
         } else if owner.is_some() {
             self.save_download(&row)?;
         }
         transaction.commit().map_err(database)?;
-        if remove {
-            let _ = fs::remove_file(self.download_root()?.join(&row.file));
-        }
         Ok(owner)
     }
 
@@ -665,7 +688,7 @@ mod tests {
         let again = MediaStore::open(&dir.path().join("library.sqlite3")).unwrap();
         assert!(again.claim_download(key.clone(), None).unwrap().is_none());
         assert_eq!(
-            again.interrupt_download(&key, false).unwrap().as_deref(),
+            again.interrupt_download(&key, None).unwrap().as_deref(),
             Some(task.owner())
         );
         assert_eq!(db.list_downloads("a").unwrap()[0]["state"], "paused");
@@ -681,11 +704,16 @@ mod tests {
         db.append_download(&second, b"efgh").unwrap();
         db.store_download(&second).unwrap();
         assert_eq!(again.list_downloads("a").unwrap()[0]["state"], "preparing");
-        db.interrupt_download(&key, false).unwrap();
+        let preparing = again.list_downloads("a").unwrap();
+        db.interrupt_download(&key, None).unwrap();
         assert!(db.prepare_download(&second).is_err());
         let third = start(&db, &key);
         assert!(third.stored);
         db.prepare_download(&third).unwrap();
+        assert!(
+            db.interrupt_download(&key, preparing[0]["removalRevision"].as_str())
+                .is_err()
+        );
         assert_eq!(db.list_downloads("a").unwrap()[0]["state"], "ready");
         db.save_download_position(&key, 17., 50., false, 1000)
             .unwrap();
@@ -702,7 +730,9 @@ mod tests {
         let fourth = start(&db, &key);
         assert_eq!(fourth.bytes, 0);
         assert!(!fourth.stored);
-        db.interrupt_download(&key, true).unwrap();
+        let latest = db.list_downloads("a").unwrap();
+        db.interrupt_download(&key, Some(latest[0]["removalRevision"].as_str().unwrap()))
+            .unwrap();
         assert!(db.fail_download(&fourth, "space").is_err());
         assert_eq!(db.list_downloads("a").unwrap(), json!([]));
     }

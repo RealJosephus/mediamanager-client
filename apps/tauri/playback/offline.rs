@@ -47,6 +47,7 @@ pub enum Request {
     },
     Remove {
         key: DownloadKey,
+        expected: String,
     },
     Open {
         key: DownloadKey,
@@ -154,13 +155,13 @@ pub async fn library_offline(webview: Webview, request: Request) -> Result<Value
             .await?;
         }
         operation => {
-            let (key, remove) = match operation {
-                Request::Pause { key } => (key, false),
-                Request::Remove { key } => (key, true),
+            let (key, expected) = match operation {
+                Request::Pause { key } => (key, None),
+                Request::Remove { key, expected } => (key, Some(expected)),
                 _ => return Err("request".into()),
             };
             let owner = Database::with_store(webview.clone(), move |store| {
-                store.interrupt_download(&key, remove)
+                store.interrupt_download(&key, expected.as_deref())
             })
             .await?;
             if let Some(owner) = owner {

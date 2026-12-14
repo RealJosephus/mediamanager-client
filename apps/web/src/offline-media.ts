@@ -19,6 +19,7 @@ export interface DownloadItem extends DownloadKey {
 type Failure = 'forbidden' | 'space' | 'missing' | 'decoder' | 'response' | 'request';
 export interface DownloadEntry {
   item: DownloadItem;
+  removalRevision: string;
   bytes: number;
   total: number | null;
   state: 'downloading' | 'preparing' | 'paused' | 'ready' | 'failed';
@@ -34,6 +35,9 @@ interface Manifest extends ByteCheckpoint {
   error?: Failure;
 }
 type OpenDownload = (request: SourceDownloadRequest) => Promise<Response>;
+function removalRevision(record: Manifest) {
+  return record.fileId + (record.phase === 'ready' ? ':ready' : ':transfer');
+}
 type WatchStore = Pick<ClientMediaStore, 'upsertWatchProgress' | 'getWatchProgress'>;
 
 function failure(reason: unknown): Failure {
@@ -103,12 +107,13 @@ export class OfflineDownloads {
       const rows = await this.db.query('SELECT manifest FROM offline_download WHERE slot_id = ?', [slotId]);
       const owners = await this.liveOwners();
       return rows.map<DownloadEntry>(({ manifest }) => {
-        const { item, bytes, total, owner, phase, error } = JSON.parse(String(manifest)) as Manifest;
+        const record = JSON.parse(String(manifest)) as Manifest;
+        const { item, bytes, total, owner, phase, error } = record;
         const running = !!owner && owners.has(ownerPrefix + owner);
         let state: DownloadEntry['state'] = error ? 'failed' : 'paused';
         if (phase === 'ready') state = 'ready';
         else if (running) state = phase === 'stored' ? 'preparing' : 'downloading';
-        return { item, bytes, total, state, error };
+        return { item, bytes, total, state, error, removalRevision: removalRevision(record) };
       });
     });
   }
@@ -228,10 +233,12 @@ export class OfflineDownloads {
     });
   }
 
-  async remove(key: DownloadKey) {
+  async remove(key: DownloadKey, expected: string) {
     await this.withSlot(key.slotId, async () => {
+      await this.requireSlot(key.slotId);
       const record = await this.read(key);
       if (!record) return;
+      if (expected !== removalRevision(record)) throw Error('download-changed');
       if (record.owner) this.interrupt(key.slotId, record.owner);
       await this.files.remove(key.slotId, record.fileId);
       await this.db.run('DELETE FROM offline_download WHERE ' + keyColumns, keyValues(key));

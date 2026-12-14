@@ -118,6 +118,11 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   else await button(second, 'Pause').click();
   await closed.promise;
   await button(second, 'Resume download').waitFor();
+  await button(second, 'Cancel download').click();
+  const cancel = second.getByRole('alertdialog', { name: /Cancel this download/ });
+  await cancel.getByText('Offline fixture', { exact: true }).waitFor();
+  await cancel.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await cancel.waitFor({ state: 'detached' });
   if (!page.isClosed()) await page.close();
   await second.reload();
   await button(second, 'Downloads').click();
@@ -128,6 +133,12 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     await installStopped.promise;
     await button(second, 'Resume download').click();
   }
+  await button(second, 'Play offline').waitFor();
+  await button(second, 'Remove download').click();
+  const remove = second.getByRole('alertdialog', { name: /Remove this offline copy/ });
+  await remove.getByText('Extended', { exact: true }).waitFor();
+  await second.keyboard.press('Escape');
+  await remove.waitFor({ state: 'detached' });
   await button(second, 'Play offline').waitFor();
   assert.ok(await second.evaluate(async () => (await caches.keys()).some(name => name.startsWith('mediamanager-download-player:'))));
   assert.equal(await second.evaluate(async () => (await caches.keys()).some(name => name.startsWith('mediamanager-download-decoder:'))), decoder);

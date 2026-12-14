@@ -28,7 +28,7 @@ type Commands = Omit<Hub, 'openDownload' | 'downloadSource' | 'setPlaybackReceiv
   startDownload(item: DownloadItem): Promise<void>;
   resumeDownload(key: DownloadKey): Promise<void>;
   pauseDownload(key: DownloadKey): Promise<void>;
-  removeDownload(key: DownloadKey): Promise<void>;
+  removeDownload(key: DownloadKey, expected: string): Promise<void>;
   openDownloadedFile(key: DownloadKey): Promise<{ item: DownloadItem; file?: File }>;
   saveOfflinePosition(key: DownloadKey, position: number, duration: number, ended: boolean): Promise<void>;
 };

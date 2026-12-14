@@ -7,6 +7,7 @@ import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-
 import { downloadChannel, type DownloadEntry, type DownloadItem } from './offline-media';
 import { OfflinePlayback } from './offline-playback';
 import { ChoiceMenu } from './selection-controls';
+import { Modal } from './modal';
 
 type Source = ReturnType<typeof openLibrarySource>;
 
@@ -40,6 +41,11 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   const [entries, setEntries] = useState<DownloadEntry[]>();
   const [playing, setPlaying] = useState<{ file?: File; item: DownloadItem }>();
   const [error, setError] = useState(false);
+  const [confirm, setConfirm] = useState<DownloadEntry>();
+  const [removing, setRemoving] = useState(false);
+  const [removeFailed, setRemoveFailed] = useState(false);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const active = useRef(true);
   const revision = useRef(0);
   const refresh = useCallback(async () => {
@@ -85,6 +91,27 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     setError(false);
     void work.catch(() => { if (active.current) setError(true); }).finally(() => { if (active.current) void refresh(); });
   }
+  const selected = entries?.findIndex(entry => entry.removalRevision === confirm?.removalRevision) ?? -1;
+  async function remove() {
+    if (!confirm || removing || selected < 0 || slot.slotId !== confirm.item.slotId) return;
+    setRemoving(true);
+    setRemoveFailed(false);
+    try {
+      await source.call('removeDownload', confirm.item, confirm.removalRevision);
+      if (!active.current) return;
+      await refresh();
+      if (!active.current) return;
+      setConfirm(undefined);
+      requestAnimationFrame(() => {
+        if (!active.current || document.querySelector('dialog[open]')) return;
+        const rows = list.current?.children;
+        const neighbor = rows?.item(Math.min(selected, rows.length - 1));
+        (neighbor?.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? closeButton.current)?.focus();
+      });
+    } catch {
+      if (active.current) { setRemoveFailed(true); void refresh(); }
+    } finally { if (active.current) setRemoving(false); }
+  }
   useBackAction('page', close);
   if (playing) return <OfflinePlayback playback={playback} file={playing.file} item={{ ...playing.item, playbackSettings: settings ?? playing.item.playbackSettings }} source={source} back={() => setPlaying(undefined)} />;
   const status = { downloading: 'library:downloading', preparing: 'library:downloadPreparing', paused: 'library:downloadPaused',
@@ -93,12 +120,12 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     response: 'library:downloadResponse', request: 'library:downloadRequest' } as const;
   return <section className="server-library">
     <div className="library-heading"><h1>{t('library:downloads')}</h1>
-      <button className="secondary" onClick={close}>{t('common:close')}</button></div>
+      <button className="secondary" ref={closeButton} onClick={close}>{t('common:close')}</button></div>
     <ChoiceMenu<string> label={t('library:activeSource')} value={slot.slotId} choices={slots.map(s => ({
       value: s.slotId, label: [s.serverName, s.username].filter(Boolean).join(' · '),
     }))} onChange={choose} />
     {entries === undefined ? <p role="status">{t('library:loading')}</p> : !entries.length ? <p>{t('library:noDownloads')}</p>
-      : <ul className="sources-list">{entries.map(({ item, bytes, total, state, error }) => <li key={JSON.stringify([item.itemId, item.versionId])}>
+      : <ul ref={list} className="sources-list">{entries.map(({ item, bytes, total, state, error, removalRevision }) => <li key={JSON.stringify([item.itemId, item.versionId])}>
         <div className="source-meta"><strong dir="auto">{item.title}</strong>
           {item.edition !== item.title && <span dir="auto">{item.edition}</span>}
           <span>{t(status[state])} · {byteSize(bytes)}{total !== null ? ' / ' + byteSize(total) : ''}</span>
@@ -112,9 +139,22 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
             onClick={() => manage(source.call('pauseDownload', item))}>{t('common:pause')}</button>}
           {(state === 'paused' || state === 'failed') && <button className="secondary"
             onClick={() => manage(source.call('resumeDownload', item))}>{t('library:resumeDownload')}</button>}
-          <button className="secondary" onClick={() => manage(source.call('removeDownload', item))}>
+          <button className="secondary" onClick={() => { setRemoveFailed(false); setConfirm({ item, bytes, total, state, error, removalRevision }); }}>
             {t(state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload')}</button>
         </div></li>)}</ul>}
     {(error || startFailed) && <p className="error" role="alert">{t('library:downloadError')}</p>}
+    {confirm && <Modal alert title={t(confirm.state === 'ready' ? 'library:confirmRemoveDownload' : 'library:confirmCancelDownload')}
+      onCancel={() => { if (!removing) setConfirm(undefined); }}>
+      <p><bdi>{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</bdi></p>
+      <p><bdi>{confirm.item.title}</bdi>{confirm.item.edition !== confirm.item.title && <> · <bdi>{confirm.item.edition}</bdi></>}
+        {' · '}{byteSize(entries?.[selected]?.bytes ?? confirm.bytes)}</p>
+      {!removing && (selected < 0 || removeFailed) && <p role="alert">
+        {t(selected < 0 ? 'library:downloadChanged' : 'library:downloadError')}</p>}
+      <div className="source-actions">
+        <button className="secondary" disabled={removing} onClick={() => setConfirm(undefined)}>{t('common:cancel')}</button>
+        <button disabled={removing || selected < 0} onClick={() => void remove()}>
+          {t(confirm.state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload')}</button>
+      </div>
+    </Modal>}
   </section>;
 }

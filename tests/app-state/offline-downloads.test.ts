@@ -75,7 +75,11 @@ test('download rows, bytes and local playback positions stay with their account 
   assert.equal((await downloads.open(bob)).item.position, 0);
   assert.equal((await downloads.open(alternate)).item.position, 0);
   assert.equal(await (await downloads.open(item)).file.text(), 'original');
-  await anotherTab.remove(alternate);
+  const list = await anotherTab.list(item.slotId);
+  const originalCopy = list.find(entry => entry.item.versionId === item.versionId)!;
+  const otherCopy = list.find(entry => entry.item.versionId === alternate.versionId)!;
+  await assert.rejects(anotherTab.remove(alternate, originalCopy.removalRevision), /download-changed/);
+  await anotherTab.remove(alternate, otherCopy.removalRevision);
   await assert.rejects(downloads.open(alternate), /missing/);
   assert.equal(await (await downloads.open(bob)).file.text(), 'different account');
 
@@ -178,7 +182,8 @@ test('a full response replaces every old byte after an unvalidated or changed pa
     if (validator) partial.headers.set('ETag', validator);
     else partial.headers.delete('ETag');
     await downloads.start(item, async () => partial, item);
-    assert.equal((await downloads.list('alice'))[0]?.bytes, 3);
+    const partialEntry = (await downloads.list('alice'))[0]!;
+    assert.equal(partialEntry.bytes, 3);
     const requests: SourceDownloadRequest[] = [];
     await downloads.start(item, async request => {
       requests.push(request);
@@ -188,7 +193,8 @@ test('a full response replaces every old byte after an unvalidated or changed pa
     const [entry] = await downloads.list('alice');
     assert.equal(entry?.total, 11);
     assert.equal(await (await downloads.open(item)).file.text(), 'replacement');
-    await downloads.remove(item);
+    await assert.rejects(downloads.remove(item, partialEntry.removalRevision), /download-changed/);
+    await downloads.remove(item, entry!.removalRevision);
   }
 });
 
@@ -202,11 +208,13 @@ test('cancelling an active transfer in another tab removes its checkpoint and a 
   let duplicateRequests = 0;
   await controls.start(item, async () => { duplicateRequests++; return full('duplicate'); }, item);
   assert.equal(duplicateRequests, 0);
-  await controls.remove(item);
+  const pending = (await controls.list('alice'))[0]!;
+  await controls.remove(item, pending.removalRevision);
   await task;
   assert.deepEqual(await writer.list('alice'), []);
   assert.equal(chunks.size, 0);
   await controls.start(item, async ({ resume }) => { assert.equal(resume, undefined); return full('after cancel'); }, item);
+  await assert.rejects(controls.remove(item, pending.removalRevision), /download-changed/);
   assert.equal(await (await writer.open(item)).file.text(), 'after cancel');
 });
 

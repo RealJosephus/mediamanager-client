@@ -358,7 +358,10 @@ try {
   await reopened.waitForFunction(() => Number(document.querySelector('input[aria-label="Seek"]')?.value) >= 14);
   await reopened.getByRole('button', { name: 'Stop playback', exact: true }).click();
   await reopened.getByRole('button', { name: 'Remove download' }).click();
+  const confirmation = reopened.getByRole('alertdialog', { name: /Remove this offline copy/ });
+  await confirmation.getByRole('button', { name: 'Remove download' }).click();
   await reopened.getByText('No downloads for this account.').waitFor();
+  await reopened.waitForFunction(() => document.activeElement?.textContent === 'Close');
   assert.deepEqual(requests.slice(before).filter(row => row.path.startsWith('Videos/') || row.path.endsWith('/Download')
     || row.path.endsWith('/PlaybackInfo')), []);
   await reopened.getByRole('button', { name: 'Close', exact: true }).click();
