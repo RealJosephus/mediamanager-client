@@ -137,11 +137,14 @@ export function Preplay({ movie, sourceLabel, selection, children }: {
     const track = index == null ? tracks.find(track => track.default) : tracks.find(track => track.index === index);
     return track ? displayTrack(track) : t('common:automatic');
   };
-  const names = [sourceLabel, version?.name, label('audio', selection.audio), label('subtitle', selection.subtitle)];
+  const heading = t('library:preplay');
+  const tracks = [label('audio', selection.audio), label('subtitle', selection.subtitle)];
+  const names = [sourceLabel, version?.name, ...tracks].filter(Boolean).join(' · ');
+  const selected = [selection.audio != null && tracks[0], selection.subtitle != null && tracks[1]];
   return <div className="detail-options">
-    <button className="preplay-summary secondary" type="button" aria-expanded={expanded} aria-label={t('library:preplay')}
+    <button className="preplay-summary secondary" type="button" aria-expanded={expanded} aria-label={heading} title={names || heading}
       onClick={() => setExpanded(!expanded)}>
-      <bdi>{names.filter(Boolean).join(' · ') || t('library:preplay')}</bdi><Icon name="down" />
+      <bdi>{[heading, ...selected].filter(Boolean).join(' · ')}</bdi><Icon name="down" />
     </button>
     {children}
   </div>;

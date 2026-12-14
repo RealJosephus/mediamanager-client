@@ -20,14 +20,13 @@
 .welcome-options button { margin: 4px; max-width: 100%; overflow-wrap: anywhere; }
 .home-shell { position: relative; min-width: 0; }
 .scope-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 12px 20px; }
-.scope-chips > button { display: inline-flex; gap: 6px; align-items: center; padding: 6px 13px; min-height: 36px;
-  border: 1px solid var(--mm-hairline, #262628); background: var(--mm-surface-2, #1a1a1c); color: #e5e5ea; border-radius: 9999px;
+.scope-chips > button { display: inline-flex; gap: var(--mm-space-xs); align-items: center; padding: var(--mm-space-xs) var(--control-padding); min-height: var(--control-height);
+  border-block: var(--control-edge) solid transparent; background-color: var(--mm-surface-2); background-clip: padding-box; color: #e5e5ea; border-radius: var(--mm-radius-full);
   font-size: 13px; font-weight: 500; transition: transform var(--mm-motion-press, 110ms ease), opacity var(--mm-motion-press, 110ms ease); }
-.scope-chips > button:hover { background: var(--mm-surface-3, #242426); }
-.scope-chips > button[aria-pressed=true] { color: #0a0a0a; background: #ffffff; border-color: #ffffff; font-weight: 600; }
-.scope-chips > button[data-partial] { color: #fff; background: #343436; border-color: #48484a; }
+.scope-chips > button:hover { background-color: var(--mm-surface-3); }
+.scope-chips > button[aria-pressed=true] { color: #0a0a0a; background-color: #fff; font-weight: 600; }
+.scope-chips > button[data-partial] { color: #fff; background-color: #343436; }
 .scope-chips small { font-variant-numeric: tabular-nums; opacity: .72; }
-.scope-chips .choice-trigger { border-radius: 9999px; min-height: 36px; height: 36px; font-size: 13px; }
 .search-group-editor { display: grid; gap: 12px; }
 .search-group-editor label { display: grid; gap: 6px; }
 .search-group-editor > div { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -127,7 +126,7 @@ dialog.modal.home-settings { width: min(780px, 96vw); }
   .catalog-rail:not(:hover):not(:focus-within) .rail-paddle { opacity: 0; }
 }
 @media (max-width: 639px) and (hover: none) { .rail-paddle { display: none; } }
-.library-tiles { --tile-gap: var(--panel-gap); display: flex; flex-wrap: wrap; gap: var(--tile-gap); }
+.library-tiles { --tile-gap: var(--mm-space-md); display: flex; flex-wrap: wrap; gap: var(--tile-gap); }
 .library-tiles > div { --cols: var(--large-cols); min-width: 0; flex: 0 0 calc((100% + var(--tile-gap)) / var(--cols) - var(--tile-gap)); }
 .library-tiles .card-link { height: 100%; }
 .library-tiles .card-caption { flex: 1; min-height: 0; }
@@ -213,18 +212,16 @@ dialog.modal.home-settings { width: min(780px, 96vw); }
 .folder-path button { min-height: 44px; padding-inline: 8px; color: var(--color-secondary-ink); border-radius: 8px; }
 .folder-path button:hover { color: inherit; background: var(--mm-surface-2); }
 .catalog-tabs { display: flex; gap: var(--mm-space-xs); overflow: auto; scrollbar-width: none; white-space: nowrap; padding: var(--mm-space-xs) var(--mm-space-sm); margin: 0 calc(-1 * var(--mm-space-sm)); }
-.catalog-tabs button { border-radius: 999px; background: #1d1d1f; padding: 0 14px; min-height: var(--control-height); font-size: 14px; font-weight: 550; }
-.catalog-tabs :is([aria-pressed=true], [aria-current=page]) { background: #fff; color: #0a0a0a; }
+.catalog-tabs button {
+  border-radius: var(--mm-radius-full); padding: 0 var(--control-padding); min-height: var(--control-height);
+  font-size: 14px; font-weight: 500; border-block: var(--control-edge) solid transparent; background-clip: padding-box;
+  color: var(--mm-ink-secondary);
+}
+.catalog-tabs button:hover { background-color: var(--mm-surface-2); color: var(--mm-ink); }
+.catalog-tabs button:is([aria-pressed=true], [aria-current=page]) { background-color: var(--mm-surface-3); color: var(--mm-ink); font-weight: 600; }
 .discovery-view .library-heading { min-height: var(--tap-target); margin-block: var(--mm-space-xs) 0; }
 .discovery-view .catalog-tabs button svg, .home-shell[data-pinned] .discovery-view .catalog-tabs { display: none; }
-.discovery-view .library-search { gap: var(--mm-space-sm); align-items: center; max-width: 640px; margin-block: var(--mm-space-xs); }
-.discovery-view .library-search input {
-  min-height: var(--control-height); border-radius: var(--mm-radius-md); background: var(--mm-surface-2);
-  border-color: var(--mm-hairline); padding-inline: var(--mm-space-md);
-}
-.discovery-view .library-search button {
-  padding: 0; justify-content: center; min-width: var(--control-height); min-height: var(--control-height);
-}
+.discovery-view .library-search { max-width: 640px; margin-block: var(--mm-space-xs) var(--mm-space-md); }
 .discovery-view > button.secondary { min-height: var(--control-height); padding: var(--mm-space-xs) var(--mm-space-md); }
 .library-drawer button[aria-current=page] { background: var(--mm-surface-3); }
 .catalog-tools { min-width: 0; min-height: var(--control-height); margin-block: var(--mm-space-xs) var(--mm-space-sm); font-size: 14px; }
@@ -233,12 +230,7 @@ dialog.modal.home-settings { width: min(780px, 96vw); }
 .catalog-tools .choice-trigger { font-size: 14px; }
 .catalog-grid { display: grid; gap: var(--grid-gap); grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); scroll-margin-block-start: 120px; }
 .catalog-grid > div { min-width: 0; content-visibility: auto; contain-intrinsic-block-size: auto 260px; }
-.catalog-search { gap: 10px; margin-block: 12px 14px; }
-.catalog-search input[type="search"] {
-  flex: 1; min-width: 0; height: 44px; padding: 0 18px; border-radius: 9999px;
-  background: var(--mm-surface-2, #1a1a1c); border: 1px solid var(--mm-hairline, #262628); color: var(--mm-ink, #f5f5f7); font-size: 15px;
-}
-.catalog-search button.primary { height: 44px; min-width: 44px; padding: 0 16px; border-radius: 9999px; justify-content: center; }
+.catalog-search { margin-block: var(--mm-space-md); }
 .catalog-alphabet { position: fixed; inset-inline-end: max(8px, var(--side-right)); top: calc(64px + var(--bar-top));
   bottom: calc(36px + var(--bar-bottom)); display: grid; gap: 0; z-index: 4; width: 28px;
   padding: 4px 2px; border-radius: 9999px; background: rgba(18, 18, 18, 0.88); border: 1px solid var(--mm-hairline, #262628); }
@@ -254,7 +246,7 @@ dialog.modal.home-settings { width: min(780px, 96vw); }
   .app:has(.catalog-shell) { --bottom-nav: 56px; --gutter: 32px; --grid-gap: 16px; --bar-height: var(--mm-bar-top, 48px); padding-bottom: calc(var(--bar-bottom) + 80px); }
   .home-bar > nav { position: fixed; left: 0; right: 0; bottom: 0; height: calc(56px + var(--bar-bottom));
     padding: 0 var(--side-right) var(--bar-bottom) var(--side-left); border-top: 1px solid var(--color-line);
-    background: rgba(10, 10, 10, 0.9); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); z-index: 41; gap: 0; margin: 0; }
+    background: rgba(10, 10, 10, .97); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); z-index: 41; gap: 0; margin: 0; }
   .home-bar > nav button { flex: 1 1 0; min-width: 0; font-size: 11px; padding: 0; flex-direction: column; gap: 3px; border-radius: 0; height: 100%; }
   .home-bar > nav button::after { content: none; }
   .home-bar > nav button[aria-current=page] { background: none; }

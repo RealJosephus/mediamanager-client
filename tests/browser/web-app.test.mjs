@@ -144,6 +144,8 @@ test('phone settings keep the source capsule fixed and dismiss only the active m
   await switches.nth(1).waitFor();
   const first = await switches.first().boundingBox(), second = await switches.nth(1).boundingBox();
   assert.ok(first.height >= 44 && second.y - first.y <= 48);
+  const track = await switches.first().locator('.switch-track').boundingBox();
+  assert.ok(track.width <= 38 && track.height <= 22);
   await settings.locator('.mm-brand-capsule-peer').tap();
   await page.goBack();
   await settings.locator('.mm-scope-menu').waitFor({ state: 'hidden' });
@@ -157,7 +159,11 @@ test('phone settings keep the source capsule fixed and dismiss only the active m
   assert.ok(await body.evaluate(node => node.scrollWidth <= node.clientWidth && !node.scrollTop));
   assert.equal(await body.locator('.mm-settings-note:visible').count(), 0);
   assert.ok(await body.locator('.mm-i18n-dimension').evaluateAll(groups =>
-    groups.length > 1 && groups.every(row => getComputedStyle(row).borderTopWidth === '0px')));
+    groups.length === 3 && groups.every(row => getComputedStyle(row).borderTopWidth === '0px')));
+  const language = await body.locator('.mm-i18n-dimension .choice-menu').first().boundingBox();
+  await page.touchscreen.tap(language.x + 18, language.y + language.height / 2);
+  await page.getByRole('listbox').waitFor();
+  await page.keyboard.press('Escape');
   await section.tap();
   await menu.getByRole('button', { name: 'Playback quality defaults' }).tap();
   const quality = body.locator('.mm-settings-subcard');
@@ -205,6 +211,10 @@ test('the start bar keeps the source control still and reopens real local files 
         nodes.map(node => node.getBoundingClientRect()));
       assert.equal(actions.length, 3);
       assert.ok(actions.every(box => box.y === actions[0].y && box.height >= 44 && box.right <= width));
+      const icons = await start.locator('.mm-start-header .mm-start-actions button svg').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect()));
+      assert.equal(icons.length, actions.length);
+      assert.ok(icons.every(icon => icon.width >= 20 && icon.y === icons[0].y));
       const tile = start.getByRole('button', { name: 'Media library' });
       assert.equal((await tile.boundingBox()).height, 48);
       assert.equal((await tile.locator('.tile-icon-box').boundingBox()).height, 32);

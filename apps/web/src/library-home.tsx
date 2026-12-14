@@ -261,8 +261,8 @@ export function LibraryHomeScreen(props: Props) {
       <div className="mm-topbar-end">
         {props.roomStatus}
         {spaces}
-        {props.download && <button className="mm-pill-btn mm-pill-btn--icon" aria-label={t('library:downloads')} onClick={props.download}><Icon name="download" size={17} /></button>}
-        <button className="profile-pill mm-pill-btn" aria-label={t('library:sources') + ' (' + props.count + ')'} onClick={sources}>
+        {props.download && <button className="mm-pill-btn mm-pill-btn--icon" aria-label={t('library:downloads')} title={t('library:downloads')} onClick={props.download}><Icon name="download" size={17} /></button>}
+        <button className="profile-pill mm-pill-btn" aria-label={t('library:sources') + ' (' + props.count + ')'} title={t('library:sources')} onClick={sources}>
           <Icon name="sliders" size={16} /><bdi>{merged ? t('library:allSources') : props.profile}</bdi>
         </button>
       </div>

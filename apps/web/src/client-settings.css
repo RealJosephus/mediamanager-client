@@ -5,6 +5,28 @@
 .plugin-list .choice-trigger { justify-self: end; }
 .plugin-list .choice-trigger span { white-space: normal; text-wrap: balance; overflow-wrap: anywhere; }
 
+/* A whole preference row opens its list. The value and chevron share one trailing edge. */
+:is(.mm-settings-card, .server-login) .choice-menu { position: relative; }
+:is(.mm-settings-card, .server-login) .choice-menu .choice-trigger {
+  background: transparent;
+  border: 0;
+  padding-inline: var(--mm-space-xs) 0;
+  color: var(--mm-ink-secondary);
+  gap: var(--mm-space-xs);
+  font-size: 14px;
+  font-weight: 400;
+}
+:is(.mm-settings-card, .server-login) .choice-trigger::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--mm-radius-sm);
+}
+:is(.mm-settings-card, .server-login) .choice-menu .choice-trigger:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--mm-ink); }
+:is(.mm-settings-card, .server-login) .choice-trigger:is(:hover, :focus-visible)::before {
+  background-color: color-mix(in srgb, currentColor 5%, transparent);
+}
+
 /* Keep the settings page in the top layer for focus, system Back and the on-screen keyboard. */
 dialog.modal.mm-settings-modal {
   width: 100%;
@@ -54,7 +76,7 @@ dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
   font-size: 13px;
 }
 .mm-settings-card > h4 { font-size: 15px; font-weight: 600; }
-.mm-settings-card > h4:not(:first-child) { padding-top: var(--mm-space-sm); }
+.mm-settings-card > h4:not(:first-child) { padding-top: var(--panel-padding); }
 .mm-settings-modal :focus-visible { outline-color: var(--mm-ink); outline-offset: -2px; }
 
 dialog.modal.mm-settings-modal[data-polarity="light"] {
@@ -66,26 +88,23 @@ dialog.modal.mm-settings-modal[data-polarity="light"] {
 }
 
 dialog.modal.mm-settings-modal[data-polarity="light"] .primary {
-  background: #1d1d1f;
+  background-color: #1d1d1f;
   color: #ffffff;
 }
 
 dialog.modal.mm-settings-modal[data-polarity="light"] .primary:hover {
-  background: #333336;
+  background-color: #333336;
 }
 
 dialog.modal.mm-settings-modal[data-polarity="light"] .secondary,
-dialog.modal.mm-settings-modal[data-polarity="light"] .choice-trigger,
 dialog.modal.mm-settings-modal[data-polarity="light"] .mm-pill-btn {
-  background: #ebebed;
+  background-color: #ebebed;
   color: #1d1d1f;
-  border-color: #d8d8dd;
 }
 
 dialog.modal.mm-settings-modal[data-polarity="light"] .secondary:hover,
-dialog.modal.mm-settings-modal[data-polarity="light"] .choice-trigger:hover,
 dialog.modal.mm-settings-modal[data-polarity="light"] .mm-pill-btn:hover {
-  background: #dfdfe3;
+  background-color: #dfdfe3;
 }
 
 dialog.modal.mm-settings-modal[data-polarity="light"] .switch-track {
@@ -110,7 +129,7 @@ dialog.modal.mm-settings-modal[data-polarity="light"] input {
   display: grid;
   grid-template-columns: 212px minmax(0, 1fr);
   flex: 1;
-  max-width: 1136px;
+  max-width: 1040px;
   margin-inline: auto;
   padding-left: var(--side-left);
   padding-right: var(--side-right);
@@ -205,17 +224,17 @@ dialog.modal.mm-settings-modal[data-polarity="light"] input {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--panel-gap) var(--panel-padding) max(var(--panel-padding), env(safe-area-inset-bottom), var(--host-bottom, 0px));
+  padding: var(--panel-padding) var(--panel-padding) max(var(--panel-padding), env(safe-area-inset-bottom), var(--host-bottom, 0px));
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: var(--panel-gap);
+  gap: var(--panel-padding);
 }
 
 .mm-settings-card {
   background: var(--mm-surface-1, #121212);
   border-radius: var(--panel-radius);
-  padding: var(--panel-gap) var(--panel-padding);
+  padding: var(--panel-gap) var(--mm-space-lg);
   min-width: 0;
   flex: none;
   display: flex;
@@ -291,8 +310,8 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
   overflow-wrap: anywhere;
 }
 .mm-source-item .mm-source-actions { gap: 0 4px; margin-inline: calc(-1 * var(--mm-space-sm)); }
-.mm-source-item .mm-source-actions .secondary { background: transparent; padding: var(--mm-space-xs) var(--mm-space-sm); font-weight: 500; }
-.mm-source-item .mm-source-actions .secondary:hover { background: var(--mm-surface-3); }
+.mm-source-item .mm-source-actions .secondary { background-color: transparent; padding: var(--mm-space-xs) var(--mm-space-sm); font-weight: 500; }
+.mm-source-item .mm-source-actions .secondary:hover { background-color: var(--mm-surface-3); }
 .mm-source-item .mm-source-actions .remove-source { color: #ff827c; }
 .mm-settings-modal[data-polarity="light"] .mm-source-item .mm-source-actions .remove-source { color: #a3211b; }
 .mm-source-item details { width: 100%; }
@@ -345,20 +364,21 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
   gap: 8px;
 }
 
-.mm-i18n-dimension {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mm-space-xs);
+.mm-locale-settings { display: grid; gap: var(--panel-padding); }
+.mm-settings-card.mm-i18n-dimension {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  column-gap: var(--section-gap);
 }
-.mm-i18n-dimension .mm-settings-grid-2 { row-gap: var(--mm-space-xs); }
+.mm-i18n-dimension .mm-source-actions { grid-column: 1 / -1; }
 
 /* Standalone Connection Wizard Card */
 .mm-connect-wizard {
   background: var(--mm-surface-1);
   border-radius: var(--panel-radius);
-  padding: var(--panel-padding);
+  padding: var(--mm-space-lg);
   display: grid;
-  gap: var(--panel-gap);
+  gap: var(--panel-padding);
 }
 
 .mm-connect-wizard .library-heading {

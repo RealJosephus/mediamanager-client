@@ -8,6 +8,7 @@ import { useModal } from './modal';
 import { Icon } from './transport';
 import './library-sync-play.css';
 import { SettingSwitch } from './selection-controls';
+import { LibrarySearchFields } from './library-search';
 import type { LibraryMovie, openLibrarySource } from './library-source';
 
 type Props = { source: ReturnType<typeof openLibrarySource>; slot: ConnectionSlot; seed?: LibraryMovie;
@@ -90,8 +91,8 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
       {view.moreQueue && <button className="secondary" onClick={view.showMoreQueue}>{t('library:groupMoreQueue')}</button>}
       {seed && <button onClick={() => view.add(seed)}>{t('library:groupAdd', { name: seed.title })}</button>}
       <form className="library-search" onSubmit={event => { event.preventDefault(); void view.search(); }}>
-        <label>{t('library:groupSearch')}<input type="search" value={view.term} onChange={event => view.setTerm(event.target.value)} /></label>
-        <button className="secondary" disabled={view.searching || !view.term.trim()}>{t('library:search')}</button>
+        <LibrarySearchFields label={t('library:groupSearch')} value={view.term} onChange={event => view.setTerm(event.target.value)}
+          submitDisabled={view.searching || !view.term.trim()} />
       </form>
       {view.show && <button className="secondary" onClick={view.backToResults}><Icon name="back" />{t('library:groupResults')}</button>}
       {view.searching && <p role="status">{t('library:loading')}</p>}

@@ -358,13 +358,14 @@
   min-width: 0;
 }
 
-.mm-start-brand-lead svg { flex: none; }
+.mm-start-brand-lead svg { flex: none; width: var(--tile-icon-size); height: var(--tile-icon-size); }
 .mm-start-content .mm-start-brand-lead h1 {
   margin: 0;
   font-size: 21px;
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
 }
 
 .mm-start-actions {
@@ -374,6 +375,12 @@
   gap: var(--mm-space-sm);
 }
 
+.mm-start-content .mm-start-actions :is(.primary, .secondary) {
+  border-radius: var(--mm-radius-md);
+}
+.mm-start-actions button.secondary:not(:hover, :focus-visible, :active) {
+  background-color: transparent;
+}
 .mm-start-content :is(.primary, .secondary) {
   min-height: var(--control-height);
   max-width: 100%;
@@ -383,8 +390,8 @@
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
-.mm-start-content .secondary { background: var(--mm-surface-3, #242426); }
-.mm-start-content .secondary:hover { background: #333336; }
+.mm-start-content .secondary { background-color: var(--mm-surface-3); }
+.mm-start-content .secondary:hover { background-color: #333336; }
 .mm-start-section {
   display: flex;
   flex-direction: column;
@@ -409,7 +416,7 @@
 
 /* Balanced Equal-Column Bento Tile Grid */
 .mm-bento-grid {
-  --tile-gap: var(--panel-gap);
+  --tile-gap: var(--mm-space-md);
   display: flex;
   flex-wrap: wrap;
   gap: var(--tile-gap);
@@ -427,18 +434,30 @@
 
 @media (max-width: 639px) {
   .mm-bento-cell { --cols: var(--compact-cols, 2); }
+  .mm-start-content .mm-start-brand-lead h1 { font-size: 19px; }
   .mm-start-section-head h2 { font-size: 18px; }
   .mm-start-header .mm-start-actions {
     display: grid;
     grid-auto-columns: minmax(0, 1fr);
     grid-auto-flow: column;
+    gap: var(--mm-space-xs);
     width: 100%;
   }
-  .mm-start-header .mm-start-actions :is(.primary, .secondary) {
-    height: 100%; min-width: 0; justify-content: center; padding-inline: var(--mm-space-xs);
-    text-align: center; text-wrap: balance; white-space: normal;
+  .mm-start-header .mm-start-actions button:is(.primary, .secondary) {
+    flex-direction: column; justify-content: flex-start; min-width: 0; height: 100%;
+    padding: var(--mm-space-sm) var(--mm-space-xs); gap: var(--mm-space-sm);
+    border: 0; text-align: center; text-wrap: balance; white-space: normal;
+    font-weight: 500; background: transparent; color: var(--mm-ink);
   }
-  .mm-start-header .mm-start-actions svg { display: none; }
+  .mm-start-header .mm-start-actions button:is(:hover, :focus-visible, :active) {
+    background: var(--mm-surface-2);
+  }
+  .mm-start-header .mm-start-actions svg { width: 21px; height: 21px; }
+}
+@media (max-width: 419px) {
+  .mm-start-header .mm-start-actions:has(button:nth-of-type(4)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .mm-start-content .mm-bento-tile:is(:hover, :active) { transform: none; }

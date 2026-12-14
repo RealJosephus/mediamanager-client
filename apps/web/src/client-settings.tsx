@@ -515,8 +515,8 @@ export function ClientSettingsModal({
             )}
 
             {tab === 'i18n' && (
-              <section className="mm-settings-card" aria-label={t('home:languageAndRegion')}>
-                <div className="mm-i18n-dimension">
+              <section className="mm-locale-settings" aria-label={t('home:languageAndRegion')}>
+                <div className="mm-settings-card mm-i18n-dimension">
                   <ChoiceMenu<string>
                     label={t('home:uiLanguage')}
                     description={t('home:uiLanguageHint')}
@@ -527,34 +527,26 @@ export function ClientSettingsModal({
                     ]}
                     onChange={value => localePrefs.uiLocale.update(value)}
                   />
-                </div>
-
-                <div className="mm-i18n-dimension">
-                  <div className="mm-settings-grid-2">
-                    <ChoiceMenu<string>
-                      label={t('home:formatLocale')}
-                      description={t('home:formatLocaleHint')}
-                      value={localePrefs.formatLocale.value}
-                      choices={[
-                        { value: 'follow-ui', label: t('home:uiLanguage') },
-                        ...supportedLocaleCatalog,
-                      ]}
-                      onChange={value => localePrefs.formatLocale.update(value)}
-                    />
-                    <ChoiceMenu<HourCyclePreference>
-                      label={t('home:hourCycle')}
-                      value={localePrefs.hourCycle.value}
-                      choices={[
-                        { value: 'auto', label: t('home:hourAuto') },
-                        { value: 'h23', label: t('home:hour24') },
-                        { value: 'h12', label: t('home:hour12') },
-                      ]}
-                      onChange={value => localePrefs.hourCycle.update(value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="mm-i18n-dimension">
+                  <ChoiceMenu<string>
+                    label={t('home:formatLocale')}
+                    description={t('home:formatLocaleHint')}
+                    value={localePrefs.formatLocale.value}
+                    choices={[
+                      { value: 'follow-ui', label: t('home:uiLanguage') },
+                      ...supportedLocaleCatalog,
+                    ]}
+                    onChange={value => localePrefs.formatLocale.update(value)}
+                  />
+                  <ChoiceMenu<HourCyclePreference>
+                    label={t('home:hourCycle')}
+                    value={localePrefs.hourCycle.value}
+                    choices={[
+                      { value: 'auto', label: t('home:hourAuto') },
+                      { value: 'h23', label: t('home:hour24') },
+                      { value: 'h12', label: t('home:hour12') },
+                    ]}
+                    onChange={value => localePrefs.hourCycle.update(value)}
+                  />
                   <ChoiceMenu<string>
                     label={t('home:metadataLocale')}
                     description={t('home:metadataLocaleHint')}
@@ -566,30 +558,27 @@ export function ClientSettingsModal({
                     onChange={value => localePrefs.metadataLocale.update(value)}
                   />
                 </div>
-
-                <div className="mm-i18n-dimension">
-                  <div className="mm-settings-grid-2">
-                    <ChoiceMenu<string>
-                      label={t('home:audioPreference')}
-                      value={localePrefs.audioLanguage.value}
-                      choices={[
-                        { value: 'original', label: t('library:tierOriginal') },
-                        { value: 'follow-ui', label: t('home:uiLanguage') },
-                        ...supportedTrackLanguageCatalog,
-                      ]}
-                      onChange={value => localePrefs.audioLanguage.update(value)}
-                    />
-                    <ChoiceMenu<string>
-                      label={t('home:subtitlePreference')}
-                      value={localePrefs.subtitleLanguage.value}
-                      choices={[
-                        { value: 'follow-ui', label: t('home:uiLanguage') },
-                        { value: 'off', label: t('common:off') },
-                        ...supportedTrackLanguageCatalog,
-                      ]}
-                      onChange={value => localePrefs.subtitleLanguage.update(value)}
-                    />
-                  </div>
+                <div className="mm-settings-card mm-i18n-dimension" role="group" aria-label={t('home:trackPreferences')}>
+                  <ChoiceMenu<string>
+                    label={t('home:audioPreference')}
+                    value={localePrefs.audioLanguage.value}
+                    choices={[
+                      { value: 'original', label: t('library:tierOriginal') },
+                      { value: 'follow-ui', label: t('home:uiLanguage') },
+                      ...supportedTrackLanguageCatalog,
+                    ]}
+                    onChange={value => localePrefs.audioLanguage.update(value)}
+                  />
+                  <ChoiceMenu<string>
+                    label={t('home:subtitlePreference')}
+                    value={localePrefs.subtitleLanguage.value}
+                    choices={[
+                      { value: 'follow-ui', label: t('home:uiLanguage') },
+                      { value: 'off', label: t('common:off') },
+                      ...supportedTrackLanguageCatalog,
+                    ]}
+                    onChange={value => localePrefs.subtitleLanguage.update(value)}
+                  />
                   <ChoiceMenu<string>
                     label={t('catalog:subtitleMode')}
                     value={localePrefs.subtitleMode.value}
@@ -614,35 +603,31 @@ export function ClientSettingsModal({
                     </div>
                   )}
                 </div>
-
-                <div className="mm-i18n-dimension">
-                  <div className="mm-settings-grid-2">
-                    <ChoiceMenu<string>
-                      label={t('home:collatorLocale')}
-                      value={localePrefs.collatorLocale.value}
-                      choices={[
-                        { value: 'follow-ui', label: t('home:uiLanguage') },
-                        ...supportedCollatorCatalog,
-                      ]}
-                      onChange={value => localePrefs.collatorLocale.update(value)}
-                    />
-                    <ChoiceMenu<typeof localePrefs.cjkGlyphVariant.value>
-                      label={t('home:cjkGlyphs')}
-                      description={t('home:cjkGlyphsHint')}
-                      value={localePrefs.cjkGlyphVariant.value}
-                      choices={[
-                        { value: 'auto', label: t('home:cjkAuto') },
-                        { value: 'zh-CN', label: t('home:cjkSc') },
-                        { value: 'zh-TW', label: t('home:cjkTcTw') },
-                        { value: 'zh-HK', label: t('home:cjkTcHk') },
-                        { value: 'ja-JP', label: t('home:cjkJp') },
-                        { value: 'ko-KR', label: t('home:cjkKr') },
-                      ]}
-                      onChange={value => localePrefs.cjkGlyphVariant.update(value)}
-                    />
-                  </div>
+                <div className="mm-settings-card mm-i18n-dimension">
+                  <ChoiceMenu<string>
+                    label={t('home:collatorLocale')}
+                    value={localePrefs.collatorLocale.value}
+                    choices={[
+                      { value: 'follow-ui', label: t('home:uiLanguage') },
+                      ...supportedCollatorCatalog,
+                    ]}
+                    onChange={value => localePrefs.collatorLocale.update(value)}
+                  />
+                  <ChoiceMenu<typeof localePrefs.cjkGlyphVariant.value>
+                    label={t('home:cjkGlyphs')}
+                    description={t('home:cjkGlyphsHint')}
+                    value={localePrefs.cjkGlyphVariant.value}
+                    choices={[
+                      { value: 'auto', label: t('home:cjkAuto') },
+                      { value: 'zh-CN', label: t('home:cjkSc') },
+                      { value: 'zh-TW', label: t('home:cjkTcTw') },
+                      { value: 'zh-HK', label: t('home:cjkTcHk') },
+                      { value: 'ja-JP', label: t('home:cjkJp') },
+                      { value: 'ko-KR', label: t('home:cjkKr') },
+                    ]}
+                    onChange={value => localePrefs.cjkGlyphVariant.update(value)}
+                  />
                 </div>
-
                 {localePrefs.failed && <p role="alert">{t('common:preferenceError')}</p>}
               </section>
             )}
@@ -688,10 +673,10 @@ function QualitySettingsPanel({ source }: { readonly source: Source }) {
 
   return (
     <section className="mm-settings-card" aria-label={t('library:qualityDefaults')}>
-      <p className="mm-settings-note">{t('library:qualityDefaultsNote')}</p>
       {values && <>
         <ChoiceMenu<string>
           label={t(networkField.labelKey)}
+          description={t('library:qualityDefaultsNote')}
           value={values.network}
           choices={networkField.choices.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))}
           disabled={pending}

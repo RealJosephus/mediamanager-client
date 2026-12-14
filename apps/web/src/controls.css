@@ -2,6 +2,10 @@
 :root {
   --tap-target: var(--mm-tap-target, 44px);
   --control-height: var(--tap-target);
+  /* A transparent edge keeps a full tap target around a smaller painted control. */
+  --control-face: 34px;
+  --control-edge: calc((var(--control-height) - var(--control-face)) / 2);
+  --icon-edge: calc((var(--tap-target) - var(--control-face)) / 2);
   --control-padding: var(--mm-space-md);
   /* Rows share a control height. Tiles frame an icon. Panels group rows or tiles. */
   --tile-icon-size: 36px;
@@ -25,12 +29,13 @@
     --panel-padding: var(--mm-space-md);
     --panel-gap: var(--mm-space-sm);
     --panel-radius: var(--mm-radius-md);
-    --section-gap: var(--mm-space-lg);
+    --section-gap: var(--mm-space-gutter);
   }
 }
 @media (min-width: 760px) and (pointer: fine) {
-  :root:not([data-spatial], [data-headset-panel]) { --control-height: 36px; }
+  :root:not([data-spatial], [data-headset-panel]) { --control-height: 36px; --control-face: 32px; }
 }
+:root:is([data-spatial], [data-headset-panel]) { --control-face: var(--tap-target); }
 
 /* The same compact tile represents an entry point on Start and in a library. */
 button.mm-tile {
@@ -54,7 +59,7 @@ button.mm-tile {
   width: var(--tile-icon-size);
   height: var(--tile-icon-size);
   border-radius: var(--mm-radius-sm);
-  background: var(--mm-surface-1);
+  color: var(--mm-ink-secondary);
   transition: transform var(--mm-motion-press);
 }
 button.mm-tile:is(:hover, [aria-expanded=true]) { background: var(--mm-surface-3); }
@@ -295,16 +300,17 @@ input[type="range"]:not(.timeline-scrubber > input)::-moz-range-thumb {
   min-height: var(--control-height);
   padding: var(--mm-space-xs) var(--control-padding);
   color: inherit;
-  background: var(--mm-input-bg, var(--mm-surface-3));
+  background-color: var(--mm-input-bg, var(--mm-surface-3));
   background-clip: padding-box;
-  border: 1px solid var(--mm-hairline);
+  border: 0;
+  border-block: var(--control-edge) solid transparent;
   border-radius: var(--mm-radius-full);
   font-size: var(--mm-fs-caption, 13px);
   font-weight: 500;
 }
 .choice-menu .choice-trigger:hover,
 .choice-menu .choice-trigger[aria-expanded=true] {
-  background: var(--mm-surface-3);
+  background-color: var(--mm-surface-3);
 }
 .choice-trigger[aria-disabled=true] { cursor: not-allowed; opacity: .5; }
 .choice-trigger span { flex: 1; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -460,11 +466,14 @@ input[type="range"]:not(.timeline-scrubber > input)::-moz-range-thumb {
 .setting-switch { width: 100%; min-height: var(--control-height); padding: 0; text-align: start; }
 .setting-switch small { display: block; color: var(--mm-ink-secondary); }
 .switch-track {
+  --switch-width: 36px;
+  --switch-height: 21px;
+  --switch-travel: calc(var(--switch-width) - var(--switch-height));
   display: flex;
   align-items: center;
   flex: none;
-  width: 44px;
-  height: 26px;
+  width: var(--switch-width);
+  height: var(--switch-height);
   padding: 1px;
   border: 1px solid var(--mm-ink-muted);
   border-radius: var(--mm-radius-full);
@@ -472,15 +481,16 @@ input[type="range"]:not(.timeline-scrubber > input)::-moz-range-thumb {
 }
 .switch-track::before {
   content: '';
-  width: 22px;
-  height: 22px;
+  height: calc(var(--switch-height) - 4px);
+  aspect-ratio: 1;
   background: var(--mm-ink);
   border-radius: 50%;
   transition: transform var(--mm-motion-press);
 }
 .setting-switch[aria-checked=true] .switch-track { background: var(--mm-ink); }
-.setting-switch[aria-checked=true] .switch-track::before { transform: translateX(18px); background: var(--mm-canvas); }
-[dir=rtl] .setting-switch[aria-checked=true] .switch-track::before { transform: translateX(-18px); }
+.setting-switch[aria-checked=true] .switch-track::before { transform: translateX(var(--switch-travel)); background: var(--mm-canvas); }
+[dir=rtl] .setting-switch[aria-checked=true] .switch-track::before { transform: translateX(calc(-1 * var(--switch-travel))); }
+:root:is([data-spatial], [data-headset-panel]) .switch-track { --switch-width: 44px; --switch-height: 26px; }
 @media (prefers-reduced-motion: reduce) {
   .switch-track::before { transition: opacity 80ms linear; }
 }

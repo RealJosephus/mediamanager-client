@@ -11,6 +11,7 @@ import type { LibraryPlaybackBackend } from './library-movie-player';
 import { LibraryMusicPlayer } from './library-music-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
+import { LibrarySearchFields } from './library-search';
 import './library-music.css';
 
 export default function LibraryMusic({ source, lists, target, consumed, slots, currentSlot, playback, expanded, expand, occupied, formatTime }: {
@@ -102,8 +103,7 @@ function MusicCatalog({ library, lists }: { lists: ReturnType<typeof useListNavi
     {!route.album && !library.queueView && <form className="library-search" role="search" onSubmit={event => {
       event.preventDefault(); library.search();
     }}>
-      <label>{t('library:search')}<input type="search" value={library.draft} onChange={event => library.setDraft(event.target.value)} /></label>
-      <button className="secondary">{t('library:search')}</button>
+      <LibrarySearchFields value={library.draft} onChange={event => library.setDraft(event.target.value)} />
     </form>}
     {library.visibleTracks.length > 0 && <div className="library-detail-actions">
       {library.discs.length > 1 && <ChoiceMenu<string> label={t('library:musicDiscs')} value={String(library.discNumber ?? 'all')}

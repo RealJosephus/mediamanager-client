@@ -15,6 +15,7 @@ import { CardButton, type CatalogActions } from './catalog-card';
 import { Icon } from './icon';
 import { Modal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
+import { LibrarySearchFields } from './library-search';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
@@ -190,11 +191,10 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       <form className="catalog-search" role="search" onSubmit={event => {
         event.preventDefault(); if (!composing.current) submit(draft);
       }}>
-        <input ref={input} type="search" value={draft} aria-label={t('catalog:query')} placeholder={t('catalog:query')}
+        <LibrarySearchFields ref={input} value={draft} label={t('catalog:query')}
           onCompositionStart={() => { composing.current = true; clearTimeout(timer.current); }}
           onCompositionEnd={event => { composing.current = false; update(event.currentTarget.value); }}
           onChange={event => update(event.target.value)} />
-        <button className="primary" aria-label={t('library:search')}><Icon name="search" /></button>
       </form>
       <SearchSources scope={scope} local={hasLocal} />
       {direct.map(({ site, id, input }) => <button type="button" className="media-link-result" key={site.id}

@@ -14,12 +14,14 @@
 .player-strip[data-tight] .player-tools [data-panel=tracks] { display: none; }
 .player-strip.native-header[data-compact] { gap: 2px; }
 .player-strip[data-compact] .player-tools { gap: 0; }
-.player-strip[data-compact] .panel-button svg { width: 21px; height: 21px; }
+.player-strip[data-compact] .panel-button svg { width: 19px; height: 19px; }
 .player-strip .panel-button, .player-drawer .panel-button, .transport-menus .panel-button {
   display: grid; flex: none; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0;
   border: none; background: transparent; color: #e5e5ea; border-radius: 50%;
 }
-.panel-button:is(:hover, [aria-expanded=true], :focus-visible) { background: #ffffff29; }
+.panel-button:is(:hover, [aria-expanded=true], :focus-visible) {
+  background: radial-gradient(circle closest-side, #ffffff29 calc(100% - var(--icon-edge)), transparent calc(100% - var(--icon-edge) + 1px));
+}
 .transport-menus { display: flex; align-items: center; flex: none; }
 @container transport (width < 452px) { .transport-menus { display: none; } }
 .player-drawer {
@@ -46,7 +48,10 @@
 .player-drawer .danmaku-panel { min-width: 0; max-width: 100%; }
 .player-drawer .native-tracks fieldset, .player-drawer fieldset.audio-options { display: flex; }
 .player-drawer .track-group { display: flex; flex-direction: column; min-width: 0; gap: var(--mm-space-sm); }
-.player-drawer .native-tracks fieldset, .player-drawer fieldset.audio-options:last-child { margin-block-end: 0; }
+.player-drawer .native-tracks fieldset { gap: var(--mm-space-lg); margin-block-end: 0; }
+.player-drawer fieldset.track-group { margin-block-end: var(--mm-space-lg); }
+.player-drawer fieldset.audio-options:last-child { margin-block-end: 0; }
+.player-drawer[data-menu=tracks] > [data-group=tracks] { padding-block-start: var(--mm-space-xs); }
 .player-drawer[data-menu=tracks] { container: tracks / inline-size; }
 @container tracks (min-width: 488px) {
   .player-drawer > [data-group=tracks]:not([hidden]), .player-drawer .native-tracks fieldset {

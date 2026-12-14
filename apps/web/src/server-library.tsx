@@ -38,6 +38,7 @@ import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
+import { LibrarySearchFields } from './library-search';
 import { InstalledPlugins } from './installed-plugins';
 import { BrandScopeCapsule, StartHubView, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 
@@ -1063,12 +1064,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </div>
       {section !== 'books' && <nav className="catalog-tabs" aria-label={t('home:library')}>{videoSections}</nav>}
       {section === 'movies' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseMovies(draft.trim(), 0, false); }}>
-        <input type="search" aria-label={t('library:searchMovies')} placeholder={t('library:searchMovies')} value={draft} onChange={event => setDraft(event.target.value)} />
-        <button className="secondary" aria-label={t('library:search')} title={t('library:search')} disabled={busy}><Icon name="search" size={18} /></button>
+        <LibrarySearchFields label={t('library:searchMovies')} submitDisabled={busy} value={draft} onChange={event => setDraft(event.target.value)} />
       </form>}
       {section === 'shows' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseShows(seriesDraft.trim(), 0); }}>
-        <input type="search" aria-label={t('library:searchShows')} placeholder={t('library:searchShows')} value={seriesDraft} onChange={event => setSeriesDraft(event.target.value)} />
-        <button className="secondary" aria-label={t('library:search')} title={t('library:search')} disabled={busy}><Icon name="search" size={18} /></button>
+        <LibrarySearchFields label={t('library:searchShows')} submitDisabled={busy} value={seriesDraft} onChange={event => setSeriesDraft(event.target.value)} />
       </form>}
       {section === 'books' && bookPage && <>
         {readerSlots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={bookPage.slotId} disabled={busy}
@@ -1077,8 +1076,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <form className="library-search" role="search" onSubmit={event => {
           event.preventDefault(); browseBooks(bookDraft.trim(), 0, bookPage.slotId);
         }}>
-          <input type="search" aria-label={t('library:searchBooks')} placeholder={t('library:searchBooks')} value={bookDraft} onChange={event => setBookDraft(event.target.value)} />
-          <button className="secondary" aria-label={t('library:search')} title={t('library:search')} disabled={busy}><Icon name="search" size={18} /></button>
+          <LibrarySearchFields label={t('library:searchBooks')} submitDisabled={busy} value={bookDraft} onChange={event => setBookDraft(event.target.value)} />
         </form>
         {bookPage.entries.length ? <DiscoveryGrid>{bookPage.entries.map(entry => <li key={entry.id}>
           <button className="mm-discovery-card" disabled={busy} onClick={event => {
@@ -1343,10 +1341,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </article>}
       {series && !movie && source.current && <article className="library-detail" key={JSON.stringify([series.slotId, series.id])}>
         <div className="library-detail-actions">
-          <button className="secondary detail-back" disabled={busy} onClick={() => {
+          <button className="secondary detail-back" disabled={busy} title={t(trail.length || section === 'home' ? 'library:musicBack' : 'library:backToShows')} onClick={() => {
             if (popRelated()) return;
             setError(undefined); setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined); setActiveMergedEntry(undefined);
-          }}><Icon name="back" />{t(trail.length || section === 'home' ? 'library:musicBack' : 'library:backToShows')}</button>
+          }}><Icon name="back" /><span>{t(trail.length || section === 'home' ? 'library:musicBack' : 'library:backToShows')}</span></button>
         </div>
         <Summary item={series} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={seriesTitle} settings={display} />
         <Synopsis text={series.overview} />
@@ -1369,7 +1367,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </article>}
       {movie && source.current && <article className="library-detail" key={movie.slotId + ':' + movie.id}>
         <div className="library-detail-actions">
-          <button className="secondary detail-back" disabled={busy} onClick={() => {
+          <button className="secondary detail-back" disabled={busy} title={t(backKey)} onClick={() => {
             if (!series && popRelated()) return;
             setAutoplay(false);
             if (section === 'resume') {
@@ -1398,7 +1396,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             }, () => {
               setError(undefined); setMovie(undefined); setActiveMergedEntry(undefined);
             });
-          }}><Icon name="back" />{t(backKey)}</button>
+          }}><Icon name="back" /><span>{t(backKey)}</span></button>
           {followingEpisode && <button className="secondary" disabled={busy} onClick={() => {
             void run(async active => {
               await release.current?.();

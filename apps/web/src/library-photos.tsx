@@ -6,6 +6,7 @@ import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { useCallback, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
+import { LibrarySearchFields } from './library-search';
 
 export function LibraryPhotos({ source, slots, currentSlot, close }: {
   source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string; close(): void;
@@ -45,8 +46,7 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
       </div>
     </div>
     <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); gallery.setSearch(draft.trim()); }}>
-      <label>{t('library:search')}<input type="search" value={draft} onChange={event => setDraft(event.target.value)} /></label>
-      <button className="secondary">{t('library:search')}</button>
+      <LibrarySearchFields value={draft} onChange={event => setDraft(event.target.value)} />
     </form>
     {gallery.loading && <p role="status">{t('library:loading')}</p>}
     {gallery.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={gallery.retry}>{t('common:retry')}</button></p>}

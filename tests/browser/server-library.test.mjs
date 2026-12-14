@@ -1323,7 +1323,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       const season = url.searchParams.get('SeasonId');
       json(200, { Items: season === s2Id ? [
         { Id: ep3Id, Type: 'Episode', Name: 'Orbit', SeriesId: seriesId, SeriesName: 'Starlight', SeasonId: s2Id,
-          ParentIndexNumber: 2, IndexNumber: 1, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: saved.get(ep3Id) } },
+          ParentIndexNumber: 2, IndexNumber: 1, Overview: 'The surprise arrival.', RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: saved.get(ep3Id) } },
       ] : [
         { Id: ep1Id, Type: 'Episode', Name: 'Launch', SeriesId: seriesId, SeriesName: 'Starlight', SeasonId: s1Id,
           ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: saved.get(ep1Id) } },
@@ -1373,6 +1373,15 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const seasonGroup = page.getByRole('group', { name: 'Season' });
   await chooseTrack(seasonGroup, 'Season 2');
   await page.getByRole('button', { name: 'S2E1 · Orbit 0:10', exact: true }).waitFor();
+  const synopsis = page.locator('.episode-synopsis');
+  await synopsis.waitFor();
+  assert.ok(await synopsis.evaluate(node => {
+    const style = getComputedStyle(node);
+    const blur = Number(style.filter.match(/blur\(([\d.]+)px\)/)?.[1]);
+    return blur > 0 && blur < parseFloat(style.fontSize) / 4;
+  }));
+  await synopsis.click();
+  assert.equal(await synopsis.evaluate(node => getComputedStyle(node).filter), 'none');
   await chooseTrack(seasonGroup, 'Season 1');
   await page.getByRole('button', { name: 'S1E1–2 · Launch 0:10', exact: true }).click();
   await page.getByText('Starlight · S1E1–2').waitFor();
@@ -2355,6 +2364,9 @@ test('restores a filtered home, browses the selected library and renews an expir
       box.left >= 0 && box.right <= innerWidth;
   })));
   await button('Source, version and tracks').click();
+  assert.ok(await sheet.locator('.edition-label').evaluateAll(nodes => nodes.length > 0 &&
+    nodes.every(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)' && !node.closest('button'))));
+  assert.ok(await sheet.locator('.detail-back').evaluate(node => node.title && node.offsetWidth >= 44 && node.offsetWidth < 52));
   await sheet.getByRole('button', { name: /Preferred audio/ }).click();
   await page.getByRole('option', { name: 'English' }).click();
   assert.match(await button('Source, version and tracks').innerText(), /English/);

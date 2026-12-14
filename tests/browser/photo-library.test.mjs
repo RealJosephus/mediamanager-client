@@ -99,6 +99,10 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(queries.map(query => [query.get('ParentId'), query.get('StartIndex')]), [[null, '0'], [ids.album, '0'], [ids.album, '3']]);
     assert.deepEqual(new Set(fullSize), new Set([ids.sunrise, ids.yard]));
     const search = page.getByRole('searchbox');
+    const submit = page.getByRole('search').getByRole('button', { name: 'Search', exact: true });
+    assert.equal(await submit.getAttribute('title'), 'Search');
+    assert.equal(await submit.innerText(), '');
+    assert.equal(await search.getAttribute('enterkeyhint'), 'search');
     // A user can move on to the search field before the next animation frame.
     await page.getByRole('button', { name: 'Sunrise', exact: true }).click();
     await sunlight.waitFor();
