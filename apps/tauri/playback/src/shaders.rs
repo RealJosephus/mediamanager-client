@@ -45,8 +45,10 @@ impl<S> NativePlayer<S> {
         } else {
             return;
         }
+        // Verbose VO discovery is done. Keep FFmpeg warnings for later
+        // stream opens on this same player, including after local playback.
         unsafe {
-            mpv::mpv_request_log_messages(self.core.as_ptr(), c"no".as_ptr());
+            mpv::mpv_request_log_messages(self.core.as_ptr(), c"warn".as_ptr());
         }
     }
 

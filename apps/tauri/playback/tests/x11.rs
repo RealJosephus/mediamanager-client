@@ -820,30 +820,34 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
     }
     player.stop()?;
     until("the spatial player did not stop", || player.status().idle);
-    let server = TcpListener::bind("127.0.0.1:0")?;
-    let address = server.local_addr()?;
-    let denied = std::thread::spawn(move || {
-        let (mut client, _) = server.accept().unwrap();
-        let mut headers = BufReader::new(&client);
-        let mut line = String::new();
-        while headers.read_line(&mut line).unwrap() > 0 && !line.trim().is_empty() {
-            line.clear();
-        }
-        client
-            .write_all(
-                b"HTTP/1.1 403 Private reason\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    // The adapter probe has already finished. Each subsequent denial must
+    // still reach this player with only the corresponding HTTP status.
+    for status in [403, 503] {
+        let server = TcpListener::bind("127.0.0.1:0")?;
+        let address = server.local_addr()?;
+        let denied = std::thread::spawn(move || {
+            let (mut client, _) = server.accept().unwrap();
+            let mut headers = BufReader::new(&client);
+            let mut line = String::new();
+            while headers.read_line(&mut line).unwrap() > 0 && !line.trim().is_empty() {
+                line.clear();
+            }
+            write!(
+                client,
+                "HTTP/1.1 {status} Private reason\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             )
             .unwrap();
-    });
-    player.open(&format!("http://{address}/denied.mkv?key=fixture"))?;
-    until("missing HTTP denial from the decoder", || {
-        if let Some(code) = player.take_error() {
-            assert_eq!(code, "media-http-403");
-            return true;
-        }
-        false
-    });
-    denied.join().unwrap();
+        });
+        player.open(&format!("http://{address}/denied.mkv?key=fixture"))?;
+        until("missing HTTP denial from the decoder", || {
+            if let Some(code) = player.take_error() {
+                assert_eq!(code, format!("media-http-{status}"));
+                return true;
+            }
+            false
+        });
+        denied.join().unwrap();
+    }
     player.open(&format!("{file}.missing"))?;
     until("missing media did not report an asynchronous error", || {
         if let Some(code) = player.take_error() {
