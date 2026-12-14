@@ -183,12 +183,18 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     forbidden = true;
     await page.getByRole('button', { name: 'Start playback', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: 'This account does not have access.' }).waitFor();
+    await page.getByRole('button', { name: 'Diagnostic details' }).click();
+    const details = page.locator('.mm-player-error-diag');
+    await details.getByText('forbidden', { exact: true }).waitFor();
+    assert.ok(!(await details.innerText()).includes(token));
+    assert.equal(await page.getByRole('button', { name: 'Try server transcode' }).count(), 0);
     assert.equal(await page.getByText('private upstream reason').count(), 0);
     assert.deepEqual([issuerRequests, streamRequests, reports.length], [0, 0, 0]);
     forbidden = false;
   }
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  assert.equal(await page.locator('.mm-player-error-card').count(), 0);
   await outputTone(page, 480);
   assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,2,4' && entry.size < (entry.end + 1 - entry.start) * 0.6));
   assert.ok(reads.some(entry => entry.sparse && entry.start === unknownStart && entry.size > 0));

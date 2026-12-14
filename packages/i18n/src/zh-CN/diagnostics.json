@@ -12,6 +12,8 @@
   "stopFailed": "无法停止播放，请重试。",
   "networkFailed": "无法打开媒体流。请检查地址和网络连接。",
   "mediaHttp": "媒体请求失败（HTTP {status}）。",
+  "errorCode": "错误代码",
+  "playMethod": "播放方式",
   "audioFailed": "无法初始化音频输出。",
   "videoFailed": "无法初始化视频输出。",
   "streamExpired": "播放授权已过期。请重新开始播放。",

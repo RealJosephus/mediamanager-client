@@ -392,6 +392,7 @@
   "sleepMinutes": "{minutes} 分",
   "sleepStopsAt": "{time} に停止",
   "tryTranscode": "サーバーでの変換を試す",
+  "backToDetails": "詳細に戻る",
   "switchVersion": "バージョンを切り替え",
   "diagnosticDetails": "診断の詳細",
   "copyDiagnostics": "診断情報をコピー"

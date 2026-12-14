@@ -392,6 +392,7 @@
   "sleepMinutes": "{minutes} د",
   "sleepStopsAt": "يتوقف في {time}",
   "tryTranscode": "تجربة تحويل الترميز على الخادم",
+  "backToDetails": "العودة إلى التفاصيل",
   "switchVersion": "تبديل الإصدار",
   "diagnosticDetails": "تفاصيل التشخيص",
   "copyDiagnostics": "نسخ التشخيص"

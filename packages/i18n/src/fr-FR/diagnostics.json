@@ -12,6 +12,8 @@
   "stopFailed": "Impossible d’arrêter la lecture. Réessayez.",
   "networkFailed": "Impossible d’ouvrir le flux. Vérifiez l’adresse et la connexion.",
   "mediaHttp": "La requête multimédia a échoué (HTTP {status}).",
+  "errorCode": "Code d’erreur",
+  "playMethod": "Mode de lecture",
   "audioFailed": "Impossible d’initialiser la sortie audio.",
   "videoFailed": "Impossible d’initialiser la sortie vidéo.",
   "streamExpired": "L’autorisation de lecture a expiré. Relancez la lecture.",

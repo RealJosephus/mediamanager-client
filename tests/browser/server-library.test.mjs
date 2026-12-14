@@ -607,6 +607,7 @@ test('switches between movie versions with independent resume positions and chap
   const sheet = PNG.sync.write(grid);
   const saved = new Map([[primaryId, 0], [extendedId, 150000000]]);
   const requests = [];
+  let unavailableCut;
   let negotiations = 0;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -664,6 +665,7 @@ test('switches between movie versions with independent resume positions and chap
       });
     } else if (url.pathname === '/media/Items/' + primaryId + '/PlaybackInfo') {
       const requested = body.MediaSourceId;
+      if (requested === unavailableCut) return json(200, { MediaSources: [] });
       json(200, {
         PlaySessionId: String(++negotiations).padStart(32, 'f'),
         MediaSources: [{
@@ -768,6 +770,19 @@ test('switches between movie versions with independent resume positions and chap
     [primaryId, extendedId],
     [primaryId, primaryId],
   ]);
+  unavailableCut = primaryId;
+  await page.getByRole('button', { name: 'Resume playback' }).click();
+  const recovery = page.locator('.mm-player-error-card');
+  await recovery.getByRole('button', { name: /Switch version/ }).click();
+  await recovery.getByRole('option', { name: /^Extended Cut/ }).click();
+  await pause.waitFor();
+  await outputTone(page, 960);
+  const lastPlan = requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).at(-1).body;
+  assert.equal(lastPlan.MediaSourceId, extendedId);
+  assert.equal(lastPlan.StartTimeTicks, saved.get(extendedId));
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.getByRole('button', { name: 'Resume playback' }).waitFor();
+  assert.equal(requests.filter(r => r.url.pathname.endsWith('/Stopped')).length, 3);
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
   await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
@@ -981,6 +996,39 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   const deletes = requests.filter(({ method, url }) => method === 'DELETE' && url.pathname === '/media/Videos/ActiveEncodings');
   assert.equal(deletes.length, 1);
   assert.equal(deletes[0].url.searchParams.get('playSessionId'), stops[1].body.PlaySessionId);
+  // Fail an already-playing HTML media element with a truncated WebM file.
+  // The host must keep its recovery UI after releasing the failed session.
+  await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+  await pause.waitFor();
+  await outputTone(page, 480);
+  await page.locator('.surface video').evaluate(video => {
+    video.src = 'data:video/webm;base64,GkXfow==';
+    video.load();
+  });
+  const recovery = page.locator('.mm-player-error-card');
+  const transcode = recovery.getByRole('button', { name: 'Try server transcode' });
+  await transcode.waitFor();
+  assert.equal(negotiations, 3);
+  assert.equal(requests.filter(r => r.url.pathname.endsWith('/Stopped')).length, 3);
+  await recovery.getByRole('button', { name: 'Diagnostic details' }).click();
+  await recovery.getByText('DirectPlay', { exact: true }).waitFor();
+  await page.context().grantPermissions(['clipboard-write', 'clipboard-read'], { origin: player });
+  await recovery.getByRole('button', { name: 'Copy diagnostics' }).click();
+  await recovery.getByText('Copied', { exact: true }).waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.ok(copied.includes(itemId) && copied.includes('DirectPlay'));
+  assert.ok(!copied.includes(token) && !copied.includes(api) && !copied.includes('data:'));
+  await transcode.click();
+  await pause.waitFor();
+  await outputTone(page, 960);
+  assert.equal(await recovery.count(), 0);
+  assert.equal(requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).at(-1).body.EnableDirectPlay, false);
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
+  const allStops = requests.filter(r => r.url.pathname.endsWith('/Stopped'));
+  assert.deepEqual(allStops.map(r => r.body.PlayMethod), ['DirectPlay', 'Transcode', 'DirectPlay', 'Transcode']);
+  const releases = requests.filter(r => r.method === 'DELETE' && r.url.pathname === '/media/Videos/ActiveEncodings');
+  assert.deepEqual(releases.map(r => r.url.searchParams.get('playSessionId')), [allStops[1].body.PlaySessionId, allStops[3].body.PlaySessionId]);
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
   await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
@@ -1001,7 +1049,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await waitWidth(dash ? 128 : 96);
   await outputTone(page, 960);
   assert.equal(await page.evaluate(() => window.AVPlayer.Instances.length), 1);
-  assert.equal(negotiations, 2);
+  assert.equal(negotiations, 4);
   await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback' }).click();
 });

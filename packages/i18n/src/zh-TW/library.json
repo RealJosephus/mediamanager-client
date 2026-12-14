@@ -392,6 +392,7 @@
   "sleepMinutes": "{minutes} 分鐘",
   "sleepStopsAt": "將於 {time} 停止",
   "tryTranscode": "嘗試伺服器轉碼",
+  "backToDetails": "返回詳情",
   "switchVersion": "切換版本",
   "diagnosticDetails": "診斷詳情",
   "copyDiagnostics": "複製診斷資訊"

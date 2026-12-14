@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { english, messageFields } from '../../packages/i18n/src/en.ts';
 import { localeLoaders } from '../../packages/i18n/src/locales.ts';
@@ -116,6 +117,10 @@ test('every selectable language has complete namespaces, matching ICU fields and
       let changed = 0, total = 0;
       for (const ns of Object.keys(english) as Array<keyof typeof english>) {
         const base: Record<string, string> = english[ns];
+        // JSON.parse alone silently lets a later message overwrite a label.
+        const raw = await readFile(new URL(`../../packages/i18n/src/${value}/${ns}.json`, import.meta.url), 'utf8');
+        const keys = [...raw.matchAll(/^\s*("(?:[^"\\]|\\.)+")\s*:/gm)].map(match => JSON.parse(match[1]!));
+        assert.deepEqual(keys.sort(), Object.keys(base).sort(), value + ' ' + ns + ' unique keys');
         assert.deepEqual(Object.keys(pack[ns]).sort(), Object.keys(base).sort(), value + ' ' + ns);
         assert.ok(i18n.hasResourceBundle(value, ns));
         for (const [key, text] of Object.entries(pack[ns])) {

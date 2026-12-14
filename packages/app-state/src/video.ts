@@ -1,4 +1,4 @@
-import type { SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
+import type { QualityOption, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
 import { diagnosticValue, formatMeasurement, mediaLanguageName, message } from '@mediamanager/i18n';
 import { normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
@@ -10,6 +10,17 @@ export type Preselection = { audio?: number; subtitle?: number };
 
 export function serverStreamFallback(): SourceStreamStripStats {
   return { deliveryMode: 'server', fallbackReason: 'Preferred stream route unavailable at startup' };
+}
+
+// A source can use a URL or an opaque signed locator as its item identity.
+// Diagnostics only accept short plain identifiers and numeric bitrate keys.
+export function diagnosticId(value: unknown) {
+  return typeof value === 'string' && /^(?:[A-Za-z0-9_-]{1,128}|bitrate:[1-9]\d{0,9})$/.test(value) ? value : undefined;
+}
+
+export function retryTranscode(stream: { playMethod: string; qualities: readonly QualityOption[]; protectedContent?: boolean; isLive?: boolean }) {
+  if (stream.playMethod === 'Transcode' || stream.isLive || stream.protectedContent) return;
+  return stream.qualities.find(option => option.deliveryKind === 'transcode' && option.auto && !option.original);
 }
 
 export function streamMetrics(stats?: SourceStreamStripStats, locale?: string): [string, string][] {

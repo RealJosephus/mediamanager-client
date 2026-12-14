@@ -11,7 +11,7 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
-import { playbackFailureText, serverStreamFallback, streamMetrics } from '@mediamanager/app-state/video';
+import { diagnosticId, playbackFailureText, serverStreamFallback, streamMetrics } from '@mediamanager/app-state/video';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
@@ -737,7 +737,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
             state.statistics.dropped != null ? t('player:droppedFrames') + ' ' + metric(state.statistics.dropped) : undefined].filter(Boolean).join(" · ")}
         </Text> : null}
         {statistics && network && <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
-          {[network.stream.slotId, network.stream.mediaSourceId, network.stream.selectedQualityId, renditions?.current().label,
+          {[diagnosticId(network.stream.slotId), diagnosticId(network.stream.mediaSourceId), diagnosticId(network.stream.selectedQualityId), renditions?.current().label,
             ...streamMetrics(triedFallback.current ? serverStreamFallback() : network.stream.streamStripStats, formatLocale)
               .map(([label, value]) => label + ' ' + value)].filter(Boolean).join(" · ")}
         </Text>}

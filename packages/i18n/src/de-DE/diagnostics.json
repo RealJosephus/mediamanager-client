@@ -12,6 +12,8 @@
   "stopFailed": "Die Wiedergabe konnte nicht beendet werden. Versuche es erneut.",
   "networkFailed": "Der Stream konnte nicht geöffnet werden. Prüfe die Adresse und die Verbindung.",
   "mediaHttp": "Die Medienanfrage ist fehlgeschlagen (HTTP {status}).",
+  "errorCode": "Fehlercode",
+  "playMethod": "Wiedergabemethode",
   "audioFailed": "Die Audioausgabe konnte nicht initialisiert werden.",
   "videoFailed": "Die Videoausgabe konnte nicht initialisiert werden.",
   "streamExpired": "Die Wiedergabeberechtigung ist abgelaufen. Starte die Wiedergabe erneut.",

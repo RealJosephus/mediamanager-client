@@ -12,6 +12,8 @@
   "stopFailed": "Could not stop playback. Try again.",
   "networkFailed": "Could not open the stream. Check the address and connection.",
   "mediaHttp": "The media request failed (HTTP {status}).",
+  "errorCode": "Error code",
+  "playMethod": "Playback method",
   "audioFailed": "Could not initialize audio output.",
   "videoFailed": "Could not initialize video output.",
   "streamExpired": "Playback authorization expired. Start playback again.",

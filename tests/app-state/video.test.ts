@@ -3,7 +3,20 @@ import test from 'node:test';
 import { displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
-import { mediaFailureCode, playbackFailure, playbackFailureText, serverStreamFallback, streamMetrics } from '../../packages/app-state/src/video.ts';
+import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics } from '../../packages/app-state/src/video.ts';
+
+test('playback recovery keeps plain identities and only offers a declared server transcode', () => {
+  for (const id of ['cut_1', 'slot-2', 'bitrate:720000']) assert.equal(diagnosticId(id), id);
+  for (const id of [null, 33, 'a'.repeat(129), 'https://server/video?token=secret', 'a\nb', '../private', 'User: secret', 'a.b.c', 'x\u202ee'])
+    assert.equal(diagnosticId(id), undefined);
+  const automatic = { id: 'adaptive', label: '', original: false, auto: true } as const;
+  const abr = { ...automatic, deliveryKind: 'rendition' } as const;
+  const transcode = { ...automatic, id: 'server-auto', deliveryKind: 'transcode' } as const;
+  const stream = { playMethod: 'DirectPlay', qualities: [abr, transcode] };
+  assert.equal(retryTranscode(stream), transcode);
+  for (const patch of [{ qualities: [abr] }, { playMethod: 'Transcode' }, { protectedContent: true }, { isLive: true }])
+    assert.equal(retryTranscode({ ...stream, ...patch }), undefined);
+});
 
 test('stream statistics distinguish the active server fallback from measured savings', () => {
   assert.deepEqual(streamMetrics(undefined), []);

@@ -298,6 +298,8 @@ aside button[aria-current] { background: #1d1d1f; }
   color: #a1a1a6; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
+.mm-player-error-diag > div { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.mm-player-error-diag dd { margin: 0; user-select: text; }
 :root:has(.native-stage) { background: transparent; }
 .native-stage {
   position: fixed; inset: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; color: #e5e5ea;

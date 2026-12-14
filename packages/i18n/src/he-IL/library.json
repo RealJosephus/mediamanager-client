@@ -392,6 +392,7 @@
   "sleepMinutes": "{minutes} דק׳",
   "sleepStopsAt": "עצירה בשעה {time}",
   "tryTranscode": "ניסיון המרת קידוד בשרת",
+  "backToDetails": "חזרה לפרטים",
   "switchVersion": "החלפת גרסה",
   "diagnosticDetails": "פרטי אבחון",
   "copyDiagnostics": "העתקת אבחון"

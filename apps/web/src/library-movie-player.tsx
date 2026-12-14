@@ -5,7 +5,7 @@ import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
-import { playbackFailure } from '@mediamanager/app-state/video';
+import { diagnosticId, playbackFailure, retryTranscode } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
@@ -71,6 +71,14 @@ interface StartOptions {
   position?: number; paused?: boolean; quality?: QualityOption; audioStreamIndex?: number;
   restore?: { tracks: ReturnType<typeof trackSelection>; levels?: PlaybackLevels };
 }
+interface FailedAttempt {
+  position: number;
+  audioStreamIndex?: number;
+  transcode?: QualityOption;
+  mediaSourceId?: string;
+  selectedQualityId?: string;
+  playMethod?: LibraryStream['playMethod'];
+}
 type PlayerError = ReturnType<typeof playbackFailure> | 'library:reportError' | 'library:tapToPlay' | 'library:trackError'
   | 'library:outputError' | 'library:liveTapToPlay';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
@@ -129,7 +137,7 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
   if (!signal.aborted && delays.subtitle) await player.captions?.delay(delays.subtitle);
 }
 
-export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group, groupControls, selection }: {
+export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group, groupControls, selection, versionRecovery }: {
   movie: LibraryMovie | (Omit<LibraryMovie, 'type'> & { type: 'recording' }) | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<(() => Promise<boolean>) | null>;
@@ -140,6 +148,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   playback?: LibraryPlaybackBackend;
   group?: GroupPlayback;
   groupControls?: ReactNode;
+  versionRecovery?: ReactNode;
 }) {
   const t = useMessages(), surface = useRef<HTMLDivElement>(null);
   const attempt = useRef<Attempt | null>(null);
@@ -152,6 +161,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const delays = useRef({ audio: 0, subtitle: 0 });
   delays.current = { audio: audioDelay, subtitle: subtitleDelay };
   const [error, setError] = useState<PlayerError>();
+  const [failure, setFailure] = useState<FailedAttempt>();
+  const [copied, setCopied] = useState<boolean>();
   const [diagOpen, setDiagOpen] = useState(false);
   const live = movie.type === 'channel';
   const position = live ? 0 : movie.position;
@@ -187,7 +198,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     source.retainPlaybackStop(done);
     return done.then(() => true);
   }
-  useBackAction('stage', !group && phase !== 'idle' ? () => phase === 'stopping' ? undefined : finish() : undefined);
+  useBackAction('stage', !group && (phase !== 'idle' || failure) ? () => phase === 'stopping' ? undefined : finish() : undefined);
   useBackAction(group ? 'modal' : 'immersive', immersive ? () => {
     attempt.current?.player?.setImmersive(false);
     setImmersive(false);
@@ -224,8 +235,28 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     attempt.current = active;
     const signal = active.controller.signal;
     if (!active.resume && !allowBusy) newRound(value => value + 1);
-    const startPosition = options.position ?? group?.position ?? position;
-    setPhase('opening'); setError(undefined); setDiagOpen(false);
+    const startPosition = options.position ?? group?.position ?? failure?.position ?? position;
+    setPhase('opening'); setError(undefined); setFailure(undefined); setDiagOpen(false); setCopied(undefined);
+    async function fail(reason: unknown) {
+      if (signal.aborted || attempt.current !== active) return;
+      const stream = active.stream;
+      const clock = active.player?.state();
+      const time = live ? 0 : clock && Number.isFinite(clock.time) && clock.time > 0 ? clock.time : startPosition;
+      const problem = playbackFailure(reason, live);
+      // Discard the signed stream, decoder and session before allowing a retry.
+      // The details sheet must survive an asynchronous error or lease expiry.
+      const canRetry = !group && !live && !movie.protectedContent && (problem === 'library:playError'
+        || problem === 'library:unsupported' || problem === 'player:decoderFailed' || problem === 'diagnostics:networkFailed');
+      setFailure({ position: time, audioStreamIndex: stream && active.player
+        ? trackSelection(active.player, stream, active.rewind).audio : options.audioStreamIndex ?? stream?.audioIndex,
+        mediaSourceId: diagnosticId(stream?.mediaSourceId), selectedQualityId: diagnosticId(stream?.selectedQualityId),
+        playMethod: stream?.playMethod, transcode: canRetry && stream ? retryTranscode(stream) : undefined });
+      setError(problem);
+      setPhase('stopping'); setImmersive(false);
+      group?.failed();
+      await stop(time).catch(() => {});
+      if (mounted.current && !attempt.current) setPhase('idle');
+    }
     if (!group && !allowBusy && frame.closest('.detail-sheet')) {
       frame.focus({ preventScroll: true });
       frame.scrollIntoView({ block: 'nearest' });
@@ -246,7 +277,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), playback.decoderAvailable())
           : await source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
           playback.decoderAvailable(), {
-            mediaSourceId: movie.versionId, quality: options.quality, audioStreamIndex: options.audioStreamIndex ?? selection?.audio,
+            mediaSourceId: movie.versionId, quality: options.quality, audioStreamIndex: options.audioStreamIndex ?? failure?.audioStreamIndex ?? selection?.audio,
             supportsExternalAudio: !movie.protectedContent && (playback.nativeSurface === true ||
               typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function' && (typeof MediaSource === 'function' || 'ManagedMediaSource' in window)),
             supportsMatroskaWindows: playback.supportsMatroskaWindows && !movie.protectedContent,
@@ -270,12 +301,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       const stream = active.stream;
       if (stream.expiresAtMs !== undefined) {
         if (stream.expiresAtMs <= Date.now()) throw Error('expired');
-        const expire = () => {
-          if (signal.aborted) return;
-          group?.failed();
-          setError('diagnostics:streamExpired');
-          void finish();
-        };
+        const expire = () => { void fail('expired'); };
         const releaseLease = watchStreamLease(stream, (id, deadline) => source.call('refreshStream', id, deadline), next => {
           if (signal.aborted || attempt.current !== active) return;
           const previous = active.player;
@@ -300,11 +326,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       let failed: string | undefined;
       const playbackFailed = (code = 'playback') => {
         if (signal.aborted) return;
-        group?.failed();
-        failed = code; setError(playbackFailure(code, live));
-        if (active.player && live) {
-          void stop().catch(() => {}).finally(() => { if (mounted.current) setPhase('idle'); });
-        } else if (active.player) void finish();
+        if (!active.player) failed = code;
+        else void fail(code);
       };
       const edition = !live && stream.mediaSourceId === movie.versionId ? movie : undefined;
       const protectedContent = stream.protectedContent || (!live && movie.protectedContent);
@@ -442,11 +465,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         setError(live ? 'library:liveTapToPlay' : 'library:tapToPlay');
         if (live || active.resume || active.stream?.expiresAtMs !== undefined) await stop().catch(() => {});
       }
-      else {
-        group?.failed();
-        setError(playbackFailure(reason, live));
-        await stop().catch(() => {});
-      }
+      else return fail(reason);
       if (mounted.current) setPhase('idle');
     }
   }
@@ -556,13 +575,17 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const alert = message && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>
     {typeof message === 'string' ? t(message) : t('diagnostics:mediaHttp', message)}
   </p>;
-  const diagnosticSummary = message && [
-    'Code: ' + (typeof message === 'string' ? message.replace(/^(library|diagnostics|player):/, '') : 'HTTP ' + message.status),
-    `Slot: ${movie.slotId}`,
-    `Item: ${movie.id}`,
-    version ? `Version: ${version}` : undefined,
-    stream?.playMethod ? `Delivery: ${stream.playMethod}` : undefined,
-  ].filter(Boolean).join(' · ');
+  const method = stream?.playMethod ?? failure?.playMethod;
+  const diagnosticRows = message && [
+    [t('diagnostics:errorCode'), typeof message === 'string' ? message.replace(/^(library|diagnostics|player):/, '') : 'HTTP ' + message.status],
+    [t('player:slot'), diagnosticId(stream?.slotId ?? movie.slotId)],
+    [t('catalog:parentId'), diagnosticId(movie.id)],
+    [t('player:mediaSourceId'), diagnosticId(stream?.mediaSourceId ?? failure?.mediaSourceId ?? version)],
+    [t('library:quality'), diagnosticId(stream?.selectedQualityId ?? failure?.selectedQualityId)],
+    [t('diagnostics:playMethod'), method === 'DirectPlay' || method === 'DirectStream' || method === 'Transcode' ? method : undefined],
+  ].filter((row): row is [string, string] => !!row[1]);
+  const diagnosticSummary = diagnosticRows?.map(([label, value]) => label + '  ' + value).join('\n');
+  const recovery = failure && !group && phase === 'idle';
   return <>
     <section className={(nativeActive ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
       ref={stage} data-immersive={immersive || undefined} tabIndex={-1} style={safeArea} aria-label={t('player:mediaPlayer')} aria-busy={phase === 'opening' || phase === 'stopping'}>
@@ -587,11 +610,23 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     {!nativeActive && <>{groupControls}{message ? <div className="mm-player-error-card">
       {alert}
       <div className="mm-player-error-actions">
+        {recovery && failure.transcode && <button type="button" className="secondary" disabled={disabled}
+          onClick={() => void start({ quality: failure.transcode })}>{t('library:tryTranscode')}</button>}
+        {recovery && versionRecovery}
+        {recovery && <button type="button" className="secondary" disabled={disabled}
+          onClick={() => void finish()}>{t(live ? 'common:close' : 'library:backToDetails')}</button>}
         <button type="button" className="secondary" aria-expanded={diagOpen} onClick={() => setDiagOpen(open => !open)}>
           {t('library:diagnosticDetails')}
         </button>
+        {diagOpen && diagnosticSummary && typeof navigator.clipboard?.writeText === 'function' && <button type="button" className="secondary"
+          onClick={async () => {
+            try { await navigator.clipboard.writeText(diagnosticSummary); setCopied(true); }
+            catch { setCopied(false); }
+          }}>{t('library:copyDiagnostics')}</button>}
       </div>
-      {diagOpen && diagnosticSummary && <pre className="mm-player-error-diag" dir="ltr">{diagnosticSummary}</pre>}
+      {diagOpen && copied !== undefined && <span role="status">{t(copied ? 'common:copied' : 'workspace:copyFailed')}</span>}
+      {diagOpen && diagnosticRows && <dl className="mm-player-error-diag">{diagnosticRows.map(([label, value]) =>
+        <div key={label}><dt>{label}</dt><dd><bdi dir="ltr">{value}</bdi></dd></div>)}</dl>}
     </div> : null}</>}
   </>;
 }

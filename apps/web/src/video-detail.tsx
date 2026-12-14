@@ -235,8 +235,9 @@ export function TechnicalInfo({ movie, source }: { movie: LibraryMovie; source: 
 }
 
 type Sequence = { playing: LibraryMovie; steps: VideoStep[]; index: number; serial: number };
-export function EditionPlayer({ movie, settings, source, release, disabled, playback, autoplay, selection, stopped, active }: {
+export function EditionPlayer({ movie, settings, source, release, disabled, playback, autoplay, selection, stopped, active, versionRecovery }: {
   movie: LibraryMovie; source: Source; settings?: SourceDisplaySettings; selection: Preselection;
+  versionRecovery?: ReactNode;
   release: RefObject<(() => Promise<boolean>) | null>; disabled: boolean; playback?: LibraryPlaybackBackend;
   autoplay: boolean; stopped(completed: boolean): void; active(playing: boolean): void;
 }) {
@@ -290,7 +291,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
     return <div className="detail-playing">
       {!main && <h2 dir="auto">{playing.title}</h2>}
       <LibraryMoviePlayer key={serial} movie={playing} autoplay source={source} release={pending} disabled={disabled}
-        playback={playback} selection={main ? selection : undefined} onStopped={complete => {
+        playback={playback} selection={main ? selection : undefined} versionRecovery={main ? versionRecovery : undefined} onStopped={complete => {
           play(undefined); active(false);
           if (complete && index < steps.length - 1) void begin(position, 'all', { steps, index: index + 1 });
           else stopped(complete);

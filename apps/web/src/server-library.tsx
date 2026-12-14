@@ -835,6 +835,23 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }
   const display = home.accounts.find(item => item.slot.slotId === detailSlot?.slotId)?.model.settings;
   const editionKey = JSON.stringify([movie?.slotId, movie?.id, movie?.versionId]);
+  function versionMenu(retry: boolean) {
+    if (!movie || movie.versions.length < 2) return null;
+    return <ChoiceMenu<string> label={t(retry ? 'library:switchVersion' : 'library:version')} hideLabel={!retry}
+      value={movie.versionId} disabled={busy || (retry && groupPlaying)}
+      choices={movie.versions.map(entry => ({
+        value: entry.id,
+        label: entry.positionKnown === false ? t('library:versionUnknown', { name: entry.name })
+          : entry.position > 0 ? t('library:versionResume', { name: entry.name, position: formatPlaybackTime(entry.position) }) : entry.name,
+      }))}
+      onChange={nextVersionId => {
+        if (nextVersionId === movie.versionId) return;
+        void run(async active => {
+          await release.current?.();
+          return active.call('details', movie.id, nextVersionId, movie.slotId);
+        }, value => { setAutoplay(retry && value.versionId === nextVersionId); setMovie(value); });
+      }} />;
+  }
   const manual = preselection?.key === editionKey ? preselection.selected : undefined;
   const tracks = { ...preferredTracks(movie && editionFor(movie)?.tracks, localePrefs.values, manual?.audio), ...manual };
   function popRelated() {
@@ -1347,7 +1364,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <Summary item={movie} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
           context={movie.type === 'episode' ? [movie.seriesName, detailEpisodeCode].filter(Boolean).join(' · ') : undefined} />
         <div className="detail-controls">
-        <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display}
+        <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display} versionRecovery={versionMenu(true)}
           release={release} disabled={busy || groupPlaying} playback={playback} autoplay={autoplay && !group} active={setPlaying} stopped={complete => {
             setAutoplay(false);
             if (complete && display?.autoplayNext && movie.type === 'episode' && (series || movie.seriesId)) { advance(); return; }
@@ -1366,19 +1383,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         {movie.versions.length === 1 && editionFor(movie)?.name !== movie.title && <bdi className="edition-label">{editionFor(movie)?.name}</bdi>}
         {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
           <legend>{t('library:version')}</legend>
-          <ChoiceMenu<string> label={t('library:version')} hideLabel value={movie.versionId} disabled={busy}
-            choices={movie.versions.map(entry => ({
-              value: entry.id,
-              label: entry.positionKnown === false ? t('library:versionUnknown', { name: entry.name })
-                : entry.position > 0 ? t('library:versionResume', { name: entry.name, position: formatPlaybackTime(entry.position) }) : entry.name,
-            }))}
-            onChange={nextVersionId => {
-              if (nextVersionId === movie.versionId) return;
-              void run(async active => {
-                await release.current?.();
-                return active.call('details', movie.id, nextVersionId, movie.slotId);
-              }, value => { setAutoplay(false); setMovie(value); });
-            }} />
+          {versionMenu(false)}
         </fieldset>}
         {!playing && <TrackPicker movie={movie} value={tracks} change={patch => chooseTrack({ key: editionKey, selected: { ...manual, ...patch } })} disabled={busy} />}
         </Preplay>

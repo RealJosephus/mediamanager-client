@@ -12,6 +12,8 @@
   "stopFailed": "再生を停止できませんでした。もう一度お試しください。",
   "networkFailed": "ストリームを開けませんでした。アドレスと接続を確認してください。",
   "mediaHttp": "メディアのリクエストに失敗しました（HTTP {status}）。",
+  "errorCode": "エラーコード",
+  "playMethod": "再生方式",
   "audioFailed": "音声出力を初期化できませんでした。",
   "videoFailed": "映像出力を初期化できませんでした。",
   "streamExpired": "再生の認証期限が切れました。もう一度再生してください。",

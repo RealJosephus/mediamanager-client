@@ -39,7 +39,7 @@
   "rulesTransfer": "Could not open the rules file transfer.",
   "rulesExported": "Rules exported.",
   "shaderFailure": "Video shader unavailable.",
-  "mediaSource": "Media source",
+  "mediaSourceId": "Media source",
   "skipIntro": "Skip intro",
   "skipOutro": "Skip credits",
   "skipRecap": "Skip recap",

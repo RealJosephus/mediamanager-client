@@ -1,5 +1,5 @@
 import { diagnosticValue, formatMeasurement, message as localText } from '@mediamanager/i18n';
-import { streamMetrics } from '@mediamanager/app-state/video';
+import { diagnosticId, streamMetrics } from '@mediamanager/app-state/video';
 import { createPortal } from 'react-dom';
 import { usePanelStage, usePlayerAction } from './player-panels';
 import { SettingSwitch } from './selection-controls';
@@ -62,7 +62,7 @@ export function StatisticsPanel({ read, source, stream }: { read: () => Playback
     return () => { active = false; clearTimeout(timer); };
   }, [open, read]);
   const rows: [string, string | number | undefined][] = stats ? [
-    [localText('player:slot'), stream?.slotId], [localText('player:mediaSource'), stream?.mediaSourceId],
+    [localText('player:slot'), diagnosticId(stream?.slotId)], [localText('player:mediaSourceId'), diagnosticId(stream?.mediaSourceId)],
     [t('library:quality'), stream?.quality], [localText('player:rendition'), stream?.rendition],
     [t('player:source'), source ?? t('player:localFile')], [t('player:pipeline'), stats.pipeline],
     [t('player:fallbackReason'), diagnosticValue('fallback', stats.fallback)], [t('player:mediaType'), stats.mediaType],

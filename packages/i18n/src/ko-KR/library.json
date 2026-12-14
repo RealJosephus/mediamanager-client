@@ -392,6 +392,7 @@
   "sleepMinutes": "{minutes}분",
   "sleepStopsAt": "{time}에 중지",
   "tryTranscode": "서버 트랜스코딩 시도",
+  "backToDetails": "상세 정보로 돌아가기",
   "switchVersion": "버전 전환",
   "diagnosticDetails": "진단 세부 정보",
   "copyDiagnostics": "진단 정보 복사"

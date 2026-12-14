@@ -392,6 +392,7 @@
   "sleepMinutes": "{minutes} Min.",
   "sleepStopsAt": "Stopp um {time}",
   "tryTranscode": "Server-Transkodierung versuchen",
+  "backToDetails": "Zurück zu den Details",
   "switchVersion": "Version wechseln",
   "diagnosticDetails": "Diagnosedetails",
   "copyDiagnostics": "Diagnosedaten kopieren"

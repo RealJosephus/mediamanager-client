@@ -12,6 +12,8 @@
   "stopFailed": "No se pudo detener la reproducción. Inténtalo de nuevo.",
   "networkFailed": "No se pudo abrir la transmisión. Comprueba la dirección y la conexión.",
   "mediaHttp": "La solicitud de contenido multimedia ha fallado (HTTP {status}).",
+  "errorCode": "Código de error",
+  "playMethod": "Método de reproducción",
   "audioFailed": "No se ha podido inicializar la salida de audio.",
   "videoFailed": "No se ha podido inicializar la salida de vídeo.",
   "streamExpired": "La autorización ha caducado. Vuelve a iniciar la reproducción.",
