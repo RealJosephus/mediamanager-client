@@ -1,8 +1,8 @@
 import { folioVectors } from '@mediamanager/design-tokens';
 
-export function Brand() {
+export function Brand({ compact = false }: { compact?: boolean }) {
   return <picture className="brand">
-    <source media="(max-width: 639px)" srcSet="./symbol.svg" width={32} height={32} />
+    <source media={compact ? '(max-width: 1023px)' : '(max-width: 639px)'} srcSet="./symbol.svg" width={32} height={32} />
     <img src="./brand.svg" width={180} height={32} alt="MediaManager" />
   </picture>;
 }

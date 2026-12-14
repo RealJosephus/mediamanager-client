@@ -59,27 +59,33 @@ export function WorkspaceMenu({ catalog, entries, disabled, open, onChange, onEr
   const [saving, setSaving] = useState(false);
   const [manage, setManage] = useState(false), [spaces, showSpaces] = useState(false);
   const first = useRef<HTMLButtonElement>(null);
-  const [wide, setWide] = useState(() => matchMedia('(min-width: 1280px)').matches);
+  const enabled = entries.filter(item => item.enabled);
+  const breakpoint = enabled.length === 1 ? '(min-width: 640px)' : '(min-width: 1280px)';
+  const [wide, setWide] = useState(() => matchMedia(breakpoint).matches);
   useLayoutEffect(() => {
     if (!direct) return;
-    const query = matchMedia('(min-width: 1280px)');
+    const query = matchMedia(breakpoint);
     const resized = () => setWide(query.matches);
+    resized();
     query.addEventListener('change', resized);
     return () => query.removeEventListener('change', resized);
-  }, [direct]);
-  const expanded = direct && wide && entries.filter(item => item.enabled).length <= 3 && !spaces;
+  }, [direct, breakpoint]);
+  const expanded = direct && wide && enabled.length > 0 && enabled.length <= 3 && !spaces;
   useLayoutEffect(() => {
-    if (expanded && !disabled && document.activeElement === document.body) first.current?.focus({ preventScroll: true });
-  }, [expanded, disabled]);
+    const active = document.activeElement;
+    if (direct && !spaces && !disabled && (active === document.body || active?.closest('[hidden], [inert]'))) {
+      first.current?.focus({ preventScroll: true });
+    }
+  }, [direct, spaces, expanded, disabled]);
   const actions = <>
-    {entries.filter(item => item.enabled).map((item, index) =>
+    {enabled.map((item, index) =>
       <button ref={index === 0 ? first : undefined} key={item.id} className="secondary workspace-entry" disabled={disabled}
         onClick={() => { showSpaces(false); open(item.id); }}>{item.name}</button>)}
     <button className="secondary workspace-entry" aria-haspopup="dialog" disabled={disabled}
       onClick={() => setManage(true)}>Plugins</button>
   </>;
   return <>
-    {expanded ? actions : <button className="mm-pill-btn workspace-entry" aria-label="Spaces" aria-haspopup="dialog"
+    {expanded ? actions : <button ref={spaces ? undefined : first} className="mm-pill-btn workspace-entry" aria-label="Spaces" aria-haspopup="dialog"
       onClick={() => showSpaces(true)} disabled={disabled}><Icon name="tabs" /><span>Spaces</span></button>}
     {spaces && <Modal title="Spaces" onCancel={() => showSpaces(false)} className="workspace-dialog">
       {actions}<button className="secondary" onClick={() => showSpaces(false)}>Close</button>

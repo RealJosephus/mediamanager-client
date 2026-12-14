@@ -2281,6 +2281,13 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.keyboard.press('Escape');
   await button('Spaces').waitFor();
   assert.deepEqual(await lifecycle(), ['begin', 'open', 'playDownload', 'stop', 'shutdown']);
+  await page.setViewportSize({ width: 660, height: 425 });
+  await button('Local playback').click();
+  const shortcut = page.locator('.native-header').getByRole('button', { name: 'Browser', exact: true });
+  await shortcut.waitFor();
+  assert.equal(await shortcut.evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await page.locator('.space-bar').waitFor();
   assert.deepEqual(errors, []);
 });
 

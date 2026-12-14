@@ -267,7 +267,7 @@ export function NativePlayerApp() {
         <StatisticsPanel read={readNativeStatistics} />
         {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>
           {t('player:pictureInPicture')}</button>}
-      </>} /> : <header className="native-header"><Brand />
+      </>} /> : <header className="native-header"><Brand compact />
       {!download && catalog && <WorkspaceMenu direct catalog={catalog} disabled={switching} entries={entries}
         open={openWorkspace} onChange={setEntries} onError={setError} />}
       {files}

@@ -1,5 +1,10 @@
 .native-header > .workspace-entry { width: auto; padding-inline: 1.1rem; }
 .native-header > .workspace-entry.secondary { max-width: 154px; overflow: hidden; white-space: nowrap; }
+@media (max-width: 1023px) {
+  .native-header:has(.brand) > .brand { width: 32px; }
+  .native-header:has(.brand) > button:not(.workspace-entry) { padding: 0; width: 44px; height: 44px; justify-content: center; }
+  .native-header:has(.brand) > button:not(.workspace-entry) > span { display: none; }
+}
 .workspace-dialog { margin: auto; padding: 24px; width: min(94vw, 420px); color: var(--color-ink); background: #141416; border: 1px solid #262628; border-radius: 20px; box-shadow: 0 16px 40px rgb(0 0 0 / 55%); }
 .workspace-dialog::backdrop { background: rgb(0 0 0 / 68%); }
 .workspace-dialog [role=switch] { padding-block: 14px; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 20px; background: transparent; border-radius: 10px; padding-inline: 12px; }
