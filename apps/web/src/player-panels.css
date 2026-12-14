@@ -9,7 +9,7 @@
   padding: 6px; background: linear-gradient(180deg,#000a,transparent); }
 .native-stage > .player-strip { background: linear-gradient(180deg,#0008,transparent); }
 .player-tools { display: flex; flex: none; align-items: center; gap: 2px; }
-.player-strip[data-compact] .player-tools :is([data-panel=effects], [data-panel=headset]),
+.player-strip[data-compact] .player-tools [data-panel=headset],
 .player-strip[data-narrow] .player-tools [data-panel=comments],
 .player-strip[data-tight] .player-tools [data-panel=tracks] { display: none; }
 .player-strip.native-header[data-compact] { gap: 2px; }
@@ -19,69 +19,61 @@
   display: grid; flex: none; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0;
   border: none; background: transparent; color: #e5e5ea; border-radius: 50%;
 }
-.panel-button:is(:hover, [aria-expanded=true], :focus-visible) {
+.player-drawer .panel-button:is(:hover, [aria-expanded=true], :focus-visible) {
   background: radial-gradient(circle closest-side, #ffffff29 calc(100% - var(--icon-edge)), transparent calc(100% - var(--icon-edge) + 1px));
 }
 .transport-menus { display: flex; align-items: center; flex: none; }
 @container transport (width < 452px) { .transport-menus { display: none; } }
-.player-drawer {
-  --control-height: max(44px, var(--tap-target));
-  position: fixed; z-index: 20; width: min(328px,100%); height: fit-content; box-sizing: border-box;
-  background: rgb(21 21 24 / 83%); color: #f5f5f7; backdrop-filter: blur(24px) saturate(135%); -webkit-backdrop-filter: blur(24px) saturate(135%);
+.player-strip .osd-brand { flex: 1; min-width: 0; display: flex; align-items: center; padding-inline: 5px; }
+.player-strip .osd-brand img { max-width: min(164px,100%); max-height: 38px; object-fit: contain; filter: drop-shadow(0 1px 5px #0006); }
+.player-drawer, .choice-panel[open][data-player] {
+  --control-height: max(34px, var(--tap-target));
+  position: fixed; z-index: 20; height: fit-content; box-sizing: border-box;
+  background: rgb(20 20 22 / 96%); color: #e5e5ea; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   display: flex; flex-direction: column; min-width: 0; overscroll-behavior: contain;
-  border: 1px solid #ffffff21; border-radius: 16px; overflow: hidden; box-shadow: 0 12px 32px rgb(0 0 0 / 38%);
+  border: 1px solid #ffffff14; border-radius: 16px; overflow: hidden; box-shadow: 0 24px 60px #0009;
+  transform-origin: top center;
+}
+:is(.player-drawer, .choice-panel[data-player])[data-side=above] { transform-origin: bottom center; }
+@media (pointer: coarse) {
+  .player-drawer, .choice-panel[open][data-player] { --control-height: 44px; }
 }
 .player-drawer[data-player-drawer=closed] { visibility: hidden; pointer-events: none; opacity: 0; }
-.player-drawer-title { display: flex; flex: none; align-items: center; gap: 0; padding: 0 var(--mm-space-xs); min-height: var(--menu-heading-height); touch-action: none; }
+.player-drawer-title { display: flex; flex: none; align-items: center; gap: 0; padding: 0 var(--mm-space-xs);
+  min-height: 40px; touch-action: none; border-bottom: 1px solid #ffffff14; }
 .player-drawer:focus { outline: none; }
 .player-drawer[data-menu=quality] > .player-drawer-title:has(h2:first-child) { display: none; }
-@media (orientation: landscape) and (max-height: 540px) {
-  .player-drawer:is([data-menu=settings],[data-menu=tracks]) > .player-drawer-title:has(h2:first-child) { display: none; }
-  .player-drawer[data-menu=settings] > [data-group=settings] { padding-block-start: var(--menu-padding); }
-  .player-drawer[data-menu=tracks] .track-group .track-delay { gap: 0; }
-}
-.player-drawer-title h2 { flex: 1; font-size: 15px; font-weight: 600; margin: 0 var(--mm-space-xs); line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
+.player-drawer-title h2 { flex: 1; font-size: 14px; font-weight: 600; margin: 0 var(--mm-space-xs); line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
 .player-drawer-title h2:first-child { margin-inline-start: calc(var(--menu-inset) - var(--mm-space-xs)); }
 .player-drawer-title .resize-panel { display: none; }
 .player-drawer > [data-group] { flex: 0 1 auto; min-height: 0; padding: var(--menu-padding) var(--menu-inset); font-size: 14px; line-height: 1.4; overflow: auto; overscroll-behavior: contain; }
-.player-drawer:not([data-menu=quality]) > [data-group] { padding-block-start: 0; }
+.player-drawer > [data-group] { padding-block-start: 8px; scrollbar-width: thin; scrollbar-color: #ffffff40 transparent; }
 .player-drawer > [hidden] { display: none; }
 .player-drawer fieldset { border: none; padding: 0; min-width: 0; }
 .player-drawer .audio-options, .player-drawer .native-tracks fieldset { flex-direction: column; align-items: stretch; gap: var(--mm-space-sm); margin: 0 0 var(--mm-space-sm); }
 .player-drawer .choice-menu { max-width: 100%; }
 .player-drawer .choice-trigger { width: 100%; }
 .player-drawer .choice-trigger > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* The modal list lives in the top layer. Fade out the underlying controls
-   instead of stacking two overlapping menus on a short screen. */
-:is(.stage,.native-stage):has(.choice-panel[open][data-player]:is([data-side=end],[data-sheet=true])) > :is(.player-strip,.controls,.player-drawer,.center-transport) {
-  opacity: 0;
+/* Present the next list in place of its parent, leaving the picture and OSD visible. */
+.player-drawer:has(.choice-panel[open][data-player]) { opacity: 0; animation: none; }
+.choice-panel[data-player]::backdrop { background: transparent; }
+.choice-panel[open][data-player=submenu] .choice-heading {
+  display: flex; flex: none; align-items: center; padding-inline: 16px; min-height: 40px;
+  font-size: 14px; border-block-end: 1px solid #ffffff14;
 }
-.choice-panel[open][data-player]:is([data-grid],[data-side=end]) {
-  color: #f5f5f7; background: #141416fa;
+.choice-panel[open][data-player] .choice-list {
+  padding: 8px 10px 10px; scrollbar-width: thin; scrollbar-color: #ffffff40 transparent;
 }
-.choice-panel[open][data-side=end] {
-  height: 100%; padding: max(env(safe-area-inset-top), var(--host-top, 0px)) max(env(safe-area-inset-right), var(--host-right, 0px))
-    max(env(safe-area-inset-bottom), var(--host-bottom, 0px)) max(env(safe-area-inset-left), var(--host-left, 0px));
-  border: 0; border-inline-start: 1px solid var(--mm-hairline); border-radius: 0;
+.choice-panel[open][data-player] .choice-list button {
+  min-height: var(--control-height); font-size: 14px; line-height: 1.35;
+  padding: 6px 10px; border-radius: 8px; font-variant-numeric: tabular-nums;
 }
-.choice-panel[data-player]:is([data-side=end],[data-sheet=true])::backdrop { background: rgb(0 0 0 / 32%); }
-.choice-panel[data-side=end] .choice-heading {
-  display: flex; flex: none; align-items: center; padding-inline: var(--menu-inset);
-  min-height: 48px; font-size: 15px; border-block-end: 1px solid var(--mm-hairline);
-}
-.choice-panel[data-side=end] .choice-list button { min-height: 48px; }
-.choice-panel[data-grid] .choice-list {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 8px;
-}
-.choice-panel[open][data-grid] .choice-list button {
-  position: relative; min-height: 44px; padding-inline: 4px; border-radius: 10px;
-  font-variant-numeric: tabular-nums; font-weight: 550; background: #ffffff0d;
-}
-.choice-panel[data-grid] .choice-option-lead { justify-content: center; }
-.choice-panel[data-grid] .choice-list button[aria-selected=false]:is(:hover:enabled,:focus-visible) { background: #ffffff24; }
-.choice-panel[open][data-grid] .choice-list button[aria-selected=true] { color: #141416; background: #f5f5f7; }
-.choice-panel[data-grid] .choice-list button[aria-selected=true] > svg {
-  position: absolute; inset-inline-end: 4px; width: 13px;
+.choice-panel[open][data-player] .choice-list button[aria-selected=true] { color: #fff; font-weight: 600; background: #ffffff16; }
+.choice-panel[open][data-player] .choice-list button:is(:hover:enabled,:focus-visible) { background: #ffffff24; }
+.choice-panel[data-player] .choice-option-sub { color: #b6b6bf; }
+.choice-panel[data-player] .choice-list button > svg { flex: none; }
+@media (pointer: coarse) {
+  .choice-panel[open][data-player=submenu] .choice-list button { min-height: 48px; }
 }
 .player-drawer .danmaku-panel { min-width: 0; max-width: 100%; }
 .player-drawer .native-tracks fieldset, .player-drawer fieldset.audio-options { display: flex; }
@@ -100,22 +92,10 @@
 .player-drawer fieldset.audio-options:last-child { margin-block-end: 0; }
 .player-drawer[data-menu=tracks] > [data-group=tracks] { padding-block-start: var(--mm-space-xs); }
 .player-drawer[data-menu=tracks] { container: tracks / inline-size; }
-@media (orientation: landscape) and (max-height: 540px) {
-  @container tracks (306px <= width < 488px) {
-    .player-drawer .track-delay {
-      grid-template-columns: minmax(0, 1fr) minmax(182px, 62%); align-items: center;
-    }
-    .player-drawer .track-delay .error { grid-column: 1 / -1; }
-    .player-drawer fieldset.track-group { margin-block-end: 6px; gap: 4px; }
-  }
-}
-@container tracks (min-width: 488px) {
-  .player-drawer > [data-group=tracks]:not([hidden]), .player-drawer .native-tracks fieldset {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--mm-space-md);
-  }
-  .player-drawer :is([data-group=tracks], .native-tracks fieldset) > :not(.track-group) { grid-column: 1 / -1; }
-  .player-drawer fieldset.track-group { margin: 0; }
-  .player-drawer .track-group .track-delay { margin-block-start: auto; }
+@container tracks (min-width: 306px) {
+  .player-drawer .track-delay { grid-template-columns: minmax(0, 1fr) minmax(182px, 62%); align-items: center; gap: 4px; }
+  .player-drawer .track-delay .error { grid-column: 1 / -1; }
+  .player-drawer fieldset.track-group { margin-block-end: 6px; gap: 4px; }
 }
 .player-drawer .native-tracks .choice-trigger { flex: 1; }
 .player-drawer .track-delay-actions { gap: 5px; width: 100%; }
@@ -157,7 +137,7 @@
   .player-drawer-title .resize-panel { display: grid; }
 }
 @media (prefers-reduced-motion:no-preference) {
-  .player-drawer[data-player-drawer=open] { animation: player-menu-in 140ms ease-out; }
+  .player-drawer[data-player-drawer=open]:not(:has(dialog[open])), .choice-panel[open][data-player] { animation: player-menu-in 140ms ease-out; }
   @keyframes player-menu-in { from { opacity: 0; } to { opacity: 1; } }
   .inactive .player-strip { transition: opacity var(--overlay-fade,500ms) ease-in-out; }
 }

@@ -4,6 +4,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { TransportProps } from './transport';
 import { brightnessControl } from './window-appearance';
+import { skipSeconds, swipeSeconds } from '../../../packages/plugins/player-osd.mjs';
 
 interface Touch {
   id: number;
@@ -37,11 +38,15 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
   const t = useMessages();
   const [locked, setLocked] = useState(false);
   const [hint, setHint] = useState('');
+  const [pictureLight, setPictureLight] = useState(100);
+  const skipButton = useRef<((seconds: number) => void) | null>(null);
   const source = props.mediaId ?? props.video;
   const unlock = () => { setLocked(false); latest.current.wake(); };
   useBackAction('drawer', locked ? unlock : undefined);
   useLayoutEffect(() => { latest.current = props; });
-  useLayoutEffect(() => { setLocked(false); }, [source]);
+  useLayoutEffect(() => { setLocked(false); setPictureLight(100); }, [source]);
+  const light = useRef(100);
+  useLayoutEffect(() => { light.current = pictureLight; }, [pictureLight]);
   const brightness = useMemo(() => brightnessControl(), [source]);
   useLayoutEffect(() => () => brightness.release(), [brightness]);
   useLayoutEffect(() => {
@@ -92,6 +97,7 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       current.onSeek(target);
       if (target < base) current.onSkipBack?.(base - target);
     }
+    skipButton.current = skip;
     function tap(event: PointerEvent, box: DOMRect) {
       const { clientX: x, clientY: y } = event;
       const now = performance.now(), zone = zoneAt(x, box);
@@ -101,7 +107,7 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
         current.wake();
         if (zone === 1) current.onToggle();
         else {
-          skip(zone === 0 ? -(current.settings?.skipBackSeconds ?? 10) : current.settings?.skipForwardSeconds ?? 30);
+          skip(zone === 0 ? -skipSeconds : skipSeconds);
           if (valid(current)) last = { x, y, time: now, zone };
         }
         return;
@@ -127,7 +133,10 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       window.clearTimeout(mouseTimer);
       mouseStart = undefined;
       if (down && down.id !== event.pointerId) cancel();
-      else if (!picture(stage, event)) { clearTap(); step = undefined; }
+      else if (!picture(stage, event)) {
+        clearTap();
+        if (!(event.target instanceof Element && event.target.closest('.transport-skip'))) step = undefined;
+      }
     }, { capture: true, signal });
     stage.addEventListener('pointerdown', event => {
       if (event.pointerType === 'mouse' || event.button !== 0 || !event.isPrimary || down || !picture(stage, event)) return;
@@ -139,12 +148,12 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       event.preventDefault();
       stage.setPointerCapture(event.pointerId);
       down = { id: event.pointerId, x, y, bounds, origin: current.state.time,
-        volume: levels?.volume === undefined ? undefined : levels.muted ? 0 : levels.volume, brightness: brightness.read() };
+        volume: levels?.volume === undefined ? undefined : levels.muted ? 0 : levels.volume, brightness: brightness.read() ?? light.current };
       holdTimer = window.setTimeout(() => {
         const { state, levels } = latest.current;
         if (!down || down.moved || state.paused || state.ended || document.hidden) return;
         down.release = levels?.hold();
-        if (down.release) { clearTap(); feedback(levels!.read().rate + '×'); }
+        if (down.release) { clearTap(); feedback(''); }
       }, 400);
     }, { signal });
     function move(event: PointerEvent) {
@@ -166,14 +175,17 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
         if (!valid(current) || !Number.isFinite(touch.origin)) return;
         const { duration } = current.state;
         const direction = getComputedStyle(stage!).direction === 'rtl' ? -1 : 1;
-        const delta = direction * dx / touch.bounds.width * Math.min(120, duration * .2);
+        const delta = swipeSeconds(direction * dx / touch.bounds.width, duration, current.immersive);
         touch.seek = clamp(touch.origin + delta, duration);
-        feedback(formatPlaybackTime(touch.seek) + ' / ' + formatPlaybackTime(duration));
+        const change = Math.round(touch.seek - touch.origin);
+        feedback((change < 0 ? '−' : '+') + formatPlaybackTime(Math.abs(change)) + '  ·  ' +
+          formatPlaybackTime(touch.seek) + ' / ' + formatPlaybackTime(duration));
       } else {
         const base = touch[touch.axis];
         if (base === undefined) return;
         const next = Math.round(clamp(base + 200 * dy / touch.bounds.height, 100));
-        if (touch.axis === 'brightness') brightness.write(next);
+        if (touch.axis === 'brightness' && brightness.read() === undefined) setPictureLight(next);
+        else if (touch.axis === 'brightness') brightness.write(next);
         else void current.levels?.volume(next);
         feedback(t(touch.axis === 'brightness' ? 'player:brightness' : 'player:volume') + ' ' + next + '%');
       }
@@ -189,7 +201,10 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       down = undefined;
       if (touch.release) { touch.release(); feedback(''); }
       else if (touch.moved) {
-        if (touch.seek !== undefined && valid(latest.current)) latest.current.onSeek(touch.seek);
+        if (touch.seek !== undefined && valid(latest.current)) {
+          latest.current.onSeek(touch.seek);
+          if (touch.seek < touch.origin) latest.current.onSkipBack?.(touch.origin - touch.seek);
+        }
         feedback('');
       } else tap(event, touch.bounds);
     }, { signal });
@@ -224,7 +239,7 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
     window.addEventListener('blur', cancel, { signal });
     window.addEventListener('pagehide', cancel, { signal });
     document.addEventListener('visibilitychange', cancel, { signal });
-    return () => { events.abort(); cancel(); };
+    return () => { skipButton.current = null; events.abort(); cancel(); };
   }, [toolbar, source, props.levels, locked, t, brightness]);
-  return { locked, lock: () => setLocked(true), unlock, hint };
+  return { locked, lock: () => setLocked(true), unlock, hint, pictureLight, skip: (seconds: number) => skipButton.current?.(seconds) };
 }

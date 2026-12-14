@@ -72,7 +72,7 @@ export async function openPanel(page, group) {
   }
   if (!await current.isVisible()) {
     const control = key => page.locator(':is(.player-strip, .transport-menus) [data-panel="' + key + '"]');
-    await control(group).waitFor({ state: 'attached' });
+    await control(group === 'effects' ? 'settings' : group).waitFor({ state: 'attached' });
     const direct = await control(group).isVisible();
     const button = control(direct ? group : 'settings');
     await button.focus();

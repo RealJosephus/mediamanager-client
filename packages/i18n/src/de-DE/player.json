@@ -207,6 +207,7 @@
   "mute": "Stummschalten",
   "volume": "Player-Lautstärke",
   "playbackSpeed": "Wiedergabetempo",
+  "speedBoost": "Beschleunigte Wiedergabe",
   "levelFailed": "Der Player konnte diese Einstellung nicht übernehmen.",
   "lockControls": "Steuerung sperren",
   "unlockControls": "Steuerung entsperren",

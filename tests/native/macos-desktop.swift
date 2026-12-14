@@ -95,7 +95,7 @@ if !application.isActive {
     send(.leftMouseUp, titleBar)
 }
 let _: Bool = try wait("frontmost playback window") { application.isActive ? true : nil }
-click(opened.frame, x: 36)
+click(opened.frame, x: 80)
 let _: Window = try wait("pause") {
     guard let w = current(), w.title.contains("(Paused)") else { return nil }
     return w
@@ -150,7 +150,7 @@ let stopped: Window = try wait("stop") {
     if w.title == "MediaManager" { return w }
     // AppKit can restore the frame before the Space transition starts accepting clicks.
     if w.frame.size == restored.frame.size && w.title.contains("(Paused)") && Date().timeIntervalSince(lastStopClick) > 1 {
-        if application.isActive { click(w.frame, x: 80) }
+        if application.isActive { click(w.frame, x: 34, offset: w.frame.height - 44) }
         else { _ = application.activate(options: []) }
         lastStopClick = Date()
     }

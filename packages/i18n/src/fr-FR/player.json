@@ -207,6 +207,7 @@
   "mute": "Couper le son",
   "volume": "Volume du lecteur",
   "playbackSpeed": "Vitesse de lecture",
+  "speedBoost": "Lecture accélérée",
   "levelFailed": "Le lecteur n’a pas pu appliquer ce réglage.",
   "lockControls": "Verrouiller les commandes",
   "unlockControls": "Déverrouiller les commandes",

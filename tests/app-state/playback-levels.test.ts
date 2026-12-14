@@ -50,6 +50,20 @@ test('unsupported channels stay absent and rejected levels roll back to acknowle
   assert.deepEqual(control.saved(), { rate: 1, volume: 50, muted: false });
 });
 
+test('a speed hold follows the selected rate and restores the latest setting', async () => {
+  const control = playbackLevels({ rate: 1.25 }, 4, () => {});
+  const restore = control.hold()!;
+  assert.equal(control.read().rate, 2.5);
+  assert.ok(control.read().boosting);
+  await control.stepRate(.25);
+  assert.equal(control.read().rate, 3);
+  await control.update({ rate: 2.25 });
+  assert.equal(control.read().rate, 4);
+  restore();
+  assert.equal(control.read().rate, 2.25);
+  assert.ok(!control.read().boosting);
+});
+
 test('four times is the speed limit and holding at high speed never slows playback', async () => {
   const writes: number[] = [];
   const control = playbackLevels({ rate: 3.75 }, 5, (_, value) => { writes.push(value); });

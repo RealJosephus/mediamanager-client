@@ -813,7 +813,21 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const currentEpisodeIndex = movie && episodes ? episodes.findIndex(entry => entry.id === movie.id) : -1;
   const followingEpisode = currentEpisodeIndex >= 0 && episodes
     ? episodes.slice(currentEpisodeIndex + 1).find(entry => !entry.missing) : undefined;
+  const [nextAfter, setNextAfter] = useState<{ movie: LibraryMovie; result: NonNullable<Awaited<ReturnType<typeof nextPlayable>>> }>();
+  useEffect(() => {
+    const active = source.current;
+    if (!active || group || !playing || followingEpisode || movie?.type !== 'episode') return;
+    let current = true;
+    // At a season boundary or when opened from Continue Watching the local list is incomplete.
+    void nextPlayable(active.episodes, movie, series && episodes ? { detail: series, seasonId, episodes } : undefined)
+      .then(result => { if (current && result) setNextAfter({ movie, result }); })
+      .catch(() => { /* Keep playback usable when the server cannot list more episodes. */ });
+    return () => { current = false; };
+  }, [playing, movie, followingEpisode, episodes, series, seasonId, group]);
+  const knownNext = nextAfter?.movie === movie ? nextAfter?.result : undefined;
   const detailSlot = slots.find(slot => slot.slotId === (movie?.slotId ?? series?.slotId));
+  const openSyncPlay = movie?.slotId && !movie.missing && groupSlots.some(slot => slot.slotId === movie.slotId)
+    ? () => void run(async () => { await release.current?.(); return movie.slotId!; }, group ? sync.resume : sync.open) : undefined;
   function playbackSource(item: LibraryMovie | LibrarySeries) {
     if (!activeMergedEntry || activeMergedEntry.playableSources.length < 2) {
       return detailSlot && (mediaSlots.length > 1 || detailSlot.reportedServerName) &&
@@ -910,10 +924,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   function advance() {
     if (!movie) return;
     void run(async active => {
-      await release.current?.();
-      const next = await nextPlayable(active.episodes, movie, series && episodes ? { detail: series, seasonId, episodes } : undefined);
+      const next = knownNext ?? await nextPlayable(active.episodes, movie, series && episodes ? { detail: series, seasonId, episodes } : undefined);
       const detail = next ? await active.call('details', next.next.id, undefined, movie.slotId)
         : await active.call('details', movie.id, movie.versionId, movie.slotId);
+      await release.current?.();
       return { next, detail };
     }, ({ next, detail }) => {
       if (series && next) { setEpisodes(next.episodes); setSeasonId(next.seasonId); }
@@ -1410,7 +1424,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
               setError(undefined); setMovie(undefined); setActiveMergedEntry(undefined);
             });
           }}><Icon name="back" /><span>{t(backKey)}</span></button>
-          {followingEpisode && <button className="secondary" disabled={busy} onClick={() => {
+          {!playing && followingEpisode && <button className="secondary" disabled={busy} onClick={() => {
             void run(async active => {
               await release.current?.();
               return active.call('details', followingEpisode.id, undefined, series?.slotId ?? movie.slotId);
@@ -1418,6 +1432,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           }}>{t('library:nextEpisode')}</button>}
         </div>
         <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display} versionRecovery={versionMenu(true)}
+          seriesLogo={movie.type === 'episode' ? series?.logoUrl : undefined}
+          receiverServer={!group && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') ? home.sourceName(detailSlot) : undefined}
+          onNext={!group && movie.type === 'episode' && (followingEpisode || knownNext) ? advance : undefined}
+          onSyncPlay={openSyncPlay}
           release={release} disabled={busy || groupPlaying} playback={playback} autoplay={autoplay && !group} active={setPlaying} stopped={complete => {
             setAutoplay(false);
             if (complete && display?.autoplayNext && movie.type === 'episode' && (series || movie.seriesId)) { advance(); return; }
@@ -1430,12 +1448,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
               context={movie.type === 'episode' ? [movie.seriesName, detailEpisodeCode].filter(Boolean).join(' · ') : undefined}>
               <div className="detail-controls">
                 {action}
-                {!movie.missing && groupSlots.some(slot => slot.slotId === movie.slotId) && (group
+                {!playing && openSyncPlay && (group
                   ? <button className="secondary" disabled={busy || !!syncState?.pending || !!syncState?.awaiting}
                     onClick={() => void run(async () => { await release.current?.(); }, () => sync.enqueue(movie))}>
                     <Icon name="people" />{t('library:groupAdd', { name: movie.title })}</button>
-                  : <button className="secondary" disabled={busy}
-                    onClick={() => void run(async () => { await release.current?.(); return movie.slotId!; }, sync.open)}>{t('library:syncPlay')}</button>)}
+                  : <button className="secondary" disabled={busy} onClick={openSyncPlay}>{t('library:syncPlay')}</button>)}
                 <div className="detail-options">
                   {playbackSource(movie)}
                   {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>

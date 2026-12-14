@@ -4,6 +4,7 @@ import { formatPlaybackTime } from '@mediamanager/i18n';
 import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanager/app-state/library';
 import type { Preselection } from '@mediamanager/app-state/video';
 import type { openLibrarySource } from './library-source';
+import { skipSeconds } from '../../../packages/plugins/player-osd.mjs';
 import { Icon } from './icon';
 import { Modal } from './modal';
 import './device-playback.css';
@@ -20,11 +21,13 @@ export function DevicePlayback(props: Props) {
       title={localText('library:cast')} aria-label={localText('library:cast')} onClick={() => open(true)}>
       <Icon name="tv" size={20} />
     </button>
-    {opened && <DevicePanel {...props} close={() => open(false)} />}
+    {opened && <Modal title={localText('library:cast')} onCancel={() => open(false)} className="playback-devices">
+      <DevicePanel {...props} close={() => open(false)} />
+    </Modal>}
   </>;
 }
 
-function DevicePanel({ source, movie, server, resume, tracks, close }: Props & { close(): void }) {
+export function DevicePanel({ source, movie, server, resume, tracks, close }: Props & { close?(): void }) {
   const slot = movie.slotId!;
   const [devices, update] = useState<PlaybackDevice[]>();
   const [busy, setBusy] = useState(false);
@@ -70,7 +73,7 @@ function DevicePanel({ source, movie, server, resume, tracks, close }: Props & {
     }
   }
 
-  return <Modal title={localText('library:cast')} onCancel={close} className="playback-devices">
+  return <>
     <p><bdi>{movie.title}</bdi> · <bdi>{server}</bdi></p>
     <p>{localText('library:castHelp')}</p>
     <div role="status">{failed ? localText('library:deviceRefresh') : !devices ? localText('library:searchingDevices') :
@@ -96,9 +99,9 @@ function DevicePanel({ source, movie, server, resume, tracks, close }: Props & {
           </button>
           {current.canSeek && <>
             <button type="button" className="secondary" disabled={busy || failed}
-              onClick={() => void send(device, { type: 'seek', position: Math.max(0, current.position - 10) })}>{localText('player:backSeconds', { value: 10 })}</button>
+              onClick={() => void send(device, { type: 'seek', position: Math.max(0, current.position - skipSeconds) })}>{localText('player:backSeconds', { value: skipSeconds })}</button>
             <button type="button" className="secondary" disabled={busy || failed}
-              onClick={() => void send(device, { type: 'seek', position: Math.min(current.duration!, current.position + 30) })}>{localText('player:forwardThirty')}</button>
+              onClick={() => void send(device, { type: 'seek', position: Math.min(current.duration!, current.position + skipSeconds) })}>{localText('player:forwardSeconds', { value: skipSeconds })}</button>
           </>}
           <button className="secondary" type="button" disabled={busy || failed}
             onClick={() => void send(device, { type: 'stop' })}>{localText('library:stopCast')}</button>
@@ -107,7 +110,7 @@ function DevicePanel({ source, movie, server, resume, tracks, close }: Props & {
     })}
     <footer>
       <button type="button" className="secondary" disabled={busy} onClick={() => refresh(value => value + 1)}>{localText('library:refreshDevices')}</button>
-      <button type="button" className="secondary" onClick={close}>{localText('common:close')}</button>
+      {close && <button type="button" className="secondary" onClick={close}>{localText('common:close')}</button>}
     </footer>
-  </Modal>;
+  </>;
 }

@@ -109,7 +109,9 @@ function metadata(row, card, root) {
   }) : [];
   // An episode's Primary is normally a landscape still. Keep it as the thumbnail.
   const seriesPoster = card.kind === 'episode' ? image(root, card.seriesId, 'Primary', row.SeriesPrimaryImageTag, 560) : undefined;
-  return { posterUrl: seriesPoster ?? card.posterUrl, thumbUrl: card.thumbUrl, backdropUrl: card.backdropUrl, logoUrl: card.logoUrl,
+  const parentLogo = card.kind === 'episode' && !card.spoilerHidden && row.ParentLogoImageTag
+    ? image(root, row.ParentLogoItemId ?? card.seriesId, 'Logo', row.ParentLogoImageTag, 800) : undefined;
+  return { posterUrl: seriesPoster ?? card.posterUrl, thumbUrl: card.thumbUrl, backdropUrl: card.backdropUrl, logoUrl: card.logoUrl ?? parentLogo,
     spoilerHidden: card.spoilerHidden, missing: card.missing, contentRating: label(row.OfficialRating),
     communityRating: Number.isFinite(row.CommunityRating) ? row.CommunityRating : undefined,
     genres: Array.isArray(row.Genres) ? row.Genres.filter((/** @type {unknown} */ name) => !!label(name)) : [],

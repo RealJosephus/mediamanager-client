@@ -128,7 +128,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
   const chapters = item.spoilerHidden ? undefined : item.chapters.length ? item.chapters : player?.chapters;
   const panels = player && <PlayerPanels stage={stage} wake={wake} title={item.title} chapters={chapters}
     exitImmersive={immersive ? full : undefined}
-    exitPlayback={native ? back : undefined} time={state.time} seek={state.seekable !== false && state.duration > 0
+    exitPlayback={back} time={state.time} seek={state.seekable !== false && state.duration > 0
       ? seconds => void control(() => player.seek(seconds)) : undefined}
     settings={<>
       <StatisticsPanel read={player.statistics} source={t('library:downloads')} />
@@ -158,8 +158,9 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
         aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')} onClick={() => void start()}><Icon name="play" /></button>}
       {prompt && <SkipSegment prompt={prompt} />}
       {player && <Transport wake={wake} hide={player.nativeDisplay?.keepControlsVisible ? wake : hide} settings={item.playbackSettings} state={state} levels={player.levels} video={player.video} hidePreviews={item.spoilerHidden} chapters={chapters}
+        onPip={player.pictureInPicture ? () => void player.pictureInPicture?.().catch(() => setError(t('library:outputError'))) : undefined}
         immersive={immersive} onToggle={() => void control(() => state.paused ? player.play() : player.pause())}
-        onSeek={seconds => void control(() => player.seek(seconds))} onFull={full} onStop={back} stopInHeader={native} />}
+        onSeek={seconds => void control(() => player.seek(seconds))} onFull={full} onStop={back} />}
       {native && error && <p className="native-error" role="alert">{error}</p>}
     </section>
     {!native && error && <p className="error" role="alert">{error}</p>}

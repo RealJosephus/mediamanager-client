@@ -7,6 +7,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, useIdleControls } from './transport';
+import { PlayerIcon } from './icon';
 import { Brand } from './brand';
 import { StatisticsPanel } from './playback-statistics';
 import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferences';
@@ -177,11 +178,11 @@ export function NativePlayerApp() {
   const returnTitle = download ? error ? t('home:retry') : t('library:backToDownloads') : t('library:library');
   const returnButton = <button className={state.title ? 'panel-button' : 'secondary'} aria-label={returnTitle} title={returnTitle}
     disabled={switching} onClick={() => download ? void stopOrReturn() : void enterLibrary()}>
-    <Icon name={download ? 'back' : 'library'} />{!state.title && <span>{returnTitle}</span>}</button>;
+    <PlayerIcon name={download ? 'back' : 'library'} />{!state.title && <span>{returnTitle}</span>}</button>;
   const files = !download && <>
     <button className={state.title ? 'panel-button' : 'secondary'} aria-label={t('player:openFile')} title={t('player:openFile')}
       disabled={switching} onClick={() => void command('choose_file')}>
-      <Icon name="folder" />{!state.title && <span>{t('player:openFile')}</span>}</button>
+      <PlayerIcon name="folder" />{!state.title && <span>{t('player:openFile')}</span>}</button>
     {!state.title && <BookPicker select={setReading} disabled={switching} />}</>;
   const chooseNativeFile = async (audioOnly = false) => {
     setSwitching(true);
@@ -256,7 +257,7 @@ export function NativePlayerApp() {
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} leading={download ? undefined : returnButton}
       exitImmersive={immersive ? () => void full(false) : undefined}
-      exitPlayback={download ? () => void stopOrReturn() : undefined} files={files} chapters={media?.chapters}
+      exitPlayback={() => void stopOrReturn()} files={files} chapters={media?.chapters}
       quality={media?.manifest && <NativeDirectQuality key={media.revision} manifest={media.manifest} revision={media.revision} clock={state} />}
       time={state.time} seek={state.seekable !== false && state.duration > 0 ? seconds => void command('seek', { seconds }) : undefined}
       tracks={state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
@@ -275,19 +276,16 @@ export function NativePlayerApp() {
         saved={state.savedLayout} loading={state.layoutPending} spatialDepthAvailable={state.spatialDepthAvailable}
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
         enter={args => command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
-      settings={<>
-        <StatisticsPanel read={readNativeStatistics} />
-        {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>
-          {t('player:pictureInPicture')}</button>}
-      </>} /> : <header className="native-header"><Brand compact />
+      settings={<StatisticsPanel read={readNativeStatistics} />} /> : <header className="native-header"><Brand compact />
       {!download && catalog && <WorkspaceMenu direct catalog={catalog} disabled={switching} entries={entries}
         open={openWorkspace} onChange={setEntries} onError={setError} />}
       {returnButton}{files}
     </header>}
     {(error || state.notice) && <p className="native-error" role="alert">{error || headsetNotice(state.notice)}</p>}
     {state.title && <Transport wake={wake} hide={state.keepControlsVisible ? wake : hide} levels={levels} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
+      onPip={state.pictureInPictureAvailable ? () => void command('picture_in_picture') : undefined}
       chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
-      onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void stopOrReturn()} stopInHeader={!!download} />}
+      onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void stopOrReturn()} />}
   </main>}
   </ShellActionsProvider>;
 }

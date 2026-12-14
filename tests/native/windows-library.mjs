@@ -299,7 +299,7 @@ try {
   await pause.click();
   const speed = page.getByRole('button', { name: /^Playback speed / });
   await speed.click();
-  await page.getByRole('option', { name: '1.5×', exact: true }).click();
+  await page.getByRole('option', { name: '1.5x', exact: true }).click();
   await page.waitForFunction(async () => {
     const status = await window.__TAURI_INTERNALS__.invoke('playback_status');
     return status.paused && status.levels?.rate === 1.5;

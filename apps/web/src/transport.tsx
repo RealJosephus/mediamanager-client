@@ -53,7 +53,8 @@ export function useIdleControls(playingTitle: string | null | undefined) {
   return { stage, inactive: hidden || inactive, wake: show, hide };
 }
 
-import { Icon } from './icon';
+import { PlayerIcon as Icon } from './icon';
+import { boostCycle, rateLabel, skipSeconds } from '../../../packages/plugins/player-osd.mjs';
 export { Icon } from './icon';
 
 export interface TransportState {
@@ -69,11 +70,12 @@ export interface TransportProps extends TimelineProps {
   levels?: LevelController;
   state: TransportState;
   immersive: boolean;
-  stopInHeader?: boolean;
   wake(): void;
   onToggle(): void;
   onFull(): void;
   onStop(): void;
+  onNext?(): void;
+  onPip?(): void;
 }
 
 export function PlaybackOutput({ player, onError }: {
@@ -81,11 +83,10 @@ export function PlaybackOutput({ player, onError }: {
   onError(reason: unknown): void;
 }) {
   const t = useMessages();
-  const { systemFullscreen, pictureInPicture } = player;
-  if (!systemFullscreen && !pictureInPicture) return null;
+  const { systemFullscreen } = player;
+  if (!systemFullscreen) return null;
   return <fieldset className="audio-options"><legend>{t('player:output')}</legend>
     {systemFullscreen && <button onClick={() => void systemFullscreen().catch(onError)}>{t('player:systemFullscreen')}</button>}
-    {pictureInPicture && <button onClick={() => void pictureInPicture().catch(onError)}>{t('player:pictureInPicture')}</button>}
   </fieldset>;
 }
 
@@ -214,37 +215,39 @@ function useTransportKeys({ state, settings, levels, mediaId, video, chapters, o
   return toolbar;
 }
 
-function LevelControls({ controller, time, duration }: { controller?: LevelController; time: string; duration: string }) {
+function LevelControls({ controller }: { controller?: LevelController }) {
   const t = useMessages(), { rate, volume, muted, failed } = usePlaybackLevels(controller);
   const silent = !!muted || volume === 0;
   const effectiveVolume = muted ? 0 : (volume ?? 0);
   const muteLabel = t(silent ? 'player:unmute' : 'player:mute');
   return <>
-    {controller && muted !== undefined && <button aria-label={muteLabel} title={muteLabel} aria-keyshortcuts="M"
-      onClick={() => void controller.toggleMute()}><Icon name={silent ? 'mute' : 'volume'} size={24} /></button>}
-    {controller && volume !== undefined && <span className="mm-vol-wrap">
-      <input className="level-volume" type="range" min={0} max={100} step={1}
-        value={effectiveVolume} style={rangeFillStyle(effectiveVolume, 0, 100)}
-        aria-label={t('player:volume')} aria-valuetext={String(effectiveVolume) + '%'}
-        onKeyDown={event => {
-          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-          event.preventDefault();
-          void controller.volume(effectiveVolume + (event.key === 'ArrowUp' ? 5 : -5));
-        }}
-        onChange={event => void controller.volume(event.currentTarget.valueAsNumber)} />
-      <span className="mm-vol-pct" aria-hidden="true">{effectiveVolume}%</span>
+    {controller && (muted !== undefined || volume !== undefined) && <span className="mm-vol-group">
+      <button aria-label={muteLabel} aria-keyshortcuts="M" onClick={() => void controller.toggleMute()}>
+        <Icon name={silent ? 'mute' : 'volume'} size={24} />
+      </button>
+      {volume !== undefined && <span className="mm-vol-wrap">
+        <span className="mm-vol-pct" aria-hidden="true">{effectiveVolume}</span>
+        <input className="level-volume" type="range" min={0} max={100} step={1} aria-orientation="vertical"
+          value={effectiveVolume} style={rangeFillStyle(effectiveVolume, 0, 100)}
+          aria-label={t('player:volume')} aria-valuetext={String(effectiveVolume) + '%'}
+          onKeyDown={event => {
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+            event.preventDefault();
+            void controller.volume(effectiveVolume + (event.key === 'ArrowUp' ? 5 : -5));
+          }}
+          onChange={event => void controller.volume(event.currentTarget.valueAsNumber)} />
+      </span>}
     </span>}
-    <span className="time transport-clock" dir="ltr">{time}<span> / {duration}</span></span>
     <span className="transport-spacer" />
-    {controller && rate !== undefined && <ChoiceMenu<number> hideLabel compactGrid label={t('player:playbackSpeed')} value={rate}
-      choices={rateSteps(controller.maximum).map(value => ({ value, label: String(value) + '×' }))}
+    {controller && rate !== undefined && <ChoiceMenu<number> hideLabel label={t('player:playbackSpeed')} value={rate}
+      choices={rateSteps(controller.maximum).map(value => ({ value, label: rateLabel(value) }))}
       onChange={rate => void controller.update({ rate })} />}
     {failed && <span className="level-error" role="alert">{t('player:levelFailed')}</span>}
   </>;
 }
 
 export function Transport(props: TransportProps) {
-  const { state, immersive, onFull, onStop } = props;
+  const { state, immersive, onFull } = props;
   const source = props.mediaId ?? props.video;
   const requested = useRef<{ source: typeof source; paused: boolean } | null>(null);
   const [flash, setFlash] = useState<'play' | 'pause'>();
@@ -261,49 +264,59 @@ export function Transport(props: TransportProps) {
   }, [source, state.paused, state.ended]);
   const commands = { ...props, onToggle };
   const toolbar = useTransportKeys(commands);
-  const { locked, lock, unlock, hint } = useTransportGestures(toolbar, commands);
+  const { locked, lock, unlock, hint, pictureLight, skip } = useTransportGestures(toolbar, commands);
+  const { boosting, rate } = usePlaybackLevels(props.levels);
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
   const time = formatPlaybackTime(state.time), duration = formatPlaybackTime(state.duration > 0 ? state.duration : NaN);
   const canSeek = state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0;
   const nextChapter = canSeek && props.chapters?.find(chapter => chapter.start > state.time && chapter.start <= state.duration);
   function skipButton(forward: boolean) {
-    const seconds = forward ? props.settings?.skipForwardSeconds ?? 30 : props.settings?.skipBackSeconds ?? 10;
-    return <button aria-label={t(forward ? 'player:forwardSeconds' : 'player:backSeconds', { value: seconds })} onClick={() => {
-      const target = Math.min(state.duration, Math.max(0, state.time + (forward ? seconds : -seconds)));
-      props.onSeek(target);
-      if (target < state.time) props.onSkipBack?.(state.time - target);
-    }}><bdi>{forward ? '+' : '−'}{seconds}</bdi></button>;
+    const seconds = skipSeconds;
+    const label = t(forward ? 'player:forwardSeconds' : 'player:backSeconds', { value: seconds });
+    return <button className="transport-skip" data-direction={forward ? 'forward' : 'back'} aria-label={label} title={label}
+      onClick={() => skip(forward ? seconds : -seconds)}>
+      <svg viewBox="0 0 32 32" width="30" height="30" fill="currentColor" aria-hidden="true">
+        <path d="M17 1 9.5 6 17 11V7.5a9.5 9.5 0 1 1-9.17 5.57l-2.45-1.13A12.2 12.2 0 1 0 17 4.8Z" />
+        <text x="16" y="21.5" textAnchor="middle" fontSize="12" fontWeight="750">{seconds}</text>
+      </svg>
+    </button>;
   }
-  const stop = <button title={t('player:stop')} aria-label={t('player:stop')} aria-keyshortcuts="MediaStop" onClick={onStop}><Icon name="stop" size={21} /></button>;
   return <>
+    {pictureLight < 100 && <div className="picture-dimmer" aria-hidden="true" style={{ opacity: (100 - pictureLight) / 100 }} />}
     {flash && <div key={flash} className="playback-flash" data-action={flash} hidden={locked || !!hint}
       aria-hidden="true" onAnimationEnd={() => setFlash(undefined)}><Icon name={flash} size={48} /></div>}
     {hint && <output className="transport-feedback" dir="auto">{hint}</output>}
-    {!hint && !locked && <div className="center-transport" role="group" aria-label={t('player:mediaPlayer')}>
+    {boosting && rate && !locked && !state.paused && !state.ended &&
+      <output className="playback-boost" style={{ '--boost-cycle': boostCycle(rate) } as React.CSSProperties}>
+        <span>{t('player:speedBoost')}</span><b className="sr-only"> {rateLabel(rate)}</b>
+      </output>}
+    {!locked && <div className="center-transport" role="group" aria-label={t('player:mediaPlayer')}>
       {canSeek && skipButton(false)}
       <button className="picture-play" aria-label={t(state.ended ? 'player:replayVideo' : state.paused ? 'player:playVideo' : 'player:pauseVideo')} onClick={onToggle}>
         <Icon name={state.paused || state.ended ? 'play' : 'pause'} size={32} /></button>
       {canSeek && skipButton(true)}
     </div>}
     {locked && <div className="locked-actions">
-      <button aria-label={t('player:unlockControls')} title={t('player:unlockControls')} onClick={unlock}><Icon name="unlock" size={24} /></button>
-      {stop}
+      <button onClick={unlock}><Icon name="unlock" size={20} />{t('player:unlockControls')}</button>
     </div>}
     <div className="controls" ref={toolbar}>
     <div className="timeline-row">
-      <span className="time">{time}</span>
+      <span className="time" dir="ltr">{time}{state.duration > 0 && <span> / {duration}</span>}</span>
       <TimelineScrubber {...props} />
-      <span className="time">{duration}</span>
     </div>
     <div className="transport-row">
-    <button title={playLabel} aria-label={playLabel} aria-keyshortcuts="Space K MediaPlayPause" onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} size={24} /></button>
-    {(!props.stopInHeader || immersive) && stop}
-    {nextChapter && <button className="next-chapter" aria-label={t('player:nextChapter')} title={t('player:nextChapter')}
+    {canSeek && skipButton(false)}
+    <button title={playLabel} aria-label={playLabel} aria-keyshortcuts="Space K MediaPlayPause" onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} size={27} /></button>
+    {canSeek && skipButton(true)}
+    {props.onNext ? <button className="next-episode" aria-label={t('library:nextEpisode')} title={t('library:nextEpisode')}
+      onClick={props.onNext}><Icon name="next" size={23} /></button> : nextChapter && <button className="next-chapter" aria-label={t('player:nextChapter')} title={t('player:nextChapter')}
       aria-keyshortcuts="PageUp" onClick={() => props.onSeek(nextChapter.start)}><Icon name="next" /></button>}
-    <LevelControls controller={props.levels} time={time} duration={duration} />
+    <LevelControls controller={props.levels} />
     <span className="transport-menus" />
-    {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')} title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={24} /></button>}
+    {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')} title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={20} /></button>}
+    {props.onPip && <button className="picture-in-picture" title={t('player:pictureInPicture')} aria-label={t('player:pictureInPicture')}
+      onClick={props.onPip}><Icon name="pip" size={24} /></button>}
     <button title={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} aria-keyshortcuts="F" aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
     </div>
   </div></>;

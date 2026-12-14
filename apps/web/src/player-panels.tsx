@@ -5,10 +5,9 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
   type ReactNode, type RefObject } from 'react';
-import { Icon } from './icon';
+import { PlayerIcon as Icon } from './icon';
 import { createPortal } from 'react-dom';
 import { anchorPanel } from './anchored-panel';
-import { visibleHeight } from './window-appearance';
 import './player-panels.css';
 
 type Stage = RefObject<HTMLElement | null>;
@@ -34,12 +33,13 @@ export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void, ownSt
 }
 
 const icons = { tracks: 'subtitles', comments: 'comments', effects: 'shader', headset: 'vr-headset', quality: 'quality',
-  queue: 'list-tree', settings: 'settings' } satisfies Record<string, IconName>;
+  queue: 'list-tree', settings: 'settings', room: 'people', cast: 'tv' } satisfies Record<string, IconName>;
 type Group = keyof typeof icons;
 const order = Object.keys(icons) as Group[];
 type Props = Partial<Record<Group, ReactNode>> & {
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
   chapters?: readonly PlaybackChapter[]; time: number; seek?(seconds: number): void;
+  logo?: string; episode?: string; onSyncPlay?(): void;
 };
 
 function ChapterList({ chapters, time, jump }: {
@@ -59,9 +59,11 @@ function ChapterList({ chapters, time, jump }: {
 export function PlayerPanels(props: Props) {
   const { stage, title, exitPlayback, exitImmersive, files, wake, chapters, seek, time } = props;
   const t = useMessages();
-  const labels = { tracks: t('player:audioAndSubtitles'), comments: t('danmaku:title'), effects: t('player:effects'),
+  const labels = { cast: t('library:cast'), room: t('library:syncPlay'), tracks: t('player:audioAndSubtitles'), comments: t('danmaku:title'), effects: t('player:effects'),
     headset: t('vr:headsetPlayback'), quality: t('library:quality'), queue: t('player:chaptersAndQueue'), settings: t('player:playbackSettings') };
   const id = useId();
+  const [failedLogo, setFailedLogo] = useState<string>();
+  const hasCast = !!props.cast;
   const [active, setActive] = useState<Group>();
   const [expanded, setExpanded] = useState(false);
   const [fromDirectory, setFromDirectory] = useState(false);
@@ -109,7 +111,7 @@ export function PlayerPanels(props: Props) {
     mounted.observe(host, { childList: true });
     locateTransport();
     const refresh = () => {
-      const current = order.filter(key => key === 'settings' ||
+      const current = order.filter(key => key === 'cast' ? hasCast : key === 'settings' ||
         Boolean(panel.querySelector('[data-group="' + key + '"]')?.childElementCount));
       setAvailable(old => old.join() === current.join() ? old : current);
     };
@@ -134,7 +136,7 @@ export function PlayerPanels(props: Props) {
       size.disconnect();
       host.removeAttribute('data-short-picture');
     };
-  }, [stage]);
+  }, [stage, hasCast]);
   useLayoutEffect(() => {
     const bar = transport?.closest('.controls');
     if (!bar) return;
@@ -173,20 +175,8 @@ export function PlayerPanels(props: Props) {
     const trigger = preferred && preferred.getClientRects().length ? preferred : fallback;
     if (!trigger) return;
     opener.current = trigger;
-    const bar = trigger.closest<HTMLElement>('.controls');
-    const byHeader = bar && active === 'tracks' && visibleHeight(window) <= 480 && host.clientWidth >= 520;
-    return anchorPanel(node, byHeader ? header.current! : bar ?? trigger, {
-      above: !!bar && !byHeader, fallback,
-      width: () => {
-        if (active === 'tracks' && visibleHeight(window) <= 480 && host.clientWidth >= 520 &&
-            node.querySelectorAll('[data-group=tracks] .track-group .track-delay').length > 1) return 528;
-        return active === 'headset' || active === 'comments' ? 384 : 344;
-      },
-      align: 'end',
-      boundary: host, minBoundaryHeight: 250,
-      preferBelowBoundary: host.classList.contains('stage') && navigator.maxTouchPoints > 0,
-      height: expanded ? undefined : () => Math.max(240, visibleHeight(window) * .64),
-    });
+    const width = active === 'quality' ? 248 : active === 'settings' || active === 'queue' ? 288 : 328;
+    return anchorPanel(node, trigger, { player: host, width, height: expanded ? undefined : 368 });
   }, [active, expanded, stage, transport, available, wide]);
   useLayoutEffect(() => {
     if (!active) return;
@@ -205,7 +195,8 @@ export function PlayerPanels(props: Props) {
     const host = stage.current!;
     // Keep commands on the tool strip usable and consume the first tap on the picture.
     function outside(event: PointerEvent) {
-      const target = event.target;
+      // Touch hit testing can snap a tap in the narrow outside margin into the menu.
+      const target = event.pointerType === 'touch' ? document.elementFromPoint(event.clientX, event.clientY) : event.target;
       if (!(target instanceof Element) || drawer.current?.contains(target) ||
           target.closest('dialog[open]') && !target.closest('dialog[open]')?.contains(host) ||
           target.closest('.player-tools, .transport-menus')) return;
@@ -231,17 +222,27 @@ export function PlayerPanels(props: Props) {
   return <StageContext.Provider value={stage}>
     {/* Keep the strip identifiable in a newly attached WebView accessibility tree,
         including when the visible title is truncated on a phone. */}
-    <header className="player-strip native-header" ref={header} role="group" aria-labelledby={id + '-title'}>
+    <header className="player-strip native-header" ref={header} role="group" aria-label={title}>
       {exitImmersive ? <button className="panel-button" aria-label={t('library:musicBack')} title={t('player:exitImmersive')}
         aria-description={t('player:exitImmersive')} onClick={exitImmersive}><Icon name="back" size={24} /></button> : <>
-        {props.leading}
         {exitPlayback && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
           aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>}
       </>}
-      <h1 id={id + '-title'} title={title} dir="auto">{title}</h1>
+      <span className="osd-brand">
+        {props.logo && props.logo !== failedLogo && <img alt="" src={props.logo} decoding="async" referrerPolicy="no-referrer"
+          onError={() => setFailedLogo(props.logo)} />}
+      </span>
+      {!transport && <h1 title={title} dir="auto">{title}</h1>}
+      {!exitImmersive && props.leading}
       {files}
-      <div className="player-tools">{available.filter(group => !atBottom(group)).map(button)}</div>
+      {props.onSyncPlay && <button className="panel-button" aria-label={labels.room} title={labels.room}
+        aria-haspopup="dialog" onClick={props.onSyncPlay}><Icon name="people" size={23} /></button>}
+      <div className="player-tools">{available.filter(group => group !== 'effects' && !atBottom(group)).map(button)}</div>
     </header>
+    {transport && createPortal(<div className="osd-title">
+      <h1 title={title} dir="auto">{title}</h1>
+      {props.episode && <bdi>{props.episode}</bdi>}
+    </div>, transport.closest('.controls')!)}
     {transport && createPortal((['queue', 'quality', 'tracks', 'settings'] as const)
       .filter(group => atBottom(group) && available.includes(group)).map(button), transport)}
     <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={labels[active ?? 'settings']}
@@ -270,7 +271,7 @@ export function PlayerPanels(props: Props) {
             <Icon name="chevron-right" size={16} /></button>)}</div>}
         {group === 'queue' && seek && !!chapters?.length && <ChapterList chapters={chapters} time={time}
           jump={seconds => { close(); seek(seconds); }} />}
-        {props[group]}
+        {(group !== 'cast' || active === 'cast') && props[group]}
       </div>)}
     </section>
   </StageContext.Provider>;

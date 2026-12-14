@@ -1,5 +1,7 @@
 // Columns follow the language order in page-language.mjs.
 export default {
+  "Speed boost": ["Speed boost", "倍速播放中", "倍速播放中", "倍速播放中", "倍速再生中", "배속 재생 중", "Beschleunigte Wiedergabe", "Lecture accélérée", "Reproducción acelerada", "تشغيل سريع", "ניגון מואץ"],
+  "Picture in picture": ["Picture in picture", "画中画", "畫中畫", "畫中畫", "ピクチャーインピクチャー", "화면 속 화면", "Bild im Bild", "Image dans l’image", "Imagen en imagen", "صورة داخل صورة", "תמונה בתוך תמונה"],
   "Video controls": ["Video controls", "视频控件", "影片控制項", "影片控制項", "動画の操作", "동영상 컨트롤", "Videosteuerung", "Commandes vidéo", "Controles de vídeo", "عناصر تحكم الفيديو", "פקדי וידאו"],
   "Close": ["Close", "关闭", "關閉", "關閉", "閉じる", "닫기", "Schließen", "Fermer", "Cerrar", "إغلاق", "סגירה"],
   "Unlock controls": ["Unlock controls", "解锁控件", "解鎖控制項", "解鎖控制項", "操作ロックを解除", "컨트롤 잠금 해제", "Steuerung entsperren", "Déverrouiller les commandes", "Desbloquear controles", "فتح قفل عناصر التحكم", "ביטול נעילת הפקדים"],

@@ -207,6 +207,7 @@
   "mute": "ミュート",
   "volume": "プレーヤーの音量",
   "playbackSpeed": "再生速度",
+  "speedBoost": "倍速再生中",
   "levelFailed": "プレーヤーにこの設定を適用できませんでした。",
   "lockControls": "操作をロック",
   "unlockControls": "操作ロックを解除",

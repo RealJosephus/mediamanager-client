@@ -207,6 +207,7 @@
   "mute": "Mute",
   "volume": "Player volume",
   "playbackSpeed": "Playback speed",
+  "speedBoost": "Speed boost",
   "levelFailed": "The player could not apply this setting.",
   "lockControls": "Lock controls",
   "unlockControls": "Unlock controls",

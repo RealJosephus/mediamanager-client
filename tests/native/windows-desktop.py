@@ -84,7 +84,7 @@ try:
     window = wait("React title update", lambda: find(None, fixture.name + " | MediaManager"))
     activate(window)
     green = wait("Green video through WebView2", color)
-    click(left=36)
+    click(left=80)
     wait("Pause via WebView2", lambda: find(None, fixture.name + " (Paused) | MediaManager") == window)
     assert position(window, None, 45, 50, 660, 425, 0x0004)
     resized = wait("Resized video", lambda: geometry()[2:] if 600 <= geometry()[2] <= 660 and color() else None)
@@ -95,7 +95,7 @@ try:
     key(0x1B, 0, 0, 0)
     key(0x1B, 0, 2, 0)
     wait("Restored window", lambda: geometry()[2:] == resized)
-    click(left=80)
+    click(left=34, offset=geometry()[3] - 34)
     wait("Stopped playback", lambda: find(None, "MediaManager") == window)
     print(json.dumps({"green": green, "afterSeek": magenta, "resized": resized, "fullscreen": True, "stopped": True}))
 finally:

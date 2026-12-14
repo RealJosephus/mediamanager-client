@@ -207,6 +207,7 @@
   "mute": "음소거",
   "volume": "플레이어 음량",
   "playbackSpeed": "재생 속도",
+  "speedBoost": "배속 재생 중",
   "levelFailed": "플레이어에서 이 설정을 적용하지 못했습니다.",
   "lockControls": "컨트롤 잠금",
   "unlockControls": "컨트롤 잠금 해제",

@@ -1,4 +1,5 @@
 import { tr } from './page-language.mjs';
+import { skipSeconds, swipeSeconds } from './player-osd.mjs';
 const clamp = (n, max = 1) => Math.min(max, Math.max(0, n));
 
 // A pending gesture never changes the playback position. A single release
@@ -13,7 +14,7 @@ export function gestures(surface, video, controls, signal) {
     if (speed === undefined) return false;
     try { video.playbackRate = speed; } catch {}
     speed = undefined;
-    hint('');
+    controls.boost(false);
     return true;
   }
   function startHold() {
@@ -22,9 +23,9 @@ export function gestures(surface, video, controls, signal) {
       if (video.paused || controls.locked() || !controls.seekable()) return;
       const before = video.playbackRate;
       try {
-        const held = Math.max(2, before);
+        const held = Math.min(before * 2, 4);
         video.playbackRate = held;
-        if (video.playbackRate === held) { speed = before; hint(held + '×'); }
+        if (video.playbackRate === held) { speed = before; hint(''); controls.boost(true); }
       } catch {}
     }, 400);
   }
@@ -43,7 +44,7 @@ export function gestures(surface, video, controls, signal) {
       cancelTap();
       if (pointerType === 'mouse') fullscreen();
       else if (zone === 1) toggle();
-      else if (controls.seekable()) step(zone === 0 ? -10 : 10);
+      else if (controls.seekable()) step(zone === 0 ? -skipSeconds : skipSeconds);
       return;
     }
     cancelTap();
@@ -86,8 +87,10 @@ export function gestures(surface, video, controls, signal) {
     wake();
     if (down.axis === 'time') {
       if (!controls.seekable()) return;
-      down.preview = clamp(down.position + dx / box.width * Math.min(120, video.duration / 5), video.duration);
-      hint(clock(down.preview) + ' / ' + clock(video.duration));
+      const direction = getComputedStyle(surface).direction === 'rtl' ? -1 : 1;
+      down.preview = clamp(down.position + swipeSeconds(direction * dx / box.width, video.duration, controls.fullPlayer()), video.duration);
+      const change = Math.round(down.preview - down.position);
+      hint((change < 0 ? '−' : '+') + clock(Math.abs(change)) + '  ·  ' + clock(down.preview) + ' / ' + clock(video.duration));
     } else if (down.axis === 'brightness') {
       brightness = clamp(down.brightness + dy * 2 / box.height);
       controls.dim(1 - brightness);
@@ -143,7 +146,7 @@ export function gestures(surface, video, controls, signal) {
       else if (key === 'f') { if (!event.repeat) fullscreen(); }
       else if (key === 'm') video.muted = !video.muted;
       else if (['j', 'l', 'arrowleft', 'arrowright'].includes(key) && controls.seekable()) {
-        const amount = key.length === 1 ? 10 : event.shiftKey ? 30 : 5;
+        const amount = key.length !== 1 && event.shiftKey ? 30 : skipSeconds;
         const direction = key === 'j' || key === 'arrowleft' ? -1 : 1;
         step(amount * direction * (key.length !== 1 && getComputedStyle(surface).direction === 'rtl' ? -1 : 1));
       } else return;

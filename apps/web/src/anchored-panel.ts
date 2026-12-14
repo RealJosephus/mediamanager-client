@@ -17,37 +17,52 @@ export function observePanelSize(update: () => void, ...elements: (HTMLElement |
 
 /** Place a fixed panel in the visible part of its viewport, including after panning or opening a keyboard. */
 export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
-  above?: boolean; boundary?: HTMLElement; width: number | (() => number); height?: number | (() => number); align?: 'start' | 'end';
-  fallback?: HTMLElement | null; minBoundaryHeight?: number; preferBelowBoundary?: boolean;
+  player?: HTMLElement; width: number; height?: number; align?: 'start' | 'end';
 }) {
+  const stage = options.player;
+  const controls = stage?.querySelector<HTMLElement>('.controls');
+  const nested = trigger.closest('.player-drawer');
+  let lastSize = '';
   function place() {
     const viewport = window.visualViewport;
     const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
-    const target = trigger.getClientRects().length ? trigger : options.fallback ?? trigger;
-    const bounds = options.boundary?.getBoundingClientRect();
+    // A sub-menu replaces its parent in the same position. The opener can move
+    // between the top and bottom bars when the player rotates.
+    const target = stage && (nested || !trigger.getClientRects().length)
+      ? stage.querySelector<HTMLElement>('[data-panel][aria-expanded=true]') ??
+        stage.querySelector<HTMLElement>('[data-panel=settings]') ?? trigger : trigger;
+    const bounds = stage?.getBoundingClientRect();
     const viewportBottom = y + visibleHeight(window);
-    const belowBoundary = options.preferBelowBoundary && bounds && bounds.top >= y &&
-      viewportBottom - bounds.bottom >= 256 && matchMedia('(orientation: portrait)').matches;
-    const edges = bounds && (belowBoundary || bounds.height >= (options.minBoundaryHeight ?? 0)) ? bounds : undefined;
-    const left = Math.max(x, edges?.left ?? x) + 8;
-    const right = Math.min(x + (viewport?.width ?? innerWidth), edges?.right ?? Infinity) - 8;
-    const top = Math.max(y, belowBoundary ? bounds.bottom : edges?.top ?? y) + 8;
-    const bottom = Math.min(viewportBottom, belowBoundary ? Infinity : edges?.bottom ?? Infinity) - 8;
+    const belowBoundary = bounds && bounds.height < 250 && bounds.top >= y && viewportBottom - bounds.bottom >= 240;
+    const edges = bounds && (belowBoundary || bounds.height >= 250) ? bounds : undefined;
+    const bar = controls?.getBoundingClientRect();
+    const margin = stage ? 14 : 8;
+    const left = Math.max(x + margin, (bounds?.left ?? x) + margin, bar?.left ?? x);
+    const right = Math.min(x + (viewport?.width ?? innerWidth) - margin, (bounds?.right ?? Infinity) - margin, bar?.right ?? Infinity);
+    const header = stage?.querySelector('.player-strip')?.getBoundingClientRect();
+    const keepBars = edges && !belowBoundary && edges.height >= 300;
+    const top = Math.max(y, belowBoundary ? bounds.bottom : keepBars && header ? header.bottom : edges?.top ?? y) + 8;
+    const bottom = Math.min(viewportBottom, belowBoundary ? Infinity : keepBars && bar && !target.closest('.controls') ? bar.top : edges?.bottom ?? Infinity) - 8;
     const box = target.getBoundingClientRect(), above = box.top - 8 - top, below = bottom - box.bottom - 8;
-    const preferAbove = target === trigger && options.above;
+    const preferAbove = stage && target.closest('.controls');
     const upwards = !belowBoundary && (preferAbove ? above >= 100 || above >= below : below < 100 && above > below);
     const available = Math.max(0, Math.min(bottom - top, upwards ? above : below));
-    const width = typeof options.width === 'function' ? options.width() : options.width;
-    panel.style.width = Math.max(0, Math.min(width, right - left)) + 'px';
-    const height = typeof options.height === 'function' ? options.height() : options.height;
-    panel.style.maxHeight = Math.min(height ?? Infinity, available) + 'px';
+    panel.style.width = Math.max(0, Math.min(options.width, right - left)) + 'px';
+    panel.style.maxHeight = Math.min(options.height ?? Infinity, available) + 'px';
     const fromRight = (options.align === 'end') !== (getComputedStyle(target).direction === 'rtl');
     const align = options.align ? fromRight ? box.right - panel.offsetWidth : box.left : (box.left + box.right - panel.offsetWidth) / 2;
     panel.style.left = Math.max(left, Math.min(right - panel.offsetWidth, align)) + 'px';
     panel.style.top = Math.max(top, Math.min(bottom - panel.offsetHeight, upwards ? box.top - 8 - panel.offsetHeight : box.bottom + 8)) + 'px';
     panel.dataset.side = upwards ? 'above' : 'below';
+    if (stage && panel instanceof HTMLDialogElement) {
+      const size = panel.clientWidth + 'x' + panel.clientHeight;
+      if (lastSize !== size) {
+        lastSize = size;
+        panel.querySelector('[role=option][tabindex="0"]')?.scrollIntoView({ block: 'nearest' });
+      }
+    }
   }
-  const release = observePanelSize(place, panel, trigger, options.fallback, options.boundary);
+  const release = observePanelSize(place, panel, trigger, stage, controls);
   const scroll = (event: Event) => { if (!(event.target instanceof Node && panel.contains(event.target))) place(); };
   window.addEventListener('scroll', scroll, true);
   window.addEventListener('resize', place);

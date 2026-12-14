@@ -207,6 +207,7 @@
   "mute": "השתקה",
   "volume": "עוצמת הקול בנגן",
   "playbackSpeed": "מהירות הפעלה",
+  "speedBoost": "ניגון מואץ",
   "levelFailed": "הנגן לא הצליח להחיל הגדרה זו.",
   "lockControls": "נעילת פקדים",
   "unlockControls": "ביטול נעילת הפקדים",

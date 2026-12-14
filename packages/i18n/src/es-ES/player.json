@@ -207,6 +207,7 @@
   "mute": "Silenciar",
   "volume": "Volumen del reproductor",
   "playbackSpeed": "Velocidad de reproducción",
+  "speedBoost": "Reproducción acelerada",
   "levelFailed": "El reproductor no pudo aplicar este ajuste.",
   "lockControls": "Bloquear controles",
   "unlockControls": "Desbloquear controles",

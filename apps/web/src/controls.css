@@ -140,8 +140,8 @@ button.mm-tile:is(:hover, [aria-expanded=true]) { background: var(--mm-surface-3
   }
 }
 
-/* High-contrast dual-tone range input (excluding TimelineScrubber's custom overlay slider) */
-input[type="range"]:not(.timeline-scrubber > input) {
+/* High-contrast dual-tone range input (timeline and vertical volume have their own tracks) */
+input[type="range"]:not(.timeline-scrubber > input, .level-volume) {
   --range-fill: var(--mm-btn-primary-bg, #ffffff);
   --range-rest: rgba(255, 255, 255, 0.28);
   -webkit-appearance: none;
@@ -149,11 +149,11 @@ input[type="range"]:not(.timeline-scrubber > input) {
   background: transparent;
   cursor: pointer;
 }
-:is([data-theme="light"], [data-polarity="light"], [data-theme="sepia"], [data-polarity="sepia"]) input[type="range"]:not(.timeline-scrubber > input) {
+:is([data-theme="light"], [data-polarity="light"], [data-theme="sepia"], [data-polarity="sepia"]) input[type="range"]:not(.timeline-scrubber > input, .level-volume) {
   --range-fill: var(--mm-secondary, #1d1d1f);
   --range-rest: var(--mm-light-border-strong, #c7c7cc);
 }
-input[type="range"]:not(.timeline-scrubber > input)::-webkit-slider-runnable-track {
+input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-webkit-slider-runnable-track {
   height: 5px;
   border-radius: var(--mm-radius-full);
   background: linear-gradient(
@@ -164,7 +164,7 @@ input[type="range"]:not(.timeline-scrubber > input)::-webkit-slider-runnable-tra
     var(--range-rest) 100%
   );
 }
-[dir="rtl"] input[type="range"]:not(.timeline-scrubber > input)::-webkit-slider-runnable-track {
+[dir="rtl"] input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-webkit-slider-runnable-track {
   background: linear-gradient(
     to left,
     var(--range-fill) 0%,
@@ -173,7 +173,7 @@ input[type="range"]:not(.timeline-scrubber > input)::-webkit-slider-runnable-tra
     var(--range-rest) 100%
   );
 }
-input[type="range"]:not(.timeline-scrubber > input)::-webkit-slider-thumb {
+input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 15px;
@@ -185,20 +185,20 @@ input[type="range"]:not(.timeline-scrubber > input)::-webkit-slider-thumb {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
   transition: transform var(--mm-motion-press);
 }
-input[type="range"]:not(.timeline-scrubber > input):is(:hover, :focus-visible)::-webkit-slider-thumb {
+input[type="range"]:not(.timeline-scrubber > input, .level-volume):is(:hover, :focus-visible)::-webkit-slider-thumb {
   transform: scale(1.16);
 }
-input[type="range"]:not(.timeline-scrubber > input)::-moz-range-track {
+input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-track {
   height: 5px;
   border-radius: var(--mm-radius-full);
   background: var(--range-rest);
 }
-input[type="range"]:not(.timeline-scrubber > input)::-moz-range-progress {
+input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-progress {
   height: 5px;
   border-radius: var(--mm-radius-full);
   background: var(--range-fill);
 }
-input[type="range"]:not(.timeline-scrubber > input)::-moz-range-thumb {
+input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-thumb {
   width: 15px;
   height: 15px;
   border-radius: 50%;

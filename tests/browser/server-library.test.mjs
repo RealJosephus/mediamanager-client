@@ -714,7 +714,7 @@ test('switches between movie versions with independent resume positions and chap
   await receiver.getByRole('heading', { name: 'Living room' }).waitFor();
   await receiver.getByRole('button', { name: 'Resume at 0:15' }).click();
   await receiver.getByText('Request sent to Living room.').waitFor();
-  await receiver.getByRole('button', { name: 'Back 10 s' }).click();
+  await receiver.getByRole('button', { name: 'Back 5 s' }).click();
   await receiver.getByRole('button', { name: 'Pause' }).click();
   const stopped = page.waitForResponse(response => response.url().endsWith('/receiver/Playing/Stop') && response.status() === 204);
   await receiver.getByRole('button', { name: 'Stop' }).click();
@@ -724,7 +724,7 @@ test('switches between movie versions with independent resume positions and chap
   assert.deepEqual(remote.map(r => r.url.pathname.split('/').at(-1)), ['Playing', 'Seek', 'Pause', 'Stop']);
   const sent = remote[0].url.searchParams;
   assert.deepEqual([sent.get('itemIds'), sent.get('mediaSourceId'), sent.get('startPositionTicks')], [primaryId, extendedId, '150000000']);
-  assert.equal(remote[1].url.searchParams.get('seekPositionTicks'), '100000000');
+  assert.equal(remote[1].url.searchParams.get('seekPositionTicks'), '150000000');
   assert.ok(remote.every(r => !r.url.href.includes(token) && r.body === undefined));
   assert.equal(negotiations, 0);
 
@@ -1403,9 +1403,9 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await pause.waitFor();
   await outputTone(page, 480);
 
-  await page.getByRole('button', { name: 'Next episode' }).click();
+  await page.locator('.transport-row').getByRole('button', { name: 'Next episode' }).click();
   await page.getByText('Starlight · S1E3').waitFor();
-  await page.getByRole('button', { name: 'Resume playback' }).click();
+  await page.locator('.osd-title').getByText('S1:E3 - Drift').waitFor();
   await pause.waitFor();
   await outputTone(page, 960);
   await page.getByRole('button', { name: 'Back to episodes' }).click();

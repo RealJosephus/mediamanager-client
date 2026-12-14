@@ -1,20 +1,11 @@
 import { tr, pageDirection } from './page-language.mjs';
 import { gestures } from './site-gestures.mjs';
 import { skin } from './site-controls-style.mjs';
+import { boostCycle, osdPaths, rateLabel, skipSeconds } from './player-osd.mjs';
 
 const paths = {
-  play: 'M6 4l14 8-14 8z', pause: 'M6 4h4v16H6zM14 4h4v16h-4z',
-  sound: 'M3 9h4l5-4v14l-5-4H3z M16 9q3 3 0 6 M19 6q6 6 0 12',
-  muted: 'M3 9h4l5-4v14l-5-4H3z M16 9l6 6 M22 9l-6 6',
-  expand: 'M4 10V4h6 M14 4h6v6 M20 14v6h-6 M10 20H4v-6',
-  shrink: 'M10 4v6H4 M14 4v6h6 M20 14h-6v6 M4 14h6v6',
-  theater: 'M2 5h20v14H2z M5 16h14',
-  original: 'M3 8h17l-4-4 M21 16H4l4 4',
-  lock: 'M5 10h14v11H5z M8 10V7a4 4 0 118 0v3 M12 14v3',
-  unlock: 'M5 10h14v11H5z M8 10V7a4 4 0 118 0 M12 14v3',
-  captions: 'M2 4h20v16H2z M5 12h4 M13 12h6 M5 16h7 M16 16h3',
-  queue: 'M4 5h16 M4 12h10 M4 19h8 M17 10l5 4-5 4z',
-  more: 'M5 11v2 M12 11v2 M19 11v2',
+  ...osdPaths, sound: osdPaths.volume, muted: osdPaths.mute, captions: osdPaths.subtitles, queue: osdPaths['list-tree'],
+  more: osdPaths.settings, original: osdPaths.back, theater: 'M2 5h20v14H2ZM4.5 7.5v9h15v-9Z',
 };
 function element(tag, parent, cls = '', text) {
   const node = document.createElement(tag);
@@ -29,11 +20,8 @@ function icon(name) {
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   path.setAttribute('d', paths[name]);
-  path.setAttribute('stroke', 'currentColor');
-  path.setAttribute('stroke-width', name === 'more' ? '3' : '1.8');
-  path.setAttribute('stroke-linecap', 'round');
-  path.setAttribute('stroke-linejoin', 'round');
-  path.setAttribute('fill', name === 'play' || name === 'pause' ? 'currentColor' : 'none');
+  path.setAttribute('fill-rule', 'evenodd');
+  path.setAttribute('fill', 'currentColor');
   svg.append(path);
   return svg;
 }
@@ -78,6 +66,14 @@ export function mountControls(player, video, site, theater, original) {
   const hintBox = element('div', stage, 'hint');
   hintBox.setAttribute('role', 'status');
   hintBox.hidden = true;
+  const boostBox = element('div', stage, 'playback-boost');
+  boostBox.setAttribute('role', 'status');
+  element('span', boostBox, '', tr('Speed boost'));
+  boostBox.hidden = true;
+  function boost(visible) {
+    boostBox.hidden = !visible;
+    if (visible) boostBox.style.setProperty('--boost-cycle', boostCycle(video.playbackRate));
+  }
   const curtain = element('div', stage, 'cover');
   curtain.hidden = true;
   const sheet = element('aside', curtain);
@@ -133,7 +129,7 @@ export function mountControls(player, video, site, theater, original) {
   function lock(value) {
     locked = value;
     stage.toggleAttribute('data-locked', locked);
-    label(lockButton, locked ? tr('Unlock controls') : tr('Lock controls'), locked ? 'unlock' : 'lock');
+    label(lockButton, locked ? tr('Unlock controls') : tr('Lock controls'), locked ? 'unlock' : 'lock', locked);
     syncFullscreen();
     wake();
   }
@@ -189,8 +185,7 @@ export function mountControls(player, video, site, theater, original) {
       clearTimeout(dismissTimer);
       pending = undefined;
     }
-    if (locked && !active) label(expand, tr('Exit player controls'), 'close');
-    else label(expand, active ? tr('Exit fullscreen') : tr('Fullscreen'), active ? 'shrink' : 'expand');
+    label(expand, active ? tr('Exit fullscreen') : tr('Fullscreen'), active ? 'shrink' : 'expand');
     expand.disabled = !!pending;
     wake();
   }
@@ -218,10 +213,11 @@ export function mountControls(player, video, site, theater, original) {
     } catch { failed(); }
   }
 
-  button(top, tr('Original controls'), () => original(), 'original', 'original', true);
+  button(top, tr('Original controls'), () => original(), 'original', 'original');
   const lockButton = button(top, tr('Lock controls'), () => lock(!locked), 'lock', 'lock');
-  const expand = button(top, tr('Fullscreen'), fullscreen, 'expand', 'exit');
-  const timeline = element('div', bottom, 'timeline');
+  const rail = element('div', bottom, 'timeline-line');
+  const time = element('span', rail, 'clock');
+  const timeline = element('div', rail, 'timeline');
   timeline.setAttribute('role', 'slider');
   timeline.setAttribute('aria-label', tr('Playback position'));
   timeline.setAttribute('aria-valuemin', '0');
@@ -292,21 +288,43 @@ export function mountControls(player, video, site, theater, original) {
   tip.hidden = true;
   const row = element('div', bottom, 'row');
   const play = button(row, tr('Play'), toggle, 'play', 'play');
-  const mute = button(row, tr('Mute'), () => { video.muted = !video.muted; }, 'sound', 'mute');
-  const time = element('span', row, 'clock');
+  const sound = element('div', row, 'volume-group');
+  const mute = button(sound, tr('Mute'), () => { video.muted = !video.muted; }, 'sound', 'mute');
+  const column = element('div', sound, 'volume-column');
+  const percent = element('span', column);
+  const volume = element('input', column);
+  volume.type = 'range';
+  volume.setAttribute('aria-label', tr('Volume'));
+  volume.setAttribute('aria-orientation', 'vertical');
+  listen(volume, 'input', () => {
+    video.volume = volume.valueAsNumber / 100;
+    video.muted = false;
+    state();
+  });
   const speedButton = button(row, tr('Playback speed'), () => open('speed'), undefined, 'speed');
   const wide = button(row, tr('Theater'), () => theater.set(!theater.active()), 'theater', 'theater');
-  const captions = button(row, tr(site.commentLabel), () => open('comments'), 'captions');
+  const captions = button(row, tr(site.commentLabel), () => open('comments'), site.commentLabel === 'Danmaku' ? 'comments' : 'captions');
   const queue = button(row, tr('Episodes and chapters'), () => open('queue'), 'queue');
   const more = button(row, tr('Video options'), () => open('options'), 'more');
+  const pip = button(row, tr('Picture in picture'), () => {
+    void video.requestPictureInPicture().catch(() => { pip.hidden = true; });
+  }, 'pip');
+  const expand = button(row, tr('Fullscreen'), fullscreen, 'expand', 'exit');
   function state() {
+    pip.hidden = !document.pictureInPictureEnabled || !video.requestPictureInPicture || video.disablePictureInPicture || !video.videoWidth;
+    if (!boostBox.hidden) boost(true);
     label(play, video.paused ? tr('Play') : tr('Pause'), video.paused ? 'play' : 'pause');
     const silenced = video.muted || !video.volume;
+    const level = String(silenced ? 0 : Math.round(video.volume * 100));
+    if (level !== percent.textContent) {
+      percent.textContent = volume.value = level;
+      volume.setAttribute('aria-valuetext', level + '%');
+    }
     label(mute, silenced ? tr('Unmute') : tr('Mute'), silenced ? 'muted' : 'sound');
     wide.setAttribute('aria-pressed', String(theater.active()));
     const canSeek = seekable();
     speedButton.hidden = !canSeek;
-    const speed = video.playbackRate + '×';
+    const speed = rateLabel(video.playbackRate);
     if (speedButton.textContent !== speed) speedButton.textContent = speed;
     timeline.hidden = !canSeek;
     const position = preview ?? video.currentTime;
@@ -365,7 +383,7 @@ export function mountControls(player, video, site, theater, original) {
     if (event.key === 'Home') seek(0);
     else if (event.key === 'End') seek(video.duration);
     else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-      step((event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 30 : 5) * (getComputedStyle(timeline).direction === 'rtl' ? -1 : 1));
+      step((event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 30 : skipSeconds) * (getComputedStyle(timeline).direction === 'rtl' ? -1 : 1));
     } else return;
     event.preventDefault();
     event.stopPropagation();
@@ -438,6 +456,15 @@ export function mountControls(player, video, site, theater, original) {
     if (levels?.length) showOptions(levels);
     else showNative(tr('Open site quality settings'));
   }
+  function placeMenu() {
+    if (!section) return;
+    const trigger = ({ speed: speedButton, comments: captions, queue })[section];
+    const anchor = (trigger?.offsetWidth ? trigger : more).getBoundingClientRect();
+    const bounds = stage.getBoundingClientRect();
+    const x = anchor.left - bounds.left + (anchor.width - sheet.offsetWidth) / 2;
+    sheet.style.left = Math.max(14, Math.min(x, bounds.width - sheet.offsetWidth - 14)) + 'px';
+    sheet.style.bottom = bounds.bottom - anchor.top + 8 + 'px';
+  }
   function open(next) {
     if (!section) focus = shadow.activeElement;
     const request = ++sequence;
@@ -449,6 +476,8 @@ export function mountControls(player, video, site, theater, original) {
     sheet.setAttribute('aria-label', name.textContent);
     wake();
     heading.hidden = next === 'quality' || next === 'speed';
+    sheet.dataset.menu = next;
+    placeMenu();
     sheet.focus({ preventScroll: true });
     if (next === 'options') {
       option(tr('Quality'), () => open('quality'));
@@ -457,7 +486,7 @@ export function mountControls(player, video, site, theater, original) {
       option(video.muted ? tr('Unmute') : tr('Mute'), () => { video.muted = !video.muted; close(true); });
     } else if (next === 'quality') void quality(request);
     else if (next === 'speed') {
-      for (let speed = .5; speed <= 4; speed += .25) option(speed + '×', () => {
+      for (let speed = .5; speed <= 4; speed += .25) option(rateLabel(speed), () => {
         try {
           video.playbackRate = speed;
           if (video.playbackRate !== speed) throw Error();
@@ -501,7 +530,7 @@ export function mountControls(player, video, site, theater, original) {
   for (const type of ['timeupdate', 'progress', 'durationchange', 'loadedmetadata', 'volumechange', 'seeked']) listen(video, type, state);
   for (const type of ['fullscreenchange', 'webkitfullscreenchange']) listen(document, type, syncFullscreen);
   gestures(surface, video, {
-    toggle, step, seek, wake, hide, hint, clock, fullscreen, back, seekable, visible, locked: () => locked,
+    toggle, step, seek, wake, hide, hint, boost, clock, fullscreen, fullPlayer, back, seekable, visible, locked: () => locked,
     dim: amount => { dimmer.style.opacity = String(amount); }, busy: () => !!section || seekId !== undefined,
   }, signal);
   const position = player.style.position;
@@ -510,9 +539,11 @@ export function mountControls(player, video, site, theater, original) {
   player.setAttribute('data-mm-player', '');
   root.setAttribute('data-mm-skin', '');
   const observer = new ResizeObserver(() => {
+    placeMenu();
     player.style.setProperty('--mm-controls-height', Math.ceil(bottom.getBoundingClientRect().height + 12) + 'px');
   });
   observer.observe(bottom);
+  observer.observe(stage);
   state();
   syncFullscreen();
   return {

@@ -26,6 +26,7 @@ import type { SavedHeadsetLayout } from './headset-layout';
 import type { SourceDirectVideoProfile, SourceSpatialVideo, SourceVideoLimits } from '@mediamanager/plugin-sdk';
 import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-source';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
+import { DevicePanel } from './device-playback';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { PlaybackQuality, qualityLabel } from './playback-quality';
 import { DanmakuPanel } from './danmaku-panel';
@@ -150,13 +151,18 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
   if (!signal.aborted && delays.subtitle) await player.captions?.delay(delays.subtitle);
 }
 
-export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group, groupControls, selection, versionRecovery }: {
+export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group,
+  groupControls, selection, versionRecovery, onNext, receiverServer, seriesLogo, onSyncPlay }: {
   movie: LibraryMovie | (Omit<LibraryMovie, 'type'> & { type: 'recording' }) | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<(() => Promise<boolean>) | null>;
   disabled: boolean;
   autoplay?: boolean;
   onStopped(completed: boolean): void;
+  onNext?(): void;
+  onSyncPlay?(): void;
+  receiverServer?: string;
+  seriesLogo?: string;
   selection?: import('@mediamanager/app-state/video').Preselection;
   playback?: LibraryPlaybackBackend;
   group?: GroupPlayback;
@@ -593,7 +599,6 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const captionName = temporary !== undefined && player?.captions?.tracks.find(track => track.id === player.captions?.selected())?.label;
   const inHeadset = !!player?.nativeDisplay?.immersiveActive;
   const nativeActive = playback.nativeSurface && phase !== 'idle';
-  const stopInHeader = !group && nativeActive;
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
   useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive, videoOrientation(player?.nativeDisplay?.displayAspect));
   const full = useVideoFullscreen(stage, player, immersive, setImmersive);
@@ -608,9 +613,19 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       durationSeconds: state.duration || movie.duration }} clock={nativeActive ? state : () => player.state().time}
     readSidecar={movie.canReadDanmakuSidecar && movie.slotId ? () => source.call('readDanmakuSidecar', movie.slotId!, movie.id) : undefined} />;
   const chapters = live || movie.spoilerHidden ? undefined : matchingVersion && movie.chapters.length ? movie.chapters : player?.chapters;
+  const episode = movie.type === 'episode';
+  const episodeCode = episode && movie.episodeNumber !== undefined
+    ? (movie.seasonNumber !== undefined ? 'S' + movie.seasonNumber + ':' : '') + 'E' + movie.episodeNumber +
+      (movie.episodeNumberEnd && movie.episodeNumberEnd > movie.episodeNumber ? '–' + movie.episodeNumberEnd : '') : '';
   const panels = phase === 'playing' && player && !inHeadset && <PlayerPanels stage={stage} wake={wake}
     exitImmersive={immersive ? full : undefined}
-    exitPlayback={stopInHeader ? stopFromControls : undefined} title={movie.title} chapters={chapters} time={state.time}
+    exitPlayback={stopFromControls} title={episode && movie.seriesName || movie.title} chapters={chapters} time={state.time}
+    episode={episode ? [episodeCode, movie.seriesName && !movie.spoilerHidden ? movie.title : ''].filter(Boolean).join(' - ') : undefined}
+    logo={live || movie.spoilerHidden ? undefined : movie.logoUrl || seriesLogo}
+    onSyncPlay={onSyncPlay}
+    cast={receiverServer && movie.slotId && (movie.type === 'movie' || movie.type === 'episode') &&
+      <div className="playback-devices"><DevicePanel movie={movie} source={source} server={receiverServer} disabled={disabled}
+        resume={state.time} tracks={stream ? trackSelection(player, stream, active?.rewind) : selection ?? {}} /></div>}
     seek={!live && state.seekable !== false && state.duration > 0
       ? seconds => control(Promise.resolve((controls ?? player).seek(seconds))) : undefined}
     headset={headset && player.nativeDisplay?.immersiveAvailable && <HeadsetOptions host={source.host} scope={movie.slotId} key={player.nativeDisplay.documentRevision}
@@ -629,7 +644,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       {statistics}
       {!group && <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />}
     </>}
-    queue={nativeActive && groupControls && <section><h3>{t('library:syncPlay')}</h3>{groupControls}</section>}
+    room={(nativeActive || immersive) && groupControls}
     quality={stream && <PlaybackQuality options={stream.qualities} selected={stream.selectedQualityId} renditions={rendition}
         disabled={disabled} select={quality => void switchStream({ quality })}
         selectLocal={id => { if (rendition) changeTrack(() => rendition.select(id)); }} />}
@@ -672,10 +687,13 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}
         onSeek={seconds => control(Promise.resolve((controls ?? player).seek(seconds)))}
-        onFull={full} onStop={stopFromControls} stopInHeader={stopInHeader} />}
+        onPip={!group && player.pictureInPicture ? () => void player.pictureInPicture?.().catch(() => {
+          if (active === attempt.current) setError('library:outputError');
+        }) : undefined}
+        onFull={full} onStop={stopFromControls} onNext={onNext} />}
       {nativeActive && alert}
     </section>
-    {!nativeActive && <>{groupControls}{message ? <div className="mm-player-error-card">
+    {!nativeActive && <>{!immersive && groupControls}{message ? <div className="mm-player-error-card">
       {alert}
       <div className="mm-player-error-actions">
         {recovery && failure.transcode && <button type="button" className="secondary" disabled={disabled}

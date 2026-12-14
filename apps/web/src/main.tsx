@@ -67,6 +67,7 @@ function PlayerApp() {
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing'>('idle'), [error, setError] = useState('');
   const [dragging, setDragging] = useState(false), [immersive, setImmersive] = useState(false);
   const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
+  const queuedFile = useRef<File | undefined>(undefined);
   const activeMediaName = file?.name ?? networkStream?.title ?? null;
   const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !error && !state.paused && !state.ended ? activeMediaName : null);
   const audio = session.current?.audio;
@@ -77,6 +78,7 @@ function PlayerApp() {
     if (session.current || operation.current) void stop();
   });
   function stop() {
+    queuedFile.current = undefined;
     selection.current++;
     operation.current?.abort(); operation.current = null;
     const previous = session.current; session.current = null;
@@ -129,10 +131,21 @@ function PlayerApp() {
     }
     void stop(); setNetworkStream(undefined); setLibraryOpen(false); setPrepared(undefined); setError(''); setTitles(selected); setIndex(0); setAudioIndex(0); setDelay(0); setSubtitleDelay(0);
   }
-  function select(next: number) {
+  function select(next: number, play = false) {
     if (next === index) return;
     void stop(); setPrepared(undefined); setError(''); setIndex(next); setAudioIndex(0); setDelay(0); setSubtitleDelay(0);
+    if (play) {
+      queuedFile.current = titles[next]?.file;
+      setImmersive(immersive);
+      setPhase('opening');
+    }
   }
+  useEffect(() => {
+    if (file && queuedFile.current === file && prepared?.file === file) {
+      queuedFile.current = undefined;
+      void start(companion);
+    }
+  }, [file, prepared, companion]);
   useEffect(() => {
     if (!file) return;
     let active = true;
@@ -382,6 +395,7 @@ function PlayerApp() {
           <div className="surface" ref={surface} />
           <PlayerPanels stage={stage} wake={wake} title={activeMediaName ?? ''} chapters={session.current?.chapters}
             exitImmersive={immersive ? full : undefined}
+            exitPlayback={phase === 'playing' ? stop : undefined}
             quality={phase === 'playing' && session.current?.renditions && <DirectQuality renditions={session.current.renditions} />}
             time={state.time} seek={phase === 'playing' && state.duration > 0 ? seconds => {
               void session.current?.seek(seconds).catch(reason => setError(String(reason)));
@@ -408,7 +422,7 @@ function PlayerApp() {
                 more={hasUnlistedAudio ? { loading: loadingAudioTracks, open: () => void reopen(audioIndex, true) } : undefined} />
               {captions && <SubtitleTracks captions={captions} select={changeTrack} delay={subtitleDelay} onDelay={setSubtitleDelay} />}
             </>}
-            queue={titles.length > 0 ? <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item, companions, captions, commentFiles }, i) => <li key={i}>
+            queue={titles.length > 1 ? <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item, companions, captions, commentFiles }, i) => <li key={i}>
               <button aria-current={i === index ? 'true' : undefined} aria-label={item.name} aria-describedby={'queue-details-' + i}
                 title={item.webkitRelativePath || item.name} onClick={() => select(i)}>
                 <Icon name={i === index ? 'play' : localAudio(item) ? 'music' : 'film'} /><span className="local-title"><bdi>{item.name}</bdi>
@@ -424,6 +438,8 @@ function PlayerApp() {
             aria-label={phase === 'opening' ? t('player:opening') : t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
           {phase === 'playing' && <Transport wake={wake} hide={hide} state={state} levels={session.current?.levels} video={session.current?.video} chapters={session.current?.chapters}
             immersive={immersive} onToggle={() => void toggle()} onFull={full} onStop={stop}
+            onNext={file && titles[index + 1] ? () => select(index + 1, true) : undefined}
+            onPip={session.current?.pictureInPicture ? () => void session.current?.pictureInPicture?.().catch(reason => setError(String(reason))) : undefined}
             onSeek={time => {
               setState(previous => ({ ...previous, time }));
               void session.current?.seek(time).catch(reason => setError(String(reason)));

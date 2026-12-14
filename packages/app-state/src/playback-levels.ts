@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react';
 export interface PlaybackLevels { rate?: number; volume?: number; muted?: boolean }
 export type LevelChannel = keyof PlaybackLevels;
 export type LevelWrite = (key: LevelChannel, value: number) => void | Promise<void>;
-type Snapshot = PlaybackLevels & { failed?: LevelChannel };
+type Snapshot = PlaybackLevels & { failed?: LevelChannel; boosting?: boolean };
 export const maximumPlaybackRate = 4;
 
 export function rateSteps(maximum: number) {
@@ -27,8 +27,11 @@ export function playbackLevels(initial: PlaybackLevels, maximum: number, write: 
   let saving: Promise<void> | undefined;
   let hold: { rate: number } | undefined;
   function notify(next: Snapshot) {
-    if (channels.every(key => snapshot[key] === next[key]) && snapshot.failed === next.failed) return;
-    snapshot = next;
+    const boosting = !!hold && next.failed !== 'rate';
+    if (channels.every(key => snapshot[key] === next[key]) && snapshot.failed === next.failed && !!snapshot.boosting === boosting) return;
+    snapshot = { ...next };
+    if (boosting) snapshot.boosting = true;
+    else delete snapshot.boosting;
     for (const listener of listeners) listener();
   }
   function refresh(values: PlaybackLevels) {
@@ -55,9 +58,12 @@ export function playbackLevels(initial: PlaybackLevels, maximum: number, write: 
   function update(patch: PlaybackLevels) {
     let next = snapshot;
     for (const key of channels) {
-      const value = patch[key];
+      let value = patch[key];
       if (value === undefined || snapshot[key] === undefined || !valid(key, value, maximum)) continue;
-      if (key === 'rate' && hold) { hold.rate = Number(value); continue; }
+      if (key === 'rate' && hold) {
+        hold.rate = Number(value);
+        value = Math.min(maximum, hold.rate * 2);
+      }
       if (value !== snapshot[key]) {
         next = { ...next, [key]: value, failed: undefined };
         pending.set(key, value);
@@ -94,8 +100,8 @@ export function playbackLevels(initial: PlaybackLevels, maximum: number, write: 
     hold() {
       if (hold || snapshot.rate === undefined || maximum < 2) return;
       const saved = { rate: snapshot.rate };
-      void update({ rate: Math.max(2, snapshot.rate) });
       hold = saved;
+      void update(saved);
       return () => {
         if (hold !== saved) return;
         hold = undefined;
