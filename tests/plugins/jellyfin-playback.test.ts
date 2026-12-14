@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { connectJellyfin, playbackTypes } from '../../packages/plugins/source-jellyfin/catalog.mjs';
+
+const movie = 'a'.repeat(32), edition = 'b'.repeat(32), session = 'c'.repeat(32);
+const address = 'https://library.invalid/prefix', token = 'fixture.key';
+const file = {
+  Id: movie, Protocol: 'File', Container: 'mkv', SupportsDirectPlay: true, SupportsDirectStream: true,
+  MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0 }, { Type: 'Audio', Codec: 'aac', Index: 1 }],
+};
+const remux = { ...file, SupportsDirectPlay: false };
+const hls = { SupportsTranscoding: true, TranscodingSubProtocol: 'hls',
+  TranscodingUrl: '/Videos/' + movie + '/master.m3u8?sig=Keep%2bthis%20query' };
+
+async function fixture(sources: object[], listed: object[] = sources) {
+  const calls: { url: URL; method: string; body: Record<string, unknown> }[] = [];
+  const client = await connectJellyfin({
+    address, username: 'viewer', password: '', deviceId: 'player',
+    loginSnapshot: { AccessToken: token, User: { Id: 'd'.repeat(32) } },
+    transport: async (input, init) => {
+      const url = new URL(String(input));
+      assert.ok(url.href.startsWith(address + '/'));
+      assert.ok(new Headers(init?.headers).get('Authorization')?.includes('Token="' + token + '"'));
+      assert.ok(!url.href.includes(token));
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      calls.push({ url, body, method: init?.method ?? 'GET' });
+      if (url.pathname.endsWith('/Items/' + movie)) return Response.json({
+        Id: movie, Name: 'Film', Type: 'Movie', MediaSources: listed, UserData: { PlaybackPositionTicks: 150000000 },
+      });
+      if (url.pathname.endsWith('/Items/' + edition)) return Response.json({ Id: edition, Name: 'Alternate' });
+      if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({ PlaySessionId: session, MediaSources: sources });
+      return new Response(null, { status: 204 });
+    },
+  });
+  return { client, calls };
+}
+
+test('Jellyfin distinguishes a catalogue fallback from a selected edition before PlaybackInfo', async () => {
+  const alt = { ...file, Id: edition };
+  const { client } = await fixture([alt], []);
+  const detail = await client.details(movie);
+  assert.equal(detail.versionIdIsPlaceholder, true);
+  const selected = await client.prepare(movie, detail.position, [], true, {
+    mediaSourceId: detail.versionIdIsPlaceholder ? undefined : detail.versionId,
+  });
+  assert.equal(selected.mediaSourceId, edition);
+  const multi = await fixture([alt, file]);
+  assert.equal((await multi.client.details(movie)).versionId, movie);
+  assert.equal((await multi.client.details(movie, edition)).versionId, edition);
+  const opaque = await fixture([{ ...file, Id: 'remote-file' }]);
+  const remote = await opaque.client.details(movie);
+  assert.equal(remote.versionId, 'remote-file');
+  assert.equal(remote.position, 15);
+  assert.ok(!remote.versionIdIsPlaceholder);
+  assert.equal(opaque.calls.length, 1);
+});
+
+test('Jellyfin leaves the default edition unfiltered, prefers the item and honours explicit choices', async () => {
+  const other = { ...file, Id: edition };
+  const { client, calls } = await fixture([other, file]);
+  const preferred = await client.prepare(movie, 12.5, [], true);
+  assert.equal(preferred.mediaSourceId, movie);
+  assert.equal(preferred.playMethod, 'DirectPlay');
+  assert.equal(calls[0]?.body.StartTimeTicks, 125000000);
+  assert.ok(!Object.hasOwn(calls[0]!.body, 'MediaSourceId'));
+  const media = new URL(preferred.url);
+  assert.equal(media.pathname, '/prefix/Videos/' + movie + '/stream');
+  assert.deepEqual(Object.fromEntries(media.searchParams), {
+    Static: 'true', MediaSourceId: movie, DeviceId: 'player', PlaySessionId: session, ApiKey: token,
+  });
+  assert.equal((await client.prepare(movie, 0, [], true, { mediaSourceId: edition })).mediaSourceId, edition);
+  assert.equal(calls[1]?.body.MediaSourceId, edition);
+  const fallback = await fixture([{ ...file, Id: 'remote-file' }]);
+  assert.equal((await fallback.client.prepare(movie, 0, [], true)).mediaSourceId, 'remote-file');
+  await assert.rejects(fallback.client.prepare(movie, 0, [], true, { mediaSourceId: edition }), /unsupported/);
+  await assert.rejects(fallback.client.prepare(movie, 0, [], true, { mediaSourceId: '../other' }), /response/);
+  await assert.rejects(fallback.client.prepare(movie, 0, [], true, { audioStreamIndex: 1 }), /unsupported/);
+  assert.equal(fallback.calls.at(-1)?.body.MediaSourceId, movie);
+});
+
+test('Jellyfin direct stream uses the container endpoint, carries track selection and closes the same remux', async () => {
+  const { client, calls } = await fixture([remux]);
+  const stream = await client.prepare(movie, 11, [], true, { audioStreamIndex: 1 });
+  assert.equal(stream.playMethod, 'DirectStream');
+  assert.equal(stream.extension, 'mkv');
+  assert.equal(stream.isHls, false);
+  assert.equal(calls[0]?.body.MediaSourceId, movie);
+  assert.equal(calls[0]?.body.AudioStreamIndex, 1);
+  const url = new URL(stream.url);
+  assert.equal(url.pathname, '/prefix/Videos/' + movie + '/stream.mkv');
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    MediaSourceId: movie, DeviceId: 'player', PlaySessionId: session, ApiKey: token, AudioStreamIndex: '1',
+  });
+  await client.update(stream.id, 'start', 11, false);
+  await client.update(stream.id, 'progress', 16, false);
+  await client.update(stream.id, 'stop', 21, true);
+  await client.update(stream.id, 'stop', 23, true);
+  assert.deepEqual(calls.slice(1).map(c => [c.method, c.url.pathname]), [
+    ['POST', '/prefix/Sessions/Playing'], ['POST', '/prefix/Sessions/Playing/Progress'],
+    ['POST', '/prefix/Sessions/Playing/Stopped'], ['DELETE', '/prefix/Videos/ActiveEncodings'],
+  ]);
+  for (const { body } of calls.slice(1, 4)) {
+    assert.equal(body.PlayMethod, 'DirectStream');
+    assert.equal(body.MediaSourceId, movie);
+    assert.equal(body.PlaySessionId, stream.id);
+    assert.equal(body.AudioStreamIndex, 1);
+  }
+  assert.equal(calls[3]?.body.PositionTicks, 210000000);
+  assert.equal(calls[4]?.url.searchParams.get('playSessionId'), stream.id);
+});
+
+test('Jellyfin prioritizes playable remux, preserving explicit quality and server-signed fallback', async () => {
+  const { client } = await fixture([{ ...remux, ...hls }]);
+  assert.equal((await client.prepare(movie, 0, [], true)).playMethod, 'DirectStream');
+  for (const qualityId of ['bitrate:720000', 'auto']) {
+    const stream = await client.prepare(movie, 0, [], true, { qualityId });
+    assert.equal(stream.playMethod, 'Transcode');
+    assert.equal(stream.selectedQualityId, qualityId);
+    assert.equal(stream.url, address + hls.TranscodingUrl);
+  }
+  const browser = await client.prepare(movie, 0, playbackTypes, false);
+  assert.equal(browser.playMethod, 'Transcode');
+  assert.equal(browser.isHls, true);
+  const mp4 = await fixture([{ ...remux, Container: 'mp4' }]);
+  const direct = await mp4.client.prepare(movie, 0, playbackTypes.filter(type => !type.includes('mpegurl')));
+  assert.equal(mp4.calls[0]?.body.EnableDirectStream, true);
+  assert.equal(direct.contentType, 'video/mp4');
+  assert.equal(new URL(direct.url).pathname, '/prefix/Videos/' + movie + '/stream.mp4');
+  const malformed = await fixture([{ ...remux, Container: '../mpegts?Static=true' }]);
+  await assert.rejects(malformed.client.prepare(movie, 0, [], true), /unsupported/);
+});
+
+test('Jellyfin HTTP playback preserves external addresses and authenticates only local media resources', async () => {
+  const path = 'https://cdn.invalid/movie.m3u8?sig=Keep%20this%2bvalue';
+  const delivery = '/prefix/Videos/' + movie + '/subtitles/2/0/stream.vtt';
+  const { client, calls } = await fixture([{ ...file, Protocol: 'Http', Path: path, MediaStreams: [
+    ...file.MediaStreams, { Index: 2, Type: 'Subtitle', Codec: 'vtt', IsExternal: true, DeliveryUrl: delivery },
+  ] }]);
+  const stream = await client.prepare(movie, 0, [], true);
+  assert.equal(stream.url, path);
+  assert.equal(stream.playMethod, 'DirectPlay');
+  assert.equal(stream.isHls, true);
+  assert.equal(stream.extension, 'm3u8');
+  assert.equal(stream.externalSubtitles[0]?.url, 'https://library.invalid' + delivery + '?ApiKey=' + token);
+  assert.equal(calls.length, 1);
+  const local = await fixture([{ ...remux, ...hls, SupportsDirectStream: false,
+    TranscodingUrl: '/Videos/' + movie + '/master.m3u8?note=keep%20encoding' }]);
+  assert.equal((await local.client.prepare(movie, 0, [], true)).url,
+    address + '/Videos/' + movie + '/master.m3u8?note=keep%20encoding&ApiKey=' + token);
+  for (const Path of ['file:///private', 'https://name:secret@cdn.invalid/a', '//other.invalid/a', 'http://other.invalid/a']) {
+    const bad = await fixture([{ ...file, Protocol: 'Http', Path }]);
+    await assert.rejects(bad.client.prepare(movie, 0, [], true), /response/);
+  }
+});

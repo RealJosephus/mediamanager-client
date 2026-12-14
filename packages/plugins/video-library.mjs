@@ -93,6 +93,8 @@ export function insertSpecials(episodes, specials, season) {
  * @param {Parameters<typeof presentationMethods>[0] & {
  *   token(): string;
  *   isId(id: string): boolean;
+ *   isSourceId?(id: string): boolean;
+ *   preferItemSource?: boolean;
  *   chapters(entries: unknown, duration: number): import('../plugin-sdk/src/index.ts').SourceChapter[];
  *   spatial(source?: Row, item?: Row): Pick<Detail, 'spatialVideo' | 'protectedContent'>;
  *   segments(entries: unknown, duration: number): Segment[] | undefined;
@@ -213,14 +215,16 @@ export function videoLibrary(options) {
       throw new Error(item.PlayAccess === 'None' ? 'forbidden' : 'response');
     const raw = Array.isArray(item.MediaSources) ? list(item.MediaSources) : [];
     const seen = new Set();
+    const isSourceId = options.isSourceId ?? isId;
     const sources = raw.filter(source => {
-      if (!validId(source.Id) || !isId(source.Id) || seen.has(key(source.Id)) || source.IsPlaceHolder || source.Type === 'Placeholder') return false;
+      if (!validId(source.Id) || !isSourceId(source.Id) || seen.has(key(source.Id)) || source.IsPlaceHolder || source.Type === 'Placeholder') return false;
       seen.add(key(source.Id));
       return true;
     });
-    if (!sources.length) sources.push({ Id: item.Id, Name: item.Name, Container: item.Container });
+    const unlisted = !sources.length;
+    if (unlisted) sources.push({ Id: item.Id, Name: item.Name, Container: item.Container });
     const main = sources.find(source => key(source.Id) === key(item.Id) || key(source.ItemId) === key(item.Id))
-      ?? (variant && sources.length === 1 ? sources[0] : undefined);
+      ?? (sources.length === 1 && (variant || !isId(sources[0]?.Id)) ? sources[0] : undefined);
     const candidates = await Promise.all(sources.map(async source => {
       const own = source === main, id = checkedId(source.Id);
       const backing = variant && validId(source.ItemId) ? source.ItemId : id;
@@ -249,7 +253,8 @@ export function videoLibrary(options) {
     const wanted = selectedVersionId ?? item.UserData?.MediaSourceId ?? item.MediaSourceId;
     const selected = candidates.find(entry => key(entry.version.id) === key(wanted));
     if (selectedVersionId && !selected) throw new Error('version-unavailable');
-    const active = selected ?? candidates[0];
+    const active = selected ?? (options.preferItemSource ? candidates.find(entry => key(entry.version.id) === key(itemId)) : undefined)
+      ?? candidates[0];
     if (!active) throw new Error('unsupported');
     const { source, row, version } = active;
     const { id, position, positionKnown, duration, chapters } = version;
@@ -257,7 +262,7 @@ export function videoLibrary(options) {
     let segments;
     let timelinePreview;
     if (variant) segments = options.segments(source.Chapters ?? row?.Chapters, duration);
-    else if (source.HasSegments === true || source.HasSegments === undefined && row?.HasSegments === true) {
+    else if (isId(id) && (source.HasSegments === true || source.HasSegments === undefined && row?.HasSegments === true)) {
       try { segments = options.segments(await get('MediaSegments/' + pathId(id)), duration); }
       catch (reason) { optional(reason); }
     }
@@ -270,6 +275,7 @@ export function videoLibrary(options) {
     } else if (!value.spoilerHidden && !variant) timelinePreview = options.preview(row?.Trickplay ?? item.Trickplay, value.id, id, String(root), options.token());
     return { ...value, ...metadata(item, value, root), ...options.spatial(source, row ?? (sources.length === 1 ? item : undefined)),
       type: value.kind === 'episode' ? 'episode' : 'movie', versionId: id, duration, position, positionKnown,
+      ...(!native && unlisted && selectedVersionId === undefined ? { versionIdIsPlaceholder: true } : {}),
       chapters, segments, timelinePreview, playbackSettings: playbackSettings(model?.settings), versions: candidates.map(entry => entry === active && segments
         ? { ...entry.version, segments } : entry.version) };
   }

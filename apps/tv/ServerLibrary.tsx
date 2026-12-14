@@ -58,7 +58,8 @@ type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks:
 type Run = { queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
   transport?: (command: DeviceTransport) => void; deferred?: DeviceTransport[];
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
-type ResumeOptions = { levels?: import('@mediamanager/app-state/playback-levels').PlaybackLevels; audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
+type ResumeOptions = { levels?: import('@mediamanager/app-state/playback-levels').PlaybackLevels; mediaSourceId?: string;
+  audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
 
 function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): Card {
   return { key: `${slotId ?? ''}:${entry.id}`, id: entry.id, title: entry.title, kind, slotId, poster: entry.posterUrl };
@@ -436,7 +437,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     await run(async () => {
       const release = musicPriority.claim();
       const stream = await hub.prepare(target.id, position, ['application/vnd.apple.mpegurl'], true, {
-        mediaSourceId: target.versionId, slotId: target.slotId, audioStreamIndex: resume.audioStreamIndex, quality: resume.quality,
+        mediaSourceId: target.versionIdIsPlaceholder ? resume.mediaSourceId : target.versionId,
+        slotId: target.slotId, audioStreamIndex: resume.audioStreamIndex, quality: resume.quality,
         supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       }).finally(release);
       const session: Run = { queue, movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
@@ -465,7 +467,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
               }
               const retry = (quality = resume.quality) => {
                 setIssue(undefined);
-                void play(queue, target, state.time, { ...resume, quality,
+                void play(queue, target, state.time, { ...resume, quality, mediaSourceId: stream.mediaSourceId,
                   audioStreamIndex: tracks?.audio ?? resume.audioStreamIndex ?? stream.audioIndex,
                   subtitleStreamIndex: tracks?.subtitle ?? resume.subtitleStreamIndex });
               };
@@ -483,6 +485,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             catch { return; }
             finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
             if (mounted.current) await play(queue, target, state.time, {
+              mediaSourceId: stream.mediaSourceId,
               audioStreamIndex: change.audioIndex ?? selected?.audio ?? stream.audioIndex,
               subtitleStreamIndex: selected?.subtitle, paused: state.paused, delays, levels, quality,
             });

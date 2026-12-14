@@ -271,6 +271,8 @@ export interface SourceVideoDetail extends SourceVideoMetadata {
   played?: boolean;
   favorite?: boolean;
   versionId: string;
+  /** Details did not list an edition. Let prepare resolve it on first playback. */
+  versionIdIsPlaceholder?: boolean;
   chapters: readonly SourceChapter[];
   segments?: readonly SourceMediaSegment[];
   versions: readonly SourceMediaVersion[];

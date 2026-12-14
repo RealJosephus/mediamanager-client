@@ -98,7 +98,8 @@ function GroupVideo({ hub, movie, group, insets }: Pick<Props, 'hub' | 'insets'>
       hub.update(current.id, 'stop', previous?.ended ? previous.duration : previous?.time ?? group.position,
         previous?.paused ?? true, undefined, previous?.ended)).catch(() => {});
     void hub.prepare(movie.id, group.position, ['application/vnd.apple.mpegurl'], true, {
-      slotId: movie.slotId, mediaSourceId: movie.versionId, directVideoProfiles: nativeDirectVideoProfiles, watchItem: movie,
+      slotId: movie.slotId, mediaSourceId: movie.versionIdIsPlaceholder ? undefined : movie.versionId,
+      directVideoProfiles: nativeDirectVideoProfiles, watchItem: movie,
     }).then(current => {
       if (!active || !group.active) { void stop(current); return; }
       stream = current;

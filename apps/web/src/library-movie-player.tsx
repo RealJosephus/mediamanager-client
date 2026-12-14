@@ -152,6 +152,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
 }) {
   const t = useMessages(), surface = useRef<HTMLDivElement>(null);
   const attempt = useRef<Attempt | null>(null);
+  const resolvedEdition = useRef<{ slot?: string; item: string; id: string } | undefined>(undefined);
   const mounted = useRef(false);
   const [round, newRound] = useState(0);
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing' | 'stopping'>('idle');
@@ -276,7 +277,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), playback.decoderAvailable())
           : await source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
           playback.decoderAvailable(), {
-            mediaSourceId: movie.versionId, quality: options.quality, audioStreamIndex: options.audioStreamIndex ?? failure?.audioStreamIndex ?? selection?.audio,
+            mediaSourceId: !movie.versionIdIsPlaceholder ? movie.versionId :
+              resolvedEdition.current?.item === movie.id && resolvedEdition.current.slot === movie.slotId ? resolvedEdition.current.id : undefined,
+            quality: options.quality, audioStreamIndex: options.audioStreamIndex ?? failure?.audioStreamIndex ?? selection?.audio,
             supportsExternalAudio: !movie.protectedContent && (playback.nativeSurface === true ||
               typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function' && (typeof MediaSource === 'function' || 'ManagedMediaSource' in window)),
             supportsMatroskaWindows: playback.supportsMatroskaWindows && !movie.protectedContent,
@@ -294,6 +297,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
             await source.call('update', prepared.id, 'stop', startPosition, true).catch(() => {});
           }
           return;
+        }
+        if (!live && movie.versionIdIsPlaceholder && prepared.mediaSourceId) {
+          resolvedEdition.current = { slot: movie.slotId, item: movie.id, id: prepared.mediaSourceId };
         }
       }
       if (signal.aborted) return;
