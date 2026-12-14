@@ -11,11 +11,47 @@ import type { ReaderBook } from './book-reader-io';
 import Contents from './reader-contents';
 import { Modal } from './modal';
 import { Icon } from './icon';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type RefObject } from 'react';
 import type { openLibrarySource } from './library-source';
 import type { ComicReader } from './comic-reader';
 import type { PdfReader } from './pdf-reader';
-import { ChoiceMenu } from './selection-controls';
+import { AnchoredPopover, rangeFillStyle } from './selection-controls';
+
+function ReadingChoice<T extends string>({ label, value, choices, onChange }: {
+  label: string; value: T; choices: { value: T; label: string }[]; onChange(value: T): void;
+}) {
+  const name = useId();
+  return <fieldset><legend>{label}</legend>
+    <div>{choices.map(choice => <label key={choice.value}>
+      <input type="radio" name={name} className="sr-only" checked={choice.value === value} onChange={() => onChange(choice.value)} />
+      <span>{choice.label}</span>
+    </label>)}</div>
+  </fieldset>;
+}
+
+function PageNumber({ page, total, jump }: { page: number; total: number; jump(page: number): void }) {
+  const t = useMessages();
+  const [draft, setDraft] = useState<string>();
+  const cancel = useRef(false);
+  return <label className="reader-page" dir="ltr">
+    <input aria-label={t('library:readerPage', { total })} type="number" inputMode="numeric"
+      min="1" max={total} value={draft ?? page + 1} enterKeyHint="go"
+      onFocus={event => { cancel.current = false; event.currentTarget.select(); }}
+      onChange={event => setDraft(event.currentTarget.value)}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+        event.preventDefault(); event.stopPropagation();
+        cancel.current = event.key === 'Escape';
+        event.currentTarget.blur();
+      }}
+      onBlur={event => {
+        const target = event.currentTarget.valueAsNumber;
+        if (!cancel.current && draft !== undefined && Number.isSafeInteger(target) && target >= 1 && target <= total) jump(target - 1);
+        setDraft(undefined);
+      }} />
+    <span aria-hidden="true">/ {total}</span>
+  </label>;
+}
 
 type EpubReader = Awaited<ReturnType<typeof import('./epub-reader').openEpub>>;
 type Reader = { mode: 'epub'; book: EpubReader } | { mode: 'pdf'; book: PdfReader } | { mode: 'comic'; book: ComicReader };
@@ -33,6 +69,8 @@ export default function BookReader({ book, source, release, back }: {
   const [reader, setReader] = useState<Reader>();
   const [error, setError] = useState<'library:readerError' | 'reader:limit'>();
   const [busy, setBusy] = useState(true), [contents, setContents] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const preferences = useRef<HTMLButtonElement>(null), outline = useRef<HTMLButtonElement>(null);
   const [phase, setPhase] = useState<ReadingPhase>({ stage: 'loading' });
   const progress = useReaderProgress(book, value => source.reportBookProgress(book.id, value, book.slotId));
   const { accept, exiting } = progress;
@@ -53,8 +91,8 @@ export default function BookReader({ book, source, release, back }: {
   const theme = paperPreference.value;
   const [height, setHeight] = useState(0);
   const [viewport, setViewport] = useState(() => [innerWidth, innerHeight] as const);
-  const { stage, expanded, explicit, inactive, toggle, wake } = useReaderDisplay(
-    reader && !busy && !prompt && !error && !progress.confirm && !contents ? book.id : null, surface);
+  const { stage, expanded, explicit, inactive, toggle, wake, hide } = useReaderDisplay(
+    reader && !busy && !prompt && !error && !progress.confirm && !contents && !settings ? book.id : null, surface);
   useWindowAppearance(expanded ? theme : undefined, inactive);
   const total = reader?.mode === 'epub' ? undefined : reader?.book.count;
   const paired = spreadsEnabled(pageMode.value, viewport[0], viewport[1], width);
@@ -223,7 +261,7 @@ export default function BookReader({ book, source, release, back }: {
     void action.then(() => setError(undefined), () => setError('library:readerError')).finally(() => setBusy(false));
   }
   function navigate(forward: boolean, pan = false) {
-    if (!reader || busy || exiting || contents || prompt || progress.confirm) return;
+    if (!reader || busy || exiting || contents || settings || prompt || progress.confirm) return;
     if (reader.mode === 'pdf' && pan && zoom > 100 && surface.current) {
       // The physical arrow follows the visible canvas to its edge before turning.
       const host = surface.current, before = host.scrollLeft;
@@ -242,12 +280,15 @@ export default function BookReader({ book, source, release, back }: {
     const rect = surface.current?.getBoundingClientRect();
     if (!rect || !rect.width) return;
     const action = pageTap((x - rect.left) / rect.width, direction);
-    if (action === undefined) wake();
+    if (action === undefined) {
+      if (expanded && !inactive) hide();
+      else wake();
+    }
     else navigate(action, true);
   };
   keyboard.current = event => {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
-        prompt || contents || progress.confirm) return;
+        prompt || contents || settings || progress.confirm) return;
     if (event.key === 'Escape' && event.view && event.view !== window) {
       event.preventDefault();
       if (!event.repeat) backStack.consume('keyboard');
@@ -288,8 +329,12 @@ export default function BookReader({ book, source, release, back }: {
       <button className="secondary" disabled={exiting} aria-label={closeLabel} title={closeLabel} onClick={() => void exit()}>
         <Icon name="back" /><span>{closeLabel}</span></button>
       <h1 ref={heading} tabIndex={-1} dir="auto">{book.title}</h1>
-      {reader && <button className="secondary" title={t('library:readerContents')} aria-label={t('library:readerContents')}
+      {reader && <button ref={outline} className="secondary" title={t('library:readerContents')} aria-label={t('library:readerContents')}
+        aria-haspopup="dialog" aria-expanded={contents}
         disabled={exiting} onClick={() => setContents(true)}><Icon name="menu" /><span>{t('reader:contents')}</span></button>}
+      {reader && <button ref={preferences} className="secondary" title={t('reader:settings')} aria-label={t('reader:settings')}
+        aria-haspopup="dialog" aria-expanded={settings} disabled={exiting} onClick={() => setSettings(true)}>
+        <Icon name="settings" /></button>}
       {reader && <button className="secondary" disabled={busy || progress.finished || exiting} title={finishLabel}
         aria-label={finishLabel} onClick={progress.finish}><Icon name="check" /><span>{finishLabel}</span></button>}
       <button className="secondary" aria-keyshortcuts="F" aria-label={fullscreenLabel} title={fullscreenLabel}
@@ -309,13 +354,10 @@ export default function BookReader({ book, source, release, back }: {
       <div className="reader-paging" dir={direction}>
         <button className="secondary" disabled={busy || !previous} onClick={() => navigate(false)}
           aria-label={t('library:readerPrevious')} title={t('library:readerPrevious')}><Icon name="chevron-left" /></button>
-        {total !== undefined ? <label>{t('library:readerPage', { total })}
-          <input type="number" min="1" max={total} onChange={event => {
-            const target = event.currentTarget.valueAsNumber;
-            if (Number.isSafeInteger(target) && target >= 1 && target <= total) setPage(target - 1);
-          }} value={page + 1} /></label> :
-          <label>{t('library:readerPercent', { percent: Math.round(fraction * 100) })}
+        {total !== undefined ? <PageNumber page={page} total={total} jump={setPage} /> :
+          <label className="reader-fraction"><span>{t('library:readerPercent', { percent: Math.round(fraction * 100) })}</span>
             <input type="range" min="0" max="1000" value={Math.round(fraction * 1000)}
+              style={rangeFillStyle(fraction, 0, 1)}
               onChange={event => {
                 const target = Number(event.currentTarget.value) / 1000;
                 if (reader.mode === 'epub') showSection(reader.book.view.goToFraction(target));
@@ -323,23 +365,26 @@ export default function BookReader({ book, source, release, back }: {
         <button className="secondary" disabled={busy || !next} onClick={() => navigate(true)}
           aria-label={t('library:readerNext')} title={t('library:readerNext')}><Icon name="chevron-right" /></button>
       </div>
-      {reader.mode !== 'comic' && <ChoiceMenu<ReadingTheme> label={t('reader:paper')} value={theme} onChange={paperPreference.update}
-        choices={[{ value: 'light', label: t('reader:white') }, { value: 'sepia', label: t('reader:sepia') },
-          { value: 'dark', label: t('reader:dark') }]} />}
-      {(reader.mode === 'epub' || (total ?? 0) > 1) &&
-        <ChoiceMenu<ReadingLayout> label={t('reader:layout')} value={pageMode.value} onChange={pageMode.update}
-          choices={[{ value: 'auto', label: t('common:automatic') }, { value: 'single', label: t('reader:single') },
-            { value: 'paired', label: t('reader:paired') }]} />}
-      <ChoiceMenu<ReadingDirection | 'auto'> label={t('reader:direction')} value={override ?? 'auto'} onChange={setDirection}
-        choices={[{ value: 'auto', label: t('reader:publication') }, { value: 'ltr', label: t('reader:ltr') },
-          { value: 'rtl', label: t('reader:rtl') }]} />
-      {reader.mode === 'pdf' && <label>{t('reader:zoom', { percent: zoom })}
-        <input aria-label={t('library:readerZoom')} type="range" min="50" max="200" step="10" value={zoom}
-          onChange={event => setZoom(Number(event.currentTarget.value))} /></label>}
-      {(paperPreference.failed || pageMode.failed || directionError) && <p role="alert">{t('common:preferenceError')}</p>}
       {progress.failure && !progress.confirm && <aside role="alert">{t(progress.failure === 'local' ? 'reader:local' : 'reader:failed')}
         <button disabled={exiting} className="secondary" onClick={() => void progress.flush()}>{t('reader:retry')}</button></aside>}
     </div>}
+    {settings && reader && <AnchoredPopover title={t('reader:settings')} trigger={preferences} align="end"
+      width={376} maxHeight={530} className="reader-settings" onClose={() => setSettings(false)}>
+      {reader.mode !== 'comic' && <ReadingChoice<ReadingTheme> label={t('reader:paper')} value={theme} onChange={paperPreference.update}
+        choices={[{ value: 'light', label: t('reader:white') }, { value: 'sepia', label: t('reader:sepia') },
+          { value: 'dark', label: t('reader:dark') }]} />}
+      {(reader.mode === 'epub' || (total ?? 0) > 1) &&
+        <ReadingChoice<ReadingLayout> label={t('reader:layout')} value={pageMode.value} onChange={pageMode.update}
+          choices={[{ value: 'auto', label: t('common:automatic') }, { value: 'single', label: t('reader:single') },
+            { value: 'paired', label: t('reader:paired') }]} />}
+      <ReadingChoice<ReadingDirection | 'auto'> label={t('reader:direction')} value={override ?? 'auto'} onChange={setDirection}
+        choices={[{ value: 'auto', label: t('reader:publication') }, { value: 'ltr', label: t('reader:ltr') },
+          { value: 'rtl', label: t('reader:rtl') }]} />
+      {reader.mode === 'pdf' && <label>{t('reader:zoom', { percent: zoom })}
+        <input aria-label={t('library:readerZoom')} type="range" min="50" max="200" step="10" value={zoom} style={rangeFillStyle(zoom, 50, 200)}
+          onChange={event => setZoom(Number(event.currentTarget.value))} /></label>}
+      {(paperPreference.failed || pageMode.failed || directionError) && <p role="alert">{t('common:preferenceError')}</p>}
+    </AnchoredPopover>}
     {busy && !prompt && <div className="reader-progress" role="status">{t(`reader:${phase.stage}`)}
       {phase.total && phase.done !== undefined && phase.total >= phase.done &&
         <progress value={phase.done} max={phase.total} aria-label={t('reader:progress', { percent: Math.round(100 * phase.done / phase.total) })} />}</div>}
@@ -358,7 +403,7 @@ export default function BookReader({ book, source, release, back }: {
       <button className="secondary" disabled={exiting} onClick={() => void exit(true)}>{t('reader:discard')}</button>
       <button className="secondary" disabled={exiting} onClick={progress.stay}>{t('reader:stay')}</button>
     </Modal>}
-    {contents && reader && <Contents close={() => setContents(false)}
+    {contents && reader && <Contents trigger={outline} close={() => setContents(false)}
       chapters={reader.mode === 'pdf' ? undefined : reader.book.toc}
       pdf={reader.mode === 'pdf' ? reader.book : undefined} page={reader.mode === 'epub' ? undefined : page}
       choose={target => {

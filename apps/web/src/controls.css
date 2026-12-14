@@ -253,6 +253,8 @@ input[type="range"]:not(.timeline-scrubber > input)::-moz-range-thumb {
   flex-direction: column;
   inset: auto;
   margin: 0;
+  max-width: none;
+  box-sizing: border-box;
   overflow: hidden;
   border-radius: var(--mm-radius-lg);
 }
@@ -344,10 +346,10 @@ input[type="range"]:not(.timeline-scrubber > input)::-moz-range-thumb {
 .anchored-popover-head button {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
-  min-height: 34px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
   border-radius: var(--mm-radius-full);
   color: var(--mm-ink-secondary);
   background: transparent;

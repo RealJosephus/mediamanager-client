@@ -118,16 +118,16 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   const content = page.locator('.reader-surface');
   const volume = page.locator('article.book-reader');
   async function choose(label, name) {
-    await page.getByRole('button', { name: label }).click();
-    await page.getByRole('option', { name, exact: true }).click();
+    await page.getByRole('button', { name: 'Reading settings' }).click();
+    const panel = page.getByRole('dialog', { name: 'Reading settings' });
+    const option = panel.getByRole('group', { name: label }).getByRole('radio', { name, exact: true });
+    await panel.getByText(name, { exact: true }).click();
+    assert.ok(await option.isChecked());
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
     await page.waitForSelector('article.book-reader[aria-busy=false]');
   }
   const layout = name => choose(/^Page layout/, name);
-  const appearance = async name => {
-    await page.getByRole('button', { name: /^Paper\b/ }).click();
-    await page.getByRole('option', { name, exact: true }).click();
-    await page.waitForSelector('article.book-reader[aria-busy=false]');
-  };
+  const appearance = name => choose('Paper', name);
   async function checkPair() {
     await page.waitForFunction(() => document.querySelectorAll('.reader-surface > .reader-leaf').length === 2);
     const [left, right] = await content.locator('.reader-leaf').evaluateAll(elements => elements.map(e => e.getBoundingClientRect().toJSON()));
@@ -221,6 +221,26 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   }
   await open('Paged PDF');
   await content.getByText('The first PDF page', { exact: true }).waitFor();
+  await page.setViewportSize({ width: 354, height: 780 });
+  assert.ok((await page.locator('.reader-controls').boundingBox()).height <= 56);
+  await volume.getByRole('button', { name: 'Reading settings' }).click();
+  const sheet = volume.getByRole('dialog', { name: 'Reading settings' });
+  assert.equal((await sheet.boundingBox()).width, 354);
+  await sheet.getByRole('slider', { name: 'Zoom' }).press('ArrowRight');
+  await sheet.getByText('Zoom 110%').waitFor();
+  await sheet.getByRole('slider', { name: 'Zoom' }).press('ArrowLeft');
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'detached' });
+  const pageNumber = volume.getByRole('spinbutton');
+  await pageNumber.fill('2');
+  await pageNumber.press('Escape');
+  assert.equal(await pageNumber.inputValue(), '1');
+  await pageNumber.fill('2');
+  await pageNumber.press('Enter');
+  await content.getByText('The second PDF page', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Previous page', exact: true }).click();
+  await content.getByText('The first PDF page', { exact: true }).waitFor();
+  await page.setViewportSize({ width: 980, height: 720 });
   await layout('Two pages');
   await checkPair();
   await appearance('Dark');

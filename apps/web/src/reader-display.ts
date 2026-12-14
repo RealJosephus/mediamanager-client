@@ -3,7 +3,7 @@ import { useIdleControls } from './transport';
 
 export function useReaderDisplay(owner: string | null, surface: RefObject<HTMLElement | null>) {
   const [expanded, setExpanded] = useState(true);
-  const { stage, inactive, wake } = useIdleControls(expanded ? owner : null);
+  const { stage, inactive, wake, hide } = useIdleControls(expanded ? owner : null);
   const requested = useRef(false);
   const toggle = useCallback(() => {
     const node = stage.current;
@@ -47,5 +47,5 @@ export function useReaderDisplay(owner: string | null, surface: RefObject<HTMLEl
       for (const other of blocked) other.inert = false;
     };
   }, [expanded, stage]);
-  return { stage, expanded, inactive, toggle, wake, explicit: expanded && requested.current };
+  return { stage, expanded, inactive, toggle, wake, hide, explicit: expanded && requested.current };
 }
