@@ -236,7 +236,7 @@ function LevelControls({ controller, time, duration }: { controller?: LevelContr
     </span>}
     <span className="time transport-clock" dir="ltr">{time}<span> / {duration}</span></span>
     <span className="transport-spacer" />
-    {controller && rate !== undefined && <ChoiceMenu<number> hideLabel label={t('player:playbackSpeed')} value={rate}
+    {controller && rate !== undefined && <ChoiceMenu<number> hideLabel compactGrid label={t('player:playbackSpeed')} value={rate}
       choices={rateSteps(controller.maximum).map(value => ({ value, label: String(value) + '×' }))}
       onChange={rate => void controller.update({ rate })} />}
     {failed && <span className="level-error" role="alert">{t('player:levelFailed')}</span>}

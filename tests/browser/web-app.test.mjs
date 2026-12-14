@@ -1002,6 +1002,16 @@ test('a paused software picture follows rotation and keeps plain captions above 
     assert.ok(controls.y + controls.height <= height);
     assert.ok(subtitle.x >= 0 && subtitle.x + subtitle.width <= width && subtitle.y + subtitle.height <= controls.y);
     assert.ok(await control('Play').isVisible());
+    await page.getByRole('button', { name: /^Playback speed / }).tap();
+    const speeds = page.getByRole('listbox', { name: 'Playback speed' });
+    assert.ok(await speeds.evaluate(node => node.scrollHeight <= node.clientHeight && node.scrollWidth <= node.clientWidth));
+    await page.keyboard.press('End');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), '4×');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), '3×');
+    await page.keyboard.press('Escape');
+    await speeds.waitFor({ state: 'detached' });
   }
   assert.deepEqual(errors, []);
 });

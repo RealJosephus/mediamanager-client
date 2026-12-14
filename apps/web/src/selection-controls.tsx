@@ -33,6 +33,8 @@ interface MenuProps<T extends Value> {
   inlineLabel?: string;
   triggerIcon?: IconName;
   placeholder?: string;
+  /** Three columns of short, ungrouped choices. */
+  compactGrid?: boolean;
   className?: string;
   choices: readonly ChoiceOption<T>[];
   disabled?: boolean;
@@ -119,18 +121,20 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
       }
       const above = rect.top - y - 12, below = y + height - rect.bottom - 12;
       const sheet = width < breakpoints.medium || (touch && width < breakpoints.expanded) || Math.max(above, below) < 144;
+      const grid = node.hasAttribute('data-grid');
       node.dataset.sheet = String(sheet);
       node.style.width = sheet ? width + 'px' : 'max-content';
       node.style.maxWidth = (sheet ? width : Math.min(width - 16, Math.max(rect.width, 360))) + 'px';
-      node.style.minWidth = sheet ? '0' : Math.min(width - 16, Math.max(rect.width, 192)) + 'px';
+      node.style.minWidth = sheet ? '0' : Math.min(width - 16, Math.max(rect.width, grid ? 264 : 192)) + 'px';
       let sheetHeight = height * .8;
       if (player && sheet) {
         // Prefer the lower letterbox for a wide movie in portrait fullscreen.
-        // Keep room for the heading and at least four choices on smaller phones.
+        // Keep the five rows of speeds reachable above the phone's bottom inset.
         const stage = player.closest<HTMLElement>('[data-immersive=true]');
         const aspect = Number(stage?.style.getPropertyValue('--video-aspect'));
-        const space = aspect > 1 ? Math.max(272, (height - width / aspect) / 2 - 8) : Math.max(344, height / 2);
-        sheetHeight = Math.min(sheetHeight, space);
+        const minimum = grid ? 304 + parseFloat(getComputedStyle(node).paddingBottom) : 272;
+        const space = aspect > 1 ? (height - width / aspect) / 2 - 8 : Math.max(344, height / 2);
+        sheetHeight = Math.min(sheetHeight, Math.max(minimum, space));
       }
       node.style.maxHeight = (sheet ? Math.floor(sheetHeight) : Math.min(348, Math.max(above, below))) + 'px';
       const left = getComputedStyle(button).direction === 'rtl' ? rect.right - node.offsetWidth : rect.left;
@@ -171,7 +175,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   opening: Opening; dismiss(): void;
 }) {
   const t = useMessages(), dialog = useRef<HTMLDialogElement>(null), list = useRef<HTMLDivElement>(null);
-  const { label, choices } = source;
+  const { label, choices, compactGrid } = source;
   const [draft, setDraft] = useState<readonly T[]>(() => source.multiple ? source.value : []);
   const search = useRef({ text: '', time: 0 });
   const drag = usePullDown(dismiss);
@@ -196,12 +200,21 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   function move(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
     const index = enabled.findIndex(item => item.value === current);
+    const columns = compactGrid ? 3 : 1;
     let next: number | undefined;
     switch (event.key) {
       case 'Home': next = 0; break;
       case 'End': next = enabled.length - 1; break;
-      case 'ArrowDown': next = (index + 1) % enabled.length; break;
-      case 'ArrowUp': next = (index + enabled.length - 1) % enabled.length; break;
+      case 'ArrowDown': next = index + columns < enabled.length ? index + columns : index % columns; break;
+      case 'ArrowUp': next = index >= columns ? index - columns
+        : index + Math.floor((enabled.length - index - 1) / columns) * columns; break;
+      case 'ArrowLeft':
+      case 'ArrowRight': {
+        if (!compactGrid) return;
+        const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+        next = (index + enabled.length + ((event.key === 'ArrowRight') !== rtl ? 1 : -1)) % enabled.length;
+        break;
+      }
       default: {
         if (event.key.length !== 1 || event.key === ' ') return;
         const now = performance.now(), text = event.key.toLocaleLowerCase();
@@ -219,7 +232,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
 
   let lastGroup: string | undefined;
 
-  return <dialog onToggle={event => event.stopPropagation()} ref={dialog} className="choice-panel" aria-modal="true" aria-label={label} {...drag}
+  return <dialog onToggle={event => event.stopPropagation()} ref={dialog} className="choice-panel" data-grid={compactGrid || undefined} aria-modal="true" aria-label={label} {...drag}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}
     onKeyDown={event => {
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) {

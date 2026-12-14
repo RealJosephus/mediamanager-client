@@ -56,10 +56,13 @@
 :is(.stage,.native-stage):has(.choice-panel[open][data-player]:is([data-side=end],[data-sheet=true])) > :is(.player-strip,.controls,.player-drawer,.center-transport) {
   opacity: 0;
 }
+.choice-panel[open][data-player]:is([data-grid],[data-side=end]) {
+  color: #f5f5f7; background: #141416fa;
+}
 .choice-panel[open][data-side=end] {
   height: 100%; padding: max(env(safe-area-inset-top), var(--host-top, 0px)) max(env(safe-area-inset-right), var(--host-right, 0px))
     max(env(safe-area-inset-bottom), var(--host-bottom, 0px)) max(env(safe-area-inset-left), var(--host-left, 0px));
-  border: 0; border-inline-start: 1px solid var(--mm-hairline); border-radius: 0; background: #141416fa;
+  border: 0; border-inline-start: 1px solid var(--mm-hairline); border-radius: 0;
 }
 .choice-panel[data-player]:is([data-side=end],[data-sheet=true])::backdrop { background: rgb(0 0 0 / 32%); }
 .choice-panel[data-side=end] .choice-heading {
@@ -67,6 +70,19 @@
   min-height: 48px; font-size: 15px; border-block-end: 1px solid var(--mm-hairline);
 }
 .choice-panel[data-side=end] .choice-list button { min-height: 48px; }
+.choice-panel[data-grid] .choice-list {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 8px;
+}
+.choice-panel[open][data-grid] .choice-list button {
+  position: relative; min-height: 44px; padding-inline: 4px; border-radius: 10px;
+  font-variant-numeric: tabular-nums; font-weight: 550; background: #ffffff0d;
+}
+.choice-panel[data-grid] .choice-option-lead { justify-content: center; }
+.choice-panel[data-grid] .choice-list button[aria-selected=false]:is(:hover:enabled,:focus-visible) { background: #ffffff24; }
+.choice-panel[open][data-grid] .choice-list button[aria-selected=true] { color: #141416; background: #f5f5f7; }
+.choice-panel[data-grid] .choice-list button[aria-selected=true] > svg {
+  position: absolute; inset-inline-end: 4px; width: 13px;
+}
 .player-drawer .danmaku-panel { min-width: 0; max-width: 100%; }
 .player-drawer .native-tracks fieldset, .player-drawer fieldset.audio-options { display: flex; }
 .player-drawer .track-group { display: flex; flex-direction: column; min-width: 0; gap: var(--mm-space-sm); }
