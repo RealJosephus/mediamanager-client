@@ -1,33 +1,49 @@
 import { visibleHeight } from './window-appearance';
 
+// Changing a panel's width or max-height can also resize the observed element.
+// Keep initial placement synchronous, then batch resize writes outside the observer delivery.
+export function observePanelSize(update: () => void, ...elements: (HTMLElement | null | undefined)[]) {
+  let frame: number | undefined;
+  const observer = new ResizeObserver(() => {
+    if (frame !== undefined) return;
+    frame = requestAnimationFrame(() => { frame = undefined; update(); });
+  });
+  for (const element of elements) if (element) observer.observe(element);
+  return () => {
+    observer.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+  };
+}
+
 /** Place a fixed panel in the visible part of its viewport, including after panning or opening a keyboard. */
 export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
-  above?: boolean; boundary?: HTMLElement; width: number; height?: number; align?: 'start' | 'end';
+  above?: boolean; boundary?: HTMLElement; width: number; height?: number | (() => number); align?: 'start' | 'end';
+  fallback?: HTMLElement | null; minBoundaryHeight?: number;
 }) {
   function place() {
     const viewport = window.visualViewport;
     const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
-    const edges = options.boundary?.getBoundingClientRect();
+    const target = trigger.getClientRects().length ? trigger : options.fallback ?? trigger;
+    const bounds = options.boundary?.getBoundingClientRect();
+    const edges = bounds && bounds.height >= (options.minBoundaryHeight ?? 0) ? bounds : undefined;
     const left = Math.max(x, edges?.left ?? x) + 8;
     const right = Math.min(x + (viewport?.width ?? innerWidth), edges?.right ?? Infinity) - 8;
     const top = Math.max(y, edges?.top ?? y) + 8;
     const bottom = Math.min(y + visibleHeight(window), edges?.bottom ?? Infinity) - 8;
-    const box = trigger.getBoundingClientRect(), above = box.top - 8 - top, below = bottom - box.bottom - 8;
-    const preferAbove = options.above ?? false;
+    const box = target.getBoundingClientRect(), above = box.top - 8 - top, below = bottom - box.bottom - 8;
+    const preferAbove = target === trigger && options.above;
     const upwards = preferAbove ? above >= 100 || above >= below : below < 100 && above > below;
     const available = Math.max(0, Math.min(bottom - top, upwards ? above : below));
     panel.style.width = Math.max(0, Math.min(options.width, right - left)) + 'px';
-    panel.style.maxHeight = Math.min(options.height ?? Infinity, available) + 'px';
-    const fromRight = (options.align === 'end') !== (getComputedStyle(trigger).direction === 'rtl');
+    const height = typeof options.height === 'function' ? options.height() : options.height;
+    panel.style.maxHeight = Math.min(height ?? Infinity, available) + 'px';
+    const fromRight = (options.align === 'end') !== (getComputedStyle(target).direction === 'rtl');
     const align = options.align ? fromRight ? box.right - panel.offsetWidth : box.left : (box.left + box.right - panel.offsetWidth) / 2;
     panel.style.left = Math.max(left, Math.min(right - panel.offsetWidth, align)) + 'px';
     panel.style.top = Math.max(top, Math.min(bottom - panel.offsetHeight, upwards ? box.top - 8 - panel.offsetHeight : box.bottom + 8)) + 'px';
     panel.dataset.side = upwards ? 'above' : 'below';
   }
-  const observer = new ResizeObserver(place);
-  observer.observe(panel);
-  observer.observe(trigger);
-  if (options.boundary) observer.observe(options.boundary);
+  const release = observePanelSize(place, panel, trigger, options.fallback, options.boundary);
   const scroll = (event: Event) => { if (!(event.target instanceof Node && panel.contains(event.target))) place(); };
   window.addEventListener('scroll', scroll, true);
   window.addEventListener('resize', place);
@@ -36,7 +52,7 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
   window.visualViewport?.addEventListener('scroll', place);
   place();
   return () => {
-    observer.disconnect();
+    release();
     window.removeEventListener('scroll', scroll, true);
     window.removeEventListener('resize', place);
     window.removeEventListener('host-insets-changed', place);

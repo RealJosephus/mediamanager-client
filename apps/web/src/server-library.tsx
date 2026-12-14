@@ -1037,17 +1037,17 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }
   const tools = <div className="library-nav">
     {mediaSlots.length > 0 && <>
-      <button className="secondary" disabled={busy} onClick={() => browseMovies(search, 0, false)}>{t('library:allMovies')}</button>
-      {hasPersonalFeed && <button className="secondary" disabled={busy} onClick={() => browseMovies(search, 0, true)}>{t('library:continueWatching')}</button>}
-      <button className="secondary" disabled={busy} onClick={() => browseShows(seriesSearch, 0)}>{t('library:shows')}</button>
-      {hasPersonalFeed && <button className="secondary" disabled={busy} onClick={() => browseNextUp(0)}>{t('library:nextUp')}</button>}
+      <button disabled={busy} onClick={() => browseMovies(search, 0, false)}><Icon name="film" size={17} />{t('library:allMovies')}</button>
+      {hasPersonalFeed && <button disabled={busy} onClick={() => browseMovies(search, 0, true)}><Icon name="history" size={17} />{t('library:continueWatching')}</button>}
+      <button disabled={busy} onClick={() => browseShows(seriesSearch, 0)}><Icon name="tv" size={17} />{t('library:shows')}</button>
+      {hasPersonalFeed && <button disabled={busy} onClick={() => browseNextUp(0)}><Icon name="next" size={17} />{t('library:nextUp')}</button>}
     </>}
     {accountChoices(home.accounts.filter(row => row.model.playlists).map(row => row.slot)).map(({ value, label }) =>
-      <button key={value} className="secondary" disabled={busy} onClick={() => lists.push({ slot: value })}>
-        {t('catalog:playlistTitle')}{mergedMode && ' · ' + label}</button>)}
-    {readerSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => browseBooks(bookSearch)}>{t('library:books')}</button>}
-    {photoSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setPhotosOpen(true)}>{t('player:photos')}</button>}
-    {musicSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setMusicOpen(true)}>{t('library:music')}</button>}
+      <button key={value} disabled={busy} onClick={() => lists.push({ slot: value })}>
+        <Icon name="list-tree" size={17} />{t('catalog:playlistTitle')}{mergedMode && ' · ' + label}</button>)}
+    {readerSlots.length > 0 && <button disabled={busy} onClick={() => browseBooks(bookSearch)}><Icon name="book-open" size={17} />{t('library:books')}</button>}
+    {photoSlots.length > 0 && <button disabled={busy} onClick={() => setPhotosOpen(true)}><Icon name="photo" size={17} />{t('player:photos')}</button>}
+    {musicSlots.length > 0 && <button disabled={busy} onClick={() => setMusicOpen(true)}><Icon name="music" size={17} />{t('library:music')}</button>}
   </div>;
   const downloads = !groupPlaying && downloadSlots.length ? () => { setStartHubOpen(false); setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId); } : undefined;
   const detail = !!movie || !!series || !!metadataOnlyItem;
@@ -1060,7 +1060,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     activeSlotId,
     preferredSlotId,
     mergedMode,
-    onStartHub: () => setStartHubOpen(true),
+    onStartHub: () => { if (detail) returnHome(); setStartHubOpen(true); },
     onLocalMedia: files,
     onSelectScope: selectCapsuleScope,
     onAddSource: () => { setStartHubOpen(false); resetForm(); setAddingSource(true); setSourcesOpen(true); },
@@ -1115,11 +1115,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         />
         {busy && <HomeSkeleton />}
       </> : <div className="mm-connect-wizard">
-        {quickStart && <div><button type="button" className="secondary" onClick={() => { setShowForm(false); resetForm(); }}>
-          <Icon name="back" />{t('home:home')}</button></div>}
         <div className="library-heading">
+          {quickStart && <button type="button" className="connect-back" aria-label={t('home:home')} title={t('home:home')}
+            onClick={() => { setShowForm(false); resetForm(); }}><Icon name="back" /></button>}
           <h1>{t('library:connect')}</h1>
-          <button type="button" className="secondary" disabled={busy}
+          <button type="button" className="secondary" disabled={busy} aria-expanded={pluginsPanelOpen}
             onClick={() => setPluginsPanelOpen(open => !open)}>{t('library:managePlugins')}</button>
         </div>
         {pluginsPanelOpen && pluginTogglePanel}
@@ -1429,7 +1429,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
           <DevicePlayback key={'device:' + editionKey} source={source.current} movie={movie} tracks={tracks}
             resume={resumeAt(movie, display)} server={home.sourceName(detailSlot)} disabled={busy} />}
-        {download && <button className="secondary" type="button" disabled={busy} onClick={() => {
+        {download && <button className="secondary detail-action" type="button" disabled={busy}
+          aria-label={t('library:saveOffline')} title={t('library:saveOffline')} onClick={() => {
           const worker = source.current!;
           void navigator.storage?.persist?.().catch(() => undefined);
           setFailedDownloadSlot(undefined);
@@ -1437,18 +1438,22 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           void worker.call('startDownload', download).catch(() => {
             if (worker === source.current) setFailedDownloadSlot(download.slotId);
           });
-        }}><Icon name="download" />{t('library:saveOffline')}</button>}
+        }}><Icon name="download" size={20} /></button>}
         {!playing && !movie.missing && movie.slotId && lists.available(movie.slotId) &&
-          <button className="secondary" type="button" disabled={busy} onClick={() => lists.add(movie.slotId!, [movie.id], movie.title)}>
-            <Icon name="plus" />{t('catalog:addToPlaylist')}</button>}
-        {movie.favorite !== undefined && <button className="secondary" type="button" aria-pressed={movie.favorite} disabled={busy}
+          <button className="secondary detail-action" type="button" disabled={busy} onClick={() => lists.add(movie.slotId!, [movie.id], movie.title)}
+            aria-label={t('catalog:addToPlaylist')} title={t('catalog:addToPlaylist')} aria-haspopup="dialog">
+            <Icon name="plus" size={20} /></button>}
+        {movie.favorite !== undefined && <button className="secondary detail-action" type="button" aria-pressed={movie.favorite} disabled={busy}
+          aria-label={t('library:favorite')} title={t('library:favorite')}
           onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>
-          <Icon name="heart" />{t('library:favorite')}</button>}
-        {movie.slotId && !movie.missing && !playing && <button className="secondary" disabled={busy} onClick={() => void run(async active => {
+          <Icon name={movie.favorite ? 'heart-filled' : 'heart'} size={20} /></button>}
+        {movie.slotId && !movie.missing && !playing && <button className="secondary detail-action" disabled={busy}
+          aria-label={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} aria-pressed={!!movie.played}
+          title={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} onClick={() => void run(async active => {
           await active.call('setPlayed', movie.slotId!, movie.id, !movie.played);
           return active.call('details', movie.id, movie.versionId, movie.slotId);
         }, value => { setMovie(value); home.refresh(); })}>
-          <Icon name="check" />{t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')}</button>}
+          <Icon name="check" size={20} /></button>}
         </div>
         {movie.spoilerHidden && <button className="secondary" disabled={busy} onClick={() => void run(active =>
           active.call('details', movie.id, movie.versionId, movie.slotId, true), setMovie)}>{t('library:showSpoiler')}</button>}
@@ -1467,6 +1472,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     </>}
     {!covered && sourcesOpen && source.current && (
       <ClientSettingsModal
+        capsule={connected ? capsuleProps : { scopeLabel: t('home:start'), inStartHub: atStart, onStartHub: showStart, onLocalMedia: files }}
         source={source.current}
         home={home}
         localePrefs={localePrefs}

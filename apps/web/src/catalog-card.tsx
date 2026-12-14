@@ -150,7 +150,7 @@ export function CardButton({ entry, actions, shape, compact }: {
           {card.canHideFromResume && (
             <button type="button" className="mm-scope-item" disabled={saving}
               onClick={() => { setError(false); setDialog('remove'); }}>
-              <Icon name="close" size={17} />
+              <Icon name="minus" size={17} />
               <span className="mm-scope-item-title">{t('home:removeResume')}</span>
             </button>
           )}

@@ -137,22 +137,14 @@ export function PlayerPanels(props: Props) {
     const node = drawer.current, host = stage.current;
     if (!active || !node || !host) return;
     const preferred = opener.current, fallback = header.current?.querySelector<HTMLElement>('[data-panel=settings]');
-    let release: (() => void) | undefined;
-    const reposition = () => {
-      release?.();
-      const trigger = preferred?.getClientRects().length ? preferred : fallback;
-      if (!trigger) return;
-      const height = host.getBoundingClientRect().height;
-      release = anchorPanel(node, trigger, { above: !!trigger.closest('.transport-menus'),
-        width: active === 'headset' || active === 'comments' ? 384 : 344, align: 'end',
-        boundary: height >= 250 ? host : undefined,
-        height: expanded ? undefined : Math.max(240, visibleHeight(window) * .64) });
-    };
-    const resize = new ResizeObserver(reposition);
-    resize.observe(host);
-    if (preferred) resize.observe(preferred);
-    reposition();
-    return () => { resize.disconnect(); release?.(); };
+    const trigger = preferred ?? fallback;
+    if (!trigger) return;
+    return anchorPanel(node, trigger, {
+      above: !!trigger.closest('.transport-menus'), fallback,
+      width: active === 'headset' || active === 'comments' ? 384 : 344, align: 'end',
+      boundary: host, minBoundaryHeight: 250,
+      height: expanded ? undefined : () => Math.max(240, visibleHeight(window) * .64),
+    });
   }, [active, expanded, stage, transport, available]);
   useLayoutEffect(() => {
     if (!active) return;

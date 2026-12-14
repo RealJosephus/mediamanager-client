@@ -124,6 +124,50 @@ test('gamepad wakes before activation, previews mirrored seeks, and keeps focus 
   assert.equal(await page.locator('html[data-gamepad]').count(), 0);
 });
 
+test('phone settings keep the source capsule fixed and dismiss only the active menu on Back', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', hasTouch: true, viewport: { width: 354, height: 740 } });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const start = page.locator('.mm-start-hub');
+  const opener = start.getByRole('button', { name: 'Settings', exact: true });
+  await opener.waitFor();
+  const brand = await start.locator('.mm-brand-capsule').boundingBox();
+  await opener.tap();
+  const settings = page.locator('.mm-settings-modal');
+  assert.deepEqual(await settings.locator('.mm-brand-capsule').boundingBox(), brand);
+  assert.equal(await settings.getByRole('button', { name: 'Close', exact: true }).count(), 0);
+  const switches = settings.getByRole('switch');
+  await switches.nth(1).waitFor();
+  const first = await switches.first().boundingBox(), second = await switches.nth(1).boundingBox();
+  assert.ok(first.height >= 44 && second.y - first.y <= 48);
+  await settings.locator('.mm-brand-capsule-peer').tap();
+  await page.goBack();
+  await settings.locator('.mm-scope-menu').waitFor({ state: 'hidden' });
+  const section = settings.locator('.mm-settings-section');
+  await section.tap();
+  const menu = settings.locator('.mm-settings-sidebar');
+  assert.equal(await menu.getByRole('button').count(), 4);
+  await menu.getByRole('button', { name: 'Language and region' }).tap();
+  const body = settings.locator('.mm-settings-body');
+  await body.locator('.choice-trigger').first().waitFor();
+  assert.ok(await body.evaluate(node => node.scrollWidth <= node.clientWidth && !node.scrollTop));
+  await section.tap();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  assert.ok(await section.evaluate(node => node === document.activeElement));
+  await section.tap();
+  await page.setViewportSize({ width: 980, height: 600 });
+  await settings.locator('.anchored-popover').waitFor({ state: 'detached' });
+  await menu.locator('[aria-current=page]').filter({ hasText: 'Language and region' }).waitFor();
+  await settings.getByRole('button', { name: 'Back', exact: true }).click();
+  await settings.waitFor({ state: 'detached' });
+  await opener.waitFor();
+});
+
 test('the start bar keeps the source control still and reopens real local files from the correct shelf', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -1080,6 +1124,8 @@ test('keeps native controls reachable with a long title and a track list on a na
   t.after(() => browser.close());
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 274, height: 488 }, deviceScaleFactor: 2.625, hasTouch: true });
   const title = 'MediaManager Colors with multiple commentary recordings.mkv';
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error));
   await page.addInitScript(title => {
     let subtitle = 0;
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
@@ -1220,6 +1266,7 @@ test('keeps native controls reachable with a long title and a track list on a na
   });
   await heading.tap();
   await drawer.waitFor({ state: 'detached' });
+  assert.deepEqual(pageErrors, []);
 });
 
 test('offers system Picture in Picture only when the current native movie supports it', async t => {

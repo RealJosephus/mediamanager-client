@@ -12,20 +12,58 @@
   overflow-wrap: anywhere;
 }
 
-/* Two-Column 4-Tab Client Settings Modal Sheet & Dual-Polarity Surface Tokens */
-
+/* Keep the settings page in the top layer for focus, system Back and the on-screen keyboard. */
 dialog.modal.mm-settings-modal {
-  width: min(1000px, 95vw);
-  height: min(720px, calc(var(--visible-height, 100dvh) - 32px));
-  max-height: calc(var(--visible-height, 100dvh) - 24px);
+  width: 100%;
+  height: var(--visible-height, 100dvh);
+  max-width: none;
+  max-height: none;
   padding: 0;
   overflow: hidden;
-  border-radius: var(--mm-radius-xl, 20px);
-  background: var(--mm-surface-modal, #141416);
-  color: var(--mm-ink, #f5f5f7);
-  border: 1px solid var(--mm-hairline, #262628);
-  box-shadow: var(--mm-shadow-elevated);
+  border: 0;
+  border-radius: 0;
+  background: var(--mm-canvas, #0a0a0a);
+  font-size: 14px;
 }
+dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
+.mm-settings-bar {
+  padding-left: calc(var(--shell-inset) + var(--side-left));
+  padding-right: calc(var(--shell-inset) + var(--side-right));
+  flex: none;
+}
+.mm-settings-bar > .mm-brand-capsule { flex-shrink: 0; }
+.mm-settings-section, .mm-settings-back {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap-target);
+  min-width: 0;
+  font-weight: 550;
+}
+.mm-settings-section { display: none; }
+.mm-settings-back { padding-inline: 8px; flex: none; }
+.mm-settings-back:hover, .mm-settings-section:hover { color: var(--mm-ink-secondary); }
+.mm-settings-modal :is(.primary, .secondary) {
+  padding: 6px 12px;
+  gap: 6px;
+  min-height: var(--control-height);
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.mm-settings-modal :is(.primary, .secondary, .choice-trigger, .setting-switch) { max-width: 100%; }
+.mm-settings-modal :is(.setting-switch, .choice-menu) { margin: 0; min-height: var(--control-height); }
+.mm-settings-modal .setting-switch { padding-block: 4px; }
+.mm-settings-modal .sources-list { margin: 0; gap: 2px; grid-template-columns: minmax(0, 1fr); }
+.mm-settings-modal .setting-switch small, .mm-settings-card > p {
+  color: var(--mm-ink-secondary);
+  line-height: 1.4;
+  font-size: 13px;
+}
+.mm-settings-card > h4 { font-size: 15px; font-weight: 600; }
+.mm-settings-card > h4:not(:first-child) { padding-top: 10px; border-top: 1px solid var(--mm-hairline); }
+.mm-settings-modal :focus-visible { outline-color: var(--mm-ink); outline-offset: -2px; }
 
 dialog.modal.mm-settings-modal[data-polarity="light"] {
   color-scheme: light;
@@ -78,7 +116,12 @@ dialog.modal.mm-settings-modal[data-polarity="light"] input {
 
 .mm-settings-sheet {
   display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
+  grid-template-columns: 212px minmax(0, 1fr);
+  flex: 1;
+  max-width: 1136px;
+  margin-inline: auto;
+  padding-left: var(--side-left);
+  padding-right: var(--side-right);
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -87,7 +130,8 @@ dialog.modal.mm-settings-modal[data-polarity="light"] input {
 .mm-settings-sidebar {
   background: var(--mm-canvas, #0a0a0a);
   border-inline-end: 1px solid var(--mm-hairline, #262628);
-  padding: 20px 12px 16px;
+  padding: 14px 10px max(12px, env(safe-area-inset-bottom), var(--host-bottom, 0px));
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -107,7 +151,7 @@ dialog.modal.mm-settings-modal[data-polarity="light"] input {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 40px;
+  min-height: var(--control-height);
   padding: 8px 12px;
   border: 1px solid transparent;
   border-radius: 10px;
@@ -116,7 +160,8 @@ dialog.modal.mm-settings-modal[data-polarity="light"] input {
   font-size: 14px;
   font-weight: 500;
   text-align: start;
-  white-space: nowrap;
+  flex: none;
+  overflow-wrap: anywhere;
 }
 
 .mm-settings-tab:hover {
@@ -149,8 +194,8 @@ dialog.modal.mm-settings-modal[data-polarity="light"] input {
 }
 
 .mm-settings-head {
-  height: 56px;
-  padding: 0 20px 0 26px;
+  min-height: 48px;
+  padding: 6px 18px;
   border-bottom: 1px solid var(--mm-hairline, #262628);
   display: flex;
   align-items: center;
@@ -170,20 +215,23 @@ dialog.modal.mm-settings-modal[data-polarity="light"] input {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 22px 26px 32px;
+  padding: 14px 18px max(18px, env(safe-area-inset-bottom), var(--host-bottom, 0px));
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
 }
 
 .mm-settings-card {
   background: var(--mm-surface-1, #121212);
   border: 1px solid var(--mm-hairline, #262628);
   border-radius: var(--mm-radius-lg, 16px);
-  padding: 18px 20px;
+  padding: 12px 16px;
+  min-width: 0;
+  flex: none;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 6px;
 }
 
 dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-card {
@@ -221,7 +269,7 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-card {
   background: var(--mm-surface-2, #1a1a1c);
   border: 1px solid var(--mm-hairline, #262628);
   border-radius: var(--mm-radius-md, 12px);
-  padding: 14px 16px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -249,11 +297,29 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
   background: var(--mm-surface-2, #1a1a1c);
   border: 1px solid var(--mm-hairline, #262628);
   border-radius: var(--mm-radius-md, 12px);
-  padding: 12px 14px;
+  padding: 10px 12px 4px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 4px;
+  overflow-wrap: anywhere;
 }
+.mm-source-item .mm-source-actions { gap: 0 4px; margin-inline: -6px; }
+.mm-source-item .mm-source-actions .secondary { background: transparent; padding: 4px 6px; font-weight: 500; }
+.mm-source-item .mm-source-actions .secondary:hover { background: var(--mm-surface-3); }
+.mm-source-item .mm-source-actions .remove-source { color: #ff827c; }
+.mm-settings-modal[data-polarity="light"] .mm-source-item .mm-source-actions .remove-source { color: #a3211b; }
+.mm-source-item details { width: 100%; border-top: 1px solid var(--mm-hairline); }
+.mm-source-item summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--control-height);
+  gap: 6px;
+  cursor: pointer;
+}
+.mm-source-item summary::-webkit-details-marker { display: none; }
+.mm-source-item details[open] > summary svg { transform: rotate(180deg); }
+.mm-source-item .server-login { margin-block: 4px 10px; }
 
 dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
   background: #f5f5f7;
@@ -263,7 +329,7 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 6px;
   font-weight: 600;
   font-size: 14px;
 }
@@ -310,14 +376,20 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
   background: var(--mm-surface-1, #121212);
   border: 1px solid var(--mm-hairline, #262628);
   border-radius: var(--mm-radius-xl, 20px);
-  padding: clamp(20px, 4vw, 32px);
+  padding: clamp(14px, 3vw, 24px);
   display: grid;
-  gap: 18px;
+  gap: 12px;
 }
 
 .mm-connect-wizard .library-heading {
-  margin-block: 0 4px;
+  margin: 0;
+  gap: 6px;
 }
+.mm-connect-wizard .library-heading h1 { flex: 1; min-width: 6em; }
+.connect-back { display: grid; place-items: center; width: var(--tap-target); height: var(--tap-target); margin-inline-start: -8px; }
+.mm-connect-wizard .library-heading .secondary { margin-inline-start: auto; }
+.mm-connect-wizard :is(.primary, .secondary) { min-height: var(--control-height); padding: 6px 14px; }
+.mm-connect-wizard .server-login, .mm-settings-modal .server-login { gap: 10px; min-width: 0; font-size: 14px; }
 
 .mm-connect-wizard .server-login {
   max-width: none;
@@ -340,56 +412,19 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
   padding: 8px;
 }
 
+.mm-settings-card > .mm-source-list:empty { display: none; }
+
 @media (max-width: 759px) {
-  dialog.modal.mm-settings-modal {
-    width: min(96vw, 640px);
-    height: min(760px, calc(var(--visible-height, 100dvh) - 16px));
-  }
-
-  .mm-settings-sheet {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .mm-settings-sidebar {
-    flex-direction: row;
-    align-items: center;
-    overflow-x: auto;
-    scrollbar-width: none;
-    border-inline-end: 0;
-    border-bottom: 1px solid var(--mm-hairline, #262628);
-    padding: 10px 12px;
-  }
-
-  .mm-settings-sidebar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .mm-settings-sidebar-title {
-    display: none;
-  }
-
-  .mm-settings-tab {
-    width: auto;
-    flex: none;
-    border-radius: 9999px;
-    padding: 6px 12px;
-    min-height: 36px;
-  }
-
-  .mm-settings-sidebar-foot {
-    margin-top: 0;
-    padding-top: 0;
-    border-top: 0;
-    flex-direction: row;
-  }
-
-  .mm-settings-head {
-    height: 48px;
-    padding: 0 14px 0 18px;
-  }
-
-  .mm-settings-body {
-    padding: 16px 16px 26px;
-  }
+  .mm-settings-bar { gap: 6px; }
+  .mm-settings-back { width: 44px; margin-inline-end: -5px; }
+  .mm-settings-sheet { display: flex; }
+  .mm-settings-sheet > .mm-settings-sidebar, .mm-settings-head, .mm-settings-back span { display: none; }
+  .mm-settings-section { display: inline-flex; margin-inline-start: auto; }
+  .mm-settings-section span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .mm-settings-pane { flex: 1; }
+  .mm-settings-body { padding: 10px 12px max(12px, env(safe-area-inset-bottom), var(--host-bottom, 0px)); gap: 10px; }
+  .mm-settings-card { padding: 10px 12px; border-radius: 12px; }
+  .mm-settings-sidebar { padding: 0; border: 0; gap: 0; background: transparent; }
+  .mm-settings-sidebar-title { padding: 6px 12px 10px; }
+  .mm-settings-sidebar-foot { padding-top: 4px; margin-top: 4px; gap: 0; }
 }

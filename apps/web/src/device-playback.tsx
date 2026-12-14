@@ -16,8 +16,9 @@ type Props = {
 export function DevicePlayback(props: Props) {
   const [opened, open] = useState(false);
   return <>
-    <button className="secondary" type="button" disabled={props.disabled} aria-haspopup="dialog" onClick={() => open(true)}>
-      <Icon name="tv" />{localText('library:cast')}
+    <button className="secondary detail-action" type="button" disabled={props.disabled} aria-haspopup="dialog"
+      title={localText('library:cast')} aria-label={localText('library:cast')} onClick={() => open(true)}>
+      <Icon name="tv" size={20} />
     </button>
     {opened && <DevicePanel {...props} close={() => open(false)} />}
   </>;

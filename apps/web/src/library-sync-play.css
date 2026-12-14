@@ -40,8 +40,8 @@
 .room-drawer[open]:has(.native-library-playback), .room-drawer[open]:has(.native-library-playback)::backdrop { background: transparent; }
 .room-drawer[open]:has(.native-library-playback) { visibility: hidden; width: 100%; }
 :root:has(.room-drawer[open] .native-library-playback) dialog[open]:has(.detail-tools),
-:root:has(.room-drawer[open] .native-library-playback) .profile-modal { visibility: hidden; }
+:root:has(.room-drawer[open] .native-library-playback) .mm-settings-modal { visibility: hidden; }
 :root:has(.room-drawer[open] .native-library-playback) .detail-sheet::backdrop,
-:root:has(.room-drawer[open] .native-library-playback) .profile-modal::backdrop { background: transparent; }
+:root:has(.room-drawer[open] .native-library-playback) .mm-settings-modal::backdrop { background: transparent; }
 .native-library:has(.room-drawer:not([open]) .native-library-playback) { visibility: visible; }
 :root:has(.room-drawer:not([open]) .native-library-playback) { overflow: auto; }

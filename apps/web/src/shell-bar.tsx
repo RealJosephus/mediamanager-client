@@ -57,6 +57,8 @@ export function FileActions({ library, stream, toggle, folder, files }: {
 }
 
 export interface ScopeCapsuleProps {
+  readonly disabled?: boolean;
+  onNavigate?(): void;
   readonly scopeLabel: string;
   readonly inStartHub?: boolean;
   readonly inLocalMedia?: boolean;
@@ -72,6 +74,8 @@ export interface ScopeCapsuleProps {
 }
 
 export function BrandScopeCapsule({
+  disabled,
+  onNavigate,
   scopeLabel,
   inStartHub = false,
   inLocalMedia = false,
@@ -94,6 +98,7 @@ export function BrandScopeCapsule({
 
   function act(fn?: () => void) {
     setOpen(false);
+    onNavigate?.();
     fn?.();
   }
 
@@ -105,13 +110,15 @@ export function BrandScopeCapsule({
         aria-label={t('home:startHub')}
         title={t('home:startHub')}
         data-active={inStartHub ? 'true' : undefined}
-        onClick={onStartHub}
+        disabled={disabled}
+        onClick={() => act(onStartHub)}
       >
         <FolioSymbol size={20} />
       </button>
       <span className="mm-brand-capsule-sep" aria-hidden="true" />
       <button
         ref={peerRef}
+        disabled={disabled}
         type="button"
         className="mm-brand-capsule-peer"
         aria-label={t('home:scopeSwitcher')}

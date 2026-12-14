@@ -13,16 +13,17 @@ import {
   type HourCyclePreference, type MessageKey,
 } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icon';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type {
   ConnectionSlot, openLibrarySource, RegisteredSourcePluginInfo, WatchSyncDestination,
 } from './library-source';
 import { Modal } from './modal';
-import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 import { InstalledPlugins } from './installed-plugins';
-import { useShellActions } from './shell-bar';
+import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
+import { useWindowAppearance } from './window-appearance';
 import './client-settings.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -30,6 +31,7 @@ type LibraryMessage = Extract<MessageKey, `library:${string}`>;
 export type SettingsTabId = 'sources' | 'display' | 'i18n' | 'quality';
 
 export function ClientSettingsModal({
+  capsule,
   source,
   home,
   localePrefs,
@@ -61,6 +63,7 @@ export function ClientSettingsModal({
   onRemoveSlot,
   onTogglePlugin,
 }: {
+  readonly capsule: ScopeCapsuleProps;
   readonly source: Source;
   readonly home: LibraryHome;
   readonly localePrefs: ReturnType<typeof useLocalePreferences>;
@@ -95,10 +98,23 @@ export function ClientSettingsModal({
   const t = useMessages();
   const shell = useShellActions();
   const [tab, setTab] = useState<SettingsTabId>(initialTab);
+  const [choosing, setChoosing] = useState(false);
+  const sectionButton = useRef<HTMLButtonElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = 0;
+  }, [tab, addingSource]);
+  useLayoutEffect(() => {
+    const narrow = matchMedia('(max-width: 759px)');
+    const resize = () => { if (!narrow.matches) setChoosing(false); };
+    narrow.addEventListener('change', resize);
+    return () => narrow.removeEventListener('change', resize);
+  }, []);
   useEffect(() => {
     if (addingSource) setTab('sources');
   }, [addingSource]);
   const settingsTheme = usePreference(source, 'settings_theme', 'dark');
+  useWindowAppearance(settingsTheme.value === 'light' ? 'administration' : 'canvas');
   const hero = usePreference(source, 'hero_enabled', 'false');
   const videoPrefs = useVideoPreferences(source, false);
   const searchScope = useSearchScope(source, slots, true, tab === 'sources', shell.workspaces);
@@ -141,73 +157,75 @@ export function ClientSettingsModal({
 
   const groupChoices = searchChoices(searchScope, t('catalog:localFiles'));
 
+  const navigation = (
+    <nav className="mm-settings-sidebar" aria-label={t('home:settings')}>
+      <div className="mm-settings-sidebar-title">{t('home:settings')}</div>
+      {tabs.map(item => (
+        <button
+          key={item.id}
+          type="button"
+          className="mm-settings-tab"
+          aria-current={tab === item.id ? 'page' : undefined}
+          onClick={() => { setTab(item.id); setChoosing(false); }}
+        >
+          <Icon name={item.icon} size={17} />
+          <span>{item.label}</span>
+        </button>
+      ))}
+      {(adminSlots.length === 1 || slots.length > 0) && (
+        <div className="mm-settings-sidebar-foot">
+          {adminSlots.length === 1 && (
+            <button
+              type="button"
+              className="mm-settings-tab"
+              disabled={busy}
+              onClick={() => { setChoosing(false); onManageServer(adminSlots[0]!.slotId); }}
+            >
+              <Icon name="server" size={17} />
+              <span>{t('admin:title')}</span>
+            </button>
+          )}
+          {slots.length > 0 && (
+            <button
+              type="button"
+              className="mm-settings-tab"
+              disabled={busy}
+              onClick={() => { setChoosing(false); onSignOut(); }}
+            >
+              <Icon name="user" size={17} />
+              <span>{t('library:signOut')}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </nav>
+  );
+
   return (
     <Modal
       title={t('library:sources')}
       hideTitle
       polarity={settingsTheme.value === 'light' ? 'light' : 'dark'}
-      className="profile-modal mm-settings-modal"
+      className="mm-settings-modal"
       onCancel={() => { if (!busy) onClose(); }}
     >
+      <header className="mm-topbar mm-settings-bar">
+        <BrandScopeCapsule {...capsule} disabled={busy} onNavigate={onClose} onOpenSettings={undefined} onAddSource={undefined} />
+        <button ref={sectionButton} type="button" className="mm-settings-section" aria-haspopup="dialog"
+          aria-expanded={choosing} onClick={() => setChoosing(true)}>
+          <span>{activeTabObj.headTitle}</span><Icon name="down" size={16} />
+        </button>
+        <button type="button" className="mm-settings-back" disabled={busy} onClick={onClose}
+          aria-label={t('library:musicBack')} title={t('library:musicBack')}>
+          <Icon name="back" size={20} /><span>{t('library:musicBack')}</span>
+        </button>
+      </header>
       <div className="mm-settings-sheet">
-        <nav className="mm-settings-sidebar" aria-label={t('home:settings')}>
-          <div className="mm-settings-sidebar-title">{t('home:settings')}</div>
-          {tabs.map(item => (
-            <button
-              key={item.id}
-              type="button"
-              className="mm-settings-tab"
-              aria-current={tab === item.id ? 'page' : undefined}
-              onClick={() => setTab(item.id)}
-            >
-              <Icon name={item.icon} size={17} />
-              <span>{item.label}</span>
-            </button>
-          ))}
-          {(adminSlots.length === 1 || slots.length > 0) && (
-            <div className="mm-settings-sidebar-foot">
-              {adminSlots.length === 1 && (
-                <button
-                  type="button"
-                  className="mm-settings-tab"
-                  disabled={busy}
-                  onClick={() => onManageServer(adminSlots[0]!.slotId)}
-                >
-                  <Icon name="server" size={17} />
-                  <span>{t('admin:title')}</span>
-                </button>
-              )}
-              {slots.length > 0 && (
-                <button
-                  type="button"
-                  className="mm-settings-tab"
-                  disabled={busy}
-                  onClick={onSignOut}
-                >
-                  <Icon name="user" size={17} />
-                  <span>{t('library:signOut')}</span>
-                </button>
-              )}
-            </div>
-          )}
-        </nav>
-
+        {choosing ? <AnchoredPopover title={t('home:settings')} hideHeader trigger={sectionButton}
+          align="end" onClose={() => setChoosing(false)}>{navigation}</AnchoredPopover> : navigation}
         <div className="mm-settings-pane">
-          <header className="mm-settings-head">
-            <h3>{activeTabObj.headTitle}</h3>
-            <button
-              type="button"
-              className="mm-pill-btn mm-pill-btn--icon"
-              disabled={busy}
-              aria-label={t('common:close')}
-              title={t('common:close')}
-              onClick={onClose}
-            >
-              <Icon name="close" size={18} />
-            </button>
-          </header>
-
-          <div className="mm-settings-body">
+          <header className="mm-settings-head"><h3>{activeTabObj.headTitle}</h3></header>
+          <div className="mm-settings-body" ref={body}>
             {tab === 'sources' && <>
               <section className="mm-settings-card" aria-label={t('library:sources')}>
                 <div className="mm-settings-card-head">
@@ -252,13 +270,13 @@ export function ClientSettingsModal({
                   </div>
                 )}
 
-                <ol className="sources-list mm-source-list">
+                <ol className="mm-source-list">
                   {slots.map((slot, index) => {
                     const watchDestination = watchDestinations.find(choice => choice.originSlotId === slot.slotId);
                     return (
                       <li key={slot.slotId} className="mm-source-item">
                         <div className="source-meta mm-source-meta">
-                          <span className="source-rank mm-source-rank">#{index + 1}</span>
+                          {slots.length > 1 && <span className="source-rank mm-source-rank">#{index + 1}</span>}
                           <span dir="auto">{slot.serverName}</span>
                           {slot.username && <span dir="auto" className="mm-settings-note">· {slot.username}</span>}
                           {!slot.playable && (
@@ -266,7 +284,7 @@ export function ClientSettingsModal({
                               {slot.isApiKeyAdmin ? t('home:admin') : t('library:metadataOnlyBadge')}
                             </span>
                           )}
-                          {slot.playable && preferredSlotId === slot.slotId && (
+                          {hasMultipleSlots && slot.playable && preferredSlotId === slot.slotId && (
                             <span className="source-badge mm-source-badge">{t('home:preferred')}</span>
                           )}
                         </div>
@@ -335,7 +353,7 @@ export function ClientSettingsModal({
                           )}
                           <button
                             type="button"
-                            className="secondary"
+                            className="secondary remove-source"
                             disabled={busy}
                             onClick={() => onRemoveSlot(slot.slotId)}
                           >
@@ -454,7 +472,6 @@ export function ClientSettingsModal({
 
             {tab === 'display' && (
               <section className="mm-settings-card" aria-label={t('home:display')}>
-                <h4>{t('home:display')}</h4>
                 <SettingSwitch
                   label={t('home:hero')}
                   checked={hero.value === 'true'}
@@ -737,7 +754,7 @@ function ProfileProxySettings({ source, slotId, busy }: { source: Source; slotId
   }
   return (
     <details onToggle={event => { if (event.currentTarget.open) void settings(); }}>
-      <summary>{t('library:webMkvProxy')}</summary>
+      <summary>{t('library:webMkvProxy')}<Icon name="down" size={16} /></summary>
       <form className="server-login" onSubmit={event => { event.preventDefault(); void settings(draft.trim()); }}>
         <label>
           {t('library:webMkvProxyOperatorUrl')}
@@ -780,7 +797,7 @@ function ApproveDeviceCode({ busy, approve }: { busy: boolean; approve(code: str
   const [result, setResult] = useState<LibraryMessage>();
   return (
     <details>
-      <summary>{t('library:approveDeviceSignIn')}</summary>
+      <summary>{t('library:approveDeviceSignIn')}<Icon name="down" size={16} /></summary>
       <form
         className="server-login"
         onSubmit={event => {

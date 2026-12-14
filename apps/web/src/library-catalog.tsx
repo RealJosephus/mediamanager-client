@@ -14,7 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { CardButton, type CatalogActions } from './catalog-card';
 import { Icon } from './icon';
 import { Modal } from './modal';
-import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
@@ -39,6 +39,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const [style, changeShape] = useState<SourceCardShape>();
   const shape = style ?? (tab === 'episodes' || tab === 'videos' || tab === 'photos' ? 'landscape' : first?.defaultViewShape ?? 'poster');
   const [size, resize] = useState<-1 | 0 | 1>(0), [letter, jump] = useState<string>();
+  const viewButton = useRef<HTMLButtonElement>(null), indexButton = useRef<HTMLButtonElement>(null);
   const [popup, open] = useState<'view' | 'filters' | 'alphabet'>();
   const [dimensions, measure] = useState(() => ({ width: innerWidth, height: innerHeight }));
   const [failed, setFailed] = useState(false);
@@ -218,8 +219,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         </>}
         {canFilter && <button aria-label={t('catalog:filter')} onClick={() => open('filters')}>
           <Icon name="filter" />{Object.values(filters).filter(value => value !== undefined).length || ''}</button>}
-        <button aria-label={t('catalog:view')} onClick={() => open('view')}><Icon name="library" /></button>
-        {indexVisible && !geometry.indexRail && <button onClick={() => open('alphabet')}>A–Z</button>}
+        <button ref={viewButton} aria-haspopup="dialog" aria-expanded={popup === 'view'} aria-label={t('catalog:view')} onClick={() => open('view')}><Icon name="library" /></button>
+        {indexVisible && !geometry.indexRail && <button ref={indexButton} aria-haspopup="dialog" aria-expanded={popup === 'alphabet'} onClick={() => open('alphabet')}>A–Z</button>}
       </div>
       {letter && singular?.alphabet === 'filter' && <button className="secondary" onClick={() => jump(undefined)}>{letter}<Icon name="close" /></button>}
       {indexVisible && !!geometry.indexRail && <nav className="catalog-alphabet" aria-label={t('catalog:alphabet')}>
@@ -244,18 +245,17 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       <button className="secondary" onClick={() => pages.retry(target)}>{t('common:retry')}</button>
     </div>)}
     {!pages.mixed && pages.more.length > 0 && <button ref={next} className="secondary" onClick={() => pages.loadMore()}>{t('home:more')}</button>}
-    {popup === 'alphabet' && <Modal title={t('catalog:alphabet')} onCancel={() => open(undefined)}>
-      <div className="alphabet-grid">{alphabet.map(value => <button key={value} onClick={() => pickLetter(value)}>{value}</button>)}</div>
-    </Modal>}
-    {popup === 'view' && <Modal title={t('catalog:view')} className="catalog-actions" onCancel={() => open(undefined)}>
+    {popup === 'alphabet' && <AnchoredPopover trigger={indexButton} align="end" title={t('catalog:alphabet')} onClose={() => open(undefined)}>
+      <div className="alphabet-grid">{alphabet.map(value => <button key={value} aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>)}</div>
+    </AnchoredPopover>}
+    {popup === 'view' && <AnchoredPopover trigger={viewButton} align="end" title={t('catalog:view')} hideHeader onClose={() => open(undefined)}>
       <ChoiceMenu<SourceCardShape> label={t('catalog:view')} value={shape}
         choices={(['poster', 'landscape', 'square', 'banner', 'list'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
         onChange={value => { rememberAnchor(); changeShape(value); }} />
       <ChoiceMenu<number> label={t('catalog:size')} value={size}
         choices={sizes.map((id, i) => ({ value: i - 1, label: t(`catalog:${id}` as const) }))}
         onChange={value => { rememberAnchor(); resize(value as -1 | 0 | 1); }} />
-      <button className="secondary" onClick={() => open(undefined)}>{t('common:close')}</button>
-    </Modal>}
+    </AnchoredPopover>}
     {popup === 'filters' && <FilterPanel initial={filters} film={film} hdr={views.every(item => item.view.canFilterHdr)}
       group={tab === 'movies' && views.every(item => item.view.collectionGrouping === 'optional')}
       close={() => open(undefined)} apply={next => { filter(next); jump(undefined); open(undefined); }} />}

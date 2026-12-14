@@ -5,7 +5,7 @@ import {
   Fragment, useId, useLayoutEffect, useRef, useState,
   type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject,
 } from 'react';
-import { anchorPanel } from './anchored-panel';
+import { anchorPanel, observePanelSize } from './anchored-panel';
 import { Icon } from './icon';
 import { useModal, usePullDown } from './modal';
 
@@ -104,9 +104,7 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
       node.style.left = (sheet ? x : Math.max(x + 8, Math.min(left, x + width - node.offsetWidth - 8))) + 'px';
       node.style.top = (sheet ? y + height - node.offsetHeight : flip ? rect.top - 4 - node.offsetHeight : rect.bottom + 4) + 'px';
     }
-    const observer = new ResizeObserver(place);
-    observer.observe(node);
-    observer.observe(button);
+    const release = observePanelSize(place, node, button);
     const scroll = (e: Event) => { if (!(e.target instanceof Node && node.contains(e.target))) place(); };
     win.addEventListener('resize', place);
     win.addEventListener('scroll', scroll, true);
@@ -115,7 +113,7 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
     viewport?.addEventListener('scroll', place);
     place();
     return () => {
-      observer.disconnect();
+      release();
       win.removeEventListener('resize', place);
       win.removeEventListener('scroll', scroll, true);
       win.removeEventListener('host-insets-changed', place);
@@ -243,7 +241,8 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const drag = usePullDown(onClose);
-  useModal(dialog, trigger, true, 'drawer');
+  // A popover can be opened from another modal. Let the most recently opened dialog handle Back.
+  useModal(dialog, trigger);
   useLayoutEffect(() => {
     const node = dialog.current;
     const anchor = trigger.current;
@@ -303,9 +302,9 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
       }
       if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
           !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) ||
-          !(event.target instanceof HTMLElement) || !event.target.matches('button.mm-scope-item, button.anchored-popover-item')) return;
+          !(event.target instanceof HTMLElement) || !event.target.matches('button.mm-scope-item, button.anchored-popover-item, button.mm-settings-tab')) return;
       const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-        'button:is(.mm-scope-item,.anchored-popover-item):enabled')];
+        'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab):enabled')];
       const index = buttons.findIndex(button => button === event.target);
       if (index < 0) return;
       event.preventDefault(); event.stopPropagation();

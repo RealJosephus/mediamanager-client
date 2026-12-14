@@ -2288,6 +2288,17 @@ test('restores a filtered home, browses the selected library and renews an expir
   await gridCard.waitFor();
   assert.equal(reads.at(-1).searchParams.get('ParentId'), library);
   const loaded = reads.filter(url => url.pathname.endsWith('/Items')).length;
+  const view = page.locator('.catalog-tools > button[aria-haspopup=dialog]').first();
+  await view.click();
+  const viewPanel = page.locator('.anchored-popover');
+  assert.equal(await viewPanel.locator('.choice-trigger').count(), 2);
+  assert.equal(await viewPanel.getByRole('button', { name: 'Close' }).count(), 0);
+  await viewPanel.locator('.choice-trigger').first().click();
+  await page.keyboard.press('Escape');
+  await viewPanel.waitFor();
+  await page.keyboard.press('Escape');
+  await viewPanel.waitFor({ state: 'detached' });
+  assert.ok(await view.evaluate(node => node === document.activeElement));
   await gridCard.click();
   const gridDetails = page.getByRole('dialog', { name: item.Name, exact: true });
   await gridDetails.waitFor();
@@ -2320,6 +2331,13 @@ test('restores a filtered home, browses the selected library and renews an expir
   const sheet = page.getByRole('dialog', { name: item.Name });
   await sheet.waitFor();
   assert.equal(await sheet.evaluate(node => node.offsetWidth === innerWidth && node.scrollWidth <= node.clientWidth), true);
+  const quickActions = sheet.locator('.detail-controls > .detail-action');
+  assert.ok(await quickActions.count());
+  assert.ok(await quickActions.evaluateAll(buttons => buttons.every(button => {
+    const box = button.getBoundingClientRect();
+    return button.title && button.getAttribute('aria-label') && box.width >= 44 && box.height >= 44 &&
+      box.left >= 0 && box.right <= innerWidth;
+  })));
   await button('Source, version and tracks').click();
   await sheet.getByRole('button', { name: /Preferred audio/ }).click();
   await page.getByRole('option', { name: 'English' }).click();

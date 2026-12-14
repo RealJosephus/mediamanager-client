@@ -218,14 +218,15 @@ export function LibraryHomeScreen(props: Props) {
     if (docked) pin.update('false');
     else showDrawer(true);
   };
-  const shelf = (item: CatalogView) => <button key={item.view.id} dir="auto" onClick={() => openView(item)}>{item.view.name}</button>;
+  const shelf = (item: CatalogView) => <button key={item.view.id} onClick={() => openView(item)}>
+    <Icon name="library" size={17} /><bdi>{item.view.name}</bdi></button>;
   const drawerBody = <div className="library-drawer">
     {wide && <button aria-pressed={docked} onClick={() => { pin.update(docked ? 'false' : 'true'); showDrawer(false); }}>
       <Icon name="pin" />{t('home:pinned')}</button>}
     {merged ? <>
       {[...new Set(home.views.map(item => item.view.kind))].map(kind =>
         <button key={kind} onClick={() => { showDrawer(false); if (kind === 'live-tv' && live) live(); else push({ type: 'category', kind }); }}>
-          {t(`catalog:${kind}` as const)}</button>)}
+          <Icon name="layers" size={17} />{t(`catalog:${kind}` as const)}</button>)}
       {home.accounts.map(({ slot }) => <details key={slot.slotId}><summary dir="auto">{home.sourceName(slot)}</summary>
         {home.views.filter(item => item.slot.slotId === slot.slotId).map(shelf)}</details>)}
     </> : home.views.map(shelf)}
