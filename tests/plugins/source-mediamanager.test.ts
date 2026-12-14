@@ -451,7 +451,8 @@ test('MediaManager resolves an unlisted channel source and keeps it pinned throu
         PlaySessionId: String(++sessions).padStart(32, 'f'), MediaSources: [{
           Id: sourceId, Container: 'mkv', SupportsDirectPlay: true, SupportsDirectStream: true, SupportsTranscoding: true,
           TranscodingUrl: '/Videos/' + item + '/master.m3u8?ApiKey=sample&TranscodeReasons=DirectPlayError',
-          MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0 }, { Type: 'Audio', Codec: 'aac', Index: 2 }],
+          MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0 }, { Type: 'Audio', Codec: 'aac', Index: 1 },
+            { Type: 'Audio', Codec: 'aac', Index: 2 }],
         }],
       });
       if (method === 'HEAD') return new Response(null, { headers: { 'X-Stream-Strip-Mode': 'server' } });
@@ -462,6 +463,7 @@ test('MediaManager resolves an unlisted channel source and keeps it pinned throu
   assert.equal(unlisted.versionIdIsPlaceholder, true);
   const original = await catalog.prepare(item, 15, [], true);
   assert.equal(original.mediaSourceId, sourceId);
+  assert.deepEqual(original.audioIndices, [1, 2]);
   assert.equal(original.playMethod, 'DirectPlay');
   assert.equal(new URL(original.url).searchParams.get('MediaSourceId'), sourceId);
   assert.deepEqual(original.recovery?.alternatives, ['remux', 'transcode']);
@@ -474,6 +476,8 @@ test('MediaManager resolves an unlisted channel source and keeps it pinned throu
   const options = { mediaSourceId: sourceId, subtitleStreamIndex: -1, audioStreamIndex: 2 };
   const copy = await catalog.prepare(item, 18.5, [], true, { ...options, recoveryId: 'remux' });
   assert.equal(copy.playMethod, 'DirectStream');
+  assert.deepEqual(copy.audioIndices, [2]);
+  assert.deepEqual(copy.audioTracks.map(track => track.index), [1, 2]);
   assert.ok(!('matroskaWindows' in copy) || copy.matroskaWindows === undefined);
   const url = new URL(copy.url);
   assert.equal(url.pathname, '/sub/Videos/' + item + '/stream.mkv');

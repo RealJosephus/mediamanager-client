@@ -20,7 +20,8 @@ async function listen(t, server) {
 }
 
 async function openTrackedPage(t, browser) {
-  const page = await browser.newPage();
+  // This suite locates translated controls by their English accessible names.
+  const page = await browser.newPage({ locale: 'en-US' });
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error));
   t.after(() => assert.deepEqual(pageErrors, []));
@@ -799,7 +800,7 @@ test('switches between movie versions with independent resume positions and chap
   await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
 });
 
-for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks a local ${protocol} rendition without opening another encoding`, { timeout: 90000 }, async t => {
+async function openAdaptiveFilm(t, protocol, source) {
   const dash = protocol === 'DASH';
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-manifest-'));
@@ -832,8 +833,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
 
   const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '7'.repeat(32);
   const requests = [];
-  let negotiations = 0;
-  let emptyLow = false;
+  const fixture = { negotiations: 0, emptyLow: false };
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
@@ -877,7 +877,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
     }
     const name = /^\/media\/videos\/[^/]+\/(main|low)\.m3u8$/.exec(url.pathname)?.[1];
     if (name && url.searchParams.get('ApiKey') === token) {
-      if (name === 'low' && emptyLow) {
+      if (name === 'low' && fixture.emptyLow) {
         res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
           .end('#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:3\n#EXT-X-ENDLIST\n');
         return;
@@ -910,7 +910,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
       json(200, { Id: itemId, Type: 'Movie', Name: 'Adaptive Film', ProductionYear: 2026, RunTimeTicks: 240000000, UserData: { PlaybackPositionTicks: 0 } });
     } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
-      const sessionId = String(++negotiations).padStart(32, 'c');
+      const sessionId = String(++fixture.negotiations).padStart(32, 'c');
       const allowDirect = body.EnableDirectPlay !== false;
       json(200, {
         PlaySessionId: sessionId,
@@ -932,19 +932,30 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   const page = await openTrackedPage(t, browser);
   await page.goto(player);
   await page.getByRole('button', { name: 'Media library' }).click();
+  if (source) {
+    await page.getByRole('button', { name: /^Source plugin/ }).click();
+    await page.getByRole('option', { name: source + ' Server', exact: true }).click();
+  }
   await page.getByLabel('Server URL').fill(api + '/media');
   await page.getByLabel('Username').fill('HLS viewer');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Adaptive Film 2026', exact: true }).click();
-  await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   const pause = page.getByRole('button', { name: 'Pause', exact: true });
+  const play = page.getByRole('button', { name: 'Play', exact: true });
+  const quality = page.getByRole('group', { name: 'Quality' });
+  return { player, page, pause, play, quality, api, itemId, token, requests, fixture };
+}
+
+for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks a local ${protocol} rendition without opening another encoding`, { timeout: 90000 }, async t => {
+  const dash = protocol === 'DASH';
+  const { player, page, pause, play, quality, api, itemId, token, requests, fixture } = await openAdaptiveFilm(t, protocol);
+  await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   await pause.waitFor();
   await outputTone(page, 480);
 
   await openPanel(page, 'quality');
-  const quality = page.getByRole('group', { name: 'Quality' });
   await chooseTrack(quality, '360p · 720 kbps');
   await pause.waitFor();
   await outputTone(page, 960);
@@ -960,14 +971,13 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await toggleStats(page);
 
   await pause.click();
-  const play = page.getByRole('button', { name: 'Play', exact: true });
   await play.waitFor();
   assert.equal(await page.evaluate(() => window.AVPlayer?.Instances.length), 1, 'Expected one active manifest loader');
   const clock = () => page.evaluate(() => Number(window.AVPlayer.Instances[0].currentTime));
   const before = await clock();
   const target = dash ? /\b72p(?:8)? · 720 kbps/ : /\b54p · 200 kbps/;
   if (!dash) {
-    emptyLow = true;
+    fixture.emptyLow = true;
     await openPanel(page, 'quality');
     await chooseTrack(quality, target);
     await page.getByRole('alert').filter({ hasText: 'The selected track could not be updated.' }).waitFor();
@@ -975,7 +985,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
     assert.ok(Math.abs((await clock()) - before) < 400);
     assert.equal(await play.isVisible(), true);
     assert.ok(!requests.some(({ url }) => url.pathname.includes('/hls1/low/')));
-    emptyLow = false;
+    fixture.emptyLow = false;
   }
   await openPanel(page, 'quality');
   await chooseTrack(quality, target);
@@ -989,7 +999,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await openPanel(page, 'quality');
   await chooseTrack(quality, 'Auto (ABR)');
   await quality.getByRole('button', { name: /Auto \(ABR\)/ }).waitFor();
-  assert.equal(negotiations, 2);
+  assert.equal(fixture.negotiations, 2);
   assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/Stopped')).length, 1);
 
   await closePanel(page);
@@ -1006,79 +1016,6 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   const deletes = requests.filter(({ method, url }) => method === 'DELETE' && url.pathname === '/media/Videos/ActiveEncodings');
   assert.equal(deletes.length, 1);
   assert.equal(deletes[0].url.searchParams.get('playSessionId'), stops[1].body.PlaySessionId);
-  // Force a transport failure after real audio has rendered. Wait for the
-  // replacement decoder rather than sampling sound from the previous element.
-  async function interruptOriginal() {
-    const video = await page.locator('.surface video').elementHandle();
-    await video.evaluate(element => {
-      Object.defineProperty(element, 'error', { value: { code: MediaError.MEDIA_ERR_NETWORK }, configurable: true });
-      element.dispatchEvent(new Event('error'));
-    });
-    await page.waitForFunction(element => !element.isConnected, video);
-    await video.dispose();
-  }
-  await page.getByRole('button', { name: 'Start playback', exact: true }).click();
-  await pause.waitFor();
-  await outputTone(page, 480);
-  await pause.click();
-  await play.waitFor();
-  const saved = await page.locator('.surface video').evaluate(video => video.currentTime);
-  await interruptOriginal();
-  await play.waitFor();
-  assert.ok(Math.abs((await page.locator('.surface video').evaluate(video => video.currentTime)) - saved) < 0.4);
-  await play.click();
-  await outputTone(page, 480);
-  await interruptOriginal();
-  await pause.waitFor();
-  await outputTone(page, 480);
-  assert.ok(requests.some(r => r.url.pathname.endsWith('/stream.webm') && !r.url.searchParams.has('Static')));
-  await interruptOriginal();
-  await pause.waitFor();
-  await outputTone(page, 960);
-  const automatic = requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).slice(3);
-  assert.deepEqual(automatic.map(r => [r.body.EnableDirectPlay, r.body.EnableDirectStream]), [[true, true], [false, true], [false, false]]);
-  assert.ok(automatic.every(r => r.body.MediaSourceId === itemId && r.body.AudioStreamIndex === 1));
-  assert.ok(Math.abs(automatic[0].body.StartTimeTicks / 1e7 - saved) < 0.4);
-  // An explicit Original selection only permits a fresh original. After that
-  // fails the viewer can still choose a transcode and inspect redacted diagnostics.
-  await openPanel(page, 'quality');
-  await chooseTrack(quality, 'Original');
-  await pause.waitFor();
-  await outputTone(page, 480);
-  await interruptOriginal();
-  await pause.waitFor();
-  await outputTone(page, 480);
-  await page.locator('.surface video').evaluate(video => {
-    video.src = 'data:video/webm;base64,GkXfow==';
-    video.load();
-  });
-  const recovery = page.locator('.mm-player-error-card');
-  const transcode = recovery.getByRole('button', { name: 'Try server transcode' });
-  await transcode.waitFor();
-  assert.equal(negotiations, 8);
-  assert.equal(requests.filter(r => r.url.pathname.endsWith('/Stopped')).length, 8);
-  await recovery.getByRole('button', { name: 'Diagnostic details' }).click();
-  await recovery.getByText('DirectPlay', { exact: true }).waitFor();
-  await page.context().grantPermissions(['clipboard-write', 'clipboard-read'], { origin: player });
-  await recovery.getByRole('button', { name: 'Copy diagnostics' }).click();
-  await recovery.getByText('Copied', { exact: true }).waitFor();
-  const copied = await page.evaluate(() => navigator.clipboard.readText());
-  assert.ok(copied.includes(itemId) && copied.includes('DirectPlay'));
-  assert.ok(!copied.includes(token) && !copied.includes(api) && !copied.includes('data:'));
-  await transcode.click();
-  await pause.waitFor();
-  await outputTone(page, 960);
-  assert.equal(await recovery.count(), 0);
-  assert.equal(requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).at(-1).body.EnableDirectPlay, false);
-  await page.getByRole('button', { name: 'Stop playback' }).click();
-  await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
-  const allStops = requests.filter(r => r.url.pathname.endsWith('/Stopped'));
-  assert.deepEqual(allStops.map(r => r.body.PlayMethod), [
-    'DirectPlay', 'Transcode', 'DirectPlay', 'DirectPlay', 'DirectStream', 'Transcode', 'DirectPlay', 'DirectPlay', 'Transcode',
-  ]);
-  assert.equal(new Set(allStops.map(r => r.body.PlaySessionId)).size, 9);
-  const releases = requests.filter(r => r.method === 'DELETE' && r.url.pathname === '/media/Videos/ActiveEncodings');
-  assert.deepEqual(releases.map(r => r.url.searchParams.get('playSessionId')), [1, 4, 5, 8].map(i => allStops[i].body.PlaySessionId));
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
   await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
@@ -1099,10 +1036,92 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await waitWidth(dash ? 128 : 96);
   await outputTone(page, 960);
   assert.equal(await page.evaluate(() => window.AVPlayer.Instances.length), 1);
-  assert.equal(negotiations, 9);
+  assert.equal(fixture.negotiations, 2);
   await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback' }).click();
 });
+
+for (const protocol of ['HLS', 'DASH']) for (const source of ['MediaManager', 'Jellyfin']) {
+  test(`${source} resumes the paused original before remux and ${protocol} fallback`, { timeout: 90000 }, async t => {
+    const { player, page, pause, play, quality, api, itemId, token, requests, fixture } = await openAdaptiveFilm(t, protocol, source);
+    // Force a transport failure after real audio has rendered. Wait for the
+    // replacement decoder rather than sampling sound from the previous element.
+    async function interruptOriginal() {
+      const video = await page.locator('.surface video').elementHandle();
+      await video.evaluate(element => {
+        Object.defineProperty(element, 'error', { value: { code: MediaError.MEDIA_ERR_NETWORK }, configurable: true });
+        element.dispatchEvent(new Event('error'));
+      });
+      await page.waitForFunction(element => !element.isConnected, video);
+      await video.dispose();
+    }
+    await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+    await pause.waitFor();
+    await outputTone(page, 480);
+    await pause.click();
+    await play.waitFor();
+    const saved = await page.locator('.surface video').evaluate(video => video.currentTime);
+    await interruptOriginal();
+    await play.waitFor();
+    assert.ok(Math.abs((await page.locator('.surface video').evaluate(video => video.currentTime)) - saved) < 0.4);
+    await play.click();
+    await outputTone(page, 480);
+    await interruptOriginal();
+    await pause.waitFor();
+    await outputTone(page, 480);
+    const copies = requests.filter(r => r.url.pathname.endsWith('/stream.webm'));
+    assert.ok(copies.some(r => r.method === 'GET'));
+    assert.ok(copies.every(r => r.method !== 'HEAD' && !r.url.searchParams.has('Static')
+      && r.url.searchParams.get('MediaSourceId') === itemId && r.url.searchParams.get('AudioStreamIndex') === '1'));
+    await interruptOriginal();
+    await pause.waitFor();
+    await outputTone(page, 960);
+    const automatic = requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).slice(1);
+    assert.deepEqual(automatic.map(r => [r.body.EnableDirectPlay, r.body.EnableDirectStream]), [[true, true], [false, true], [false, false]]);
+    assert.ok(automatic.every(r => r.body.MediaSourceId === itemId && r.body.AudioStreamIndex === 1));
+    assert.ok(Math.abs(automatic[0].body.StartTimeTicks / 1e7 - saved) < 0.4);
+    // An explicit Original selection only permits a fresh original. After that
+    // fails the viewer can still choose a transcode and inspect redacted diagnostics.
+    await openPanel(page, 'quality');
+    await chooseTrack(quality, 'Original');
+    await pause.waitFor();
+    await outputTone(page, 480);
+    await interruptOriginal();
+    await pause.waitFor();
+    await outputTone(page, 480);
+    await page.locator('.surface video').evaluate(video => {
+      video.src = 'data:video/webm;base64,GkXfow==';
+      video.load();
+    });
+    const recovery = page.locator('.mm-player-error-card');
+    const transcode = recovery.getByRole('button', { name: 'Try server transcode' });
+    await transcode.waitFor();
+    assert.equal(fixture.negotiations, 6);
+    assert.equal(requests.filter(r => r.url.pathname.endsWith('/Stopped')).length, 6);
+    await recovery.getByRole('button', { name: 'Diagnostic details' }).click();
+    await recovery.getByText('DirectPlay', { exact: true }).waitFor();
+    await page.context().grantPermissions(['clipboard-write', 'clipboard-read'], { origin: player });
+    await recovery.getByRole('button', { name: 'Copy diagnostics' }).click();
+    await recovery.getByText('Copied', { exact: true }).waitFor();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(copied.includes(itemId) && copied.includes('DirectPlay'));
+    assert.ok(!copied.includes(token) && !copied.includes(api) && !copied.includes('data:'));
+    await transcode.click();
+    await pause.waitFor();
+    await outputTone(page, 960);
+    assert.equal(await recovery.count(), 0);
+    assert.equal(requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).at(-1).body.EnableDirectPlay, false);
+    await page.getByRole('button', { name: 'Stop playback' }).click();
+    await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
+    const allStops = requests.filter(r => r.url.pathname.endsWith('/Stopped'));
+    assert.deepEqual(allStops.map(r => r.body.PlayMethod), [
+      'DirectPlay', 'DirectPlay', 'DirectStream', 'Transcode', 'DirectPlay', 'DirectPlay', 'Transcode',
+    ]);
+    assert.equal(new Set(allStops.map(r => r.body.PlaySessionId)).size, 7);
+    const releases = requests.filter(r => r.method === 'DELETE' && r.url.pathname === '/media/Videos/ActiveEncodings');
+    assert.deepEqual(releases.map(r => r.url.searchParams.get('playSessionId')), [2, 3, 6].map(i => allStops[i].body.PlaySessionId));
+  });
+}
 
 test('loads external SRT and ASS server subtitles lazily and reports their stream index', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());

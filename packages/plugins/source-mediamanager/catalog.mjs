@@ -980,7 +980,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             ...metadata, id: playback.id, mediaSourceId: playback.sourceId, ...delivery, matroskaWindows,
             recovery: recovery(source, playback.playMethod, metadata.protectedContent),
             contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
-            extension: decoder?.extension, hasAudio: Boolean(audio), audioIndices, subtitleIndices, audioIndex, audioTracks,
+            extension: decoder?.extension, hasAudio: Boolean(audio),
+            // The remux contains one track. Keep the full menu for server-side switches.
+            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices, audioIndex, audioTracks,
             ...(externalAudio.length ? { externalAudio } : associatedTracks.length ? { serverAudioSelection: true } : {}),
             externalSubtitles, playMethod: playback.playMethod, isHls: false, qualities, selectedQualityId: 'original',
           };

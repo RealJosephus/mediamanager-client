@@ -341,12 +341,19 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
               assert.equal(url.searchParams.get('AudioStreamIndex'), '2');
               const copy = await fetch(url);
               assert.equal(copy.status, 200);
-              // ffmpeg stops reading after one second. A pipe can still have pending
-              // writes for the rest of the MKV when the decoder exits successfully.
+              // ffmpeg finishes sampling before the end of the MKV. Pass it a file
+              // so a successful early exit cannot leave pending writes on stdin.
               const copiedFile = join(root, name + '-remux.mkv');
               await writeFile(copiedFile, new Uint8Array(await copy.arrayBuffer()));
-              const pcm = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', copiedFile, '-map', '0:a:0', '-t', '1',
-                '-ac', '1', '-ar', '48000', '-f', 's16le', 'pipe:1']);
+              const audio = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries',
+                'stream=index', '-of', 'json', copiedFile], { encoding: 'utf8' })).streams;
+              assert.equal(audio.length, 1);
+              assert.deepEqual(stream.audioIndices, [2]);
+              assert.deepEqual(stream.audioTracks.map(track => track.index), [1, 2]);
+              // Select an exact second after resampling. Timestamp-based cuts on
+              // Matroska can round the duration and include AAC encoder priming.
+              const pcm = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', copiedFile, '-map', '0:a:0',
+                '-ac', '1', '-af', 'aresample=48000,atrim=start_sample=48000:end_sample=96000', '-f', 's16le', 'pipe:1']);
               assert.equal(pcm.length, 48000 * 2);
               let crossings = 0;
               for (let i = 2; i < pcm.length; i += 2) if (pcm.readInt16LE(i - 2) <= 0 && pcm.readInt16LE(i) > 0) crossings++;

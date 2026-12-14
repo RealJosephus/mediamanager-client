@@ -929,7 +929,9 @@ export async function connectJellyfin({ address, username, password, deviceId, c
             contentType: playlist ? (supported.includes(hlsMime) ? hlsMime : undefined)
               : matchedFormat?.codec === 'h264' ? 'video/mp4' : matchedFormat?.mime,
             extension: playlist ? 'm3u8' : matchedDecoder?.extension,
-            hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
+            hasAudio: audioStreams.length > 0,
+            // The remux contains one track. Keep the full menu for server-side switches.
+            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices,
             audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
             playMethod: playback.playMethod, isHls: playlist,
             qualities, selectedQualityId: 'original',

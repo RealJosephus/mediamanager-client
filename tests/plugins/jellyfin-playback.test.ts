@@ -198,4 +198,6 @@ test('Jellyfin uses a supported copy container and the server-selected audio on 
   const url = new URL(result.url);
   assert.ok(url.pathname.endsWith('/stream.mp4'));
   assert.equal(url.searchParams.get('AudioStreamIndex'), '2');
+  assert.deepEqual(result.audioIndices, [2]);
+  assert.deepEqual(result.audioTracks.map(track => track.index), [1, 2]);
 });
