@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PlayerIcon, Icon } from './icon';
 import type { LibraryEpisode, LibraryMovie, openLibrarySource } from './library-source';
 import { bindRailDrag } from './catalog-rail';
+import { CardFlag } from './card-flag';
 
 type Props = {
   current: LibraryMovie;
@@ -44,10 +45,7 @@ function episodeName(t: ReturnType<typeof useMessages>, item: LibraryEpisode, in
 function seasonChoice(t: ReturnType<typeof useMessages>, value: string, label: string,
   season?: SourceSeasonEntry, count = season?.episodeCount) {
   const total = count === undefined ? undefined : t('library:episodeCount', { count });
-  const left = season?.unplayedCount;
-  const status = left === 0 && count ? t('library:watched') :
-    left && left !== count ? t('catalog:unplayed') + ' ' + t('library:episodeCount', { count: left }) : undefined;
-  return { value, label, posterUrl: season?.posterUrl, subtitle: [season?.year, total, status].filter(Boolean).join(' · ') };
+  return { value, label, season, subtitle: [season?.year, total].filter(Boolean).join(' · ') };
 }
 
 function Seasons({ items, selected, choose }: {
@@ -61,15 +59,16 @@ function Seasons({ items, selected, choose }: {
     current?.scrollIntoView({ block: 'nearest' });
     return bindRailDrag(node, true).release;
   }, []);
-  const artwork = items.some(item => item.posterUrl);
+  const artwork = items.some(item => item.season?.posterUrl);
   return <div className="season-options" ref={list}>
     <ol aria-label={t('catalog:seasons')}>
       {items.map(item => <li key={item.value}>
         <button aria-current={selected === item.value || undefined} onClick={() => choose(item.value)}>
           {artwork && <span className="season-poster" aria-hidden="true">
             <Icon name="film" size={18} />
-            {item.posterUrl && <img src={item.posterUrl} alt="" draggable={false} loading="lazy"
+            {item.season?.posterUrl && <img src={item.season.posterUrl} alt="" draggable={false} loading="lazy"
               decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}
+            <CardFlag played={item.season?.played} unplayedCount={item.season?.unplayedCount} />
           </span>}
           <span><strong dir="auto">{item.label}</strong>{item.subtitle && <small>{item.subtitle}</small>}</span>
           <Icon name="chevron-right" size={16} />
@@ -93,7 +92,6 @@ function EpisodeRow({ item, playing, busy, spoilerBlur, play, details }: {
       {item.missing ? <small>{t('library:missing')}</small> : !item.spoilerHidden && item.overview &&
         <span dir="auto" className="episode-synopsis" data-spoiler-blurred={spoilerBlur && !item.played || undefined}>
           {item.overview}</span>}
-      <Icon name="chevron-right" size={15} />
     </button>
   </li>;
 }

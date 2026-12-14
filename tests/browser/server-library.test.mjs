@@ -1347,7 +1347,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       json(200, { Items: [
         { Id: s1Id, Type: 'Season', Name: 'Season 1', IndexNumber: 1 },
         { Id: s2Id, Type: 'Season', Name: 'Season 2', IndexNumber: 2, ChildCount: 1, ProductionYear: 2026,
-          ImageTags: { Primary: 'c'.repeat(32) } },
+          ImageTags: { Primary: 'c'.repeat(32) }, UserData: { UnplayedItemCount: 1 } },
       ] });
     } else if (url.pathname === '/media/Shows/' + seriesId + '/Episodes') {
       const season = url.searchParams.get('SeasonId');
@@ -1454,6 +1454,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   assert.equal(await seasons.getByRole('button', { name: /Season 1/ }).locator('img').count(), 0);
   const second = seasons.getByRole('button', { name: /Season 2/ });
   assert.equal(await second.locator('small').textContent(), '2026 · 1 episode');
+  assert.equal(await second.locator('.card-flag.count').innerText(), '1');
   await second.locator('img').evaluate(image => image.decode());
   await second.tap();
   const overview = rows.getByText('The surprise arrival.');

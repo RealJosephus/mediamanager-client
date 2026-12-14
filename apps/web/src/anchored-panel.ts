@@ -44,7 +44,8 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     const header = stage?.querySelector('.player-strip')?.getBoundingClientRect();
     const keepBars = edges && !belowBoundary && edges.height >= 300;
     const top = Math.max(y, belowBoundary ? bounds.bottom : keepBars && header ? header.bottom : edges?.top ?? y) + 8;
-    const bottom = Math.min(viewportBottom, belowBoundary ? Infinity : keepBars && bar && !target.closest('.controls') ? bar.top : edges?.bottom ?? Infinity) - 8;
+    const aboveBar = keepBars && bar && (episodes || !target.closest('.controls'));
+    const bottom = Math.min(viewportBottom, belowBoundary ? Infinity : aboveBar ? bar.top : edges?.bottom ?? Infinity) - 8;
     const box = target.getBoundingClientRect(), above = box.top - 8 - top, below = bottom - box.bottom - 8;
     const preferAbove = stage && target.closest('.controls');
     const upwards = !belowBoundary && (preferAbove ? above >= 100 || above >= below : below < 100 && above > below);

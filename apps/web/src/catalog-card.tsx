@@ -8,6 +8,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceHomeView, SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { useRef, useState, type CSSProperties } from 'react';
 import { FolioSymbol } from './brand';
+import { CardFlag } from './card-flag';
 import { Icon } from './icon';
 import { Modal } from './modal';
 import { AnchoredPopover, ChoiceMenu } from './selection-controls';
@@ -85,7 +86,7 @@ export function CardButton({ entry, actions, shape, compact, resume }: {
   const namedEpisode = episodeOf && !duplicate;
   const context = namedEpisode ? [episode, card.title].join(' · ') :
     episode ?? year ?? (!remaining && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined);
-  const unplayed = !card.played && (card.kind === 'series' || card.kind === 'season') ? card.unplayedCount : undefined;
+  const unplayed = card.kind === 'series' || card.kind === 'season' ? card.unplayedCount : undefined;
   function show() { setError(false); setDialog('actions'); }
   function activate(action: Parameters<OpenCard>[1]) {
     setDialog(undefined);
@@ -117,8 +118,7 @@ export function CardButton({ entry, actions, shape, compact, resume }: {
           onError={() => setBroken(url)} /> : <Icon size={32} name={card.kind === 'library' ? 'library'
             : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />}
         {badge && <SourceBadge badge={badge} />}
-        {card.played && <span className="card-flag"><Icon name="check" size={14} /></span>}
-        {!!unplayed && <span className="card-flag count" title={t('catalog:unplayed') + ' · ' + unplayed}>{unplayed}</span>}
+        <CardFlag played={card.played} unplayedCount={unplayed} />
         {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
       </span>}
       {compact && <span className="tile-icon-box">

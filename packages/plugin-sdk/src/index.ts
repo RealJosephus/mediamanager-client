@@ -213,6 +213,7 @@ export interface SourceSeasonEntry extends SourceVideoArtwork {
   number?: number;
   year?: number;
   episodeCount?: number;
+  played?: boolean;
   unplayedCount?: number;
 }
 
