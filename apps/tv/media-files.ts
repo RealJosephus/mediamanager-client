@@ -42,6 +42,24 @@ export function televisionStream(address: string): CachedMedia | undefined {
   const parsed = streamAddress(address, true);
   return parsed && { uri: parsed.url.href, name: parsed.title };
 }
+
+interface NetworkSurface {
+  openNetwork(url: string, title: string, position: number, paused: boolean, protectedContent: boolean,
+    referrer: string, sourcePluginId: string): Promise<void>;
+}
+
+/** The native source property is restricted to the TV cache. A pasted URL has
+ * no source account, referrer, plugin identity, or playback reporting session. */
+export function deviceVideoInput(item: CachedMedia) {
+  if (item.uri.startsWith('file://')) return { file: item.uri };
+  const stream = televisionStream(item.uri);
+  return {
+    async open(surface: NetworkSurface) {
+      if (!stream) throw new Error(t('player:requireHttps'));
+      await surface.openNetwork(stream.uri, stream.name, 0, false, false, '', '');
+    },
+  };
+}
 export type CachedVersion = CachedMedia & Readonly<{ size: number; modified: number; kind: MediaKind }>;
 
 /** Revalidate the exact entry selected before showing a destructive confirmation. */

@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { adjacentMedia, mediaAddress, mediaLibrary, mediaName, sameCachedFile, televisionStream } from "../../apps/tv/media-files.ts";
+import { adjacentMedia, deviceVideoInput, mediaAddress, mediaLibrary, mediaName, sameCachedFile, televisionStream } from "../../apps/tv/media-files.ts";
+
+test("anonymous streams use the native network command while cached movies use the restricted file property", async () => {
+  const calls: unknown[][] = [];
+  const surface = { async openNetwork(...args: unknown[]) { calls.push(args); } };
+  const address = "https://cdn.example/show?signature=temporary";
+  const direct = deviceVideoInput(televisionStream(address)!);
+  assert.equal(direct.file, undefined);
+  await direct.open!(surface);
+  assert.deepEqual(calls, [[address, "show", 0, false, false, "", ""]]);
+  const cached = deviceVideoInput({ uri: "file:///cache/Local.mkv", name: "Local.mkv" });
+  assert.equal(cached.file, "file:///cache/Local.mkv");
+  assert.equal(cached.open, undefined);
+  await assert.rejects(deviceVideoInput({ uri: "https://user@cdn.example/show", name: "show" }).open!(surface));
+  assert.equal(calls.length, 1);
+});
 
 test("direct TV playback accepts signed HTTPS URLs without putting credentials or query values into labels", () => {
   const uri = "https://media.example/Day%201?signature=hidden";

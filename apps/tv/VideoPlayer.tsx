@@ -32,7 +32,7 @@ import { DanmakuControls } from './DanmakuControls';
 import { DanmakuOverlay, type CommentDisplay } from './DanmakuOverlay';
 import type { CommentMedia } from './danmaku-media';
 import type { ShaderTier } from '@mediamanager/host-core/video-shaders';
-import type { CachedMedia } from "./media-files";
+import { deviceVideoInput, type CachedMedia } from "./media-files";
 import type { SourceChapter, SourceExternalSubtitle, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import type { PlaybackTracks } from '../tauri/playback/tracks';
 
@@ -176,6 +176,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
 }) {
   const t = useMessages();
   const surface = useRef<PlaybackHandle>(null);
+  const device = useMemo(() => network ? undefined : deviceVideoInput(item), [network, item.uri, item.name]);
   const [surfaceAttached, setSurfaceAttached] = useState(false);
   const onSurfaceAttached = useCallback(() => setSurfaceAttached(true), []);
   const [state, setState] = useState<PlaybackState>();
@@ -223,8 +224,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   }, []);
   const commentFailed = useCallback(() => { setCommentError(true); setComments(undefined); }, []);
   const commentMedia = useMemo<CommentMedia | undefined>(() => network ? network.comments : {
-    scope: 'local', localUri: item.uri, fingerprint: { title: item.name.replace(/\.[^.]+$/, ''), fileName: item.name },
-  }, [network, item.uri, item.name]);
+    scope: 'local', localUri: device?.file, fingerprint: { title: item.name.replace(/\.[^.]+$/, ''), fileName: item.name },
+  }, [network, device, item.name]);
   const [preferTransport, setPreferTransport] = useState(true);
   const [previewTime, setPreviewTime] = useState<number>();
   const [scrubbing, setScrubbing] = useState(false);
@@ -363,6 +364,9 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
             remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, openPaused,
               !!network.stream.protectedContent, network.stream.mediaReferrer ?? '', network.stream.sourcePluginId ?? '');
             await remoteOpen.current;
+          } else if (device?.open) {
+            remoteOpen.current ??= device.open(handle);
+            await remoteOpen.current;
           }
           let clock: PlaybackState = JSON.parse(await handle.playbackState(statistics));
           if (network && alignAudio && !trackRevision.current && clock.trackRevision) {
@@ -476,9 +480,11 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     refreshClock.current = refresh;
     void read();
     return () => { active = false; clearTimeout(timer); refreshClock.current = undefined; };
-  }, [surfaceAttached, item.uri, item.name, network, statistics, t, group, groupPlayer, nativeAudio, loadExternal, split, delays]);
+  }, [surfaceAttached, item.uri, item.name, network, device, statistics, t, group, groupPlayer, nativeAudio, loadExternal, split, delays]);
 
-  const manifestSource = network?.stream.isHls || network?.stream.extension === 'mpd';
+  // Direct streams can have extensionless URLs. Inspect the active decoder's
+  // manifest instead of opening a second network request to guess its type.
+  const manifestSource = !!device?.open || network?.stream.isHls || network?.stream.extension === 'mpd';
   useEffect(() => {
     setRenditions(undefined);
     const handle = surface.current;
@@ -507,7 +513,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         if (clock && !clock.paused && !clock.ended && adaptive?.controls.selected() === 'abr') {
           try {
             const observation = await readManifest();
-            if (observation && (network?.stream.isLive || clock.duration - clock.time > observation.bufferedSeconds + 0.5)) {
+            if (observation && (network?.stream.isLive || !!device?.open && !(clock.duration > 0) ||
+              clock.duration - clock.time > observation.bufferedSeconds + 0.5)) {
               await adaptive.sample(observation);
             }
           } catch { /* Leave the confirmed rendition playing and retry on the next sample. */ }
@@ -517,7 +524,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       timer = setTimeout(sample, 1000);
     }).catch(() => { if (!life.signal.aborted) setCommandError(t('player:stateUnavailable')); });
     return () => { life.abort(); clearTimeout(timer); };
-  }, [manifestSource, revision, network?.stream.isLive, network?.stream.preferredTier, item.uri, t]);
+  }, [manifestSource, revision, network?.stream.isLive, network?.stream.preferredTier, item.uri, device, t]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", nextState => {
@@ -641,13 +648,13 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     ? (state.outputNotice.startsWith("Direct playback failed") ? t('player:directOutputFallback') : state.outputNotice)
     : "";
 
-  const quality = network && (network.switchStream || renditions) && revision ? {
-    ...qualityMenu(network.switchStream ? network.stream.qualities : [], network.stream.selectedQualityId, renditions),
+  const quality = (network?.switchStream || renditions) && revision ? {
+    ...qualityMenu(network?.switchStream ? network.stream.qualities : [], network?.stream.selectedQualityId ?? '', renditions),
     select(id: string) {
       if (id.startsWith('local:') && renditions) {
         command(() => renditions.select(id.slice('local:'.length)));
       } else if (id.startsWith('source:')) {
-        void network.switchStream?.({ qualityId: id.slice('source:'.length) }, { ...delays }, levelState.current?.controller.saved());
+        void network?.switchStream?.({ qualityId: id.slice('source:'.length) }, { ...delays }, levelState.current?.controller.saved());
       }
     },
   } : undefined;
@@ -674,7 +681,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   </View>;
 
   return <View className="flex-1 bg-black">
-    {Surface ? <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} source={network ? undefined : item.uri} style={StyleSheet.absoluteFill} /> : null}
+    {Surface ? <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} source={device?.file} style={StyleSheet.absoluteFill} /> : null}
     {comments && state?.trackRevision && !pollError && (maskTarget || !(pendingSeek.current && Date.now() < pendingSeek.current.expiresAt
       && Math.abs(state.time - pendingSeek.current.target) > 1))
       ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} mask={maskTarget} /> : null}
