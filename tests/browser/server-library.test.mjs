@@ -1379,11 +1379,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.getByRole('button', { name: 'S2E1 · Orbit 0:10', exact: true }).waitFor();
   const synopsis = page.locator('.episode-synopsis');
   await synopsis.waitFor();
-  assert.ok(await synopsis.evaluate(node => {
-    const style = getComputedStyle(node);
-    const blur = Number(style.filter.match(/blur\(([\d.]+)px\)/)?.[1]);
-    return blur > 0 && blur < parseFloat(style.fontSize) / 4;
-  }));
+  assert.equal(await synopsis.evaluate(node => getComputedStyle(node).filter), 'none');
   await synopsis.click();
   assert.equal(await synopsis.evaluate(node => getComputedStyle(node).filter), 'none');
   await chooseTrack(seasonGroup, 'Season 1');
@@ -1922,8 +1918,15 @@ test('a standalone discovery source has a searchable home, real details and seas
   await page.keyboard.press('Escape');
   await page.reload();
   await card(series.name).click();
-  await sheet.locator('.episode-synopsis[data-spoiler-blurred]').click();
-  assert.equal(await sheet.locator('.episode-synopsis').getAttribute('data-spoiler-blurred'), null);
+  const synopsis = sheet.locator('.episode-synopsis');
+  await synopsis.waitFor();
+  assert.ok(await synopsis.evaluate(node => {
+    const style = getComputedStyle(node);
+    const strength = Number(style.filter.match(/blur\(([\d.]+)px\)/)?.[1]);
+    return strength > 0 && strength < parseFloat(style.fontSize) / 4;
+  }));
+  await synopsis.click();
+  assert.equal(await synopsis.evaluate(node => getComputedStyle(node).filter), 'none');
 });
 
 test('one personal account can combine a discovery catalog or browse it in isolation across reloads', async t => {
