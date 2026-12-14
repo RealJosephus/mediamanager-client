@@ -6,6 +6,7 @@
   "license": "GPL-3.0-or-later",
   "exports": {
     ".": "./src/index.ts",
+    "./accounts": "./src/accounts.ts",
     "./admin": "./src/admin.ts",
     "./back-stack": "./src/back-stack.ts",
     "./catalog": "./src/catalog.ts",

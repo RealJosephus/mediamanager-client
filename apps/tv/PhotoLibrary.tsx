@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { usePhotoLibrary, type LoadPhotos } from '@mediamanager/app-state/photos';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -49,9 +50,9 @@ function PhotoGrid({ slot, slots, insets, load, choose, close }: {
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold">{gallery.title ?? t('player:photos')}</Text>
       <Action label={gallery.title ? t('player:backAlbums') : t('common:close')} press={back} />
     </View>
-    {slots.length > 1 && <View className="flex-row flex-wrap gap-3">{slots.map(entry => <Action key={entry.slotId}
-      label={entry.username ? `${entry.serverName} · ${entry.username}` : entry.serverName} checked={slot.slotId === entry.slotId}
-      press={() => choose(entry.slotId)} />)}</View>}
+    {slots.length > 1 && <View className="flex-row flex-wrap gap-3">{accountChoices(slots).map(({ value, label }) => <Action key={value}
+      label={label} checked={slot.slotId === value}
+      press={() => choose(value)} />)}</View>}
     <TextInput className="bg-stage text-ink rounded-lg px-4 py-2 text-xl" accessibilityLabel={t('library:search')}
       value={draft} onChangeText={setDraft} onSubmitEditing={() => gallery.setSearch(draft.trim())} />
     {gallery.loading && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}

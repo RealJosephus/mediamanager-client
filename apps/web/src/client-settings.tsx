@@ -1,3 +1,4 @@
+import { accountChoices, sourceLabels } from '@mediamanager/app-state/accounts';
 import { displayMenus } from '@mediamanager/app-state/home-editor';
 import type { LibraryHome } from '@mediamanager/app-state/home';
 import { newLibraryId } from '@mediamanager/app-state/library';
@@ -5,7 +6,7 @@ import { usePreference, type useLocalePreferences } from '@mediamanager/app-stat
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useSearchScope, type SearchGroup } from '@mediamanager/app-state/search-scope';
 import { searchChoices } from './search-sources';
-import { sourceLabels, useVideoPreferences } from '@mediamanager/app-state/video';
+import { useVideoPreferences } from '@mediamanager/app-state/video';
 import type { IconName } from '@mediamanager/design-tokens';
 import {
   accountTrackSettings, resolveFormatLocale, supportedCollatorCatalog, supportedLocaleCatalog, supportedTrackLanguageCatalog,
@@ -235,17 +236,17 @@ export function ClientSettingsModal({
 
                 {groupSlots.length > 0 && (
                   <div className="mm-source-actions">
-                    {groupSlots.map(slot => (
+                    {accountChoices(groupSlots).map(({ value, label }) => (
                       <button
-                        key={slot.slotId}
+                        key={value}
                         type="button"
                         className="secondary"
                         disabled={busy}
-                        onClick={() => onOpenSyncPlay(slot.slotId)}
+                        onClick={() => onOpenSyncPlay(value)}
                       >
                         <Icon name="people" size={16} />
                         {t('library:syncPlay')}
-                        {groupSlots.length > 1 && ' · ' + [slot.serverName, slot.username].filter(Boolean).join(' · ')}
+                        {groupSlots.length > 1 && ' · ' + label}
                       </button>
                     ))}
                   </div>

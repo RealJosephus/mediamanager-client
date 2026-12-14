@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
@@ -73,7 +74,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
         </div>
         <div className="library-nav">
           {!listening.readingLyrics && slots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={library.slot.slotId}
-            choices={slots.map(slot => ({ value: slot.slotId, label: [slot.serverName, slot.username].filter(Boolean).join(' · ') }))}
+            choices={accountChoices(slots)}
             onChange={library.chooseSource} />}
           <button className="secondary" onClick={listening.readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize}>
             {t(listening.readingLyrics || library.nested ? 'library:musicBack' : 'common:close')}</button>

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { accountChoices, sourceLabels } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
 import { displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
@@ -92,6 +93,18 @@ test('missing parts require a decision and a fallback plays exactly the selected
   const show = { id: 'show', title: 'A', overview: '', seasons: [{ id: 'specials', name: 'Extras', number: 0 }, { id: 'first', name: 'One', number: 1 }] };
   assert.equal(firstSeasonId(show), 'first');
   assert.equal(firstSeasonId({ ...show, display: 'episodes' }), undefined);
+});
+
+test('account pickers keep identities distinct even when a server name already contains the ordinal', () => {
+  const slots = [{ slotId: 'private-a', serverName: 'Home', username: 'Ava' },
+    { slotId: 'private-b', serverName: 'Home', username: 'Ava' },
+    { slotId: 'private-c', serverName: 'Home · Ava · 1' }];
+  const choices = accountChoices(slots, 'en-US');
+  assert.deepEqual(choices.map(choice => choice.value), slots.map(slot => slot.slotId));
+  assert.deepEqual(choices.map(choice => choice.label), ['Home · Ava · 2', 'Home · Ava · 3', 'Home · Ava · 1']);
+  assert.deepEqual(sourceLabels(slots, 'en-US'), choices.map(choice => choice.label));
+  assert.deepEqual(accountChoices(slots.slice(0, 2), 'ar-EG').map(choice => choice.label),
+    ['Home · Ava · ١', 'Home · Ava · ٢']);
 });
 
 test('playback source choices distinguish accounts, separate records and the parent of an episode', () => {

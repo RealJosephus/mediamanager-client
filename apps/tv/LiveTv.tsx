@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { playbackFailure } from '@mediamanager/app-state/video';
 import { channelLabel, guideSections, programTags, programTime, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
@@ -57,9 +58,9 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{title}</Text>
       <Action label={t(detail || channel || guide.timersOpen || guide.isRecordings ? 'library:guideBack' : 'common:close')} press={back} preferred />
     </TVFocusGuideView>
-    {!detail && !channel && slots.length > 1 && <View className="flex-row flex-wrap gap-2">{slots.map(row =>
-      <Action key={row.slotId} checked={slot.slotId === row.slotId} label={row.username ? row.serverName + ' · ' + row.username : row.serverName}
-        press={() => choose(row.slotId)} />)}</View>}
+    {!detail && !channel && slots.length > 1 && <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) =>
+      <Action key={value} checked={slot.slotId === value} label={label}
+        press={() => choose(value)} />)}</View>}
     {!detail && !channel && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
       contentContainerStyle={{ alignItems: 'center', gap: 12, padding: 8 }}>
       {guide.sections.map(name => <Action key={name} label={t(guideSections[name])}

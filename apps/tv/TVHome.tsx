@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { canAddToList, type useListNavigation } from '@mediamanager/app-state/playlists';
@@ -235,8 +236,8 @@ export function TVHome(props: Props) {
             {music && <Action label={t('library:music')} press={music} />}
             {books && <Action label={t('library:books')} press={books} />}
             {photos && <Action label={t('player:photos')} press={photos} />}
-            {props.groups.map(slot => <Action key={slot.slotId} label={t('library:syncPlay') + (props.groups.length > 1 ? ' · ' + slot.serverName : '')}
-              press={() => props.group(slot.slotId)} />)}
+            {accountChoices(props.groups).map(({ value, label }) => <Action key={value}
+              label={t('library:syncPlay') + (props.groups.length > 1 ? ' · ' + label : '')} press={() => props.group(value)} />)}
           </View>
           {!home.template && home.pending.length > 0 && (home.structure.length ? home.structure : ['tiles', 'landscape-cards'] as const)
             .map((type, i) => <Skeleton key={i} type={type} width={width} />)}

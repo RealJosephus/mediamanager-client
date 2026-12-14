@@ -26,6 +26,7 @@ import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { preferredTracks } from '@mediamanager/i18n';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import { accessibleMediaSlots, type ConnectionSlot } from '@mediamanager/host-core';
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
@@ -183,6 +184,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return () => subscription.remove();
   }, [sensitive, suspend]);
   const originSlots = overview ? accessibleMediaSlots(overview) : [];
+  const accounts = accountChoices(slots, locales.formatLocale);
   const syncApi = useMemo<SyncLibraryView | undefined>(() => hub ? ({
     open: id => openTvGroup(hub, id), details: (id, slotId) => hub.details(id, undefined, slotId),
     search: (term, offset, slotId, seriesId) => hub.searchSyncItems(slotId, term, offset, seriesId),
@@ -903,7 +905,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {settingsTab === 'sources' ? <>
         {Platform.OS === 'ios' && <Text className="text-secondary text-lg">{t('library:tvStorageWarning')}</Text>}
         {slots.map((slot, index) => <View key={slot.slotId} className="gap-2 rounded-xl bg-stage p-4 border border-[#262628]">
-          <Text className="text-ink text-xl font-semibold">{slot.serverName}{slot.username ? ` · ${slot.username}` : ''}</Text>
+          <Text className="text-ink text-xl font-semibold">{accounts[index]!.label}</Text>
           <View className="flex-row flex-wrap gap-2">
             {!slot.isApiKeyAdmin && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
               press={() => changeScope(slot.slotId)} />}
@@ -978,8 +980,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         {!!sourceSlot && <Action label={t('library:continueWatching')} checked={shelf === 'resume'} press={() => changeShelf('resume')} />}
         {!!sourceSlot && <Action label={t('library:nextUp')} checked={shelf === 'next'} press={() => changeShelf('next')} />}
         {photoSlots.length > 0 && <Action label={t('player:photos')} press={() => setPhotosOpen(true)} />}
-        {groupSlots.map(slot => <Action key={slot.slotId} label={t('library:syncPlay') + (groupSlots.length > 1 ? ' · ' +
-          [slot.serverName, slot.username].filter(Boolean).join(' · ') : '')} press={() => sync.open(slot.slotId)} />)}
+        {accountChoices(groupSlots).map(({ value, label }) => <Action key={value} label={t('library:syncPlay')
+          + (groupSlots.length > 1 ? ' · ' + label : '')} press={() => sync.open(value)} />)}
         {!groupPlaying && liveSlots.length > 0 && <Action label={t('library:liveTv')} press={() => setLiveOpen(true)} />}
         {musicSlots.length > 0 && <Action ref={musicButton} label={t('library:music')} press={() => setMusicOpen(true)} />}
         {readerSlots.length > 0 && <Action label={t('library:books')} press={() => setBooksOpen(true)} />}

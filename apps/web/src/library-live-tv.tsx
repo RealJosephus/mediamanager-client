@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { adjacentProgram, channelLabel, guideSections, programTags, programTime, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -56,7 +57,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       <h1 dir="auto">{title}</h1>
       <div className="library-nav">
         {!recording && !watching && !program && !timer && !channel && slots.length > 1 && <ChoiceMenu label={t('library:activeSource')}
-          value={slot.slotId} choices={slots.map(s => ({ value: s.slotId, label: s.username ? s.serverName + ' · ' + s.username : s.serverName }))} onChange={choose} />}
+          value={slot.slotId} choices={accountChoices(slots, locale)} onChange={choose} />}
         <button className="secondary" disabled={guide.saving} onClick={back}>{t(recording || watching || program || timer || channel || guide.timersOpen || guide.isRecordings ? 'library:guideBack' : 'common:close')}</button>
       </div>
     </header>

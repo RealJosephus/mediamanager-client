@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { newLibraryId } from '@mediamanager/app-state/library';
 import { localSearchId, workspaceSearchId, type SearchGroup, type useSearchScope } from '@mediamanager/app-state/search-scope';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -9,7 +10,7 @@ import { MultiChoiceMenu } from './selection-controls';
 export interface LocalSearchItem { key: string; title: string; group: 'songs' | 'books' | 'photos' | 'videos'; open(): void }
 export function searchChoices(scope: ReturnType<typeof useSearchScope>, localLabel?: string) {
   return [
-    ...scope.searchable.map(slot => ({ value: slot.slotId, label: [slot.serverName, slot.username].filter(Boolean).join(' · ') })),
+    ...accountChoices(scope.searchable),
     ...scope.sites.map(item => ({ value: workspaceSearchId(item.id), label: item.name })),
     ...(localLabel ? [{ value: localSearchId, label: localLabel }] : []),
   ];

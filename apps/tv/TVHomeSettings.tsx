@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useVideoPreferences, deviceVideoOptions } from '@mediamanager/app-state/video';
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
 import { segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved,
@@ -44,7 +45,7 @@ export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
     </View>
     <View className="flex-row flex-wrap gap-3">
       <TVChoices label={t('home:server')} selected={[account.slot.slotId]} disabled={saving}
-        choices={home.accounts.map(({ slot }) => ({ value: slot.slotId, label: [slot.serverName, slot.username].filter(Boolean).join(' · ') }))}
+        choices={accountChoices(home.accounts.map(row => row.slot))}
         choose={id => change(() => select(id))} />
       <Action toggle label={t('home:hero')} checked={hero.value === 'true'} press={() => hero.update(hero.value === 'true' ? 'false' : 'true')} />
       {deviceVideoOptions.map(name => <Action key={name} toggle label={t(`library:${name}` as const)} checked={local[name].value === 'true'}

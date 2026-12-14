@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { localSearchId, type SearchGroup, type useSearchScope } from '@mediamanager/app-state/search-scope';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useState } from 'react';
@@ -10,7 +11,7 @@ import { createLibraryDeviceId } from './library';
 export function TVSearchSources({ scope }: { scope: ReturnType<typeof useSearchScope> }) {
   const t = useMessages(), [open, show] = useState(false), [draft, edit] = useState<SearchGroup>();
   const [failed, fail] = useState(false), [busy, saving] = useState(false);
-  const choices = [...scope.searchable.map(slot => ({ id: slot.slotId, name: [slot.serverName, slot.username].filter(Boolean).join(' · ') })),
+  const choices = [...accountChoices(scope.searchable).map(({ value, label }) => ({ id: value, name: label })),
     { id: localSearchId, name: t('home:cache') }];
   const close = () => { if (!busy) { if (draft) edit(undefined); else show(false); } };
   async function write(work: () => Promise<void>) {

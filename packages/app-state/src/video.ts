@@ -4,6 +4,7 @@ import { diagnosticValue, formatMeasurement, mediaLanguageName, message } from '
 import { normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedSourceRef } from './library.ts';
 import { usePreference, type PreferenceStore } from './preferences.ts';
+import { sourceLabels } from './accounts.ts';
 
 export type VideoClient = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'videoExtras'>;
 export type Preselection = { audio?: number; subtitle?: number };
@@ -129,18 +130,6 @@ export function firstSeasonId(show: LibrarySeries) {
   return show.display === 'episodes' ? undefined : (show.seasons.find(season => season.number !== 0) ?? show.seasons[0])?.id;
 }
 
-// Separate item identity from the named media versions inside that item.
-// One account may have several records with the same external provider ID.
-export function sourceLabels(sources: readonly Pick<MergedSourceRef, 'serverName' | 'username' | 'title'>[], locale?: string) {
-  const labels = sources.map(source => {
-    const sameName = sources.filter(other => other.serverName === source.serverName);
-    if (sameName.length < 2) return source.serverName;
-    const repeated = sameName.filter(other => other.username === source.username).length > 1;
-    return [source.serverName, source.username, repeated && source.title].filter(Boolean).join(' · ');
-  });
-  return labels.map((name, index) => labels.indexOf(name) === labels.lastIndexOf(name) ? name :
-    name + ' · ' + formatMeasurement(labels.slice(0, index + 1).filter(value => value === name).length, locale));
-}
 function orderLabel(order: LibrarySeries['episodeOrder']) {
   if (!order) return;
   if (order.kind === 'group') return message('library:orderGroup') + ' · ' + order.id;
@@ -149,6 +138,7 @@ function orderLabel(order: LibrarySeries['episodeOrder']) {
   const key = keys[order.kind];
   return key && message(key);
 }
+// One account may have several items with the same external ID, each with its own versions.
 export function playbackSourceChoices(sources: readonly MergedSourceRef[], item: LibraryMovie | LibrarySeries, locale?: string) {
   const itemId = 'type' in item && item.type === 'episode' ? item.seriesId ?? item.id : item.id;
   const labels = sourceLabels(sources, locale);

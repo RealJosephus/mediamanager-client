@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { LibraryBook, LibraryPage } from '@mediamanager/app-state/library';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { FlashList } from '@shopify/flash-list';
@@ -64,9 +65,9 @@ function Shelf({ hub, initialBook, slot, slots, insets, close, choose }: Props &
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold">{t('library:books')}</Text>
       <Action label={t('reader:library')} press={close} />
     </View>
-    <View className="flex-row flex-wrap gap-2">{slots.map(source => <Action key={source.slotId}
-      label={[source.serverName, source.username].filter(Boolean).join(' · ')} checked={source.slotId === slotId}
-      press={() => choose(source.slotId)} />)}</View>
+    <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) => <Action key={value}
+      label={label} checked={value === slotId}
+      press={() => choose(value)} />)}</View>
     <TextInput className="bg-stage text-ink rounded-lg p-2 text-xl border-2 border-transparent focus:border-white" accessibilityLabel={t('library:searchBooks')} placeholder={t('library:searchBooks')}
       value={draft} onChangeText={setDraft} onSubmitEditing={() => setQuery(draft.trim())} />
     {failed && <View className="flex-row items-center gap-3">

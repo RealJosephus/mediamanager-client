@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useVideoPreferences, deviceVideoOptions } from '@mediamanager/app-state/video';
 import type { AccountHome, LibraryHome } from '@mediamanager/app-state/home';
 import { segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved, useHomeEditor, viewChanges } from '@mediamanager/app-state/home-editor';
@@ -31,7 +32,7 @@ export function HomeSettings(props: Props) {
   return <Modal title={t('home:customize')} className="home-settings" onCancel={() => change(close)}>
     <div className="settings-top">
       <ChoiceMenu<string> label={t('home:server')} value={account.slot.slotId} disabled={saving}
-        choices={home.accounts.map(({ slot }) => ({ label: [slot.serverName, slot.username].filter(Boolean).join(' · '), value: slot.slotId }))}
+        choices={accountChoices(home.accounts.map(row => row.slot))}
         onChange={id => change(() => select(id))} />
       <button className="secondary" disabled={saving} onClick={() => change(close)}>{t('common:close')}</button>
     </div>

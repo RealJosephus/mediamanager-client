@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePhotoLibrary, type LoadPhotos } from '@mediamanager/app-state/photos';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -36,7 +37,7 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
       <h1 dir="auto">{gallery.title ?? t('player:photos')}</h1>
       <div className="library-nav">
         {slots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={slot.slotId}
-          choices={slots.map(entry => ({ value: entry.slotId, label: entry.username ? `${entry.serverName} · ${entry.username}` : entry.serverName }))}
+          choices={accountChoices(slots)}
           onChange={choose} />}
         <button className="secondary" onClick={() => { if (gallery.title) { setDraft(''); gallery.backAlbum(); } else close(); }}>
           {gallery.title ? t('player:backAlbums') : t('common:close')}

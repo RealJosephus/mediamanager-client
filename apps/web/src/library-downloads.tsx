@@ -1,5 +1,6 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-source';
@@ -38,6 +39,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
 }) {
   const t = useMessages();
   const { formatLocale } = useDeviceFormats();
+  const accounts = accountChoices(slots, formatLocale);
   const byteSize = (value: number) => formatBytes(value, formatLocale);
   const [entries, setEntries] = useState<DownloadEntry[]>();
   const [playing, setPlaying] = useState<{ file?: File; item: DownloadItem }>();
@@ -122,9 +124,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   return <section className="server-library">
     <div className="library-heading"><h1>{t('library:downloads')}</h1>
       <button className="secondary" ref={closeButton} onClick={close}>{t('common:close')}</button></div>
-    <ChoiceMenu<string> label={t('library:activeSource')} value={slot.slotId} choices={slots.map(s => ({
-      value: s.slotId, label: [s.serverName, s.username].filter(Boolean).join(' · '),
-    }))} onChange={choose} />
+    <ChoiceMenu<string> label={t('library:activeSource')} value={slot.slotId} choices={accounts} onChange={choose} />
     {entries === undefined ? <p role="status">{t('library:loading')}</p> : !entries.length ? <p>{t('library:noDownloads')}</p>
       : <ul ref={list} className="sources-list">{entries.map(({ item, bytes, total, state, error, removalRevision }) => <li key={JSON.stringify([item.itemId, item.versionId])}>
         <div className="source-meta"><strong dir="auto">{item.title}</strong>
@@ -146,7 +146,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     {(error || startFailed) && <p className="error" role="alert">{t('library:downloadError')}</p>}
     {confirm && <Modal alert title={t(confirm.state === 'ready' ? 'library:confirmRemoveDownload' : 'library:confirmCancelDownload')}
       onCancel={() => { if (!removing) setConfirm(undefined); }}>
-      <p><bdi>{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</bdi></p>
+      <p><bdi>{accounts.find(choice => choice.value === slot.slotId)?.label}</bdi></p>
       <p><bdi>{confirm.item.title}</bdi>{confirm.item.edition !== confirm.item.title && <> · <bdi>{confirm.item.edition}</bdi></>}
         {' · '}{byteSize(entries?.[selected]?.bytes ?? confirm.bytes)}</p>
       {!removing && (selected < 0 || removeFailed) && <p role="alert">

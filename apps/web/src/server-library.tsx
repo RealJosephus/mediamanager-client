@@ -1,3 +1,4 @@
+import { accountChoices, sourceLabels } from '@mediamanager/app-state/accounts';
 import { schemaError } from '@mediamanager/app-state/schema-fields';
 import { pluginLabel } from '@mediamanager/i18n';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
@@ -32,7 +33,7 @@ import { downloadableEdition, LibraryDownloads } from './library-downloads';
 import { OfflinePlayback } from './offline-playback';
 import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import { firstSeasonId, editionFor, hasWatchHistory, playbackSourceChoices, resolveEpisodeSource, sourceLabels, followingEpisode as nextPlayable, useVideoPreferences, type Preselection } from '@mediamanager/app-state/video';
+import { firstSeasonId, editionFor, hasWatchHistory, playbackSourceChoices, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type Preselection } from '@mediamanager/app-state/video';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
@@ -1041,9 +1042,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       <button className="secondary" disabled={busy} onClick={() => browseShows(seriesSearch, 0)}>{t('library:shows')}</button>
       {hasPersonalFeed && <button className="secondary" disabled={busy} onClick={() => browseNextUp(0)}>{t('library:nextUp')}</button>}
     </>}
-    {home.accounts.filter(row => row.model.playlists).map(({ slot }) => <button key={slot.slotId} className="secondary"
-      disabled={busy} onClick={() => lists.push({ slot: slot.slotId })}>
-      {t('catalog:playlistTitle')}{mergedMode && ' · ' + [slot.serverName, slot.username].filter(Boolean).join(' · ')}</button>)}
+    {accountChoices(home.accounts.filter(row => row.model.playlists).map(row => row.slot)).map(({ value, label }) =>
+      <button key={value} className="secondary" disabled={busy} onClick={() => lists.push({ slot: value })}>
+        {t('catalog:playlistTitle')}{mergedMode && ' · ' + label}</button>)}
     {readerSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => browseBooks(bookSearch)}>{t('library:books')}</button>}
     {photoSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setPhotosOpen(true)}>{t('player:photos')}</button>}
     {musicSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setMusicOpen(true)}>{t('library:music')}</button>}
@@ -1170,7 +1171,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </form>}
         {section === 'books' && bookPage && <>
           {readerSlots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={bookPage.slotId} disabled={busy}
-            choices={readerSlots.map(slot => ({ value: slot.slotId, label: [slot.serverName, slot.username].filter(Boolean).join(' · ') }))}
+            choices={accountChoices(readerSlots, locales.formatLocale)}
             onChange={slotId => browseBooks(bookSearch, 0, slotId)} />}
           <form className="library-search" role="search" onSubmit={event => {
             event.preventDefault(); browseBooks(bookDraft.trim(), 0, bookPage.slotId);

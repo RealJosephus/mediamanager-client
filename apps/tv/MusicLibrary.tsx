@@ -1,3 +1,4 @@
+import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
 import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
@@ -117,9 +118,9 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
 function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>; slots: readonly ConnectionSlot[] }) {
   const t = useMessages(), { route, current } = library;
   return <>
-    {slots.length > 1 && <View className="flex-row flex-wrap gap-2">{slots.map(slot => <Action key={slot.slotId}
-      label={[slot.serverName, slot.username].filter(Boolean).join(' · ')} checked={library.slot.slotId === slot.slotId}
-      press={() => library.chooseSource(slot.slotId)} />)}</View>}
+    {slots.length > 1 && <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) => <Action key={value}
+      label={label} checked={library.slot.slotId === value}
+      press={() => library.chooseSource(value)} />)}</View>}
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {library.shelves.map(shelf => <Action key={shelf} label={t(musicShelfLabel[shelf]) + (shelf === 'queue' && library.count ? ' (' + library.count + ')' : '')}
         checked={route.shelf === shelf} press={() => library.chooseShelf(shelf)} />)}

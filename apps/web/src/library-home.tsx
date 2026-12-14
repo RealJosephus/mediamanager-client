@@ -1,4 +1,5 @@
 import { backStack, useBackAction } from '@mediamanager/app-state/back-stack';
+import { sourceLabels } from '@mediamanager/app-state/accounts';
 import { RetainedPage } from './retained-page';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
@@ -218,6 +219,7 @@ export function LibraryHomeScreen(props: Props) {
     else showDrawer(true);
   };
   const shelf = (item: CatalogView) => <button key={item.view.id} dir="auto" onClick={() => openView(item)}>{item.view.name}</button>;
+  const accountLabels = sourceLabels(home.accounts.map(row => row.slot));
   const drawerBody = <div className="library-drawer">
     {wide && <button aria-pressed={docked} onClick={() => { pin.update(docked ? 'false' : 'true'); showDrawer(false); }}>
       <Icon name="pin" />{t('home:pinned')}</button>}
@@ -225,7 +227,7 @@ export function LibraryHomeScreen(props: Props) {
       {[...new Set(home.views.map(item => item.view.kind))].map(kind =>
         <button key={kind} onClick={() => kind === 'live-tv' && live ? live() : push({ type: 'category', kind })}>
           {t(`catalog:${kind}` as const)}</button>)}
-      {home.accounts.map(({ slot }) => <details key={slot.slotId}><summary dir="auto">{slot.serverName}</summary>
+      {home.accounts.map(({ slot }, index) => <details key={slot.slotId}><summary dir="auto">{accountLabels[index]}</summary>
         {home.views.filter(item => item.slot.slotId === slot.slotId).map(shelf)}</details>)}
     </> : home.views.map(shelf)}
     <div onClick={event => { if ((event.target as Element).closest('button')) showDrawer(false); }}>{tools}</div>
