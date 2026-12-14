@@ -47,7 +47,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
         if (path.endsWith('/HomeSections')) return Response.json(initial.sections);
         if (initial.pager) return initial.pager(path, query);
         if (path.endsWith('/Latest')) return Response.json([{ Id: episode, Type: 'Movie', Name: 'Feature' }]);
-        return Response.json({ Items: [showCard], TotalRecordCount: 1 });
+        return Response.json({ Items: [{ ...showCard, TopParentId: a }], TotalRecordCount: 1 });
       } });
   return { session, calls, prefs, config };
 }
@@ -179,6 +179,33 @@ test('home media respects excluded parent aliases without hiding explicitly open
     assert.equal(page.next, items.length);
     const catalog = await session.libraryPage!(model.revision, { viewId: b, tab: 'movies', offset: 0, limit: 48 });
     assert.equal(catalog.entries.length, items.length);
+  }
+});
+
+test('home resolves ambiguous parentage before mapping art, without changing pagination or probing known roots', async () => {
+  const nested = '8'.repeat(32), unknown = '9'.repeat(32), absent = 'a'.repeat(32);
+  const items = [episode, nested, unknown, absent].map(Id => ({ ...showCard, Id, ParentId: show }));
+  items.push({ ...showCard, Id: 'b'.repeat(32), ParentId: a }, { ...showCard, Id: 'c'.repeat(32), ParentId: b });
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const { session, calls } = await fixture(connect, {
+      pager(path, query) {
+        if (path.endsWith('/Ancestors')) {
+          assert.equal(query.get('UserId'), user);
+          const id = path.split('/')[1];
+          if (id === absent) return new Response(null, { status: 404 });
+          if (id === unknown) return Response.json([{ Id: show }]);
+          return Response.json([{ Id: show }, { Id: id === nested ? b : a }]);
+        }
+        return Response.json({ Items: items, TotalRecordCount: 22 });
+      },
+    });
+    const model = await session.presentation!({ television: false });
+    const resume = model.home.sections.find(section => section.kind === 'resume-video')!;
+    const page = await session.fetchPage!(model.revision, resume.id, 0);
+    assert.deepEqual(page.entries.map(item => item.id), [episode, 'b'.repeat(32)]);
+    assert.equal(page.next, items.length);
+    assert.deepEqual(calls.filter(call => call.path.endsWith('/Ancestors')).map(call => call.path).sort(),
+      [episode, nested, unknown, absent].map(id => 'Items/' + id + '/Ancestors').sort());
   }
 });
 

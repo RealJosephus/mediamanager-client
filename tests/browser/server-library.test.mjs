@@ -2067,8 +2067,9 @@ test('restores a filtered home, browses the selected library and renews an expir
   const views = [{ Id: library, Name: 'Cinema', CollectionType: 'movies' }, { Id: hidden, Name: 'Archive', CollectionType: 'movies' }];
   const item = { Id: movie, Name: 'A rainy afternoon', Type: 'Movie', RunTimeTicks: 1e9, UserData: { PlaybackPositionTicks: 4e8 } };
   const resumeItems = [{ ...item, Id: '9'.repeat(32), Name: 'Excluded title', ParentId: hidden, ImageTags: { Primary: 'excluded' } },
+    { ...item, Id: '8'.repeat(32), Name: 'Excluded nested title', ParentId: '5'.repeat(32), ImageTags: { Primary: 'nested' } },
     item, ...Array.from({ length: 8 }, (_, index) => ({
-    Id: String(100 + index).padStart(32, '0'), Name: 'Feature ' + (index + 1), Type: 'Movie',
+    Id: String(100 + index).padStart(32, '0'), Name: 'Feature ' + (index + 1), Type: 'Movie', ParentId: library,
   }))];
   const reads = [], devices = [], imageRequests = [];
   let login = 0, expired = false, logouts = 0;
@@ -2089,6 +2090,8 @@ test('restores a filtered home, browses the selected library and renews an expir
     if (expired || !req.headers.authorization?.includes('Token="login-' + login + '"')) return json(401, {});
     reads.push(url);
     if (path === '/Users/' + user) return json(200, { Id: user, Configuration: { LatestItemsExcludes: [hidden] } });
+    if (path === '/Items/' + '8'.repeat(32) + '/Ancestors') return json(200, [{ Id: '5'.repeat(32) }, { Id: hidden }]);
+    if (path === '/Items/' + movie + '/Ancestors') return json(200, [{ Id: library }]);
     if (path === '/UserViews') return json(200, { Items: views });
     if (path === '/DisplayPreferences/usersettings') {
       if (req.method === 'POST') {
@@ -2122,7 +2125,9 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(await page.locator('.home-spotlight').count(), 0);
   assert.equal(await page.locator('.card-progress').evaluate(node => node.style.width), '40%');
   assert.equal(await page.getByText('Excluded title').count(), 0);
-  assert.equal(imageRequests.some(url => url.pathname.includes('9'.repeat(32))), false);
+  assert.equal(await page.getByText('Excluded nested title').count(), 0);
+  assert.ok(reads.some(url => url.pathname === '/Items/' + '8'.repeat(32) + '/Ancestors'));
+  assert.equal(imageRequests.some(url => url.pathname.includes('9'.repeat(32)) || url.pathname.includes('8'.repeat(32))), false);
   const rail = page.locator('.catalog-rail').filter({ hasText: item.Name });
   const art = rail.locator('.card-art').first();
   await rail.hover();

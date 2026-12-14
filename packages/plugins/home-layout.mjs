@@ -117,6 +117,7 @@ export function homePlan({ variant, server, views, sources, prefs, options, dyna
   /** @type {Map<string, {section: Section; row: Row; seed: number; excluded: Set<unknown>}>} */
   const plans = new Map();
   const accountExclusions = excludedParents(sources, excludes);
+  const roots = new Set(sources.flatMap(row => [row.Id, row.Guid, row.DisplayParentId].filter(validId).map(key)));
   /** @param {Row} row @param {Kind} kind @param {View} [parent] */
   function add(row, kind, parent) {
     if (!live && (kind === 'active-recordings' || kind === 'on-now')) return;
@@ -176,7 +177,14 @@ export function homePlan({ variant, server, views, sources, prefs, options, dyna
       else add(row, kind);
     }
   }
-  return { sections, plans, allDisabled: server ? dynamicRows.length === 0 : fixedLayout.rows.every(row => row.stored === 'none') };
+  return { sections, plans, roots, allDisabled: server ? dynamicRows.length === 0 : fixedLayout.rows.every(row => row.stored === 'none') };
+}
+
+/** A season or album ID alone cannot establish which library an item belongs to.
+ * @param {Row} row */
+function parentKeys(row) {
+  return [row.TopParentId, row.CollectionFolderId, row.ParentId, row.ParentItem?.Id,
+    ...(Array.isArray(row.AncestorIds) ? row.AncestorIds : [])].filter(validId).map(key);
 }
 
 /**
@@ -196,20 +204,55 @@ export async function fetchSection({ plan, sectionId, offset, options, userId, s
   const query = new URLSearchParams({ UserId: userId, StartIndex: String(offset), Limit: String(size),
     Fields: 'Overview,ProviderIds,ParentId', EnableTotalRecordCount: 'true', EnableUserData: 'true',
     EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop,Logo', ImageTypeLimit: '1' });
-  /** @param {Row} row */
-  const transform = row => {
-    if (request.excluded.size && [row.TopParentId, row.CollectionFolderId, row.ParentId, row.ParentItem?.Id,
-      ...(Array.isArray(row.AncestorIds) ? row.AncestorIds : [])].some(id => validId(id) && request.excluded.has(key(id)))) return;
-    return map(row, section);
-  };
+  const { excluded } = request;
+  const needsRoot = !section.libraryId && !['on-now', 'active-recordings', 'playlists', 'collections'].includes(kind);
+  /** @param {Row} page */
+  async function recommendations(page) {
+    if (!Array.isArray(page.Items)) throw new Error('response');
+    /** @type {Set<Row>} */
+    const hidden = new Set();
+    /** @type {Map<string, Row[]>} */
+    const unresolved = new Map();
+    if (excluded.size) for (const row of page.Items) {
+      const parents = parentKeys(row);
+      if (parents.some(id => excluded.has(id))) hidden.add(row);
+      else if (needsRoot && !parents.some(id => plan.roots.has(id))) {
+        if (!validId(row.Id)) { hidden.add(row); continue; }
+        const same = unresolved.get(row.Id) ?? [];
+        same.push(row);
+        unresolved.set(row.Id, same);
+      }
+    }
+    const pending = unresolved.entries();
+    async function resolve() {
+      for (const [id, rows] of pending) {
+        try {
+          const ancestors = await get('Items/' + encodeURIComponent(id) + '/Ancestors?' + new URLSearchParams({ UserId: userId }));
+          if (Array.isArray(ancestors)) {
+            const ids = ancestors.flatMap(parent => {
+              const entry = record(parent);
+              return [entry.Id, entry.Guid, entry.DisplayParentId].filter(validId).map(key);
+            });
+            if (ids.some(value => plan.roots.has(value)) && !ids.some(value => excluded.has(value))) continue;
+          }
+        } catch (error) {
+          if (error instanceof Error && error.message === 'unauthorized') throw error;
+        }
+        for (const row of rows) hidden.add(row);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, unresolved.size) }, resolve));
+    // Keep the raw page length for paging. Hidden titles must never reach image or card mapping.
+    return cardPage(page, offset, size, row => hidden.has(row) ? undefined : map(row, section));
+  }
   /** @param {View} view @returns {Card} */
   const tile = view => ({ kind: 'library', id: view.id, title: view.name, overview: '', position: 0, duration: 0,
     playable: false, posterUrl: view.posterUrl, thumbUrl: view.thumbUrl });
   if (server) {
     query.set('RandomSeed', String(seed));
     const page = await get(user + '/Sections/' + encodeURIComponent(section.originId) + '/Items?' + query);
+    if (kind !== 'libraries') return recommendations(page);
     return cardPage(page, offset, size, row => {
-      if (kind !== 'libraries') return transform(row);
       const view = views.find(view => view.id === row.Id);
       return view && !request.excluded.has(key(view.id)) ? tile(view) : undefined;
     });
@@ -249,7 +292,7 @@ export async function fetchSection({ plan, sectionId, offset, options, userId, s
       if (parent.kind !== 'music' && settings.hidePlayedInLatest) query.set('IsPlayed', 'false');
       const list = await get(user + '/Items/Latest?' + query);
       if (!Array.isArray(list)) throw new Error('response');
-      return cardPage({ Items: list, TotalRecordCount: list.length }, 0, size, transform);
+      return recommendations({ Items: list, TotalRecordCount: list.length });
     }
     case 'on-now':
       path = 'LiveTv/Programs'; query.set('IsAiring', 'true'); break;
@@ -270,5 +313,5 @@ export async function fetchSection({ plan, sectionId, offset, options, userId, s
     }
     default: return empty;
   }
-  return cardPage(await get(path + '?' + query), offset, size, transform);
+  return recommendations(await get(path + '?' + query));
 }
