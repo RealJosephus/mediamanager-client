@@ -19,6 +19,23 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], timeout=30)
 
 
+def capture_frame():
+    # ADB can end the PNG stream mid-chunk while the emulator switches surfaces.
+    # Only complete frames participate in the pixel and mask comparisons.
+    for attempt in range(3):
+        data = adb("exec-out", "screencap", "-p")
+        try:
+            with Image.open(io.BytesIO(data)) as frame:
+                frame.verify()
+            with Image.open(io.BytesIO(data)) as frame:
+                return data, frame.convert("RGB")
+        except (OSError, SyntaxError) as error:
+            if attempt == 2:
+                raise
+            print(f"Retrying incomplete Android capture ({len(data)} bytes): {error}", flush=True)
+            time.sleep(.15)
+
+
 def playback_history():
     lines = adb("logcat", "-d", "-s", "MMTv:I", "-v", "raw").decode(errors="replace").splitlines()
     return [json.loads(line) for line in lines if line.startswith("{")]
@@ -53,8 +70,7 @@ def system_color_reference():
     try:
         while time.monotonic() < deadline:
             if b"Paused reference at 40 seconds: 1280x720" in adb("logcat", "-d", "-s", "MMTvReference:I", "-v", "raw"):
-                data = adb("exec-out", "screencap", "-p")
-                image = Image.open(io.BytesIO(data)).convert("RGB")
+                data, image = capture_frame()
                 pixel = image.getpixel((image.width // 2, image.height // 2))
                 if pixel[1] > 170:
                     (out / "system-pressure.png").write_bytes(data)
@@ -89,8 +105,7 @@ def check_mask_playback():
                 and state["statistics"].get("hardwareDecoder") == decoder
                 and state["statistics"].get("output") == ("mediacodec_embed" if direct else "gpu-next")
                 and bool(state["videoMaskProviders"]) != direct):
-                data = adb("exec-out", "screencap", "-p")
-                image = Image.open(io.BytesIO(data)).convert("RGB")
+                data, image = capture_frame()
                 # Sample the middle of the glyph strip on either side of the known silhouette.
                 counts = []
                 for x in (0.30, 0.70):
@@ -135,8 +150,7 @@ def observe(name, predicate, expected, caption=None, tolerance=30):
         if states:
             last = states[-1]
         if last and predicate(last):
-            data = adb("exec-out", "screencap", "-p")
-            image = Image.open(io.BytesIO(data)).convert("RGB")
+            data, image = capture_frame()
             pixel = image.getpixel((image.width // 2, image.height // 2))
             region = image.crop((image.width // 10, image.height // 10, image.width // 2, image.height // 2))
             colors = list(region.resize((80, 45)).getdata())
