@@ -100,6 +100,7 @@ public final class WebViewportActivity extends Activity {
                 try (QuestWebFrames frames = new QuestWebFrames(client, text.getSurface())) {
                     frames.attach(video.getSurface());
                     int phase = 0;
+                    int samples = 0, previous = -1;
                     boolean green = false, magenta = false, ink = false, clear = false;
                     long until = SystemClock.elapsedRealtime() + 20000;
                     while (SystemClock.elapsedRealtime() < until) {
@@ -111,6 +112,12 @@ public final class WebViewportActivity extends Activity {
                                 ByteBuffer pixels = plane.getBuffer();
                                 int i = plane.getRowStride() * 90 + plane.getPixelStride() * 160;
                                 int r = pixels.get(i) & 255, g = pixels.get(i + 1) & 255, b = pixels.get(i + 2) & 255;
+                                int rgb = (r << 16) | (g << 8) | b;
+                                if (samples++ < 60 && rgb != previous) {
+                                    Log.i("MMViewport", "Frame " + samples + " RGB " + r + "/" + g + "/" + b +
+                                        " at " + state.getDouble("time") + "s, phase " + phase);
+                                    previous = rgb;
+                                }
                                 green |= g > 200 && r < 50 && b < 50;
                                 magenta |= r > 200 && g < 50 && b > 200;
                             }
@@ -139,7 +146,8 @@ public final class WebViewportActivity extends Activity {
                         }
                         SystemClock.sleep(32);
                     }
-                    if (phase != 3) throw new AssertionError("Display phase " + phase + ", frames " + green + "/" + magenta +
+                    if (phase != 3) throw new AssertionError("Display phase " + phase + ", samples " + samples +
+                        ", final RGB " + Integer.toHexString(previous) + ", frames " + green + "/" + magenta +
                         ", subtitles " + ink + "/" + clear);
                 }
                 client.finish(5, 10, true, false, QuestStreamLease.RETURNED);

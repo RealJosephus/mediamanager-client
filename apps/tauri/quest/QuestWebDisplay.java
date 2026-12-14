@@ -15,6 +15,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
 import java.util.ArrayDeque;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -35,6 +36,7 @@ final class QuestWebDisplay implements QuestStreamLease.Viewport {
     private final QuestStreamLease lease;
     private VirtualDisplay display;
     private Presentation presentation;
+    private View curtain;
     private Surface producer;
     private ViewGroup parent;
     private ViewGroup.LayoutParams layout;
@@ -79,7 +81,7 @@ final class QuestWebDisplay implements QuestStreamLease.Viewport {
         display = manager.createVirtualDisplay("Web viewport", width, height, 160, producer,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY | DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION);
         if (display == null) throw new IllegalStateException("Cannot create the viewport display");
-        Presentation window = new Presentation(host, display.getDisplay());
+        Presentation window = new Presentation(host, display.getDisplay(), android.R.style.Theme_Material_NoActionBar_Fullscreen);
         presentation = window;
         window.setOnDismissListener(ignored -> { if (presentation == window) close(true); });
         window.getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE |
@@ -93,10 +95,18 @@ final class QuestWebDisplay implements QuestStreamLease.Viewport {
         parent.removeView(view);
         view.setTranslationX(0);
         view.setTranslationY(0);
-        view.setAlpha(0);
+        // A transparent WebView can skip compositing entirely while paused. Keep the renderer
+        // drawable, but cover it until Chromium has committed the new viewport and its CSS.
+        FrameLayout output = new FrameLayout(window.getContext());
+        curtain = new View(window.getContext());
+        curtain.setBackgroundColor(android.graphics.Color.BLACK);
+        view.setAlpha(1);
         view.setVisibility(View.VISIBLE);
-        window.setContentView(view, new ViewGroup.LayoutParams(-1, -1));
+        output.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        output.addView(curtain, new FrameLayout.LayoutParams(-1, -1));
+        window.setContentView(output, new ViewGroup.LayoutParams(-1, -1));
         window.show();
+        window.getWindow().setLayout(-1, -1);
         view.onResume();
         lastUpdate = SystemClock.elapsedRealtime();
         int generation = ++revision;
@@ -123,7 +133,16 @@ final class QuestWebDisplay implements QuestStreamLease.Viewport {
                 String caption = json.optString("caption", "");
                 if (subtitles && caption.length() <= 4096) sample.putString("caption", caption);
                 state = sample;
-                if (view.getAlpha() == 0) view.setAlpha(1);
+                if (curtain != null && operation.startsWith("'enter'")) {
+                    view.postVisualStateCallback(generation, new WebView.VisualStateCallback() {
+                        @Override public void onComplete(long id) {
+                            if (closed || id != revision || curtain == null) return;
+                            curtain.setVisibility(View.GONE);
+                            curtain = null;
+                            view.postInvalidateOnAnimation();
+                        }
+                    });
+                }
                 lastUpdate = SystemClock.elapsedRealtime();
             } catch (Exception failure) {
                 close(true);
@@ -138,6 +157,7 @@ final class QuestWebDisplay implements QuestStreamLease.Viewport {
 
     private void disconnect(boolean restore) {
         ++revision;
+        curtain = null;
         commands.clear();
         if (presentation != null) {
             Presentation old = presentation;
