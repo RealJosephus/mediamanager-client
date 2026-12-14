@@ -123,6 +123,45 @@ test('gamepad wakes before activation, previews mirrored seeks, and keeps focus 
   assert.equal(await page.locator('html[data-gamepad]').count(), 0);
 });
 
+test('the start bar keeps the source control still and reopens real local files from the correct shelf', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US' });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const start = page.locator('.mm-start-hub');
+  const brand = page.locator('.mm-topbar:visible .mm-brand-capsule');
+  await start.getByRole('button', { name: 'Media library' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Open stream URL' }).count(), 1);
+  assert.equal(await start.locator('.local-shelf').count(), 0);
+  for (const width of [354, 820, 1280]) {
+    await page.setViewportSize({ width, height: 760 });
+    const box = await brand.boundingBox();
+    assert.deepEqual(box, { x: width < 640 ? 12 : 20, y: 7, width: width < 640 ? 139 : 171, height: 34 });
+    assert.ok(await start.locator('.mm-bento-title').evaluateAll(nodes =>
+      nodes.every(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)));
+    await start.getByRole('button', { name: 'Media library' }).click();
+    await page.locator('.mm-connect-wizard').waitFor();
+    assert.deepEqual(await brand.boundingBox(), box);
+    await brand.locator('.mm-brand-capsule-home').click();
+    await start.waitFor();
+    assert.deepEqual(await brand.boundingBox(), box);
+  }
+  await page.getByLabel('Media files').setInputFiles(['First.mp4', 'Second.mp4', 'Third.mp4', 'Fourth.mp4', 'Fifth.mp4']
+    .map(name => ({ name, mimeType: 'video/mp4', buffer: Buffer.from('unsupported') })));
+  await page.locator('.top:visible .mm-brand-capsule-home').click();
+  const shelf = start.locator('.local-shelf');
+  await shelf.getByRole('button', { name: /Second.mp4/ }).waitFor();
+  assert.equal(await shelf.locator('.card-link').count(), 5);
+  const next = shelf.locator('.rail-paddle').last();
+  await next.click();
+  await next.waitFor({ state: 'hidden' });
+  await shelf.getByRole('button', { name: /Fifth.mp4/ }).click();
+  await page.locator('.player-strip h1').filter({ hasText: 'Fifth.mp4' }).waitFor();
+});
+
 test('local file controls stay on one row with distinct touch targets in both directions', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -273,6 +312,8 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await album.getByRole('searchbox').fill('garden');
   assert.equal(await album.locator('[data-slide]').count(), 1);
   await album.getByRole('button', { name: 'Close' }).click();
+  await page.locator('.local-shelf canvas:visible').first().waitFor();
+  assert.equal(await page.locator('.local-shelf canvas').first().evaluate(canvas => canvas.width), 17);
   await page.waitForFunction(() => !window.photoUrls.size);
   await page.locator('.mm-start-hub').getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search your library' }).fill('Harbour');

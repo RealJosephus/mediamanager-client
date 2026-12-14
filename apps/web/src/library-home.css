@@ -45,7 +45,7 @@
 .home-sentinel { position: absolute; top: 32px; width: 1px; height: 1px; pointer-events: none; }
 .home-bar {
   position: sticky; top: 0; z-index: 40; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: var(--bar-top) var(--gutter) 0; min-height: calc(var(--bar-height) + var(--bar-top));
+  padding: var(--bar-top) var(--shell-inset) 0; min-height: calc(var(--bar-height) + var(--bar-top));
   isolation: isolate;
 }
 .home-bar::before, .home-bar::after {
@@ -56,7 +56,7 @@
   background: rgba(10,10,10,.88); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   box-shadow: inset 0 -1px var(--mm-hairline, #262628);
 }
-.home-bar > nav { display: flex; gap: 4px; align-items: center; margin-inline: auto; }
+.home-bar > nav { display: flex; gap: 4px; align-items: center; margin-inline-end: auto; }
 .home-title button, .row-arrows button,
 .catalog-tools > button, .catalog-heading button, .home-spotlight button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--tap-target);
@@ -256,6 +256,7 @@ dialog.modal.profile-modal, dialog.modal.home-settings { width: min(780px, 96vw)
 @media (max-width: 639px) {
   .app:has(.catalog-shell) { --gutter: 20px; --grid-gap: 12px; --bar-height: var(--mm-bar-top, 48px); }
   .home-bar { gap: 6px; }
+  .home-bar > nav button { overflow-wrap: anywhere; line-height: 1.2; text-align: center; }
   .profile-pill { max-width: 44vw; padding-inline: 10px; }
   .home-bar > nav button { font-size: 11px; }
   .home-title { margin-block-start: 10px; }

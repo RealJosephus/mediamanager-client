@@ -39,7 +39,7 @@ import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsi
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { InstalledPlugins } from './installed-plugins';
-import { StartHubView, useShellActions, type ScopeCapsuleProps } from './shell-bar';
+import { BrandScopeCapsule, StartHubView, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
@@ -1060,45 +1060,73 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     activeSlotId,
     preferredSlotId,
     mergedMode,
-    onStartHub: () => setStartHubOpen(open => !open),
+    onStartHub: () => setStartHubOpen(true),
     onLocalMedia: files,
     onSelectScope: selectCapsuleScope,
     onAddSource: () => { setStartHubOpen(false); resetForm(); setAddingSource(true); setSourcesOpen(true); },
     onOpenSettings: () => { setSourcesOpen(true); setAddingSource(false); resetForm(); },
   };
-  return withMusic(<section className={'server-library' + (connected && !detail && !covered ? ' catalog-shell' : !connected && !showForm ? ' start-shell' : '')} aria-busy={busy}>
-    {!connected && standaloneSearch && source.current ?
-      <CatalogScreen route={{ type: 'search' }} home={home} pinned={false} foreground={foreground}
-        back={() => setStandaloneSearch(false)} actions={{ localItems, source: source.current, openCard, busy,
-          merged: false, refresh: home.refresh, sourceName: home.sourceName }} />
-    : !connected && !showForm ? <>
-      <StartHubView
-        connected={false}
-        busy={busy}
-        slots={slots}
-        preferredSlotId={preferredSlotId}
-        spaces={!busy ? spaces : undefined}
-        fallbackQuickStart={quickStart}
-        pluginsPanel={pluginsPanelOpen ? pluginTogglePanel : undefined}
-        onConnect={() => setShowForm(true)}
-        onOpenSettings={source.current ? () => setSourcesOpen(true) : undefined}
-        onSearch={canSearchHere ? () => setStandaloneSearch(true) : undefined}
-        onTogglePlugins={() => setPluginsPanelOpen(open => !open)}
-        onSelectScope={selectCapsuleScope}
-        onLocalMedia={files}
-      />
-      {busy && <HomeSkeleton />}
-    </> : !connected ? <div className="mm-connect-wizard">
-      {quickStart && <div><button type="button" className="secondary" onClick={() => { setShowForm(false); resetForm(); }}>
-        <Icon name="back" />{t('home:home')}</button></div>}
-      <div className="library-heading">
-        <h1>{t('library:connect')}</h1>
-        <button type="button" className="secondary" disabled={busy}
-          onClick={() => setPluginsPanelOpen(open => !open)}>{t('library:managePlugins')}</button>
-      </div>
-      {pluginsPanelOpen && pluginTogglePanel}
-      {connectForm}
-    </div> : <>
+  function showStart() {
+    if (busy) return;
+    setStandaloneSearch(false);
+    setShowForm(false);
+    setPluginsPanelOpen(false);
+    resetForm();
+    window.scrollTo(0, 0);
+  }
+  const atStart = !showForm && !standaloneSearch;
+  const configure = source.current ? () => setSourcesOpen(true) : undefined;
+  return withMusic(<section className={'server-library' + (connected && !detail && !covered ? ' catalog-shell' : !connected ? ' start-shell' : '')} aria-busy={busy}>
+    {!connected && <div className={atStart ? 'mm-start-hub' : 'mm-start-page'}>
+      <header className="mm-topbar start-bar">
+        <BrandScopeCapsule scopeLabel={t('home:start')} inStartHub={atStart} onStartHub={showStart}
+          onLocalMedia={files} onOpenSettings={configure} onAddSource={!busy && atStart ? () => setShowForm(true) : undefined} />
+        <nav aria-label={t('home:navigation')}>
+          {files && <button className="mm-pill-btn" aria-label={t('player:localPlayback')} title={t('player:localPlayback')} onClick={files}>
+            <Icon name="folder" size={17} /><span>{t('home:localMedia')}</span></button>}
+          {canSearchHere && <button className="mm-pill-btn" aria-current={standaloneSearch ? 'page' : undefined}
+            aria-label={t('library:search')} title={t('library:search')} onClick={() => standaloneSearch
+              ? document.querySelector<HTMLInputElement>('.catalog-search input')?.focus() : setStandaloneSearch(true)}>
+            <Icon name="search" size={17} /><span>{t('library:search')}</span></button>}
+        </nav>
+        <div className="mm-topbar-end">
+          {!busy && spaces}
+          {configure && <button className="mm-pill-btn mm-pill-btn--icon" disabled={busy} onClick={configure}
+            aria-label={t('home:settings')} title={t('home:settings')}><Icon name="settings" size={19} /></button>}
+        </div>
+      </header>
+      {standaloneSearch && source.current ?
+        <CatalogScreen route={{ type: 'search' }} home={home} pinned={false} foreground={foreground}
+          back={() => setStandaloneSearch(false)} actions={{ localItems, source: source.current, openCard, busy,
+            merged: false, refresh: home.refresh, sourceName: home.sourceName }} />
+      : !showForm ? <>
+        <StartHubView
+          connected={false}
+          localItems={localItems}
+          busy={busy}
+          slots={slots}
+          preferredSlotId={preferredSlotId}
+          fallbackQuickStart={quickStart}
+          pluginsPanel={pluginsPanelOpen ? pluginTogglePanel : undefined}
+          onConnect={() => setShowForm(true)}
+          onTogglePlugins={() => setPluginsPanelOpen(open => !open)}
+          onSelectScope={selectCapsuleScope}
+          onLocalMedia={files}
+        />
+        {busy && <HomeSkeleton />}
+      </> : <div className="mm-connect-wizard">
+        {quickStart && <div><button type="button" className="secondary" onClick={() => { setShowForm(false); resetForm(); }}>
+          <Icon name="back" />{t('home:home')}</button></div>}
+        <div className="library-heading">
+          <h1>{t('library:connect')}</h1>
+          <button type="button" className="secondary" disabled={busy}
+            onClick={() => setPluginsPanelOpen(open => !open)}>{t('library:managePlugins')}</button>
+        </div>
+        {pluginsPanelOpen && pluginTogglePanel}
+        {connectForm}
+      </div>}
+    </div>}
+    {connected && <>
       {source.current && <div hidden={detail}>
         <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome && !startHubOpen} busy={busy} tools={tools}
           capsule={capsuleProps}
@@ -1109,23 +1137,27 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             await active.call('restorePersistedState'); return active.call('connectionOverview');
           }, list => { applyOverview(list); home.refresh(); })}
           manage={id => { setStartHubOpen(false); setAdminSlotId(id); }} profile={accountLabel ?? ''} count={slots.length} onHome={returnHome}
-          sources={() => { setSourcesOpen(open => !open); setAddingSource(false); resetForm(); }} />
-        {startHubOpen && !covered && (
-          <StartHubView
-            connected
-            busy={busy}
-            slots={slots}
-            preferredSlotId={preferredSlotId}
-            onConnect={() => { setStartHubOpen(false); resetForm(); setAddingSource(true); setSourcesOpen(true); }}
-            onOpenSettings={() => { setStartHubOpen(false); setSourcesOpen(true); setAddingSource(false); resetForm(); }}
-            onSelectScope={selectCapsuleScope}
-            onLocalMedia={files}
-            onOpenMusic={musicSlots.length ? () => { setStartHubOpen(false); setMusicOpen(true); } : undefined}
-            onOpenBooks={readerSlots.length ? () => { setStartHubOpen(false); browseBooks(bookSearch); } : undefined}
-            onOpenPhotos={photoSlots.length ? () => { setStartHubOpen(false); setPhotosOpen(true); } : undefined}
-            onOpenDownloads={downloads}
-          />
-        )}
+          sources={() => { setSourcesOpen(open => !open); setAddingSource(false); resetForm(); }}>
+            {startHubOpen && !covered && (
+              <div className="mm-start-hub">
+                <StartHubView
+                  connected
+                  localItems={localItems}
+                  busy={busy}
+                  slots={slots}
+                  preferredSlotId={preferredSlotId}
+                  onConnect={() => { setStartHubOpen(false); resetForm(); setAddingSource(true); setSourcesOpen(true); }}
+                  onOpenSettings={() => { setStartHubOpen(false); setSourcesOpen(true); setAddingSource(false); resetForm(); }}
+                  onSelectScope={selectCapsuleScope}
+                  onLocalMedia={files}
+                  onOpenMusic={musicSlots.length ? () => { setStartHubOpen(false); setMusicOpen(true); } : undefined}
+                  onOpenBooks={readerSlots.length ? () => { setStartHubOpen(false); browseBooks(bookSearch); } : undefined}
+                  onOpenPhotos={photoSlots.length ? () => { setStartHubOpen(false); setPhotosOpen(true); } : undefined}
+                  onOpenDownloads={downloads}
+                />
+              </div>
+            )}
+        </LibraryHomeScreen>
       </div>}
       {notice && <p role="status">{notice}</p>}
       {!covered && disablePlugin && <Modal alert title={t('library:disableSourceTitle')} onCancel={() => setDisablePlugin(undefined)}>

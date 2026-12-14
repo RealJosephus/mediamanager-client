@@ -352,9 +352,9 @@ function PlayerApp() {
       </section>}
       {reading && <LocalReader file={reading} back={() => setReading(undefined)} />}
       <ServerLibrary foreground={libraryOpen && !reading} connectOnEntry={connectOnEntry} files={() => setLibraryOpen(false)}
-        localItems={[...titles.map(({ file }, i) => ({ key: 'media-' + i, title: file.webkitRelativePath || file.name,
+        localItems={[...titles.map(({ file }, i) => ({ key: 'media-' + i, file, title: file.webkitRelativePath || file.name,
             group: localAudio(file) ? 'songs' as const : 'videos' as const, open: () => { select(i); setLibraryOpen(false); } })),
-          ...books.map((book, i) => ({ key: 'book-' + i, title: book.webkitRelativePath || book.name,
+          ...books.map((book, i) => ({ key: 'book-' + i, file: book, title: book.webkitRelativePath || book.name,
             group: 'books' as const, open: () => setReading(book) })), ...photos.items]} quickStart={<section>
         <Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('player:dropMedia')}</p>
         <button className="primary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>

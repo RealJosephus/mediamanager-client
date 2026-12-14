@@ -89,8 +89,8 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
     if (!collection.entries.length) { input.current?.click(); return; }
     beforeOpen?.(); show(true);
   }
-  const items = useMemo(() => collection.entries.map(({ key, path }) => ({
-    key, title: path, group: 'photos' as const, open() { beforeOpen?.(); select(key); },
+  const items = useMemo(() => collection.entries.map(({ key, path, file }) => ({
+    key, file, title: path, group: 'photos' as const, open() { beforeOpen?.(); select(key); },
   })), [collection, beforeOpen]);
   const controls = <>
     <input ref={input} type="file" multiple accept={photoTypes} className="hidden" aria-label={t('player:photoFiles')}

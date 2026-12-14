@@ -4,6 +4,8 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { createContext, useContext, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { FolioAppIcon, FolioSymbol } from './brand';
 import { Icon } from './icon';
+import { LocalShelves } from './local-shelves';
+import type { LocalSearchItem } from './search-sources';
 import { Modal } from './modal';
 import { AnchoredPopover } from './selection-controls';
 import { parseDirectStreamUrl, type ParsedDirectStream } from './direct-stream';
@@ -338,12 +340,13 @@ function BentoTileGrid({ items }: { readonly items: readonly BentoItem[] }) {
             '--large-cols': cols[2]![i],
           } as CSSProperties}
         >
-          <button type="button" className="mm-bento-tile" onClick={item.onClick}>
-            <span className="mm-bento-icon"><Icon name={item.icon} size={20} /></span>
+          <button type="button" className="mm-bento-tile" title={[item.title, item.subtitle].filter(Boolean).join(' · ')} onClick={item.onClick}>
+            <span className="mm-bento-icon"><Icon name={item.icon} size={18} /></span>
             <span className="mm-bento-copy">
               <span className="mm-bento-title"><bdi>{item.title}</bdi></span>
               {item.subtitle && <span className="mm-bento-sub"><bdi>{item.subtitle}</bdi></span>}
             </span>
+            <span className="tile-chevron"><Icon name="chevron-right" size={14} /></span>
           </button>
         </div>
       ))}
@@ -353,15 +356,14 @@ function BentoTileGrid({ items }: { readonly items: readonly BentoItem[] }) {
 
 export function StartHubView({
   connected,
+  localItems,
   busy,
   slots,
   preferredSlotId,
-  spaces,
   fallbackQuickStart,
   pluginsPanel,
   localError,
   onConnect,
-  onSearch,
   onTogglePlugins,
   onOpenSettings,
   onSelectScope,
@@ -372,15 +374,14 @@ export function StartHubView({
   onOpenDownloads,
 }: {
   readonly connected: boolean;
+  readonly localItems?: readonly LocalSearchItem[];
   readonly busy: boolean;
   readonly slots: readonly ConnectionSlot[];
   readonly preferredSlotId?: string;
-  readonly spaces?: ReactNode;
   readonly fallbackQuickStart?: ReactNode;
   readonly pluginsPanel?: ReactNode;
   readonly localError?: string;
   onConnect(): void;
-  onSearch?(): void;
   onTogglePlugins?(): void;
   onOpenSettings?(): void;
   onSelectScope(value: string): void;
@@ -401,7 +402,7 @@ export function StartHubView({
       key: 'local-videos',
       icon: 'film',
       title: t('home:bentoLocalVideo'),
-      subtitle: shell.activeLocalLabel ?? t('home:localMedia'),
+      subtitle: shell.activeLocalLabel,
       onClick: () => (onLocalMedia ?? shell.onOpenLocalStage ?? shell.onChooseFiles)?.(),
     },
     {
@@ -466,7 +467,7 @@ export function StartHubView({
   }
 
   return (
-    <div className="mm-start-hub">
+    <div className="mm-start-content">
       <section className="mm-start-section">
         <div className="mm-start-header">
           <div className="mm-start-brand-lead">
@@ -476,22 +477,16 @@ export function StartHubView({
               <p>{t(shell.isNative ? 'home:local' : 'player:dropMedia')}</p>
             </div>
           </div>
-          {(hasShellQuickOpen || (!connected && onOpenSettings)) && (
+          {hasShellQuickOpen && (
             <div className="mm-start-actions">
-              {!connected && onOpenSettings && <button type="button" className="secondary" disabled={busy} onClick={onOpenSettings}>
-                <Icon name="sliders" size={16} />{t('home:settings')}
-              </button>}
-              {onSearch && <button type="button" className="secondary" onClick={onSearch}>
-                <Icon name="search" size={16} />{t('library:search')}
-              </button>}
               {shell.onChooseFiles && (
                 <button type="button" className="primary" onClick={shell.onChooseFiles}>
-                  <Icon name="folder" size={16} />{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}
+                  <Icon name="film" size={16} />{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}
                 </button>
               )}
               {shell.onOpenFolder && (
                 <button type="button" className="secondary" onClick={shell.onOpenFolder}>
-                  {t('player:openFolder')}
+                  <Icon name="folder" size={16} />{t('player:openFolder')}
                 </button>
               )}
               {shell.onOpenStreamModal && (
@@ -500,11 +495,6 @@ export function StartHubView({
                 </button>
               )}
               {shell.extraQuickActions}
-              {shell.activeLocalLabel && (onLocalMedia ?? shell.onOpenLocalStage) && (
-                <button type="button" className="secondary" dir="auto" onClick={onLocalMedia ?? shell.onOpenLocalStage}>
-                  {shell.activeLocalLabel}
-                </button>
-              )}
             </div>
           )}
         </div>
@@ -542,19 +532,19 @@ export function StartHubView({
                 </div>
               </div>
               <div className="mm-connect-banner-actions">
-                <button type="button" className="primary" onClick={onConnect}>{t('library:library')}</button>
+                <button type="button" className="secondary" onClick={onConnect}><Icon name="plus" size={16} />{t('library:library')}</button>
                 {onTogglePlugins && (
                   <button type="button" className="secondary" disabled={busy} onClick={onTogglePlugins}>
-                    {t('library:managePlugins')}
+                    <Icon name="layers" size={16} />{t('library:managePlugins')}
                   </button>
                 )}
               </div>
             </div>
           )}
-          {spaces}
           {pluginsPanel}
         </section>
       )}
+      {!!localItems?.length && <LocalShelves items={localItems} />}
     </div>
   );
 }

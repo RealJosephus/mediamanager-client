@@ -7,7 +7,11 @@ import { Icon } from './icon';
 import { Modal } from './modal';
 import { MultiChoiceMenu } from './selection-controls';
 
-export interface LocalSearchItem { key: string; title: string; group: 'songs' | 'books' | 'photos' | 'videos'; open(): void }
+export interface LocalSearchItem {
+  key: string; title: string; group: 'songs' | 'books' | 'photos' | 'videos';
+  file?: File;
+  open(): void;
+}
 export function searchChoices(scope: ReturnType<typeof useSearchScope>, localLabel?: string) {
   return [
     ...accountChoices(scope.searchable),

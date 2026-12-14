@@ -21,7 +21,7 @@ import './library-home.css';
 
 type Props = Omit<CatalogActions, 'refresh' | 'sourceName'> & {
   home: LibraryHome; active: boolean; covered: boolean; tools: ReactNode; roomStatus?: ReactNode; spaces?: ReactNode; profile: string; count: number;
-  capsule?: ScopeCapsuleProps;
+  capsule?: ScopeCapsuleProps; children?: ReactNode;
   files?(): void; live?(): void; onHome(): void; retry(): void; sources(): void;
   manage(id: string): void; reconnect(slot: ConnectionSlot): void;
 };
@@ -160,7 +160,7 @@ export function LibraryHomeScreen(props: Props) {
   }, [home.key, foreground, trail.scope, trail.index, trail.pages]);
   const [wide, setWide] = useState(() => innerWidth >= 1280);
   const pin = usePreference(source, 'drawer_pinned', 'false'), hero = usePreference(source, 'hero_enabled', 'false');
-  const docked = wide && pin.value === 'true';
+  const docked = wide && pin.value === 'true' && !props.capsule?.inStartHub;
   const root = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const search = () => {
@@ -268,6 +268,7 @@ export function LibraryHomeScreen(props: Props) {
       {drawerBody}<button className="secondary" onClick={() => showDrawer(false)}>{t('common:close')}</button>
     </Modal>}
     {docked && canBrowse && <aside>{drawerBody}</aside>}
+    {props.children}
     {(pin.failed || hero.failed) && <p role="alert">{t('common:preferenceError')}</p>}
     {home.failed.map(slot => home.scope.locked?.includes(slot.slotId) ? <div role="status" key={slot.slotId} className="catalog-notice">
       <span><bdi>{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</bdi> · {t('library:profileLocked')}</span>
