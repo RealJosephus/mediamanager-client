@@ -226,6 +226,7 @@ async function execute(command: LibraryRequest) {
     case 'browseMerged': return hub.browseMerged(...command.args);
     case 'resolvePlayableSources': return hub.resolvePlayableSources(...command.args);
     case 'resolveMergedEntry': return hub.resolveMergedEntry(...command.args);
+    case 'discoveryEpisodes': return hub.discoveryEpisodes(...command.args);
   }
 }
 

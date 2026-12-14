@@ -14,7 +14,7 @@ import {
 import {
   createMemoryBackend, createScopedStorage, fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
   isMediaAddress, type MediaLinkRule, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
-  type SourceDirectAudioProfile,
+  type SourceCatalogDetail, type SourceDirectAudioProfile,
   type SourceDownloadRequest,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceNextUpPage,
@@ -122,6 +122,7 @@ export interface MergedSourceRef {
 }
 
 export interface MergedCatalogEntry {
+  discoveryDetail?: SourceCatalogDetail;
   key: string;
   domain: 'movie' | 'series';
   title: string;
@@ -1949,6 +1950,15 @@ export function createLibraryHub(
         ...nextOffset !== null && { cursor: { scope, sources } } };
     },
 
+    async discoveryEpisodes(slotId: string, seriesId: string, seasonId: string): Promise<readonly LibraryEpisode[]> {
+      const runtime = runtimes.get(slotId);
+      if (!runtime || runtime.slot.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
+      if (!runtime.session.seasonEpisodes) throw new Error('unsupported');
+      const episodes = await runtime.session.seasonEpisodes(seriesId, seasonId, metadataLocale);
+      if (runtimes.get(slotId) !== runtime || !runtime.slot.enabled) throw new Error('configuration-changed');
+      return episodes;
+    },
+
     async resolveMergedEntry(entry: MergedCatalogEntry): Promise<MergedCatalogEntry> {
       if (!entry.allSources.some(source => !source.playable)) return entry;
       const runtime = runtimes.get(entry.targetSlotId);
@@ -1960,7 +1970,7 @@ export function createLibraryHub(
         const ids = normalizeProviderIds(detail.providerIds);
         if (detail.id !== entry.targetItemId || Object.keys(ids).length && Object.keys(entry.providerIds).length &&
           !providerIdsCompatible(entry.providerIds, ids)) throw new Error('response');
-        entry = { ...entry, title: detail.title || entry.title, year: detail.year ?? entry.year,
+        entry = { ...entry, discoveryDetail: detail, title: detail.title || entry.title, year: detail.year ?? entry.year,
           titleLanguage: detail.title ? detail.titleLanguage : entry.titleLanguage,
           overviewLanguage: detail.overview ? detail.overviewLanguage : entry.overviewLanguage,
           overview: detail.overview || entry.overview, posterUrl: detail.posterUrl ?? entry.posterUrl,

@@ -388,6 +388,48 @@ test('TMDB API keys and bearer tokens are exclusive and the built-in credential 
   assert.deepEqual(requests, [{ authorization: undefined, key: 'd'.repeat(32) }, { authorization: 'Bearer custom-bearer', key: null }]);
 });
 
+test('discovery localizes artwork, validates credits and trailers and caches episodes by season', async t => {
+  const reads: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: URL) => {
+    const url = new URL(input);
+    reads.push(url.pathname);
+    assert.equal(url.searchParams.get('language'), 'zh-CN');
+    if (url.pathname === '/3/tv/42') {
+      assert.equal(url.searchParams.get('include_image_language'), 'zh,en,null');
+      assert.match(url.searchParams.get('append_to_response')!, /credits,videos,content_ratings/);
+      return Response.json({ id: 42, name: 'The coast', genres: [{ name: 'Travel' }], number_of_episodes: 12,
+        images: { posters: [{ iso_639_1: 'en', file_path: '/en.png' }, { iso_639_1: 'zh', file_path: '/local.jpg' }],
+          backdrops: [{ iso_639_1: null, file_path: '/sky.jpg' }] },
+        content_ratings: { results: [{ iso_3166_1: 'US', rating: 'TV-14' }, { iso_3166_1: 'CN', rating: 'A' }] },
+        created_by: [{ name: 'Director', id: 1 }],
+        credits: { cast: [{ id: 1, name: 'Director' }, { name: 'Visitor', id: 2, profile_path: '/../file.jpg' }] },
+        videos: { results: [{ site: 'Vimeo', type: 'Trailer', key: '12345' },
+          { site: 'YouTube', type: 'Trailer', key: '../unsafe' }, { site: 'Vimeo', type: 'Clip', key: '567' }] },
+        seasons: [{ name: 'Specials', season_number: 0 }, { name: 'Coast', season_number: 1 }] });
+    }
+    return Response.json({ season_number: 0, episodes: [
+      { id: 4, show_id: 42, episode_number: 2, runtime: 24, still_path: '/scene.jpg', name: 'Arrival' },
+      { id: 5, show_id: 43, episode_number: 3 }, { id: 6, season_number: 1, episode_number: 4 },
+    ] });
+  });
+  const client = createTmdbSource({ apiToken: 'fixture', locale: 'zh-CN',
+    storage: createScopedStorage(createMemoryBackend(), 'source-tmdb', 'discovery') });
+  const { data } = await client.details('series', '42');
+  assert.equal(data.posterUrl, 'https://image.tmdb.org/t/p/w500/local.jpg');
+  assert.equal(data.backdropUrl, 'https://image.tmdb.org/t/p/w1280/sky.jpg');
+  assert.deepEqual(data.people?.map(person => person.name), ['Director', 'Visitor']);
+  assert.equal(data.people?.[1]?.imageUrl, undefined);
+  assert.equal(data.contentRating, 'A');
+  assert.deepEqual(data.remoteTrailers?.map(video => video.url), ['https://vimeo.com/12345']);
+  assert.deepEqual(data.seasons?.map(season => season.id), ['0', '1']);
+  const special = await client.episodes('42', '0');
+  assert.deepEqual(special.data.map(row => [row.id, row.duration, row.thumbUrl]), [['4', 1440, 'https://image.tmdb.org/t/p/w500/scene.jpg']]);
+  assert.equal((await client.episodes('42', '0')).cache, 'fresh');
+  await assert.rejects(client.episodes('42', '1'), /response/);
+  await assert.rejects(client.episodes('42', '../other'), /response/);
+  assert.deepEqual(reads, ['/3/tv/42', '/3/tv/42/season/0', '/3/tv/42/season/1']);
+});
+
 test('source-tmdb serves stale-while-revalidate cache and composes with playable servers under two-level priority', async t => {
   let hits = 0;
   let clock = 1_000_000;

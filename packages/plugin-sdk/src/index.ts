@@ -126,6 +126,8 @@ export interface SourceTrackSummary {
   language?: string;
   codec?: string;
   channels?: number;
+  channelLayout?: string;
+  hearingImpaired?: boolean;
   default?: boolean;
   forced?: boolean;
   external?: boolean;
@@ -196,6 +198,12 @@ export interface SourceCatalogEntry {
 export interface SourceCatalogPage {
   entries: readonly SourceCatalogEntry[];
   next: number | null;
+}
+
+/** Details returned by a discovery provider without a playable edition. */
+export interface SourceCatalogDetail extends SourceCatalogEntry, SourceVideoMetadata {
+  seasons?: readonly SourceSeasonEntry[];
+  episodeCount?: number;
 }
 
 export interface SourceSeasonEntry extends SourceVideoArtwork {
@@ -769,9 +777,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   browseMovies?(search: string, offset: number, resumeOnly?: boolean, metadataLocale?: string): Promise<SourceCatalogPage>;
   browseSeries?(search: string, offset: number, metadataLocale?: string): Promise<SourceCatalogPage>;
   /** Public metadata. Movie and series IDs can overlap within a discovery source. */
-  catalogDetails?(domain: 'movie' | 'series', itemId: string, metadataLocale?: string): Promise<SourceCatalogEntry>;
+  catalogDetails?(domain: 'movie' | 'series', itemId: string, metadataLocale?: string): Promise<SourceCatalogDetail>;
   seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
-  seasonEpisodes?(seriesId: string, seasonId?: string): Promise<readonly SourceEpisodeEntry[]>;
+  seasonEpisodes?(seriesId: string, seasonId?: string, metadataLocale?: string): Promise<readonly SourceEpisodeEntry[]>;
   nextUp?(offset: number): Promise<SourceNextUpPage>;
   details?(itemId: string, selectedVersionId?: string, revealSpoilers?: boolean): Promise<SourceVideoDetail>;
   videoExtras?(itemId: string, kind: SourceVideoExtra, offset?: number): Promise<import('./presentation.ts').SourceCardPage>;

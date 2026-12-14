@@ -25,9 +25,7 @@ function utcDateString(ms) {
 
 /**
  * @typedef {{ get(key: string): Promise<string | null>, set(key: string, value: string): Promise<void> }} CacheStorage
- * @typedef {{ id: string, domain: 'movie' | 'series', playable: false, title: string, year?: number,
- *   titleLanguage?: string, overviewLanguage?: string,
- *   premiereDate?: string, latestEpisodeAiredAt?: string, overview: string, posterUrl?: string,
+ * @typedef {import('../../plugin-sdk/src/index.ts').SourceCatalogDetail & { domain: 'movie' | 'series', playable: false,
  *   providerIds: { tmdb: string, imdb?: string, tvdb?: string } }} TmdbEntry
  */
 
@@ -42,13 +40,63 @@ function validImage(path) {
   return typeof path === 'string' && /^\/[\w-]+\.(?:jpe?g|png|webp)$/i.test(path);
 }
 
+/** @param {string} base @param {unknown} path @param {'w185' | 'w500' | 'w1280'} [size] */
+function artwork(base, path, size = 'w500') {
+  if (!validImage(path)) return;
+  const root = base === DEFAULT_IMAGE_BASE ? 'https://image.tmdb.org/t/p/' + size : base.replace(/\/*$/, '');
+  return root + path;
+}
+
 /** @param {unknown} images @param {readonly (string | null)[]} languages */
-function localizedPoster(images, languages) {
-  if (!images || typeof images !== 'object' || !('posters' in images) || !Array.isArray(images.posters)) return;
+function localizedImage(images, languages) {
+  if (!Array.isArray(images)) return;
   for (const language of languages) {
-    const poster = images.posters.find(item => item?.iso_639_1 === language && validImage(item.file_path));
+    const poster = images.find(item => item?.iso_639_1 === language && validImage(item.file_path));
     if (poster) return poster.file_path;
   }
+}
+
+/** @param {unknown} value */
+function rows(value) {
+  return Array.isArray(value) ? value.filter(item => item && typeof item === 'object') : [];
+}
+
+/** @param {unknown} value */
+function label(value) { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
+
+/** @param {unknown} minutes */
+function duration(minutes) { return typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0 ? minutes * 60 : 0; }
+
+/** @param {Record<string, any>} raw @param {string} imageBase @param {string} locale @param {boolean} series */
+function supplementary(raw, imageBase, locale, series) {
+  const observed = new Set();
+  const people = [...rows(raw.created_by), ...rows(raw.credits?.crew).filter(row => row.job === 'Director'),
+    ...rows(raw.credits?.cast)].flatMap(row => {
+    const name = label(row.name);
+    if (!name || !Number.isSafeInteger(row.id) || observed.has(row.id)) return [];
+    observed.add(row.id);
+    return [{ id: String(row.id), name, role: label(row.character), imageUrl: artwork(imageBase, row.profile_path, 'w185') }];
+  });
+  const region = locale.split('-').slice(1).find(tag => /^[a-z]{2}$/i.test(tag))?.toUpperCase();
+  const rating = region && rows((series ? raw.content_ratings : raw.release_dates)?.results)
+    .find(row => row.iso_3166_1 === region);
+  const contentRating = series ? label(rating?.rating)
+    : rows(rating?.release_dates).map(row => label(row.certification)).find(Boolean);
+  const trailers = rows(raw.videos?.results).filter(row => row.type === 'Trailer' && typeof row.key === 'string')
+    .sort((a, b) => Number(!!b.official) - Number(!!a.official));
+  const remoteTrailers = trailers.flatMap(row => {
+    const url = row.site === 'YouTube' && /^[a-zA-Z0-9_-]{11}$/.test(row.key) ? 'https://www.youtube.com/watch?v=' + row.key
+      : row.site === 'Vimeo' && /^\d+$/.test(row.key) ? 'https://vimeo.com/' + row.key : undefined;
+    return url ? [{ url, title: label(row.name) }] : [];
+  });
+  const seasons = series ? rows(raw.seasons).flatMap(row => {
+    const number = row.season_number;
+    if (!Number.isSafeInteger(number) || number < 0) return [];
+    return [{ id: String(number), number, name: label(row.name) ?? String(number), posterUrl: artwork(imageBase, row.poster_path) }];
+  }) : undefined;
+  const genres = rows(raw.genres).flatMap(row => label(row.name) ?? []);
+  const episodeCount = series && Number.isSafeInteger(raw.number_of_episodes) ? raw.number_of_episodes : undefined;
+  return { people, remoteTrailers, seasons, episodeCount, contentRating, genres };
 }
 
 /** @param {Record<string, unknown>} raw @param {'movie' | 'series'} domain @param {string} imageBase @param {string} locale @returns {TmdbEntry} */
@@ -64,7 +112,6 @@ function normalizeEntry(raw, domain, imageBase, locale) {
     : (typeof raw.first_air_date === 'string' && raw.first_air_date ? raw.first_air_date : undefined);
   const latestEpisodeAiredAt = domain === 'series' && typeof raw.last_air_date === 'string' && raw.last_air_date
     ? raw.last_air_date : undefined;
-  const posterPath = typeof raw.poster_path === 'string' && validImage(raw.poster_path) ? raw.poster_path : undefined;
   const external = /** @type {Record<string, unknown> | undefined} */ (raw.external_ids);
   const imdb = typeof external?.imdb_id === 'string' && external.imdb_id.trim()
     ? external.imdb_id.trim().toLowerCase()
@@ -75,7 +122,10 @@ function normalizeEntry(raw, domain, imageBase, locale) {
     id, domain, playable: false, title, year: yearOf(premiereDate), premiereDate, latestEpisodeAiredAt,
     titleLanguage, overviewLanguage: raw.overview ? locale : undefined,
     overview: typeof raw.overview === 'string' ? raw.overview : '',
-    posterUrl: posterPath ? imageBase.replace(/\/*$/, '') + posterPath : undefined,
+    duration: duration(raw.runtime), position: 0,
+    communityRating: typeof raw.vote_average === 'number' && raw.vote_average > 0 && raw.vote_average <= 10 ? raw.vote_average : undefined,
+    posterUrl: artwork(imageBase, raw.poster_path),
+    backdropUrl: artwork(imageBase, raw.backdrop_path, 'w1280'),
     providerIds: { tmdb: id, ...(imdb ? { imdb } : {}), ...(tvdb ? { tvdb } : {}) },
   };
 }
@@ -198,14 +248,33 @@ export function createTmdbSource(config) {
     async details(domain, tmdbId) {
       if (!/^\d+$/.test(tmdbId)) throw new Error('response');
       const endpoint = (domain === 'movie' ? 'movie/' : 'tv/') + tmdbId;
-      return cached(`detail|${endpoint}`, async () => {
+      const fields = 'external_ids,images,credits,videos,' + (domain === 'movie' ? 'release_dates' : 'content_ratings');
+      return cached(`detail|${endpoint}|${fields}`, async () => {
         const payload = await fetchJson(endpoint, {
-          append_to_response: 'external_ids,images', include_image_language: imageLanguages.map(String).join(','),
+          append_to_response: fields, include_image_language: imageLanguages.map(String).join(','),
         });
         const detail = normalizeEntry({ ...payload,
-          poster_path: localizedPoster(payload.images, imageLanguages) ?? payload.poster_path }, domain, imageBase, locale);
+          poster_path: localizedImage(payload.images?.posters, imageLanguages) ?? payload.poster_path,
+          backdrop_path: localizedImage(payload.images?.backdrops, [null]) ?? payload.backdrop_path }, domain, imageBase, locale);
         if (detail.id !== tmdbId) throw new Error('response');
-        return detail;
+        return { ...detail, ...supplementary(payload, imageBase, locale, domain === 'series') };
+      });
+    },
+    /** @param {string} seriesId @param {string} seasonId */
+    async episodes(seriesId, seasonId) {
+      if (!/^\d+$/.test(seriesId) || !/^\d+$/.test(seasonId)) throw new Error('response');
+      const endpoint = 'tv/' + seriesId + '/season/' + seasonId;
+      return cached(endpoint, async () => {
+        const payload = await fetchJson(endpoint);
+        if (String(payload.season_number) !== seasonId || !Array.isArray(payload.episodes)) throw new Error('response');
+        return rows(payload.episodes).flatMap(row => {
+          if (!Number.isSafeInteger(row.id) || !Number.isSafeInteger(row.episode_number) ||
+              row.show_id != null && String(row.show_id) !== seriesId ||
+              row.season_number != null && String(row.season_number) !== seasonId) return [];
+          return [{ id: String(row.id), seriesId, seasonId, seriesName: '', title: label(row.name) ?? String(row.episode_number),
+            seasonNumber: Number(seasonId), episodeNumber: row.episode_number, overview: label(row.overview) ?? '',
+            thumbUrl: artwork(imageBase, row.still_path), position: 0, duration: duration(row.runtime) }];
+        });
       });
     },
   };
@@ -259,7 +328,9 @@ async function openSource(values, context, restoring) {
       id: entry.id, title: entry.title, year: entry.year, premiereDate: entry.premiereDate,
       titleLanguage: entry.titleLanguage, overviewLanguage: entry.overviewLanguage,
       latestEpisodeAiredAt: entry.latestEpisodeAiredAt, overview: entry.overview,
-      posterUrl: entry.posterUrl, duration: 0, position: 0, providerIds: entry.providerIds,
+      posterUrl: entry.posterUrl, backdropUrl: entry.backdropUrl, duration: entry.duration, position: 0, providerIds: entry.providerIds,
+      contentRating: entry.contentRating, communityRating: entry.communityRating, genres: entry.genres, people: entry.people,
+      remoteTrailers: entry.remoteTrailers, seasons: entry.seasons, episodeCount: entry.episodeCount,
     };
   }
 
@@ -282,14 +353,8 @@ async function openSource(values, context, restoring) {
   async function details(itemId) {
     const { data: entry } = await client.details('movie', itemId.replace(/^movie:/, ''));
     return {
-      id: entry.id,
+      ...catalogEntry(entry),
       type: /** @type {'movie'} */ ('movie'),
-      title: entry.title,
-      year: entry.year,
-      overview: entry.overview,
-      duration: 0,
-      position: 0,
-      providerIds: entry.providerIds,
       versionId: entry.id,
       chapters: [],
       versions: [],
@@ -309,6 +374,11 @@ async function openSource(values, context, restoring) {
     /** @param {'movie' | 'series'} domain @param {string} itemId @param {string} [language] */
     async catalogDetails(domain, itemId, language) {
       return catalogEntry((await localized(language).details(domain, itemId)).data);
+    },
+    /** @param {string} itemId @param {string} [seasonId] @param {string} [language] */
+    async seasonEpisodes(itemId, seasonId, language) {
+      if (!seasonId) throw new Error('response');
+      return (await localized(language).episodes(itemId, seasonId)).data;
     },
     details,
     signOut: () => client.flushRevalidations(),
