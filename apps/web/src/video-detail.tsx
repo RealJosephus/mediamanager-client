@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName } from '@mediamanager/i18n';
-import { displayTrack, editionFor, finishTime, mediaBadges, resolveVideoStep, resumeAt, useExtra,
+import { displayTrack, editionFor, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
   useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
@@ -51,8 +51,7 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
   useEffect(() => { const timer = setInterval(() => refresh(Date.now()), 30000); return () => clearInterval(timer); }, []);
   const movie = 'versions' in item ? item : undefined;
   const duration = 'duration' in item && item.duration > 0 ? formatPlaybackTime(item.duration) : undefined;
-  const remaining = movie && movie.position > 0 && movie.duration > movie.position
-    ? t('library:remaining', { time: formatPlaybackTime(Math.floor(movie.duration) - Math.floor(movie.position)) }) : undefined;
+  const remaining = movie && remainingTime(movie);
   const ends = movie && prefs.showFinish.value === 'true' ? finishTime(movie.duration, movie.position, locale, now, hourCycle) : undefined;
   const seasons = 'seasons' in item ? item.seasons : undefined;
   const seasonCount = seasons?.filter(row => row.number !== 0).length;

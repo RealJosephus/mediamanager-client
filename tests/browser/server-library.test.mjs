@@ -2539,6 +2539,9 @@ test('restores a filtered home, browses the selected library and renews an expir
   await capsule.getByText('Living room', { exact: true }).waitFor();
   await button('Cinema').waitFor();
   assert.equal(await page.locator('.home-spotlight').count(), 0);
+  assert.equal(await page.locator('.home-title h1').innerText(), 'My media');
+  assert.equal(await button('Customize home').count(), 1);
+  assert.equal(await page.locator('.resume-caption').innerText(), '1:00 remaining');
   assert.equal(await page.locator('.card-progress').evaluate(node => node.style.width), '40%');
   assert.equal(await page.getByText('Excluded title').count(), 0);
   assert.equal(await page.getByText('Excluded nested title').count(), 0);
@@ -2546,6 +2549,24 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(imageRequests.some(url => url.pathname.includes('9'.repeat(32)) || url.pathname.includes('8'.repeat(32))), false);
   const rail = page.locator('.catalog-rail').filter({ hasText: item.Name });
   const art = rail.locator('.card-art').first();
+  const track = rail.locator('.home-strip');
+  const desktop = page.viewportSize();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const dir of ['ltr', 'rtl']) {
+    await page.setViewportSize({ width: 354, height: 760 });
+    await rail.evaluate((node, dir) => node.dir = dir, dir);
+    const first = await art.boundingBox(), second = await rail.locator('.card-art').nth(1).boundingBox();
+    assert.ok(first.width > 230 && first.width < 294);
+    assert.ok(dir === 'ltr' ? second.x < 330 : second.x + second.width > 24);
+    await rail.getByRole('button', { name: 'Next', exact: true }).click();
+    const after = await rail.locator('.card-art').nth(1).boundingBox();
+    assert.ok(Math.abs(first.x - after.x) <= 1);
+    await rail.getByRole('button', { name: 'Previous', exact: true }).click();
+    assert.equal(await track.evaluate(node => node.scrollLeft), 0);
+  }
+  await rail.evaluate(node => node.removeAttribute('dir'));
+  await page.setViewportSize(desktop);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await rail.hover();
   const frame = await art.boundingBox(), paddle = await rail.getByRole('button', { name: 'Next', exact: true }).boundingBox();
   assert.ok(Math.abs((paddle.y + paddle.height / 2) - (frame.y + frame.height / 2)) <= 1);
@@ -2554,7 +2575,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.mouse.down();
   await page.mouse.move(frame.x + 12, frame.y + frame.height / 2, { steps: 8 });
   await page.mouse.up();
-  assert.ok(await rail.locator('.home-strip').evaluate(node => node.scrollLeft > 6));
+  assert.ok(await track.evaluate(node => node.scrollLeft > 6));
   assert.equal(await page.getByRole('dialog').count(), 0);
   const releases = page.locator('[data-shelf=movies]');
   await releases.getByText('New release', { exact: true }).waitFor();

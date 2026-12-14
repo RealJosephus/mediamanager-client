@@ -81,14 +81,27 @@ const categoryIcon: Record<SourceLibraryKind, IconName> = {
 };
 type BrowseCategory = (route: CategoryRoute) => void;
 
-function HomeStrip({ row, actions, home, browse }: { row: ReadyHomeRow; actions: CatalogActions; home: LibraryHome; browse: BrowseCategory }) {
+function HomeHeading({ title, edit, children }: { title: string; edit?: () => void; children?: ReactNode }) {
+  const t = useMessages(), Heading = edit ? 'h1' : 'h2';
+  return <header className={edit ? 'home-title' : undefined}>
+    <Heading dir="auto" title={title}>{title}</Heading>
+    {children}
+    {edit && <button className="home-customize" onClick={edit} title={t('home:customize')} aria-label={t('home:customize')}>
+      <Icon name="settings" size={17} /><span>{t('home:customize')}</span>
+    </button>}
+  </header>;
+}
+
+function HomeStrip({ row, actions, home, browse, edit }: {
+  row: ReadyHomeRow; actions: CatalogActions; home: LibraryHome; browse: BrowseCategory; edit?: () => void;
+}) {
   const t = useMessages(), { section, entries } = row;
   const [picked, select] = useState('');
   const title = homeSectionTitle(section, t);
   if (section.kind === 'downloads') return actions.download && <button className="secondary" onClick={actions.download}>{title}</button>;
   if (section.kind === 'information') return <section className="home-row"><h2 dir="auto">{title}</h2><p dir="auto">{section.text}</p></section>;
   if (row.pending.length && !entries.length && !row.failed.length) return <section className="home-row home-skeleton">
-    <header><h2 dir="auto">{title}</h2></header>
+    <HomeHeading title={title} edit={edit} />
     <SkeletonRow view={section.viewType} />
   </section>;
   const grouped = section.kind === 'libraries' && actions.merged && homeSlots(home.scope).length > 1;
@@ -107,20 +120,21 @@ function HomeStrip({ row, actions, home, browse }: { row: ReadyHomeRow; actions:
       <span className="card-caption"><bdi>{t(`catalog:${kind}` as const)}</bdi></span>
       <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>
     </button>) : visible.map(entry => <CardButton key={cardKey(entry)} entry={entry}
-      actions={selected ? { ...actions, merged: false } : actions} compact={tiles} shape={shape} />);
+      actions={selected ? { ...actions, merged: false } : actions} compact={tiles} shape={shape}
+      resume={section.kind === 'resume-video'} />);
   if (row.more.length) cards.push(<button key="more" className="load-card" onClick={() => row.more.forEach(home.request)}>
     <Icon name="plus" />{t('home:more')}</button>);
   const columns = tiles && [0, breakpoints.medium, breakpoints.expanded].map(width => tileColumns(cards.length, width));
   return <section className="home-row" data-row-key={section.id} data-library-art={libraryArt || undefined} data-shelf={section.releaseCategory}>
     {section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> : <>
-      <header><h2 dir="auto" title={title}>{title}</h2>
+      <HomeHeading title={title} edit={edit}>
         {sources.length > 1 && <ChoiceMenu<string> className="media-scope" label={t('library:sources')} hideLabel
           value={selected?.slot.slotId ?? ''} onChange={select}
           choices={[{ value: '', label: t('library:allSources') }, ...sources.map(({ slot }) => ({
             value: slot.slotId, label: home.sourceName(slot), badge: home.sourceName(slot, 'badge'),
             triggerLabel: home.sourceName(slot, 'badge') + ' · ' + home.sourceName(slot, 'compact'),
           }))]} />}
-      </header>
+      </HomeHeading>
       {columns ? <div className="library-tiles">{cards.map((card, i) => <div key={card.key}
         style={{ '--compact-cols': columns[0]![i], '--medium-cols': columns[1]![i], '--large-cols': columns[2]![i] } as CSSProperties}>{card}</div>)}</div>
         : section.direction === 'vertical' || shape === 'list' ? <div className="home-strip" data-direction="vertical" data-shape={shape}
@@ -150,24 +164,26 @@ function HomeContent({ home, actions, hero, edit, open, manage, browse }: { home
         entry.card.spoilerHidden || !artwork(entry.card, 'landscape')) { setPreview(undefined); return; }
     timer.current = window.setTimeout(() => setPreview(entry), 350);
   } };
-  const visible = rows.filter(row => row.section.kind !== 'downloads' || actions.download);
+  const visible = rows.filter(row => row !== explicit && (row.section.kind !== 'downloads' || actions.download));
+  const lead = visible[0]?.section.kind === 'libraries' && visible[0].section.viewType !== 'spotlight' ? visible[0] : undefined;
   return <>
     {items.length > 0 && <Spotlight items={items} actions={actions} preview={preview} />}
-    <div className="home-title"><h1>{t('home:home')}</h1>
-      <button onClick={edit}><Icon name="settings" size={16} />{t('home:customize')}</button></div>
-    {!visible.length && !home.pending.length && <div className="catalog-empty">
+    {!lead && <HomeHeading title={t('home:home')} edit={edit} />}
+    {!explicit && !visible.length && !home.pending.length && <div className="catalog-empty">
       <p>{t(template.model.home.allDisabled ? 'home:disabled' : home.views.length ? 'home:unscanned' : 'home:noViews')}</p>
       <button className="secondary" onClick={open}>{t('home:openLibrary')}</button>
       {template.model.administrator && template.slot.capabilities.includes('declarativeAdmin') &&
         <button className="secondary" onClick={() => manage(template.slot.slotId)}>{t('home:manage')}</button>}
     </div>}
-    {visible.filter(row => row !== explicit).map(row => <HomeStrip key={row.sources[0]!.key} row={row} actions={withPreview} home={home} browse={browse} />)}
+    {visible.map(row => <HomeStrip key={row.sources[0]!.key} row={row} actions={withPreview}
+      home={home} browse={browse} edit={row === lead ? edit : undefined} />)}
   </>;
 }
 
 export function LibraryHomeScreen(props: Props) {
   const { home, active, merged, spaces, files, tools, live, source, sources } = props;
   const t = useMessages();
+  const sourcesLabel = t('library:sources') + ' (' + props.count + ')';
   const [drawer, showDrawer] = useState(false), [settings, edit] = useState(false);
   const [photo, viewPhoto] = useState<{ entry: CatalogCard; row: Element | null }>();
   // Keep the forward pages in memory only for the current access scope. Browser
@@ -306,8 +322,8 @@ export function LibraryHomeScreen(props: Props) {
         {props.roomStatus}
         {spaces}
         {props.download && <button className="mm-pill-btn mm-pill-btn--icon" aria-label={t('library:downloads')} title={t('library:downloads')} onClick={props.download}><Icon name="download" size={17} /></button>}
-        <button className="profile-pill mm-pill-btn" aria-label={t('library:sources') + ' (' + props.count + ')'} title={t('library:sources')} onClick={sources}>
-          <Icon name="sliders" size={16} /><bdi>{merged ? t('library:allSources') : props.profile}</bdi>
+        <button className="profile-pill mm-pill-btn" aria-label={sourcesLabel} title={sourcesLabel} aria-haspopup="dialog" onClick={sources}>
+          <Icon name="sliders" size={16} /><bdi>{merged ? sourcesLabel : props.profile}</bdi>
         </button>
       </div>
     </header>

@@ -1,6 +1,6 @@
 import type { QualityOption, SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
-import { diagnosticValue, formatMeasurement, mediaLanguageName, message } from '@mediamanager/i18n';
+import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, message } from '@mediamanager/i18n';
 import { normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedCatalogEntry, MergedSourceRef } from './library.ts';
 import { usePreference, type PreferenceStore } from './preferences.ts';
@@ -84,6 +84,12 @@ export function useVideoPreferences(store: PreferenceStore | null | undefined, t
   return { cinema, poster, showFinish, showMedia, spoilerBlur };
 }
 export const deviceVideoOptions = ['cinema', 'poster', 'showFinish', 'showMedia'] as const;
+
+export function remainingTime({ duration, position }: Pick<SourceMediaCard, 'duration' | 'position'>) {
+  if (!Number.isFinite(duration) || !Number.isFinite(position) || position <= 0 || position >= duration) return;
+  // Match the whole seconds shown by the duration and resume controls.
+  return message('library:remaining', { time: formatPlaybackTime(Math.floor(duration) - Math.floor(position)) });
+}
 
 export function finishTime(
   duration: number,

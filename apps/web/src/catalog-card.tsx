@@ -1,6 +1,7 @@
 import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
 import { accountChoices, type SourceName, type SourceBadge as Badge } from '@mediamanager/app-state/accounts';
 import { cardBadge, cardKey, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
+import { remainingTime } from '@mediamanager/app-state/video';
 import { sourceBadgeCells } from '@mediamanager/design-tokens';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -57,8 +58,8 @@ export function SourceBadge({ badge, compact }: { badge: Badge; compact?: boolea
   </bdi>;
 }
 
-export function CardButton({ entry, actions, shape, compact }: {
-  entry: CatalogCard; actions: CatalogActions; shape: SourceCardShape; compact?: boolean;
+export function CardButton({ entry, actions, shape, compact, resume }: {
+  entry: CatalogCard; actions: CatalogActions; shape: SourceCardShape; compact?: boolean; resume?: boolean;
 }) {
   const { card, slot } = entry, { source, busy, merged, openCard, preview } = actions;
   const t = useMessages(), trigger = useRef<HTMLButtonElement>(null), moreTrigger = useRef<HTMLButtonElement>(null);
@@ -80,8 +81,9 @@ export function CardButton({ entry, actions, shape, compact }: {
   const year = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
   const duplicate = episode && [episode, t('library:episodeNumber', { episode: card.episodeNumber! })]
     .some(value => value.replace(/\s/g, '') === card.title.replace(/\s/g, ''));
+  const remaining = resume ? remainingTime(card) : undefined;
   const context = episodeOf && !duplicate ? [episode, card.title].join(' · ') :
-    episode ?? year ?? (card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined);
+    episode ?? year ?? (!remaining && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined);
   const unplayed = !card.played && (card.kind === 'series' || card.kind === 'season') ? card.unplayedCount : undefined;
   function show() { setError(false); setDialog('actions'); }
   function activate(action: Parameters<OpenCard>[1]) {
@@ -123,7 +125,9 @@ export function CardButton({ entry, actions, shape, compact }: {
         {badge && <SourceBadge badge={badge} compact />}
       </span>}
       <span className="card-caption"><bdi title={episodeOf || card.title}>{episodeOf || card.title}</bdi>
-        {context && <small dir="auto" title={String(context)}>{context}</small>}
+        {remaining ? <small className="resume-caption" title={[context, remaining].filter(Boolean).join(' · ')}>
+          {context && <><bdi>{context}</bdi>{' · '}</>}<span>{remaining}</span>
+        </small> : context && <small dir="auto" title={String(context)}>{context}</small>}
       </span>
       {compact && !options && <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>}
     </button>

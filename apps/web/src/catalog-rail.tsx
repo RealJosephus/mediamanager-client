@@ -107,9 +107,15 @@ export function CatalogRail({ shape, children, count }: { shape: SourceCardShape
   }, [shape, count]);
   function page(direction: number) {
     const element = track.current!, width = element.firstElementChild?.getBoundingClientRect().width ?? 0;
+    if (!width) return;
     drag.current?.stop();
-    element.scrollBy({ left: Math.max(width + 16, element.clientWidth - width * .85) * direction *
-      (getComputedStyle(element).direction === 'rtl' ? -1 : 1),
+    const style = getComputedStyle(element), gap = parseFloat(style.columnGap), stride = width + gap;
+    const usable = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const perPage = Math.max(1, Math.floor((usable + gap + 1) / stride));
+    // A drag can leave a partial card at either end. Keep the next unread card in view.
+    const offset = Math.abs(element.scrollLeft);
+    const start = direction > 0 ? Math.floor((offset + 1) / stride) : Math.ceil((offset - 1) / stride);
+    element.scrollTo({ left: (start + direction * perPage) * stride * (style.direction === 'rtl' ? -1 : 1),
       behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }
   return <div className="catalog-rail">
