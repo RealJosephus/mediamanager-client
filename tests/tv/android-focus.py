@@ -588,6 +588,11 @@ def test_cached_media():
     wait_focus("Audio and subtitles")
     remote("DPAD_RIGHT")
     wait_focus("Chapters")
+    track_below("Seek.*")
+    remote("DPAD_UP")
+    wait_focus("Audio and subtitles")
+    remote("DPAD_RIGHT")
+    wait_focus("Chapters")
     for chapter, expected_pixel in [("Finale", (255, 0, 254)), ("Opening", (0, 255, 0))]:
         remote("DPAD_CENTER")
         wait_focus("Close")

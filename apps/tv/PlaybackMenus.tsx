@@ -6,7 +6,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Text } from './LocalizedText';
-import { findNodeHandle, FlatList, ScrollView, StyleSheet, TextInput, View, type PressableInstance } from 'react-native';
+import { findNodeHandle, FlatList, ScrollView, StyleSheet, TextInput, View, type LayoutChangeEvent, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
@@ -64,7 +64,9 @@ function TrackDelay({ kind, revision, surface, delays }: {
   </View>;
 }
 
-export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, onAnchor, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
+type Menu = 'tracks' | 'chapters' | 'quality' | 'sleep' | 'levels';
+
+export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, onAnchor, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
   sleep?: SleepMenu;
   levels?: LevelController;
   expectTracks?: boolean;
@@ -74,6 +76,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
   bookChapters?: readonly SourceChapter[];
   onChapters?: (chapters: readonly SourceChapter[] | undefined) => void;
   onAnchor?: (tag: number | undefined) => void;
+  timeline?: number;
   hideChapters?: boolean;
   quality?: { options: readonly QualityOption[]; selected: string; select(id: string): void };
   libraryAudio?: LibraryAudioControls;
@@ -91,7 +94,8 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
   const showLevels = levels && (values.rate !== undefined || values.volume !== undefined || values.muted !== undefined);
   const [list, setList] = useState<PlaybackTracks>();
   const [error, setError] = useState('');
-  const [open, setOpen] = useState<'tracks' | 'chapters' | 'quality' | 'sleep' | 'levels' | null>(null);
+  const [open, setOpen] = useState<Menu | null>(null);
+  const [rows, setRows] = useState<Partial<Record<Menu, number>>>({});
   type FocusButton = PressableInstance & { requestTVFocus?(): void };
   const tracksButton = useRef<FocusButton>(null), chaptersButton = useRef<FocusButton>(null);
   const levelButton = useRef<FocusButton>(null);
@@ -196,10 +200,28 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
   const selectedQuality = quality?.options.find(entry => entry.id === quality.selected);
   const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality')
     : entry.auto ? t(entry.deliveryKind === 'rendition' ? 'library:abrQuality' : 'common:automatic') : entry.label;
+  // The center of a full-width timeline may be farther away than the play
+  // button. Link only the bottom row so wrapped controls stay reachable.
+  const buttons = { tracks: tracksButton, chapters: chaptersButton, quality: qualityButton, levels: levelButton, sleep: sleepButton };
+  const visible = { tracks: showTracks, chapters: showChapters, quality: selectedQuality && quality && quality.options.length > 1,
+    levels: showLevels, sleep };
+  const triggers = (Object.keys(buttons) as Menu[]).filter(key => visible[key]);
+  const last = Math.max(0, ...triggers.map(key => rows[key] ?? 0));
+  const first = triggers.find(key => (rows[key] ?? 0) === last);
+  const anchor = first && buttons[first];
   useEffect(() => {
-    const first = tracksButton.current ?? chaptersButton.current ?? qualityButton.current ?? levelButton.current ?? sleepButton.current;
-    onAnchor?.(first ? findNodeHandle(first) ?? undefined : undefined);
-  }, [showTracks, showChapters, !!selectedQuality, quality?.options.length, showLevels, !!sleep, onAnchor]);
+    onAnchor?.(anchor?.current ? findNodeHandle(anchor.current) ?? undefined : undefined);
+  }, [anchor, onAnchor]);
+  function trigger(key: Menu) {
+    return {
+      ref: buttons[key],
+      nextFocusDown: (rows[key] ?? 0) === last ? timeline : undefined,
+      onLayout: timeline === undefined ? undefined : (event: LayoutChangeEvent) => {
+        const { y } = event.nativeEvent.layout;
+        setRows(current => current[key] === y ? current : { ...current, [key]: y });
+      },
+    };
+  }
   if (!showTracks && !showChapters && !selectedQuality && !showLevels && !sleep && !open) return null;
   const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
   const active = (next < 0 ? chapters.length : next) - 1;
@@ -208,21 +230,21 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
     label={temporary && track.kind === 'subtitle' && track.selected ? t('player:rewoundSubtitle', { track: track.label }) : track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
   const rewindTrack = temporary && current && subtitles.find(track => track.selected);
   return <View className="flex-row flex-wrap gap-3">
-    {showTracks && <Action ref={tracksButton} overlay onFocus={onInteract} label={t('player:audioAndSubtitles')} press={() => {
+    {showTracks && <Action {...trigger('tracks')} overlay onFocus={onInteract} label={t('player:audioAndSubtitles')} press={() => {
       onInteract?.(); returnFocus.current = tracksButton.current; setOpen('tracks'); void load();
     }} />}
-    {showChapters && <Action ref={chaptersButton} overlay onFocus={onInteract} label={t('player:chapters')} press={() => {
+    {showChapters && <Action {...trigger('chapters')} overlay onFocus={onInteract} label={t('player:chapters')} press={() => {
       onInteract?.(); returnFocus.current = chaptersButton.current; setOpen('chapters');
     }} />}
     {quality && selectedQuality && (quality.options.length > 1 ?
-      <Action ref={qualityButton} overlay onFocus={onInteract} label={t('library:quality')} press={() => {
+      <Action {...trigger('quality')} overlay onFocus={onInteract} label={t('library:quality')} press={() => {
         onInteract?.(); returnFocus.current = qualityButton.current; setOpen('quality');
       }} /> :
       <Text className="self-center text-osd text-lg px-3 py-1 rounded-xl" style={styles.panel}>{qualityLabel(selectedQuality)}</Text>)}
-    {showLevels && <Action ref={levelButton} overlay onFocus={onInteract} label={t('player:playbackSettings')} press={() => {
+    {showLevels && <Action {...trigger('levels')} overlay onFocus={onInteract} label={t('player:playbackSettings')} press={() => {
       onInteract?.(); returnFocus.current = levelButton.current; setOpen('levels');
     }} />}
-    {sleep && <Action ref={sleepButton} overlay onFocus={onInteract}
+    {sleep && <Action {...trigger('sleep')} overlay onFocus={onInteract}
       label={localText('library:sleepTimer') + (sleep.selected ? ' · ' + sleepLabel(sleep.selected) : '')} press={() => {
         onInteract?.(); returnFocus.current = sleepButton.current; setOpen('sleep');
       }} />}

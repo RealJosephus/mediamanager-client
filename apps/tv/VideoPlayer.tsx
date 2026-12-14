@@ -748,7 +748,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
           temporary={temporary !== undefined} manualSubtitle={rewind?.cancel}
           expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
-          quality={quality} delays={delays} onAnchor={setOptionsAnchor} onChapters={setLocalChapters}
+          quality={quality} delays={delays} onAnchor={setOptionsAnchor} timeline={canSeek ? timelineAnchor : undefined} onChapters={setLocalChapters}
           bookChapters={network?.chapters} hideChapters={network?.hideChapters}
           libraryAudio={audioControls} external={network?.stream.externalSubtitles}
           attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined} />

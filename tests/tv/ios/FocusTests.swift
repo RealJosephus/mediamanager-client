@@ -365,6 +365,11 @@ final class FocusTests: XCTestCase {
         }
         remote.press(.right)
         XCTAssertTrue(focused("Chapters").waitForExistence(timeout: 5), app.debugDescription)
+        _ = below("Seek")
+        remote.press(.up)
+        XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
+        remote.press(.right)
+        XCTAssertTrue(focused("Chapters").waitForExistence(timeout: 5), app.debugDescription)
         for (chapter, color) in [("Finale", [255, 0, 254]), ("Opening", [0, 255, 0])] {
             openMenu(first: "0:00 · Opening", second: "0:30 · Finale")
             _ = below("0:00 · Opening")
