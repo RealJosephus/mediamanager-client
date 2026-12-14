@@ -3,6 +3,7 @@ import { PlayerPanels } from './player-panels';
 import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediamanager/app-state/rewind-subtitles';
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
+import { useVideoFullscreen } from './video-fullscreen';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
@@ -425,6 +426,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       let previousMaskSource = player.maskSource;
       let previousFilterTarget = player.filterTarget;
       let previousHeadsetOptions: string | undefined;
+      let previousAspect: number | undefined;
       setState(previous);
       active.lastClock = previous;
       const started = source.call('update', stream.id, active.reported ? 'progress' : 'start', previous.time, previous.paused, trackSelection(player, stream));
@@ -483,7 +485,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         const moved = snapshot.paused !== previous.paused || Math.abs(snapshot.time - previous.time) > 1;
         if (moved || snapshot.time !== previous.time || snapshot.duration !== previous.duration || snapshot.seekable !== previous.seekable
           || previousMaskSource !== player.maskSource || previousFilterTarget !== player.filterTarget
-          || previousShaderTarget !== player.shaderTarget || headsetOptions !== previousHeadsetOptions) setState(snapshot);
+          || previousShaderTarget !== player.shaderTarget || headsetOptions !== previousHeadsetOptions
+          || previousAspect !== display?.displayAspect) setState(snapshot);
+        previousAspect = display?.displayAspect;
         previousHeadsetOptions = headsetOptions;
         previousShaderTarget = player.shaderTarget;
         previousMaskSource = player.maskSource;
@@ -578,6 +582,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const nativeActive = playback.nativeSurface && phase !== 'idle';
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
   useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive, videoOrientation(player?.nativeDisplay?.displayAspect));
+  const full = useVideoFullscreen(stage, player, immersive, setImmersive);
   const rendition = player?.renditions;
   const negotiated = rendition?.videoQualityIds ? rendition.current() : stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}
@@ -652,7 +657,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}
         onSeek={seconds => control(Promise.resolve((controls ?? player).seek(seconds)))}
-        onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={stopFromControls} />}
+        onFull={full} onStop={stopFromControls} />}
       {nativeActive && alert}
     </section>
     {!nativeActive && <>{groupControls}{message ? <div className="mm-player-error-card">

@@ -1,5 +1,6 @@
 import { PlayerPanels } from './player-panels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
+import { useVideoFullscreen } from './video-fullscreen';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
@@ -123,6 +124,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
   const native = !file && playback?.nativeSurface && (opening || !!player);
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
   useWindowAppearance(native || immersive ? 'video' : undefined, immersive, videoOrientation(player?.nativeDisplay?.displayAspect));
+  const full = useVideoFullscreen(stage, player, immersive, setImmersive);
   const chapters = item.spoilerHidden ? undefined : item.chapters.length ? item.chapters : player?.chapters;
   const panels = player && <PlayerPanels stage={stage} wake={wake} title={item.title} chapters={chapters}
     back={back} time={state.time} seek={state.seekable !== false && state.duration > 0
@@ -156,9 +158,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       {prompt && <SkipSegment prompt={prompt} />}
       {player && <Transport wake={wake} hide={player.nativeDisplay?.keepControlsVisible ? wake : hide} settings={item.playbackSettings} state={state} levels={player.levels} video={player.video} hidePreviews={item.spoilerHidden} chapters={chapters}
         immersive={immersive} onToggle={() => void control(() => state.paused ? player.play() : player.pause())}
-        onSeek={seconds => void control(() => player.seek(seconds))} onFull={() => {
-          player.setImmersive(!immersive); setImmersive(!immersive);
-        }} onStop={back} />}
+        onSeek={seconds => void control(() => player.seek(seconds))} onFull={full} onStop={back} />}
       {native && error && <p className="native-error" role="alert">{error}</p>}
     </section>
     {!native && error && <p className="error" role="alert">{error}</p>}

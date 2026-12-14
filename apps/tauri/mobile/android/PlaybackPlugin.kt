@@ -117,10 +117,11 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     }
 
     private fun videoOrientation(value: String?) {
+        // Fullscreen is an explicit application request. Leave the user's system
+        // auto-rotate preference intact and restore the Activity policy on exit.
         val rotate = value in setOf("landscape", "portrait") && !headTracking &&
             host.resources.configuration.smallestScreenWidthDp in 1..599 &&
-            (Build.VERSION.SDK_INT < 24 || (!host.isInMultiWindowMode && !host.isInPictureInPictureMode)) &&
-            runCatching { Settings.System.getInt(host.contentResolver, Settings.System.ACCELEROMETER_ROTATION) == 1 }.getOrDefault(false)
+            (Build.VERSION.SDK_INT < 24 || (!host.isInMultiWindowMode && !host.isInPictureInPictureMode))
         if (!rotate) {
             val restore = previousOrientation ?: return
             previousOrientation = null

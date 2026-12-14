@@ -1,5 +1,6 @@
 import { PlayerPanels } from './player-panels';
 import { connectWindowAppearance, useWindowAppearance } from './window-appearance';
+import { useVideoFullscreen } from './video-fullscreen';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { connectBackNavigation } from './back-navigation';
 import { connectGamepadNavigation } from './gamepad-navigation';
@@ -278,10 +279,7 @@ function PlayerApp() {
     try { await change(); if (session.current === player) setState(player.state()); }
     catch (reason) { if (session.current === player) setError(String(reason)); }
   }
-  function full() {
-    if (!session.current) return;
-    session.current.setImmersive(!immersive); setImmersive(!immersive);
-  }
+  const full = useVideoFullscreen(stage, session.current, immersive, setImmersive);
   useEffect(() => {
     if (!libraryOpen && !reading && !file && networkStream && phase === 'idle' && !error) {
       void start();

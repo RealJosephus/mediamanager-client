@@ -8,6 +8,7 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+import { viewportMedia } from '../../apps/web/src/viewport-media.ts';
 import enginePin from '../../packages/libmedia-custom/engine.json' with { type: 'json' };
 import chinese from '../../packages/i18n/src/zh-CN/home.json' with { type: 'json' };
 import arabic from '../../packages/i18n/src/ar-EG/home.json' with { type: 'json' };
@@ -813,6 +814,64 @@ test('touching hidden web and native controls reveals them before a second tap p
   }
 });
 
+test('native web video orientation follows the active video even before a DOM fullscreen event', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 354, height: 780 } });
+  const media = viewportMedia((tab, script) => page.evaluate(script));
+  await page.addScriptTag({ content: media.initialization });
+  await page.setContent('<video></video><video></video>');
+  await page.evaluate(() => {
+    for (const [i, video] of [...document.querySelectorAll('video')].entries()) Object.defineProperties(video, {
+      paused: { value: i === 0 }, videoWidth: { get: () => i ? window.w : 240 },
+      videoHeight: { get: () => i ? window.h : 480 },
+    });
+    window.w = 1920;
+    window.h = 1080;
+  });
+  await media.present({ tabId: 'film', occluded: false }, async () => {});
+  assert.equal((await media.inspect('film')).orientation, undefined);
+  media.native('film', true);
+  assert.equal((await media.inspect('film')).orientation, 'landscape');
+  await page.evaluate(() => { window.w = 720; window.h = 1280; });
+  assert.equal((await media.inspect('film')).orientation, 'portrait');
+  media.native('film', false);
+  assert.equal((await media.inspect('film')).orientation, undefined);
+});
+
+test('touch fullscreen follows video dimensions and releases orientation on system and player exits', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', hasTouch: true, viewport: { width: 390, height: 800 } });
+  await page.addInitScript(() => {
+    window.rotations = [];
+    Object.defineProperties(screen.orientation, {
+      lock: { value: async value => { window.rotations.push(value); } },
+      unlock: { value: () => { window.rotations.push('release'); } },
+    });
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const control = name => page.getByRole('button', { name, exact: true });
+  for (const [size, direction] of [['160x90', 'landscape'], ['90x160', 'portrait']]) {
+    const buffer = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=' + size + ':r=8:d=16',
+      '-c:v', 'libvpx', '-f', 'webm', '-']);
+    await page.getByLabel('Media files').setInputFiles({ name: direction + '.webm', mimeType: 'video/webm', buffer });
+    await control('Start playback').tap();
+    await control('Enter immersive view').tap();
+    await page.waitForFunction(mode => document.fullscreenElement === document.querySelector('.stage') &&
+      window.rotations.at(-1) === mode, direction);
+    if (direction === 'portrait') await control('Exit immersive view').tap();
+    else await page.evaluate(() => document.exitFullscreen());
+    await page.waitForFunction(() => !document.fullscreenElement && window.rotations.at(-1) === 'release');
+    await control('Enter immersive view').waitFor();
+    await control('Stop playback').tap();
+  }
+  assert.deepEqual(await page.evaluate(() => window.rotations), ['landscape', 'release', 'portrait', 'release']);
+});
+
 test('disambiguates touch playback, lock, immersion and window gestures on a phone', { timeout: 60000 }, async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -841,6 +900,8 @@ test('disambiguates touch playback, lock, immersion and window gestures on a pho
   await control('Pause').waitFor();
   await control('Enter immersive view').tap();
   await page.waitForFunction(() => window.full && window.navigationState?.orientation === 'landscape');
+  await page.evaluate(() => { window.movie.displayAspect = 1; });
+  await page.waitForFunction(() => window.full && !window.navigationState.orientation);
   await page.evaluate(() => { window.movie.displayAspect = .75; });
   await page.waitForFunction(() => window.navigationState.orientation === 'portrait');
   const session = await page.context().newCDPSession(page);

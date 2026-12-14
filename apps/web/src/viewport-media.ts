@@ -26,16 +26,20 @@ export function viewportMedia(exchange: ScriptServices['exchange']) {
     const exclusive = () => Array.from(document.querySelectorAll('video')).find(node => node.webkitDisplayingFullscreen);
     const marked = name => document.documentElement?.hasAttribute('data-mm-' + name) === true;
     const controls = () => marked('locked') || marked('control-drawer');
-    function presentation(blocked) {
+    function presentation(blocked, nativeFullscreen) {
       const element = full() || exclusive();
-      const video = element?.matches('video') ? element : Array.from(element?.querySelectorAll('video') || [])
+      // Android can move the playing video into a custom view before the DOM
+      // reports a fullscreen element. Never use the phone viewport as a video size.
+      const root = element || (nativeFullscreen ? document : null);
+      const video = element?.matches('video') ? element : Array.from(root?.querySelectorAll('video') || [])
+        .filter(node => node.videoWidth && node.videoHeight && !node.ended)
         .sort((a, b) => Number(a.paused) - Number(b.paused) || b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
-      const width = video?.videoWidth || element?.clientWidth;
-      const height = video?.videoHeight || element?.clientHeight;
+      const width = video?.videoWidth;
+      const height = video?.videoHeight;
       return JSON.stringify({ document: token, blocked, fullscreen: !!element, controls: controls(), theater: marked('theater-page'),
-        orientation: width && height ? width >= height ? 'landscape' : 'portrait' : undefined });
+        orientation: width && height && width !== height ? width > height ? 'landscape' : 'portrait' : undefined });
     }
-    return (action, documentId) => {
+    return (action, documentId, nativeFullscreen) => {
       if (action === 'back') {
         if (documentId !== token) return 'stale';
         if (controls()) dispatchEvent(new Event('mm-control-back'));
@@ -68,14 +72,15 @@ export function viewportMedia(exchange: ScriptServices['exchange']) {
         }
       }
       if (!covered && !pending) saved = valid();
-      return presentation(!covered && !pending && !!saved.length);
+      return presentation(!covered && !pending && !!saved.length, nativeFullscreen);
     };
   })();`;
   let current: WebPresentation | undefined;
   const native = new Map<string, boolean>();
   let revision = 0;
   async function send(tab: string, action: string, doc?: string) {
-    const request = exchange(tab, 'typeof ' + name + '==="function"?' + name + '(' + JSON.stringify(action) + ',' + JSON.stringify(doc ?? '') + '):null')
+    const request = exchange(tab, 'typeof ' + name + '==="function"?' + name + '(' + JSON.stringify(action) + ',' +
+      JSON.stringify(doc ?? '') + ',' + (native.get(tab) === true) + '):null')
       .catch(() => undefined);
     if (action !== 'status' && action !== 'back') return request;
     let timer: ReturnType<typeof setTimeout> | undefined;

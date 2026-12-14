@@ -43,8 +43,8 @@ export function brightnessControl() {
 }
 
 export function videoOrientation(aspect?: number): PresentationOptions {
-  return aspect && Number.isFinite(aspect) && aspect > 0
-    ? { orientation: aspect >= 1 ? 'landscape' : 'portrait' } : {};
+  return aspect && Number.isFinite(aspect) && aspect > 0 && aspect !== 1
+    ? { orientation: aspect > 1 ? 'landscape' : 'portrait' } : {};
 }
 
 export function useWindowAppearance(surface?: Surface, hidden = false, options: PresentationOptions = {}) {
