@@ -143,7 +143,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       {player?.captions && <SubtitleTracks captions={player.captions} select={control} delay={subtitleDelay}
         onDelay={setSubtitleDelay} />}
     </>}
-    comments={<DanmakuPanel stage={stage} host={source.host} scope={item.slotId} media={file} maskSource={player.maskSource}
+    comments={<DanmakuPanel stage={stage} preferences={source} host={source.host} scope={item.slotId} media={file} maskSource={player.maskSource}
       fingerprint={{ title: item.title, fileName: file?.name, durationSeconds: state.duration }} clock={native ? state : () => player.state().time} />} />;
   return <section className="server-library">
     {!native && !player && <><button className="secondary" onClick={back}>{t('library:backToDownloads')}</button>

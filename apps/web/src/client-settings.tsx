@@ -21,6 +21,7 @@ import type {
 } from './library-source';
 import { Modal } from './modal';
 import { AnchoredPopover, ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
+import { useDanmakuPreference } from './danmaku-preference';
 import { InstalledPlugins } from './installed-plugins';
 import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 import { useWindowAppearance } from './window-appearance';
@@ -166,6 +167,7 @@ export function ClientSettingsModal({
   const settingsTheme = usePreference(source, 'settings_theme', 'dark');
   useWindowAppearance(settingsTheme.value === 'light' ? 'administration' : 'canvas');
   const hero = usePreference(source, 'hero_enabled', 'false');
+  const danmaku = useDanmakuPreference(source);
   const videoPrefs = useVideoPreferences(source, false);
   const searchScope = useSearchScope(source, slots, true, tab === 'sources', shell.workspaces);
   const [groupDraft, setGroupDraft] = useState<SearchGroup>();
@@ -535,6 +537,11 @@ export function ClientSettingsModal({
                   onChange={next => videoPrefs.spoilerBlur.update(next ? 'true' : 'false')}
                 />
                 <SettingSwitch
+                  label={t('danmaku:enable')}
+                  checked={danmaku.value === 'true'}
+                  onChange={next => danmaku.update(next ? 'true' : 'false')}
+                />
+                <SettingSwitch
                   label={t('library:cinema')}
                   checked={videoPrefs.cinema.value === 'true'}
                   onChange={next => videoPrefs.cinema.update(next ? 'true' : 'false')}
@@ -545,7 +552,7 @@ export function ClientSettingsModal({
                   onChange={next => settingsTheme.update(next ? 'light' : 'dark')}
                 />
                 {(hero.failed || home.sourceBadges.failed || settingsTheme.failed || videoPrefs.poster.failed || videoPrefs.showFinish.failed
-                  || videoPrefs.showMedia.failed || videoPrefs.spoilerBlur.failed || videoPrefs.cinema.failed) && (
+                  || videoPrefs.showMedia.failed || videoPrefs.spoilerBlur.failed || videoPrefs.cinema.failed || danmaku.failed) && (
                   <p role="alert">{t('common:preferenceError')}</p>
                 )}
               </section>

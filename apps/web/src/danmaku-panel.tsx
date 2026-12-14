@@ -13,6 +13,8 @@ import { PluginFields, type PluginFieldValues } from './plugin-fields';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { DanmakuLayer } from './video-mask-controls';
 import { DanmakuHeatmap } from './danmaku-heatmap';
+import { useDanmakuPreference } from './danmaku-preference';
+import type { PreferenceStore } from '@mediamanager/app-state/preferences';
 import type { MaskFrameSource } from './video-mask-plan';
 import { DanmakuFilters, initialDanmakuSettings, type DanmakuSettings } from './danmaku-filters';
 
@@ -23,6 +25,7 @@ interface PlaybackComments {
   fingerprint: DanmakuFingerprint;
   clock: ClockSample | (() => number);
   host?: LibraryHost;
+  preferences?: PreferenceStore;
   scope?: string;
   media?: File;
   sidecars?: readonly File[];
@@ -229,11 +232,13 @@ export function DanmakuPanel(props: PlaybackComments) {
 }
 
 function ScopedComments(props: PlaybackComments) {
-  const t = useMessages(), [enabled, setEnabled] = useState(false);
+  const t = useMessages(), setting = useDanmakuPreference(props.preferences, props.host);
+  const enabled = setting.value === 'true';
+  const setEnabled = (value: boolean) => setting.update(value ? 'true' : 'false');
   const selection = useRef<CurrentSelection>({ settings: initialDanmakuSettings });
-  usePlayerAction('d', () => setEnabled(value => !value));
+  usePlayerAction('d', () => setEnabled(!enabled));
   return <div className="danmaku-panel">
     <SettingSwitch label={t('danmaku:enable')} checked={enabled} onChange={setEnabled} />
-    {enabled && <DanmakuSession {...props} selection={selection} />}
+    {setting.loaded && enabled && <DanmakuSession {...props} selection={selection} />}
   </div>;
 }

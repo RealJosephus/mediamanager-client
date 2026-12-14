@@ -5,7 +5,7 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { connectBackNavigation } from './back-navigation';
 import { connectGamepadNavigation } from './gamepad-navigation';
 import { renderDesignTokenStylesheet } from '@mediamanager/design-tokens';
-import { i18n, textDirection } from '@mediamanager/i18n';
+import { applyLocaleEnvironment, i18n, textDirection } from '@mediamanager/i18n';
 import { applyDecoderTracks, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -461,6 +461,8 @@ function updateDocumentLanguage() {
 }
 updateDocumentLanguage();
 i18n.on('languageChanged', updateDocumentLanguage);
+// Local files can open before the library has loaded its saved UI preference.
+void applyLocaleEnvironment({});
 
 const root = createRoot(document.getElementById('root')!);
 const native = '__TAURI_INTERNALS__' in window && new URLSearchParams(location.search).has('native');

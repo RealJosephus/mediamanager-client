@@ -217,6 +217,7 @@ fn check_preference(name: &str, value: Option<&str>) -> Result<()> {
         "video_shelf_order" | "episode_shelf_order" => &["release", "date-added"],
         "drawer_pinned"
         | "hero_enabled"
+        | "danmaku_enabled"
         | "cinema_mode"
         | "detail_poster"
         | "detail_poster_tv"

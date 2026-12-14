@@ -216,8 +216,8 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await page.getByRole('button', { name: 'Start playback' }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await openPanel(page, 'comments');
-  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
-  await toggle.click();
+  await toggle.and(page.locator('[aria-checked=true]')).waitFor();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
   await filters.click();
   await sourceRule.waitFor();
   assert.equal(await sourceRule.getAttribute('aria-checked'), 'false');
@@ -277,7 +277,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
         await lan.getByRole('button', { name: 'Pause', exact: true }).click();
         const controls = lan.locator('.danmaku-panel');
         await openPanel(lan, 'comments');
-        await controls.getByRole('switch', { name: 'Show danmaku' }).click();
+        if (!run) await controls.getByRole('switch', { name: 'Show danmaku' }).click();
         await controls.getByText('Find comments online', { exact: true }).click();
         if (!run) {
           await controls.getByLabel('Approved application ID').fill('fixture-app');

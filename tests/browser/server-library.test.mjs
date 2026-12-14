@@ -1416,6 +1416,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const toolbar = page.locator('.player-strip');
   await toolbar.getByRole('button', { name: 'Play on another device' }).waitFor({ timeout: 3500 });
   await toolbar.getByRole('button', { name: 'Watch together' }).waitFor({ timeout: 3500 });
+  assert.equal(await toolbar.locator('.player-tools > button:visible').first().getAttribute('data-panel'), 'comments');
   await page.locator('.transport-row').getByRole('button', { name: 'Next episode' }).tap();
   await page.getByText('Starlight · S1E3').waitFor();
   await page.locator('.osd-title').getByText('S1:E3 - Drift').waitFor();

@@ -122,7 +122,6 @@ export function PlayerPanels(props: Props) {
       const box = host.getBoundingClientRect();
       const width = header.current!.clientWidth;
       header.current!.toggleAttribute('data-compact', width < 540);
-      header.current!.toggleAttribute('data-narrow', width < 404);
       header.current!.toggleAttribute('data-tight', width < 294);
       host.toggleAttribute('data-short-picture', box.height < 270);
     };
@@ -235,9 +234,12 @@ export function PlayerPanels(props: Props) {
       {!transport && <h1 title={title} dir="auto">{title}</h1>}
       {!exitImmersive && props.leading}
       {files}
-      {props.onSyncPlay && <button className="panel-button" aria-label={labels.room} title={labels.room}
-        aria-haspopup="dialog" onClick={props.onSyncPlay}><Icon name="people" size={23} /></button>}
-      <div className="player-tools">{available.filter(group => group !== 'effects' && !atBottom(group)).map(button)}</div>
+      <div className="player-tools">
+        {available.includes('comments') && button('comments')}
+        {props.onSyncPlay && <button className="panel-button" aria-label={labels.room} title={labels.room}
+          aria-haspopup="dialog" onClick={props.onSyncPlay}><Icon name="people" size={23} /></button>}
+        {available.filter(group => group !== 'comments' && group !== 'effects' && !atBottom(group)).map(button)}
+      </div>
     </header>
     {transport && createPortal(<div className="osd-title">
       <h1 title={title} dir="auto">{title}</h1>

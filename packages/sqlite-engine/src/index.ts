@@ -6,6 +6,7 @@ const preferenceChoices = {
   view_scope: ['all', 'single'],
   drawer_pinned: ['true', 'false'],
   hero_enabled: ['true', 'false'],
+  danmaku_enabled: ['true', 'false'],
   discovery_order: ['day', 'week', 'popular', 'release'],
   discovery_series_order: ['day', 'week', 'popular', 'release'],
   trending_window: ['day', 'week'],

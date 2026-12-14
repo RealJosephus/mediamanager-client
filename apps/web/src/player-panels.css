@@ -10,7 +10,7 @@
 .native-stage > .player-strip { background: linear-gradient(180deg,#0008,transparent); }
 .player-tools { display: flex; flex: none; align-items: center; gap: 2px; }
 .player-strip[data-compact] .player-tools [data-panel=headset],
-.player-strip[data-narrow] .player-tools [data-panel=comments],
+.player-strip[data-tight] .player-tools [data-panel=comments],
 .player-strip[data-tight] .player-tools [data-panel=tracks] { display: none; }
 .player-strip.native-header[data-compact] { gap: 2px; }
 .player-strip[data-compact] .player-tools { gap: 0; }

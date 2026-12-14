@@ -619,7 +619,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}
     stream={{ slotId: stream?.slotId ?? movie.slotId, mediaSourceId: stream?.mediaSourceId,
       quality: negotiated ? qualityLabel(negotiated, t) : undefined, rendition: rendition?.current().label }} />;
-  const danmaku = !live && phase === 'playing' && player && <DanmakuPanel stage={stage} host={source.host} scope={movie.slotId}
+  const danmaku = !live && phase === 'playing' && player && <DanmakuPanel stage={stage} preferences={source} host={source.host} scope={movie.slotId}
     maskSource={player.maskSource}
     fingerprint={{ title: movie.seriesName || movie.title, seasonNumber: movie.seasonNumber, episodeNumber: movie.episodeNumber,
       durationSeconds: state.duration || movie.duration }} clock={nativeActive ? state : () => player.state().time}
