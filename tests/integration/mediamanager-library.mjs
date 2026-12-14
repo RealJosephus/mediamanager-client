@@ -518,9 +518,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const configured = await reopenedAdmin.saveAdminState({ [deliveryField]: deliveryRules }, edited.baselineSnapshot);
     assert.deepEqual(configured.values[deliveryField], deliveryRules);
     assert.deepEqual(await reopenedAdmin.performAdminAction('createBackup', { Database: false }),
-      { outcome: 'completed', message: 'Backup created.' });
+      { outcome: 'completed', message: 'Backup created.', messageCode: 'backup.created' });
     const afterBackup = await reopenedAdmin.loadAdminState();
     assert.match(afterBackup.values.archive, /^jellyfin-backup-.*\.zip$/);
+    await writeFile(join(runtime.backups.directory, 'broken.zip'), 'truncated');
+    const invalid = await reopenedAdmin.performAdminAction('restoreBackup', { archive: 'broken.zip' });
+    assert.equal(invalid.outcome, 'blocked');
+    assert.equal(invalid.messageCode, 'backup.invalid_archive');
+    assert.doesNotMatch(JSON.stringify(invalid), /broken\.zip/);
     await reopenedAdmin.signOut();
     assert.equal((await fetch(address + '/Backup', {
       headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
