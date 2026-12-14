@@ -106,7 +106,7 @@ export function qualityMenu(options: readonly QualityOption[], selected: string,
 
 /** Drive the active manifest only. A source's bitrate budget and playback session remain unchanged. */
 export function createRenditions(variants: readonly VideoVariant[], initial: number,
-  switchTo: (index: number) => Promise<void>, signal: AbortSignal) {
+  switchTo: (index: number, mode: 'automatic' | 'manual') => Promise<void>, signal: AbortSignal) {
   if (variants.length < 2 || !variants[initial]) return;
   const manual = variants.map(option);
   const labels = manual.map(entry => entry.label);
@@ -123,12 +123,14 @@ export function createRenditions(variants: readonly VideoVariant[], initial: num
   function ensureActive() {
     if (signal.aborted) throw signal.reason ?? new Error('Playback stopped');
   }
-  function change(index: number, version: number) {
+  function change(index: number, version: number, mode: 'automatic' | 'manual') {
     pending++;
     const operation = tail.then(async () => {
       ensureActive();
-      if (version !== revision || actual === index || index < 0) return;
-      await switchTo(index);
+      if (version !== revision || index < 0) return;
+      // An ABR selection can still have frames from the previous representation queued.
+      if (actual === index && (mode === 'automatic' || selected !== automatic.id)) return;
+      await switchTo(index, mode);
       ensureActive();
       actual = index;
       cooldown = 5;
@@ -146,7 +148,7 @@ export function createRenditions(variants: readonly VideoVariant[], initial: num
       if (index < 0 && !(adaptive && id === automatic.id)) throw new Error('Unknown video rendition');
       const version = ++revision;
       healthy = starvation = estimate = 0;
-      await change(index, version);
+      await change(index, version, 'manual');
       if (version === revision) selected = id;
     },
   };
@@ -173,7 +175,7 @@ export function createRenditions(variants: readonly VideoVariant[], initial: num
     }
     if (next === undefined) return;
     healthy = starvation = 0;
-    await change(next, revision);
+    await change(next, revision, 'automatic');
   }
   return { controls, sample };
 }

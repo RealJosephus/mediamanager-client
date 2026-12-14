@@ -202,15 +202,19 @@ function waitForFirstFrame(video: HTMLVideoElement, signal: AbortSignal) {
     let finished = false;
     function hasVideoFrame(atDeadline = false) {
       const quality = video.getVideoPlaybackQuality?.();
-      if (quality && quality.totalVideoFrames > quality.droppedVideoFrames) return true;
-      // Some direct players expose the counters but never populate them. Probe the current image once.
-      if (!atDeadline || frameCallback || quality?.totalVideoFrames !== 0 || !video.currentTime ||
-          video.readyState < video.HAVE_CURRENT_DATA || typeof VideoFrame !== 'function') return false;
+      // A decoded frame can be counted before the element has a current image.
+      if (video.readyState < video.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) return false;
+      const counted = !!quality && quality.totalVideoFrames > quality.droppedVideoFrames;
+      if (!counted && (!atDeadline || frameCallback || quality?.totalVideoFrames !== 0 || !video.currentTime)) return false;
+      if (typeof VideoFrame !== 'function') return counted;
       try {
         const frame = new VideoFrame(video);
         frame.close();
         return true;
-      } catch { return false; }
+      } catch (error) {
+        // Cross-origin sources may display correctly while disallowing readback.
+        return counted && error instanceof DOMException && error.name === 'SecurityError';
+      }
     }
     function presented() {
       if (finished) return;

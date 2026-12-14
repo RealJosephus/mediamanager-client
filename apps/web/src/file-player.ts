@@ -603,10 +603,11 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             const stats = player.getStats();
             return stats.videoEncodeFramerate > 0 ? stats.videoPacketQueueLength / stats.videoEncodeFramerate : 0;
           }
-          const variants = manifest && createRenditions(manifest.list, manifest.selectedIndex, index => navigation.change(async () => {
+          const variants = manifest && createRenditions(manifest.list, manifest.selectedIndex, (index, mode) => navigation.change(async () => {
             const remaining = Number(player.getDuration() - player.currentTime) / 1000;
-            // If all segments were prefetched, reload the locked rendition at the current clock.
-            const smooth = !!media.isLive || (!paused && remaining > bufferedSeconds() + 0.5);
+            // Demux and decoder queues can already contain the entire title even when
+            // MSE reports a short buffer. A manual VOD lock must replace those frames now.
+            const smooth = !!media.isLive || (mode === 'automatic' && !paused && remaining > bufferedSeconds() + 0.5);
             await waitForMedia(player.selectVideo(index, smooth, false), lifetime.signal);
             const after = await waitForMedia(player.getVideoList(), lifetime.signal);
             if (after.selectedIndex !== index) throw new Error('Video rendition switch failed');

@@ -81,6 +81,17 @@ test('ABR uses buffer pressure, measured throughput and recovery hysteresis in m
   assert.equal(controls.selected(), 'abr');
 });
 
+test('a manual lock replaces pending buffered frames even for the current adaptive selection', async () => {
+  const calls: [number, string][] = [];
+  const { controls, sample } = createRenditions(list, 0, async (index, mode) => {
+    calls.push([index, mode]);
+  }, new AbortController().signal)!;
+  await sample({ ...slow, stalled: true });
+  await controls.select('variant:2');
+  await controls.select('variant:2');
+  assert.deepEqual(calls, [[2, 'automatic'], [2, 'manual']]);
+});
+
 test('a later lock wins over a pending switch and failed or aborted requests retain the confirmed variant', async () => {
   const signal = new AbortController(), gate = Promise.withResolvers<void>();
   const calls: number[] = [];
