@@ -976,7 +976,7 @@ test('keeps native controls reachable with a long title and a track list on a na
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 274, height: 488 }, deviceScaleFactor: 2.625, hasTouch: true });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 274, height: 488 }, deviceScaleFactor: 2.625, hasTouch: true });
   const title = 'MediaManager Colors with multiple commentary recordings.mkv';
   await page.addInitScript(title => {
     let subtitle = 0;
@@ -1009,8 +1009,11 @@ test('keeps native controls reachable with a long title and a track list on a na
   await page.waitForFunction(() => window.navigationState?.enabled === false);
   await page.evaluate(() => window.dispatchEvent(new CompositionEvent('compositionend')));
   await page.waitForFunction(() => window.navigationState?.enabled);
-  const heading = page.getByRole('heading', { name: title, exact: true });
+  const strip = page.getByRole('group', { name: title, exact: true });
+  const heading = strip.getByRole('heading', { name: title, exact: true });
   await heading.waitFor();
+  await strip.getByRole('button', { name: 'Open file', exact: true }).waitFor();
+  await strip.getByRole('button', { name: 'Playback settings', exact: true }).waitFor();
   assert.equal(await page.locator('[data-player-drawer="open"]').count(), 0);
   assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('button')?.getAttribute('aria-label')), 'Play video');
   assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight * .35)?.tagName), 'MAIN');
@@ -1090,6 +1093,13 @@ test('keeps native controls reachable with a long title and a track list on a na
   await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
   await drawer.waitFor({ state: 'detached' });
   assert.equal(await page.getByRole('button', { name: 'Playback settings' }).evaluate(node => node === document.activeElement), true);
+
+  // The replacement document receives an already-paused playback session.
+  await page.reload();
+  await heading.waitFor();
+  await strip.getByRole('button', { name: 'Open file', exact: true }).waitFor();
+  await strip.getByRole('button', { name: 'Playback settings', exact: true }).tap();
+  await page.locator('[data-player-drawer="open"]').waitFor();
 });
 
 test('offers system Picture in Picture only when the current native movie supports it', async t => {

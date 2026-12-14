@@ -16,7 +16,19 @@ decoded_palette = json.loads((Path(sys.argv[2]).parent / "pressure-palette.json"
 
 
 def adb(*args):
-    return subprocess.check_output(["adb", *args], timeout=30)
+    command = ["adb", *args]
+    if args[:2] == ("logcat", "-d"):
+        # An ADB transport reset may interrupt a read even though the same
+        # emulator is still running. Never replay input events or clear logs.
+        try:
+            return subprocess.check_output(command, timeout=30, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            if not re.fullmatch(rb"adb: device 'emulator-\d+' not found", error.stderr.strip()):
+                sys.stderr.buffer.write(error.stderr)
+                raise
+            print("Waiting for the TV emulator to reconnect before reading logcat", flush=True)
+            subprocess.run(["adb", "wait-for-device"], check=True, timeout=30)
+    return subprocess.check_output(command, timeout=30)
 
 
 def capture_frame():

@@ -82,10 +82,10 @@ def find(name, seconds=25, reveal_controls=False, foreground_player=False):
             if any(n.get("package") == "android" and n.get("resource-id") == "android:id/aerr_close" for n in nodes):
                 raise AssertionError("Android reported an unresponsive player after restoration")
             player = next((n for n in nodes if n.get("package") == package and n.get("class") == "android.webkit.WebView"), None)
+            if player is not None and target is not None and target.get("package") == package:
+                return target
             if player is not None and any(n.get("package") == package and label(n) in ("Open file", filename) for n in nodes):
                 # Tap the empty stage above the centered transport button so an already-visible Pause video button is not double-toggled.
-                if target is not None:
-                    return target
                 tap(player, vertical=0.35)
         if time.monotonic() >= deadline:
             raise AssertionError(f"Cannot find {name}: {[label(n) for n in nodes if label(n)]}")
@@ -493,7 +493,11 @@ try:
     color((0, 0, 255), point=(240, 32))
     find("Seek", reveal_controls=True)
     find("Play", reveal_controls=True)
+    # Check the restored strip separately. A usable timeline does not imply
+    # that the title and file actions were published to accessibility services.
     find(filename)
+    find("Open file")
+    find("Playback settings")
     stop_by_touch("restored")
 
     checking_reader = True

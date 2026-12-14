@@ -171,9 +171,11 @@ export function PlayerPanels(props: Props) {
   }
   const atBottom = (group: Group) => !!transport && (group === 'queue' || group === 'quality');
   return <StageContext.Provider value={stage}>
-    <header className="player-strip native-header" ref={header}>
+    {/* Keep the strip identifiable in a newly attached WebView accessibility tree,
+        including when the visible title is truncated on a phone. */}
+    <header className="player-strip native-header" ref={header} role="group" aria-labelledby={id + '-title'}>
       {back && <button className="panel-button" aria-label={t('player:backToVideos')} onClick={back}><Icon name="back" size={24} /></button>}
-      <h1 title={title} dir="auto">{title}</h1>
+      <h1 id={id + '-title'} title={title} dir="auto">{title}</h1>
       {files}
       <div className="player-tools">{available.filter(group => !atBottom(group)).map(button)}</div>
     </header>
