@@ -311,6 +311,12 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
           headers.set('Origin', origin);
           const response = await fetch(input, { ...init, headers });
           if (new URL(input).searchParams.get('layout') === 'sparse') {
+            const condition = headers.get('If-Range');
+            if (condition) {
+              const header = condition.startsWith('"') ? 'X-Stream-Source-ETag' : 'X-Stream-Source-Last-Modified';
+              assert.equal(response.headers.get(header), condition);
+              assert.ok(response.headers.get('Access-Control-Expose-Headers')?.includes(header));
+            }
             layouts.push([response.status, response.headers.get('X-Stream-Window-Layout'),
               response.headers.get('X-Stream-Keep-Tracks')]);
           }

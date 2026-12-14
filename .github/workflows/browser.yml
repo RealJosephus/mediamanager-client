@@ -169,7 +169,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: RealJosephus/mediamanager-proxy
-          ref: 1cdaa606754a5cc23ad160584476ec8f92e129b8
+          ref: 0b0aadf4dd2b8c1feb343c31d037a7f7884efe35
           path: .test-input/proxy
           persist-credentials: false
       - name: Build and play the installable app online and offline
