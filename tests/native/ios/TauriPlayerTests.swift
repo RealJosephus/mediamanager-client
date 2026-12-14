@@ -12,13 +12,15 @@ final class TauriPlayerTests: XCTestCase {
         selectMovie(in: app, folderName: "MediaManager")
         let pause = app.buttons["Pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 15), app.debugDescription)
+        let sample = CGPoint(x: 0.15, y: 0.5)
+        try waitForPixel("Tauri first decoded frame", at: sample) { $0[1] > 170 && max($0[0], $0[2]) < 65 }
+        // WebKit can expose the faded controls to AX. A touch there first
+        // wakes them. A separate picture tap would immediately hide them again.
         pause.tap()
-        if !app.buttons["Play"].waitForExistence(timeout: 2) {
-            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
+        if !app.buttons["Play"].waitForExistence(timeout: 1), pause.exists {
             pause.tap()
         }
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 8), app.debugDescription)
-        let sample = CGPoint(x: 0.15, y: 0.5)
         try waitForPixel("Tauri document frame", at: sample) { $0[1] > 170 && max($0[0], $0[2]) < 65 }
         let web = app.webViews.firstMatch
         let elements = web.descendants(matching: .any)
