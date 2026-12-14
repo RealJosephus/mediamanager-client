@@ -79,25 +79,54 @@ const mediaLanguageAliases: Readonly<Record<string, string>> = {
   tib: 'bo', wel: 'cy',
 };
 
-let languageNames: { locale: string; formatter: Intl.DisplayNames } | undefined;
+const languageNames = new Map<string, Intl.DisplayNames>();
 
-export function mediaLanguageName(value: unknown): string | undefined {
+function languageDisplayName(value: unknown, locale: string): string | undefined {
   const tag = typeof value === 'string' ? value.trim() : '';
   if (!tag || tag.toLowerCase() === 'und') return;
   if (typeof Intl.DisplayNames !== 'function') return tag;
-  const locale = i18n.resolvedLanguage ?? i18n.language;
   const lookup = mediaLanguageAliases[tag.toLowerCase()] ?? tag;
   try {
-    if (!languageNames || languageNames.locale !== locale) {
-      languageNames = { locale, formatter: new Intl.DisplayNames(locale, { type: 'language', fallback: 'none' }) };
+    let names = languageNames.get(locale);
+    if (!names) {
+      names = new Intl.DisplayNames(locale, { type: 'language', fallback: 'none' });
+      languageNames.set(locale, names);
     }
-    return languageNames.formatter.of(lookup) ?? tag;
+    return names.of(lookup) ?? tag;
   } catch { return tag; }
+}
+
+export function mediaLanguageName(value: unknown) {
+  return languageDisplayName(value, i18n.resolvedLanguage ?? i18n.language);
+}
+
+// Some servers supply a generic ISO code and put the script or region in the title.
+const trackVariants = [
+  ['zh-Hans', /^(?:zh-Hans\.Simplified|Chinese Simplified|Simplified(?: Chinese)?)$/i],
+  ['zh-Hant', /^(?:zh-Hant\.Traditional|Chinese Traditional|Traditional(?: Chinese)?)$/i],
+  ['pt-BR', /^Brazilian(?: Portuguese)?$/i],
+  ['pt-PT', /^European(?: Portuguese)?$/i],
+  ['es-419', /^Latin American(?: Spanish)?$/i],
+  ['es-ES', /^European(?: Spanish)?$/i],
+  ['nb', /^(?:Norwegian Bokmal|Bokmål, Norwegian)$/i],
+  ['el', /^Greek, Modern \(1453-\)$/i],
+] as const;
+
+/** Match only whole language titles. Extra text can identify a different edition. */
+export function mediaLanguageTitle(tag: string, title: string) {
+  const language = mediaLanguageName(tag);
+  if (!language) return;
+  const variant = trackVariants.find(([locale, pattern]) => pattern.test(title) && languageMatchesPreference(tag, locale));
+  if (variant) return mediaLanguageName(variant[0]);
+  if ([language, languageDisplayName(tag, 'en-US'), tag].some(name => name?.toLowerCase() === title.toLowerCase()) ||
+    /^[a-z]{2,3}(?:-[a-z\d]{2,4})*$/i.test(title) && mediaLanguageName(title) === language) return language;
 }
 
 export function mediaTrackLabel(track: { title?: string | null; language?: string | null }, number: number,
   language = mediaLanguageName(track.language)): string {
   const title = track.title?.trim() || message('player:numberedTrack', { number });
+  const localized = track.language && mediaLanguageTitle(track.language, title);
+  if (localized) return localized;
   return language && title.toLowerCase() !== language.toLowerCase() ? title + ' · ' + language : title;
 }
 

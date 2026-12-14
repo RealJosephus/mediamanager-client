@@ -1228,6 +1228,8 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Captioned Film 2026', exact: true }).click();
+  await page.locator('.media-info li').first().waitFor();
+  assert.deepEqual(await page.locator('.media-info li bdi').allTextContents(), ['Team North', 'Team South · Restored translation']);
   await page.locator('.detail-tracks .choice-trigger').click();
   for (const title of ['Team North', 'Team South · Restored translation']) {
     await page.getByRole('option').getByText(title, { exact: true }).waitFor();

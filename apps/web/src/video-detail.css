@@ -177,6 +177,23 @@
   .extra-row .rail-track button:hover :is(img, .icon) { filter: brightness(1.1); }
 }
 .extra-row time, .media-info { color: #bcbcc1; font-size: .875rem; }
+.media-info { display: grid; gap: var(--section-gap); min-width: 0; overflow-wrap: anywhere; }
+.media-info > p { text-wrap: pretty; }
+.media-info h3 {
+  display: flex; align-items: center; gap: var(--mm-space-sm); color: var(--mm-ink);
+  font-size: 15px; font-weight: 600; margin-block-end: var(--mm-space-md);
+}
+.media-info h3 :is(span, bdi) { color: var(--mm-ink-secondary); font-size: 13px; font-weight: 400; }
+.media-info h3 bdi { margin-inline-start: auto; }
+.media-info ul {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(132px, 22vw, 206px)), 1fr));
+  gap: var(--mm-space-md) var(--panel-padding); padding: 0; margin: 0; list-style: none;
+}
+.media-info li {
+  display: flex; flex-wrap: wrap; align-items: baseline; align-content: start;
+  gap: 2px var(--mm-space-sm); min-width: 0; color: var(--mm-ink);
+}
+.media-info li small { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--mm-ink-secondary); }
 @media (max-width: 639px) {
   .media-sheet:not(:has(.detail-playing)) {
     --reveal: max(clamp(22px, 5.5dvh, 48px), calc(max(env(safe-area-inset-top, 0px), var(--host-top, 0px)) + 12px));
@@ -261,6 +278,11 @@
 .detail-tracks .edition-label { display: flex; align-items: center; gap: 8px; padding-inline: var(--mm-space-xs); min-width: 0; }
 .detail-tracks .edition-label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .detail-tracks svg { flex: none; }
+.detail-tracks .choice-option-main {
+  flex: 1; flex-flow: row wrap; gap: 2px var(--mm-space-md); align-items: baseline; justify-content: space-between;
+}
+.detail-tracks .choice-list button:not(:has(> .icon))::after { content: ''; flex: 0 0 16px; }
+.detail-tracks .choice-list button { font-size: 14px; }
 @media (max-width: 639px) {
   .detail-options > .library-version { flex: 1 1 42%; }
   .detail-tracks { flex: 1 1 100%; }

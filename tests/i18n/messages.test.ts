@@ -6,7 +6,7 @@ import { localeLoaders } from '../../packages/i18n/src/locales.ts';
 import {
   accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatMeasurement, formatWallClockTime, i18n, languageMatchesPreference,
   extensionLabels, headsetNotice, ruleTransferLabels, videoOutputNotice, preferredTracks, supportedLocaleCatalog, type TrackPreferences,
-  inlineStep, localeTag, mediaLanguageName, message, metadataFallbackChain, resolveCjkGlyphVariant,
+  inlineStep, localeTag, mediaLanguageName, mediaTrackLabel, message, metadataFallbackChain, resolveCjkGlyphVariant,
   resolveFormatLocale, resolveMetadataLocale, textDirection, translateServerContractTerm,
 } from '../../packages/i18n/src/index.ts';
 
@@ -179,6 +179,11 @@ test('names media languages in the resolved UI language and preserves unfamiliar
     assert.equal(mediaLanguageName(undefined), undefined);
     await applyLocaleEnvironment({ uiLocale: 'de' });
     assert.equal(mediaLanguageName('jpn'), 'Japanisch');
+    assert.equal(mediaTrackLabel({ language: 'jpn', title: 'Japanese' }, 1), 'Japanisch');
+    assert.equal(mediaTrackLabel({ language: 'jpn', title: 'Japanese commentary' }, 1), 'Japanese commentary · Japanisch');
+    assert.equal(mediaTrackLabel({ language: 'por', title: 'Brazilian Portuguese' }, 2), mediaLanguageName('pt-BR'));
+    assert.equal(mediaTrackLabel({ language: 'spa', title: 'European' }, 3), mediaLanguageName('es-ES'));
+    await applyLocaleEnvironment({ uiLocale: 'es-ES' });
     await i18n.changeLanguage('es-AR');
     assert.equal(mediaLanguageName('jpn'), new Intl.DisplayNames('es-ES', { type: 'language' }).of('ja'));
   } finally {

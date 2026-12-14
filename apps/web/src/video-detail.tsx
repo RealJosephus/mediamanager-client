@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
-import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName } from '@mediamanager/i18n';
-import { displayTrack, editionFor, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
+import { diagnosticValue, formatMeasurement, formatPlaybackTime } from '@mediamanager/i18n';
+import { describeTrack, displayTrack, editionFor, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
   useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
@@ -178,32 +178,24 @@ export function TrailerLinks({ trailers }: { trailers: SourceCatalogDetail['remo
   </section>;
 }
 
-function trackOptions(tracks: readonly SourceTrackSummary[], t: ReturnType<typeof useMessages>) {
-  const rows = tracks.map(track => {
-    const language = mediaLanguageName(track.language);
-    const title = track.title?.trim();
-    const namedSubtitle = track.kind === 'subtitle' && title && language && mediaLanguageName(title) !== language &&
-      !/^zh-(?:Hans\.Simplified|Hant\.Traditional)$/i.test(title);
-    const name = namedSubtitle ? title : language || title || t('player:numberedTrack', { number: track.index });
-    const context = namedSubtitle ? language : title;
-    const variant = [track.kind === 'audio' && title !== name && title, track.forced && t('library:forcedTrack'), track.hearingImpaired && 'SDH']
-      .filter(Boolean).join(' · ');
-    const codec = track.codec?.toUpperCase() === 'SUBRIP' ? 'SRT' : track.codec?.toUpperCase();
-    const layout = track.channelLayout ?? (track.channels && t('diagnostics:channels', { count: track.channels }));
-    const detail = track.kind === 'subtitle' && context && !name.toLowerCase().includes(context.toLowerCase()) && context;
-    return { track, name: [name, variant].filter(Boolean).join(' · '), format: [detail, codec, layout].filter(Boolean).join(' · ') };
-  });
+function trackRows(tracks: readonly SourceTrackSummary[], t: ReturnType<typeof useMessages>) {
+  const rows = tracks.map(track => ({ track, ...describeTrack(track) }));
   const counts = new Map<string, number>();
-  for (const row of rows) counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
+  for (const row of rows) counts.set(row.label, (counts.get(row.label) ?? 0) + 1);
   const mixed = tracks.some(item => item.external) && tracks.some(item => !item.external);
-  const options = rows.map(({ track, name, format }) => {
+  return rows.map(({ track, label: name, detail }) => {
     const label = counts.get(name)! > 1 ? name + ' · ' + t('player:numberedTrack', { number: track.index }) : name;
-    const subtitle = [format, mixed && track.external && t('library:externalTrack'), track.default && t('home:default')]
+    const flags = [mixed && track.external && t('library:externalTrack'), track.default && t('home:default')]
       .filter(Boolean).join(' · ');
-    return { value: track.index, label, subtitle };
+    return { value: track.index, label, detail, flags, preferred: track.default };
   });
-  const fallback = rows.find(row => row.track.default) ?? (tracks[0]?.kind === 'audio' ? rows[0] : undefined);
-  return [{ value: -2, label: t('common:automatic'), subtitle: fallback?.name, triggerLabel: fallback?.name },
+}
+
+function trackOptions(tracks: readonly SourceTrackSummary[], t: ReturnType<typeof useMessages>) {
+  const rows = trackRows(tracks, t);
+  const options = rows.map(({ value, label, detail, flags }) => ({ value, label, subtitle: [detail, flags].filter(Boolean).join(' · ') }));
+  const fallback = rows.find(row => row.preferred) ?? (tracks[0]?.kind === 'audio' ? rows[0] : undefined);
+  return [{ value: -2, label: t('common:automatic'), subtitle: fallback?.label, triggerLabel: fallback?.label },
     ...(tracks[0]?.kind === 'subtitle' ? [{ value: -1, label: t('common:off') }] : []), ...options];
 }
 
@@ -217,7 +209,7 @@ export function TrackPicker({ movie, value, change, disabled }: {
   return <div className="detail-tracks">
     {audio.length === 1 ? <span className="edition-label" title={displayTrack(audio[0]!)}>
       <Icon name="volume" size={16} /><span><span className="sr-only">{t('player:audioTrack')} </span>
-        {mediaLanguageName(audio[0]!.language) || displayTrack(audio[0]!)}</span>
+        {describeTrack(audio[0]!).label}</span>
     </span> : audio.length > 1 &&
       <ChoiceMenu<number> label={t('player:audioTrack')} hideLabel triggerIcon="volume" value={value.audio ?? -2} disabled={disabled}
         choices={trackOptions(audio, t)}
@@ -280,10 +272,23 @@ export function TechnicalInfo({ movie, source }: { movie: LibraryMovie; source: 
     edition.bitrate && formatMeasurement(edition.bitrate / 1000000, formatLocale, 1) + ' Mbps'].filter(Boolean).join(' · ');
   if (!info && !edition.tracks?.length) return null;
   const content = <div className="media-info">
-    <p>{info}</p>
-    {edition.tracks?.map(track => <p key={track.kind + track.index}>
-      {t(track.kind === 'audio' ? 'library:techAudio' : 'library:techSubtitle')} · <bdi>{displayTrack(track)}</bdi>
-    </p>)}
+    {info && <p>{info}</p>}
+    {(['audio', 'subtitle'] as const).map(kind => {
+      const tracks = edition.tracks?.filter(track => track.kind === kind);
+      if (!tracks?.length) return null;
+      const rows = trackRows(tracks, t);
+      const shared = rows.length > 1 && rows.every(row => row.detail === rows[0]!.detail) ? rows[0]!.detail : undefined;
+      return <section key={kind}>
+        <h3><Icon name={kind === 'audio' ? 'volume' : 'subtitles'} size={16} />
+          {t(kind === 'audio' ? 'library:techAudio' : 'library:techSubtitle')}<span>{tracks.length}</span>
+          {shared && <bdi>{shared}</bdi>}
+        </h3>
+        <ul>{rows.map(({ value, label, detail, flags }) => {
+          const note = [!shared && detail, flags].filter(Boolean).join(' · ');
+          return <li key={value}><bdi>{label}</bdi>{note && <small dir="auto">{note}</small>}</li>;
+        })}</ul>
+      </section>;
+    })}
   </div>;
   return preference.value === 'true' ? <section className="extra-row"><h2>{t('library:mediaInfo')}</h2>{content}</section>
     : <><button className="secondary" onClick={() => show(true)}>{t('library:mediaInfo')}</button>

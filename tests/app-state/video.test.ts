@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { accountChoices, sourceBadge, sourceLabels, sourceNames } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
-import { displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import { describeTrack, displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTitles } from '../../packages/app-state/src/video.ts';
@@ -57,6 +57,25 @@ test('technical details localize ISO languages while keeping track names and tra
   assert.equal(diagnosticValue('color', 'limited'), 'Begrenzt');
   assert.equal(diagnosticValue('color', 'bt.2020'), 'bt.2020');
   assert.equal(diagnosticValue('delivery', 'client-proxy'), 'Externer Proxy · client-proxy');
+});
+
+test('track labels localize server defaults without losing named editions', async t => {
+  const original = i18n.language;
+  t.after(async () => { await i18n.changeLanguage(original); });
+  await applyLocaleEnvironment({ uiLocale: 'zh-CN' });
+  const audio = { kind: 'audio' as const, index: 1, language: 'ger', title: 'German', codec: 'eac3', channelLayout: '5.1' };
+  assert.deepEqual(describeTrack(audio), { label: '德语', detail: 'EAC3 · 5.1' });
+  assert.equal(describeTrack({ ...audio, title: 'German Commentary' }).label, '德语 · German Commentary');
+  const sub = { kind: 'subtitle' as const, index: 3, language: 'chi', codec: 'subrip' };
+  for (const title of ['Simplified', 'Chinese Simplified', 'zh-Hans.Simplified']) {
+    assert.deepEqual(describeTrack({ ...sub, title }), { label: '简体中文', detail: 'SRT' });
+  }
+  assert.equal(describeTrack({ ...sub, title: 'Traditional' }).label, '繁体中文');
+  assert.equal(describeTrack({ ...sub, title: 'Traditional · Team A' }).label, 'Traditional · Team A');
+  assert.equal(describeTrack({ ...sub, language: 'ara', title: 'Arabic (SUBRIP)' }).label, '阿拉伯语');
+  assert.equal(describeTrack({ ...sub, language: 'ara', title: 'Team B (SUBRIP)' }).label, 'Team B (SUBRIP)');
+  assert.equal(describeTrack({ ...sub, language: 'jpn', title: 'Forced', forced: true }).label, '日语 · 强制');
+  assert.equal(describeTrack({ ...sub, language: 'und', title: 'Simplified' }).label, 'Simplified');
 });
 
 const feature: LibraryMovie = { id: 'film', slotId: 'owner', versionId: 'edition', type: 'movie', title: 'Feature',

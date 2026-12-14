@@ -1,6 +1,6 @@
 import type { QualityOption, SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
-import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, message } from '@mediamanager/i18n';
+import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message } from '@mediamanager/i18n';
 import { normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedCatalogEntry, MergedSourceRef } from './library.ts';
 import { usePreference, type PreferenceStore } from './preferences.ts';
@@ -124,14 +124,38 @@ export function subtitleTitles(movie: Pick<LibraryMovie, 'versions' | 'versionId
   return titles;
 }
 
-export function displayTrack(track: SourceTrackSummary) {
-  const language = mediaLanguageName(track.language);
-  const title = track.title?.trim();
-  if (title && title.toLowerCase() !== track.language?.trim().toLowerCase()) {
-    return !language || title.toLowerCase().includes(language.toLowerCase()) ? title : title + ' · ' + language;
+function trackCodec(codec?: string) {
+  const name = codec?.toUpperCase();
+  return name === 'SUBRIP' ? 'SRT' : name;
+}
+
+// Servers often repeat the language, codec or flags in DisplayTitle. Only collapse
+// complete matches so a translator, edition or commentary name stays intact.
+export function describeTrack(track: SourceTrackSummary) {
+  const tag = track.language?.trim(), codec = trackCodec(track.codec);
+  let language = mediaLanguageName(tag), title = track.title?.trim();
+  if (title && tag && language) {
+    const suffix = /\s+\(([^()]+)\)$/.exec(title);
+    const bare = suffix && trackCodec(suffix[1]) === codec ? title.slice(0, suffix.index) : title;
+    const localized = mediaLanguageTitle(tag, bare);
+    if (localized || track.forced && /^forced$/i.test(bare) || track.hearingImpaired && /^sdh$/i.test(bare)) {
+      language = localized ?? language;
+      title = undefined;
+    }
   }
-  return [language, track.codec?.toUpperCase(), track.channels && message('diagnostics:channels', { count: track.channels })]
-    .filter(Boolean).join(' · ') || message('player:numberedTrack', { number: track.index });
+  const named = track.kind === 'subtitle' && title;
+  const main = named || language || title || message('player:numberedTrack', { number: track.index });
+  const label = [main, track.kind === 'audio' && title !== main && title, track.forced && message('library:forcedTrack'),
+    track.hearingImpaired && 'SDH'].filter(Boolean).join(' · ');
+  const layout = track.channelLayout ?? (track.channels && message('diagnostics:channels', { count: track.channels }));
+  const detail = [named && language && !main.toLowerCase().includes(language.toLowerCase()) && language, codec, layout]
+    .filter(Boolean).join(' · ');
+  return { label, detail };
+}
+
+export function displayTrack(track: SourceTrackSummary) {
+  const { label, detail } = describeTrack(track);
+  return [label, detail].filter(Boolean).join(' · ');
 }
 export function mediaBadges(edition?: SourceMediaVersion) {
   if (!edition) return [];
