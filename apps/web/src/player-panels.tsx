@@ -20,7 +20,7 @@ export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void, ownSt
   const context = usePanelStage(), stage = ownStage ?? context;
   const current = useRef(action);
   useLayoutEffect(() => { current.current = action; });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = stage?.current;
     if (!node) return;
     function pressed(event: Event) {

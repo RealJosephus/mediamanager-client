@@ -1588,6 +1588,8 @@ test('opens local media online and offline and loads the pinned engine only for 
   const start = async () => { await closePanel(page); await page.getByRole('button', { name: 'Start playback' }).click(); };
   const stop = async () => { await closePanel(page); await page.getByRole('button', { name: 'Stop playback' }).click(); };
   async function checkStats(pipeline, audioTrack) {
+    // The decoder can render before source setup finishes and publishes transport controls.
+    await page.getByRole('button', { name: 'Stop playback' }).waitFor();
     await closePanel(page);
     const panel = page.locator('.playback-stats');
     assert.equal(await panel.count(), 0);

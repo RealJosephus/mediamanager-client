@@ -198,7 +198,7 @@ function useTransportKeys({ state, settings, levels, mediaId, video, chapters, o
     onSeek(next);
     if (next < base && ['arrowleft', 'arrowright', 'j'].includes(key)) skipBack?.(base - next);
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const cancel = () => { pending.current = null; };
     const handler = (event: KeyboardEvent) => keydown(event);
     window.addEventListener('keydown', handler);

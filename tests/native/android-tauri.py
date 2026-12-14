@@ -399,20 +399,23 @@ def choose(reclaim_process=False):
     raise AssertionError(f"Document item {rectangle(item)} is outside the visible picker area {top_edge}..{bottom_edge}")
 
 
-def color(expected, point=(160, 90)):
+def color(expected, point=None):
+    # The paused transport covers the center of the fixture. Verify both
+    # unobscured sides of each solid frame and the exact subtitle position.
+    points = [point] if point else [(32, 90), (288, 90)]
     deadline = time.monotonic() + 22
     while True:
         data = adb("exec-out", "screencap", "-p")
         (output / "screen.png").write_bytes(data)
         image = Image.open(io.BytesIO(data)).convert("RGB")
         scale = min(image.width / 320, image.height / 180)
-        pixel = image.getpixel((round(image.width / 2 + (point[0] - 160) * scale),
-                                round(image.height / 2 + (point[1] - 90) * scale)))
-        if all(abs(a - b) < 30 for a, b in zip(pixel, expected)):
-            print("Tauri Android screen", image.size, pixel, flush=True)
+        pixels = [image.getpixel((round(image.width / 2 + (x - 160) * scale),
+                                  round(image.height / 2 + (y - 90) * scale))) for x, y in points]
+        if all(abs(a - b) < 30 for pixel in pixels for a, b in zip(pixel, expected)):
+            print("Tauri Android screen", image.size, pixels, flush=True)
             return
         if time.monotonic() > deadline:
-            raise AssertionError(f"Expected {expected}, read {pixel}")
+            raise AssertionError(f"Expected {expected} at {points}, read {pixels}")
         time.sleep(0.25)
 
 
