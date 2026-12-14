@@ -204,6 +204,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
           {item.dividerBefore && idx > 0 && <div className="choice-divider" role="separator" aria-hidden="true" />}
           {showGroup && <div className="choice-group-label" role="presentation">{item.group}</div>}
           <button type="button" role="option" tabIndex={current === item.value ? 0 : -1}
+            onFocus={() => { if (document.documentElement.hasAttribute('data-gamepad')) focus(item.value); }}
             aria-selected={selected(item.value)} disabled={item.disabled} aria-disabled={item.disabled || undefined}
             data-danger={item.danger || undefined}
             onClick={() => choose(item.value)}>

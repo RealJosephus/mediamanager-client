@@ -1,4 +1,5 @@
 import { timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
+import type { PadAction } from '@mediamanager/app-state/gamepad';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
@@ -109,12 +110,15 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
   const source = mediaId ?? video;
   const [sheets, setSheets] = useState(() => new Map<string, boolean>());
   const keyboard = useRef<{ source: Source; from: number; to: number; until: number } | null>(null);
+  const slider = useRef<HTMLInputElement>(null);
+  const pending = useRef<number | undefined>(undefined);
   const pointer = useRef<{ id: number; source: Source; input: HTMLInputElement } | null>(null);
   const [preview, setPreview] = useState<Preview>();
   const duration = Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
   const canSeek = duration > 0 && state.seekable !== false;
   const current = Number.isFinite(state.time) ? Math.min(duration, Math.max(0, state.time)) : 0;
   useLayoutEffect(() => {
+    pending.current = undefined;
     setPreview(undefined);
     setSheets(new Map());
     keyboard.current = null;
@@ -128,6 +132,7 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
         (seconds, url) => setPreview(p => p && p.source === source && p.seconds === seconds && !p.url ? { ...p, url } : p));
     }
     function cancel() {
+      pending.current = undefined;
       const drag = pointer.current;
       pointer.current = null;
       if (drag?.input.hasPointerCapture(drag.id)) drag.input.releasePointerCapture(drag.id);
@@ -136,6 +141,7 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
       setPreview(undefined);
     }
     function another(event: globalThis.PointerEvent) {
+      if (pending.current !== undefined) cancel();
       if (pointer.current && pointer.current.id !== event.pointerId) cancel();
     }
     window.addEventListener('pointerdown', another, true);
@@ -179,6 +185,33 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
     show(event.currentTarget, time, event.pointerType !== 'mouse', !!drag);
   }
   const visible = preview && preview.source === source && canSeek ? preview : undefined;
+  useLayoutEffect(() => {
+    const input = slider.current!;
+    function gamepad(event: Event) {
+      if (!canSeek || pointer.current) return;
+      const { detail: action } = event as CustomEvent<PadAction>;
+      if (action === 'left' || action === 'right') {
+        event.preventDefault();
+        const forward = (action === 'right') !== (getComputedStyle(input).direction === 'rtl');
+        const step = forward ? settings?.skipForwardSeconds ?? 30 : -(settings?.skipBackSeconds ?? 10);
+        const next = Math.min(duration, Math.max(0, (pending.current ?? current) + step));
+        pending.current = next;
+        keyboard.current = null;
+        show(input, next, false, true);
+      } else if (pending.current !== undefined && (action === 'accept' || action === 'back')) {
+        event.preventDefault();
+        const next = pending.current;
+        pending.current = undefined;
+        hide();
+        if (action === 'accept') {
+          onSeek(next);
+          if (next < current) onSkipBack?.(current - next);
+        }
+      }
+    }
+    input.addEventListener('gamepad-action', gamepad);
+    return () => input.removeEventListener('gamepad-action', gamepad);
+  });
   const display = visible?.dragging ? visible.seconds : current;
   const currentChapter = !hidePreviews && chapterTitleAt(chapters, display);
   const previewChapter = !hidePreviews && visible && chapterTitleAt(chapters, visible.seconds);
@@ -189,12 +222,13 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
   return <>
     <span className="timeline-scrubber" data-dragging={visible?.dragging || undefined} data-disabled={!canSeek || undefined}
       style={{ '--ratio': progress, '--percent': progress * 100 + '%' } as CSSProperties}>
-      <input aria-label={t('player:seek')} type="range" min="0" max={duration} step="any" value={display} disabled={!canSeek}
+      <input ref={slider} aria-label={t('player:seek')} type="range" min="0" max={duration} step="any" value={display} disabled={!canSeek}
         aria-keyshortcuts="Home End PageUp PageDown ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight J L"
         aria-valuetext={duration > 0 ? valueText : undefined}
         aria-description={canSeek ? t(chapters?.length ? 'player:seekChapterKeys' : 'player:seekTimeKeys') : undefined}
         onKeyDown={event => {
           if (!canSeek || pointer.current || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+          if (pending.current !== undefined) { pending.current = undefined; hide(); }
           const previous = keyboard.current, now = performance.now();
           const base = previous && previous.source === source && previous.until > now &&
             (Math.abs(current - previous.from) < 1 || Math.abs(current - previous.to) < 0.1) ? previous.to : current;
@@ -234,7 +268,7 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
           else hide();
           onSeek(next);
         }}
-        onBlur={() => { keyboard.current = null; if (!pointer.current) hide(); }}
+        onBlur={() => { keyboard.current = null; pending.current = undefined; if (!pointer.current) hide(); }}
         onFocus={event => { if (event.currentTarget.matches(':focus-visible')) show(event.currentTarget, current); }}
         onChange={event => {
           // Native accessibility actions can change a range without any pointer or key event.

@@ -14,7 +14,8 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
     if (!visible) return;
     const dialog = ref.current!;
     const doc = dialog.ownerDocument;
-    const opener = trigger?.current ?? doc.activeElement;
+    const byPad = doc.documentElement.hasAttribute('data-gamepad');
+    const opener = byPad && doc.activeElement !== doc.body ? doc.activeElement : trigger?.current ?? doc.activeElement;
     dialog.showModal();
     const tab = (event: KeyboardEvent) => {
       if (event.key !== 'Tab' || event.defaultPrevented || (event.target as Element).closest('dialog') !== dialog) return;
@@ -36,7 +37,7 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
           opener.focus({ preventScroll: true });
         }
       };
-      restore();
+      if (!byPad) restore();
       doc.defaultView?.requestAnimationFrame(restore);
     };
   }, [ref, trigger, visible]);

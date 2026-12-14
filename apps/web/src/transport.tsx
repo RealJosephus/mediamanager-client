@@ -37,7 +37,7 @@ export function useIdleControls(playingTitle: string | null | undefined) {
     update();
     node.addEventListener('focusin', update);
     node.addEventListener('focusout', update);
-    const events = ['click', 'keydown', 'focusin', 'wheel', 'input'];
+    const events = ['click', 'keydown', 'focusin', 'wheel', 'input', 'gamepad-wake'];
     node.addEventListener('pointermove', pointer);
     node.addEventListener('pointerdown', pointer);
     for (const event of events) node.addEventListener(event, show);

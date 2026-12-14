@@ -1,4 +1,5 @@
 import { useWindowAppearance } from './window-appearance';
+import type { PadAction } from '@mediamanager/app-state/gamepad';
 import { fitPhoto, transformPhoto, usePhotoViewer, type PhotoFeed, type PhotoTransform, type Point } from '@mediamanager/app-state/photos';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
@@ -64,6 +65,31 @@ export function PhotoLightbox({ feed, first, close }: {
   useLayoutEffect(() => {
     if (!chrome || !dialog.current?.contains(document.activeElement)) scene.current?.focus({ preventScroll: true });
   }, [chrome, slide?.key, broken]);
+  function navigate(key: string) {
+    const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
+    if (zoomed && (horizontal || key === 'ArrowUp' || key === 'ArrowDown')) {
+      const d = key === 'ArrowLeft' || key === 'ArrowUp' ? 100 : -100;
+      adjust(transform, { x: 0, y: 0 }, { x: horizontal ? d : 0, y: horizontal ? 0 : d }, 1);
+    } else if (horizontal) viewer.step(key === 'ArrowLeft' ? -1 : 1);
+    else return false;
+    return true;
+  }
+  useLayoutEffect(() => {
+    const node = scene.current!;
+    function gamepad(event: Event) {
+      const { detail: action } = event as CustomEvent<PadAction>;
+      if (action === 'back') return;
+      if (action === 'accept') viewer.toggleChrome();
+      else if (action === 'menu') viewer.toggleDetails();
+      else if (!navigate('Arrow' + action[0]!.toUpperCase() + action.slice(1))) {
+        if (chrome) return;
+        viewer.toggleChrome();
+      }
+      event.preventDefault();
+    }
+    node.addEventListener('gamepad-action', gamepad);
+    return () => node.removeEventListener('gamepad-action', gamepad);
+  });
   useEffect(() => {
     const resize = () => update(fitPhoto);
     const hide = () => { if (document.hidden) viewer.pause(); };
@@ -113,17 +139,13 @@ export function PhotoLightbox({ feed, first, close }: {
     onKeyDown={event => {
       event.stopPropagation();
       if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
-      const key = event.key, horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
+      const key = event.key;
       if (key === 'Escape') back();
       else if (key === '+' || key === '=') zoom(1.5);
       else if (key === '-') zoom(1 / 1.5);
       else if (key === '0') update(fitPhoto);
-      else if (zoomed && (horizontal || key === 'ArrowUp' || key === 'ArrowDown')) {
-        const d = key === 'ArrowLeft' || key === 'ArrowUp' ? 100 : -100;
-        adjust(transform, { x: 0, y: 0 }, { x: horizontal ? d : 0, y: horizontal ? 0 : d }, 1);
-      } else if (horizontal) viewer.step(key === 'ArrowLeft' ? -1 : 1);
       else if ((key === 'Enter' || key === ' ') && event.target === scene.current) viewer.toggleChrome();
-      else { viewer.pause(); return; }
+      else if (!navigate(key)) { viewer.pause(); return; }
       event.preventDefault();
     }}>
     <div ref={scene} tabIndex={0} className="photo-scene" role="group" aria-label={t('player:photoControls')} data-zoomed={zoomed}

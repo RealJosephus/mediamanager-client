@@ -1,0 +1,170 @@
+import { backStack } from '@mediamanager/app-state/back-stack';
+import { directionalTarget, gamepadReader, type Direction, type PadAction } from '@mediamanager/app-state/gamepad';
+
+const controls = 'button, a[href], input:not([type=hidden]), summary, textarea, [tabindex], [contenteditable=true]';
+const modal = 'dialog[open], [aria-modal=true]:not(dialog)';
+const lists = '[role=listbox], [role=menu]';
+const grid = '.catalog-grid, .home-strip, [role=grid]';
+
+function visible(node: HTMLElement) {
+  return !node.closest('[inert], [hidden], [aria-hidden=true], dialog:not([open])') &&
+    !!node.getClientRects().length && getComputedStyle(node).visibility === 'visible';
+}
+
+function enabled(node: HTMLElement) {
+  return !node.matches(':disabled, [aria-disabled=true]') &&
+    (node.tabIndex >= 0 || node.matches('[role=option], [role=menuitem]')) && visible(node);
+}
+
+function scope() {
+  const active = document.activeElement?.closest<HTMLElement>(modal);
+  if (active && visible(active)) return active;
+  const top = [...document.querySelectorAll<HTMLElement>(modal)].findLast(visible);
+  if (top) return top;
+  const drawer = [...document.querySelectorAll<HTMLElement>('[data-player-drawer=open]')].findLast(visible);
+  const expanded = [...document.querySelectorAll<HTMLElement>('[aria-expanded=true][aria-controls]')];
+  const inline = new Set(expanded.map(trigger => document.getElementById(trigger.getAttribute('aria-controls')!))
+    .filter((node): node is HTMLElement => !!node && node.matches(lists) && visible(node)));
+  const portal = [...document.querySelectorAll<HTMLElement>(lists)].findLast(node =>
+    !inline.has(node) && visible(node) && (!drawer || drawer.contains(node)));
+  return portal ?? [...inline].findLast(node => !drawer || drawer.contains(node)) ?? drawer ??
+    document.getElementById('root') ?? document.body;
+}
+
+function focus(node: HTMLElement) {
+  node.focus({ preventScroll: true });
+  if (document.activeElement === node) node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function measure(node: HTMLElement) {
+  const rect = node.getBoundingClientRect();
+  // Ignore the focus zoom when comparing row edges and centers.
+  const box = node.matches('.card-link') ? node.closest('.media-card')?.getBoundingClientRect() ?? rect : rect;
+  return { node, left: box.left, top: box.top, width: box.width, height: box.height };
+}
+
+function move(root: HTMLElement, from: HTMLElement, direction: Direction) {
+  const origin = measure(from), parent = from.closest(grid);
+  const items = [...root.querySelectorAll<HTMLElement>(controls)]
+    .filter(node => node !== from && !node.matches('.card-actions') && enabled(node)).map(measure);
+  const next = directionalTarget(origin, items, direction, parent ? item => item.node.closest(grid) === parent : undefined);
+  if (next) focus(next.node);
+}
+
+function adjust(input: HTMLInputElement, direction: 'left' | 'right') {
+  const forward = (direction === 'right') !== (getComputedStyle(input).direction === 'rtl');
+  const previous = input.value;
+  if (input.step === 'any') {
+    const step = (Number(input.max || 100) - Number(input.min || 0)) / 100;
+    input.valueAsNumber += forward ? step : -step;
+  } else if (forward) input.stepUp();
+  else input.stepDown();
+  if (previous !== input.value) {
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+
+function handle(action: PadAction) {
+  const root = scope(), focused = document.activeElement;
+  const current = focused instanceof HTMLElement && root.contains(focused) && enabled(focused) ? focused : undefined;
+  const target = current ?? root;
+  // A dedicated modal or control can own an action without synthesizing system key presses.
+  if (!target.dispatchEvent(new CustomEvent<PadAction>('gamepad-action', { detail: action, bubbles: true, cancelable: true }))) return;
+  if (action === 'back') {
+    backStack.consume('remote');
+    return;
+  }
+  if (current?.matches('.timeline-scrubber input') && action === 'up') {
+    const options = current.closest('.stage, .native-stage')?.querySelector<HTMLElement>('[data-panel=settings]');
+    if (options && enabled(options)) { focus(options); return; }
+  }
+  const stage = [...root.querySelectorAll<HTMLElement>('.stage, .native-stage')].find(node =>
+    visible(node) && node.querySelector('.picture-play') && !node.hasAttribute('data-controls-locked'));
+  if (stage?.matches('.inactive')) {
+    stage.dispatchEvent(new Event('gamepad-wake'));
+    requestAnimationFrame(() => {
+      const play = stage.querySelector<HTMLElement>('.picture-play');
+      if (play && enabled(play) && scope().contains(play)) focus(play);
+    });
+    return;
+  }
+  stage?.dispatchEvent(new Event('gamepad-wake'));
+  if (!current) {
+    const entry = stage?.querySelector<HTMLElement>('.picture-play') ??
+      [...root.querySelectorAll<HTMLElement>(controls)].find(enabled);
+    if (entry) focus(entry);
+    return;
+  }
+  if (action === 'accept' || action === 'menu') {
+    const button = action === 'accept' ? current : current.closest('.media-card')?.querySelector<HTMLElement>('.card-actions');
+    if (button && enabled(button)) {
+      button.click();
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body && enabled(current) && scope().contains(current)) focus(current);
+      });
+    }
+  } else if (current instanceof HTMLInputElement && current.type === 'range' && (action === 'left' || action === 'right')) {
+    adjust(current, action);
+  } else move(root, current, action);
+}
+
+export function connectGamepadNavigation() {
+  if (!navigator.getGamepads) return () => {};
+  const readers = new Map<number, ReturnType<typeof gamepadReader>>();
+  let frame = 0, waitForRelease = false;
+  function reset() {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    readers.clear();
+    waitForRelease = true;
+    pointer();
+  }
+  function pointer() {
+    document.documentElement.removeAttribute('data-gamepad');
+  }
+  function poll(now: number) {
+    frame = 0;
+    if (document.hidden || !document.hasFocus()) return;
+    let devices: (Gamepad | null)[];
+    try { devices = navigator.getGamepads(); } catch { return; }
+    const connected = new Set<number>();
+    let action: PadAction | undefined;
+    for (const device of devices) {
+      if (!device?.connected || device.mapping !== 'standard') continue;
+      connected.add(device.index);
+      const read = readers.get(device.index) ?? gamepadReader(waitForRelease);
+      readers.set(device.index, read);
+      const next = read(device, now);
+      action ??= next;
+    }
+    waitForRelease = false;
+    for (const index of readers.keys()) if (!connected.has(index)) readers.delete(index);
+    if (!readers.size) { pointer(); return; }
+    frame = requestAnimationFrame(poll);
+    if (action) {
+      document.documentElement.setAttribute('data-gamepad', '');
+      handle(action);
+    }
+  }
+  function start() {
+    if (!frame && !document.hidden) frame = requestAnimationFrame(poll);
+  }
+  function visibility() { if (document.hidden) reset(); else start(); }
+  window.addEventListener('gamepadconnected', start);
+  window.addEventListener('focus', start);
+  window.addEventListener('blur', reset);
+  window.addEventListener('pointerdown', pointer, true);
+  window.addEventListener('keydown', pointer, true);
+  document.addEventListener('visibilitychange', visibility);
+  start();
+  return () => {
+    reset();
+    window.removeEventListener('gamepadconnected', start);
+    window.removeEventListener('focus', start);
+    window.removeEventListener('blur', reset);
+    window.removeEventListener('pointerdown', pointer, true);
+    window.removeEventListener('keydown', pointer, true);
+    document.removeEventListener('visibilitychange', visibility);
+  };
+}

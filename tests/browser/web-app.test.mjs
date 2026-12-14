@@ -13,6 +13,77 @@ import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-medi
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
 import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
+function attachController() {
+  const pad = { mapping: 'standard', index: 0, connected: true, axes: [0, 0],
+    buttons: Array.from({ length: 16 }, () => ({ pressed: false })) };
+  Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] });
+  const tick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  window.pressPad = async key => {
+    if (typeof key === 'number') pad.buttons[key].pressed = true;
+    else pad.axes = key;
+    window.dispatchEvent(new Event('gamepadconnected'));
+    await tick();
+    pad.axes = [0, 0];
+    pad.buttons.forEach(button => { button.pressed = false; });
+    await tick();
+  };
+}
+
+test('gamepad wakes before activation, previews mirrored seeks, and keeps focus inside the player drawer', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(attachController);
+  await page.addInitScript(() => {
+    const state = { title: 'Focus.mp4', time: 12, duration: 96, paused: false, ended: false };
+    window.seeks = [];
+    window.__TAURI_INTERNALS__ = { invoke: async (name, args) => {
+      if (name === 'set_paused') state.paused = args.paused;
+      else if (name === 'seek') window.seeks.push(args.seconds);
+      else if (name !== 'playback_status') throw Error('Unexpected native command ' + name);
+      return state;
+    } };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  const press = key => page.evaluate(key => window.pressPad(key), key);
+  const focused = selector => page.waitForFunction(selector => document.activeElement?.matches(selector), selector);
+  await page.locator('.native-stage.inactive').waitFor();
+  await press(0);
+  await focused('.picture-play');
+  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await press(0);
+  await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+  await press([0, 0.9]);
+  await focused('.timeline-scrubber input');
+  const value = () => page.getByRole('slider', { name: 'Seek' }).inputValue();
+  await press(15);
+  assert.equal(await value(), '42');
+  await press(14);
+  assert.equal(await value(), '32');
+  await press(1);
+  assert.equal(await value(), '12');
+  assert.deepEqual(await page.evaluate(() => window.seeks), []);
+  await page.evaluate(() => { document.documentElement.dir = 'rtl'; });
+  await press(14);
+  await press(0);
+  assert.deepEqual(await page.evaluate(() => window.seeks), [42]);
+  await press(12);
+  await focused('[data-panel=settings]');
+  await press(0);
+  await page.locator('[data-player-drawer=open]').waitFor();
+  for (const key of [13, 14, 12, 15]) {
+    await press(key);
+    assert.ok(await page.evaluate(() => !!document.activeElement?.closest('[data-player-drawer=open]')));
+  }
+  await press(1);
+  await focused('[data-panel=settings]');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('html[data-gamepad]').count(), 0);
+});
+
 test('local file controls stay on one row with distinct touch targets in both directions', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -111,6 +182,7 @@ test('opens local albums, releases object URLs and finds individual photos witho
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 360, height: 720 } });
+  await page.addInitScript(attachController);
   await page.addInitScript(() => {
     const active = window.photoUrls = new Set();
     const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
@@ -141,6 +213,11 @@ test('opens local albums, releases object URLs and finds individual photos witho
     return img?.alt === title && img.naturalWidth === 17;
   }, name);
   await album.getByRole('button', { name: 'Garden.png' }).click();
+  await visible('Garden.png');
+  await page.locator('.photo-scene').focus();
+  await page.evaluate(() => window.pressPad(15));
+  await visible('Harbour.png');
+  await page.evaluate(() => window.pressPad(14));
   await visible('Garden.png');
   await page.keyboard.press('ArrowRight');
   await visible('Harbour.png');

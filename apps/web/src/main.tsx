@@ -2,6 +2,7 @@ import { PlayerPanels } from './player-panels';
 import { connectWindowAppearance, useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { connectBackNavigation } from './back-navigation';
+import { connectGamepadNavigation } from './gamepad-navigation';
 import { renderDesignTokenStylesheet } from '@mediamanager/design-tokens';
 import { i18n, textDirection } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -436,12 +437,13 @@ i18n.on('languageChanged', updateDocumentLanguage);
 const root = createRoot(document.getElementById('root')!);
 const native = '__TAURI_INTERNALS__' in window && new URLSearchParams(location.search).has('native');
 const disconnectBack = connectBackNavigation(native);
+const disconnectGamepad = connectGamepadNavigation();
 const mobile = native && new URLSearchParams(location.search).has('mobile');
 const disconnectAppearance = connectWindowAppearance(mobile ? async args => {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke('host_navigation', args);
 } : undefined);
-if (import.meta.hot) import.meta.hot.dispose(() => { disconnectBack(); disconnectAppearance(); });
+if (import.meta.hot) import.meta.hot.dispose(() => { disconnectBack(); disconnectGamepad(); disconnectAppearance(); });
 if (native) {
   void import('./native-player').then(({ NativePlayerApp }) => root.render(<NativePlayerApp />));
 } else {
