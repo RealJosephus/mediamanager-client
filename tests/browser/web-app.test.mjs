@@ -11,6 +11,7 @@ import { createPlayerServer } from '../../apps/web/serve.mjs';
 import enginePin from '../../packages/libmedia-custom/engine.json' with { type: 'json' };
 import chinese from '../../packages/i18n/src/zh-CN/home.json' with { type: 'json' };
 import arabic from '../../packages/i18n/src/ar-EG/home.json' with { type: 'json' };
+import arabicPlayer from '../../packages/i18n/src/ar-EG/player.json' with { type: 'json' };
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
 import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
@@ -259,15 +260,13 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await visible('Garden.png');
   await page.keyboard.press('ArrowRight');
   await visible('Harbour.png');
-  await page.evaluate(() => { document.documentElement.dir = 'rtl'; });
-  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
   await visible('Garden.png');
-  await page.evaluate(() => window.pressPad(14));
+  await page.evaluate(() => window.pressPad(15));
   await visible('Harbour.png');
   await page.getByRole('button', { name: 'Photo information' }).click();
   await page.getByText('17 × 11', { exact: true }).waitFor();
-  assert.ok(await page.locator('.photo-lightbox aside').evaluate(node => node.getBoundingClientRect().left < innerWidth / 2));
-  await page.evaluate(() => { document.documentElement.dir = 'ltr'; });
+  assert.ok(await page.locator('.photo-lightbox aside').evaluate(node => node.getBoundingClientRect().right > innerWidth / 2));
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.activeElement?.textContent === 'Harbour.png');
@@ -297,6 +296,51 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await album.getByRole('button', { name: 'Sea.png' }).click();
   await visible('Sea.png');
   assert.equal(await page.getByRole('button', { name: 'Next photo' }).isDisabled(), true);
+});
+
+test('Arabic albums mirror keys, gamepad, swipes and the photo information panel', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // The host applies saved preferences asynchronously. Exercise the real
+  // locale instead of racing that update by mutating the root direction.
+  const page = await browser.newPage({ locale: 'ar-EG', viewport: { width: 900, height: 720 } });
+  await page.addInitScript(attachController);
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const tile = page.locator('html[lang="ar-EG"][dir="rtl"] .mm-start-hub .mm-bento-tile').filter({ hasText: arabic.bentoPhotos });
+  const [pictures] = await Promise.all([page.waitForEvent('filechooser'), tile.click()]);
+  const image = new PNG({ width: 17, height: 11 });
+  image.data.fill(255);
+  const buffer = PNG.sync.write(image);
+  await pictures.setFiles(['Garden.png', 'Harbour.png', 'Lake.png'].map(name => ({ name, buffer, mimeType: 'image/png' })));
+  const album = page.getByRole('dialog', { name: arabicPlayer.localPhotos });
+  await album.getByRole('button', { name: 'Harbour.png' }).click();
+  const visible = name => page.waitForFunction(title => {
+    const img = document.querySelector('.photo-scene img');
+    return img?.alt === title && img.naturalWidth === 17;
+  }, name);
+  await visible('Harbour.png');
+  await page.locator('.photo-scene').focus();
+  await page.keyboard.press('ArrowRight');
+  await visible('Garden.png');
+  await page.evaluate(() => window.pressPad(14));
+  await visible('Harbour.png');
+  await page.mouse.move(350, 360);
+  await page.mouse.down();
+  await page.mouse.move(550, 360, { steps: 4 });
+  await page.mouse.up();
+  await visible('Lake.png');
+  await page.evaluate(() => window.pressPad(15));
+  await visible('Harbour.png');
+  await page.getByRole('button', { name: arabicPlayer.photoDetails }).click();
+  const panel = page.locator('.photo-lightbox aside');
+  await panel.getByText(arabicPlayer.photoDimensions, { exact: true }).waitFor();
+  assert.ok(await panel.evaluate(node => node.getBoundingClientRect().right < innerWidth / 2));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Harbour.png');
 });
 
 test('plays an extensionless stream from the start hub while keeping its query out of the title', async t => {
