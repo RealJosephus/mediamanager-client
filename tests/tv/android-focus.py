@@ -179,6 +179,7 @@ def wait_transport(label, focus):
 
 def check_thumbnail(index, centered=False):
     label = f"Photo {index:03d}.png"
+    density = int(re.findall(rb"density:\s*(\d+)", adb("shell", "wm", "density"))[-1]) / 160
     nodes = window(settled_gallery=True)
     node = next(n for n in nodes if n.get("content-desc") == label and n.get("focused") == "true")
     left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
@@ -199,10 +200,16 @@ def check_thumbnail(index, centered=False):
             return max(abs(a - b) for a, b in zip(image.getpixel((px, py)), target)) <= 8
         neighbor_color = color(adjacent_index)
         if matches(x, y) and matches((other_left + other_right) // 2, y, neighbor_color):
-            def focus_edge(edge):
-                return any(min(image.getpixel((px, y))) >= 245 for px in range(max(0, edge - 5), min(image.width, edge + 6)))
-            assert focus_edge(left) and focus_edge(right), f"{label} lost its focus ring"
-            assert not (focus_edge(other_left) or focus_edge(other_right)), f"{label} left a focus ring on its neighbor"
+            # Accessibility bounds include the focus transform, but exclude the 4 dp gap and 2 dp outline.
+            def focus_edge(edge, outward, scale):
+                middle = edge + outward * 5 * density * scale
+                return any(min(image.getpixel((px, y))) >= 245
+                           for px in range(round(middle) - 2, round(middle) + 2)
+                           if 0 <= px < image.width and abs(px + 0.5 - middle) <= 1.5)
+            assert focus_edge(left, -1, 1.035) and focus_edge(right, 1, 1.035), f"{label} lost its focus ring"
+            assert not (focus_edge(other_left, -1, 1) or focus_edge(other_right, 1, 1)), f"{label} left a focus ring on its neighbor"
+            for edge, side in ((left, -1), (right, 1)):
+                assert max(image.getpixel((edge + side * round(2 * density), y))) < 80, f"{label} lost its outline offset"
             edge_x = next(px for px in range(left, x + 1) if matches(px, y))
             edge_y = next(py for py in range(top, y + 1) if matches(x, py))
             assert not matches(edge_x + 1, edge_y + 1), f"{label} lost its rounded cover corners"
