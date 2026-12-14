@@ -212,6 +212,7 @@
   "versionResume": "{name} · {position}",
   "quality": "Qualität",
   "originalQuality": "Original",
+  "abrQuality": "Automatisch (ABR)",
   "duration": "Dauer",
   "resumePosition": "Fortsetzungsposition",
   "resume": "Wiedergabe fortsetzen",

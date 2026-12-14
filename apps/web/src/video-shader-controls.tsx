@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import { message as localText } from '@mediamanager/i18n';
 import type { ViewportShaderSettings } from '@mediamanager/host-core/web-engine';
 import type { WebEngineTabViewport } from '@mediamanager/plugin-sdk';
@@ -70,7 +71,7 @@ function ShaderSettings({ target, scope, host }: { target: ShaderTarget; scope: 
 
   const off = { value: '', label: localText('common:off') };
   return <>
-    {catalog && <ChoiceMenu label={localText('player:shaderPack')} value={provider} choices={[off, ...catalog.providers.map(p => ({ value: p.id, label: p.name }))]}
+    {catalog && <ChoiceMenu label={localText('player:shaderPack')} value={provider} choices={[off, ...catalog.providers.map(p => ({ value: p.id, label: pluginLabel(p) }))]}
       onChange={id => {
         const defaults = defaultValuesForSchema(catalog.providers.find(item => item.id === id)?.uiSchema);
         setSelected(undefined); setPlans([]); setError(false); setValues(defaults); apply(defaults); setProvider(id);
@@ -90,7 +91,7 @@ function ShaderSettings({ target, scope, host }: { target: ShaderTarget; scope: 
         }} />
       </>}
       <ChoiceMenu label={localText('player:shader')} value={selected?.id ?? ''} disabled={target.backend === 'webgpu' && !allowSdr}
-        choices={[off, ...plans.map(p => ({ value: p.id, label: p.name }))]}
+        choices={[off, ...plans.map(p => ({ value: p.id, label: pluginLabel(p) }))]}
         onChange={id => { setError(false); setSelected(plans.find(p => p.id === id)); }} />
     </>}
     {(error || catalog?.providers.length === 0) && <p role="status">{localText('player:shaderUnavailable')}</p>}
@@ -204,7 +205,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
       {storageError && <p role="alert">{localText('player:profileError')}</p>}
       {usable && enabled && catalog && settings && <>
         <ChoiceMenu label={localText('player:shaderPack')} disabled={saving} value={provider}
-          choices={[off, ...catalog.providers.map(item => ({ value: item.id, label: item.name }))]}
+          choices={[off, ...catalog.providers.map(item => ({ value: item.id, label: pluginLabel(item) }))]}
           onChange={id => void commit({ ...settings, provider: id, preset: '',
             values: defaultValuesForSchema(catalog.providers.find(item => item.id === id)?.uiSchema) })} />
         {schema && <form onSubmit={event => {
@@ -218,7 +219,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
             disabled={saving || !!schemaInputError(schema, draft)}>{localText('player:applyShader')}</button>}
         </form>}
         {provider && !!plans.length && <ChoiceMenu label={localText('player:shader')} disabled={saving} value={selected?.id ?? ''}
-          choices={[off, ...plans.map(item => ({ value: item.id, label: item.name }))]}
+          choices={[off, ...plans.map(item => ({ value: item.id, label: pluginLabel(item) }))]}
           onChange={preset => void commit({ ...settings, preset })} />}
       </>}
       {failed && <p role="status">{localText('player:enhancementOff')}</p>}

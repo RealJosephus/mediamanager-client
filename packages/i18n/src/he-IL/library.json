@@ -212,6 +212,7 @@
   "versionResume": "{name} · {position}",
   "quality": "איכות",
   "originalQuality": "מקורית",
+  "abrQuality": "אוטומטי (ABR)",
   "duration": "משך",
   "resumePosition": "מיקום להמשך",
   "resume": "המשך הפעלה",

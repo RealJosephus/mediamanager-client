@@ -4,8 +4,9 @@ import { createPluginRuntimeRegistry, type PluginRuntimeRegistryOptions, type Ra
 
 export type ShaderTier = VideoShaderPassDescriptor['tier'];
 export type ShaderBackend = 'webgpu' | 'mpv';
-export interface ShaderProvider { id: string; name: string; uiSchema?: UiSchemaDocument }
+export interface ShaderProvider { id: string; name: string; localizedNames?: Readonly<Record<string, string>>; uiSchema?: UiSchemaDocument }
 export interface ShaderPlan {
+  localizedNames?: Readonly<Record<string, string>>;
   pluginId: string;
   id: string;
   name: string;
@@ -33,7 +34,9 @@ export function createVideoShaderCatalog(entries: readonly RawDiscoveredPlugin[]
   const registry = createPluginRuntimeRegistry(entries.filter(e => !!e.loadModule), { ...options, availableHostCapabilities: capabilities });
   const providers = registry.listPlugins('video-shader').filter(p => p.eligible);
   return {
-    providers: providers.map(({ id, name, manifest }): ShaderProvider => manifest.uiSchema ? { id, name, uiSchema: manifest.uiSchema } : { id, name }),
+    providers: providers.map(({ id, name, manifest }): ShaderProvider => ({ id, name,
+      ...(manifest.localizedNames && { localizedNames: manifest.localizedNames }),
+      ...(manifest.uiSchema && { uiSchema: manifest.uiSchema }) })),
     async passes(id: string, tier: ShaderTier, values?: SourcePluginFieldValues, instanceSlotId?: string): Promise<ShaderPlan[]> {
       const provider = providers.find(p => p.id === id);
       if (!provider || !Object.hasOwn(rank, tier)) throw new Error('Unavailable shader provider');
@@ -57,6 +60,7 @@ export function createVideoShaderCatalog(entries: readonly RawDiscoveredPlugin[]
           && s.inputs.every((v: unknown) => v === 'source' || v === 'sampler' || v === 'frame'
             || (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < i)))) continue;
         plans.push({ id: pass.id, name: pass.name, pluginId: id, tier: pass.desktopOnly ? 'hq' : pass.tier,
+          ...(pass.localizedNames && { localizedNames: pass.localizedNames }),
           stages: backend === 'webgpu' ? stages as readonly VideoShaderStage[] : [], glsl: backend === 'mpv' ? glsl : [] });
       }
       return plans;

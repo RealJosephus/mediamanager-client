@@ -968,6 +968,7 @@ export interface VideoShaderStage {
 export interface VideoShaderPassDescriptor {
   id: string;
   name: string;
+  localizedNames?: Readonly<Record<string, string>>;
   category: 'upscale' | 'sharpen' | 'denoise' | 'deband' | 'crop' | 'temporal';
   tier: 'fast' | 'medium' | 'hq';
   wgslAsset?: string;
@@ -1363,6 +1364,8 @@ export interface UiSchemaDocument {
 export interface PluginManifest {
   id: string;
   name: string;
+  /** Optional BCP 47 display names. Identity, persistence and permissions always use id. */
+  localizedNames?: Readonly<Record<string, string>>;
   version: string;
   slot: PluginSlot;
   entry?: string;
@@ -1557,6 +1560,12 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
   const raw = input;
   if (typeof raw.id !== 'string' || !PLUGIN_ID_RE.test(raw.id)) errors.push('Manifest id must be lowercase kebab-case (3–64 chars).');
   if (typeof raw.name !== 'string' || !raw.name.trim()) errors.push('Manifest requires a non-empty name.');
+  if (raw.localizedNames !== undefined && (!isPlainRecord(raw.localizedNames)
+    || Object.keys(raw.localizedNames).length > 128 || Object.entries(raw.localizedNames).some(([tag, value]) =>
+      !/^[a-z]{2,3}(?:-[a-z\d]{1,8})*$/i.test(tag) || tag.length > 64 ||
+      typeof value !== 'string' || !value.trim() || value.length > 200))) {
+    errors.push('Localized names must map language tags to display names.');
+  }
   if (typeof raw.version !== 'string' || !SEMVER_RE.test(raw.version)) errors.push('Manifest version must follow semver.');
   if (typeof raw.slot !== 'string' || !VALID_SLOTS.has(raw.slot)) errors.push(`Unsupported plugin slot: ${String(raw.slot)}`);
   if (raw.defaultEnabled !== undefined && typeof raw.defaultEnabled !== 'boolean') {
@@ -1751,6 +1760,7 @@ function buildLocaleFallbacks(locale: string): string[] {
       const max = parsed.maximize();
       if (max.language === 'zh') {
         if (max.script === 'Hant') {
+          if (parsed.region === 'MO' || parsed.region === 'HK') push('zh-HK');
           push('zh-Hant'); push('zh-TW'); push('zh-HK'); push('zh-Hans'); push('zh-CN');
         } else {
           push('zh-Hans'); push('zh-CN'); push('zh-Hant'); push('zh-TW');
@@ -1782,6 +1792,11 @@ export function resolveSchemaText(
   for (const candidate of buildLocaleFallbacks(locale)) {
     const value = schema.i18n[candidate]?.[key] ?? byLower.get(candidate.toLowerCase())?.[key];
     if (typeof value === 'string' && value) return value;
+    if (/^[a-z]{2,3}$/i.test(candidate) && candidate !== 'zh' && candidate !== 'en') {
+      for (const [region, table] of byLower) {
+        if (region.startsWith(candidate.toLowerCase() + '-') && table[key]) return table[key]!;
+      }
+    }
   }
   return fallback;
 }

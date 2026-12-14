@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
@@ -104,7 +105,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const pendingDeviceId = useRef<string | undefined>(undefined);
   const deviceSignIn = useDeviceSignIn();
 
-  const [plugins, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
+  const [installedSources, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
+  const plugins = useMemo(() => installedSources.map(plugin => ({ ...plugin, name: pluginLabel(plugin) })),
+    [installedSources, locales.resolvedLanguage]);
   const [selectedPluginId, setSelectedPluginId] = useState<string>('');
   const [fieldValues, setFieldValues] = useState<PluginFieldValues>({});
   const [fieldError, setFieldError] = useState<string>();

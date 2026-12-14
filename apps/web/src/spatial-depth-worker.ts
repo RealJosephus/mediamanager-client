@@ -33,7 +33,7 @@ self.onmessage = async ({ data }: MessageEvent<DepthRequest & { base: string; po
     });
     if (pluginId === undefined) {
       port.postMessage({ value: registry.listPlugins('spatial-depth').filter(p => p.eligible)
-        .map(({ id, name, manifest }) => ({ id, name, ...(manifest.uiSchema && { uiSchema: manifest.uiSchema }) })) });
+        .map(({ id, name, manifest }) => ({ id, name, localizedNames: manifest.localizedNames, ...(manifest.uiSchema && { uiSchema: manifest.uiSchema }) })) });
     } else {
       await registry.setPluginEnabled(pluginId, true);
       port.postMessage({ value: await registry.describeSpatialDepth(pluginId, data.values) });

@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import { message as localText } from '@mediamanager/i18n';
 import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
@@ -112,7 +113,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const videoPrefs = useVideoPreferences(hub, true);
   const heroPref = usePreference(hub, 'hero_enabled', 'false');
   const [settingsTab, setSettingsTab] = useState<'sources' | 'display' | 'language' | 'quality'>('sources');
-  const [plugins, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
+  const [installedSources, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
+  const plugins = useMemo(() => installedSources.map(plugin => ({ ...plugin, name: pluginLabel(plugin) })),
+    [installedSources, locales.resolvedLanguage]);
   const [disablePlugin, setDisablePlugin] = useState<RegisteredSourcePluginInfo>();
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
   const [overview, setOverview] = useState<ConnectionOverview>();
@@ -901,7 +904,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         <Text className="text-ink text-xl font-semibold">{t('library:addSource')}</Text>
         {!plugins.some(plugin => plugin.enabled) && <Text className="text-secondary text-lg">{t('library:noEnabledPlugins')}</Text>}
         {plugins.map(plugin => <View key={plugin.id} className="flex-row gap-3">
-          <Action label={plugin.name} checked={plugin.enabled} disabled={busy} press={() => togglePlugin(plugin)} />
+          <Action label={pluginLabel(plugin)} checked={plugin.enabled} disabled={busy} press={() => togglePlugin(plugin)} />
           {plugin.enabled && <Action label={t('home:connectTo', { name: plugin.name })} press={() => startLogin(plugin)} />}
         </View>)}
         <InstalledPlaybackPlugins />
@@ -989,8 +992,8 @@ function InstalledPlaybackPlugins() {
       <Text className="text-secondary text-lg">{[t(playbackSlotLabels[plugin.slot]), plugin.version,
         plugin.onDemand && t('library:firstUsePlugin')].filter(Boolean).join(' · ')}</Text>
       <View className="flex-row flex-wrap gap-3">
-        <Action toggle label={plugin.name} checked={plugin.enabled} disabled={busy} press={() => toggle(plugin.id, !plugin.enabled)} />
-        {plugin.onDemand && <Action label={t('library:blockPlugin')} accessibilityLabel={t('library:blockPlugin') + ' ' + plugin.name}
+        <Action toggle label={pluginLabel(plugin)} checked={plugin.enabled} disabled={busy} press={() => toggle(plugin.id, !plugin.enabled)} />
+        {plugin.onDemand && <Action label={t('library:blockPlugin')} accessibilityLabel={t('library:blockPlugin') + ' ' + pluginLabel(plugin)}
           disabled={busy} press={() => toggle(plugin.id, false)} />}
       </View>
     </View>)}

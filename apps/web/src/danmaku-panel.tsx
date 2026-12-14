@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import { usePlayerAction } from './player-panels';
 import { commentDefaults, commentWrites, danmakuError as errorKey } from '@mediamanager/app-state/danmaku';
 import { usePlaybackPluginRevision } from './playback-plugin-events';
@@ -164,7 +165,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
 
   return <>
     {plugins.length > 1 && <ChoiceMenu label={t('danmaku:provider')} value={plugin?.id} disabled={busy}
-      choices={plugins.map(p => ({ value: p.id, label: p.name }))}
+      choices={plugins.map(p => ({ value: p.id, label: pluginLabel(p.manifest) }))}
       onChange={id => { const next = plugins.find(p => p.id === id); if (next) run(worker => activate(worker, next)); }} />}
     {plugin && <>
       <label>{t('danmaku:openXml')}<input type="file" accept=".xml,application/xml,text/xml" disabled={busy} onChange={event => {

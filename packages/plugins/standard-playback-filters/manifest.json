@@ -1,6 +1,18 @@
 {
   "id": "standard-playback-filters",
   "name": "Standard playback filters",
+  "localizedNames": {
+    "zh-CN": "标准播放滤镜",
+    "zh-TW": "標準播放濾鏡",
+    "zh-HK": "標準播放濾鏡",
+    "ja-JP": "標準再生フィルター",
+    "ko-KR": "표준 재생 필터",
+    "de-DE": "Standard-Wiedergabefilter",
+    "fr-FR": "Filtres de lecture standard",
+    "es-ES": "Filtros de reproducción estándar",
+    "ar-EG": "مرشحات التشغيل القياسية",
+    "he-IL": "מסנני הפעלה רגילים"
+  },
   "version": "1.0.0",
   "slot": "playback-filter",
   "entry": "filters.mjs",

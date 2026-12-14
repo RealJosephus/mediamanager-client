@@ -31,14 +31,86 @@
             "label": "Preferred video codec",
             "defaultValue": "auto",
             "options": [
-              { "value": "auto", "label": "Automatic" },
-              { "value": "h264", "label": "H.264" },
-              { "value": "hevc", "label": "HEVC" },
-              { "value": "av1", "label": "AV1" }
-            ]
+              {
+                "value": "auto",
+                "label": "Automatic",
+                "labelKey": "choice.codec.auto"
+              },
+              {
+                "value": "h264",
+                "label": "H.264"
+              },
+              {
+                "value": "hevc",
+                "label": "HEVC"
+              },
+              {
+                "value": "av1",
+                "label": "AV1"
+              }
+            ],
+            "labelKey": "label.codec"
           }
-        ]
+        ],
+        "titleKey": "title.preferences"
       }
-    ]
+    ],
+    "i18n": {
+      "en-GB": {
+        "title.preferences": "Use sign-in for guest access or pair with the mobile app",
+        "label.codec": "Preferred video codec",
+        "choice.codec.auto": "Automatic"
+      },
+      "zh-CN": {
+        "title.preferences": "选择登录以访客身份访问，或与手机应用配对",
+        "label.codec": "首选视频编码",
+        "choice.codec.auto": "自动"
+      },
+      "zh-TW": {
+        "title.preferences": "選擇登入以訪客身份存取，或與手機應用配對",
+        "label.codec": "首選影片編碼",
+        "choice.codec.auto": "自動"
+      },
+      "zh-HK": {
+        "title.preferences": "選擇登入以訪客身份存取，或與手機應用配對",
+        "label.codec": "首選影片編碼",
+        "choice.codec.auto": "自動"
+      },
+      "ja-JP": {
+        "title.preferences": "ゲストとしてログインするかモバイルアプリとペアリング",
+        "label.codec": "優先映像コーデック",
+        "choice.codec.auto": "自動"
+      },
+      "ko-KR": {
+        "title.preferences": "게스트로 로그인하거나 모바일 앱과 페어링",
+        "label.codec": "선호 동영상 코덱",
+        "choice.codec.auto": "자동"
+      },
+      "de-DE": {
+        "title.preferences": "Als Gast anmelden oder mit der mobilen App koppeln",
+        "label.codec": "Bevorzugter Videocodec",
+        "choice.codec.auto": "Automatisch"
+      },
+      "fr-FR": {
+        "title.preferences": "Se connecter en tant qu’invité ou associer l’application mobile",
+        "label.codec": "Codec vidéo préféré",
+        "choice.codec.auto": "Automatique"
+      },
+      "es-ES": {
+        "title.preferences": "Inicia sesión como invitado o vincula la aplicación móvil",
+        "label.codec": "Códec de vídeo preferido",
+        "choice.codec.auto": "Automático"
+      },
+      "ar-EG": {
+        "title.preferences": "سجّل الدخول كضيف أو اقرن تطبيق الهاتف",
+        "label.codec": "ترميز الفيديو المفضل",
+        "choice.codec.auto": "تلقائي"
+      },
+      "he-IL": {
+        "title.preferences": "כניסה כאורח או צימוד ליישום הנייד",
+        "label.codec": "מקודד וידאו מועדף",
+        "choice.codec.auto": "אוטומטי"
+      }
+    }
   }
 }

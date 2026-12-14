@@ -1,6 +1,17 @@
 {
   "id": "web-browser",
   "name": "Browser",
+  "localizedNames": {
+    "zh-CN": "浏览器",
+    "zh-TW": "瀏覽器",
+    "zh-HK": "瀏覽器",
+    "ja-JP": "ブラウザー",
+    "ko-KR": "브라우저",
+    "fr-FR": "Navigateur",
+    "es-ES": "Navegador",
+    "ar-EG": "المتصفح",
+    "he-IL": "דפדפן"
+  },
   "version": "1.0.0",
   "slot": "workspace",
   "entry": "browser.mjs",

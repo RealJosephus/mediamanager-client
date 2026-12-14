@@ -1,6 +1,18 @@
 {
   "id": "source-jellyfin",
   "name": "Jellyfin Server",
+  "localizedNames": {
+    "zh-CN": "Jellyfin 服务器",
+    "zh-TW": "Jellyfin 伺服器",
+    "zh-HK": "Jellyfin 伺服器",
+    "ja-JP": "Jellyfin サーバー",
+    "ko-KR": "Jellyfin 서버",
+    "de-DE": "Jellyfin-Server",
+    "fr-FR": "Serveur Jellyfin",
+    "es-ES": "Servidor Jellyfin",
+    "ar-EG": "خادم Jellyfin",
+    "he-IL": "שרת Jellyfin"
+  },
   "nativeApiUserAgent": "Mozilla/5.0 (Linux; Android 10; K; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/160.0.0.0 Mobile Safari/537.36",
   "nativeMediaUserAgent": "Jellyfin for Android/2.7.3 (Linux;Android 13) AndroidXMedia3/1.8.0",
   "version": "1.0.0",
@@ -34,15 +46,159 @@
         "id": "connection",
         "title": "Jellyfin Connection",
         "fields": [
-          { "id": "address", "kind": "text", "format": "url", "label": "Server URL", "required": true },
-          { "id": "username", "kind": "text", "autocomplete": "username", "label": "Username", "required": true },
-          { "id": "password", "kind": "secret", "autocomplete": "current-password", "label": "Password" },
-          { "id": "externalProxy", "kind": "switch", "label": "Use an operator-approved MKV proxy for Web playback on this account", "defaultValue": false },
-          { "id": "externalProxyUrl", "kind": "text", "format": "url", "label": "Proxy stream base URL", "required": true,
-            "visibleWhen": { "fieldId": "externalProxy", "equals": true } },
-          { "id": "danmuProbe", "kind": "switch", "label": "Enable jellyfin-plugin-danmu lookup", "defaultValue": false }
-        ]
+          {
+            "id": "address",
+            "kind": "text",
+            "format": "url",
+            "label": "Server URL",
+            "required": true,
+            "labelKey": "label.address"
+          },
+          {
+            "id": "username",
+            "kind": "text",
+            "autocomplete": "username",
+            "label": "Username",
+            "required": true,
+            "labelKey": "label.username"
+          },
+          {
+            "id": "password",
+            "kind": "secret",
+            "autocomplete": "current-password",
+            "label": "Password",
+            "labelKey": "label.password"
+          },
+          {
+            "id": "externalProxy",
+            "kind": "switch",
+            "label": "Use an operator-approved MKV proxy for Web playback on this account",
+            "defaultValue": false,
+            "labelKey": "label.externalProxy"
+          },
+          {
+            "id": "externalProxyUrl",
+            "kind": "text",
+            "format": "url",
+            "label": "Proxy stream base URL",
+            "required": true,
+            "visibleWhen": {
+              "fieldId": "externalProxy",
+              "equals": true
+            },
+            "labelKey": "label.externalProxyUrl"
+          },
+          {
+            "id": "danmuProbe",
+            "kind": "switch",
+            "label": "Enable jellyfin-plugin-danmu lookup",
+            "defaultValue": false,
+            "labelKey": "label.danmuProbe"
+          }
+        ],
+        "titleKey": "title.connection"
       }
-    ]
+    ],
+    "i18n": {
+      "en-GB": {
+        "title.connection": "Jellyfin Connection",
+        "label.address": "Server URL",
+        "label.username": "Username",
+        "label.password": "Password",
+        "label.externalProxy": "Use an operator-approved MKV proxy for Web playback on this account",
+        "label.externalProxyUrl": "Proxy stream base URL",
+        "label.danmuProbe": "Enable jellyfin-plugin-danmu lookup"
+      },
+      "zh-CN": {
+        "title.connection": "Jellyfin 连接",
+        "label.address": "服务器网址",
+        "label.username": "用户名",
+        "label.password": "密码",
+        "label.externalProxy": "此账号在网页播放时使用运营方批准的 MKV 代理",
+        "label.externalProxyUrl": "代理串流基础网址",
+        "label.danmuProbe": "启用 jellyfin-plugin-danmu 查找"
+      },
+      "zh-TW": {
+        "title.connection": "Jellyfin 連線",
+        "label.address": "伺服器網址",
+        "label.username": "使用者名稱",
+        "label.password": "密碼",
+        "label.externalProxy": "此帳號在網頁播放時使用營運方批准的 MKV 代理伺服器",
+        "label.externalProxyUrl": "代理伺服器串串流基本網址",
+        "label.danmuProbe": "啟用 jellyfin-plugin-danmu 查詢"
+      },
+      "zh-HK": {
+        "title.connection": "Jellyfin 連接",
+        "label.address": "伺服器網址",
+        "label.username": "用户名",
+        "label.password": "密碼",
+        "label.externalProxy": "此帳戶在網頁播放時使用營運方批准的 MKV 代理伺服器",
+        "label.externalProxyUrl": "代理伺服器串串流基本網址",
+        "label.danmuProbe": "啓用 jellyfin-plugin-danmu 查找"
+      },
+      "ja-JP": {
+        "title.connection": "Jellyfin 接続",
+        "label.address": "サーバー URL",
+        "label.username": "ユーザー名",
+        "label.password": "パスワード",
+        "label.externalProxy": "このアカウントのウェブ再生に運営者承認の MKV プロキシを使用",
+        "label.externalProxyUrl": "プロキシ配信のベース URL",
+        "label.danmuProbe": "jellyfin-plugin-danmu での検索を有効化"
+      },
+      "ko-KR": {
+        "title.connection": "Jellyfin 연결",
+        "label.address": "서버 URL",
+        "label.username": "사용자 이름",
+        "label.password": "비밀번호",
+        "label.externalProxy": "이 계정의 웹 재생에 운영자가 승인한 MKV 프록시 사용",
+        "label.externalProxyUrl": "프록시 스트림 기본 URL",
+        "label.danmuProbe": "jellyfin-plugin-danmu 검색 사용"
+      },
+      "de-DE": {
+        "title.connection": "Jellyfin-Verbindung",
+        "label.address": "Server-URL",
+        "label.username": "Benutzername",
+        "label.password": "Passwort",
+        "label.externalProxy": "Freigegebenen MKV-Proxy für die Webwiedergabe mit diesem Konto verwenden",
+        "label.externalProxyUrl": "Basis-URL für Proxy-Streams",
+        "label.danmuProbe": "Suche mit jellyfin-plugin-danmu aktivieren"
+      },
+      "fr-FR": {
+        "title.connection": "Connexion à Jellyfin",
+        "label.address": "URL du serveur",
+        "label.username": "Nom d’utilisateur",
+        "label.password": "Mot de passe",
+        "label.externalProxy": "Utiliser un proxy MKV approuvé par l’opérateur pour la lecture web de ce compte",
+        "label.externalProxyUrl": "URL de base du flux proxy",
+        "label.danmuProbe": "Activer la recherche avec jellyfin-plugin-danmu"
+      },
+      "es-ES": {
+        "title.connection": "Conexión a Jellyfin",
+        "label.address": "URL del servidor",
+        "label.username": "Nombre de usuario",
+        "label.password": "Contraseña",
+        "label.externalProxy": "Usar un proxy MKV aprobado por el operador para la reproducción web de esta cuenta",
+        "label.externalProxyUrl": "URL base del flujo proxy",
+        "label.danmuProbe": "Activar búsqueda con jellyfin-plugin-danmu"
+      },
+      "ar-EG": {
+        "title.connection": "الاتصال بـ Jellyfin",
+        "label.address": "عنوان الخادم",
+        "label.username": "اسم المستخدم",
+        "label.password": "كلمة المرور",
+        "label.externalProxy": "استخدام وكيل MKV معتمد من المشغّل للتشغيل على الويب لهذا الحساب",
+        "label.externalProxyUrl": "عنوان بث الوكيل الأساسي",
+        "label.danmuProbe": "تفعيل البحث باستخدام jellyfin-plugin-danmu"
+      },
+      "he-IL": {
+        "title.connection": "חיבור ל־Jellyfin",
+        "label.address": "כתובת השרת",
+        "label.username": "שם משתמש",
+        "label.password": "סיסמה",
+        "label.externalProxy": "שימוש במתווך MKV באישור המפעיל להפעלה בדפדפן בחשבון זה",
+        "label.externalProxyUrl": "כתובת בסיס להזרמה דרך מתווך",
+        "label.danmuProbe": "הפעלת חיפוש באמצעות jellyfin-plugin-danmu"
+      }
+    }
   }
 }

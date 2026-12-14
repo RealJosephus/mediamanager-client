@@ -1,0 +1,100 @@
+{
+  "oversample": {
+    "zh-CN": "过采样",
+    "zh-TW": "過取樣",
+    "zh-HK": "過採樣",
+    "ja-JP": "オーバーサンプリング",
+    "ko-KR": "오버샘플링",
+    "de-DE": "Überabtastung",
+    "fr-FR": "Suréchantillonnage",
+    "es-ES": "Sobremuestreo",
+    "ar-EG": "أخذ عينات زائدة",
+    "he-IL": "דגימת יתר"
+  },
+  "displayResampling": {
+    "zh-CN": "显示重采样",
+    "zh-TW": "顯示重取樣",
+    "zh-HK": "顯示重採樣",
+    "ja-JP": "表示リサンプリング",
+    "ko-KR": "디스플레이 리샘플링",
+    "de-DE": "Display-Resampling",
+    "fr-FR": "Rééchantillonnage de l’affichage",
+    "es-ES": "Remuestreo de pantalla",
+    "ar-EG": "إعادة أخذ عينات العرض",
+    "he-IL": "דגימה מחדש לתצוגה"
+  },
+  "detectHardBlackBars": {
+    "zh-CN": "检测固定黑边",
+    "zh-TW": "檢測固定黑邊",
+    "zh-HK": "檢測固定黑邊",
+    "ja-JP": "固定の黒帯を検出",
+    "ko-KR": "고정 검은 여백 감지",
+    "de-DE": "Feste schwarze Balken erkennen",
+    "fr-FR": "Détecter les bandes noires fixes",
+    "es-ES": "Detectar barras negras fijas",
+    "ar-EG": "اكتشاف الأشرطة السوداء الثابتة",
+    "he-IL": "זיהוי פסים שחורים קבועים"
+  },
+  "letterboxCrop": {
+    "zh-CN": "裁剪黑边",
+    "zh-TW": "裁剪黑邊",
+    "zh-HK": "裁剪黑邊",
+    "ja-JP": "黒帯の切り取り",
+    "ko-KR": "검은 여백 자르기",
+    "de-DE": "Schwarze Balken abschneiden",
+    "fr-FR": "Rognage des bandes noires",
+    "es-ES": "Recorte de barras negras",
+    "ar-EG": "قص الأشرطة السوداء",
+    "he-IL": "חיתוך פסים שחורים"
+  },
+  "nightListening": {
+    "zh-CN": "夜间聆听",
+    "zh-TW": "夜間聆聽",
+    "zh-HK": "夜間聆聽",
+    "ja-JP": "夜間リスニング",
+    "ko-KR": "야간 감상",
+    "de-DE": "Nachtmodus",
+    "fr-FR": "Écoute nocturne",
+    "es-ES": "Escucha nocturna",
+    "ar-EG": "استماع ليلي",
+    "he-IL": "האזנה בלילה"
+  },
+  "dynamicRangeCompression": {
+    "zh-CN": "动态范围压缩",
+    "zh-TW": "動態範圍壓縮",
+    "zh-HK": "動態範圍壓縮",
+    "ja-JP": "ダイナミックレンジ圧縮",
+    "ko-KR": "다이내믹 레인지 압축",
+    "de-DE": "Dynamikkompression",
+    "fr-FR": "Compression de plage dynamique",
+    "es-ES": "Compresión de rango dinámico",
+    "ar-EG": "ضغط النطاق الديناميكي",
+    "he-IL": "דחיסת טווח דינמי"
+  },
+  "dialoguePresence": {
+    "en-GB": "Dialogueue presence",
+    "zh-CN": "突出对白",
+    "zh-TW": "突出對白",
+    "zh-HK": "突出對白",
+    "ja-JP": "セリフを強調",
+    "ko-KR": "대사 강조",
+    "de-DE": "Dialogpräsenz",
+    "fr-FR": "Présence des dialogues",
+    "es-ES": "Presencia de diálogos",
+    "ar-EG": "إبراز الحوار",
+    "he-IL": "הבלטת דיבור"
+  },
+  "dialogueEnhancement": {
+    "en-GB": "Dialogueue enhancement",
+    "zh-CN": "对白增强",
+    "zh-TW": "對白增強",
+    "zh-HK": "對白增強",
+    "ja-JP": "セリフの明瞭化",
+    "ko-KR": "대사 개선",
+    "de-DE": "Dialogverstärkung",
+    "fr-FR": "Amélioration des dialogues",
+    "es-ES": "Mejora de diálogos",
+    "ar-EG": "تحسين الحوار",
+    "he-IL": "שיפור דיבור"
+  }
+}

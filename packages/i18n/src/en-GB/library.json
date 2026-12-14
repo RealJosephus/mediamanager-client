@@ -212,6 +212,7 @@
   "versionResume": "{name} · {position}",
   "quality": "Quality",
   "originalQuality": "Original",
+  "abrQuality": "Auto (ABR)",
   "duration": "Duration",
   "resumePosition": "Resume position",
   "resume": "Resume playback",

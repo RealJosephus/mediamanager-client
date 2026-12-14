@@ -212,6 +212,7 @@
   "versionResume": "{name}・{position}",
   "quality": "画質",
   "originalQuality": "オリジナル",
+  "abrQuality": "自動（ABR）",
   "duration": "再生時間",
   "resumePosition": "再開位置",
   "resume": "再生を再開",

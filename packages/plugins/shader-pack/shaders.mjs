@@ -1,3 +1,5 @@
+import labels from './labels.json' with { type: 'json' };
+
 // Fixed 2x reconstructions from the v4 distribution. Layer indices are texture
 // dependencies, including the skip connections to earlier feature maps.
 function anime(id, name, tier, restore, upscale) {
@@ -60,7 +62,7 @@ export function listVideoShaderPasses() {
       ] },
     { id: 'artcnn', name: 'ArtCNN C4F16', category: 'upscale', tier: 'hq', desktopOnly: true,
       scaleFactor: 2, glslAsset: 'glsl/ArtCNN_C4F16.glsl', stages },
-    { id: 'deband', name: 'Deband', category: 'deband', tier: 'fast', scaleFactor: 1,
+    { id: 'deband', name: 'Deband', localizedNames: labels.deband, category: 'deband', tier: 'fast', scaleFactor: 1,
       glslAsset: 'glsl/Deband.glsl', stages: [{ asset: 'wgsl/deband.wgsl', inputs: ['source', 'sampler', 'frame'] }] },
   ].map(pass => ({ ...pass, hdrDowngradeToSdr: true }));
 }

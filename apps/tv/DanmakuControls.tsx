@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import { message as localText } from '@mediamanager/i18n';
 import { commentDefaults, commentOptions, commentPreferenceKey, commentWrites, danmakuError, delayLimit, initialDanmakuSettings,
   InvalidRule, InvalidRuleFile, kinds, layoutKeys, layoutLabel, modes, previewRules, readSettings, restoreComments, ruleFile, stepOffset, validOffset,
@@ -251,7 +252,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
             {panel === 'main' && <>
               <Action focusable={!restoring} toggle label={t('danmaku:enable')} checked={enabled} press={() => enable(!enabled)} />
               {enabled && <>
-                {providers.length > 1 && providers.map(p => <Action focusable={!restoring} key={p.manifest.id} label={p.manifest.name}
+                {providers.length > 1 && providers.map(p => <Action focusable={!restoring} key={p.manifest.id} label={pluginLabel(p.manifest)}
                   checked={p === provider} press={() => setProvider(p)} />)}
                 <Action {...menuLink('xml')} label={t('danmaku:openXml')} />
                 {media.readSidecar && <Action focusable={!restoring} label={t('danmaku:sidecar')} disabled={unavailable}

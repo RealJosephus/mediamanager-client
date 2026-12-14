@@ -1,6 +1,18 @@
 {
   "id": "source-tmdb",
   "name": "TMDB Metadata Discovery",
+  "localizedNames": {
+    "zh-CN": "TMDB 元数据发现",
+    "zh-TW": "TMDB 中繼資料發現",
+    "zh-HK": "TMDB 中繼資料發現",
+    "ja-JP": "TMDB メタデータ検索",
+    "ko-KR": "TMDB 메타데이터 탐색",
+    "de-DE": "TMDB-Metadatensuche",
+    "fr-FR": "Découverte de métadonnées TMDB",
+    "es-ES": "Descubrimiento de metadatos TMDB",
+    "ar-EG": "اكتشاف بيانات TMDB الوصفية",
+    "he-IL": "גילוי מטא־נתונים ב־TMDB"
+  },
   "version": "1.0.0",
   "slot": "source",
   "entry": "catalog.mjs",
@@ -18,12 +30,116 @@
         "id": "tmdb",
         "title": "TMDB Discovery Settings",
         "fields": [
-          { "id": "apiToken", "kind": "secret", "label": "TMDB API key or read access token (optional for TMDB)" },
-          { "id": "baseUrl", "kind": "text", "format": "url", "label": "API base URL (optional)" },
-          { "id": "locale", "kind": "text", "label": "Override metadata language (optional)" },
-          { "id": "ttlSeconds", "kind": "number", "label": "Cache TTL (seconds)", "min": 60, "max": 86400, "defaultValue": 3600 }
-        ]
+          {
+            "id": "apiToken",
+            "kind": "secret",
+            "label": "TMDB API key or read access token (optional for TMDB)",
+            "labelKey": "label.apiToken"
+          },
+          {
+            "id": "baseUrl",
+            "kind": "text",
+            "format": "url",
+            "label": "API base URL (optional)",
+            "labelKey": "label.baseUrl"
+          },
+          {
+            "id": "locale",
+            "kind": "text",
+            "label": "Override metadata language (optional)",
+            "labelKey": "label.locale"
+          },
+          {
+            "id": "ttlSeconds",
+            "kind": "number",
+            "label": "Cache TTL (seconds)",
+            "min": 60,
+            "max": 86400,
+            "defaultValue": 3600,
+            "labelKey": "label.ttlSeconds"
+          }
+        ],
+        "titleKey": "title.tmdb"
       }
-    ]
+    ],
+    "i18n": {
+      "en-GB": {
+        "title.tmdb": "TMDB Discovery Settings",
+        "label.apiToken": "TMDB API key or read access token (optional for TMDB)",
+        "label.baseUrl": "API base URL (optional)",
+        "label.locale": "Override metadata language (optional)",
+        "label.ttlSeconds": "Cache TTL (seconds)"
+      },
+      "zh-CN": {
+        "title.tmdb": "TMDB 发现设置",
+        "label.apiToken": "TMDB API 密钥或只读访问令牌（TMDB 可选）",
+        "label.baseUrl": "API 基础网址（可选）",
+        "label.locale": "覆盖元数据语言（可选）",
+        "label.ttlSeconds": "缓存有效期（秒）"
+      },
+      "zh-TW": {
+        "title.tmdb": "TMDB 發現設定",
+        "label.apiToken": "TMDB API 金鑰或只讀存取令牌（TMDB 可選）",
+        "label.baseUrl": "API 基礎網址（可選）",
+        "label.locale": "覆蓋中繼資料語言（可選）",
+        "label.ttlSeconds": "快取有效期（秒）"
+      },
+      "zh-HK": {
+        "title.tmdb": "TMDB 發現設定",
+        "label.apiToken": "TMDB API 密鑰或只讀存取令牌（TMDB 可選）",
+        "label.baseUrl": "API 基礎網址（可選）",
+        "label.locale": "覆蓋中繼資料語言（可選）",
+        "label.ttlSeconds": "快取有效期（秒）"
+      },
+      "ja-JP": {
+        "title.tmdb": "TMDB 検索設定",
+        "label.apiToken": "TMDB API キーまたは読み取りトークン（TMDB では任意）",
+        "label.baseUrl": "API ベース URL（任意）",
+        "label.locale": "メタデータ言語を上書き（任意）",
+        "label.ttlSeconds": "キャッシュ有効期間（秒）"
+      },
+      "ko-KR": {
+        "title.tmdb": "TMDB 탐색 설정",
+        "label.apiToken": "TMDB API 키 또는 읽기 액세스 토큰(TMDB 선택 사항)",
+        "label.baseUrl": "API 기본 URL(선택 사항)",
+        "label.locale": "메타데이터 언어 재정의(선택 사항)",
+        "label.ttlSeconds": "캐시 유효 기간(초)"
+      },
+      "de-DE": {
+        "title.tmdb": "TMDB-Sucheinstellungen",
+        "label.apiToken": "TMDB-API-Schlüssel oder Lesezugriffstoken (bei TMDB optional)",
+        "label.baseUrl": "API-Basis-URL (optional)",
+        "label.locale": "Metadatensprache überschreiben (optional)",
+        "label.ttlSeconds": "Cache-Gültigkeit (Sekunden)"
+      },
+      "fr-FR": {
+        "title.tmdb": "Réglages de découverte TMDB",
+        "label.apiToken": "Clé API ou jeton de lecture TMDB (facultatif pour TMDB)",
+        "label.baseUrl": "URL de base de l’API (facultative)",
+        "label.locale": "Remplacer la langue des métadonnées (facultatif)",
+        "label.ttlSeconds": "Durée du cache (secondes)"
+      },
+      "es-ES": {
+        "title.tmdb": "Ajustes de descubrimiento TMDB",
+        "label.apiToken": "Clave API o token de lectura de TMDB (opcional para TMDB)",
+        "label.baseUrl": "URL base de la API (opcional)",
+        "label.locale": "Cambiar idioma de metadatos (opcional)",
+        "label.ttlSeconds": "Validez de la caché (segundos)"
+      },
+      "ar-EG": {
+        "title.tmdb": "إعدادات الاستكشاف في TMDB",
+        "label.apiToken": "مفتاح API أو رمز وصول للقراءة في TMDB (اختياري لـ TMDB)",
+        "label.baseUrl": "عنوان API الأساسي (اختياري)",
+        "label.locale": "تجاوز لغة البيانات الوصفية (اختياري)",
+        "label.ttlSeconds": "مدة التخزين المؤقت (ثوانٍ)"
+      },
+      "he-IL": {
+        "title.tmdb": "הגדרות גילוי ב־TMDB",
+        "label.apiToken": "מפתח API או אסימון קריאה של TMDB (אופציונלי עבור TMDB)",
+        "label.baseUrl": "כתובת בסיס ל־API (אופציונלי)",
+        "label.locale": "החלפת שפת המטא־נתונים (אופציונלי)",
+        "label.ttlSeconds": "תוקף המטמון (שניות)"
+      }
+    }
   }
 }

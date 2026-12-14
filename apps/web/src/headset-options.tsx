@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { headsetControlLabels, i18n } from '@mediamanager/i18n';
 import { pluginInputValues, type SourceSpatialVideo } from '@mediamanager/plugin-sdk';
@@ -91,7 +92,7 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
       { value: 'auto', label: t('vr:automaticLayout', { layout: views ?? packings.find(item => item.value === detected.packing)?.label ?? t('vr:unsupportedLayout') }) },
       ...packingChoices]} />}
     {canConvert && <>
-      {plugins.map(plugin => <SettingSwitch key={plugin.id} label={t('vr:spatialDepth', { name: plugin.name })}
+      {plugins.map(plugin => <SettingSwitch key={plugin.id} label={t('vr:spatialDepth', { name: pluginLabel(plugin) })}
         checked={plugin.id === selectedId} disabled={entering} onChange={on => {
           setDepthFields(defaultValuesForSchema(plugin.uiSchema)); selectDepth(on ? plugin.id : undefined);
         }} />)}

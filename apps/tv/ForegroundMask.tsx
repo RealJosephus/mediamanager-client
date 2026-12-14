@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import { message as localText } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { masks } from '@mediamanager/tv-library-bundle';
@@ -61,7 +62,7 @@ export function ForegroundMask({ available, selected, preparing, change, scope, 
           <Text accessibilityRole="header" className="text-osd text-xl">{localText('library:maskPlugin')}</Text>
           <Action label="Back" preferred overlay press={close} />
           <Action label={localText('common:off')} overlay checked={!selected} press={() => { change(); close(); }} />
-          {eligible.map(p => <Action key={p.manifest.id} label={p.manifest.name} overlay checked={p === provider} disabled={busy}
+          {eligible.map(p => <Action key={p.manifest.id} label={pluginLabel(p.manifest)} overlay checked={p === provider} disabled={busy}
             press={() => { setId(p.manifest.id); setValues(defaultValuesForSchema(p.manifest.uiSchema)); setError(false); }} />)}
           {schema && <PluginFields ranges schema={schema} values={values} scope={id + '/' + scope} locale={locale}
             busy={busy} change={(key, value) => setValues(prev => ({ ...prev, [key]: value }))} />}

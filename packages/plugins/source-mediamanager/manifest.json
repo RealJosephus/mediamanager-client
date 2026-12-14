@@ -1,6 +1,18 @@
 {
   "id": "source-mediamanager",
   "name": "MediaManager Server",
+  "localizedNames": {
+    "zh-CN": "MediaManager 服务器",
+    "zh-TW": "MediaManager 伺服器",
+    "zh-HK": "MediaManager 伺服器",
+    "ja-JP": "MediaManager サーバー",
+    "ko-KR": "MediaManager 서버",
+    "de-DE": "MediaManager-Server",
+    "fr-FR": "Serveur MediaManager",
+    "es-ES": "Servidor MediaManager",
+    "ar-EG": "خادم MediaManager",
+    "he-IL": "שרת MediaManager"
+  },
   "version": "1.0.0",
   "slot": "source",
   "responseHeaders": ["x-stream-strip-mode"],
@@ -34,19 +46,182 @@
         "id": "connection",
         "title": "MediaManager Connection",
         "fields": [
-          { "id": "address", "kind": "text", "format": "url", "label": "Server URL", "required": true },
-          { "id": "loginMethod", "kind": "select", "label": "Sign-in method", "defaultValue": "password", "options": [
-            { "value": "password", "label": "Server account" },
-            { "value": "api-key", "label": "Administrator API key" }
-          ] },
-          { "id": "username", "kind": "text", "autocomplete": "username", "label": "Username", "required": true,
-            "visibleWhen": { "fieldId": "loginMethod", "equals": "password" } },
-          { "id": "password", "kind": "secret", "autocomplete": "current-password", "label": "Password",
-            "visibleWhen": { "fieldId": "loginMethod", "equals": "password" } },
-          { "id": "apiKey", "kind": "secret", "label": "API key", "required": true,
-            "visibleWhen": { "fieldId": "loginMethod", "equals": "api-key" } }
-        ]
+          {
+            "id": "address",
+            "kind": "text",
+            "format": "url",
+            "label": "Server URL",
+            "required": true,
+            "labelKey": "label.address"
+          },
+          {
+            "id": "loginMethod",
+            "kind": "select",
+            "label": "Sign-in method",
+            "defaultValue": "password",
+            "options": [
+              {
+                "value": "password",
+                "label": "Server account",
+                "labelKey": "choice.loginMethod.password"
+              },
+              {
+                "value": "api-key",
+                "label": "Administrator API key",
+                "labelKey": "choice.loginMethod.api-key"
+              }
+            ],
+            "labelKey": "label.loginMethod"
+          },
+          {
+            "id": "username",
+            "kind": "text",
+            "autocomplete": "username",
+            "label": "Username",
+            "required": true,
+            "visibleWhen": {
+              "fieldId": "loginMethod",
+              "equals": "password"
+            },
+            "labelKey": "label.username"
+          },
+          {
+            "id": "password",
+            "kind": "secret",
+            "autocomplete": "current-password",
+            "label": "Password",
+            "visibleWhen": {
+              "fieldId": "loginMethod",
+              "equals": "password"
+            },
+            "labelKey": "label.password"
+          },
+          {
+            "id": "apiKey",
+            "kind": "secret",
+            "label": "API key",
+            "required": true,
+            "visibleWhen": {
+              "fieldId": "loginMethod",
+              "equals": "api-key"
+            },
+            "labelKey": "label.apiKey"
+          }
+        ],
+        "titleKey": "title.connection"
       }
-    ]
+    ],
+    "i18n": {
+      "en-GB": {
+        "title.connection": "MediaManager Connection",
+        "label.address": "Server URL",
+        "label.loginMethod": "Sign-in method",
+        "choice.loginMethod.password": "Server account",
+        "choice.loginMethod.api-key": "Administrator API key",
+        "label.username": "Username",
+        "label.password": "Password",
+        "label.apiKey": "API key"
+      },
+      "zh-CN": {
+        "title.connection": "MediaManager 连接",
+        "label.address": "服务器网址",
+        "label.loginMethod": "登录方式",
+        "choice.loginMethod.password": "服务器账号",
+        "choice.loginMethod.api-key": "管理员 API 密钥",
+        "label.username": "用户名",
+        "label.password": "密码",
+        "label.apiKey": "API 密钥"
+      },
+      "zh-TW": {
+        "title.connection": "MediaManager 連線",
+        "label.address": "伺服器網址",
+        "label.loginMethod": "登入方式",
+        "choice.loginMethod.password": "伺服器帳號",
+        "choice.loginMethod.api-key": "管理員 API 金鑰",
+        "label.username": "使用者名稱",
+        "label.password": "密碼",
+        "label.apiKey": "API 金鑰"
+      },
+      "zh-HK": {
+        "title.connection": "MediaManager 連接",
+        "label.address": "伺服器網址",
+        "label.loginMethod": "登入方式",
+        "choice.loginMethod.password": "伺服器帳戶",
+        "choice.loginMethod.api-key": "管理員 API 密鑰",
+        "label.username": "用户名",
+        "label.password": "密碼",
+        "label.apiKey": "API 密鑰"
+      },
+      "ja-JP": {
+        "title.connection": "MediaManager 接続",
+        "label.address": "サーバー URL",
+        "label.loginMethod": "ログイン方法",
+        "choice.loginMethod.password": "サーバーアカウント",
+        "choice.loginMethod.api-key": "管理者 API キー",
+        "label.username": "ユーザー名",
+        "label.password": "パスワード",
+        "label.apiKey": "API キー"
+      },
+      "ko-KR": {
+        "title.connection": "MediaManager 연결",
+        "label.address": "서버 URL",
+        "label.loginMethod": "로그인 방식",
+        "choice.loginMethod.password": "서버 계정",
+        "choice.loginMethod.api-key": "관리자 API 키",
+        "label.username": "사용자 이름",
+        "label.password": "비밀번호",
+        "label.apiKey": "API 키"
+      },
+      "de-DE": {
+        "title.connection": "MediaManager-Verbindung",
+        "label.address": "Server-URL",
+        "label.loginMethod": "Anmeldemethode",
+        "choice.loginMethod.password": "Serverkonto",
+        "choice.loginMethod.api-key": "API-Schlüssel für die Verwaltung",
+        "label.username": "Benutzername",
+        "label.password": "Passwort",
+        "label.apiKey": "API-Schlüssel"
+      },
+      "fr-FR": {
+        "title.connection": "Connexion à MediaManager",
+        "label.address": "URL du serveur",
+        "label.loginMethod": "Méthode de connexion",
+        "choice.loginMethod.password": "Compte du serveur",
+        "choice.loginMethod.api-key": "Clé API d’administration",
+        "label.username": "Nom d’utilisateur",
+        "label.password": "Mot de passe",
+        "label.apiKey": "Clé API"
+      },
+      "es-ES": {
+        "title.connection": "Conexión a MediaManager",
+        "label.address": "URL del servidor",
+        "label.loginMethod": "Método de acceso",
+        "choice.loginMethod.password": "Cuenta del servidor",
+        "choice.loginMethod.api-key": "Clave API de administrador",
+        "label.username": "Nombre de usuario",
+        "label.password": "Contraseña",
+        "label.apiKey": "Clave API"
+      },
+      "ar-EG": {
+        "title.connection": "الاتصال بـ MediaManager",
+        "label.address": "عنوان الخادم",
+        "label.loginMethod": "طريقة تسجيل الدخول",
+        "choice.loginMethod.password": "حساب الخادم",
+        "choice.loginMethod.api-key": "مفتاح API للمسؤول",
+        "label.username": "اسم المستخدم",
+        "label.password": "كلمة المرور",
+        "label.apiKey": "مفتاح API"
+      },
+      "he-IL": {
+        "title.connection": "חיבור ל־MediaManager",
+        "label.address": "כתובת השרת",
+        "label.loginMethod": "שיטת כניסה",
+        "choice.loginMethod.password": "חשבון שרת",
+        "choice.loginMethod.api-key": "מפתח API למנהל",
+        "label.username": "שם משתמש",
+        "label.password": "סיסמה",
+        "label.apiKey": "מפתח API"
+      }
+    }
   }
 }

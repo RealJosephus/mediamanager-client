@@ -1,6 +1,18 @@
 {
   "id": "zipdepth",
   "name": "ZipDepth Spatial Depth",
+  "localizedNames": {
+    "zh-CN": "ZipDepth 空间深度",
+    "zh-TW": "ZipDepth 空間深度",
+    "zh-HK": "ZipDepth 空間深度",
+    "ja-JP": "ZipDepth 空間深度",
+    "ko-KR": "ZipDepth 공간 깊이",
+    "de-DE": "Räumliche Tiefe mit ZipDepth",
+    "fr-FR": "Profondeur spatiale ZipDepth",
+    "es-ES": "Profundidad espacial ZipDepth",
+    "ar-EG": "العمق المكاني باستخدام ZipDepth",
+    "he-IL": "עומק מרחבי עם ZipDepth"
+  },
   "version": "1.0.0",
   "slot": "spatial-depth",
   "entry": "depth.mjs",

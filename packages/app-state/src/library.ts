@@ -49,6 +49,7 @@ function hasGroupPlayback(session: SourceSession): session is GroupSession {
 }
 
 export interface RegisteredSourcePluginInfo {
+  localizedNames?: Readonly<Record<string, string>>;
   id: string;
   name: string;
   version: string;
@@ -403,6 +404,7 @@ export function createLibraryHub(
       return {
         id: plugin.manifest.id,
         name: plugin.manifest.name,
+        ...(plugin.manifest.localizedNames && { localizedNames: plugin.manifest.localizedNames }),
         version: plugin.manifest.version,
         defaultEnabled: plugin.manifest.defaultEnabled !== false,
         enabled: enabledPlugins.has(id),

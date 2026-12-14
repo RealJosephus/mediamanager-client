@@ -6,7 +6,7 @@ import { ChoiceMenu } from './selection-controls';
 
 export function qualityLabel(entry: QualityOption, t: ReturnType<typeof useMessages>) {
   return entry.original ? t('library:originalQuality')
-    : entry.auto && entry.deliveryKind !== 'rendition' ? t('common:automatic') : entry.label;
+    : entry.auto ? t(entry.deliveryKind === 'rendition' ? 'library:abrQuality' : 'common:automatic') : entry.label;
 }
 
 export function PlaybackQuality({ options, selected, renditions, disabled, select, selectLocal }: {

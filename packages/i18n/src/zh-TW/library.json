@@ -212,6 +212,7 @@
   "versionResume": "{name} · {position}",
   "quality": "畫質",
   "originalQuality": "原始",
+  "abrQuality": "自動（自適應位元速率）",
   "duration": "時長",
   "resumePosition": "續播位置",
   "resume": "繼續播放",

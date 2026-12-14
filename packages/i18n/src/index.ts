@@ -132,6 +132,18 @@ export function resolvedUiLocale(): string {
   return localeTag(i18n.resolvedLanguage ?? i18n.language ?? systemLocale());
 }
 
+export function pluginLabel(item: { name: string; localizedNames?: Readonly<Record<string, string>> }): string {
+  const names = item.localizedNames;
+  if (names && typeof names === 'object') {
+    const locale = resolvedUiLocale();
+    for (const tag of [locale, ...fallbackLanguages(locale)]) {
+      const label = Object.hasOwn(names, tag) && names[tag];
+      if (typeof label === 'string' && label.trim()) return label;
+    }
+  }
+  return item.name;
+}
+
 export function resolveUiLocale(preference?: string | null): string {
   if (!preference || preference === 'system') return systemLocale();
   return localeTag(preference);

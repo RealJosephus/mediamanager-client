@@ -3,6 +3,7 @@ import type { LibraryPersistence } from '@mediamanager/sqlite-engine';
 
 export type PlaybackSlot = Exclude<PluginSlot, 'source' | 'workspace'>;
 export interface PlaybackPluginInfo {
+  localizedNames?: Readonly<Record<string, string>>;
   id: string;
   slot: PlaybackSlot;
   name: string;
@@ -21,15 +22,15 @@ type Store = Pick<LibraryPersistence, 'listPluginEnabledStates' | 'setPluginEnab
 /** Listing installed packages never opens an executable module. A default-off package may be
  * activated by a deliberate first selection in the player. An explicit disable always wins. */
 export function playbackPluginPolicy(entries: readonly { manifest: unknown }[], storage: () => Promise<Store>) {
-  const installed = new Map<string, Pick<PlaybackPluginInfo, 'id' | 'slot' | 'name' | 'version'>>();
+  const installed = new Map<string, Omit<PlaybackPluginInfo, 'enabled' | 'onDemand'>>();
   const seen = new Set<string>();
   for (const entry of entries) {
     const checked = validatePluginManifest(entry.manifest);
     if (!checked.valid) continue;
-    const { id, name, version, slot } = checked.manifest;
+    const { id, name, version, slot, localizedNames } = checked.manifest;
     if (seen.has(id)) { installed.delete(id); continue; }
     seen.add(id);
-    if (slot !== 'workspace' && slot !== 'source') installed.set(id, { id, slot, name, version });
+    if (slot !== 'workspace' && slot !== 'source') installed.set(id, { id, slot, name, version, ...(localizedNames && { localizedNames }) });
   }
   async function list(): Promise<PlaybackPluginInfo[]> {
     const saved = await (await storage()).listPluginEnabledStates();

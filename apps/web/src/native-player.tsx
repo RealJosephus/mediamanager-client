@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import { PlayerPanels } from './player-panels';
 import { playbackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
@@ -84,7 +85,8 @@ export function NativePlayerApp() {
   useEffect(() => { if (!state.trackRevision) setTrackList(undefined); }, [state.trackRevision]);
   const [error, setError] = useState(''), [immersive, setImmersive] = useState(false);
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
-  const [entries, setEntries] = useState<ReturnType<WorkspaceCatalog['list']>>([]);
+  const [workspacePlugins, setEntries] = useState<ReturnType<WorkspaceCatalog['list']>>([]);
+  const entries = useMemo(() => workspacePlugins.map(item => ({ ...item, name: pluginLabel(item.manifest) })), [workspacePlugins, t]);
   const [workspace, setWorkspace] = useState<{ id: string; initialMedia?: string }>();
   function openWorkspace(id: string, initialMedia?: string) { setWorkspace({ id, initialMedia }); }
   const [download, setDownload] = useState<{ resume(): Promise<void> }>();

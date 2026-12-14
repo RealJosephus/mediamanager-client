@@ -35,7 +35,8 @@ export function validOperation(op: PlaybackFilterOperation) {
 
 export function createPlaybackFilterCatalog(entries: readonly RawDiscoveredPlugin[]) {
   const registry = createPluginRuntimeRegistry(entries.filter(e => e.loadModule), { availableHostCapabilities: new Set(['playbackFilter']) });
-  const providers = registry.listPlugins('playback-filter').filter(p => p.eligible).map(({ id, name }) => ({ id, name }));
+  const providers = registry.listPlugins('playback-filter').filter(p => p.eligible).map(({ id, name, manifest }) =>
+    ({ id, name, ...(manifest.localizedNames && { localizedNames: manifest.localizedNames }) }));
   return {
     providers,
     async plans(pluginId: string, kinds: readonly PlaybackFilterKind[]): Promise<FilterPlan[]> {

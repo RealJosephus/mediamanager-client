@@ -7,7 +7,14 @@ export type PlaybackFilterOperation =
   | { kind: 'equalizer'; frequencyHz: number; q: number; gainDb: number };
 
 export type PlaybackFilterKind = PlaybackFilterOperation['kind'];
-export interface PlaybackFilterPreset { id: string; name: string; group: string; operation: PlaybackFilterOperation }
+export interface PlaybackFilterPreset {
+  id: string;
+  name: string;
+  localizedNames?: Readonly<Record<string, string>>;
+  group: string;
+  localizedGroups?: Readonly<Record<string, string>>;
+  operation: PlaybackFilterOperation;
+}
 
 /** Peak RGB code per sampled row and column of the unmodified source, in display order. */
 export interface VideoEdgeProfile {

@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import { i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -65,7 +66,7 @@ export function DanmakuLayer({ stage, comments, readTime, layout, offset, onErro
       }} />
       {requested && <form onSubmit={event => { event.preventDefault(); if (!schemaInputError(selected.manifest.uiSchema, fields)) setApplied(fields); }}>
         {plugins.length > 1 && <ChoiceMenu label={t('danmaku:maskProvider')} value={id}
-          choices={plugins.map(p => ({ value: p.id, label: p.name }))}
+          choices={plugins.map(p => ({ value: p.id, label: pluginLabel(p.manifest) }))}
           onChange={value => { const next = plugins.find(p => p.id === value); if (next) choose(next); }} />}
         {selected.manifest.uiSchema && <PluginFields ranges key={id} scope={id + '/' + scope} schema={selected.manifest.uiSchema} locale={i18n.resolvedLanguage ?? 'en-US'}
           values={fields} change={(key, value) => setFields(prev => ({ ...prev, [key]: value }))} busy={false} />}

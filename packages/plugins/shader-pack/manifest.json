@@ -1,6 +1,18 @@
 {
   "id": "shader-pack",
   "name": "Standard video shaders",
+  "localizedNames": {
+    "zh-CN": "标准视频着色器",
+    "zh-TW": "標準影片著色器",
+    "zh-HK": "標準影片着色器",
+    "ja-JP": "標準映像シェーダー",
+    "ko-KR": "표준 동영상 셰이더",
+    "de-DE": "Standard-Video-Shader",
+    "fr-FR": "Shaders vidéo standard",
+    "es-ES": "Sombreadores de vídeo estándar",
+    "ar-EG": "مظللات الفيديو القياسية",
+    "he-IL": "מצללי וידאו רגילים"
+  },
   "version": "1.0.0",
   "slot": "video-shader",
   "entry": "shaders.mjs",

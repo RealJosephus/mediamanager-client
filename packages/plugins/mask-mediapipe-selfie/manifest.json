@@ -1,6 +1,18 @@
 {
   "id": "mask-mediapipe-selfie",
   "name": "MediaPipe Selfie Segmentation",
+  "localizedNames": {
+    "zh-CN": "MediaPipe 人像分割",
+    "zh-TW": "MediaPipe 人像分割",
+    "zh-HK": "MediaPipe 人像分割",
+    "ja-JP": "MediaPipe 人物切り抜き",
+    "ko-KR": "MediaPipe 인물 분할",
+    "de-DE": "MediaPipe-Personensegmentierung",
+    "fr-FR": "Segmentation de personnes MediaPipe",
+    "es-ES": "Segmentación de personas MediaPipe",
+    "ar-EG": "فصل الأشخاص باستخدام MediaPipe",
+    "he-IL": "הפרדת אנשים באמצעות MediaPipe"
+  },
   "version": "1.0.0",
   "slot": "video-mask",
   "entry": "mask.mjs",
@@ -9,14 +21,133 @@
   "assets": ["model.json", "selfie_segmenter_landscape.tflite"],
   "uiSchema": {
     "version": 1,
-    "sections": [{
-      "id": "segmentation", "title": "Foreground mask",
-      "fields": [
-        { "id": "desktopHz", "kind": "number", "label": "Desktop samples per second", "min": 8, "max": 12, "step": 1, "defaultValue": 10 },
-        { "id": "mobileHz", "kind": "number", "label": "Mobile samples per second", "min": 6, "max": 8, "step": 1, "defaultValue": 7 },
-        { "id": "confidenceThreshold", "kind": "number", "label": "Foreground confidence", "min": 0.05, "max": 0.95, "step": 0.05, "defaultValue": 0.5 },
-        { "id": "featherRadiusPx", "kind": "number", "label": "Edge feather (mask pixels)", "min": 0, "max": 4, "step": 0.5, "defaultValue": 1.5 }
-      ]
-    }]
+    "sections": [
+      {
+        "id": "segmentation",
+        "title": "Foreground mask",
+        "fields": [
+          {
+            "id": "desktopHz",
+            "kind": "number",
+            "label": "Desktop samples per second",
+            "min": 8,
+            "max": 12,
+            "step": 1,
+            "defaultValue": 10,
+            "labelKey": "label.desktopHz"
+          },
+          {
+            "id": "mobileHz",
+            "kind": "number",
+            "label": "Mobile samples per second",
+            "min": 6,
+            "max": 8,
+            "step": 1,
+            "defaultValue": 7,
+            "labelKey": "label.mobileHz"
+          },
+          {
+            "id": "confidenceThreshold",
+            "kind": "number",
+            "label": "Foreground confidence",
+            "min": 0.05,
+            "max": 0.95,
+            "step": 0.05,
+            "defaultValue": 0.5,
+            "labelKey": "label.confidenceThreshold"
+          },
+          {
+            "id": "featherRadiusPx",
+            "kind": "number",
+            "label": "Edge feather (mask pixels)",
+            "min": 0,
+            "max": 4,
+            "step": 0.5,
+            "defaultValue": 1.5,
+            "labelKey": "label.featherRadiusPx"
+          }
+        ],
+        "titleKey": "title.segmentation"
+      }
+    ],
+    "i18n": {
+      "en-GB": {
+        "title.segmentation": "Foreground mask",
+        "label.desktopHz": "Desktop samples per second",
+        "label.mobileHz": "Mobile samples per second",
+        "label.confidenceThreshold": "Foreground confidence",
+        "label.featherRadiusPx": "Edge feather (mask pixels)"
+      },
+      "zh-CN": {
+        "title.segmentation": "前景蒙版",
+        "label.desktopHz": "桌面端每秒采样次数",
+        "label.mobileHz": "移动端每秒采样次数",
+        "label.confidenceThreshold": "前景置信度",
+        "label.featherRadiusPx": "边缘羽化（蒙版像素）"
+      },
+      "zh-TW": {
+        "title.segmentation": "前景蒙版",
+        "label.desktopHz": "桌面端每秒取樣次數",
+        "label.mobileHz": "移動端每秒取樣次數",
+        "label.confidenceThreshold": "前景置信度",
+        "label.featherRadiusPx": "邊緣羽化（蒙版畫素）"
+      },
+      "zh-HK": {
+        "title.segmentation": "前景蒙版",
+        "label.desktopHz": "桌面端每秒採樣次數",
+        "label.mobileHz": "移動端每秒採樣次數",
+        "label.confidenceThreshold": "前景置信度",
+        "label.featherRadiusPx": "邊緣羽化（蒙版像素）"
+      },
+      "ja-JP": {
+        "title.segmentation": "前景マスク",
+        "label.desktopHz": "デスクトップの毎秒サンプル数",
+        "label.mobileHz": "モバイルの毎秒サンプル数",
+        "label.confidenceThreshold": "前景の信頼度",
+        "label.featherRadiusPx": "輪郭のぼかし（マスクのピクセル数）"
+      },
+      "ko-KR": {
+        "title.segmentation": "전경 마스크",
+        "label.desktopHz": "데스크톱 초당 샘플 수",
+        "label.mobileHz": "모바일 초당 샘플 수",
+        "label.confidenceThreshold": "전경 신뢰도",
+        "label.featherRadiusPx": "가장자리 흐림(마스크 픽셀)"
+      },
+      "de-DE": {
+        "title.segmentation": "Vordergrundmaske",
+        "label.desktopHz": "Abtastungen pro Sekunde am Desktop",
+        "label.mobileHz": "Abtastungen pro Sekunde auf Mobilgeräten",
+        "label.confidenceThreshold": "Konfidenz der Vordergrunderkennung",
+        "label.featherRadiusPx": "Kantenglättung (Maskenpixel)"
+      },
+      "fr-FR": {
+        "title.segmentation": "Masque de premier plan",
+        "label.desktopHz": "Échantillons par seconde sur ordinateur",
+        "label.mobileHz": "Échantillons par seconde sur mobile",
+        "label.confidenceThreshold": "Confiance de détection du premier plan",
+        "label.featherRadiusPx": "Contour progressif (pixels du masque)"
+      },
+      "es-ES": {
+        "title.segmentation": "Máscara de primer plano",
+        "label.desktopHz": "Muestras por segundo en escritorio",
+        "label.mobileHz": "Muestras por segundo en móvil",
+        "label.confidenceThreshold": "Confianza del primer plano",
+        "label.featherRadiusPx": "Suavizado de bordes (píxeles de máscara)"
+      },
+      "ar-EG": {
+        "title.segmentation": "قناع المقدمة",
+        "label.desktopHz": "العينات في الثانية على الحاسوب",
+        "label.mobileHz": "العينات في الثانية على الهاتف",
+        "label.confidenceThreshold": "درجة الثقة في تحديد المقدمة",
+        "label.featherRadiusPx": "تنعيم الحواف (بكسلات القناع)"
+      },
+      "he-IL": {
+        "title.segmentation": "מסכת חזית",
+        "label.desktopHz": "דגימות לשנייה במחשב",
+        "label.mobileHz": "דגימות לשנייה בנייד",
+        "label.confidenceThreshold": "רמת ודאות בזיהוי החזית",
+        "label.featherRadiusPx": "ריכוך שוליים (פיקסלים במסכה)"
+      }
+    }
   }
 }

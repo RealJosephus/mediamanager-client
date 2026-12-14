@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import { message as localText } from '@mediamanager/i18n';
 import { useMemo, useRef, useState, useEffect } from 'react';
 import { Modal, ScrollView, Text, View, type PressableInstance } from 'react-native';
@@ -30,15 +31,15 @@ function Settings({ target, visible, close }: { target: FilterTarget; visible: b
         <Text accessibilityRole="header" className="text-osd text-xl">{localText('library:filterPlugin')}</Text>
         <Action preferred overlay label="Back" press={close} />
         <Action overlay label={localText('player:filtersOff')} checked={!s.provider} disabled={s.busy} press={() => s.changeProvider('')} />
-        {s.providers.map(p => <Action key={p.id} overlay label={p.name} checked={s.provider === p.id}
+        {s.providers.map(p => <Action key={p.id} overlay label={pluginLabel(p)} checked={s.provider === p.id}
           disabled={s.busy} press={() => s.changeProvider(p.id)} />)}
         {target.kinds.map(kind => {
           const plans = s.plans.filter(p => p.operation.kind === kind);
-          const group = plans[0]?.group;
+          const group = plans[0] && pluginLabel({ name: plans[0].group, localizedNames: plans[0].localizedGroups });
           return !!group && <View key={kind}>
             <Text className="text-osd">{group}</Text>
-            <Action overlay label={group + ' off'} checked={!s.selected[kind]} disabled={s.busy} press={() => s.choose(kind, '')} />
-            {plans.map(p => <Action key={p.id} overlay label={p.name} checked={p.id === s.selected[kind]?.id}
+            <Action overlay label={group + ' · ' + localText('common:off')} checked={!s.selected[kind]} disabled={s.busy} press={() => s.choose(kind, '')} />
+            {plans.map(p => <Action key={p.id} overlay label={pluginLabel(p)} checked={p.id === s.selected[kind]?.id}
               disabled={s.busy} press={() => s.choose(kind, p.id)} />)}
           </View>;
         })}

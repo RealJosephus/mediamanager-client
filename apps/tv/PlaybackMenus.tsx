@@ -193,7 +193,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
   const showChapters = chapterTime !== undefined && chapters.length > 0;
   const selectedQuality = quality?.options.find(entry => entry.id === quality.selected);
   const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality')
-    : entry.auto && entry.deliveryKind !== 'rendition' ? t('common:automatic') : entry.label;
+    : entry.auto ? t(entry.deliveryKind === 'rendition' ? 'library:abrQuality' : 'common:automatic') : entry.label;
   useEffect(() => {
     const first = tracksButton.current ?? chaptersButton.current ?? qualityButton.current ?? levelButton.current ?? sleepButton.current;
     onAnchor?.(first ? findNodeHandle(first) ?? undefined : undefined);

@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import { playbackSlotLabels, type PlaybackPluginInfo } from '@mediamanager/app-state/playback-plugins';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
@@ -49,11 +50,11 @@ export function InstalledPlugins({ source, plugins, busy, toggle }: {
       <p>{t('library:playbackPluginHint')}</p>
       <div className="sources-list">
         {effects.map(plugin => <div key={plugin.id} className="plugin-preference">
-          <SettingSwitch label={plugin.name} checked={plugin.enabled} disabled={disabled}
+          <SettingSwitch label={pluginLabel(plugin)} checked={plugin.enabled} disabled={disabled}
             description={[t(playbackSlotLabels[plugin.slot]), plugin.version, plugin.onDemand && t('library:firstUsePlugin')].filter(Boolean).join(' · ')}
             onChange={next => change(plugin, next)} />
           {plugin.onDemand && <button className="secondary" type="button" disabled={disabled}
-            aria-label={t('library:blockPlugin') + ' ' + plugin.name} onClick={() => change(plugin, false)}>{t('library:blockPlugin')}</button>}
+            aria-label={t('library:blockPlugin') + ' ' + pluginLabel(plugin)} onClick={() => change(plugin, false)}>{t('library:blockPlugin')}</button>}
         </div>)}
       </div>
     </>}

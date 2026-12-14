@@ -1,3 +1,4 @@
+import { pluginLabel } from '@mediamanager/i18n';
 import { message as localText } from '@mediamanager/i18n';
 import { useCallback, useEffect, useState } from 'react';
 import type { LibraryHost } from './library-host-port';
@@ -37,12 +38,12 @@ function FilterSettings({ target, host }: { target: FilterTarget; host?: Library
   const off = { value: '', label: localText('common:off') };
   return <>
     <ChoiceMenu label={localText('player:filterProvider')} value={settings.provider} disabled={settings.busy}
-      choices={[off, ...settings.providers.map(p => ({ value: p.id, label: p.name }))]} onChange={settings.changeProvider} />
+      choices={[off, ...settings.providers.map(p => ({ value: p.id, label: pluginLabel(p) }))]} onChange={settings.changeProvider} />
     {target.kinds.map(kind => {
       const plans = settings.plans.filter(p => p.operation.kind === kind);
       if (!plans[0]) return null;
-      const choices = plans.map(p => ({ value: p.id, label: p.name }));
-      return <ChoiceMenu key={kind} label={plans[0].group} value={settings.selected[kind]?.id ?? ''}
+      const choices = plans.map(p => ({ value: p.id, label: pluginLabel(p) }));
+      return <ChoiceMenu key={kind} label={pluginLabel({ name: plans[0].group, localizedNames: plans[0].localizedGroups })} value={settings.selected[kind]?.id ?? ''}
         choices={[off, ...choices]} disabled={settings.busy} onChange={id => settings.choose(kind, id)} />;
     })}
     {settings.selected.resample && <p role="status">{settings.mixing ? localText('player:mixing') : localText('player:waitingMix')}</p>}

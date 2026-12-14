@@ -1,3 +1,4 @@
+import { resolvedUiLocale } from '@mediamanager/i18n';
 import { bookFormat, bookPreferences } from '@mediamanager/app-state/reading';
 import { invoke } from '@tauri-apps/api/core';
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
@@ -106,7 +107,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
       if (reply.binary !== undefined || reply.redirected || !reply.body) throw Error('Expected a text resource');
       return new Response(reply.body, { status: reply.status });
     },
-    scopedStorage: (id: string, slot: string) => scopedStorage(host, id, slot), locale: navigator.language };
+    scopedStorage: (id: string, slot: string) => scopedStorage(host, id, slot) };
   const registry = createPluginRuntimeRegistry(entries.filter(entry => capabilities?.documentScripts ||
     !(entry.manifest as { webMatches?: unknown }).webMatches), options);
   const list = () => registry.listPlugins('workspace').filter(item => item.eligible);
@@ -171,7 +172,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           async clear(slotId) { await host.storage({ operation: 'clearScope', pluginId, slotId }); },
         });
         signal.throwIfAborted();
-        activation = createPluginRuntimeRegistry([entry], { ...options,
+        activation = createPluginRuntimeRegistry([entry], { ...options, locale: resolvedUiLocale(),
           scopedWebEngine: (owner, slot) => owner === pluginId && slot === 'default' ? engine?.controller : undefined,
         });
         await activation.setPluginEnabled(pluginId, true);

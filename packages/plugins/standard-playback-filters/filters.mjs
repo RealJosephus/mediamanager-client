@@ -1,12 +1,14 @@
+import labels from './labels.json' with { type: 'json' };
+
 export function listPlaybackFilters() {
   return [
-    { id: 'oversample', name: 'Oversample', group: 'Display resampling', operation: { kind: 'resample', kernel: 'oversample' } },
-    { id: 'mitchell', name: 'Mitchell', group: 'Display resampling', operation: { kind: 'resample', kernel: 'mitchell' } },
-    { id: 'hard-bars', name: 'Detect hard black bars', group: 'Letterbox crop', operation: { kind: 'crop', intervalMs: 450, confirmations: 3 } },
-    { id: 'night', name: 'Night listening', group: 'Dynamic range compression', operation: {
+    { id: 'oversample', name: 'Oversample', localizedNames: labels.oversample, group: 'Display resampling', localizedGroups: labels.displayResampling, operation: { kind: 'resample', kernel: 'oversample' } },
+    { id: 'mitchell', name: 'Mitchell', group: 'Display resampling', localizedGroups: labels.displayResampling, operation: { kind: 'resample', kernel: 'mitchell' } },
+    { id: 'hard-bars', name: 'Detect hard black bars', localizedNames: labels.detectHardBlackBars, group: 'Letterbox crop', localizedGroups: labels.letterboxCrop, operation: { kind: 'crop', intervalMs: 450, confirmations: 3 } },
+    { id: 'night', name: 'Night listening', localizedNames: labels.nightListening, group: 'Dynamic range compression', localizedGroups: labels.dynamicRangeCompression, operation: {
       kind: 'compressor', thresholdDb: -21, ratio: 4, attackMs: 12, releaseMs: 180,
     } },
-    { id: 'speech', name: 'Dialogue presence', group: 'Dialogue enhancement', operation: {
+    { id: 'speech', name: 'Dialogue presence', localizedNames: labels.dialoguePresence, group: 'Dialogue enhancement', localizedGroups: labels.dialogueEnhancement, operation: {
       kind: 'equalizer', frequencyHz: 2200, q: 0.85, gainDb: 4,
     } },
   ];
