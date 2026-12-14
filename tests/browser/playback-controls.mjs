@@ -52,7 +52,9 @@ export async function closePanel(page) {
   if (!await panel.count()) return;
   const drawer = await panel.elementHandle();
   try {
-    await panel.getByRole('button', { name: 'Close playback panel' }).click();
+    const parent = panel.getByRole('button', { name: 'All playback controls' });
+    if (await parent.isVisible()) await parent.click();
+    await page.keyboard.press('Escape');
     await panel.waitFor({ state: 'detached' });
     // The drawer can still cover video pixels during its exit transition.
     await drawer.waitForElementState('hidden');
@@ -63,11 +65,12 @@ export async function openPanel(page, group) {
   const current = page.locator('[data-player-drawer="open"]');
   const target = current.locator('[data-group="' + group + '"]:not([hidden])');
   if (await target.isVisible()) return;
-  if (await current.isVisible()) {
-    if (!await current.locator('.player-directory').isVisible()) {
-      await current.getByRole('button', { name: 'All playback controls' }).click();
-    }
-  } else {
+  if (await current.isVisible() && !await current.locator('.player-directory').isVisible()) {
+    const parent = current.getByRole('button', { name: 'All playback controls' });
+    if (await parent.isVisible()) await parent.click();
+    else await closePanel(page);
+  }
+  if (!await current.isVisible()) {
     const control = key => page.locator(':is(.player-strip, .transport-menus) [data-panel="' + key + '"]');
     await control(group).waitFor({ state: 'attached' });
     const direct = await control(group).isVisible();

@@ -158,6 +158,7 @@ export function BrandScopeCapsule({
             {inLocalMedia && <span className="mm-scope-check"><Icon name="check" size={16} /></span>}
           </button>
         )}
+        {!!enabledWorkspaces.length && <div className="mm-scope-group-label">{t('home:spaces')}</div>}
         {enabledWorkspaces.map(entry => (
           <button
             key={entry.id}

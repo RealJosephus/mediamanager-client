@@ -18,7 +18,7 @@ export const skin = `
   .controls { transition: opacity 120ms ease-out; }
   .stage[data-idle] .controls { transition: opacity 500ms ease; }
   aside { animation: reveal 180ms ease-out; }
-  @keyframes reveal { from { opacity: 0; transform: translateX(10%); } }
+  @keyframes reveal { from { opacity: 0; transform: translateY(4px); } }
 }
 .stage[data-idle] { cursor: none; }
 .stage[data-idle] .controls { opacity: 0; }
@@ -50,19 +50,21 @@ button svg { width: 23px; height: 23px; flex: none; }
   padding: 8px 14px; text-align:center; }
 .tip { bottom: 40px; width: 102px; }
 .hint { left: 50%; top: 43%; max-width: 88%; white-space: normal; transform: translate(-50%,-50%); }
-.cover { background: #0005; pointer-events: auto; }
-aside { position: absolute; inset-block: 0; inset-inline-end: 0; width: min(100%,360px); background: #141416ed;
+.cover { pointer-events: auto; }
+aside {
+  position: absolute; bottom: calc(52px + max(4px, env(safe-area-inset-bottom)));
+  inset-inline-end: max(8px,env(safe-area-inset-right)); width: min(calc(100% - 16px),320px);
+  max-height: min(440px,calc(100% - 68px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  background: #141416f5; color: #f5f5f7; border: 1px solid #ffffff20; border-radius: 16px; padding: 6px;
+  box-shadow: 0 12px 32px #0006; outline: none;
   -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px); display:flex; flex-direction:column;
-  padding: max(6px,env(safe-area-inset-top)) 12px max(6px,env(safe-area-inset-bottom)); }
-.heading { justify-content: space-between; font-size: 17px; padding-inline-start: 10px; }
+}
+.heading { flex: none; font-size: 15px; font-weight: 600; padding: 6px 10px 10px; border-bottom: 1px solid #ffffff20; }
 .items { overflow: auto; overscroll-behavior: contain; }
 .items > button { border-radius: 12px; width: 100%; text-align: start; justify-content: start; padding-inline: 12px; }
 .items button[aria-pressed=true] { color: #fff; }
 .opacity { height:44px; padding:8px; flex-wrap:nowrap; }
 .opacity input { flex:1; min-width: 48px; height: 44px; accent-color: white; }
-@container player (aspect-ratio < 1/1) {
-  aside { inset-block-start: auto; height: 55%; width: 100%; border-radius: 20px 20px 0 0; }
-}
 @container player (width < 560px) {
   .stage .row, .top { gap: 0; }
   .clock { font-size: 13px; padding: 0 2px; }

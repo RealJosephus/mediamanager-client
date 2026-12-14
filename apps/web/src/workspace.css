@@ -9,7 +9,7 @@
 .workspace-dialog::backdrop { background: rgb(0 0 0 / 68%); }
 .workspace-dialog [role=switch] { padding-block: 14px; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 20px; background: transparent; border-radius: 10px; padding-inline: 12px; }
 .workspace-dialog [role=switch]:hover:enabled { background: #1a1a1c; }
-.workspace-dialog [aria-checked=true] span { color: #fff; font-weight: 600; }
+.workspace-dialog [aria-checked=true] > span:first-child { color: #fff; font-weight: 600; }
 .workspace-dialog .secondary { float: inline-end; margin-top: 16px; }
 .workspace { display: flex; flex-direction: column; position: fixed; inset: 0; background: #0a0a0a; color: var(--color-ink); font-size: 14px;
   padding: max(env(safe-area-inset-top), var(--host-top, 0px)) max(env(safe-area-inset-right), var(--host-right, 0px))
@@ -19,7 +19,6 @@
   .home-bar .mm-topbar-end > .workspace-entry { width: 34px; padding: 0; }
   .home-bar .mm-topbar-end > .workspace-entry span { display: none; }
 }
-.workspace-dialog > .workspace-entry { float: none; display: flex; width: 100%; margin-block-end: 8px; }
 .workspace header, .workspace nav, .workspace form, .workspace-actions, .workspace-row { display: flex; align-items: center; gap: 6px; }
 .workspace header, .workspace nav, .workspace > form { flex: none; padding: 8px 12px; }
 .workspace nav { overflow-x: auto; padding-top: 0; scrollbar-width: thin; }

@@ -32,8 +32,9 @@ final class TauriPlayerTests: XCTestCase {
             element.tap()
         }
         let settings = control("Playback settings")
-        if settings.exists { settings.tap() }
         let tracks = control("Audio and subtitles")
+        let directTracks = tracks.exists
+        if !directTracks { tapControl(settings) }
         XCTAssertTrue(tracks.waitForExistence(timeout: 8), app.debugDescription)
         tracks.tap()
         let expand = web.buttons["Expand panel"].firstMatch
@@ -46,21 +47,21 @@ final class TauriPlayerTests: XCTestCase {
         tapControl(elements.matching(NSPredicate(format: "label BEGINSWITH 'Subtitle track '")).firstMatch)
         tapControl(control("Right · French"))
         XCTAssertTrue(control("Subtitle track Right · French").waitForExistence(timeout: 5), app.debugDescription)
-        tapControl(web.buttons["Close playback panel"].firstMatch)
+        tapControl(directTracks ? tracks : settings)
         XCTAssertTrue(frenchAudio.waitForNonExistence(timeout: 5), app.debugDescription)
         let viewport = web.frame, window = app.windows.firstMatch.frame
         let scale = min(viewport.width / 320, viewport.height / 180)
         let caption = CGPoint(x: (viewport.midX + 80 * scale - window.minX) / window.width,
                               y: (viewport.midY - 58 * scale - window.minY) / window.height)
         try waitForPixel("French subtitle on the paused Metal surface", at: caption) { $0[2] > 170 && max($0[0], $0[1]) < 65 }
-        if settings.exists { settings.tap() }
+        if !directTracks { tapControl(settings) }
         tracks.tap()
         if expand.exists { expand.tap() }
         tapControl(control("Subtitle track Right · French"))
         tapControl(control("Off"))
         let subtitlesOff = control("Subtitle track Off")
         XCTAssertTrue(subtitlesOff.waitForExistence(timeout: 5), app.debugDescription)
-        tapControl(web.buttons["Close playback panel"].firstMatch)
+        tapControl(directTracks ? tracks : settings)
         XCTAssertTrue(subtitlesOff.waitForNonExistence(timeout: 5), app.debugDescription)
         try waitForPixel("Subtitle removed from the same frame", at: caption) { $0[1] > 170 && max($0[0], $0[2]) < 65 }
         let slider = app.sliders["Seek"]

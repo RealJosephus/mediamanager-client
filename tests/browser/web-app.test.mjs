@@ -1128,6 +1128,7 @@ test('keeps native controls reachable with a long title and a track list on a na
   await settingsButton.tap();
   const drawer = page.locator('[data-player-drawer="open"]');
   const compact = await drawer.boundingBox();
+  assert.equal(await drawer.getByRole('button', { name: 'Close playback panel' }).count(), 0);
   assert.equal(await drawer.getAttribute('data-side'), 'below');
   assert.ok(Math.abs(compact.y - anchorBox.y - anchorBox.height - 8) <= 1);
   assert.ok(compact.x >= 0 && compact.x + compact.width <= 274 && compact.y + compact.height <= 488);
@@ -1193,6 +1194,10 @@ test('keeps native controls reachable with a long title and a track list on a na
   await page.touchscreen.tap(x + width / 2, y + height / 2);
   await page.getByRole('button', { name: 'Subtitle track Right' }).waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
+  const directoryTrack = drawer.locator('[data-go=tracks]');
+  await directoryTrack.waitFor();
+  assert.ok(await directoryTrack.evaluate(node => document.activeElement === node));
+  await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
   await drawer.waitFor({ state: 'detached' });
   assert.equal(await page.getByRole('button', { name: 'Playback settings' }).evaluate(node => node === document.activeElement), true);
 
@@ -1202,6 +1207,19 @@ test('keeps native controls reachable with a long title and a track list on a na
   await strip.getByRole('button', { name: 'Open file', exact: true }).waitFor();
   await strip.getByRole('button', { name: 'Playback settings', exact: true }).tap();
   await page.locator('[data-player-drawer="open"]').waitFor();
+  await strip.getByRole('button', { name: 'Playback settings', exact: true }).tap();
+  await drawer.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 780, height: 354 });
+  await strip.getByRole('button', { name: 'Audio and subtitles' }).tap();
+  await drawer.waitFor();
+  assert.equal(await drawer.getByRole('button', { name: 'All playback controls' }).count(), 0);
+  await page.setViewportSize({ width: 274, height: 488 });
+  await page.waitForFunction(() => {
+    const box = document.querySelector('[data-player-drawer="open"]').getBoundingClientRect();
+    return Math.abs(box.top - document.querySelector('[data-panel=settings]').getBoundingClientRect().bottom - 8) <= 1;
+  });
+  await heading.tap();
+  await drawer.waitFor({ state: 'detached' });
 });
 
 test('offers system Picture in Picture only when the current native movie supports it', async t => {
@@ -2663,7 +2681,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await button('Marked as read').waitFor();
   await page.keyboard.press('Escape');
   await read.waitFor();
-  await page.getByRole('dialog', { name: 'Downloads' }).getByRole('button', { name: 'Return to page' }).click();
+  assert.equal(await page.getByRole('dialog', { name: 'Downloads' }).getByRole('button', { name: 'Return to page' }).count(), 0);
+  await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds);
   assert.equal((await presentation()).tabId, open.tabId);
   const lifecycle = () => page.evaluate(() => window.operations.map(call => call.operation)
@@ -2715,7 +2734,7 @@ test('phone site toolbar hosts a single account-aware page without an address ba
         case 'authentication': return { authenticated: window.authenticated };
         case 'scriptExchange': {
           if (!r.text.startsWith('typeof _visual')) return {};
-          if (r.text.includes('("back","1-2-3-4")')) {
+          if (r.text.includes('("back","1-2-3-4",')) {
             if (window.drawer) window.drawer = false;
             else if (window.full) return { message: 'native' };
             else window.theater = false;
@@ -2755,7 +2774,9 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   await page.locator('[role="switch"][aria-checked=true]').filter({ hasText: 'YouTube' }).waitFor();
   await manager.getByRole('button', { name: 'Done' }).click();
   assert.equal(await spaces.getByRole('button', { name: 'Browser' }).count(), 0);
-  await spaces.getByRole('button', { name: 'Close', exact: true }).click();
+  assert.equal(await spaces.getByRole('button', { name: 'Close', exact: true }).count(), 0);
+  await page.keyboard.press('Escape');
+  await spaces.waitFor({ state: 'detached' });
   const tiles = page.locator('.mm-start-hub .mm-bento-tile');
   assert.equal(await tiles.filter({ hasText: /browser/i }).count(), 0);
   await button('Switch source or workspace').click();
@@ -2925,7 +2946,9 @@ test('site controls keep the player, yield to an ad and perform a single seek on
       await button('Danmaku').click();
       await layer.getByLabel('Opacity').press('Home');
       assert.equal(await page.locator('.bpx-player-dm-wrap').evaluate(node => node.style.opacity), '0');
-      await button('Close').click();
+      assert.equal(await button('Close').count(), 0);
+      await page.keyboard.press('Escape');
+      await layer.getByRole('dialog').waitFor({ state: 'hidden' });
     }
     await button('Lock controls').click();
     await button('Unlock controls').waitFor();

@@ -14,7 +14,7 @@ import { CatalogScreen, catalogTarget, type CatalogRoute } from './library-catal
 import { folderPath } from '@mediamanager/app-state/catalog';
 import { HomeSettings } from './home-settings';
 import { Icon } from './icon';
-import { Modal } from './modal';
+import { AnchoredPopover } from './selection-controls';
 import type { ConnectionSlot } from './library-source';
 import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 import './library-home.css';
@@ -213,6 +213,7 @@ export function LibraryHomeScreen(props: Props) {
     if (route) { push(route); return; }
     props.openCard(entry, action, trigger);
   } };
+  const libraryTrigger = useRef<HTMLButtonElement>(null);
   const libraryButton = () => {
     if (docked) pin.update('false');
     else showDrawer(true);
@@ -223,7 +224,7 @@ export function LibraryHomeScreen(props: Props) {
       <Icon name="pin" />{t('home:pinned')}</button>}
     {merged ? <>
       {[...new Set(home.views.map(item => item.view.kind))].map(kind =>
-        <button key={kind} onClick={() => kind === 'live-tv' && live ? live() : push({ type: 'category', kind })}>
+        <button key={kind} onClick={() => { showDrawer(false); if (kind === 'live-tv' && live) live(); else push({ type: 'category', kind }); }}>
           {t(`catalog:${kind}` as const)}</button>)}
       {home.accounts.map(({ slot }) => <details key={slot.slotId}><summary dir="auto">{home.sourceName(slot)}</summary>
         {home.views.filter(item => item.slot.slotId === slot.slotId).map(shelf)}</details>)}
@@ -248,6 +249,7 @@ export function LibraryHomeScreen(props: Props) {
           <button aria-current={active && !props.capsule?.inStartHub && !path.length ? 'page' : undefined} onClick={() => { props.onHome(); setPath([]); }}>
             <Icon name="home" size={18} />{t('home:home')}</button>
           <button aria-current={active && !props.capsule?.inStartHub && path.length && path[0]?.type !== 'search' ? 'page' : undefined}
+            ref={libraryTrigger} aria-haspopup={docked ? undefined : 'dialog'} aria-expanded={drawer || docked}
             onClick={libraryButton}><Icon name="library" size={18} />{t('home:library')}</button>
         </>}
         {searchable && (active || props.capsule?.inStartHub) && <button aria-current={active && !props.capsule?.inStartHub && path.at(-1)?.type === 'search' ? 'page' : undefined}
@@ -264,9 +266,8 @@ export function LibraryHomeScreen(props: Props) {
         </button>
       </div>
     </header>
-    {drawer && !docked && <Modal title={t('library:library')} className="drawer-dialog" onCancel={() => showDrawer(false)}>
-      {drawerBody}<button className="secondary" onClick={() => showDrawer(false)}>{t('common:close')}</button>
-    </Modal>}
+    {drawer && !docked && <AnchoredPopover title={t('library:library')} trigger={libraryTrigger} width={300} maxHeight={610}
+      onClose={() => showDrawer(false)}>{drawerBody}</AnchoredPopover>}
     {docked && canBrowse && <aside>{drawerBody}</aside>}
     {props.children}
     {(pin.failed || hero.failed) && <p role="alert">{t('common:preferenceError')}</p>}

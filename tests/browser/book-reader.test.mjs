@@ -123,7 +123,9 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     const option = panel.getByRole('group', { name: label }).getByRole('radio', { name, exact: true });
     await panel.getByText(name, { exact: true }).click();
     assert.ok(await option.isChecked());
-    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    assert.equal(await panel.getByRole('button', { name: 'Close', exact: true }).count(), 0);
+    await page.mouse.click(4, 12);
+    await panel.waitFor({ state: 'detached' });
     await page.waitForSelector('article.book-reader[aria-busy=false]');
   }
   const layout = name => choose(/^Page layout/, name);

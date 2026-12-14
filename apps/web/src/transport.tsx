@@ -256,7 +256,7 @@ export function Transport(props: TransportProps) {
       if (target < state.time) props.onSkipBack?.(state.time - target);
     }}><bdi>{forward ? '+' : '−'}{seconds}</bdi></button>;
   }
-  const stop = <button title={t('player:stop')} aria-label={t('player:stop')} aria-keyshortcuts="MediaStop" onClick={onStop}><Icon name="close" size={24} /></button>;
+  const stop = <button title={t('player:stop')} aria-label={t('player:stop')} aria-keyshortcuts="MediaStop" onClick={onStop}><Icon name="stop" size={21} /></button>;
   return <>
     {hint && <output className="transport-feedback" dir="auto">{hint}</output>}
     {!hint && !locked && <div className="center-transport" role="group" aria-label={t('player:mediaPlayer')}>

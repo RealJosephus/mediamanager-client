@@ -38,7 +38,7 @@ const icons = { tracks: 'subtitles', comments: 'comments', effects: 'shader', he
 type Group = keyof typeof icons;
 const order = Object.keys(icons) as Group[];
 type Props = Partial<Record<Group, ReactNode>> & {
-  title: string; stage: Stage; files?: ReactNode; back?(): void; wake(): void;
+  title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; back?(): void; wake(): void;
   chapters?: readonly PlaybackChapter[]; time: number; seek?(seconds: number): void;
 };
 
@@ -64,11 +64,12 @@ export function PlayerPanels(props: Props) {
   const id = useId();
   const [active, setActive] = useState<Group>();
   const [expanded, setExpanded] = useState(false);
+  const [fromDirectory, setFromDirectory] = useState(false);
   const [available, setAvailable] = useState<Group[]>([]);
   const [transport, setTransport] = useState<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const header = useRef<HTMLElement>(null), drawer = useRef<HTMLElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
+  const returnTo = useRef<Group | undefined>(undefined);
   const touch = useRef<{ id: number; y: number } | null>(null);
   const close = useCallback(() => {
     setActive(undefined);
@@ -79,11 +80,20 @@ export function PlayerPanels(props: Props) {
     (previous?.getClientRects().length ? previous : fallback)?.focus({ preventScroll: true });
     opener.current = null;
   }, [wake]);
-  useBackAction('drawer', active ? close : undefined);
+  function showDirectory() {
+    returnTo.current = active;
+    setFromDirectory(false);
+    setActive('settings');
+  }
+  useBackAction('drawer', active ? fromDirectory ? showDirectory : close : undefined);
   const open = (group: Group, trigger?: HTMLElement) => {
     wake();
-    if (active === group) return close();
-    if (trigger) opener.current = trigger;
+    if (active === group || (fromDirectory && trigger === opener.current)) return close();
+    if (trigger) {
+      opener.current = trigger;
+      setExpanded(false);
+    }
+    setFromDirectory(active === 'settings' && !trigger);
     setActive(group);
   };
   usePlayerAction('c', available.includes('tracks') ? () => {
@@ -106,11 +116,15 @@ export function PlayerPanels(props: Props) {
     for (const section of panel.querySelectorAll('[data-group]')) observer.observe(section, { childList: true });
     const resize = () => {
       const box = host.getBoundingClientRect();
-      header.current!.toggleAttribute('data-compact', box.width < 700);
+      const width = header.current!.clientWidth;
+      header.current!.toggleAttribute('data-compact', width < 540);
+      header.current!.toggleAttribute('data-narrow', width < 404);
+      header.current!.toggleAttribute('data-tight', width < 294);
       host.toggleAttribute('data-short-picture', box.height < 270);
     };
     const size = new ResizeObserver(resize);
     size.observe(host);
+    size.observe(header.current!);
     resize();
     return () => {
       observer.disconnect();
@@ -122,23 +136,31 @@ export function PlayerPanels(props: Props) {
   useLayoutEffect(() => {
     const node = drawer.current, host = stage.current;
     if (!active || !node || !host) return;
-    const preferred = opener.current;
-    const trigger = preferred?.getClientRects().length ? preferred : header.current?.querySelector<HTMLElement>('[data-panel=settings]');
-    if (!trigger) return;
-    const above = !!trigger.closest('.transport-menus');
-    const reposition = () => anchorPanel(node, trigger, { above, width: active === 'headset' || active === 'comments' ? 384 : 328,
-      boundary: host.getBoundingClientRect().height >= 250 ? host : undefined,
-      height: expanded ? undefined : Math.max(180, visibleHeight(window) * .62) });
-    let release = reposition();
-    const resize = () => { release(); release = reposition(); };
-    window.addEventListener('resize', resize);
-    return () => { window.removeEventListener('resize', resize); release(); };
+    const preferred = opener.current, fallback = header.current?.querySelector<HTMLElement>('[data-panel=settings]');
+    let release: (() => void) | undefined;
+    const reposition = () => {
+      release?.();
+      const trigger = preferred?.getClientRects().length ? preferred : fallback;
+      if (!trigger) return;
+      const height = host.getBoundingClientRect().height;
+      release = anchorPanel(node, trigger, { above: !!trigger.closest('.transport-menus'),
+        width: active === 'headset' || active === 'comments' ? 384 : 344, align: 'end',
+        boundary: height >= 250 ? host : undefined,
+        height: expanded ? undefined : Math.max(240, visibleHeight(window) * .64) });
+    };
+    const resize = new ResizeObserver(reposition);
+    resize.observe(host);
+    if (preferred) resize.observe(preferred);
+    reposition();
+    return () => { resize.disconnect(); release?.(); };
   }, [active, expanded, stage, transport, available]);
   useLayoutEffect(() => {
     if (!active) return;
     const panel = drawer.current!;
     const section = panel.querySelector<HTMLElement>('[data-group="' + active + '"]')!;
-    closeButton.current?.focus({ preventScroll: true });
+    const restored = returnTo.current && panel.querySelector<HTMLElement>('[data-go="' + returnTo.current + '"]');
+    returnTo.current = undefined;
+    (restored || panel).focus({ preventScroll: true });
     section.scrollTop = 0;
     const current = section.querySelector<HTMLElement>('[aria-current=true]');
     if (current) section.scrollTop = Math.max(0, current.getBoundingClientRect().top - section.getBoundingClientRect().top - 12);
@@ -164,7 +186,8 @@ export function PlayerPanels(props: Props) {
   }, [active, close, stage]);
 
   function button(group: Group) {
-    return <button key={group} className="panel-button" aria-label={labels[group]} aria-expanded={group === active} aria-haspopup="dialog"
+    return <button key={group} className="panel-button" aria-label={labels[group]}
+      aria-expanded={fromDirectory && active ? group === 'settings' : group === active} aria-haspopup="dialog"
       aria-controls={id} aria-keyshortcuts={group === 'tracks' ? 'C' : undefined}
       title={labels[group]} data-panel={group} onClick={event => open(group, event.currentTarget)}>
       <Icon name={icons[group]} size={24} /></button>;
@@ -174,14 +197,15 @@ export function PlayerPanels(props: Props) {
     {/* Keep the strip identifiable in a newly attached WebView accessibility tree,
         including when the visible title is truncated on a phone. */}
     <header className="player-strip native-header" ref={header} role="group" aria-labelledby={id + '-title'}>
+      {props.leading}
       {back && <button className="panel-button" aria-label={t('player:backToVideos')} onClick={back}><Icon name="back" size={24} /></button>}
       <h1 id={id + '-title'} title={title} dir="auto">{title}</h1>
       {files}
       <div className="player-tools">{available.filter(group => !atBottom(group)).map(button)}</div>
     </header>
     {transport && createPortal(available.filter(atBottom).map(button), transport)}
-    <section className="player-drawer" id={id} ref={drawer} role="dialog" aria-label={labels[active ?? 'settings']}
-      data-player-drawer={active ? 'open' : 'closed'} data-expanded={expanded} inert={!active} aria-hidden={!active}>
+    <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={labels[active ?? 'settings']}
+      data-player-drawer={active ? 'open' : 'closed'} data-menu={active} data-expanded={expanded} inert={!active} aria-hidden={!active}>
       <div className="player-drawer-title" onPointerDown={event => {
         if (event.pointerType === 'mouse' || (event.target as Element).closest('button')) return;
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -193,16 +217,16 @@ export function PlayerPanels(props: Props) {
         if (dy < -40) setExpanded(true);
         if (dy > 40) { if (expanded) setExpanded(false); else close(); }
       }}>
-        {active !== 'settings' && <button className="panel-button" aria-label={t('player:allControls')}
-          onClick={() => open('settings')}><Icon name="back" size={24} /></button>}
+        {fromDirectory && <button className="panel-button" aria-label={t('player:allControls')}
+          title={t('player:allControls')} onClick={showDirectory}><Icon name="back" size={21} /></button>}
         <h2>{labels[active ?? 'settings']}</h2>
         <button className="panel-button resize-panel" aria-label={t(expanded ? 'player:reducePanel' : 'player:expandPanel')}
           onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'shrink' : 'expand'} size={20} /></button>
-        <button className="panel-button" aria-label={t('player:closePanel')} ref={closeButton} onClick={close}><Icon name="close" size={24} /></button>
       </div>
       {order.map(group => <div data-group={group} key={group} hidden={active !== group}>
         {group === 'settings' && active === 'settings' && <div className="player-directory">{available.map(item => item === 'settings' ? null :
-          <button key={item} data-go={item} onClick={() => open(item)}><Icon name={icons[item]} size={24} /><span>{labels[item]}</span></button>)}</div>}
+          <button key={item} data-go={item} onClick={() => open(item)}><Icon name={icons[item]} size={20} /><span>{labels[item]}</span>
+            <Icon name="chevron-right" size={16} /></button>)}</div>}
         {group === 'queue' && seek && !!chapters?.length && <ChapterList chapters={chapters} time={time}
           jump={seconds => { close(); seek(seconds); }} />}
         {props[group]}

@@ -9,7 +9,7 @@ const paths = {
   expand: 'M4 10V4h6 M14 4h6v6 M20 14v6h-6 M10 20H4v-6',
   shrink: 'M10 4v6H4 M14 4v6h6 M20 14h-6v6 M4 14h6v6',
   theater: 'M2 5h20v14H2z M5 16h14',
-  original: 'M3 8h17l-4-4 M21 16H4l4 4', close: 'M5 5l14 14 M19 5L5 19',
+  original: 'M3 8h17l-4-4 M21 16H4l4 4',
   lock: 'M5 10h14v11H5z M8 10V7a4 4 0 118 0v3 M12 14v3',
   unlock: 'M5 10h14v11H5z M8 10V7a4 4 0 118 0 M12 14v3',
   captions: 'M2 4h20v16H2z M5 12h4 M13 12h6 M5 16h7 M16 16h3',
@@ -85,7 +85,7 @@ export function mountControls(player, video, site, theater, original) {
   sheet.setAttribute('aria-modal', 'true');
   const heading = element('div', sheet, 'heading');
   const name = element('span', heading);
-  const dismiss = button(heading, tr('Close'), () => close(true), 'close');
+  sheet.tabIndex = -1;
   const items = element('div', sheet, 'items');
   let locked = false, idle, message, dismissTimer, seekId, preview, lastSeek, focus, pending, sequence = 0;
   let section = '', restoreStyle;
@@ -371,7 +371,8 @@ export function mountControls(player, video, site, theater, original) {
       comments: tr(site.commentLabel), speed: tr('Playback speed') })[next];
     sheet.setAttribute('aria-label', name.textContent);
     wake();
-    dismiss.focus({ preventScroll: true });
+    heading.hidden = next === 'quality' || next === 'speed';
+    sheet.focus({ preventScroll: true });
     if (next === 'options') {
       option(tr('Quality'), () => open('quality'));
       if (seekable()) option(tr('Playback speed'), () => open('speed'));
@@ -399,9 +400,13 @@ export function mountControls(player, video, site, theater, original) {
   }
   listen(curtain, 'click', event => { if (event.target === curtain) close(true); });
   listen(sheet, 'keydown', event => {
-    if (event.key !== 'Tab') return;
+    if (event.target instanceof HTMLInputElement && event.key !== 'Tab') return;
+    if (!['Tab', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     const list = [...sheet.querySelectorAll('button:not(:disabled),input')];
-    const next = list.indexOf(shadow.activeElement) + (event.shiftKey ? -1 : 1);
+    const index = list.indexOf(shadow.activeElement);
+    const reverse = event.shiftKey || event.key === 'ArrowUp';
+    const next = event.key === 'Home' ? 0 : event.key === 'End' || index < 0 && reverse ? list.length - 1 :
+      index + (reverse ? -1 : 1);
     event.preventDefault();
     list[(next + list.length) % list.length]?.focus();
   });

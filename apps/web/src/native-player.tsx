@@ -174,13 +174,15 @@ export function NativePlayerApp() {
   const bookPicker = useRef<HTMLInputElement>(null);
   if (libraryOpen === undefined) return <main className="native-stage" aria-busy="true"><Brand /></main>;
   const libraryActive = libraryOpen && !workspace && !reading;
-  const files = <>{download ? <button className="secondary" disabled={switching} onClick={() => void stopOrReturn()}>
-        <Icon name="back" /><span>{error ? t('home:retry') : t('library:backToDownloads')}</span></button> : <>
-      <button className="secondary" aria-label={t('library:library')} disabled={switching} onClick={() => void enterLibrary()}>
-        <Icon name="film" /><span>{t('library:library')}</span></button>
-      <button className="secondary" aria-label={t('player:openFile')} disabled={switching} onClick={() => void command('choose_file')}>
-        <Icon name="folder" /><span>{t('player:openFile')}</span></button>
-      {!state.title && <BookPicker select={setReading} disabled={switching} />}</>}</>;
+  const returnTitle = download ? error ? t('home:retry') : t('library:backToDownloads') : t('library:library');
+  const returnButton = <button className={state.title ? 'panel-button' : 'secondary'} aria-label={returnTitle} title={returnTitle}
+    disabled={switching} onClick={() => download ? void stopOrReturn() : void enterLibrary(!state.title)}>
+    <Icon name={download || state.title ? 'back' : 'film'} />{!state.title && <span>{returnTitle}</span>}</button>;
+  const files = !download && <>
+    <button className={state.title ? 'panel-button' : 'secondary'} aria-label={t('player:openFile')} title={t('player:openFile')}
+      disabled={switching} onClick={() => void command('choose_file')}>
+      <Icon name="folder" />{!state.title && <span>{t('player:openFile')}</span>}</button>
+    {!state.title && <BookPicker select={setReading} disabled={switching} />}</>;
   const chooseNativeFile = async (audioOnly = false) => {
     setSwitching(true);
     try {
@@ -252,7 +254,7 @@ export function NativePlayerApp() {
   {reading && <LocalReader host={nativeHost} file={reading} back={() => setReading(undefined)} />}
   {!reading && (download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
-    {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} files={files} chapters={media?.chapters}
+    {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} leading={returnButton} files={files} chapters={media?.chapters}
       quality={media?.manifest && <NativeDirectQuality key={media.revision} manifest={media.manifest} revision={media.revision} clock={state} />}
       time={state.time} seek={state.seekable !== false && state.duration > 0 ? seconds => void command('seek', { seconds }) : undefined}
       tracks={state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
@@ -278,7 +280,7 @@ export function NativePlayerApp() {
       </>} /> : <header className="native-header"><Brand compact />
       {!download && catalog && <WorkspaceMenu direct catalog={catalog} disabled={switching} entries={entries}
         open={openWorkspace} onChange={setEntries} onError={setError} />}
-      {files}
+      {returnButton}{files}
     </header>}
     {(error || state.notice) && <p className="native-error" role="alert">{error || headsetNotice(state.notice)}</p>}
     {state.title && <Transport wake={wake} hide={state.keepControlsVisible ? wake : hide} levels={levels} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}

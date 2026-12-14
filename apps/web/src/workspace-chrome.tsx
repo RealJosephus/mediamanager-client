@@ -85,7 +85,10 @@ export function Sheet({ title, children, close, full, suspended, error, guard, a
       const rect = event.currentTarget.getBoundingClientRect();
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
     }}>
-    <header data-handle><h2 id={id}>{title}</h2><button aria-label={localText('common:close')} onClick={dismiss}><Icon name="close" /></button></header>
+    <header data-handle>
+      {(full || guard) && <button aria-label={localText('common:cancel')} onClick={dismiss}><Icon name="back" /></button>}
+      <h2 id={id}>{title}</h2>
+    </header>
     {error && <p role="alert">{error}</p>}
     <div data-scroll>{children}</div>
     {discard && <Modal alert title={localText('workspace:discardQuestion')} onCancel={() => ask(false)}>
@@ -457,7 +460,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}
     {overlay === 'address' && !start && <Sheet title={meta ? localText('workspace:addressSearch') : chrome.title} close={() => show(undefined)}
       suspended={suspended} error={error}>{editor}</Sheet>}
-    {overlay === 'more' && <Sheet title={meta?.displayHost || chrome.title} anchor={more} close={() => show(undefined)} suspended={suspended}>
+    {overlay === 'more' && <Sheet title={meta?.displayHost || chrome.title} anchor={mobile ? undefined : more} close={() => show(undefined)} suspended={suspended}>
       {chrome.siteActions?.length ? <div className="space-grid space-site-actions">
         {chrome.siteActions.map(item => <Action key={item.id} item={item} run={action} text />)}
       </div> : null}
@@ -473,7 +476,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
         <button onClick={leave}><Icon name="home" />{localText('workspace:returnHome')}</button>
       </div>
     </Sheet>}
-    {manage && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={anchor}
+    {manage && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={mobile ? undefined : anchor}
       guard={chrome.activeSheet === 'script-editor' || chrome.activeSheet === 'bookmark-editor'} close={closePanel}>
       {switchingTabs ? <>
         <div className="space-grid">

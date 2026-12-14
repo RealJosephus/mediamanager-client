@@ -268,9 +268,11 @@ input[type="range"]:not(.timeline-scrubber > input)::-moz-range-thumb {
 .choice-handle, .choice-heading { display: none; }
 :is(.choice-panel, .anchored-popover)[data-sheet=true] .choice-handle { display: grid; flex: none; height: 20px; place-items: center; touch-action: none; }
 .choice-handle::after { content: ''; width: 36px; height: 4px; background: var(--mm-ink-secondary); border-radius: 2px; opacity: 0.6; }
-:is(.choice-panel, .anchored-popover)[data-sheet=true] .choice-heading { display: flex; padding-inline: 16px 8px; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--mm-hairline); }
+:is(.choice-panel, .anchored-popover)[data-sheet=true] .choice-heading {
+  display: flex; flex: none; padding: 5px 16px 13px; align-items: center; touch-action: none;
+  font-size: 15px; border-bottom: 1px solid var(--mm-hairline);
+}
 .choice-heading span { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.choice-heading button { display: grid; place-items: center; min-width: var(--tap-target); min-height: var(--tap-target); }
 .choice-list {
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -337,27 +339,15 @@ input[type="range"]:not(.timeline-scrubber > input)::-moz-range-thumb {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 8px 8px 14px;
+  padding: 12px 16px;
+  touch-action: none;
   border-bottom: 1px solid var(--mm-hairline);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   flex: none;
 }
-.anchored-popover-head button {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
-  min-height: 40px;
-  border-radius: var(--mm-radius-full);
-  color: var(--mm-ink-secondary);
-  background: transparent;
-}
-.anchored-popover-head button:hover {
-  background: var(--mm-surface-3);
-  color: var(--mm-ink);
-}
+.anchored-popover-head span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.anchored-popover[data-sheet=true] .anchored-popover-head { padding-top: 5px; font-size: 16px; }
 .anchored-popover-body {
   overflow-y: auto;
   overscroll-behavior: contain;

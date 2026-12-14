@@ -235,8 +235,11 @@
 .mm-scope-menu {
   display: grid;
   gap: 2px;
-  min-width: 268px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
+.mm-scope-menu .mm-scope-item { min-width: 0; overflow-wrap: anywhere; }
+.anchored-popover[data-sheet=true] .mm-scope-item { min-height: 48px; }
 
 .mm-scope-group-label {
   padding: 8px 12px 4px;

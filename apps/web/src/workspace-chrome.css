@@ -170,7 +170,7 @@
 .workspace .address-suggestions button { width: auto; gap: 8px; padding-inline: 10px; }
 .workspace .address-suggestions .address-matches button { width: 100%; justify-content: flex-start; }
 .workspace .space-sheet > header {
-  flex: none; flex-wrap: nowrap; justify-content: space-between; padding: 10px 12px 10px 20px;
+  flex: none; flex-wrap: nowrap; justify-content: flex-start; min-height: 44px; padding: 6px 16px;
   border-block-end: 1px solid #262628; touch-action: none; user-select: none;
 }
 .workspace .space-sheet > header h2 { font-size: 17px; font-weight: 600; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -186,12 +186,12 @@
 .space-sheet .workspace-row :is(h3, p) { white-space: normal; overflow-wrap: anywhere; }
 .space-options { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
 .workspace .space-options button[aria-checked=true] { background: #e5e5ea; color: #121214; }
-.workspace .space-sheet[data-anchored] > header { padding: 3px 4px 3px 16px; }
-.workspace .space-sheet[data-anchored] > header h2 { font-size: 15px; }
-.workspace .space-sheet[data-anchored] > [data-scroll] { padding: 5px 8px 8px; }
-.workspace .space-sheet[data-anchored] section { padding: 6px 0; }
-.workspace .space-sheet[data-anchored] section:first-child { border: 0; padding-block-start: 0; }
-.workspace .space-sheet[data-anchored] section + .space-grid { border-block-start: 1px solid #262628; padding-block-start: 6px; }
+.workspace .space-sheet:is([data-anchored],[data-sheet=true]) > header h2 { font-size: 15px; }
+.workspace .space-sheet[data-sheet=true] > header { min-height: 38px; }
+.workspace .space-sheet:is([data-anchored],[data-sheet=true]:has(.space-grid)) > [data-scroll] { padding: 5px 10px 10px; }
+.workspace .space-sheet section:has(.space-grid) { padding: 6px 0; }
+.workspace .space-sheet section:first-child:has(.space-grid) { border: 0; padding-block-start: 0; }
+.workspace .space-sheet section + .space-grid { border-block-start: 1px solid #262628; padding-block-start: 6px; }
 .workspace .space-sheet[data-anchored] :is(.workspace-row, .workspace-actions) { margin: 0; padding: 10px 6px; }
 .workspace .space-sheet[data-anchored] .workspace-row :is(h3, p) { font-size: 14px; }
 .workspace .space-sheet[data-anchored] .workspace-row p { font-size: 13px; }

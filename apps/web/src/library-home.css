@@ -87,8 +87,6 @@
 .library-drawer button:hover, .library-drawer summary:hover { background: #242426; }
 .library-drawer details button { padding-inline-start: 24px; }
 .library-drawer .library-nav { padding-block-start: 12px; border-block-start: 1px solid var(--color-line); margin-block: 12px; }
-dialog.modal.drawer-dialog { width: min(92vw, 320px); height: var(--visible-height, 100dvh); max-height: 100dvh; margin-inline: 0 auto;
-  padding-top: max(24px, var(--bar-top)); padding-bottom: max(24px, var(--bar-bottom)); border-radius: 0; }
 dialog.modal.profile-modal, dialog.modal.home-settings { width: min(780px, 96vw); }
 .profile-modal > .sources-panel { padding: 0; background: none; border: 0; }
 .profile-modal .sources-list :is(.source-meta, .source-actions) { flex-wrap: wrap; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }

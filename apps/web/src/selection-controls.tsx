@@ -191,9 +191,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
       if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dismiss();
     }}>
     <div className="choice-handle" data-handle="" aria-hidden="true" />
-    <div className="choice-heading"><span>{label}</span>
-      <button type="button" onClick={dismiss} aria-label={t('common:close')} title={t('common:close')}><Icon name="close" /></button>
-    </div>
+    <div className="choice-heading" data-handle=""><span>{label}</span></div>
     <div ref={list} id={id} role="listbox" aria-multiselectable={source.multiple || undefined} data-scroll=""
       aria-label={label} className="choice-list" onKeyDown={move}
       onScroll={event => { event.currentTarget.dataset.scrolled = String(event.currentTarget.scrollTop > 0); }}>
@@ -242,7 +240,6 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
   onClose(): void;
   children: ReactNode;
 }) {
-  const t = useMessages();
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const drag = usePullDown(onClose);
@@ -304,6 +301,17 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
         event.preventDefault(); event.stopPropagation(); onClose();
       }
+      if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+          !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) ||
+          !(event.target instanceof HTMLElement) || !event.target.matches('button.mm-scope-item, button.anchored-popover-item')) return;
+      const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+        'button:is(.mm-scope-item,.anchored-popover-item):enabled')];
+      const index = buttons.findIndex(button => button === event.target);
+      if (index < 0) return;
+      event.preventDefault(); event.stopPropagation();
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+        (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
+      buttons[next]?.focus();
     }}
     onClick={event => {
       if (event.target !== event.currentTarget) return;
@@ -311,13 +319,7 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
       if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose();
     }}>
     <div className="choice-handle" data-handle="" aria-hidden="true" />
-    {!hideHeader ? <header className="anchored-popover-head">
-      <span id={id}>{title}</span>
-      <button type="button" onClick={onClose} aria-label={t('common:close')} title={t('common:close')}><Icon name="close" size={16} /></button>
-    </header> : <header className="choice-heading">
-      <span>{title}</span>
-      <button type="button" onClick={onClose} aria-label={t('common:close')} title={t('common:close')}><Icon name="close" size={16} /></button>
-    </header>}
+    {!hideHeader && <header className="anchored-popover-head" data-handle=""><span id={id}>{title}</span></header>}
     <div className="anchored-popover-body" data-scroll="">{children}</div>
   </dialog>;
 }
