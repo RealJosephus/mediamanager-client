@@ -80,19 +80,19 @@ with (output / "sway.log").open("w") as log:
         initial = window()
         assert initial["shell"] == "xdg_shell" and initial["app_id"]
         green = wait("video through the GTK window", color)
-        click(initial["rect"], initial["rect"]["width"] * 0.045)
+        click(initial["rect"], 36)
         wait("WebKit pause", lambda: "(Paused)" in (window().get("name") or ""))
         ipc(f"[con_id={initial['id']}] resize set width 660 px height 425 px")
         wait("resized surface", lambda: window()["rect"]["width"] == 660 and color())
         frame = window()["rect"]
         click(frame, frame["width"] * 0.68, offset=80)
         magenta = wait("new paused frame", lambda: color(True))
-        click(frame, frame["width"] - 85)
+        click(frame, frame["width"] - 36)
         wait("fullscreen surface", lambda: window().get("fullscreen_mode") and color(True))
         # Give GTK time to bind the newly connected seat keyboard before sending its first key.
         subprocess.run(["wtype", "-s", "650", "-k", "Escape", "-s", "100"], check=True)
         wait("restored size", lambda: window().get("rect") == frame)
-        click(frame, frame["width"] - 40)
+        click(frame, 80)
         wait("stop", lambda: window().get("name") == "MediaManager")
         ipc(f"[con_id={initial['id']}] kill")
         assert player.wait(timeout=5) == 0

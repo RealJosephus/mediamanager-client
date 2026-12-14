@@ -93,7 +93,9 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     const originalViewport = page.viewportSize();
     await page.setViewportSize({ width: 354, height: 780 });
     const station = page.locator('.live-stations li').first();
-    assert.deepEqual(await station.locator('.live-tags > span').allTextContents(), ['News', 'LIVE']);
+    // The one-minute bulletin may be airing concurrently at this wall-clock minute.
+    const nowPlaying = station.getByRole('button', { name: /Studio broadcast/ });
+    assert.deepEqual(await nowPlaying.locator('.live-tags > span').allTextContents(), ['News', 'LIVE']);
     assert.ok(await station.locator('.live-tags > span').evaluateAll(tags => tags.every(node => node.scrollWidth <= node.clientWidth)));
     const watch = await station.getByRole('button', { name: 'Watch live' }).boundingBox();
     assert.ok(watch.width >= 44 && watch.height >= 44 && watch.x + watch.width <= 354);
