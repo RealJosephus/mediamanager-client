@@ -89,9 +89,10 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Sign in').click();
     await button('Live TV').click();
     await page.getByRole('heading', { name: 'On now' }).waitFor();
+    await page.getByRole('button', { name: /Studio broadcast/ }).waitFor();
     await button('Program guide').click();
     const broadcast = page.getByRole('button', { name: /Studio broadcast/ }), bulletin = page.getByRole('button', { name: /Bulletin/ });
-    await broadcast.waitFor();
+    await page.locator('.live-grid').getByRole('button', { name: /Studio broadcast/ }).waitFor();
     assert.deepEqual(await broadcast.locator('.live-tags > span').allTextContents(), ['News', 'LIVE']);
     assert.equal(await broadcast.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(26, 26, 28)');
     const firstBox = await broadcast.boundingBox(), tinyBox = await bulletin.boundingBox();

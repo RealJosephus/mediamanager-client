@@ -121,6 +121,9 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     if (name === section || pendingWrite.current) return;
     if (!isRecordings && !timersOpen) previous.current = section;
     setError(undefined); setNotice(undefined); setNext(null); setLoading(true);
+    // The previous view has a different time window and channel selection.
+    // Clear its actions in the same commit as the view switch, before effects run.
+    setChannels([]); setPrograms([]); setTimers([]); setRecordings([]);
     setProgram(undefined); setTimer(undefined); setChannel(undefined);
     setRecordingPages([0]); setSelectedTime(undefined); changeSection(name);
   }
