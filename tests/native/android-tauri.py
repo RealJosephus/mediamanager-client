@@ -491,6 +491,9 @@ try:
     replace_renderer(touch=True)
     color((255, 0, 255))
     color((0, 0, 255), point=(240, 32))
+    find("Seek", reveal_controls=True)
+    find("Play", reveal_controls=True)
+    find(filename)
     stop_by_touch("restored")
 
     checking_reader = True

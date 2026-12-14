@@ -188,6 +188,39 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     }
     @Volatile private var documentRevision = 0L
     private val accessibility by lazy { host.getSystemService(AccessibilityManager::class.java) }
+    private var restoredPanel: WebView? = null
+    private var restoredRevision = -1L
+    private var restoredStatusSamples = 0
+    private val readerChanged = AccessibilityManager.AccessibilityStateChangeListener { enabled ->
+        if (enabled) announceRestoredControls()
+    }
+
+    private fun announceRestoredControls() {
+        val view = restoredPanel ?: return
+        val reader = accessibility ?: return
+        if (view !== panel || !reader.isEnabled || !view.isAttachedToWindow || host.isDestroyed) return
+        val revision = restoredRevision
+        if (revision != documentRevision) return
+        view.postVisualStateCallback(revision, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) {
+                if (requestId != documentRevision || view !== restoredPanel || view !== panel ||
+                    !view.isAttachedToWindow || host.isDestroyed || !reader.isEnabled) return
+                val parent = view.parent as? ViewGroup ?: return
+                if (reader.isTouchExplorationEnabled && !view.hasFocus()) view.requestFocus()
+                // A service may attach after the replacement renderer's first
+                // paint. Initialize the provider and invalidate its virtual tree.
+                view.accessibilityNodeProvider
+                parent.notifySubtreeAccessibilityStateChanged(view, view, AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE)
+            }
+        })
+    }
+
+    private fun clearRestoredPanel() {
+        if (restoredPanel != null) accessibility?.removeAccessibilityStateChangeListener(readerChanged)
+        restoredPanel = null
+        restoredRevision = -1L
+        restoredStatusSamples = 0
+    }
     private var stereoMode: String? = null
     private var projectionMode: String? = null
     private var displayAspect: Double? = null
@@ -240,6 +273,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     override fun load(webView: WebView) {
         if (webView !== panel) {
+            clearRestoredPanel()
             videoOrientation(null)
             playerBrightness(null)
             webStage?.shutdown()
@@ -275,18 +309,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 surface.setPaused(restored.getBoolean("paused"))
                 documentRevision++
                 readLayout(uri.toString())
-                val reader = accessibility
-                if (reader?.isTouchExplorationEnabled == true) {
-                    webView.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
-                        override fun onComplete(requestId: Long) {
-                            if (!webView.isAttachedToWindow || host.isDestroyed || !reader.isEnabled) return
-                            webView.requestFocus()
-                            // The replacement renderer initializes its virtual nodes on the first provider request.
-                            webView.accessibilityNodeProvider
-                            parent.notifySubtreeAccessibilityStateChanged(webView, webView, AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE)
-                        }
-                    })
-                }
+                restoredPanel = webView
+                restoredRevision = documentRevision
+                accessibility?.addAccessibilityStateChangeListener(readerChanged)
+                announceRestoredControls()
             }
             registry.registerSavedStateProvider(savedDocumentKey) {
                 Bundle().apply {
@@ -577,6 +603,15 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         selectionError?.let { message -> throw IllegalStateException(message) }
         val movie = network
         val flat = it.status()
+        if (restoredPanel != null) {
+            if (restoredRevision != documentRevision) clearRestoredPanel()
+            else if (flat.optLong("trackRevision") > 0 && restoredStatusSamples < 2) {
+                // The first status response mounts the transport. Announce the
+                // committed frame on the next poll, after React has presented it.
+                restoredStatusSamples++
+                if (restoredStatusSamples == 2) announceRestoredControls()
+            }
+        }
         if (networkView == null && movie != null && !movie.failed && movie.clock?.ended == false && flat.optLong("trackRevision") > 0) {
             movie.clock = null
         }
@@ -1079,6 +1114,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     override fun onDestroy(activity: AppCompatActivity) {
         if (activity === host) {
+            clearRestoredPanel()
             navigationBack.remove()
             videoOrientation(null)
             playerBrightness(null)
