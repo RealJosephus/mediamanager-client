@@ -156,7 +156,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
       </ScrollView>
     </>}
     {error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>}
-    {pages.failed.map(item => <Action label={t('common:retry') + ' · ' + item.slot.serverName} key={item.id} press={() => pages.retry(item)} />)}
+    {pages.failed.map(item => <Action label={t('common:retry') + ' · ' + home.sourceName(item.slot)} key={item.id} press={() => pages.retry(item)} />)}
     {!!pages.pending.length && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
     <View className="flex-1 flex-row gap-3">
       <View className="flex-1">

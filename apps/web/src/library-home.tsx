@@ -1,5 +1,4 @@
 import { backStack, useBackAction } from '@mediamanager/app-state/back-stack';
-import { sourceLabels } from '@mediamanager/app-state/accounts';
 import { RetainedPage } from './retained-page';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
@@ -20,7 +19,7 @@ import type { ConnectionSlot } from './library-source';
 import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 import './library-home.css';
 
-type Props = Omit<CatalogActions, 'refresh'> & {
+type Props = Omit<CatalogActions, 'refresh' | 'sourceName'> & {
   home: LibraryHome; active: boolean; covered: boolean; tools: ReactNode; roomStatus?: ReactNode; spaces?: ReactNode; profile: string; count: number;
   capsule?: ScopeCapsuleProps;
   files?(): void; live?(): void; onHome(): void; retry(): void; sources(): void;
@@ -96,7 +95,7 @@ function HomeStrip({ row, actions, home }: { row: ReadyHomeRow; actions: Catalog
           data-view={section.viewType}>{cards}</div> : <CatalogRail shape={shape} count={cards.length}>{cards}</CatalogRail>}
     </>}
     {row.failed.map(item => <div className="catalog-notice" key={item.key}>
-      <span>{t('library:sourceUnavailable', { names: item.slot.serverName })}</span>
+      <span>{t('library:sourceUnavailable', { names: home.sourceName(item.slot) })}</span>
       <button className="secondary" onClick={() => home.request(item)}>{t('common:retry')}</button>
     </div>)}
   </section>;
@@ -203,7 +202,7 @@ export function LibraryHomeScreen(props: Props) {
     if (view.view.kind === 'live-tv' && live) { showDrawer(false); live(); return; }
     push({ type: 'library', viewId: view.view.id, slotId: view.slot.slotId });
   }
-  const actions: CatalogActions = { ...props, refresh: home.refresh, openCard(entry, action, trigger) {
+  const actions: CatalogActions = { ...props, sourceName: home.sourceName, refresh: home.refresh, openCard(entry, action, trigger) {
     if (entry.card.kind === 'photo') { viewPhoto({ entry, row: trigger.closest('.home-strip, .home-body') }); return; }
     if (entry.card.kind === 'library') {
       const match = catalog.views.find(v => v.slot.slotId === entry.slot.slotId && v.view.id === entry.card.id);
@@ -219,7 +218,6 @@ export function LibraryHomeScreen(props: Props) {
     else showDrawer(true);
   };
   const shelf = (item: CatalogView) => <button key={item.view.id} dir="auto" onClick={() => openView(item)}>{item.view.name}</button>;
-  const accountLabels = sourceLabels(home.accounts.map(row => row.slot));
   const drawerBody = <div className="library-drawer">
     {wide && <button aria-pressed={docked} onClick={() => { pin.update(docked ? 'false' : 'true'); showDrawer(false); }}>
       <Icon name="pin" />{t('home:pinned')}</button>}
@@ -227,7 +225,7 @@ export function LibraryHomeScreen(props: Props) {
       {[...new Set(home.views.map(item => item.view.kind))].map(kind =>
         <button key={kind} onClick={() => kind === 'live-tv' && live ? live() : push({ type: 'category', kind })}>
           {t(`catalog:${kind}` as const)}</button>)}
-      {home.accounts.map(({ slot }, index) => <details key={slot.slotId}><summary dir="auto">{accountLabels[index]}</summary>
+      {home.accounts.map(({ slot }) => <details key={slot.slotId}><summary dir="auto">{home.sourceName(slot)}</summary>
         {home.views.filter(item => item.slot.slotId === slot.slotId).map(shelf)}</details>)}
     </> : home.views.map(shelf)}
     <div onClick={event => { if ((event.target as Element).closest('button')) showDrawer(false); }}>{tools}</div>
@@ -275,8 +273,8 @@ export function LibraryHomeScreen(props: Props) {
       <span><bdi>{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</bdi> · {t('library:profileLocked')}</span>
       <button className="secondary" disabled={props.busy} onClick={() => props.reconnect(slot)}>{t('library:unlockProfile')}</button>
     </div> : <div role="status" key={slot.slotId} className="catalog-notice">
-      <span>{slot.error === 'unauthorized' ? slot.serverName + ' · ' + t('library:expired') :
-        t('library:sourceUnavailable', { names: slot.serverName })}</span>
+      <span>{slot.error === 'unauthorized' ? home.sourceName(slot) + ' · ' + t('library:expired') :
+        t('library:sourceUnavailable', { names: home.sourceName(slot) })}</span>
       <button className="secondary" disabled={props.busy} onClick={props.retry}>{t('home:retry')}</button>
       <button className="secondary" disabled={props.busy} onClick={() => props.reconnect(slot)}>{t('home:reconnect')}</button>
     </div>)}

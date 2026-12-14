@@ -1953,6 +1953,8 @@ test('a merged music card opens the selected release and rebinds its tracks when
   }
   const cards = page.locator('.media-card').filter({ hasText: 'Overture' });
   assert.equal(await cards.count(), 1);
+  assert.equal(await cards.locator('.card-source').getAttribute('title'), label('Archive'));
+  assert.match(await cards.locator('.card-source').innerText(), /^Archive · /);
   await cards.hover();
   await button('More actions for Overture Archive').click();
   await button('Playback source ' + label('Archive')).click();

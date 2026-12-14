@@ -235,12 +235,12 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       {pages.pending.map(target => <div className="skeleton-card media-card" key={target.id} data-shape={shape} aria-hidden="true">
         <div className="card-art" /></div>)}
     </div>}
-    {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: slot.serverName })} <button onClick={actions.refresh}>{t('common:retry')}</button></p>)}
+    {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: home.sourceName(slot) })} <button onClick={actions.refresh}>{t('common:retry')}</button></p>)}
     {!link && !loading && !localItems.length && !pages.entries.length && !pages.failed.length && !home.pending.length && <p role="status">
       {t(search && !scope.selected.length ? 'catalog:selectSources' : search && !groups.length && !local ? 'catalog:noSource' : search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint)
         ? 'catalog:shortTerm' : term ? 'home:noResults' : 'home:empty')}</p>}
     {pages.failed.map(target => <div role="alert" key={target.id} className="catalog-notice">
-      {t('library:sourceUnavailable', { names: target.slot.serverName })}
+      {t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
       <button className="secondary" onClick={() => pages.retry(target)}>{t('common:retry')}</button>
     </div>)}
     {!pages.mixed && pages.more.length > 0 && <button ref={next} className="secondary" onClick={() => pages.loadMore()}>{t('home:more')}</button>}

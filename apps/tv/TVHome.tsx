@@ -160,7 +160,7 @@ export function TVHome(props: Props) {
   useEffect(() => { setMenu(undefined); show(undefined); clearTimeout(pending.current); }, [home.key, home.template?.model.revision, page]);
   const push = (value: Page) => navigate({ path: [...location.path, value] });
   const actions: TVCardActions = {
-    preferredRef: props.preferredRef, merged, width, reduced, selection: location.selection, menu: setMenu,
+    preferredRef: props.preferredRef, sourceName: home.sourceName, merged, width, reduced, selection: location.selection, menu: setMenu,
     select(entry, action) {
       if (props.busy) return;
       if (entry.card.kind === 'photo') { viewPhoto(entry); return; }
@@ -207,8 +207,8 @@ export function TVHome(props: Props) {
         <Text className="flex-1 text-secondary text-lg">{[slot.serverName, slot.username, t('library:profileLocked')].filter(Boolean).join(' · ')}</Text>
         <Action label={t('library:unlockProfile')} press={() => props.reconnect(slot)} />
       </View> : <View key={slot.slotId} className="flex-row items-center gap-3">
-        <Text className="flex-1 text-secondary text-lg">{slot.error === 'unauthorized' ? slot.serverName + ' · ' + t('library:expired') :
-          t('library:sourceUnavailable', { names: slot.serverName })}</Text>
+        <Text className="flex-1 text-secondary text-lg">{slot.error === 'unauthorized' ? home.sourceName(slot) + ' · ' + t('library:expired') :
+          t('library:sourceUnavailable', { names: home.sourceName(slot) })}</Text>
         <Action label={t('home:retry')} press={props.retry} />
         <Action label={t('home:reconnect')} press={() => props.reconnect(slot)} />
       </View>)}
@@ -273,7 +273,7 @@ export function TVHome(props: Props) {
                   {!!row.more.length && <View style={tiles ? { width: tileWidth(entries.length) } : undefined}>
                     <Action label={t('home:more')} press={() => row.more.forEach(home.request)} /></View>}
                 </ScrollView>}
-              {row.failed.map(source => <Action key={source.key} label={t('common:retry') + ' · ' + source.slot.serverName} press={() => home.request(source)} />)}
+              {row.failed.map(source => <Action key={source.key} label={t('common:retry') + ' · ' + home.sourceName(source.slot)} press={() => home.request(source)} />)}
             </View>;
           })}
         </ScrollView>}

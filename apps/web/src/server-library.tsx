@@ -732,7 +732,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       if (!list.slots.length) { reset(); return; }
       if (preferredSlotId === slotId && list.preferredSlotId) {
         const fallback = list.slots.find(item => item.slotId === list.preferredSlotId);
-        if (fallback) setNotice(t('home:preferredChanged', { name: fallback.serverName }));
+        if (fallback) setNotice(t('home:preferredChanged', { name: home.sourceName(fallback) }));
       }
       applyOverview(list); returnHome();
       setSourcesOpen(list.landing === 'administration');
@@ -809,7 +809,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const detailSlot = slots.find(slot => slot.slotId === (movie?.slotId ?? series?.slotId));
   function playbackSource(item: LibraryMovie | LibrarySeries) {
     if (!activeMergedEntry || activeMergedEntry.playableSources.length < 2) {
-      return detailSlot && <bdi className="edition-label">{detailSlot.serverName}</bdi>;
+      return detailSlot && <bdi className="edition-label">{home.sourceName(detailSlot)}</bdi>;
     }
     const menu = playbackSourceChoices(activeMergedEntry.playableSources, item, locales.formatLocale);
     return <fieldset className="audio-options library-version" disabled={busy}>
@@ -1384,7 +1384,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             <Icon name="people" />{t('library:groupAdd', { name: movie.title })}</button>
           : <button className="secondary" disabled={busy}
             onClick={() => void run(async () => { await release.current?.(); return movie.slotId!; }, sync.open)}>{t('library:syncPlay')}</button>)}
-        <Preplay movie={movie} sourceLabel={detailSlot?.serverName} selection={tracks}>
+        <Preplay movie={movie} sourceLabel={detailSlot && home.sourceName(detailSlot)} selection={tracks}>
         {playbackSource(movie)}
         {movie.versions.length === 1 && editionFor(movie)?.name !== movie.title && <bdi className="edition-label">{editionFor(movie)?.name}</bdi>}
         {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
@@ -1395,7 +1395,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </Preplay>
         {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
           <DevicePlayback key={'device:' + editionKey} source={source.current} movie={movie} tracks={tracks}
-            resume={resumeAt(movie, display)} server={detailSlot.serverName} disabled={busy} />}
+            resume={resumeAt(movie, display)} server={home.sourceName(detailSlot)} disabled={busy} />}
         {download && <button className="secondary" type="button" disabled={busy} onClick={() => {
           const worker = source.current!;
           void navigator.storage?.persist?.().catch(() => undefined);

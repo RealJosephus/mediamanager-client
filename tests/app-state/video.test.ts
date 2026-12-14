@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { accountChoices, sourceLabels } from '../../packages/app-state/src/accounts.ts';
+import { accountChoices, sourceLabels, sourceNames } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
 import { displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
@@ -103,6 +103,11 @@ test('account pickers keep identities distinct even when a server name already c
   assert.deepEqual(choices.map(choice => choice.value), slots.map(slot => slot.slotId));
   assert.deepEqual(choices.map(choice => choice.label), ['Home · Ava · 2', 'Home · Ava · 3', 'Home · Ava · 1']);
   assert.deepEqual(sourceLabels(slots, 'en-US'), choices.map(choice => choice.label));
+  const name = sourceNames(slots, 'en-US');
+  assert.equal(name({ ...slots[1]! }), 'Home · Ava · 3');
+  assert.equal(name(slots[1]!, 'badge'), 'Ava · 3 · Home');
+  assert.equal(name(slots[2]!, 'badge'), 'Home · Ava · 1');
+  assert.equal(name({ slotId: 'other', serverName: 'Cinema' }), 'Cinema');
   assert.deepEqual(accountChoices(slots.slice(0, 2), 'ar-EG').map(choice => choice.label),
     ['Home · Ava · ١', 'Home · Ava · ٢']);
 });

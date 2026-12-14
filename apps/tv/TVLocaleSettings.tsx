@@ -23,7 +23,7 @@ export function TVLocaleSettings({
   readonly localePrefs: ReturnType<typeof useLocalePreferences>;
   readonly preferredAccount?: AccountHome;
   readonly homeClient?: Pick<HomeClient, 'updatePresentation'>;
-  readonly home?: Pick<LibraryHome, 'replace'>;
+  readonly home?: Pick<LibraryHome, 'replace' | 'sourceName'>;
 }) {
   const t = useMessages();
   const [syncing, setSyncing] = useState(false);
@@ -47,7 +47,7 @@ export function TVLocaleSettings({
         },
       );
       home?.replace(preferredAccount.slot.slotId, updated);
-      setSyncNotice(t('home:syncTracksSaved', { name: preferredAccount.slot.serverName }));
+      setSyncNotice(t('home:syncTracksSaved', { name: home?.sourceName(preferredAccount.slot) ?? preferredAccount.slot.serverName }));
     } catch {
       setSyncError(true);
     } finally {
@@ -154,7 +154,7 @@ export function TVLocaleSettings({
         {canSyncTracks && preferredAccount && (
           <View className="items-start pt-1">
             <Action
-              label={`${t('home:syncTracksToServer')} (${preferredAccount.slot.serverName})`}
+              label={`${t('home:syncTracksToServer')} (${home?.sourceName(preferredAccount.slot) ?? preferredAccount.slot.serverName})`}
               disabled={syncing}
               press={() => void syncTracksToServer()}
             />

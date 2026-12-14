@@ -7,6 +7,7 @@ import { Image, Pressable, StyleSheet, View, type PressableInstance } from 'reac
 import { Icon } from './Icon';
 
 export interface TVCardActions {
+  sourceName(slot: CatalogCard['slot'], display?: 'badge'): string;
   preferredRef?: Ref<PressableInstance>;
   merged: boolean; reduced: boolean; width: number; selection?: string;
   select(entry: CatalogCard, action: 'open' | 'play' | 'series'): void;
@@ -43,6 +44,7 @@ export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { en
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
   const preferred = actions.selection ? actions.selection === cardKey(entry) : first;
   return <Pressable accessibilityRole="imagebutton" accessibilityLabel={card.title}
+    accessibilityHint={actions.merged ? actions.sourceName(slot) : undefined}
     ref={preferred ? actions.preferredRef : undefined} hasTVPreferredFocus={preferred}
     onFocus={() => actions.preview(entry)} onBlur={() => actions.preview()} onPress={() => actions.select(entry, 'open')}
     onLongPress={() => actions.menu(entry)}
@@ -52,12 +54,12 @@ export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { en
     {tileWidth ? <Icon name={card.kind === 'library' ? 'library' : 'folder'} size={24} color={tv.colors.inkSecondary} /> : <View style={[styles.frame, { width: shape === 'list' ? 140 : layout.size, aspectRatio: layout.ratio }]}>
       {url && broken !== url ? <Image source={{ uri: url }} resizeMode="cover" accessible={false} onError={() => setBroken(url)}
         style={StyleSheet.absoluteFill} /> : <Icon name={card.kind === 'library' ? 'library' : shape === 'square' ? 'music' : 'film'} color="#a1a1a6" />}
-      {actions.merged && <View style={styles.flag}><Text numberOfLines={1} className="text-ink text-lg">{slot.serverName}</Text></View>}
+      {actions.merged && <View style={styles.flag}><Text numberOfLines={1} className="text-ink text-lg">{actions.sourceName(slot, 'badge')}</Text></View>}
       {progress > 0 && <View style={{ backgroundColor: '#fff', position: 'absolute', bottom: 0, start: 0, height: 2, width: `${progress}%` }} />}
     </View>}
     <View style={tileWidth ? { flex: 1 } : undefined}>
       <Text style={[styles.title, !!tileWidth && { marginTop: 0 }]} numberOfLines={1}>{card.title}</Text>
-      {!!tileWidth && actions.merged && <Text style={styles.label} numberOfLines={1}>{slot.serverName}</Text>}
+      {!!tileWidth && actions.merged && <Text style={styles.label} numberOfLines={1}>{actions.sourceName(slot, 'badge')}</Text>}
       {!!(card.seriesName || card.year) && <Text style={styles.label} numberOfLines={1}>{card.seriesName ?? card.year}</Text>}
     </View>
     {!!tileWidth && <Icon name="chevron-right" size={20} color={tv.colors.inkSecondary} />}

@@ -131,7 +131,7 @@ export function ClientSettingsModal({
         settings: accountTrackSettings(localePrefs.values),
       });
       home.replace(preferredAccount.slot.slotId, updated);
-      setTrackSyncNotice(t('home:syncTracksSaved', { name: preferredAccount.slot.serverName }));
+      setTrackSyncNotice(t('home:syncTracksSaved', { name: home.sourceName(preferredAccount.slot) }));
     } catch {
       setTrackSyncNotice(t('library:requestError'));
     } finally {
@@ -593,7 +593,7 @@ export function ClientSettingsModal({
                         onClick={() => void syncTrackDefaultsToPreferredServer()}
                       >
                         <Icon name="server" size={16} />
-                        {t('home:syncTracksToServer')} ({preferredAccount.slot.serverName})
+                        {t('home:syncTracksToServer')} ({home.sourceName(preferredAccount.slot)})
                       </button>
                       {trackSyncNotice && <span role="status" className="mm-settings-note">{trackSyncNotice}</span>}
                     </div>

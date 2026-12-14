@@ -5,6 +5,7 @@ import type {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { createLibraryHub, MergedCatalogEntry } from './library.ts';
 import { mergeCatalogCards } from './catalog-merge.ts';
+import { sourceNames } from './accounts.ts';
 
 type Hub = ReturnType<typeof createLibraryHub>;
 export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'homeEditor'
@@ -251,7 +252,8 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   }
   function refresh() { setAttempt(i => i + 1); }
   const rows = useMemo(() => populateRows(layout.plans, current.pages, scope.merged), [layout.plans, current.pages, scope.merged]);
-  return { ...layout, rows, request, refresh, replace, key, scope, options };
+  const sourceName = sourceNames(scope.slots.filter(slot => !slot.isApiKeyAdmin));
+  return { ...layout, rows, request, refresh, replace, key, scope, options, sourceName };
 }
 export type LibraryHome = ReturnType<typeof useLibraryHome>;
 

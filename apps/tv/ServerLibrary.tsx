@@ -924,7 +924,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             {!overview?.unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <Action label={t('home:manage')} press={() => setAdminSlotId(slot.slotId)} />}
             <Action label={t('library:removeSource')} press={() => void run(async () => { await hub.removeSlot(slot.slotId); return refreshSlots(hub); }, result => {
               const [next] = result, selected = next.slots.find(item => item.slotId === next.preferredSlotId);
-              if (overview?.preferredSlotId === slot.slotId && selected) setNotice(t('home:preferredChanged', { name: selected.serverName }));
+              if (overview?.preferredSlotId === slot.slotId && selected) setNotice(t('home:preferredChanged', { name: home.sourceName(selected) }));
               applySlots(result);
             })} />
           </View>

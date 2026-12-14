@@ -13,6 +13,7 @@ import type { openLibrarySource } from './library-source';
 export type OpenCard = (entry: CatalogCard, action: 'open' | 'series' | 'play' | 'download', trigger: HTMLButtonElement) => void;
 
 export interface CatalogActions {
+  sourceName(slot: CatalogCard['slot'], display?: 'badge'): string;
   localItems?: readonly import('./search-sources').LocalSearchItem[];
   offline?: { slots: readonly string[]; open(item: import('./offline-media').DownloadItem): void };
   source: ReturnType<typeof openLibrarySource>;
@@ -80,14 +81,14 @@ export function CardButton({ entry, actions, shape, compact }: {
         {url && broken !== url ? <img src={url} loading="lazy" decoding="async" alt="" referrerPolicy="no-referrer"
           onError={() => setBroken(url)} /> : <Icon size={32} name={card.kind === 'library' ? 'library'
             : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />}
-        {merged && <bdi className="card-source">{slot.serverName}</bdi>}
+        {merged && <bdi className="card-source" title={actions.sourceName(slot)}>{actions.sourceName(slot, 'badge')}</bdi>}
         {card.played && <span className="card-flag"><Icon name="check" size={14} /></span>}
         {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
       </span>}
       {compact && <span className="tile-icon-box"><Icon name={card.kind === 'library' ? 'library' : 'folder'} size={18} /></span>}
       <span className="card-caption"><bdi>{card.title}</bdi>
         {context && <small dir="auto">{context}</small>}
-        {compact && merged && <small dir="auto">{slot.serverName}</small>}
+        {compact && merged && <small dir="auto" title={actions.sourceName(slot)}>{actions.sourceName(slot, 'badge')}</small>}
       </span>
       {compact && !options && <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>}
     </button>

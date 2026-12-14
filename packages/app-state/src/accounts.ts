@@ -33,3 +33,17 @@ export function sourceLabels(sources: readonly (Account & { title?: string })[],
     return [source.serverName, source.username, repeated && source.title].filter(Boolean).join(' · ');
   }), locale);
 }
+
+/** Resolve cards and notices against the whole scope, including unavailable profiles. */
+export function sourceNames(slots: readonly (Account & { slotId: string })[], locale?: string) {
+  const labels = sourceLabels(slots, locale);
+  const bySlot = new Map(slots.map((slot, index) => {
+    const name = labels[index]!;
+    // Narrow badges truncate at the end. Put the distinguishing part first.
+    const prefix = slot.serverName + ' · ';
+    const badge = name.startsWith(prefix) ? name.slice(prefix.length) + ' · ' + slot.serverName : name;
+    return [slot.slotId, { name, badge }] as const;
+  }));
+  return (slot: Account & { slotId: string }, display: 'name' | 'badge' = 'name') =>
+    bySlot.get(slot.slotId)?.[display] ?? slot.serverName;
+}
