@@ -1,5 +1,5 @@
 // @ts-check
-import { cardPage, checkedId, included, record, validId } from './presentation-cards.mjs';
+import { cardPage, checkedId, included, key, record, validId } from './presentation-cards.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceHomeKind} Kind */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceHomeSection} Section */
@@ -93,16 +93,30 @@ export function serverBlock(row, sources) {
   };
 }
 
+/** Include identifiers of libraries absent from the navigation response. An
+ * excluded GUID can also appear as a short local ID in a section response.
+ * @param {Row[]} sources @param {unknown[]} lists */
+function excludedParents(sources, ...lists) {
+  const ids = lists.flatMap(list => Array.isArray(list) ? list.filter(validId) : []);
+  const excluded = new Set(ids.map(key));
+  for (const source of sources) {
+    if (!included(source, ids)) continue;
+    for (const id of [source.Id, source.Guid, source.DisplayParentId]) if (validId(id)) excluded.add(key(id));
+  }
+  return excluded;
+}
+
 /**
  * @param {{variant: boolean; server: boolean; views: View[]; sources: Row[]; prefs: Row; options: Options;
- *   dynamicRows: Row[]; live: boolean }} input
+ *   dynamicRows: Row[]; live: boolean; excludes?: unknown }} input
  */
-export function homePlan({ variant, server, views, sources, prefs, options, dynamicRows, live }) {
+export function homePlan({ variant, server, views, sources, prefs, options, dynamicRows, live, excludes }) {
   const fixedLayout = fixedBlocks(prefs, variant);
   /** @type {Section[]} */
   const sections = [];
-  /** @type {Map<string, {section: Section; row: Row; seed: number}>} */
+  /** @type {Map<string, {section: Section; row: Row; seed: number; excluded: Set<unknown>}>} */
   const plans = new Map();
+  const accountExclusions = excludedParents(sources, excludes);
   /** @param {Row} row @param {Kind} kind @param {View} [parent] */
   function add(row, kind, parent) {
     if (!live && (kind === 'active-recordings' || kind === 'on-now')) return;
@@ -118,7 +132,9 @@ export function homePlan({ variant, server, views, sources, prefs, options, dyna
       libraryId: parent?.id, libraryName: parent?.name, temporary: row.temporary === true,
     };
     sections.push(section);
-    plans.set(id, { section, row, seed: Math.floor(Math.random() * 10000000) + 1 });
+    const excluded = kind === 'libraries' ? excludedParents(sources, row.ExcludedFolders)
+      : row.ExcludedFolders ? excludedParents(sources, excludes, row.ExcludedFolders) : accountExclusions;
+    plans.set(id, { section, row, excluded, seed: Math.floor(Math.random() * 10000000) + 1 });
   }
   /** @param {View} view @param {Row} section */
   function eligible(view, section) {
@@ -181,7 +197,11 @@ export async function fetchSection({ plan, sectionId, offset, options, userId, s
     Fields: 'Overview,ProviderIds,ParentId', EnableTotalRecordCount: 'true', EnableUserData: 'true',
     EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop,Logo', ImageTypeLimit: '1' });
   /** @param {Row} row */
-  const transform = row => map(row, section);
+  const transform = row => {
+    if (request.excluded.size && [row.TopParentId, row.CollectionFolderId, row.ParentId, row.ParentItem?.Id,
+      ...(Array.isArray(row.AncestorIds) ? row.AncestorIds : [])].some(id => validId(id) && request.excluded.has(key(id)))) return;
+    return map(row, section);
+  };
   /** @param {View} view @returns {Card} */
   const tile = view => ({ kind: 'library', id: view.id, title: view.name, overview: '', position: 0, duration: 0,
     playable: false, posterUrl: view.posterUrl, thumbUrl: view.thumbUrl });
@@ -191,7 +211,7 @@ export async function fetchSection({ plan, sectionId, offset, options, userId, s
     return cardPage(page, offset, size, row => {
       if (kind !== 'libraries') return transform(row);
       const view = views.find(view => view.id === row.Id);
-      return view ? tile(view) : undefined;
+      return view && !request.excluded.has(key(view.id)) ? tile(view) : undefined;
     });
   }
   const separate = plan.sections.some(item => item.kind === 'next-up');

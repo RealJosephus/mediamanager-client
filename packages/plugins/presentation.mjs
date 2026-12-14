@@ -94,7 +94,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     ]);
     const views = mapViews(sources, config, prefs, false);
     const live = policy.EnableLiveTvAccess !== false || policy.IsAdministrator === true;
-    const plan = homePlan({ server, sources, views, variant, options, dynamicRows, prefs, live });
+    const plan = homePlan({ server, sources, views, variant, options, dynamicRows, prefs, live, excludes: config.LatestItemsExcludes });
     const settings = readSettings(config, prefs, variant, options.locale);
     if (variant || deviceStorage) {
       Object.assign(settings, await readActions(config, variant, deviceStorage));
@@ -142,8 +142,6 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const fetchPage = async (revision, sectionId, offset) => {
     const state = check(revision);
     const page = await fetchSection({ ...state, root, sectionId, offset, userId, variant, get, map: (row, section) => {
-      const parent = row.TopParentId ?? row.CollectionFolderId;
-      if (parent && state.sources.some(view => included(view, [parent]) && included(view, state.config.LatestItemsExcludes))) return;
       const resume = ['resume-video', 'resume-audio', 'next-up'].includes(section.kind);
       const episodeImages = resume ? section.imagePreference === 'primary' ||
         section.imagePreference === 'auto' && state.settings.useEpisodeImages === true : true;

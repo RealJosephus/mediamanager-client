@@ -161,6 +161,41 @@ test('older layouts honor aliases and enabled tabs without leaking unplayed epis
   assert.deepEqual(calls.find(row => row.path.endsWith('/Partial'))?.body, { ['landing-' + b]: 'videos' });
 });
 
+test('home media respects excluded parent aliases without hiding explicitly opened libraries', async () => {
+  const hidden = 'ABCD1234-FEDC-4321-8888-901234567890';
+  const items = [
+    { ParentId: b }, { TopParentId: a, CollectionFolderId: b }, { TopParentId: a, ParentId: b },
+    { TopParentId: hidden.replaceAll('-', '').toLowerCase() }, { AncestorIds: [show, b] }, { ParentId: a },
+  ].map((parent, i) => ({ ...showCard, ...parent, Id: String(i + 10).padStart(32, '0') }));
+  for (const connect of [mediaManager, jellyfin]) {
+    const { session } = await fixture(connect, {
+      config: { LatestItemsExcludes: [b, hidden] },
+      pager: () => Response.json({ Items: items, TotalRecordCount: 20 }),
+    });
+    const model = await session.presentation!({ television: false });
+    const resume = model.home.sections.find(section => section.kind === 'resume-video')!;
+    const page = await session.fetchPage!(model.revision, resume.id, 0);
+    assert.deepEqual(page.entries.map(item => item.id), [items[5]!.Id]);
+    assert.equal(page.next, items.length);
+    const catalog = await session.libraryPage!(model.revision, { viewId: b, tab: 'movies', offset: 0, limit: 48 });
+    assert.equal(catalog.entries.length, items.length);
+  }
+});
+
+test('dynamic home sections apply their own exclusions independently of account recommendations', async () => {
+  const { session } = await fixture(emby, { version: '4.10.0.4',
+    views: [{ Id: '7', Guid: a, Name: 'Allowed', CollectionType: 'movies' },
+      { Id: '8', Guid: b, Name: 'Excluded', CollectionType: 'movies' }],
+    sections: [{ Id: 'first', SectionType: 'items', ExcludedFolders: [a] }, { Id: 'second', SectionType: 'items' }],
+    pager: () => Response.json({ Items: [{ ...showCard, ParentId: '7' }, { ...showCard, Id: show, ParentId: '8' }],
+      TotalRecordCount: 2 }),
+  });
+  const model = await session.presentation!({ television: false });
+  const [first, second] = model.home.sections;
+  assert.deepEqual((await session.fetchPage!(model.revision, first!.id, 0)).entries, []);
+  assert.deepEqual((await session.fetchPage!(model.revision, second!.id, 0)).entries.map(item => item.id), [episode]);
+});
+
 test('server sections keep stable paging seeds, omit unknown queries and edit only original blocks', async () => {
   const { session, calls } = await fixture(emby, { version: '4.10.0.4', sections: [
     { Id: '0', SectionType: 'items', ViewType: 'spotlight', ScrollDirection: 'Vertical' },

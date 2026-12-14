@@ -1628,10 +1628,11 @@ test('restores a filtered home, browses the selected library and renews an expir
   const prefs = Object.fromEntries(Array.from({ length: 10 }, (_, index) => ['homesection' + index, ['smalllibrarytiles', 'resume', 'latestmedia'][index] ?? 'none']));
   const views = [{ Id: library, Name: 'Cinema', CollectionType: 'movies' }, { Id: hidden, Name: 'Archive', CollectionType: 'movies' }];
   const item = { Id: movie, Name: 'A rainy afternoon', Type: 'Movie', RunTimeTicks: 1e9, UserData: { PlaybackPositionTicks: 4e8 } };
-  const resumeItems = [item, ...Array.from({ length: 8 }, (_, index) => ({
+  const resumeItems = [{ ...item, Id: '9'.repeat(32), Name: 'Excluded title', ParentId: hidden, ImageTags: { Primary: 'excluded' } },
+    item, ...Array.from({ length: 8 }, (_, index) => ({
     Id: String(100 + index).padStart(32, '0'), Name: 'Feature ' + (index + 1), Type: 'Movie',
   }))];
-  const reads = [], devices = [];
+  const reads = [], devices = [], imageRequests = [];
   let login = 0, expired = false, logouts = 0;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -1645,6 +1646,7 @@ test('restores a filtered home, browses the selected library and renews an expir
       expired = false;
       return json(200, { User: { Id: user, Name: 'Ava' }, ServerId: 'film-server', AccessToken: 'login-' + ++login });
     }
+    if (path.includes('/Images/')) imageRequests.push(url);
     if (path === '/Sessions/Logout') { ++logouts; return res.writeHead(204).end(); }
     if (expired || !req.headers.authorization?.includes('Token="login-' + login + '"')) return json(401, {});
     reads.push(url);
@@ -1681,6 +1683,8 @@ test('restores a filtered home, browses the selected library and renews an expir
   await button('Cinema').waitFor();
   assert.equal(await page.locator('.home-spotlight').count(), 0);
   assert.equal(await page.locator('.card-progress').evaluate(node => node.style.width), '40%');
+  assert.equal(await page.getByText('Excluded title').count(), 0);
+  assert.equal(imageRequests.some(url => url.pathname.includes('9'.repeat(32))), false);
   const rail = page.locator('.catalog-rail').filter({ hasText: item.Name });
   const art = rail.locator('.card-art').first();
   await rail.hover();
