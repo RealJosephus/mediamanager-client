@@ -171,7 +171,7 @@
   }
 }
 
-/* Compact 34px Topbar Pill Buttons */
+/* Fixed-height toolbar actions extend their hit area outside the visible fill. */
 .mm-pill-btn {
   position: relative;
   display: inline-flex;
@@ -180,8 +180,8 @@
   gap: 6px;
   height: var(--mm-capsule-height, 34px);
   min-height: var(--mm-capsule-height, 34px);
-  padding: 0 13px;
-  border-radius: 9999px;
+  padding: 0 var(--control-padding);
+  border-radius: var(--control-radius);
   background: var(--mm-surface-2, #1a1a1c);
   border: 1px solid var(--mm-hairline, #262628);
   color: var(--mm-ink, #f5f5f7);
@@ -375,19 +375,11 @@
   gap: var(--mm-space-sm);
 }
 
-.mm-start-content .mm-start-actions :is(.primary, .secondary) {
-  border-radius: var(--mm-radius-md);
-}
 .mm-start-actions button.secondary:not(:hover, :focus-visible, :active) {
   background-color: transparent;
 }
 .mm-start-content :is(.primary, .secondary) {
-  min-height: var(--control-height);
   max-width: 100%;
-  gap: var(--mm-space-sm);
-  padding: var(--mm-space-xs) var(--control-padding);
-  font-size: 13px;
-  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 .mm-start-content .secondary { background-color: var(--mm-surface-3); }
@@ -446,7 +438,7 @@
   .mm-start-header .mm-start-actions button:is(.primary, .secondary) {
     flex-direction: column; justify-content: flex-start; min-width: 0; height: 100%;
     padding: var(--mm-space-sm) var(--mm-space-xs); gap: var(--mm-space-sm);
-    border: 0; text-align: center; text-wrap: balance; white-space: normal;
+    --face-edge: 0px; text-align: center; white-space: normal; font-size: 13px;
     font-weight: 500; background: transparent; color: var(--mm-ink);
   }
   .mm-start-header .mm-start-actions button:is(:hover, :focus-visible, :active) {

@@ -38,17 +38,12 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 }
 .primary, .secondary {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--mm-space-sm);
-  min-height: var(--control-height); padding: var(--mm-space-xs) var(--control-padding);
-  border-radius: var(--mm-radius-full); font-size: 14px; font-weight: 550; line-height: 1.35;
+  font-weight: 550;
 }
-.primary { background-color: white; color: #0a0a0a; }
+.primary { min-width: min(100%, calc(2 * var(--control-face))); background-color: white; color: #0a0a0a; }
 .primary:hover { background-color: #e5e5ea; }
-.secondary { background-color: #1d1d1f; }
+.secondary { background-color: #1d1d1f; font-weight: 500; }
 .secondary:hover, aside button:hover { background-color: #242426; }
-:is(.mm-start-actions, .mm-settings-card, .mm-connect-wizard, .mm-stream-form, .server-login, .library-search, .file-reselect, .home-editor, .choice-panel footer) :is(button.primary, button.secondary) {
-  border-block: var(--control-edge) solid transparent;
-  background-clip: padding-box;
-}
 .audio-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .folder-action { margin-inline-start: .5rem; }
 .file-reselect { display: flex; flex-wrap: wrap; gap: .5rem; }
@@ -69,12 +64,11 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 }
 .delay-stepper::before {
   content: ''; position: absolute; inset: var(--control-edge) 0; inset-inline-end: var(--tap-target); z-index: -1;
-  background: var(--mm-surface-2); border-radius: var(--mm-radius-md);
+  background: var(--mm-surface-2); border-radius: var(--control-radius);
 }
 .delay-stepper :is(.secondary, input) {
   display: flex; align-items: center; justify-content: center; min-width: 0; width: 100%; min-height: var(--control-height);
-  margin: 0; padding: var(--mm-space-xs); border-radius: var(--mm-radius-sm); border: 0; font-variant-numeric: tabular-nums;
-  font-weight: 500; border-block: var(--control-edge) solid transparent; background-clip: padding-box;
+  margin: 0; padding: var(--mm-space-xs); font-variant-numeric: tabular-nums; font-weight: 500;
 }
 .delay-stepper button.secondary { background-color: transparent; color: var(--mm-ink-secondary); font-size: 14px; }
 .delay-stepper button.secondary:is(:hover, :focus-visible, :active) { background-color: var(--mm-surface-3); color: var(--mm-ink); }
@@ -303,7 +297,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
   display: flex; align-items: center; color: #0a0a0a; font-weight: 600; isolation: isolate;
 }
 .skip-media-segment::before { content: ''; position: absolute; inset: 50% 0 auto; transform: translateY(-50%);
-  height: 40px; border-radius: 999px; background: #fff; z-index: -1; }
+  height: 40px; border-radius: var(--control-radius); background: #fff; z-index: -1; }
 .skip-media-segment button { display: inline-flex; gap: 8px; align-items: center; justify-content: center;
   background: transparent; color: inherit; border: 0; min-height: 44px; min-width: 44px; padding: 0 8px; }
 .skip-media-segment button:first-child { padding-inline-start: 20px; }
@@ -370,7 +364,7 @@ aside button[aria-current] { background: #1d1d1f; }
 .sources-list .source-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sources-list .source-rank { color: var(--color-secondary-ink); font-variant-numeric: tabular-nums; font-size: 13px; }
 .sources-list .source-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.source-badge { display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 12px; background: #2c2c2e; color: #e5e5ea; }
+.source-badge { display: inline-block; padding: 2px 7px; border-radius: var(--mm-radius-xs); font-size: 12px; background: #2c2c2e; color: #e5e5ea; }
 .metadata-only-notice { margin-block: 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--color-line); background: #1c1c1e; color: var(--color-secondary-ink); }
 @media (max-width: 760px) { .controls { --edge-gap: 4px; } .transport-row { gap: 0; } }
 .book-reader { --safe-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px)); font-variant-numeric: tabular-nums; }

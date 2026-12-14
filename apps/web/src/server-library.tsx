@@ -1464,8 +1464,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           active.call('details', movie.id, movie.versionId, movie.slotId, true), setMovie)}>{t('library:showSpoiler')}</button>}
         <Synopsis text={movie.overview} />
         {movie.positionKnown === false && <p>{t('library:progressUnknown')}</p>}
-        <dl>{movie.duration > 0 && <><dt>{t('library:duration')}</dt><dd>{formatPlaybackTime(movie.duration)}</dd></>}
-          {movie.position > 0 && <><dt>{t('library:resumePosition')}</dt><dd>{formatPlaybackTime(movie.position)}</dd></>}</dl>
         <Related source={source.current} item={movie} open={related} enabled={!!display && !movie.spoilerHidden} />
         <TechnicalInfo movie={movie} source={source.current} />
         {hasWatchHistory(movie, slots, watchDestinations)

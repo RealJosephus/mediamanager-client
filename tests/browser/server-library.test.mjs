@@ -2377,6 +2377,19 @@ test('restores a filtered home, browses the selected library and renews an expir
   const sheet = page.getByRole('dialog', { name: item.Name });
   await sheet.waitFor();
   assert.equal(await sheet.evaluate(node => node.offsetWidth === innerWidth && node.scrollWidth <= node.clientWidth), true);
+  const playback = sheet.locator('.detail-start button');
+  assert.equal(await playback.count(), 2);
+  const resume = await playback.first().boundingBox(), restart = await playback.last().boundingBox();
+  assert.ok(resume.y === restart.y && resume.height === restart.height && resume.height >= 44 && resume.height <= 48);
+  assert.match(await playback.first().innerText(), /0:40/);
+  assert.match(await sheet.locator('.detail-title').innerText(), /1:00 remaining/);
+  assert.ok(await playback.evaluateAll(buttons => buttons.every(button => {
+    const style = getComputedStyle(button);
+    const [x, y] = style.borderTopLeftRadius.split(' ').map(parseFloat);
+    const edge = parseFloat(style.borderBlockStartWidth);
+    return x === y - edge && x <= 10 && button.offsetHeight - 2 * edge >= 34 &&
+      style.backgroundClip === 'padding-box' && button.scrollWidth <= button.clientWidth;
+  })));
   const quickActions = sheet.locator('.detail-controls > .detail-action');
   assert.ok(await quickActions.count());
   assert.ok(await quickActions.evaluateAll(buttons => buttons.every(button => {

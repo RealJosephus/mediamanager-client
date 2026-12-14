@@ -60,11 +60,7 @@ dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
 .mm-settings-back { padding-inline: 8px; flex: none; }
 .mm-settings-back:hover, .mm-settings-section:hover { color: var(--mm-ink-secondary); }
 .mm-settings-modal :is(.primary, .secondary) {
-  padding: var(--mm-space-xs) var(--control-padding);
   gap: var(--mm-space-xs);
-  min-height: var(--control-height);
-  min-width: 0;
-  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .mm-settings-modal :is(.primary, .secondary, .choice-trigger, .setting-switch) { max-width: 100%; }
@@ -365,7 +361,7 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 9999px;
+  border-radius: var(--mm-radius-xs);
   font-size: 11px;
   font-weight: 600;
   background: var(--mm-surface-3, #242426);
@@ -403,7 +399,6 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
 .mm-connect-wizard .library-heading h1 { flex: 1; min-width: 6em; }
 .mm-connect-wizard .library-heading .secondary { margin-inline-start: auto; }
 .mm-connect-wizard .plugin-panel { padding: 0; background: transparent; }
-.mm-connect-wizard :is(.primary, .secondary) { min-height: var(--control-height); padding: var(--mm-space-xs) var(--mm-space-md); }
 .mm-connect-wizard .server-login, .mm-settings-modal .server-login { gap: var(--mm-space-sm); min-width: 0; font-size: 14px; }
 
 .mm-connect-wizard .server-login {
@@ -435,7 +430,8 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
   .mm-settings-sheet { display: flex; }
   .mm-settings-sheet > .mm-settings-sidebar, .mm-settings-head, .mm-settings-back span { display: none; }
   .mm-settings-section { display: inline-flex; margin-inline-start: auto; }
-  .mm-settings-section span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .mm-settings-section span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; line-height: 1.2; text-wrap: balance; overflow-wrap: anywhere; }
   .mm-settings-pane { flex: 1; }
   .mm-settings-sidebar { padding: 0; border: 0; gap: 0; background: transparent; }
   .mm-settings-sidebar-foot { padding-top: 4px; margin-top: 4px; gap: 0; }

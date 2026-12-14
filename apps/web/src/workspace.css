@@ -22,10 +22,14 @@
 .workspace header, .workspace nav, .workspace form, .workspace-actions, .workspace-row { display: flex; align-items: center; gap: 6px; }
 .workspace header, .workspace nav, .workspace > form { flex: none; padding: 8px 12px; }
 .workspace nav { overflow-x: auto; padding-top: 0; scrollbar-width: thin; }
-.workspace button { border-radius: 10px; padding: 8px 12px; font-size: 13px; font-weight: 550; background: #1a1a1c; flex: none; white-space: nowrap; }
-.workspace button:hover:enabled { background: #242426; }
-.workspace button[aria-pressed=true], .workspace .workspace-submit { color: #0a0a0a; background: #fff; }
-.workspace button[aria-pressed=true]:hover, .workspace .workspace-submit:hover:enabled { background: #e5e5ea; }
+.workspace button:not(:where(.primary, .secondary, .address-options button)) {
+  border-radius: var(--control-radius); padding: var(--mm-space-sm) var(--mm-space-md); font-size: var(--control-font);
+  font-weight: 500; background-color: var(--mm-surface-2); flex: none; white-space: nowrap;
+}
+.workspace :is(button.primary, button.secondary) { max-width: 100%; overflow-wrap: anywhere; }
+.workspace button:hover:enabled { background-color: var(--mm-surface-3); }
+.workspace button[aria-pressed=true], .workspace .workspace-submit { color: var(--mm-canvas); background-color: var(--mm-ink); }
+.workspace button[aria-pressed=true]:hover, .workspace .workspace-submit:hover:enabled { background-color: #e5e5ea; }
 .workspace .workspace-exit { background: transparent; padding-inline: 8px; color: #a1a1a6; }
 .workspace header form, .workspace input { flex: 1 1 12rem; min-width: 0; }
 .workspace input { border-radius: 10px; height: 38px; padding: 0 15px; background: #1a1a1c; border: 1px solid #262628; }
@@ -52,7 +56,6 @@
 @media (max-width: 620px) {
   .workspace header, .workspace-row { flex-wrap: wrap; }
   .workspace header form, .workspace-row > div { flex-basis: 100%; }
-  .workspace button { min-height: 40px; }
   .native-header > .workspace-entry { padding-inline: 0; width: 44px; }
 }
 

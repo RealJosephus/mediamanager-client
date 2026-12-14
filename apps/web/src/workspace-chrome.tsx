@@ -27,6 +27,7 @@ function Action({ item, run, text, label, trigger, expanded }: {
     {icon && <Icon name={icon} />}
     {item.badge !== undefined && <span className="space-badge" aria-hidden="true">{item.badge}</span>}
     {(text || !icon) && <span>{name}</span>}
+    {text && item.input === 'switch' && <span className="switch-track" aria-hidden="true" />}
     {text && item.disabledReason && <small>{item.disabledReason}</small>}
   </button>;
 }

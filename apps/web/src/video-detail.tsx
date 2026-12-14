@@ -49,11 +49,14 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
   const [now, refresh] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => refresh(Date.now()), 30000); return () => clearInterval(timer); }, []);
   const movie = 'versions' in item ? item : undefined;
+  const duration = movie && movie.duration > 0 ? formatPlaybackTime(movie.duration) : undefined;
+  const remaining = movie && movie.position > 0 && movie.duration > movie.position
+    ? t('library:remaining', { time: formatPlaybackTime(movie.duration - movie.position) }) : undefined;
   const ends = movie && prefs.showFinish.value === 'true' ? finishTime(movie.duration, movie.position, locale, now, hourCycle) : undefined;
   const info = [item.year, 'seasons' in item && item.seasons.length ? t('library:seasonCount') + ' ' + item.seasons.length : undefined,
-    'episodeCount' in item && item.episodeCount ? t('library:episodeCount') + ' ' + item.episodeCount : undefined,
+    'episodeCount' in item && item.episodeCount ? t('library:episodeCount') + ' ' + item.episodeCount : undefined, duration,
     item.contentRating, item.communityRating ? '★ ' + formatMeasurement(item.communityRating, locale, 1) : undefined, ...(item.genres ?? []).slice(0, 3),
-    ends && t('library:endsAt', { time: ends })].filter(Boolean).join(' · ');
+    remaining, ends && t('library:endsAt', { time: ends })].filter(Boolean).join(' · ');
   return <header className="detail-summary">
     <Artwork url={item.backdropUrl ?? item.thumbUrl} className="detail-backdrop" />
     {prefs.poster.value === 'true' && <Artwork url={item.posterUrl} className="detail-poster" />}
@@ -303,11 +306,11 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   }
   return <>
     <div className="detail-start">
-      <button className="start primary" type="button" disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(position)}
-        aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}>
-        <Icon name="play" />{t(movie.position > 0 ? 'library:resume' : 'player:start')}
-        {movie.position > 0 && movie.duration > movie.position && <small>{t('library:remaining',
-          { time: formatPlaybackTime(movie.duration - movie.position) })}</small>}
+      <button className="primary" type="button" disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(position)}
+        aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}
+        aria-description={movie.position > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(movie.position) }) : undefined}>
+        <Icon name="play" /><span>{movie.position > 0
+          ? t('library:resumeDevice', { time: formatPlaybackTime(movie.position) }) : t('player:start')}</span>
       </button>
       {movie.position > 0 && <button className="secondary" disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(0)}>
         {t('library:startOver')}</button>}

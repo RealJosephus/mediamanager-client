@@ -146,6 +146,14 @@ test('phone settings keep the source capsule fixed and dismiss only the active m
   assert.ok(first.height >= 44 && second.y - first.y <= 48);
   const track = await switches.first().locator('.switch-track').boundingBox();
   assert.ok(track.width <= 38 && track.height <= 22);
+  const add = settings.getByRole('button', { name: 'Add source', exact: true });
+  assert.ok(await add.evaluate(button => {
+    const style = getComputedStyle(button);
+    const [rx, ry] = style.borderTopLeftRadius.split(' ').map(parseFloat);
+    const edge = parseFloat(style.borderBlockStartWidth);
+    return button.offsetHeight >= 44 && button.offsetHeight - 2 * edge === 36 && rx === ry - edge &&
+      style.backgroundClip === 'padding-box' && parseFloat(style.paddingInlineStart) >= parseFloat(style.fontSize);
+  }));
   await settings.locator('.mm-brand-capsule-peer').tap();
   await page.goBack();
   await settings.locator('.mm-scope-menu').waitFor({ state: 'hidden' });

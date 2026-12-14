@@ -20,9 +20,9 @@
 .welcome-options button { margin: 4px; max-width: 100%; overflow-wrap: anywhere; }
 .home-shell { position: relative; min-width: 0; }
 .scope-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 12px 20px; }
-.scope-chips > button { display: inline-flex; gap: var(--mm-space-xs); align-items: center; padding: var(--mm-space-xs) var(--control-padding); min-height: var(--control-height);
-  border-block: var(--control-edge) solid transparent; background-color: var(--mm-surface-2); background-clip: padding-box; color: #e5e5ea; border-radius: var(--mm-radius-full);
-  font-size: 13px; font-weight: 500; transition: transform var(--mm-motion-press, 110ms ease), opacity var(--mm-motion-press, 110ms ease); }
+.scope-chips > button { display: inline-flex; gap: var(--mm-space-xs); align-items: center;
+  background-color: var(--mm-surface-2); color: var(--mm-ink);
+  transition: transform var(--mm-motion-press), opacity var(--mm-motion-press); }
 .scope-chips > button:hover { background-color: var(--mm-surface-3); }
 .scope-chips > button[aria-pressed=true] { color: #0a0a0a; background-color: #fff; font-weight: 600; }
 .scope-chips > button[data-partial] { color: #fff; background-color: #343436; }
@@ -64,7 +64,7 @@
 .home-bar > nav button {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: var(--mm-capsule-height, 34px); height: var(--mm-capsule-height, 34px);
-  border-radius: 9999px; color: var(--color-secondary-ink); padding: 0 13px; font-weight: 500; font-size: 13px; white-space: nowrap;
+  border-radius: var(--control-radius); color: var(--color-secondary-ink); padding: 0 var(--control-padding); font-weight: 500; font-size: 13px; white-space: nowrap;
 }
 .home-bar > nav button::after { content: ""; position: absolute; inset: -5px 0; }
 .home-bar > nav button[aria-current=page] { color: var(--mm-ink, #fff); background: var(--mm-surface-3, #242426); font-weight: 600; }
@@ -169,7 +169,7 @@ dialog.modal.home-settings { width: min(780px, 96vw); }
 [data-shape=list] .card-art { flex: none; width: 84px; aspect-ratio: 16 / 9; }
 .card-art img, .spotlight-art { position: absolute; width: 100%; height: 100%; inset: 0; object-fit: cover; }
 .card-link:hover .card-art { transform: scale(1.018); box-shadow: var(--mm-shadow-elevated), inset 0 0 0 1px rgba(255, 255, 255, 0.36); }
-.card-source, .card-flag { position: absolute; top: 8px; border-radius: 9999px; font-size: 11px; font-weight: 550; padding: 3px 8px;
+.card-source, .card-flag { position: absolute; top: var(--mm-space-sm); border-radius: var(--mm-radius-xs); font-size: 11px; font-weight: 550; padding: 3px 7px;
   background: rgba(10, 10, 10, 0.76); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   color: #e5e5ea; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .card-source { inset-inline-end: 8px; max-width: 64%; }
@@ -212,13 +212,6 @@ dialog.modal.home-settings { width: min(780px, 96vw); }
 .folder-path button { min-height: 44px; padding-inline: 8px; color: var(--color-secondary-ink); border-radius: 8px; }
 .folder-path button:hover { color: inherit; background: var(--mm-surface-2); }
 .catalog-tabs { display: flex; gap: var(--mm-space-xs); overflow: auto; scrollbar-width: none; white-space: nowrap; padding: var(--mm-space-xs) var(--mm-space-sm); margin: 0 calc(-1 * var(--mm-space-sm)); }
-.catalog-tabs button {
-  border-radius: var(--mm-radius-full); padding: 0 var(--control-padding); min-height: var(--control-height);
-  font-size: 14px; font-weight: 500; border-block: var(--control-edge) solid transparent; background-clip: padding-box;
-  color: var(--mm-ink-secondary);
-}
-.catalog-tabs button:hover { background-color: var(--mm-surface-2); color: var(--mm-ink); }
-.catalog-tabs button:is([aria-pressed=true], [aria-current=page]) { background-color: var(--mm-surface-3); color: var(--mm-ink); font-weight: 600; }
 .discovery-view .library-heading { min-height: var(--tap-target); margin-block: var(--mm-space-xs) 0; }
 .discovery-view .catalog-tabs button svg, .home-shell[data-pinned] .discovery-view .catalog-tabs { display: none; }
 .discovery-view .library-search { max-width: 640px; margin-block: var(--mm-space-xs) var(--mm-space-md); }
@@ -279,7 +272,7 @@ dialog.modal.home-settings { width: min(780px, 96vw); }
 }
 
 .room-status {
-  position: relative; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 9999px;
+  position: relative; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: var(--control-radius);
   height: var(--mm-capsule-height, 34px); min-height: var(--mm-capsule-height, 34px); padding: 0 12px; max-width: min(220px, 24vw);
   background: var(--mm-surface-2, #1a1a1c); border: 1px solid var(--mm-hairline, #262628); font-size: 13px; font-weight: 500;
 }

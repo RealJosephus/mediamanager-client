@@ -16,14 +16,9 @@
   background: linear-gradient(#101012 0%, #101012ed 72%, #10101200); }
 .detail-tools { height: 0; position: sticky; inset-block-start: 0; z-index: 5; margin-inline-start: auto; width: fit-content; }
 .detail-tools > button { margin: calc(var(--top) + 10px) var(--side) 0; max-width: 174px; }
-.detail-sheet .secondary { min-height: 44px; padding: .5rem .875rem; background: #28282bdd; text-align: start; max-width: 100%; }
-.detail-sheet button.secondary:is(:hover, :focus-visible, [aria-pressed=true]) { background: #424247; }
-.detail-sheet :is(.library-detail-actions, .detail-tools) button.secondary {
-  min-height: var(--tap-target);
-  border-block: var(--icon-edge) solid transparent;
-  padding: var(--mm-space-xs) var(--control-padding);
-  background-clip: padding-box;
-}
+.detail-sheet .secondary { background-color: #28282bdd; max-width: 100%; }
+.detail-sheet button.secondary:is(:hover, :focus-visible, [aria-pressed=true]) { background-color: #424247; }
+.detail-sheet :is(.library-detail-actions, .detail-tools) button.secondary { --face-edge: var(--icon-edge); min-height: var(--tap-target); }
 .detail-sheet :is(.library-detail-actions, .detail-tools) button.secondary:not(:hover, :focus-visible) { background: transparent; }
 .detail-summary { display: flex; align-items: flex-end; gap: 24px; position: relative; isolation: isolate;
   margin: -72px calc(-1 * var(--side)) 12px; min-height: min(23dvh, 220px); padding: calc(88px + var(--top)) var(--side) 14px; }
@@ -38,36 +33,31 @@
 .detail-title img { width: auto; max-width: min(340px,100%); max-height: 120px; }
 .detail-sheet .detail-title h1 { font-size: clamp(1.625rem, 3.8vw, 2.5rem); font-weight: 700; line-height: 1.14; letter-spacing: -.025em;
   color: #f5f5f7; outline: none; margin: 0; }
-.technical-badges, .detail-controls, .detail-start, .detail-options { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.technical-badges, .detail-controls, .detail-start, .detail-options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--mm-space-sm); min-width: 0; }
 .technical-badges span { font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; color: #e5e5ea;
   border: 1px solid rgba(255, 255, 255, 0.22); line-height: 1.35; border-radius: 4px; padding: 2px 7px; }
-.detail-controls { margin-block-end: 12px; gap: 6px; }
+.detail-controls { margin-block-end: var(--mm-space-md); }
 .detail-sheet .secondary.detail-action {
   display: grid;
   place-items: center;
   padding: 0;
   width: var(--tap-target);
   min-height: var(--tap-target);
-  background: transparent;
-  border-radius: var(--mm-radius-md);
+  --face-edge: 0px;
+  background-color: transparent;
 }
 .detail-sheet button.detail-action svg { width: 21px; height: 21px; }
-.detail-sheet button.detail-action[aria-pressed=true] { background-color: var(--mm-ink); color: var(--mm-canvas); }
+.detail-sheet button.detail-action[aria-pressed=true] { background-color: var(--mm-surface-3); color: var(--mm-ink); }
 .detail-controls > * { min-width: 0; }
 .detail-controls > .detail-options { order: 2; flex-basis: 100%; gap: var(--mm-space-sm) var(--panel-gap); }
 .detail-options .library-version, .detail-options .choice-field { min-width: 0; max-width: 100%; padding: 0; margin: 0; }
 .detail-options legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.detail-options .choice-trigger { font-size: .875rem; }
 .edition-label { max-width: 100%; color: #bcbcc1; font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere; }
 .detail-options small, .detail-episode small, .extra-row small { color: #b6b6bd; }
-.detail-start button.start { display: inline-flex; align-items: center; justify-content: center; position: static; width: auto; max-width: 100%;
-  flex-wrap: wrap; min-height: var(--tap-target); height: auto; border-radius: var(--mm-radius-full); background-color: #f5f5f7; color: #111; margin: 0; }
-.detail-start .start svg { width: 18px; height: 18px; }
-.detail-sheet .detail-start button:is(.start, .secondary), .detail-sheet .detail-options button.preplay-summary {
-  border-block: var(--icon-edge) solid transparent;
-  background-clip: padding-box;
-  padding-block: var(--mm-space-xs);
-}
+.detail-start { max-width: 100%; align-items: stretch; }
+.detail-start .primary svg { width: 18px; height: 18px; }
+.detail-start > button { --face-edge: var(--icon-edge); min-height: var(--tap-target); }
+.detail-start > p { flex-basis: 100%; }
 .detail-controls > .detail-playing { flex-basis: 100%; min-width: 0; }
 .detail-controls > .extra-row { order: 3; flex-basis: 100%; max-width: 100%; margin-block: 4px 0; }
 .detail-sheet:has(.detail-playing .stage, .native-library-playback) { border-radius: 0; }
@@ -135,10 +125,9 @@
   .detail-title { gap: 5px; font-size: 14px; }
   .detail-sheet .detail-title h1 { font-size: 23px; }
   .detail-sheet .library-detail-actions { gap: 6px; }
-  .detail-sheet .secondary { font-size: 13px; gap: 6px; }
-  .detail-controls { gap: 4px; }
-  .detail-start { gap: 6px; max-width: 100%; }
-  .detail-start button.start { min-height: 44px; padding: 6px 12px; gap: 6px; }
+  .detail-controls { justify-content: center; gap: var(--mm-space-xs) var(--mm-space-sm); }
+  .detail-start { flex-basis: 100%; }
+  .detail-start > button { flex: 1 1 0; min-width: 0; padding: var(--mm-space-sm); overflow-wrap: anywhere; }
   .detail-synopsis { font-size: 14px; }
   .detail-episode { align-items: stretch; flex-direction: column; }
   .episode-body { font-size: 14px; }
@@ -163,8 +152,7 @@
 .detail-sheet:has(.stage[data-immersive]) .detail-scroll { overflow: visible; max-height: none; }
 .detail-options .preplay-summary { display: none; }
 @media (max-width: 639px), (max-height: 599px) {
-  .detail-sheet .detail-options .preplay-summary { width: 100%; display: flex; align-items: center; gap: var(--panel-gap);
-    border-radius: var(--mm-radius-md); font-weight: 500; }
+  .detail-sheet .detail-options .preplay-summary { width: 100%; display: flex; align-items: center; gap: var(--panel-gap); text-align: start; }
   .detail-options .choice-menu { width: 100%; justify-content: space-between; }
   .preplay-summary bdi { min-width: 0; flex: 1; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
   .preplay-summary[aria-expanded=true] svg { transform: rotate(180deg); }

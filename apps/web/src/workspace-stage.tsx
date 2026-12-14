@@ -25,7 +25,7 @@ function workspaceFailure(error: unknown, fallback: 'workspace:actionFailed' | '
 import { WorkspaceToolbar, type Execute } from './workspace-chrome';
 
 function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run: Execute }) {
-  return actions?.map((action, index) => <button key={action.id + '-' + index} type="button" disabled={action.disabled}
+  return actions?.map((action, index) => <button key={action.id + '-' + index} type="button" className="secondary" disabled={action.disabled}
     data-dismiss={action.id === 'panel' || undefined} aria-pressed={action.pressed} onClick={() => run(action)}>{action.copyAddress ? localText('workspace:copy') : action.download
       ? action.download.operation === 'play' ? localText('workspace:playFile') : action.download.operation === 'read' ? localText('workspace:readFile') : localText('workspace:deleteFile') : action.label}</button>);
 }
@@ -56,7 +56,7 @@ function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
       ref={node => {
         if (node && node !== document.activeElement && !Object.hasOwn(values.current, field.name)) node.value = field.value ?? '';
       }} />)}
-    <button className="workspace-submit" disabled={form.submit.disabled} type="submit">{form.submit.label}</button>
+    <button className="primary workspace-submit" disabled={form.submit.disabled} type="submit">{form.submit.label}</button>
   </form>;
 }
 
