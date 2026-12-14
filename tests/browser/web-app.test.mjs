@@ -999,11 +999,21 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true, deviceScaleFactor: 2 });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 54, left: 8, right: 12, bottom: 30 } });
+  await page.addInitScript(attachController);
   await page.addInitScript(() => {
     window.nativeMovie = { title: 'Movie.mkv', documentRevision: 1, displayAspect: 16 / 9, hasSubtitles: true, spatialDepthAvailable: true };
     window.statsReads = 0;
+    window.providers = new Map();
     const saved = new Map();
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+      if (command === 'library_storage') {
+        const request = args.request;
+        if (request.operation === 'pluginEnabledStates') return [...window.providers];
+        if (request.operation === 'setPluginEnabled') {
+          if (!request.onlyIfUnset || !window.providers.has(request.pluginId)) window.providers.set(request.pluginId, request.enabled);
+          return;
+        }
+      }
       if (command === 'playback_status') return { ...window.nativeMovie, savedLayout: saved.get(window.nativeMovie.title),
         time: 12, duration: 60, paused: true, ended: false, headsetPanel: true, immersiveAvailable: true, safeAreaPixels: window.hostInsets };
       if (command === 'playback_statistics') {
@@ -1054,6 +1064,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(await conversion.getAttribute('aria-checked'), 'false');
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
   assert.equal(await page.evaluate(() => window.headsetRequest.depth), undefined);
+  assert.equal(await page.evaluate(() => window.providers.has('zipdepth')), false);
   await page.waitForFunction(() => document.querySelector('.native-stage')?.inert);
   assert.equal(await page.locator('.native-header button').last().evaluate(button => {
     button.focus();
@@ -1066,11 +1077,20 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
   await page.waitForFunction(() => window.headsetRequest?.depth?.pluginId === 'zipdepth');
   const profile = await page.evaluate(() => window.headsetRequest.depth);
+  assert.equal(await page.evaluate(() => window.providers.get('zipdepth')), true);
   assert.equal(profile.strength, 1);
   assert.equal(profile.modelMetadataAsset, 'model.json');
   assert.equal(profile.outputLayout, 'nchw-direct');
   assert.equal(profile.targetDelayFrames, 1);
   const screen = page.getByRole('button', { name: /^Screen / });
+  await screen.focus();
+  await page.evaluate(() => window.pressPad(0));
+  await page.getByRole('listbox', { name: 'Screen', exact: true }).waitFor();
+  await page.evaluate(() => window.pressPad(13));
+  assert.ok(await page.evaluate(() => document.activeElement.matches('[role=option][aria-selected=false]')));
+  await page.evaluate(() => window.pressPad(1));
+  await page.waitForFunction(() => document.activeElement?.matches('[aria-haspopup=listbox][aria-expanded=false]'));
+  assert.equal(await screen.evaluate(button => button === document.activeElement), true);
   await screen.press('ArrowDown');
   const list = page.getByRole('listbox', { name: 'Screen', exact: true });
   assert.equal(await list.getByRole('option', { selected: true }).textContent(), 'Automatic · Flat');
