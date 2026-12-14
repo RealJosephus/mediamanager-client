@@ -365,6 +365,15 @@ test('a profile PIN protects only its signed-in account across restores, switche
   await assert.rejects(hub.connectSlot({ ...input, reauthenticateSlotId: slotId, values: { ...input.values, password: '' } }), /unauthorized/);
   const savedOrder = async () => (await hub.connectionOverview()).slots.map(slot => slot.slotId);
   assert.deepEqual(await savedOrder(), [slotId, bob.slotId]);
+  const beforeNames = (await hub.connectionOverview()).slots.map(slot => slot.serverName);
+  await hub.setServerAlias(slotId, '  Home  ');
+  const renamed = await hub.connectionOverview();
+  assert.deepEqual(renamed.slots.map(slot => slot.serverName), ['Home', beforeNames[1]]);
+  assert.deepEqual(renamed.locked, [slotId]);
+  assert.equal(renamed.slots[0]!.reportedServerName, beforeNames[0]);
+  await hub.setServerAlias(slotId, '    ');
+  assert.deepEqual((await hub.connectionOverview()).slots.map(slot => slot.serverName), beforeNames);
+  await assert.rejects(hub.setServerAlias('missing', 'Other'), /unavailable/);
   await hub.moveSlot(bob.slotId, -1);
   assert.deepEqual(await savedOrder(), [bob.slotId, slotId]);
   await hub.moveSlot(slotId, -1);

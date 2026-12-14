@@ -142,6 +142,18 @@ function assertFiniteNonNegative(value: number, field: string): void {
 
 export async function initializeSchema(db: SqlExecutor, schemaSql: string): Promise<void> {
   await db.exec(schemaSql);
+  await ensureConnectionNames(db);
+}
+
+/** Upgrade connections saved before aliases retained the original server name. */
+export async function ensureConnectionNames(db: Pick<SqlExecutor, 'query' | 'run'>): Promise<void> {
+  const ready = async () => (await db.query('PRAGMA table_info(connection_slot)')).some(row => row.name === 'reported_server_name');
+  if (await ready()) return;
+  try { await db.run('ALTER TABLE connection_slot ADD COLUMN reported_server_name TEXT'); }
+  catch (error) {
+    // Another tab can complete the upgrade between the check and ALTER TABLE.
+    if (!await ready()) throw error;
+  }
 }
 
 export class ClientMediaStore {
@@ -157,12 +169,13 @@ export class ClientMediaStore {
     await this.#db.run(
       `INSERT INTO connection_slot (
         slot_id, plugin_id, server_id, server_name, address, user_id, username,
-        device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank
+        device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank, reported_server_name
       ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-        COALESCE(?13, (SELECT MAX(priority_rank) + 1 FROM connection_slot), 0))
+        COALESCE(?13, (SELECT MAX(priority_rank) + 1 FROM connection_slot), 0), ?14)
       ON CONFLICT(slot_id) DO UPDATE SET
         plugin_id = excluded.plugin_id, server_id = excluded.server_id,
-        server_name = excluded.server_name, address = excluded.address, user_id = excluded.user_id,
+        server_name = excluded.server_name, reported_server_name = excluded.reported_server_name,
+        address = excluded.address, user_id = excluded.user_id,
         username = excluded.username, device_id = excluded.device_id,
         capabilities_json = excluded.capabilities_json, playable = excluded.playable,
         is_api_key_admin = excluded.is_api_key_admin, enabled = excluded.enabled,
@@ -171,7 +184,7 @@ export class ClientMediaStore {
         slot.slotId, slot.pluginId, slot.serverId, slot.serverName,
         slot.address ?? null, slot.userId ?? null, slot.username ?? null, slot.deviceId,
         JSON.stringify(slot.capabilities), slot.playable ? 1 : 0, slot.isApiKeyAdmin ? 1 : 0,
-        slot.enabled ? 1 : 0, priorityRank,
+        slot.enabled ? 1 : 0, priorityRank, slot.reportedServerName ?? null,
       ],
     );
   }
@@ -200,7 +213,7 @@ export class ClientMediaStore {
 
   async listConnectionSlots(): Promise<(ConnectionSlot & { priorityRank: number })[]> {
     const rows = await this.#db.query(
-      `SELECT slot_id, plugin_id, server_id, server_name, address, user_id, username,
+      `SELECT slot_id, plugin_id, server_id, server_name, reported_server_name, address, user_id, username,
               device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank
        FROM connection_slot ORDER BY priority_rank ASC, slot_id ASC`,
     );
@@ -209,6 +222,7 @@ export class ClientMediaStore {
       pluginId: String(row.plugin_id),
       serverId: String(row.server_id),
       serverName: String(row.server_name),
+      ...row.reported_server_name != null && { reportedServerName: String(row.reported_server_name) },
       address: row.address == null ? undefined : String(row.address),
       userId: row.user_id == null ? undefined : String(row.user_id),
       username: row.username == null ? undefined : String(row.username),
@@ -219,6 +233,14 @@ export class ClientMediaStore {
       enabled: Number(row.enabled) === 1,
       priorityRank: Number(row.priority_rank),
     }));
+  }
+
+  async setConnectionName(slotId: string, name: string, original?: string): Promise<boolean> {
+    const updated = await this.#db.query(
+      'UPDATE connection_slot SET server_name = ?2, reported_server_name = ?3 WHERE slot_id = ?1 RETURNING slot_id',
+      [slotId, name, original ?? null],
+    );
+    return updated.length === 1;
   }
 
   async deleteConnectionSlot(slotId: string): Promise<void> {
@@ -552,7 +574,7 @@ export class ClientMediaStore {
   }
 }
 
-export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 'deleteConnectionSlot'
+export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 'deleteConnectionSlot' | 'setConnectionName'
   | 'rememberCatalog' | 'findCatalog'
   | 'readPreference' | 'writePreference'
   | 'readMusicQueue' | 'writeMusicQueue' | 'readQualityDefaults' | 'writeQualityDefaults'

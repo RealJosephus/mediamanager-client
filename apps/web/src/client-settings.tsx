@@ -30,6 +30,54 @@ type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
 export type SettingsTabId = 'sources' | 'display' | 'i18n' | 'quality';
 
+type RenameSlot = (id: string, alias: string, done: () => void) => void;
+
+function SourceMenu({ slot, busy, error, rename, children }: {
+  slot: ConnectionSlot; busy: boolean; error?: LibraryMessage; rename: RenameSlot; children: ReactNode;
+}) {
+  const t = useMessages(), trigger = useRef<HTMLButtonElement>(null);
+  const [view, setView] = useState<'actions' | 'alias'>();
+  const [draft, setDraft] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const original = slot.reportedServerName ?? slot.serverName;
+  const close = () => { setView(undefined); setSubmitted(false); };
+  const save = (alias: string) => {
+    if (busy) return;
+    setSubmitted(true);
+    rename(slot.slotId, alias, close);
+  };
+  const title = t('library:editAlias');
+  return <>
+    <button className="mm-source-more" type="button" disabled={busy} aria-haspopup="dialog" aria-expanded={!!view}
+      ref={trigger} title={t('workspace:more')} aria-label={t('workspace:more') + ' · ' + slot.serverName}
+      onClick={() => setView('actions')}><Icon name="more" /></button>
+    {view && <AnchoredPopover title={view === 'alias' ? title : slot.serverName} trigger={trigger}
+      align="end" className="mm-source-menu" onClose={() => { if (!busy) close(); }}>
+      {view === 'actions' ? <>
+        <button type="button" className="anchored-popover-item" onClick={() => {
+          setDraft(slot.reportedServerName ? slot.serverName : ''); setView('alias');
+        }}><Icon name="edit" size={17} />{title}</button>
+        <div className="mm-source-commands" onClick={event => {
+          if (event.target instanceof Element && event.target.closest('button:enabled')) close();
+        }}>{children}</div>
+      </> : <form className="mm-alias-editor" onSubmit={event => {
+        event.preventDefault();
+        save(draft);
+      }}>
+        <bdi>{[original, slot.username].filter(Boolean).join(' · ')}</bdi>
+        <input aria-label={t('library:sourceLabel')} placeholder={original} autoFocus dir="auto" autoComplete="off"
+          value={draft} disabled={busy} onFocus={event => event.currentTarget.select()} onChange={event => setDraft(event.target.value)} />
+        {submitted && error && <p role="alert">{t(error)}</p>}
+        <footer>
+          {slot.reportedServerName && <button type="button" disabled={busy}
+            onClick={() => save('')}>{t('library:useServerName')}</button>}
+          <button type="submit" className="primary" disabled={busy}>{t('home:save')}</button>
+        </footer>
+      </form>}
+    </AnchoredPopover>}
+  </>;
+}
+
 export function ClientSettingsModal({
   capsule,
   source,
@@ -56,6 +104,7 @@ export function ClientSettingsModal({
   onChangeScope,
   onOpenSyncPlay,
   onPreferSlot,
+  onRenameSlot,
   onReauthenticate,
   onSetWatchDestinations,
   onReorderSlot,
@@ -88,6 +137,7 @@ export function ClientSettingsModal({
   onChangeScope(nextScope: string): void;
   onOpenSyncPlay(slotId: string): void;
   onPreferSlot(slotId: string): void;
+  onRenameSlot: RenameSlot;
   onReauthenticate(slot: ConnectionSlot): void;
   onSetWatchDestinations(next: readonly WatchSyncDestination[]): void;
   onReorderSlot(slotId: string, delta: -1 | 1): void;
@@ -275,36 +325,44 @@ export function ClientSettingsModal({
                     const watchDestination = watchDestinations.find(choice => choice.originSlotId === slot.slotId);
                     return (
                       <li key={slot.slotId} className="mm-source-item">
-                        <div className="source-meta mm-source-meta">
-                          {slots.length > 1 && <span className="source-rank mm-source-rank">#{index + 1}</span>}
-                          <span dir="auto">{slot.serverName}</span>
-                          {slot.username && <span dir="auto" className="mm-settings-note">· {slot.username}</span>}
-                          {!slot.playable && (
-                            <span className="source-badge mm-source-badge">
-                              {slot.isApiKeyAdmin ? t('home:admin') : t('library:metadataOnlyBadge')}
-                            </span>
-                          )}
-                          {hasMultipleSlots && slot.playable && preferredSlotId === slot.slotId && (
-                            <span className="source-badge mm-source-badge">{t('home:preferred')}</span>
-                          )}
+                        <div className="mm-source-heading">
+                          <div className="source-meta mm-source-meta">
+                            {slots.length > 1 && <span className="source-rank mm-source-rank">#{index + 1}</span>}
+                            <bdi title={slot.reportedServerName}>{slot.serverName}</bdi>
+                            {slot.username && <span dir="auto" className="mm-settings-note">· {slot.username}</span>}
+                            {!slot.playable && (
+                              <span className="source-badge mm-source-badge">
+                                {slot.isApiKeyAdmin ? t('home:admin') : t('library:metadataOnlyBadge')}
+                              </span>
+                            )}
+                            {hasMultipleSlots && slot.playable && preferredSlotId === slot.slotId && (
+                              <span className="source-badge mm-source-badge">{t('home:preferred')}</span>
+                            )}
+                          </div>
+                          <SourceMenu slot={slot} busy={busy} error={error} rename={onRenameSlot}>
+                            {slot.playable && preferredSlotId !== slot.slotId && <button type="button"
+                              className="anchored-popover-item" disabled={busy || unavailable.includes(slot.slotId)}
+                              onClick={() => onPreferSlot(slot.slotId)}><Icon name="pin" size={17} />{t('home:setPreferred')}</button>}
+                            {!profile.isLocked(slot.slotId) && !unavailable.includes(slot.slotId) &&
+                              <button type="button" className="anchored-popover-item" disabled={busy} onClick={() => onReauthenticate(slot)}>
+                                <Icon name="reload" size={17} />{t('home:reconnect')}</button>}
+                            {slots.length > 1 && <>
+                              <button type="button" className="anchored-popover-item" disabled={busy || index === 0}
+                                onClick={() => onReorderSlot(slot.slotId, -1)}><Icon name="up" size={17} />{t('library:moveUp')}</button>
+                              <button type="button" className="anchored-popover-item" disabled={busy || index === slots.length - 1}
+                                onClick={() => onReorderSlot(slot.slotId, 1)}><Icon name="down" size={17} />{t('library:moveDown')}</button>
+                            </>}
+                            <button type="button" className="anchored-popover-item" data-danger="true" disabled={busy}
+                              onClick={() => onRemoveSlot(slot.slotId)}><Icon name="trash" size={17} />{t('library:removeSource')}</button>
+                          </SourceMenu>
                         </div>
                         <div className="source-actions mm-source-actions">
-                          {slot.playable && preferredSlotId !== slot.slotId && (
-                            <button
-                              type="button"
-                              className="secondary"
-                              disabled={busy || unavailable.includes(slot.slotId)}
-                              onClick={() => onPreferSlot(slot.slotId)}
-                            >
-                              {t('home:setPreferred')}
-                            </button>
-                          )}
                           {slot.capabilities.includes('profileLock') && (!unavailable.includes(slot.slotId) || profile.isLocked(slot.slotId)) &&
                             <button type="button" className="secondary" disabled={busy} onClick={() => profile.open(slot)}>
                               {t(profile.isLocked(slot.slotId) ? 'library:unlockProfile' : profile.enabled(slot.slotId)
                                 ? 'library:disableProfileLock' : 'library:enableProfileLock')}
                             </button>}
-                          {!profile.isLocked(slot.slotId) && <button type="button" className="secondary" disabled={busy} onClick={() => onReauthenticate(slot)}>
+                          {!profile.isLocked(slot.slotId) && unavailable.includes(slot.slotId) && <button type="button" className="secondary" disabled={busy} onClick={() => onReauthenticate(slot)}>
                             {t('home:reconnect')}
                           </button>}
                           {watchDestination && (
@@ -323,24 +381,6 @@ export function ClientSettingsModal({
                               }}
                             />
                           )}
-                          {slots.length > 1 && <>
-                            <button
-                              type="button"
-                              className="secondary"
-                              disabled={busy || index === 0}
-                              onClick={() => onReorderSlot(slot.slotId, -1)}
-                            >
-                              {t('library:moveUp')}
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary"
-                              disabled={busy || index === slots.length - 1}
-                              onClick={() => onReorderSlot(slot.slotId, 1)}
-                            >
-                              {t('library:moveDown')}
-                            </button>
-                          </>}
                           {!unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && (
                             <button
                               type="button"
@@ -351,14 +391,6 @@ export function ClientSettingsModal({
                               {t('home:manage')}
                             </button>
                           )}
-                          <button
-                            type="button"
-                            className="secondary remove-source"
-                            disabled={busy}
-                            onClick={() => onRemoveSlot(slot.slotId)}
-                          >
-                            {t('library:removeSource')}
-                          </button>
                         </div>
                         {!unavailable.includes(slot.slotId) && !profile.isLocked(slot.slotId) && (!playback || playback.supportsMatroskaWindows) && slot.capabilities.includes('externalMatroskaProxy') && (
                           <ProfileProxySettings source={source} slotId={slot.slotId} busy={busy} />

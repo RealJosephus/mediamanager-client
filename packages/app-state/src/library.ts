@@ -185,6 +185,16 @@ export function newLibraryId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function connectionName(original: string, alias?: string) {
+  const serverName = alias?.trim() || original;
+  return { serverName, reportedServerName: serverName !== original ? original : undefined };
+}
+
+function savedConnectionName(slot: ConnectionSlot, session?: SourceSession, alias = slot.serverName) {
+  // Older clients saved the display name only. The session can supply the original after a successful restore.
+  return connectionName(slot.reportedServerName || session?.serverName || slot.serverName, alias);
+}
+
 export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
@@ -405,6 +415,8 @@ export function createLibraryHub(
       if (closed || starting.has(slot.slotId) || disconnecting.has(slot.slotId)) continue;
       const existing = runtimes.get(slot.slotId) ?? locked.get(slot.slotId);
       if (existing) {
+        // A different window may have edited the display name without changing the session.
+        existing.slot = { ...existing.slot, ...savedConnectionName(slot, existing.session) };
         if (existing.slot.capabilities.includes('profileLock')) {
           const enabled = await existing.session.profileLockEnabled!().catch(() => true);
           if (enabled && runtimes.get(slot.slotId) === existing && !protectedSlots.has(slot.slotId)) {
@@ -430,7 +442,8 @@ export function createLibraryHub(
         const protect = capabilities.includes('profileLock') && await session.profileLockEnabled!().catch(() => true);
         if (context.signal.aborted) continue;
         if (protect) protectedSlots.add(slot.slotId);
-        (protect ? locked : runtimes).set(slot.slotId, { slot: restored, session });
+        const names = savedConnectionName(slot, session);
+        (protect ? locked : runtimes).set(slot.slotId, { slot: { ...restored, ...names }, session });
         session = undefined;
       } catch { /* A missing plugin or invalid session does not block the rest of the library. */ }
       finally { starting.delete(slot.slotId); await session?.dispose?.(); }
@@ -797,7 +810,7 @@ export function createLibraryHub(
         slotId,
         pluginId: plugin.manifest.id,
         serverId: session.serverId,
-        serverName: input.serverName?.trim() || session.serverName || plugin.manifest.name,
+        ...connectionName(session.serverName || plugin.manifest.name, input.serverName),
         address: session.address,
         userId: session.userId,
         username: session.username,
@@ -823,7 +836,8 @@ export function createLibraryHub(
         if (closed || signal?.aborted || disconnecting.has(target.slotId) || relocked()) throw new Error('unavailable');
         await renewal.promote();
         reauthenticating.delete(slotId);
-        const refreshed = { ...target, capabilities: slot.capabilities };
+        const refreshed = { ...target, capabilities: slot.capabilities,
+          ...savedConnectionName(target, session) };
         adminSnapshots.delete(target.slotId);
         if (closed || signal?.aborted || disconnecting.has(target.slotId)) {
           // The saved account already owns these credentials. Only release the local handle.
@@ -1546,6 +1560,17 @@ export function createLibraryHub(
       await mediaStore?.setActiveSlot(slotId);
       activeSlotId = slotId;
       return { slots: orderedSlots(), activeSlotId };
+    },
+
+    async setServerAlias(slotId: string, alias: string): Promise<void> {
+      const saved = (mediaStore ? await mediaStore.listConnectionSlots() : savedSlots()).find(slot => slot.slotId === slotId);
+      if (!saved || !visibleSlot(saved) || closed || disconnecting.has(slotId)) throw new Error('unavailable');
+      const current = runtimes.get(slotId) ?? locked.get(slotId);
+      const names = savedConnectionName(saved, current?.session, alias);
+      if (mediaStore && !await mediaStore.setConnectionName(slotId, names.serverName, names.reportedServerName)) {
+        throw new Error('unavailable');
+      }
+      if (current) current.slot = { ...current.slot, ...names };
     },
 
     async moveSlot(slotId: string, delta: -1 | 1): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {

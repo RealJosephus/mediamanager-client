@@ -11,6 +11,8 @@ pub struct ConnectionSlot {
     server_id: String,
     server_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    reported_server_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     address: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     user_id: Option<String>,
@@ -61,6 +63,11 @@ pub enum LibraryStorageRequest {
     },
     DeleteSlot {
         slot_id: String,
+    },
+    SetConnectionName {
+        slot_id: String,
+        name: String,
+        original: Option<String>,
     },
     SwapPriorities {
         first: String,
@@ -250,7 +257,7 @@ impl MediaStore {
             ListSlots => {
                 let mut statement = self.0.prepare(
                     "SELECT slot_id, plugin_id, server_id, server_name, address, user_id, username,
-                            device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank
+                            device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank, reported_server_name
                      FROM connection_slot ORDER BY priority_rank ASC, slot_id ASC",
                 )?;
                 let rows = statement.query_map([], |row| {
@@ -263,6 +270,7 @@ impl MediaStore {
                         plugin_id: row.get(1)?,
                         server_id: row.get(2)?,
                         server_name: row.get(3)?,
+                        reported_server_name: row.get(13)?,
                         address: row.get(4)?,
                         user_id: row.get(5)?,
                         username: row.get(6)?,
@@ -283,16 +291,17 @@ impl MediaStore {
                 self.0.execute(
                     "INSERT INTO connection_slot (
                        slot_id, plugin_id, server_id, server_name, address, user_id, username, device_id,
-                       capabilities_json, playable, is_api_key_admin, enabled, priority_rank
+                       capabilities_json, playable, is_api_key_admin, enabled, priority_rank, reported_server_name
                      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-                       COALESCE((SELECT MAX(priority_rank) + 1 FROM connection_slot), 0))
+                       COALESCE((SELECT MAX(priority_rank) + 1 FROM connection_slot), 0), ?13)
                      ON CONFLICT(slot_id) DO UPDATE SET
                        plugin_id = excluded.plugin_id, server_id = excluded.server_id, server_name = excluded.server_name,
+                       reported_server_name = excluded.reported_server_name,
                        address = excluded.address, user_id = excluded.user_id, username = excluded.username,
                        device_id = excluded.device_id, capabilities_json = excluded.capabilities_json,
                        playable = excluded.playable, is_api_key_admin = excluded.is_api_key_admin, enabled = excluded.enabled",
                     params![slot.slot_id, slot.plugin_id, slot.server_id, slot.server_name, slot.address, slot.user_id,
-                        slot.username, slot.device_id, json!(slot.capabilities).to_string(), slot.playable, slot.is_api_key_admin, slot.enabled],
+                        slot.username, slot.device_id, json!(slot.capabilities).to_string(), slot.playable, slot.is_api_key_admin, slot.enabled, slot.reported_server_name],
                 )?;
                 Ok(Value::Null)
             }
@@ -368,6 +377,17 @@ impl MediaStore {
             DeleteSlot { slot_id } => {
                 self.delete_connection_slot(&slot_id)?;
                 Ok(Value::Null)
+            }
+            SetConnectionName {
+                slot_id,
+                name,
+                original,
+            } => {
+                let updated = self.0.execute(
+                    "UPDATE connection_slot SET server_name = ?2, reported_server_name = ?3 WHERE slot_id = ?1",
+                    params![slot_id, name, original],
+                )?;
+                Ok(Value::Bool(updated == 1))
             }
             RememberCatalog {
                 slot_id,
@@ -877,6 +897,14 @@ mod tests {
                     "key": "session", "value": format!("token-{name}"), "updatedAt": 1, "requireConnection": true }),
                 );
             }
+            assert_eq!(
+                execute(
+                    &mut store,
+                    json!({ "operation": "setConnectionName",
+                    "slotId": "one", "name": "Cinema", "original": "Server" })
+                ),
+                true
+            );
             execute(
                 &mut store,
                 json!({ "operation": "setActiveSlot", "slotId": "two" }),
@@ -936,6 +964,20 @@ mod tests {
         let slots = execute(&mut store, json!({ "operation": "listSlots" }));
         assert_eq!(slots[0]["slotId"], "two");
         assert_eq!(slots[1]["slotId"], "one");
+        assert_eq!(slots[0]["serverName"], "Server");
+        assert_eq!(slots[1]["serverName"], "Cinema");
+        assert_eq!(slots[1]["reportedServerName"], "Server");
+        assert_eq!(
+            execute(
+                &mut store,
+                json!({ "operation": "setConnectionName",
+                "slotId": "one", "name": "Server" })
+            ),
+            true
+        );
+        let reset = execute(&mut store, json!({ "operation": "listSlots" }));
+        assert_eq!(reset[1]["serverName"], "Server");
+        assert!(reset[1].get("reportedServerName").is_none());
         assert_eq!(
             execute(&mut store, json!({ "operation": "activeSlot" })),
             "two"

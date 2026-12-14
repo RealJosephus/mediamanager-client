@@ -15,7 +15,9 @@ export interface ConnectionSlot {
   slotId: string;
   pluginId: string;
   serverId: string;
+  /** Local display name. When an alias is in use, retain the provider name for reset. */
   serverName: string;
+  reportedServerName?: string;
   address?: string;
   userId?: string;
   username?: string;

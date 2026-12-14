@@ -466,7 +466,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setFieldValues({ ...defaultValuesForSchema(plugin.uiSchema),
       ...slot.address && { address: slot.address }, ...slot.username && { username: slot.username },
       ...slot.isApiKeyAdmin && { loginMethod: 'api-key' } });
-    setSourceLabel(slot.serverName); setRenewing(slot);
+    setRenewing(slot);
     setSourcesOpen(true); setAddingSource(true);
   }
 
@@ -559,7 +559,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         pluginId: selectedPlugin.id, reauthenticateSlotId: renewing?.slotId,
         values: pluginInputValues(selectedPlugin.uiSchema, fieldValues, false),
         deviceId: pendingDeviceId.current ??= createDeviceId(),
-        serverName: sourceLabel.trim() || undefined,
+        serverName: renewing ? undefined : sourceLabel.trim() || undefined,
       };
       const created = withCode ? await deviceSignIn.connect({
         beginDeviceSignIn: input => active.call('beginDeviceSignIn', input),
@@ -972,7 +972,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       values={fieldValues} change={(id, value) => { setFieldError(undefined); setFieldValues(prev => ({ ...prev, [id]: value })); }} busy={busy} />}
     {fieldError && <p role="alert">{fieldError}</p>}
     {renewing && <p dir="auto">{[renewing.serverName, renewing.username].filter(Boolean).join(' · ')}</p>}
-    {connected && !renewing && <label>{t('library:sourceLabel')}<input value={sourceLabel} onChange={event => setSourceLabel(event.target.value)} /></label>}
+    {!renewing && <label>{t('library:sourceLabel')}<input dir="auto" autoComplete="off" disabled={busy}
+      value={sourceLabel} onChange={event => setSourceLabel(event.target.value)} /></label>}
     <div className="library-detail-actions">
       <button className="primary" disabled={busy}>{renewing ? t('home:reconnect') : connected ? t('library:addSource') : t('library:signIn')}</button>
       {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && selectedPlugin?.capabilities.includes('deviceSignIn') && <button type="button" className="secondary" disabled={busy}
@@ -1504,6 +1505,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         onChangeScope={changeScope}
         onOpenSyncPlay={slotId => { setSourcesOpen(false); sync.open(slotId); }}
         onPreferSlot={prefer}
+        onRenameSlot={(id, alias, done) => void run(async active => {
+          await active.call('setServerAlias', id, alias);
+          return active.call('connectionOverview');
+        }, saved => { applyOverview(saved); done(); })}
         onReauthenticate={reauthenticate}
         onSetWatchDestinations={setWatchDestinations}
         onReorderSlot={reorderSlot}

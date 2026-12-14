@@ -42,6 +42,27 @@ test('selects OPFSCoopSyncVFS on secure contexts with sync handles and falls bac
   );
 });
 
+test('upgrading an existing library keeps connection identities and aliases separate', async t => {
+  const raw = new DatabaseSync(':memory:');
+  t.after(() => raw.close());
+  const db = nodeSqliteAdapter(raw);
+  const schema = await loadSchema();
+  db.exec(schema.replace('    reported_server_name TEXT,', ''));
+  db.exec(`INSERT INTO connection_slot
+    (slot_id, plugin_id, server_id, server_name, device_id, playable, is_api_key_admin)
+    VALUES ('legacy', 'source', 'same', 'Original', 'device', 1, 0)`);
+  await initializeSchema(db, schema);
+  const store = new ClientMediaStore(db);
+  const [before] = await store.listConnectionSlots();
+  assert.equal(before!.serverName, 'Original');
+  assert.equal(await store.setConnectionName('legacy', 'Cinema', 'Original'), true);
+  await initializeSchema(db, schema);
+  assert.deepEqual(await store.listConnectionSlots(), [{ ...before, serverName: 'Cinema', reportedServerName: 'Original' }]);
+  await store.deleteConnectionSlot('legacy');
+  assert.equal(await store.setConnectionName('legacy', 'Late write'), false);
+  assert.deepEqual(await store.listConnectionSlots(), []);
+});
+
 test('initializes the shared SQLite schema and persists connections, scoped plugin storage, cache and watch progress', async t => {
   const raw = new DatabaseSync(':memory:');
   t.after(() => raw.close());

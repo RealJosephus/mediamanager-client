@@ -138,6 +138,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [adminSlotId, setAdminSlotId] = useState<string>();
   const [destinations, setDestinations] = useState<Awaited<ReturnType<Hub['watchSyncDestinations']>>>([]);
   const [login, setLogin] = useState<RegisteredSourcePluginInfo>();
+  const [alias, setAlias] = useState('');
+  const [editingAlias, setEditingAlias] = useState<string>();
   const [values, setValues] = useState<SourcePluginFieldValues>({});
   const [series, setSeries] = useState<Series>();
   const [movie, setMovie] = useState<LibraryMovie>();
@@ -660,6 +662,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       deviceSignIn.cancel();
       if (!deviceSignIn.challenge) { setLogin(undefined); setRenewing(undefined); setValues({}); device.current = null; }
     }
+    else if (editingAlias) { setEditingAlias(undefined); setAlias(''); }
     else if (sources) { if (overview?.landing === 'administration') close(); else setSources(false); }
     else if (discovery) setDiscovery(undefined);
     else if (issue) setIssue(undefined);
@@ -698,7 +701,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     try { inputs = pluginInputValues(login.uiSchema, values, !withCode); }
     catch (error) { setError(error instanceof Error ? error.message : localText('library:formError')); return; }
     device.current ??= createLibraryDeviceId();
-    const request = { pluginId: login.id, deviceId: device.current, values: inputs, reauthenticateSlotId: renewing?.slotId };
+    const request = { pluginId: login.id, deviceId: device.current, values: inputs, reauthenticateSlotId: renewing?.slotId,
+      serverName: renewing ? undefined : alias.trim() || undefined };
     void run(async () => {
       const connected = withCode ? await deviceSignIn.connect(hub, request) : await hub.connectSlot(request);
       if (!connected) return;
@@ -713,11 +717,18 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     });
   };
   const startLogin = (plugin: RegisteredSourcePluginInfo, target?: ProfileRenewal) => {
+    setAlias(''); setEditingAlias(undefined);
     setRenewing(target); setError('');
     setValues({ ...defaultValuesForSchema(plugin.uiSchema), ...target?.address && { address: target.address },
       ...target?.username && { username: target.username }, ...target?.isApiKeyAdmin && { loginMethod: 'api-key' } });
     device.current = target?.deviceId ?? createLibraryDeviceId(); setLogin(plugin);
   };
+  function renameServer(id: string, value: string) {
+    if (!hub || busy) return;
+    void run(async () => { await hub.setServerAlias(id, value); return refreshSlots(hub); }, result => {
+      applySlots(result); setEditingAlias(undefined); setAlias('');
+    });
+  }
   function reauthenticate(slot: ProfileRenewal) {
     const plugin = plugins.find(item => item.id === slot.pluginId);
     if (plugin) startLogin(plugin, slot);
@@ -926,6 +937,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           const next = inputFields[inputFields.findIndex(field => field.id === id) + 1];
           if (next) credentials.current.get(next.id)?.focus(); else signIn();
         }} />}
+      {!renewing && <TextInput accessibilityLabel={t('library:sourceLabel')} placeholder={t('library:sourceLabel')}
+        className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
+        value={alias} editable={!busy} onChangeText={setAlias} onSubmitEditing={() => signIn()} />}
       <View className="flex-row gap-2">
         {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && login.capabilities.includes('deviceSignIn') && <Action primary label={t('library:deviceSignIn')} disabled={busy} press={() => signIn(true)} />}
         <Action label={t(renewing ? 'home:reconnect' : 'library:signIn')} disabled={busy} press={() => signIn()} />
@@ -945,7 +959,19 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         {Platform.OS === 'ios' && <Text className="text-secondary text-lg">{t('library:tvStorageWarning')}</Text>}
         {slots.map((slot, index) => <View key={slot.slotId} className="gap-2 rounded-xl bg-stage p-4 border border-[#262628]">
           <Text className="text-ink text-xl font-semibold">{accounts[index]!.label}</Text>
+          {editingAlias === slot.slotId && <>
+            <TextInput autoFocus accessibilityLabel={t('library:sourceLabel')} placeholder={slot.reportedServerName ?? slot.serverName}
+              className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
+              value={alias} editable={!busy} onChangeText={setAlias} onSubmitEditing={() => renameServer(slot.slotId, alias)} />
+            <View className="flex-row flex-wrap gap-2">
+              <Action primary label={t('home:save')} disabled={busy} press={() => renameServer(slot.slotId, alias)} />
+              {slot.reportedServerName && <Action label={t('library:useServerName')} disabled={busy} press={() => renameServer(slot.slotId, '')} />}
+              <Action label={t('common:cancel')} disabled={busy} press={() => setEditingAlias(undefined)} />
+            </View>
+          </>}
           <View className="flex-row flex-wrap gap-2">
+            {editingAlias !== slot.slotId && <Action label={t('library:editAlias')} disabled={busy}
+              press={() => { setEditingAlias(slot.slotId); setAlias(slot.reportedServerName ? slot.serverName : ''); }} />}
             {!slot.isApiKeyAdmin && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
               press={() => changeScope(slot.slotId)} />}
             {slot.enabled && slot.capabilities.includes('devicePlayback') && !overview?.unavailable.includes(slot.slotId) &&

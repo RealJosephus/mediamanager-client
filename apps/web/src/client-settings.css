@@ -312,8 +312,23 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
 .mm-source-item .mm-source-actions { gap: 0 4px; margin-inline: calc(-1 * var(--mm-space-sm)); }
 .mm-source-item .mm-source-actions .secondary { background-color: transparent; padding: var(--mm-space-xs) var(--mm-space-sm); font-weight: 500; }
 .mm-source-item .mm-source-actions .secondary:hover { background-color: var(--mm-surface-3); }
-.mm-source-item .mm-source-actions .remove-source { color: #ff827c; }
-.mm-settings-modal[data-polarity="light"] .mm-source-item .mm-source-actions .remove-source { color: #a3211b; }
+.mm-source-heading { display: flex; align-items: center; gap: var(--mm-space-sm); }
+.mm-source-heading .mm-source-meta { flex: 1; min-width: 0; }
+.mm-source-meta bdi { min-width: 0; }
+.mm-source-heading .mm-source-more {
+  display: grid; place-items: center; flex: none; width: var(--tap-target); height: var(--control-height);
+  margin-inline-end: calc(-1 * var(--mm-space-sm)); border-radius: var(--mm-radius-md);
+}
+.mm-source-heading .mm-source-more:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--mm-surface-3); }
+.mm-source-item .mm-source-actions:empty { display: none; }
+.mm-source-menu .anchored-popover-item { justify-content: flex-start; }
+.mm-source-menu .anchored-popover-item svg { flex: none; }
+.mm-alias-editor { display: grid; gap: var(--panel-gap); padding: 0 var(--menu-item-padding) var(--menu-item-padding); min-width: 0; }
+.mm-alias-editor bdi { font-size: 13px; color: var(--mm-ink-secondary); overflow-wrap: anywhere; min-width: 0; }
+.mm-alias-editor input { width: 100%; min-width: 0; min-height: var(--control-height); font-size: 16px; }
+.mm-alias-editor footer { display: flex; align-items: center; gap: var(--panel-gap); flex-wrap: wrap; }
+.mm-alias-editor footer button { min-height: var(--control-height); font-size: 14px; }
+.mm-alias-editor footer button.primary { margin-inline-start: auto; }
 .mm-source-item details { width: 100%; }
 .mm-source-item summary {
   display: flex;

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS connection_slot (
     plugin_id TEXT NOT NULL CHECK (length(plugin_id) > 0),
     server_id TEXT NOT NULL,
     server_name TEXT NOT NULL,
+    reported_server_name TEXT,
     address TEXT,
     user_id TEXT,
     username TEXT,
