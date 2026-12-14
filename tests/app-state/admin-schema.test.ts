@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
-import { defaultValuesForSchema, pluginInputValues, restoreSchemaValues, validateUiSchema, validRuleText,
+import { defaultValuesForSchema, fieldValueIssue, schemaInputError, pluginInputValues, restoreSchemaValues, validateUiSchema, validRuleText,
   type SourceAdminState, type SourcePlugin, type UiSchemaDocument } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { adminActionMessage, i18n } from '../../packages/i18n/src/index.ts';
+
+test('form errors expose stable reasons independently of the schema language and never include user input', () => {
+  const field = { id: 'gain', label: 'Gain', kind: 'number', required: true, min: 1, step: 0.5, max: 10 } as const;
+  const schema = { version: 1, sections: [{ id: 'mix', title: 'Mix', fields: [field] }] } as const;
+  assert.deepEqual([undefined, 0, 11, 1.25, 1.5].map(value => fieldValueIssue(field, value)),
+    ['required', 'minimum', 'maximum', 'increment', undefined]);
+  assert.equal(schemaInputError(schema, { gain: 1.25 }), 'Gain — Use increments of 0.5.');
+  assert.equal(schemaInputError(schema, { gain: 'private' }, (input, reason) => input.id + '/' + reason), 'gain/number');
+});
 
 test('backup validation exposes stable reasons without copying server paths into UI messages', async () => {
   const connect: SourcePlugin['connect'] = connectSource;

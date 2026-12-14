@@ -50,6 +50,7 @@
   "dependencies": {
     "@mediamanager/design-tokens": "workspace:*",
     "@mediamanager/host-core": "workspace:*",
+    "@mediamanager/i18n": "workspace:*",
     "@mediamanager/plugin-sdk": "workspace:*",
     "@mediamanager/sqlite-engine": "workspace:*",
     "qr": "0.7.2"

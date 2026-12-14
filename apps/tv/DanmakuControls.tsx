@@ -1,3 +1,4 @@
+import { schemaError } from '@mediamanager/app-state/schema-fields';
 import { pluginLabel } from '@mediamanager/i18n';
 import { message as localText } from '@mediamanager/i18n';
 import { commentDefaults, commentOptions, commentPreferenceKey, commentWrites, danmakuError, delayLimit, initialDanmakuSettings,
@@ -6,7 +7,7 @@ import { commentDefaults, commentOptions, commentPreferenceKey, commentWrites, d
 import { RuleFileError } from '@mediamanager/app-state/schema-fields';
 import { i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { pluginInputValues, restoreSchemaValues, schemaInputError, type DanmakuFilterRule, type DanmakuMatch,
+import { pluginInputValues, restoreSchemaValues, type DanmakuFilterRule, type DanmakuMatch,
   type DanmakuMatches, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { File } from 'expo-file-system';
 import { memo, useEffect, useRef, useState, type ComponentRef } from 'react';
@@ -231,7 +232,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     run((session, signal) => applySettings(session, signal, { ...settings, layout: { ...layout, ...patch } }));
   }
   const unavailable = busy || !client.current;
-  const fieldError = schemaInputError(schema, fields);
+  const fieldError = schemaError(schema, fields);
   const lookupDisabled = unavailable || !!fieldError || !query.trim() || (!!episode && !/^[1-9]\d*$/.test(episode));
   if (!providers.length) return null;
   return <>

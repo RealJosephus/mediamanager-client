@@ -1,6 +1,24 @@
-import { fieldValueError, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
+import { message as t, resolvedUiLocale } from '@mediamanager/i18n';
+import { fieldValueIssue, schemaInputError, type FieldValueIssue, type SourcePluginFieldValues, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
   type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+
+function issueMessage(field: UiSchemaField, issue: FieldValueIssue) {
+  switch (issue) {
+    case 'minimum': return t('fields:minimum', { value: field.min! });
+    case 'maximum': return t('fields:maximum', { value: field.max! });
+    case 'increment': return t('fields:increment', { value: field.step! });
+    default: return t(`fields:${issue}`);
+  }
+}
+
+export function schemaError(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
+  if (!schema) return;
+  return schemaInputError(schema, values, (field, issue) => {
+    const label = resolveSchemaText(schema, field.labelKey, field.label, resolvedUiLocale());
+    return label + ' — ' + issueMessage(field, issue);
+  });
+}
 
 export function stepNumber(field: UiSchemaField, value: string, direction: -1 | 1) {
   const increment = field.step ?? 1, start = field.min ?? 0;
@@ -54,48 +72,48 @@ function MapField({ controls: { Group, Input, Button, Notice, Dialog }, value, l
   const [entry, edit] = useState<{ original?: string; key: string; text: string }>();
   const [error, setError] = useState('');
   const map = value ?? {};
-  if (!isStringMap(map)) return <Notice label={label} text="Invalid key-value table." error />;
+  if (!isStringMap(map)) return <Notice label={label} text={t('fields:invalidMap')} error />;
   function finish() { edit(undefined); setError(''); }
   return <Group label={label}>
     {Object.entries(map).map(([key, text]) => <Group key={key}>
       <Notice label={key} text={text} />
-      <Button label={'Edit ' + key} disabled={disabled} press={() => edit({ original: key, key, text })} />
-      <Button label={'Remove ' + key} disabled={disabled} press={() =>
+      <Button label={t('fields:editEntry', { key })} disabled={disabled} press={() => edit({ original: key, key, text })} />
+      <Button label={t('fields:removeEntry', { key })} disabled={disabled} press={() =>
         set(Object.fromEntries(Object.entries(map).filter(([id]) => id !== key)))} />
     </Group>)}
-    <Button label="Add entry" disabled={disabled} press={() => edit({ key: '', text: '' })} />
+    <Button label={t('fields:addEntry')} disabled={disabled} press={() => edit({ key: '', text: '' })} />
     {entry && <Dialog label={label} cancel={finish}>
-      <Input label="Key" value={entry.key} disabled={disabled} change={key => edit({ ...entry, key })} />
-      <Input label="Value" value={entry.text} disabled={disabled} change={text => edit({ ...entry, text })} />
+      <Input label={t('fields:key')} value={entry.key} disabled={disabled} change={key => edit({ ...entry, key })} />
+      <Input label={t('fields:value')} value={entry.text} disabled={disabled} change={text => edit({ ...entry, text })} />
       {error && <Notice text={error} error />}
-      <Button label="Keep entry" disabled={disabled} press={() => {
+      <Button label={t('fields:keepEntry')} disabled={disabled} press={() => {
         if (!entry.key.trim() || (entry.original !== entry.key && Object.hasOwn(map, entry.key))) {
-          setError('Enter a unique, non-empty key.'); return;
+          setError(t('fields:uniqueKey')); return;
         }
         const next = new Map(Object.entries(map));
         if (entry.original !== undefined && entry.original !== entry.key) next.delete(entry.original);
         next.set(entry.key, entry.text);
         set(Object.fromEntries(next)); finish();
       }} />
-      <Button label="Cancel edit" press={finish} />
+      <Button label={t('fields:cancelEdit')} press={finish} />
     </Dialog>}
   </Group>;
 }
 
 function PathRules({ controls: { Group, Input, Button, Choices, Notice }, value, label, choices, set, disabled }: FieldProps) {
   const rows = value ?? [];
-  if (!isPathRuleList(rows)) return <Notice label={label} text="Invalid path rules." error />;
+  if (!isPathRuleList(rows)) return <Notice label={label} text={t('fields:invalidPaths')} error />;
   return <Group label={label}>
     {rows.map((rule, index) => <Group key={index}>
-      <Input label="Path prefix" value={rule.path} disabled={disabled}
+      <Input label={t('fields:prefix')} value={rule.path} disabled={disabled}
         change={path => set(rows.map((row, i) => i === index ? { ...row, path } : row))} />
-      {choices.length ? <Choices label="Rule value" choices={choices} selected={[rule.value]} disabled={disabled}
+      {choices.length ? <Choices label={t('fields:ruleValue')} choices={choices} selected={[rule.value]} disabled={disabled}
         choose={value => set(rows.map((row, i) => i === index ? { ...row, value } : row))} />
-        : <Input label="Rule value" value={rule.value} disabled={disabled}
+        : <Input label={t('fields:ruleValue')} value={rule.value} disabled={disabled}
           change={value => set(rows.map((row, i) => i === index ? { ...row, value } : row))} />}
-      <Button label="Remove rule" disabled={disabled} press={() => set(rows.filter((_, i) => i !== index))} />
+      <Button label={t('fields:removeRule')} disabled={disabled} press={() => set(rows.filter((_, i) => i !== index))} />
     </Group>)}
-    <Button label="Add rule" disabled={disabled} press={() => set([...rows, { path: '', value: choices[0]?.value ?? '' }])} />
+    <Button label={t('fields:addRule')} disabled={disabled} press={() => set([...rows, { path: '', value: choices[0]?.value ?? '' }])} />
   </Group>;
 }
 
@@ -117,28 +135,28 @@ function DirectoryField({ controls: { Group, Choices, Button, Notice, Dialog }, 
   }
   const current = trail.at(-1);
   return <Group label={label}>
-    {choices.length ? <Choices label="Directory" choices={choices} selected={typeof value === 'string' ? [value] : []}
+    {choices.length ? <Choices label={t('fields:directory')} choices={choices} selected={typeof value === 'string' ? [value] : []}
       choose={set} disabled={disabled} /> : <>
-      <Notice text={typeof value === 'string' && value ? value : 'No directory selected.'} />
-      <Button label="Browse directories" disabled={disabled || !browse} press={() => void visit([])} />
-      {!browse && <Notice text="Directory browsing is unavailable for this provider." />}
+      <Notice text={typeof value === 'string' && value ? value : t('fields:noDirectory')} />
+      <Button label={t('fields:browse')} disabled={disabled || !browse} press={() => void visit([])} />
+      {!browse && <Notice text={t('fields:cannotBrowse')} />}
       {(entries || loading || error) && <Dialog label={label} cancel={close}>
-        <Notice label="Location" text={current?.value ?? 'Available directories'} />
-        {!!entries?.length && <Choices label="Open directory" choices={entries} selected={[]} disabled={disabled || loading}
+        <Notice label={t('fields:location')} text={current?.value ?? t('fields:available')} />
+        {!!entries?.length && <Choices label={t('fields:open')} choices={entries} selected={[]} disabled={disabled || loading}
           choose={id => { const entry = entries.find(item => item.value === id); if (entry) void visit([...trail, entry]); }} />}
-        {entries && !entries.length && <Notice text="No subdirectories." />}
+        {entries && !entries.length && <Notice text={t('fields:noChildren')} />}
         {current && <>
-          <Button label="Use this directory" disabled={disabled || loading} press={() => {
+          <Button label={t('fields:use')} disabled={disabled || loading} press={() => {
             directoryChosen?.(field.id, trail.map(entry => entry.value)); set(current.value); close();
           }} />
-          <Button label="Parent directory" disabled={disabled || loading} press={() => void visit(trail.slice(0, -1))} />
+          <Button label={t('fields:parent')} disabled={disabled || loading} press={() => void visit(trail.slice(0, -1))} />
         </>}
-        {loading && <Notice text="Loading directories…" />}
-        {error && <Notice text="Could not list directories." error />}
-        <Button label="Cancel browsing" press={close} />
+        {loading && <Notice text={t('fields:loading')} />}
+        {error && <Notice text={t('fields:listError')} error />}
+        <Button label={t('fields:cancelBrowse')} press={close} />
       </Dialog>}
     </>}
-    {!field.required && !!value && <Button label="Clear directory" disabled={disabled} press={() => { set(''); close(); }} />}
+    {!field.required && !!value && <Button label={t('fields:clear')} disabled={disabled} press={() => { set(''); close(); }} />}
   </Group>;
 }
 
@@ -160,23 +178,23 @@ function RuleEditor({ controls, scope, field, label, value, set, disabled }: Fie
         const imported = await controls.importRules(scope, field, signal);
         if (imported === undefined || signal.aborted) return;
         if (!validRuleText(imported, field.ruleFormat)) {
-          report({ text: field.ruleFormat === 'regex' ? 'The file contains an invalid regular expression.' : 'The file contains invalid JSON.', error: true });
+          report({ text: field.ruleFormat === 'regex' ? t('fields:invalidRegex') : t('fields:invalidJson'), error: true });
           return;
         }
-        set(imported); report({ text: 'Rules imported.' });
+        set(imported); report({ text: t('fields:imported') });
       } else {
         const result = await controls.exportRules(scope, field, text, signal);
         if (!signal.aborted && result) report({ text: result });
       }
     } catch (error) {
-      if (!signal.aborted) report({ text: error instanceof RuleFileError ? error.message : 'Could not transfer the rules file.', error: true });
+      if (!signal.aborted) report({ text: error instanceof RuleFileError ? error.message : t('fields:transfer'), error: true });
     } finally { if (pending.current === operation) { pending.current = null; wait(false); } }
   }
   return <Group>
     <Input field={field} label={label} value={text} multiline disabled={busy || disabled} change={next => { report(undefined); set(next); }} />
-    {field.ruleFormat === 'regex' && <Notice text="Use one regular expression per line." />}
-    <Button label={controls.importLabel ?? 'Import rules'} disabled={busy || disabled} press={() => void transfer(true)} />
-    <Button label={controls.exportLabel ?? 'Export rules'} disabled={busy || disabled || !validRuleText(text, field.ruleFormat)} press={() => void transfer(false)} />
+    {field.ruleFormat === 'regex' && <Notice text={t('fields:regexHint')} />}
+    <Button label={controls.importLabel ?? t('fields:importRules')} disabled={busy || disabled} press={() => void transfer(true)} />
+    <Button label={controls.exportLabel ?? t('fields:exportRules')} disabled={busy || disabled || !validRuleText(text, field.ruleFormat)} press={() => void transfer(false)} />
     {message && <Notice {...message} />}
   </Group>;
 }
@@ -203,10 +221,10 @@ function SchemaField(props: FieldProps) {
       : typeof value === 'string' ? value : JSON.stringify(value, null, 2)} />;
     case 'danger-action': return <>
       <Button label={label} disabled={disabled || !act} press={() => ask(true)} />
-      {!act && <Notice text="This provider has no action available here." />}
+      {!act && <Notice text={t('fields:noAction')} />}
       {confirm && !disabled && act && <Dialog alert label={label} cancel={() => ask(false)}>
         <Notice text={confirmation} />
-        <Button label="Cancel" preferred press={() => ask(false)} />
+        <Button label={t('common:cancel')} preferred press={() => ask(false)} />
         <Button label={label} press={() => { ask(false); act(field.id); }} />
       </Dialog>}
     </>;
@@ -214,12 +232,12 @@ function SchemaField(props: FieldProps) {
       const open = props.document?.(value);
       return <>
         <Button label={label} disabled={disabled || !open} press={() => open?.()} />
-        {!props.document && <Notice text="This entry requires an authorized configuration page." />}
+        {!props.document && <Notice text={t('fields:pageRequired')} />}
       </>;
     }
     default: {
       const unsupported: never = field.kind;
-      return <Notice label={label} text={'Unsupported field kind: ' + unsupported} error />;
+      return <Notice label={label} text={t('fields:unsupported', { kind: unsupported })} error />;
     }
   }
 }
@@ -234,14 +252,14 @@ export function SchemaFields({ controls, schema, sectionId, locale, scope, busy,
         const value = Object.hasOwn(values, field.id) ? values[field.id] : field.defaultValue;
         const disabled = busy || !isUiFieldEnabled(field, values) || (isInputField(field) && actions.canEdit?.(field.id) === false);
         const description = text(field.descriptionKey, field.description ?? '');
-        const issue = value !== undefined && value !== '' && fieldValueError(field, value);
+        const issue = value !== undefined && value !== '' && fieldValueIssue(field, value);
         return <Group key={field.id}>
           <SchemaField {...actions} controls={controls} field={field} value={value} scope={scope} label={label} description={description}
             confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label)} disabled={disabled}
             choices={(field.options ?? []).map(option => ({ ...option, label: text(option.labelKey, option.label) }))}
             set={next => { if (!disabled) change(field.id, next); }} />
           {!!description && field.kind !== 'status-card' && field.kind !== 'switch' && <Notice text={description} />}
-          {!!issue && <Notice text={issue} error />}
+          {!!issue && <Notice text={issueMessage(field, issue)} error />}
         </Group>;
       })}
     </Group>)}</>;

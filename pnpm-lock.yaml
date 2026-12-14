@@ -222,6 +222,9 @@ importers:
       '@mediamanager/host-core':
         specifier: workspace:*
         version: link:../host-core
+      '@mediamanager/i18n':
+        specifier: workspace:*
+        version: link:../i18n
       '@mediamanager/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk

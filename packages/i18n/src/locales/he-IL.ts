@@ -4,6 +4,7 @@ import catalog from '../he-IL/catalog.json' with { type: 'json' };
 import common from '../he-IL/common.json' with { type: 'json' };
 import danmaku from '../he-IL/danmaku.json' with { type: 'json' };
 import errors from '../he-IL/errors.json' with { type: 'json' };
+import fields from '../he-IL/fields.json' with { type: 'json' };
 import home from '../he-IL/home.json' with { type: 'json' };
 import library from '../he-IL/library.json' with { type: 'json' };
 import player from '../he-IL/player.json' with { type: 'json' };
@@ -11,4 +12,4 @@ import reader from '../he-IL/reader.json' with { type: 'json' };
 import vr from '../he-IL/vr.json' with { type: 'json' };
 import workspace from '../he-IL/workspace.json' with { type: 'json' };
 
-export default { admin, catalog, common, danmaku, errors, home, library, player, reader, vr, workspace } satisfies typeof english;
+export default { admin, catalog, common, danmaku, errors, fields, home, library, player, reader, vr, workspace } satisfies typeof english;

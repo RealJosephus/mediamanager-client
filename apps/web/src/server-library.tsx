@@ -1,3 +1,4 @@
+import { schemaError } from '@mediamanager/app-state/schema-fields';
 import { pluginLabel } from '@mediamanager/i18n';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
@@ -16,7 +17,7 @@ import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state
 import { formatPlaybackTime, preferredTracks, type MessageKey } from '@mediamanager/i18n';
 import { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
-import { pluginInputValues, schemaInputError } from '@mediamanager/plugin-sdk';
+import { pluginInputValues } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -542,7 +543,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   function connectSource(withCode = false) {
     if (!selectedPlugin) return;
-    const issue = withCode ? undefined : schemaInputError(selectedPlugin.uiSchema, fieldValues);
+    const issue = withCode ? undefined : schemaError(selectedPlugin.uiSchema, fieldValues);
     setFieldError(issue);
     if (issue) return;
     void run(async active => {

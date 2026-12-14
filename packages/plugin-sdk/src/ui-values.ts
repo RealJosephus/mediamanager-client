@@ -54,59 +54,95 @@ export function validRuleText(text: string, format: UiSchemaField['ruleFormat'])
   } catch { return false; }
 }
 
-export function fieldValueError(field: UiSchemaField, value: unknown): string | undefined {
+const validationMessages = {
+  required: 'A value is required.',
+  text: 'Enter text.',
+  url: 'Enter a valid URL.',
+  number: 'Enter a finite number.',
+  boolean: 'Choose on or off.',
+  select: 'Choose a listed option.',
+  multiselect: 'Choose listed options.',
+  atLeastOne: 'Choose at least one option.',
+  listedDirectory: 'Choose a listed directory.',
+  missingKey: 'Enter a key for every entry.',
+  emptyTable: 'Add at least one entry.',
+  invalidPaths: 'Invalid path rules.',
+  emptyRules: 'Add at least one rule.',
+  uniquePath: 'Enter a unique absolute path prefix for every rule.',
+  missingRule: 'Choose a value for every rule.',
+  regex: 'Enter one valid regular expression per line.',
+  json: 'Enter a valid JSON document.',
+} as const;
+
+export type FieldValueIssue = keyof typeof validationMessages | 'minimum' | 'maximum' | 'increment';
+
+function validationMessage(field: UiSchemaField, issue: FieldValueIssue) {
+  switch (issue) {
+    case 'minimum': return 'Minimum value is ' + field.min + '.';
+    case 'maximum': return 'Maximum value is ' + field.max + '.';
+    case 'increment': return 'Use increments of ' + field.step + '.';
+    default: return validationMessages[issue];
+  }
+}
+
+export function fieldValueError(field: UiSchemaField, value: unknown) {
+  const issue = fieldValueIssue(field, value);
+  return issue && validationMessage(field, issue);
+}
+
+export function fieldValueIssue(field: UiSchemaField, value: unknown): FieldValueIssue | undefined {
   if (!isInputField(field)) return;
-  if (value === undefined) return field.required ? 'A value is required.' : undefined;
+  if (value === undefined) return field.required ? 'required' : undefined;
   if (value === '' && ['text', 'secret', 'number', 'directory-picker', 'rule-io'].includes(field.kind))
-    return field.required ? 'A value is required.' : undefined;
+    return field.required ? 'required' : undefined;
   const allowed = (item: string) => field.options?.some(option => option.value === item && !option.disabled);
   switch (field.kind) {
     case 'text': case 'secret':
-      if (typeof value !== 'string') return 'Enter text.';
+      if (typeof value !== 'string') return 'text';
       if (field.format === 'url') {
-        try { new URL(value); } catch { return 'Enter a valid URL.'; }
+        try { new URL(value); } catch { return 'url'; }
       }
       break;
     case 'number': {
-      if (typeof value !== 'number' || !Number.isFinite(value)) return 'Enter a finite number.';
-      if (field.min !== undefined && value < field.min) return 'Minimum value is ' + field.min + '.';
-      if (field.max !== undefined && value > field.max) return 'Maximum value is ' + field.max + '.';
+      if (typeof value !== 'number' || !Number.isFinite(value)) return 'number';
+      if (field.min !== undefined && value < field.min) return 'minimum';
+      if (field.max !== undefined && value > field.max) return 'maximum';
       if (field.step) {
         const steps = (value - (field.min ?? 0)) / field.step;
-        if (Math.abs(steps - Math.round(steps)) > 1e-8) return 'Use increments of ' + field.step + '.';
+        if (Math.abs(steps - Math.round(steps)) > 1e-8) return 'increment';
       }
       break;
     }
-    case 'switch': if (typeof value !== 'boolean') return 'Choose on or off.'; break;
-    case 'select': if (typeof value !== 'string' || !allowed(value)) return 'Choose a listed option.'; break;
+    case 'switch': if (typeof value !== 'boolean') return 'boolean'; break;
+    case 'select': if (typeof value !== 'string' || !allowed(value)) return 'select'; break;
     case 'multiselect':
-      if (!Array.isArray(value) || !value.every(allowed) || new Set(value).size !== value.length) return 'Choose listed options.';
-      if (field.required && !value.length) return 'Choose at least one option.';
+      if (!Array.isArray(value) || !value.every(allowed) || new Set(value).size !== value.length) return 'multiselect';
+      if (field.required && !value.length) return 'atLeastOne';
       break;
     case 'directory-picker':
-      if (typeof value !== 'string' || (field.options?.length && !allowed(value))) return 'Choose a listed directory.';
+      if (typeof value !== 'string' || (field.options?.length && !allowed(value))) return 'listedDirectory';
       break;
     case 'key-value-table':
-      if (!isStringMap(value) || Object.keys(value).some(key => !key.trim())) return 'Enter a key for every entry.';
-      if (field.required && !Object.keys(value).length) return 'Add at least one entry.';
+      if (!isStringMap(value) || Object.keys(value).some(key => !key.trim())) return 'missingKey';
+      if (field.required && !Object.keys(value).length) return 'emptyTable';
       break;
     case 'path-rules': {
-      if (!isPathRuleList(value)) return 'Invalid path rules.';
-      if (field.required && !value.length) return 'Add at least one rule.';
+      if (!isPathRuleList(value)) return 'invalidPaths';
+      if (field.required && !value.length) return 'emptyRules';
       const prefixes = new Set<string>();
       for (const row of value) {
         const parts = row.path.split('/').filter(Boolean);
         const prefix = parts.join('/');
         if (!row.path.startsWith('/') || row.path.includes('\\') || parts.some(p => p === '.' || p === '..') || prefixes.has(prefix))
-          return 'Enter a unique absolute path prefix for every rule.';
-        if (!row.value || (field.options?.length && !allowed(row.value))) return 'Choose a value for every rule.';
+          return 'uniquePath';
+        if (!row.value || (field.options?.length && !allowed(row.value))) return 'missingRule';
         prefixes.add(prefix);
       }
       break;
     }
     case 'rule-io':
       if (typeof value !== 'string' || !validRuleText(value, field.ruleFormat))
-        return field.ruleFormat === 'regex' ? 'Enter one valid regular expression per line.' : 'Enter a valid JSON document.';
+        return field.ruleFormat === 'regex' ? 'regex' : 'json';
       break;
   }
 }
@@ -155,10 +191,11 @@ export function restoreSchemaValues(schema: UiSchemaDocument | undefined, saved:
   return values;
 }
 
-export function schemaInputError(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
+export function schemaInputError(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues,
+  describe?: (field: UiSchemaField, issue: FieldValueIssue) => string) {
   for (const field of visibleInputs(schema, values)) {
-    const error = fieldValueError(field, Object.prototype.hasOwnProperty.call(values, field.id) ? values[field.id] : undefined);
-    if (error) return field.label + ' — ' + error;
+    const issue = fieldValueIssue(field, Object.prototype.hasOwnProperty.call(values, field.id) ? values[field.id] : undefined);
+    if (issue) return describe ? describe(field, issue) : field.label + ' — ' + validationMessage(field, issue);
   }
 }
 
