@@ -1006,6 +1006,40 @@ test('a paused software picture follows rotation and keeps plain captions above 
   assert.deepEqual(errors, []);
 });
 
+test('switches subtitles without jumping to the next keyframe in a Matroska file without cues', { timeout: 45000 }, async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', hasTouch: true, viewport: { width: 390, height: 844 } });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const buffer = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=12:d=24',
+    '-f', 'srt', '-i', 'pipe:0', '-map', '0:v', '-map', '1:s', '-map', '1:s',
+    '-c:v', 'libx264', '-g', '120', '-preset', 'ultrafast', '-c:s', 'srt', '-disposition:s:0', 'default',
+    '-metadata:s:s:0', 'title=Main', '-metadata:s:s:1', 'title=Translation', '-cluster_time_limit', '350',
+    '-f', 'matroska', '-'], { maxBuffer: 8 * 1024 * 1024, input: '1\n00:00:00,000 --> 00:00:23,000\nNightfall\n\n' });
+  await page.getByLabel('Media files').setInputFiles({ name: 'Evening.mkv', mimeType: 'video/x-matroska', buffer });
+  const control = name => page.getByRole('button', { name, exact: true });
+  await control('Start playback').tap();
+  // The pipe muxer has neither a final duration nor a seekable UI range.
+  const position = () => page.evaluate(() => Number(AVPlayer.Instances[0].currentTime));
+  await page.waitForFunction(() => Number(window.AVPlayer?.Instances[0]?.currentTime) >= 1500);
+  await control('Pause').tap();
+  await control('Play').waitFor();
+  const before = await position();
+  await control('Audio and subtitles').tap();
+  const drawer = page.locator('[data-player-drawer=open]');
+  assert.ok((await drawer.boundingBox()).y >= await page.locator('.stage').evaluate(node => node.getBoundingClientRect().bottom));
+  await control('Subtitle track Main').tap();
+  await page.getByRole('option', { name: 'Translation', exact: true }).tap();
+  await control('Subtitle track Translation').waitFor();
+  await control('Play').waitFor();
+  const after = await position();
+  assert.ok(Math.abs(after - before) < 250, 'Paused time moved from ' + before + ' to ' + after);
+  await page.locator('.ASS-dialogue').filter({ hasText: 'Nightfall' }).first().waitFor();
+});
+
 test('disambiguates touch playback, lock, immersion and window gestures on a phone', { timeout: 60000 }, async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -1079,8 +1113,7 @@ test('disambiguates touch playback, lock, immersion and window gestures on a pho
   await control('Play').waitFor();
   await page.locator('.playback-flash[data-action=pause]').waitFor();
   assert.equal(await page.locator('.playback-flash').evaluate(node => {
-    const box = node.getBoundingClientRect();
-    return box.width === box.height && getComputedStyle(node).pointerEvents === 'none';
+    return node.offsetWidth >= 48 && node.offsetWidth === node.offsetHeight && getComputedStyle(node).pointerEvents === 'none';
   }), true);
   assert.equal(await page.evaluate(() => window.full), true, 'Touch double tap must only toggle playback');
   await tap(210);

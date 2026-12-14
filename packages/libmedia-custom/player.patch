@@ -78,11 +78,12 @@
  }
  
  export default class IMatroskaFormat extends IFormat {
-@@ -113,11 +115,41 @@
+@@ -113,14 +115,46 @@
  
    private context: MatroskaContext
    private seekSubtitles: IndexedSubtitle[] = []
 +  private previewPackets?: Map<string, Uint8Array>
++  private videoKeyClusters = new Map<number, Map<int64, int64>>()
  
    private blockReader: BufferReader
  
@@ -120,10 +121,21 @@
    }
  
    public init(formatContext: AVIFormatContext): void {
-@@ -930,6 +962,15 @@
++    this.videoKeyClusters.clear()
+     if (formatContext.ioReader) {
+       formatContext.ioReader.setEndian(true)
+     }
+@@ -930,6 +964,22 @@
  
        addAVPacketData(avpacket, data, size)
  
++      if (isKey && i === 0 && track.type === MATROSKATrackType.VIDEO
++        && !this.context.cues?.entry?.length && (formatContext.ioReader.flags & IOFlags.SEEKABLE)) {
++        let keys = this.videoKeyClusters.get(stream.index)
++        if (!keys) this.videoKeyClusters.set(stream.index, keys = new Map())
++        keys.set(blockTime * static_cast<int64>(this.context.info.timestampScale) / 1000n, cluster.pos)
++      }
++
 +      if (this.options.collectCuePreviews && isKey && i === 0 && track.type === MATROSKATrackType.VIDEO
 +        && this.context.cues?.entry?.length && size <= 512 * 1024) {
 +        const key = stream.index + '/' + (Number(blockTime) * this.context.info.timestampScale / 1e9)
@@ -136,7 +148,7 @@
        if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_VIDEO) {
          avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
          avpacket.dts = pts
-@@ -1081,6 +1122,8 @@
+@@ -1081,6 +1131,8 @@
        || id === EBMLId.INFO
        || id === EBMLId.TRACKS
        || id === EBMLId.SEEK_HEAD
@@ -145,6 +157,24 @@
      ) {
        await formatContext.ioReader.skip(static_cast<int32>(length))
        return this.readAVPacket_(formatContext, avpacket)
+@@ -1256,6 +1308,17 @@
+     }
+ 
++    // A plain cluster boundary can start with a dependent frame. A subtitle
++    // refresh at that position would discard pictures until the next GOP.
++    const keys = this.videoKeyClusters.get(stream.index)
++    if (pos === NOPTS_VALUE_BIGINT && keys) {
++      let best = NOPTS_VALUE_BIGINT
++      for (const [time, offset] of keys) {
++        if (time > pts || time <= best) continue
++        best = time
++        pos = offset
++      }
++    }
+     if (pos === NOPTS_VALUE_BIGINT && this.context.clusterIndexes.length) {
+       for (let i = 0; i < this.context.clusterIndexes.length; i++) {
+         const time = this.context.clusterIndexes[i].time * static_cast<int64>(this.context.info.timestampScale) / 1000n
+         if (time > pts) {
 --- a/packages/avpipeline/src/DemuxPipeline.ts
 +++ b/packages/avpipeline/src/DemuxPipeline.ts
 @@ -111,6 +111,7 @@
