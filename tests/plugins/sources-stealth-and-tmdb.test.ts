@@ -226,7 +226,7 @@ test('source-emby normalizes /emby/ base paths and identifies MediaManager', asy
   assert.equal(seen[1]?.tokenHeader, token);
 });
 
-test('Emby playback rejection stops before any media read, proxy ticket or session report', async () => {
+for (const code of ['PlanLimitExceeded', 'RateLimitExceeded']) test('Emby ' + code + ' stops before any media read, proxy ticket or session report', async () => {
   const calls: string[] = [];
   const emby = await connectEmby({
     address: 'https://library.example', username: 'viewer', password: '', deviceId: 'player',
@@ -237,7 +237,7 @@ test('Emby playback rejection stops before any media read, proxy ticket or sessi
         return Response.json({ AccessToken: 'session', User: { Id: '42', Policy: { EnableMediaPlayback: true } } });
       }
       if (pathname === '/emby/Items/77/PlaybackInfo') {
-        return Response.json({ ErrorCode: 'PlanLimitExceeded', MediaSources: [] });
+        return Response.json({ ErrorCode: code, MediaSources: [] });
       }
       return new Response(null, { status: 204 });
     },
@@ -251,6 +251,30 @@ test('Emby playback rejection stops before any media read, proxy ticket or sessi
   } finally { await emby.signOut(); }
   assert.deepEqual(calls, ['POST /emby/Users/AuthenticateByName', ...Array(3).fill('POST /emby/Items/77/PlaybackInfo'),
     'POST /emby/Sessions/Logout']);
+});
+
+test('Emby closes the allocated tuner when live opening returns a playback limit', async () => {
+  const calls: string[] = [];
+  const client = await connectEmby({
+    address: 'https://library.example', username: 'viewer', password: '', deviceId: 'player',
+    async transport(input) {
+      const { pathname, searchParams } = new URL(String(input));
+      calls.push(pathname);
+      if (pathname.endsWith('/AuthenticateByName')) return Response.json({ AccessToken: 'session', User: { Id: '42' } });
+      if (pathname.endsWith('/PlaybackInfo')) return Response.json({
+        PlaySessionId: 'session', MediaSources: [{ RequiresOpening: true, OpenToken: 'temporary' }],
+      });
+      if (pathname.endsWith('/Open')) return Response.json({ ErrorCode: 'RateLimitExceeded',
+        MediaSource: { RequiresClosing: true, LiveStreamId: 'allocated' } });
+      if (pathname.endsWith('/Close')) assert.equal(searchParams.get('LiveStreamId'), 'allocated');
+      return new Response(null, { status: 204 });
+    },
+  });
+  try {
+    await assert.rejects(client.liveTv!.prepareLiveChannel('77', embyTypes, true), /^Error: playback-limit$/);
+  } finally { await client.signOut(); }
+  assert.deepEqual(calls, ['/emby/Users/AuthenticateByName', '/emby/Items/77/PlaybackInfo',
+    '/emby/LiveStreams/Open', '/emby/LiveStreams/Close', '/emby/Sessions/Logout']);
 });
 
 test('Emby Connect exchanges the confirmed PIN only at an address registered for the server', async t => {

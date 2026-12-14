@@ -298,7 +298,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
       method: 'POST', body: JSON.stringify({ DeviceProfile: deviceProfile }),
     });
     const info = await response.json();
-    if (info.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
+    if (info.ErrorCode === 'PlanLimitExceeded' || info.ErrorCode === 'RateLimitExceeded') throw new Error('playback-limit');
     return info;
   }
 
@@ -1349,16 +1349,18 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
         EnableDirectStream: 'true', MaxStreamingBitrate: String(options.MaxStreamingBitrate) }), {
       method: 'POST', body: JSON.stringify({ DeviceProfile }),
     })).json();
-    if (info.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
+    if (info.ErrorCode === 'PlanLimitExceeded' || info.ErrorCode === 'RateLimitExceeded') throw new Error('playback-limit');
     let source = info.MediaSources?.[0];
     try {
       const id = identifier(info.PlaySessionId);
       if (source?.RequiresOpening && !source.LiveStreamId) {
         if (typeof source.OpenToken !== 'string' || !source.OpenToken) throw new Error('response');
-        source = (await (await request('LiveStreams/Open' + '?' + new URLSearchParams({
+        const opened = await (await request('LiveStreams/Open' + '?' + new URLSearchParams({
           UserId: userId, ItemId: channelId, PlaySessionId: id, StartTimeTicks: '0', EnableDirectPlay: 'false' }), { method: 'POST', body: JSON.stringify({
           DeviceProfile, OpenToken: source.OpenToken,
-        }) })).json()).MediaSource;
+        }) })).json();
+        source = opened.MediaSource;
+        if (opened.ErrorCode === 'PlanLimitExceeded' || opened.ErrorCode === 'RateLimitExceeded') throw new Error('playback-limit');
       }
       if (!source || (source.RequiresClosing && !source.LiveStreamId)) throw new Error('response');
       const sourceId = identifier(source.Id);
