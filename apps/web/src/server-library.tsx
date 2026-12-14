@@ -5,6 +5,7 @@ import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sy
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { LibraryPlaylists } from './library-playlists';
 import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
+import { accessibleMediaSlots } from '@mediamanager/host-core';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { Icon } from './transport';
 import { Modal } from './modal';
@@ -211,8 +212,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     details: (id, slotId) => origin.call('details', id, undefined, slotId),
     search: (term, offset, slotId, seriesId) => origin.call('searchSyncItems', slotId, term, offset, seriesId),
   }) : undefined, [origin]);
-  const sync = useRoomSession(syncApi, slots.filter(slot => slot.enabled && slot.playable && !slot.isApiKeyAdmin
-    && !unavailable.includes(slot.slotId) && slot.capabilities.includes('syncPlay')));
+  const access = { slots, unavailable, locked: locks.locked };
+  const accessible = accessibleMediaSlots(access);
+  const sync = useRoomSession(syncApi, accessible.filter(slot => slot.capabilities.includes('syncPlay')));
   const { slot: groupSlot, available: groupSlots, state: syncState } = sync;
   const groupSlotId = sync.visible ? groupSlot?.slotId : undefined;
   const group = syncState?.group, groupPlaying = !!syncState?.playback;
@@ -247,6 +249,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     return () => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', suspend); };
   }, [sensitive, suspend]);
   function applyOverview(saved: ConnectionOverview) {
+    const downloads = accessibleMediaSlots(saved, 'downloads');
+    setDownloadSlotId(id => downloads.some(slot => slot.slotId === id) ? id : undefined);
+    setLocalResult(value => downloads.some(slot => slot.slotId === value?.item.slotId) ? value : undefined);
     setLocks({ locked: saved.locked, protectedSlots: saved.protectedSlots });
     setSlots(saved.slots);
     setPreferredSlotId(saved.preferredSlotId);
@@ -309,7 +314,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         applyOverview(saved);
         if (restore) { returnHome(); setRevision(value => value + 1); }
         if (!saved.slots.some(slot => slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('music'))) setMusicOpen(false);
-        setDownloadSlotId(id => saved.slots.some(slot => slot.slotId === id) ? id : undefined);
         setMovie(current => current?.slotId && !saved.slots.some(slot => slot.slotId === current.slotId) ? undefined : current);
         setCanStoreDownloads(canDownload);
         if (!saved.slots.length) {
@@ -322,9 +326,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           return;
         }
         if (!needsCatalog) return;
-        const media = saved.slots.filter(slot => !slot.isApiKeyAdmin);
         if (canDownload && !navigator.onLine) {
-          const eligible = media.filter(slot => !saved.locked?.includes(slot.slotId) && slot.enabled && slot.userId && slot.playable && slot.capabilities.includes('offlineDownload'));
+          const eligible = accessibleMediaSlots(saved, 'downloads');
           if (eligible.length) {
             setDownloadSlotId((eligible.find(slot => slot.slotId === saved.activeSlotId) ?? eligible[0])!.slotId);
             return;
@@ -908,14 +911,14 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     : section === 'nextUp' ? 'library:backToNextUp' : 'library:back';
   const detailEpisodeCode = movie && movie.type === 'episode' ? formatEpisodeTag(t, movie) : '';
   const hasPlayableSlot = !discovery && mediaSlots.some(slot => slot.playable);
-  const accessible = mediaSlots.filter(slot => !profile.isLocked(slot.slotId));
-  const readerSlots = accessible.filter(slot => slot.playable && slot.capabilities.includes('reader'));
-  const photoSlots = accessible.filter(slot => slot.playable && slot.capabilities.includes('photos'));
-  const downloadSlots = canStoreDownloads ? accessible.filter(slot => slot.enabled && slot.userId && slot.playable && slot.capabilities.includes('offlineDownload')) : [];
+  const hasPersonalFeed = !discovery && accessible.some(slot => slot.slotId === activeSlotId);
+  const readerSlots = accessible.filter(slot => slot.capabilities.includes('reader'));
+  const photoSlots = accessible.filter(slot => slot.capabilities.includes('photos'));
+  const downloadSlots = canStoreDownloads ? accessibleMediaSlots(access, 'downloads') : [];
   const downloadSlot = downloadSlots.find(slot => slot.slotId === downloadSlotId);
-  const download = movie && downloadSlots.some(slot => slot.slotId === movie.slotId) ? downloadableEdition(movie) : undefined;
-  const liveSlots = accessible.filter(slot => slot.playable && slot.capabilities.includes('liveTvDvr'));
-  const musicSlots = accessible.filter(slot => slot.enabled && slot.playable && slot.capabilities.includes('music'));
+  const download = movie && downloadSlots.some(slot => slot.slotId === movie.slotId && !unavailable.includes(slot.slotId)) ? downloadableEdition(movie) : undefined;
+  const liveSlots = accessible.filter(slot => slot.capabilities.includes('liveTvDvr'));
+  const musicSlots = accessible.filter(slot => slot.capabilities.includes('music'));
   const showMergedList = !!mergedPage && mergedView;
 
   const pluginTogglePanel = plugins.length > 0 && <section className="sources-panel" aria-label={t('library:installedPlugins')}>
@@ -1033,9 +1036,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const tools = <div className="library-nav">
     {mediaSlots.length > 0 && <>
       <button className="secondary" disabled={busy} onClick={() => browseMovies(search, 0, false)}>{t('library:allMovies')}</button>
-      {hasPlayableSlot && <button className="secondary" disabled={busy} onClick={() => browseMovies(search, 0, true)}>{t('library:continueWatching')}</button>}
+      {hasPersonalFeed && <button className="secondary" disabled={busy} onClick={() => browseMovies(search, 0, true)}>{t('library:continueWatching')}</button>}
       <button className="secondary" disabled={busy} onClick={() => browseShows(seriesSearch, 0)}>{t('library:shows')}</button>
-      {hasPlayableSlot && <button className="secondary" disabled={busy} onClick={() => browseNextUp(0)}>{t('library:nextUp')}</button>}
+      {hasPersonalFeed && <button className="secondary" disabled={busy} onClick={() => browseNextUp(0)}>{t('library:nextUp')}</button>}
     </>}
     {home.accounts.filter(row => row.model.playlists).map(({ slot }) => <button key={slot.slotId} className="secondary"
       disabled={busy} onClick={() => lists.push({ slot: slot.slotId })}>

@@ -341,10 +341,10 @@ export function ClientSettingsModal({
                             {t('library:removeSource')}
                           </button>
                         </div>
-                        {!profile.isLocked(slot.slotId) && (!playback || playback.supportsMatroskaWindows) && slot.capabilities.includes('externalMatroskaProxy') && (
+                        {!unavailable.includes(slot.slotId) && !profile.isLocked(slot.slotId) && (!playback || playback.supportsMatroskaWindows) && slot.capabilities.includes('externalMatroskaProxy') && (
                           <ProfileProxySettings source={source} slotId={slot.slotId} busy={busy} />
                         )}
-                        {slot.playable && slot.capabilities.includes('approveDeviceSignIn') && (
+                        {slot.playable && !unavailable.includes(slot.slotId) && !profile.isLocked(slot.slotId) && slot.capabilities.includes('approveDeviceSignIn') && (
                           <ApproveDeviceCode busy={busy} approve={code => source.call('approveDeviceSignIn', slot.slotId, code)} />
                         )}
                       </li>

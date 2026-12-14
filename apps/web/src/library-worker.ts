@@ -5,6 +5,7 @@ import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-fi
 import { createVideoShaderCatalog, type ShaderBackend } from '@mediamanager/host-core/video-shaders';
 import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferences';
 import { createLibraryHub } from '@mediamanager/app-state/library';
+import { accessibleMediaSlots } from '@mediamanager/host-core';
 import type { LibraryRequest } from './library-source';
 import { playbackPluginStorage } from '@mediamanager/sqlite-engine';
 import { openWebMediaStore } from './web-sqlite';
@@ -95,10 +96,8 @@ async function execute(command: LibraryRequest) {
   async function offline(slotId: string) {
     const manager = native ?? downloads;
     if (!manager) throw new Error('unsupported');
-    const { slots, locked } = await hub.connectionOverview();
-    if (locked?.includes(slotId)) throw new Error('forbidden');
-    if (!slots.some(slot => slot.slotId === slotId && slot.enabled && slot.userId && slot.playable && !slot.isApiKeyAdmin
-      && slot.capabilities.includes('offlineDownload'))) throw new Error('forbidden');
+    const eligible = accessibleMediaSlots(await hub.connectionOverview(), 'downloads');
+    if (!eligible.some(slot => slot.slotId === slotId)) throw new Error('forbidden');
     return manager;
   }
   switch (command.method) {

@@ -25,7 +25,7 @@ import { FlashList } from '@shopify/flash-list';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { preferredTracks } from '@mediamanager/i18n';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
-import type { ConnectionSlot } from '@mediamanager/host-core';
+import { accessibleMediaSlots, type ConnectionSlot } from '@mediamanager/host-core';
 import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
@@ -181,27 +181,26 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (AppState.currentState === 'background') suspend();
     return () => subscription.remove();
   }, [sensitive, suspend]);
-  const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin && !profile.isLocked(slot.slotId));
+  const originSlots = overview ? accessibleMediaSlots(overview) : [];
   const syncApi = useMemo<SyncLibraryView | undefined>(() => hub ? ({
     open: id => openTvGroup(hub, id), details: (id, slotId) => hub.details(id, undefined, slotId),
     search: (term, offset, slotId, seriesId) => hub.searchSyncItems(slotId, term, offset, seriesId),
   }) : undefined, [hub]);
-  const sync = useRoomSession(syncApi, originSlots.filter(slot => slot.enabled && !overview?.unavailable.includes(slot.slotId)
-    && slot.capabilities.includes('syncPlay')));
+  const sync = useRoomSession(syncApi, originSlots.filter(slot => slot.capabilities.includes('syncPlay')));
   const { slot: groupSlot, available: groupSlots, state: syncState } = sync;
   const group = syncState?.group, groupPlaying = !!syncState?.playback;
   const groupLabel = group ? t('library:groupStatus', { name: group.name, count: group.participants.length })
     : sync.canRejoin ? t('library:groupRejoin') : syncState?.rejoinId ? t('library:groupDisconnected') : undefined;
   const sourceSlot = overview?.landing === 'discovery' ? undefined :
-    originSlots.find(slot => slot.slotId === (scope || overview?.activeSlotId)) ?? originSlots[0];
+    originSlots.find(slot => slot.slotId === (scope || overview?.activeSlotId)) ?? (scope ? undefined : originSlots[0]);
   const home = useLibraryHome(hub, overview ?? { slots: [], unavailable: [], merged: false },
     { television: true, locale: locales.uiLocale }, String(revision));
   const lists = useListNavigation(home);
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
   const liveSlots = originSlots.filter(slot => slot.capabilities.includes('liveTvDvr'));
-  const musicSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('music'));
-  const readerSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('reader'));
-  const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
+  const musicSlots = originSlots.filter(slot => slot.capabilities.includes('music'));
+  const readerSlots = originSlots.filter(slot => slot.capabilities.includes('reader'));
+  const adminSlot = slots.find(slot => slot.slotId === adminSlotId && !overview?.unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin'));
   const occupied = musicPriority.occupied || !!player || !!receiver;
   const expanded = musicOpen && musicSlots.length > 0 && !occupied;
   type FocusButton = PressableInstance & { requestTVFocus?(): void };
@@ -225,8 +224,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }, [expanded, occupied, sync.visible]);
 
   async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number, cursor?: MergedBrowseCursor): Promise<Catalog> {
+    if (!slotId && (kind === 'next' || kind === 'resume')) return { entries: [], next: null };
     if (kind === 'next') {
-      const { entries, next } = await target.nextUp(offset, slotId || undefined);
+      const { entries, next } = await target.nextUp(offset, slotId);
       return { next, entries: entries.map(entry => ({ key: `${slotId}:${entry.id}`, id: entry.id, kind: 'episode',
         title: `${entry.seriesName} · ${entry.title}`, slotId: slotId || undefined })) };
     }
@@ -925,7 +925,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
               applySlots(result);
             })} />
           </View>
-          {slot.playable && slot.capabilities.includes('approveDeviceSignIn')
+          {originSlots.some(origin => origin.slotId === slot.slotId) && slot.capabilities.includes('approveDeviceSignIn')
             && <ApproveDeviceCode approve={code => hub.approveDeviceSignIn(slot.slotId, code)} />}
           {destinations.filter(item => item.originSlotId === slot.slotId).map(item => <View className="gap-2" key={item.originSlotId}>
             <Text className="text-ink text-lg">{t('library:watchSyncTo')}</Text>

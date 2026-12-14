@@ -1,9 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot,
+  accessibleMediaSlots, canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot,
   mergeCatalogEntries, resolveCardPresentation, resolveDetailTarget, resolveStreamDeliveryRoute, sortByLatestRelease,
 } from '../../packages/host-core/src/index.ts';
+
+test('only profiles with verified access can expose downloads when a PIN provider fails to restore', () => {
+  const plain = createConnectionSlot({
+    slotId: 'offline', pluginId: 'archive', serverId: 's1', serverName: 'Server', userId: 'u1', deviceId: 'tablet',
+    capabilities: ['playback', 'offlineDownload'],
+  });
+  const protectedSlot = createConnectionSlot({
+    ...plain, slotId: 'pin', userId: 'u2', capabilities: [...plain.capabilities, 'profileLock'],
+  });
+  const slots = [plain, protectedSlot,
+    createConnectionSlot({ ...plain, slotId: 'stream', capabilities: ['playback'] }),
+    createConnectionSlot({ ...plain, slotId: 'guest', userId: undefined }),
+    createConnectionSlot({ ...plain, slotId: 'disabled', enabled: false }),
+    createConnectionSlot({ ...plain, slotId: 'admin', accountKind: 'admin-api-key' }),
+    createConnectionSlot({ ...plain, slotId: 'metadata', playable: false })];
+  const scope = { slots, unavailable: ['offline', 'pin'] };
+  assert.deepEqual(accessibleMediaSlots(scope).map(slot => slot.slotId), ['stream', 'guest']);
+  assert.deepEqual(accessibleMediaSlots(scope, 'downloads'), [plain]);
+  const restored = { slots, unavailable: [] };
+  assert.deepEqual(accessibleMediaSlots({ ...restored, locked: ['pin'] }, 'downloads'), [plain]);
+  assert.deepEqual(accessibleMediaSlots({ ...restored, locked: ['pin'] }).map(slot => slot.slotId), ['offline', 'stream', 'guest']);
+  assert.deepEqual(accessibleMediaSlots(restored, 'downloads'), [plain, protectedSlot]);
+});
 
 test('enforces capability-driven cross-source sync, single-stream reporting, and admin API-key isolation', () => {
   const syncHubSlot = createConnectionSlot({

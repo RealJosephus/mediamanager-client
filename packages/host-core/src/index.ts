@@ -52,6 +52,22 @@ export function isPersonalMediaSlot(slot: ConnectionSlot): boolean {
   return slot.enabled && slot.playable && !slot.isApiKeyAdmin;
 }
 
+/** Unavailable accounts stay visible for recovery, but cannot provide live services. */
+export function accessibleMediaSlots(scope: {
+  slots: readonly ConnectionSlot[];
+  unavailable: readonly string[];
+  locked?: readonly string[];
+}, purpose: 'online' | 'downloads' = 'online'): ConnectionSlot[] {
+  return scope.slots.filter(slot => {
+    if (!isPersonalMediaSlot(slot) || scope.locked?.includes(slot.slotId)) return false;
+    const available = !scope.unavailable.includes(slot.slotId);
+    if (purpose === 'online') return available;
+    // A failed restore cannot attest to a PIN-capable profile's lock state.
+    return !!slot.userId && slot.capabilities.includes('offlineDownload')
+      && (available || !slot.capabilities.includes('profileLock'));
+  });
+}
+
 /**
  * Enforce the single-stream reporting boundary: playback events may ONLY be reported to the
  * single playable server slot currently serving the active media stream.
