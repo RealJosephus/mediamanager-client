@@ -1,7 +1,7 @@
 // @ts-check
 import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
-import { videoLibrary } from '../video-library.mjs';
+import { episodeOrder, videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
@@ -494,6 +494,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     return {
       id: item.Id,
       type: item.Type === 'Series' ? 'series' : item.Type === 'Episode' ? 'episode' : 'movie',
+      episodeOrder: item.Type === 'Series' ? episodeOrder(item) : undefined,
       title: item.Name,
       year: Number.isInteger(item.ProductionYear) ? /** @type {number} */ (item.ProductionYear) : undefined,
       premiereDate: typeof item.PremiereDate === 'string' ? item.PremiereDate : undefined,

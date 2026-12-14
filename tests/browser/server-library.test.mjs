@@ -1782,7 +1782,9 @@ test('changes the server for a merged series before selecting an episode', async
     if (!account) return res.writeHead(401).end();
     const { user, name, season, number, title, end } = account;
     const items = '/Users/' + user + '/Items';
-    const show = { Id: series, Name: 'Studio ' + name, Type: 'Series', Overview: name + ' schedule.', ProviderIds: { Tvdb: '123' } };
+    const show = { Id: series, Name: 'Studio ' + name, Type: 'Series', Overview: name + ' schedule.',
+      DisplayOrder: number === 1 ? 'originalAirDate' : 'dvd',
+      ProviderIds: { Tvdb: '123', ...number === 5 && { TmdbEpisodeGroup: 'arc-five' } } };
     if (url.pathname === items && url.searchParams.get('IncludeItemTypes') === 'Series') return json({ Items: [show], TotalRecordCount: 1 });
     if (url.pathname === items + '/' + series) return json(show);
     if (url.pathname === '/Shows/' + series + '/Seasons') return json({ Items: [
@@ -1824,7 +1826,7 @@ test('changes the server for a merged series before selecting an episode', async
   assert.equal(await cards.count(), 1);
   const source = page.getByRole('group', { name: 'Playback source', exact: true });
   for (const [step, account] of [accounts[0], accounts[1], accounts[0]].entries()) {
-    if (step) await chooseTrack(source, label(account.name));
+    if (step) await chooseTrack(source, label(account.name) + (account.number === 1 ? ' · Air date order' : ' · Episode group · arc-five'));
     await page.getByText(account.name + ' schedule.', { exact: true }).waitFor();
     await page.locator('.episode-list').getByRole('button', { name: new RegExp('^S' + account.number + 'E1' +
       (account.end ? '–2' : '') + ' · ' + account.title) }).waitFor();

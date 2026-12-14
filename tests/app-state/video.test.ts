@@ -136,6 +136,13 @@ test('switching episode order follows a unique external ID and the target editio
   assert.equal((await resolveEpisodeSource(client, movie, target)).movie, undefined);
   assert.deepEqual(requests.slice(3), [undefined, 'one', undefined, 'one']);
   const episode = { ...movie, providerIds: undefined };
+  rows = [conflicting];
+  const dvd = { ...target, episodeOrder: { kind: 'dvd' as const } };
+  const changedOrder = await resolveEpisodeSource(client, episode, dvd, { kind: 'absolute' });
+  assert.equal(changedOrder.movie, undefined);
+  assert.equal(changedOrder.episodes[0]?.id, conflicting.id);
+  assert.equal((await resolveEpisodeSource(client, movie, { ...target, episodeOrder: { kind: 'group', id: 'other' } },
+    { kind: 'group', id: 'mine' })).movie, undefined);
   const combined = { ...conflicting, episodeNumber: 2, episodeNumberEnd: 3, id: 'double' };
   rows = [combined];
   assert.equal((await resolveEpisodeSource(client, episode, target)).movie?.id, 'double');

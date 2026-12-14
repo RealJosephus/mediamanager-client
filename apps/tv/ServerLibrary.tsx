@@ -538,7 +538,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   function switchSource(target: MergedSourceRef) {
     if (!hub || operation.current) return;
     if (movie && movie.type === 'episode' && series?.alternatives) {
-      void run(() => resolveEpisodeSource(hub, movie, target), result => {
+      void run(() => resolveEpisodeSource(hub, movie, target, series.detail.episodeOrder), result => {
         setSeries({ ...series, detail: result.detail, seasonId: result.seasonId, episodes: result.episodes });
         setMovie(result.movie); selectEpisode(result.movie?.id);
       });

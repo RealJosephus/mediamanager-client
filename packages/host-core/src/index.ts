@@ -5,7 +5,7 @@ import {
   type CrossSourceWatchEvent, type DanmakuComment, type DanmakuFilterRule, type DanmakuFingerprint,
   type DanmakuMatch, type DanmakuPlugin, type HostCapability, type KeyValueBackend, type MediaDomain, type PluginManifest,
   type PluginSlot, type ProviderIds, type SourceAccountKind, type SourceDomainCapability, type SourcePlugin,
-  type SourcePluginConnectContext, type SourcePluginFieldValues, type SpatialDepthDescriptor,
+  type SourceEpisodeOrder, type SourcePluginConnectContext, type SourcePluginFieldValues, type SpatialDepthDescriptor,
   type SpatialDepthPlugin, type StreamDeliveryMode, type VideoMaskDescriptor, type VideoMaskPlugin,
   type VideoShaderPassDescriptor, type VideoShaderPlugin, type WebEngineController, type WorkspacePlugin,
   type PlaybackFilterPlugin, type VideoEdgeProfile, type WorkspaceSession,
@@ -76,6 +76,7 @@ export interface CatalogCandidate {
   domain: MediaDomain;
   playable: boolean;
   title: string;
+  episodeOrder?: SourceEpisodeOrder;
   titleLanguage?: string;
   overviewLanguage?: string;
   year?: number;

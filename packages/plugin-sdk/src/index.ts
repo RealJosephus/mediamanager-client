@@ -170,9 +170,15 @@ export interface SourceMediaVersion {
   bitrate?: number;
 }
 
+/** The actual episode layout of one server-side series record. */
+export type SourceEpisodeOrder =
+  | { kind: 'aired' | 'absolute' | 'dvd' | 'digital' | 'storyArc' | 'production' | 'tv' }
+  | { kind: 'group'; id: string };
+
 export interface SourceCatalogEntry {
   id: string;
   title: string;
+  episodeOrder?: SourceEpisodeOrder;
   /** BCP 47 tags for the text actually displayed, independent of audio and subtitles. */
   titleLanguage?: string;
   overviewLanguage?: string;
@@ -200,6 +206,7 @@ export interface SourceSeasonEntry extends SourceVideoArtwork {
 }
 
 export interface SourceSeriesDetail extends SourceVideoMetadata {
+  episodeOrder?: SourceEpisodeOrder;
   display?: import('./presentation.ts').SourceLibraryViewConfig['seriesDisplay'];
   episodeCount?: number;
   favorite?: boolean;

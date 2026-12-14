@@ -70,11 +70,20 @@ export function sourceLabels(sources: readonly Pick<MergedSourceRef, 'serverName
   return labels.map((name, index) => labels.indexOf(name) === labels.lastIndexOf(name) ? name :
     name + ' · ' + formatMeasurement(labels.slice(0, index + 1).filter(value => value === name).length, locale));
 }
+function orderLabel(order: LibrarySeries['episodeOrder']) {
+  if (!order) return;
+  if (order.kind === 'group') return message('library:orderGroup') + ' · ' + order.id;
+  const keys = { aired: 'library:orderAired', absolute: 'library:orderAbsolute', dvd: 'library:orderDvd',
+    digital: 'library:orderDigital', storyArc: 'library:orderStory', production: 'library:orderProduction', tv: 'library:orderTv' } as const;
+  const key = keys[order.kind];
+  return key && message(key);
+}
 export function playbackSourceChoices(sources: readonly MergedSourceRef[], item: LibraryMovie | LibrarySeries, locale?: string) {
   const itemId = 'type' in item && item.type === 'episode' ? item.seriesId ?? item.id : item.id;
   const labels = sourceLabels(sources, locale);
   const choices = sources.map((source, index) => ({
-    label: labels[index]!, value: JSON.stringify([source.slotId, source.itemId]), source,
+    label: [labels[index], orderLabel(source.episodeOrder)].filter(Boolean).join(' · '),
+    value: JSON.stringify([source.slotId, source.itemId]), source,
   }));
   const active = choices.filter(choice => choice.source.slotId === item.slotId);
   const selected = (active.find(choice => choice.source.itemId === itemId) ?? (active.length === 1 ? active[0] : undefined))?.value;
@@ -185,11 +194,12 @@ export interface EpisodeContext {
   episodes: readonly LibraryEpisode[];
   seasonId?: string;
 }
-function correspondingEpisode(movie: LibraryMovie, entries: readonly LibraryEpisode[]) {
+function correspondingEpisode(movie: LibraryMovie, entries: readonly LibraryEpisode[], sameOrder: boolean) {
   const ids = normalizeProviderIds(movie.providerIds);
   const available = entries.filter(entry => !entry.missing);
   const identified = available.filter(entry => providerIdsCompatible(ids, normalizeProviderIds(entry.providerIds)));
   if (identified.length) return identified.length === 1 ? identified[0] : undefined;
+  if (!sameOrder) return;
 
   // Numbering is local to the series. Never override a contradictory external ID.
   const candidates = available.filter(entry => {
@@ -214,14 +224,18 @@ function correspondingEpisode(movie: LibraryMovie, entries: readonly LibraryEpis
 }
 
 export async function resolveEpisodeSource(client: Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes' | 'details'>,
-  movie: LibraryMovie, target: MergedSourceRef): Promise<EpisodeContext & { movie?: LibraryMovie }> {
+  movie: LibraryMovie, target: MergedSourceRef, originOrder?: LibrarySeries['episodeOrder']): Promise<EpisodeContext & { movie?: LibraryMovie }> {
   const detail = await client.seriesSeasons(target.itemId, target.slotId);
+  const order = detail.episodeOrder ?? target.episodeOrder;
+  const sameOrder = !originOrder || !order || originOrder.kind === order.kind &&
+    (originOrder.kind !== 'group' || order.kind === 'group' && originOrder.id === order.id);
   const seasonFor = (number?: number) => number === undefined ? undefined : detail.seasons.find(item => item.number === number)?.id;
   const flat = detail.display === 'episodes';
   // Episode groups and absolute order may put the same episode in another season.
-  const requested = flat || Object.keys(normalizeProviderIds(movie.providerIds)).length ? undefined : seasonFor(movie.seasonNumber);
+  const requested = flat || Object.keys(normalizeProviderIds(movie.providerIds)).length ? undefined :
+    sameOrder ? seasonFor(movie.seasonNumber) : firstSeasonId(detail);
   const rows = await client.seasonEpisodes(detail.id, requested, target.slotId);
-  const match = correspondingEpisode(movie, rows);
+  const match = correspondingEpisode(movie, rows, sameOrder);
   const seasonId = flat ? undefined : detail.seasons.find(row => row.id === match?.seasonId)?.id ??
     seasonFor(match?.seasonNumber) ?? requested ?? firstSeasonId(detail);
   const episodes = seasonId === requested ? rows : await client.seasonEpisodes(detail.id, seasonId, target.slotId);

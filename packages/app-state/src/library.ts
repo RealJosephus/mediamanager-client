@@ -115,6 +115,7 @@ export interface MergedSourceRef {
   serverName: string;
   username?: string;
   title?: string;
+  episodeOrder?: SourceSeriesDetail['episodeOrder'];
   itemId: string;
   playable: boolean;
 }
@@ -1882,6 +1883,7 @@ export function createLibraryHub(
             domain,
             playable: runtime.slot.playable,
             title: entry.title,
+            episodeOrder: entry.episodeOrder,
             titleLanguage: entry.titleLanguage,
             overviewLanguage: entry.overviewLanguage,
             year: entry.year,
@@ -1919,6 +1921,7 @@ export function createLibraryHub(
             serverName: rt?.slot.serverName ?? source.slotId,
             username: rt?.slot.username,
             title: source.title,
+            ...source.episodeOrder && { episodeOrder: source.episodeOrder },
             itemId: source.itemId,
             playable: source.playable,
           };
@@ -2013,6 +2016,7 @@ export function createLibraryHub(
           domain: entry.domain,
           playable: true,
           title: item.title,
+          episodeOrder: item.episodeOrder,
           year: item.year,
           premiereDate: item.premiereDate,
           overview: item.overview,
@@ -2036,6 +2040,7 @@ export function createLibraryHub(
           serverName: rt?.slot.serverName ?? source.slotId,
           username: rt?.slot.username,
           title: source.title,
+          ...source.episodeOrder && { episodeOrder: source.episodeOrder },
           itemId: source.itemId,
           playable: true,
         };

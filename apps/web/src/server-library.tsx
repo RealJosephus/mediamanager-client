@@ -815,7 +815,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           if (!movie) { openSeries(target.itemId, target.slotId); return; }
           if (movie.type === 'episode' && activeMergedEntry.domain === 'series') {
             void run(async active => {
-              const next = await resolveEpisodeSource(active.episodes, movie, target);
+              const next = await resolveEpisodeSource(active.episodes, movie, target, series?.episodeOrder);
               await release.current?.();
               return next;
             }, result => {

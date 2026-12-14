@@ -1,6 +1,6 @@
 // @ts-check
 import { devicePlayback } from '../device-playback.mjs';
-import { videoLibrary } from '../video-library.mjs';
+import { episodeOrder, videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { isManagementIdentity } from '../media-browser-auth.mjs';
@@ -217,6 +217,7 @@ function seriesEntry(item, root) {
     overview: typeof item.Overview === 'string' ? item.Overview : '',
     posterUrl: primaryPosterUrl(item, root),
     unplayedCount: Number.isInteger(item.UserData?.UnplayedItemCount) ? item.UserData?.UnplayedItemCount : undefined,
+    episodeOrder: episodeOrder(item),
     providerIds: extractProviderIds(item.ProviderIds),
   };
 }
