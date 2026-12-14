@@ -952,9 +952,17 @@ test('touch fullscreen follows video dimensions and releases orientation on syst
     else await page.evaluate(() => document.exitFullscreen());
     await page.waitForFunction(() => !document.fullscreenElement && window.rotations.at(-1) === 'release');
     await control('Enter immersive view').waitFor();
+    if (direction === 'portrait') {
+      await control('Enter immersive view').tap();
+      await page.waitForFunction(() => document.fullscreenElement && window.rotations.at(-1) === 'portrait');
+      await control('Back').tap();
+      await page.waitForFunction(() => !document.fullscreenElement && window.rotations.at(-1) === 'release');
+      await control('Enter immersive view').waitFor();
+      assert.equal(await page.locator('.surface video').count(), 1);
+    }
     await control('Stop playback').tap();
   }
-  assert.deepEqual(await page.evaluate(() => window.rotations), ['landscape', 'release', 'portrait', 'release']);
+  assert.deepEqual(await page.evaluate(() => window.rotations), ['landscape', 'release', 'portrait', 'release', 'portrait', 'release']);
 });
 
 test('a paused software picture follows rotation and keeps plain captions above the controls', { timeout: 60000 }, async t => {
@@ -1347,7 +1355,23 @@ test('keeps native controls reachable with a long title and a track list on a na
   assert.ok(subtitleGroup.right <= audioGroup.left || audioGroup.right <= subtitleGroup.left);
   assert.ok(await groups.locator('.delay-stepper').evaluateAll(rows => rows.every(row =>
     row.scrollWidth <= row.clientWidth && [...row.children].every(control => control.getBoundingClientRect().height >= 44))));
+  const landscapeTrack = drawer.getByRole('button', { name: 'Audio track Commentary recording 1', exact: true });
+  await landscapeTrack.tap();
+  const picker = page.getByRole('dialog', { name: 'Audio track' });
+  assert.equal(await picker.getAttribute('data-side'), 'end');
+  const side = await picker.boundingBox();
+  assert.ok(side.width < 390 && side.height === 354 && side.x + side.width === 780);
+  await page.keyboard.press('End');
   await page.setViewportSize({ width: 274, height: 488 });
+  await page.waitForFunction(() => {
+    const active = document.activeElement;
+    if (!active?.closest('.choice-panel[data-side=sheet]') || !active.textContent.includes('recording 20')) return false;
+    const box = active.getBoundingClientRect();
+    return active.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
+  await picker.waitFor({ state: 'detached' });
+  assert.ok(await landscapeTrack.evaluate(node => document.activeElement === node));
   await page.waitForFunction(() => {
     const box = document.querySelector('[data-player-drawer="open"]').getBoundingClientRect();
     return Math.abs(box.top - document.querySelector('[data-panel=settings]').getBoundingClientRect().bottom - 8) <= 1;

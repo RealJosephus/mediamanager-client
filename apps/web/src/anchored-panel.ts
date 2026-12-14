@@ -18,21 +18,24 @@ export function observePanelSize(update: () => void, ...elements: (HTMLElement |
 /** Place a fixed panel in the visible part of its viewport, including after panning or opening a keyboard. */
 export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
   above?: boolean; boundary?: HTMLElement; width: number | (() => number); height?: number | (() => number); align?: 'start' | 'end';
-  fallback?: HTMLElement | null; minBoundaryHeight?: number;
+  fallback?: HTMLElement | null; minBoundaryHeight?: number; preferBelowBoundary?: boolean;
 }) {
   function place() {
     const viewport = window.visualViewport;
     const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
     const target = trigger.getClientRects().length ? trigger : options.fallback ?? trigger;
     const bounds = options.boundary?.getBoundingClientRect();
-    const edges = bounds && bounds.height >= (options.minBoundaryHeight ?? 0) ? bounds : undefined;
+    const viewportBottom = y + visibleHeight(window);
+    const belowBoundary = options.preferBelowBoundary && bounds && bounds.top >= y &&
+      viewportBottom - bounds.bottom >= 256 && matchMedia('(orientation: portrait)').matches;
+    const edges = bounds && (belowBoundary || bounds.height >= (options.minBoundaryHeight ?? 0)) ? bounds : undefined;
     const left = Math.max(x, edges?.left ?? x) + 8;
     const right = Math.min(x + (viewport?.width ?? innerWidth), edges?.right ?? Infinity) - 8;
-    const top = Math.max(y, edges?.top ?? y) + 8;
-    const bottom = Math.min(y + visibleHeight(window), edges?.bottom ?? Infinity) - 8;
+    const top = Math.max(y, belowBoundary ? bounds.bottom : edges?.top ?? y) + 8;
+    const bottom = Math.min(viewportBottom, belowBoundary ? Infinity : edges?.bottom ?? Infinity) - 8;
     const box = target.getBoundingClientRect(), above = box.top - 8 - top, below = bottom - box.bottom - 8;
     const preferAbove = target === trigger && options.above;
-    const upwards = preferAbove ? above >= 100 || above >= below : below < 100 && above > below;
+    const upwards = !belowBoundary && (preferAbove ? above >= 100 || above >= below : below < 100 && above > below);
     const available = Math.max(0, Math.min(bottom - top, upwards ? above : below));
     const width = typeof options.width === 'function' ? options.width() : options.width;
     panel.style.width = Math.max(0, Math.min(width, right - left)) + 'px';

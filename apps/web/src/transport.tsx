@@ -278,6 +278,7 @@ export function Transport(props: TransportProps) {
     </div>
     <div className="transport-row">
     <button title={playLabel} aria-label={playLabel} aria-keyshortcuts="Space K MediaPlayPause" onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} size={24} /></button>
+    {(!props.stopInHeader || immersive) && stop}
     {nextChapter && <button className="next-chapter" aria-label={t('player:nextChapter')} title={t('player:nextChapter')}
       aria-keyshortcuts="PageUp" onClick={() => props.onSeek(nextChapter.start)}><Icon name="next" /></button>}
     {props.levels && <LevelControls controller={props.levels} />}
@@ -285,7 +286,6 @@ export function Transport(props: TransportProps) {
     <span className="transport-menus" />
     {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')} title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={24} /></button>}
     <button title={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} aria-keyshortcuts="F" aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
-    {!props.stopInHeader && stop}
     </div>
   </div></>;
 }

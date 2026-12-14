@@ -45,6 +45,22 @@
 .player-drawer .choice-menu { max-width: 100%; }
 .player-drawer .choice-trigger { width: 100%; }
 .player-drawer .choice-trigger > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The modal list lives in the top layer. Fade out the underlying controls
+   instead of stacking two overlapping menus on a short screen. */
+:is(.stage,.native-stage):has(.choice-panel[open][data-side=end]) > :is(.player-strip,.controls,.player-drawer,.center-transport) {
+  opacity: 0;
+}
+.choice-panel[open][data-side=end] {
+  height: 100%; padding: max(env(safe-area-inset-top), var(--host-top, 0px)) max(env(safe-area-inset-right), var(--host-right, 0px))
+    max(env(safe-area-inset-bottom), var(--host-bottom, 0px)) max(env(safe-area-inset-left), var(--host-left, 0px));
+  border: 0; border-inline-start: 1px solid var(--mm-hairline); border-radius: 0; background: #141416fa;
+}
+.choice-panel[data-side=end]::backdrop { background: rgb(0 0 0 / 28%); }
+.choice-panel[data-side=end] .choice-heading {
+  display: flex; flex: none; align-items: center; padding-inline: var(--menu-inset);
+  min-height: 48px; font-size: 15px; border-block-end: 1px solid var(--mm-hairline);
+}
+.choice-panel[data-side=end] .choice-list button { min-height: 48px; }
 .player-drawer .danmaku-panel { min-width: 0; max-width: 100%; }
 .player-drawer .native-tracks fieldset, .player-drawer fieldset.audio-options { display: flex; }
 .player-drawer .track-group { display: flex; flex-direction: column; min-width: 0; gap: var(--mm-space-sm); }

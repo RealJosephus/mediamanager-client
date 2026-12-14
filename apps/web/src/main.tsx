@@ -381,6 +381,7 @@ function PlayerApp() {
         <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} data-immersive={immersive || undefined} aria-label={t('player:mediaPlayer')}>
           <div className="surface" ref={surface} />
           <PlayerPanels stage={stage} wake={wake} title={activeMediaName ?? ''} chapters={session.current?.chapters}
+            exitImmersive={immersive ? full : undefined}
             quality={phase === 'playing' && session.current?.renditions && <DirectQuality renditions={session.current.renditions} />}
             time={state.time} seek={phase === 'playing' && state.duration > 0 ? seconds => {
               void session.current?.seek(seconds).catch(reason => setError(String(reason)));

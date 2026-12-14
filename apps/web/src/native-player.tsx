@@ -255,6 +255,7 @@ export function NativePlayerApp() {
   {!reading && (download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} leading={download ? undefined : returnButton}
+      exitImmersive={immersive ? () => void full(false) : undefined}
       exitPlayback={download ? () => void stopOrReturn() : undefined} files={files} chapters={media?.chapters}
       quality={media?.manifest && <NativeDirectQuality key={media.revision} manifest={media.manifest} revision={media.revision} clock={state} />}
       time={state.time} seek={state.seekable !== false && state.duration > 0 ? seconds => void command('seek', { seconds }) : undefined}

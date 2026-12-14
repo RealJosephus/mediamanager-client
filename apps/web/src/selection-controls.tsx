@@ -94,10 +94,25 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
   useLayoutEffect(() => {
     const node = dialog.current!, button = trigger.current!;
     const win = button.ownerDocument.defaultView!, viewport = win.visualViewport;
+    const player = button.closest('.player-drawer, .controls');
+    let lastSize = '';
     function place() {
       const rect = button.getBoundingClientRect();
       const width = viewport?.width ?? win.innerWidth, height = visibleHeight(win);
       const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
+      // On a rotated phone leave the picture visible beside the active list.
+      if (player && (touch || win.matchMedia('(pointer: coarse)').matches) &&
+          width >= 480 && height <= 540 && width > height) {
+        const panelWidth = Math.min(380, Math.max(272, Math.round(width * .44)));
+        node.dataset.sheet = 'false';
+        node.dataset.side = 'end';
+        node.style.width = node.style.maxWidth = panelWidth + 'px';
+        node.style.minWidth = '0';
+        node.style.maxHeight = height + 'px';
+        node.style.left = (getComputedStyle(button).direction === 'rtl' ? x : x + width - panelWidth) + 'px';
+        node.style.top = y + 'px';
+        return;
+      }
       const above = rect.top - y - 12, below = y + height - rect.bottom - 12;
       const sheet = width < breakpoints.medium || (touch && width < breakpoints.expanded) || Math.max(above, below) < 144;
       node.dataset.sheet = String(sheet);
@@ -111,7 +126,15 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
       node.style.left = (sheet ? x : Math.max(x + 8, Math.min(left, x + width - node.offsetWidth - 8))) + 'px';
       node.style.top = (sheet ? y + height - node.offsetHeight : flip ? rect.top - 4 - node.offsetHeight : rect.bottom + 4) + 'px';
     }
-    const release = observePanelSize(place, node, button);
+    function resize() {
+      place();
+      const size = node.clientWidth + 'x' + node.clientHeight;
+      if (player && size !== lastSize) {
+        lastSize = size;
+        node.querySelector('[role=option][tabindex="0"]')?.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    const release = observePanelSize(resize, node, button);
     const scroll = (e: Event) => { if (!(e.target instanceof Node && node.contains(e.target))) place(); };
     win.addEventListener('resize', place);
     win.addEventListener('scroll', scroll, true);

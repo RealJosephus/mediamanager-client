@@ -38,7 +38,7 @@ const icons = { tracks: 'subtitles', comments: 'comments', effects: 'shader', he
 type Group = keyof typeof icons;
 const order = Object.keys(icons) as Group[];
 type Props = Partial<Record<Group, ReactNode>> & {
-  title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; wake(): void;
+  title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
   chapters?: readonly PlaybackChapter[]; time: number; seek?(seconds: number): void;
 };
 
@@ -57,7 +57,7 @@ function ChapterList({ chapters, time, jump }: {
 /** Panels stay mounted while hidden. Closing a drawer must not tear down the shader,
  * subtitle or comment sessions running on the current video. */
 export function PlayerPanels(props: Props) {
-  const { stage, title, exitPlayback, files, wake, chapters, seek, time } = props;
+  const { stage, title, exitPlayback, exitImmersive, files, wake, chapters, seek, time } = props;
   const t = useMessages();
   const labels = { tracks: t('player:audioAndSubtitles'), comments: t('danmaku:title'), effects: t('player:effects'),
     headset: t('vr:headsetPlayback'), quality: t('library:quality'), queue: t('player:chaptersAndQueue'), settings: t('player:playbackSettings') };
@@ -148,6 +148,7 @@ export function PlayerPanels(props: Props) {
       },
       align: 'end',
       boundary: host, minBoundaryHeight: 250,
+      preferBelowBoundary: host.classList.contains('stage') && navigator.maxTouchPoints > 0,
       height: expanded ? undefined : () => Math.max(240, visibleHeight(window) * .64),
     });
   }, [active, expanded, stage, transport, available]);
@@ -194,9 +195,12 @@ export function PlayerPanels(props: Props) {
     {/* Keep the strip identifiable in a newly attached WebView accessibility tree,
         including when the visible title is truncated on a phone. */}
     <header className="player-strip native-header" ref={header} role="group" aria-labelledby={id + '-title'}>
-      {props.leading}
-      {exitPlayback && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
-        aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>}
+      {exitImmersive ? <button className="panel-button" aria-label={t('library:musicBack')} title={t('player:exitImmersive')}
+        aria-description={t('player:exitImmersive')} onClick={exitImmersive}><Icon name="back" size={24} /></button> : <>
+        {props.leading}
+        {exitPlayback && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
+          aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>}
+      </>}
       <h1 id={id + '-title'} title={title} dir="auto">{title}</h1>
       {files}
       <div className="player-tools">{available.filter(group => !atBottom(group)).map(button)}</div>
