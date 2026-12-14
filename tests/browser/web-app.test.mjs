@@ -40,11 +40,13 @@ test('gamepad wakes before activation, previews mirrored seeks, and keeps focus 
   await page.addInitScript(() => {
     const state = { title: 'Focus.mp4', time: 12, duration: 96, paused: false, ended: false };
     window.seeks = [];
+    window.pauseChanges = [];
     window.__TAURI_INTERNALS__ = { invoke: async (name, args) => {
-      if (name === 'set_paused') state.paused = args.paused;
+      if (name === 'set_paused') { window.pauseChanges.push(args.paused); state.paused = args.paused; }
       else if (name === 'seek') window.seeks.push(args.seconds);
       else if (name !== 'playback_status') throw Error('Unexpected native command ' + name);
-      return state;
+      // Native IPC serializes each response. Never mutate the last React state snapshot.
+      return { ...state };
     } };
   });
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
@@ -54,7 +56,9 @@ test('gamepad wakes before activation, previews mirrored seeks, and keeps focus 
   await press(0);
   await focused('.picture-play');
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.pauseChanges), []);
   await press(0);
+  assert.deepEqual(await page.evaluate(() => window.pauseChanges), [true]);
   await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
   await press([0, 0.9]);
   await focused('.timeline-scrubber input');
