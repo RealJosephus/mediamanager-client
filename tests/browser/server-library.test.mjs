@@ -1790,6 +1790,7 @@ test('protects a signed-in profile on return and recovers it with a password', {
     }
     if (path === '/System/Info/Public') return json({ Version: '4.8.1.0', Id: 'film-server' });
     if (path === '/Users/' + user) return json({ Id: user, HasConfiguredPassword: true, Configuration: { ProfilePin: '016819' } });
+    if (path === '/Users/' + other) return json({ Id: other, HasConfiguredPassword: true, Configuration: {} });
     if (path === '/Users/' + user + '/Views') {
       views++;
       return json({ Items: [{ Id: '7', Guid: library, Name: 'Private cinema', CollectionType: 'movies' }] });
