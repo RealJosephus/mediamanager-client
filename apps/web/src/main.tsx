@@ -5,7 +5,7 @@ import { connectBackNavigation } from './back-navigation';
 import { connectGamepadNavigation } from './gamepad-navigation';
 import { renderDesignTokenStylesheet } from '@mediamanager/design-tokens';
 import { i18n, textDirection } from '@mediamanager/i18n';
-import { useMessages } from '@mediamanager/i18n/react';
+import { applyDecoderTracks, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
@@ -195,6 +195,17 @@ function PlayerApp() {
       }
       if (controller.signal.aborted) { await player.destroy(); return; }
       session.current = player;
+      if (!resume) {
+        const { audio, captions } = player;
+        await applyDecoderTracks([
+          ...(audio?.tracks ?? []).map(track => ({ ...track, kind: 'audio' as const, selected: track.id === audio?.selected() })),
+          ...(captions?.tracks ?? []).map(track => ({ ...track, kind: 'subtitle' as const, selected: track.id === captions?.selected() })),
+        ], async (kind, id) => {
+          controller.signal.throwIfAborted();
+          await (kind === 'audio' ? audio : captions)?.select(id);
+        }, -1).catch(reason => { if (!controller.signal.aborted) setError(String(reason)); });
+        if (controller.signal.aborted) return;
+      }
       player.audio?.delay?.(delay);
       await player.captions?.delay(subtitleDelay);
       if (resume) {

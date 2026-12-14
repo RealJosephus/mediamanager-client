@@ -98,7 +98,7 @@ export interface FilePlayback {
   switchAudioRequiresNewSession?: boolean;
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
   captions?: {
-    tracks: { id: number; index?: number; label: string; styled?: boolean }[];
+    tracks: { id: number; index?: number; label: string; language?: string; styled?: boolean; forced?: boolean }[];
     selected(): number;
     select(id: number): Promise<void>;
     delay(milliseconds: number): void | Promise<void>;
@@ -165,7 +165,7 @@ function videoCaptions(video: HTMLVideoElement, signal: AbortSignal): FilePlayba
   for (const element of video.querySelectorAll('track')) {
     element.addEventListener('load', () => { if (seconds) apply(element.track); }, { signal });
   }
-  return { tracks: list.map((track, id) => ({ id, get label() {
+  return { tracks: list.map((track, id) => ({ id, language: track.language, get label() {
     return track.label || mediaLanguageName(track.language) || t('player:numberedTrack', { number: id + 1 });
   } })),
     selected: () => list.findIndex(track => track.mode === 'showing'),
@@ -189,7 +189,8 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
   let enabled = true;
   let desiredDelay = player.getSubtitleDelay();
   return {
-    tracks: subtitles.map(s => ({ id: s.id, index: s.index, styled: s.styledSubtitle, get label() {
+    tracks: subtitles.map(s => ({ id: s.id, index: s.index, styled: s.styledSubtitle,
+      language: typeof s.metadata.language === 'string' ? s.metadata.language : undefined, get label() {
       return String(s.metadata.title || mediaLanguageName(s.metadata.language) || t('player:numberedTrack', { number: s.id + 1 }));
     } })),
     ass: { read: (generation, count) => player.readAssDialogues(generation, count), delegate: enabled => player.delegateAss(enabled) },

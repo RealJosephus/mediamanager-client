@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Image, Linking, Modal, Pressable, type PressableInstance, ScrollView, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';
-import { formatPlaybackTime, i18n } from '@mediamanager/i18n';
+import { formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { displayTrack, editionFor, finishTime, mediaBadges, resumeAt, useExtra, useVideoPreferences,
   useWatchHistory, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
@@ -25,6 +25,7 @@ type Common = {
   formatLocale?: string; hourCycle?: 'auto' | 'h23' | 'h12';
 };
 type MovieProps = {
+  trackPreferences: TrackPreferences;
   movie: LibraryMovie; history: boolean; add?(): void; watchTogether?(): void; groupMember?: boolean; groupBusy?: boolean; favorite(): void;
   play(position: number, options: Preselection): void; changeVersion(id: string): void; played(): void;
   showSpoiler(): void; next?(): void;
@@ -196,7 +197,8 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
   const version = editionFor(movie), info = [version?.container?.toUpperCase(), version?.videoCodec?.toUpperCase(),
     version?.width && version.height && version.width + ' × ' + version.height, version?.dynamicRange,
     version?.bitrate && (version.bitrate / 1000000).toFixed(1) + ' Mbps'].filter(Boolean).join(' · ');
-  const [values, choose] = useState<Preselection>({}), [technical, explain] = useState(false);
+  const [manual, choose] = useState<Preselection>({}), [technical, explain] = useState(false);
+  const values = { ...preferredTracks(version?.tracks, props.trackPreferences, manual.audio), ...manual };
   const play = (position: number) => props.play(position, values);
   const primary = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
   const entered = useRef(false);
@@ -247,7 +249,7 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
           disabled={busy} selected={[String(values[kind] ?? -2)]}
           choices={[{ value: '-2', label: t('common:automatic') }, ...(kind === 'subtitle' ? [{ value: '-1', label: t('common:off') }] : []),
             ...tracks.map(row => ({ value: String(row.index), label: displayTrack(row) }))]}
-          choose={id => choose({ ...values, [kind]: id === '-2' ? undefined : Number(id) })} />;
+          choose={id => choose({ ...manual, [kind]: id === '-2' ? undefined : Number(id) })} />;
       })}
       {!movie.missing && !version?.tracks?.length && <Text className="text-secondary text-lg">{t('library:trackAtPlayback')}</Text>}
       {!movie.missing && movie.positionKnown === false && <Text className="text-secondary text-lg">{t('library:progressUnknown')}</Text>}

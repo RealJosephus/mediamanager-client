@@ -2,10 +2,36 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { english, messageFields } from '../../packages/i18n/src/en.ts';
 import {
-  applyLocaleEnvironment, createMediaCollator, formatWallClockTime, i18n, languageMatchesPreference,
+  accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatWallClockTime, i18n, languageMatchesPreference,
+  preferredTracks, type TrackPreferences,
   localeTag, mediaLanguageName, message, metadataFallbackChain, resolveCjkGlyphVariant,
   resolveFormatLocale, resolveMetadataLocale, textDirection, translateServerContractTerm,
 } from '../../packages/i18n/src/index.ts';
+
+test('track choices respect manual audio, forced captions, script and unconfigured server defaults', () => {
+  const tracks = [
+    { kind: 'audio', index: 0, language: 'eng', default: true },
+    { kind: 'audio', index: 4, language: 'chi' },
+    { kind: 'subtitle', index: 1, language: 'zh-CN' },
+    { kind: 'subtitle', index: 2, language: 'zh-Hant' },
+    { kind: 'subtitle', index: 9, language: 'zh-TW', forced: true },
+  ] as const;
+  const defaults: TrackPreferences = { uiLocale: 'zh-HK', audioLanguage: 'zho', subtitleLanguage: 'follow-ui', subtitleMode: 'Smart' };
+  assert.deepEqual(preferredTracks(tracks, defaults), {});
+  const user = { ...defaults, preferAudio: true, preferSubtitles: true };
+  assert.deepEqual(preferredTracks(tracks, user), { audio: 4, subtitle: 9 });
+  assert.deepEqual(preferredTracks(tracks, user, 0), { audio: 4, subtitle: 2 });
+  assert.deepEqual(preferredTracks(tracks, { ...user, subtitleMode: 'Always' }), { audio: 4, subtitle: 2 });
+  assert.deepEqual(preferredTracks(tracks, { ...user, subtitleLanguage: 'off' }), { audio: 4, subtitle: -1 });
+  assert.deepEqual(preferredTracks(tracks, { ...user, audioLanguage: 'jpn', subtitleMode: 'OnlyForced', subtitleLanguage: 'eng' }),
+    { subtitle: -1 });
+  assert.deepEqual(accountTrackSettings(user), {
+    audioLanguage: 'zho', subtitleLanguage: 'zh-Hant', playDefaultAudio: false, subtitleMode: 'Smart',
+  });
+  assert.deepEqual(accountTrackSettings({ ...user, audioLanguage: 'original', subtitleLanguage: 'off' }),
+    { audioLanguage: '', subtitleLanguage: '', playDefaultAudio: true, subtitleMode: 'None' });
+  assert.equal(accountTrackSettings({ ...user, audioLanguage: 'follow-ui', uiLocale: 'de-DE' }).audioLanguage, 'deu');
+});
 
 test('determines direction from the language and script of a BCP 47 tag', () => {
   assert.equal(localeTag('es-ar'), 'es-AR');

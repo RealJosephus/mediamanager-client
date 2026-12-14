@@ -105,6 +105,7 @@ pub struct PlaybackTrack {
     pub title: Option<String>,
     pub language: Option<String>,
     pub selected: bool,
+    pub forced: bool,
     #[serde(rename = "sourceIndex", skip_serializing_if = "Option::is_none")]
     pub source_index: Option<u32>,
 }
@@ -725,6 +726,7 @@ impl<S> NativePlayer<S> {
                         title: field("title"),
                         language: field("lang"),
                         selected: selected_id == Some(id),
+                        forced: field("forced").as_deref() == Some("yes"),
                         source_index: (field("external").as_deref() != Some("yes"))
                             .then(|| field("ff-index").and_then(|value| value.parse().ok()))
                             .flatten(),

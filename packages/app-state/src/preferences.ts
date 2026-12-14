@@ -32,7 +32,7 @@ export function usePreference<K extends PreferenceName>(store: PreferenceStore |
       if (request === revision.current) setFailed(true);
     });
   }
-  return { value: value ?? fallback, update, loaded, failed };
+  return { value: value ?? fallback, update, loaded, failed, configured: value !== undefined };
 }
 
 /** Bind all 5 decoupled language, formatting, discovery, track, and collation/CJK dimensions to SQLite. */
@@ -61,7 +61,10 @@ export function useLocalePreferences(store: PreferenceStore | null | undefined) 
     cjkGlyphVariant,
     failed,
     values: {
-      ready: uiLocale.loaded && formatLocale.loaded && collatorLocale.loaded && cjkGlyphVariant.loaded && hourCycle.loaded,
+      ready: uiLocale.loaded && formatLocale.loaded && collatorLocale.loaded && cjkGlyphVariant.loaded && hourCycle.loaded
+        && audioLanguage.loaded && subtitleLanguage.loaded && subtitleMode.loaded,
+      preferAudio: audioLanguage.configured,
+      preferSubtitles: subtitleLanguage.configured || subtitleMode.configured,
       uiLocale: uiLocale.value,
       formatLocale: formatLocale.value,
       hourCycle: hourCycle.value,

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import {
   applyLocaleEnvironment, createMediaCollator, formatDateShort, formatNumber, formatWallClockTime,
   i18n, message, resolveCjkGlyphVariant, resolveFormatLocale, resolveMetadataLocale, resolveUiLocale,
-  textDirection, type HourCyclePreference,
+  preferredTracks, textDirection, type HourCyclePreference, type TrackPreferences,
 } from './index.ts';
 
 export function useMessages() {
@@ -16,9 +16,8 @@ export function useMessages() {
   );
 }
 
-export interface LocalePreferenceInputs {
+export interface LocalePreferenceInputs extends TrackPreferences {
   readonly ready?: boolean;
-  readonly uiLocale: string;
   readonly formatLocale: string;
   readonly hourCycle: HourCyclePreference;
   readonly metadataLocale: string;
@@ -36,10 +35,28 @@ export function useDeviceFormats() {
   return useSyncExternalStore(observeDevice, () => device);
 }
 export function mediaOrder() { return device.collator; }
+let trackDefaults: TrackPreferences | undefined;
+export function deviceTrackPreferences() { return trackDefaults; }
+export async function applyDecoderTracks(
+  tracks: readonly { kind: 'audio' | 'subtitle'; id: number; language?: string | null; selected: boolean; forced?: boolean }[],
+  select: (kind: 'audio' | 'subtitle', id: number) => Promise<void>, offId: number,
+) {
+  const desired = preferredTracks(tracks.map(track => ({ ...track, index: track.id, default: track.selected })), trackDefaults);
+  for (const kind of ['audio', 'subtitle'] as const) {
+    const id = desired[kind];
+    if (id === undefined) continue;
+    const next = kind === 'subtitle' && id === -1 ? offId : id;
+    const selected = tracks.find(track => track.kind === kind && track.selected);
+    if ((selected?.id ?? offId) !== next) await select(kind, next);
+  }
+}
 
 export function useAppliedLocales(preferences: LocalePreferenceInputs) {
   const { i18n: instance } = useTranslation('common', { i18n, useSuspense: false });
   const activeUi = resolveUiLocale(preferences.uiLocale);
+  useEffect(() => {
+    if (preferences.ready !== false) trackDefaults = preferences;
+  }, [preferences]);
   useEffect(() => {
     if (preferences.ready === false) return;
     const formatLocale = resolveFormatLocale(preferences.formatLocale, activeUi);

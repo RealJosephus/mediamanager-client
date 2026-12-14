@@ -158,11 +158,11 @@ export function TrackPicker({ movie, value, change, disabled }: {
     {audio.length === 1 ? <span className="edition-label">{displayTrack(audio[0]!)}</span> : audio.length > 1 &&
       <ChoiceMenu<number> label={t('library:audioChoices')} value={value.audio ?? -2} disabled={disabled}
         choices={[{ value: -2, label: t('common:automatic') }, ...audio.map(track => ({ value: track.index, label: displayTrack(track) }))]}
-        onChange={audio => change({ ...value, audio: audio === -2 ? undefined : audio })} />}
+        onChange={audio => change({ audio: audio === -2 ? undefined : audio })} />}
     {subtitles.length > 0 && <ChoiceMenu<number> label={t('library:subtitleChoices')} value={value.subtitle ?? -2} disabled={disabled}
       choices={[{ value: -2, label: t('common:automatic') }, { value: -1, label: t('common:off') },
         ...subtitles.map(track => ({ value: track.index, label: displayTrack(track) }))]}
-      onChange={subtitle => change({ ...value, subtitle: subtitle === -2 ? undefined : subtitle })} />}
+      onChange={subtitle => change({ subtitle: subtitle === -2 ? undefined : subtitle })} />}
   </>;
 }
 

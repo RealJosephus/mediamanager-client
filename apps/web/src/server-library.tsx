@@ -12,7 +12,7 @@ import { LibraryHomeScreen, HomeSkeleton } from './library-home';
 import { CatalogScreen } from './library-catalog';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
-import { formatPlaybackTime, type MessageKey } from '@mediamanager/i18n';
+import { formatPlaybackTime, preferredTracks, type MessageKey } from '@mediamanager/i18n';
 import { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues, schemaInputError } from '@mediamanager/plugin-sdk';
@@ -805,7 +805,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const detailSlot = slots.find(slot => slot.slotId === (movie?.slotId ?? series?.slotId));
   const display = home.accounts.find(item => item.slot.slotId === detailSlot?.slotId)?.model.settings;
   const editionKey = JSON.stringify([movie?.slotId, movie?.id, movie?.versionId]);
-  const tracks = preselection?.key === editionKey ? preselection.selected : {};
+  const manual = preselection?.key === editionKey ? preselection.selected : undefined;
+  const tracks = { ...preferredTracks(movie && editionFor(movie)?.tracks, localePrefs.values, manual?.audio), ...manual };
   function popRelated() {
     const previous = trail.at(-1);
     if (!previous) return false;
@@ -1406,7 +1407,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
               }, value => { setAutoplay(false); setMovie(value); });
             }} />
         </fieldset>}
-        {!playing && <TrackPicker movie={movie} value={tracks} change={selected => chooseTrack({ key: editionKey, selected })} disabled={busy} />}
+        {!playing && <TrackPicker movie={movie} value={tracks} change={patch => chooseTrack({ key: editionKey, selected: { ...manual, ...patch } })} disabled={busy} />}
         </Preplay>
         {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
           <DevicePlayback key={editionKey} source={source.current} movie={movie} tracks={tracks}

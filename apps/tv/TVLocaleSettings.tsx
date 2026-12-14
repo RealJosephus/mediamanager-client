@@ -2,7 +2,7 @@ import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-sta
 import { displayMenus } from '@mediamanager/app-state/home-editor';
 import type { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import {
-  supportedCollatorCatalog,
+  accountTrackSettings, supportedCollatorCatalog,
   supportedLocaleCatalog,
   supportedTrackLanguageCatalog,
   type HourCyclePreference,
@@ -38,25 +38,11 @@ export function TVLocaleSettings({
     setSyncError(false);
     setSyncNotice('');
     try {
-      const audioLang = localePrefs.values.audioLanguage === 'original'
-        ? ''
-        : localePrefs.values.audioLanguage === 'follow-ui'
-          ? localePrefs.values.uiLocale
-          : localePrefs.values.audioLanguage;
-      const subLang = localePrefs.values.subtitleLanguage === 'off'
-        ? ''
-        : localePrefs.values.subtitleLanguage === 'follow-ui'
-          ? localePrefs.values.uiLocale
-          : localePrefs.values.subtitleLanguage;
       const updated = await homeClient.updatePresentation(
         preferredAccount.slot.slotId,
         preferredAccount.model.revision,
         {
-          settings: {
-            ...(audioLang && audioLang !== 'system' ? { audioLanguage: audioLang } : {}),
-            ...(subLang && subLang !== 'system' ? { subtitleLanguage: subLang } : {}),
-            subtitleMode: localePrefs.values.subtitleMode as 'Default' | 'Always' | 'OnlyForced' | 'None' | 'Smart',
-          },
+          settings: accountTrackSettings(localePrefs.values),
         },
       );
       home?.replace(preferredAccount.slot.slotId, updated);

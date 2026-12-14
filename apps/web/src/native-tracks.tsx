@@ -1,5 +1,5 @@
 import { mediaTrackLabel } from '@mediamanager/i18n';
-import { useMessages } from '@mediamanager/i18n/react';
+import { applyDecoderTracks, useMessages } from '@mediamanager/i18n/react';
 import { nativeRenditions, type NativeManifest } from '@mediamanager/app-state/renditions';
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
@@ -56,11 +56,22 @@ export function NativeTrackMenus({ revision, media, onRead }: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false), [attempt, setAttempt] = useState(0);
   const active = useRef(false);
+  const initialized = useRef(!!media);
   useEffect(() => {
     let current = true;
     active.current = true;
     setError('');
-    void invoke<PlaybackTracks>('playback_tracks').then(list => {
+    void invoke<PlaybackTracks>('playback_tracks').then(async list => {
+      if (current && !initialized.current && list.revision === revision) {
+        let changed = false;
+        await applyDecoderTracks(list.tracks, async (kind, id) => {
+          if (!current) return;
+          await invoke('select_playback_track', { revision, kind, id });
+          changed = true;
+        }, 0);
+        if (changed && current) list = await invoke<PlaybackTracks>('playback_tracks');
+        if (current) initialized.current = true;
+      }
       if (current && list.revision === revision) onRead(list);
     }).catch(reason => { if (current) setError(String(reason)); });
     return () => { current = false; active.current = false; };

@@ -11,6 +11,7 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
 import { formatPlaybackTime } from '@mediamanager/i18n';
+import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
@@ -402,6 +403,17 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
             }
           }
           const value = network?.audioOnly ? musicTrackClock(clock, network.stream, network.trackDuration ?? 0) : clock;
+          if (active && !network && value.trackRevision && !trackRevision.current) {
+            const preferences = deviceTrackPreferences();
+            if (preferences?.preferAudio || preferences?.preferSubtitles) {
+              const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
+              if (!active || list.revision !== value.trackRevision) return;
+              await applyDecoderTracks(list.tracks, async (kind, id) => {
+                if (active) await handle!.selectPlaybackTrack(list.revision, kind === 'subtitle', id);
+              }, 0);
+            }
+            trackRevision.current = value.trackRevision;
+          }
           if (active) {
             playbackClock.current = value;
             // Reopening the decoder temporarily clears the duration of the same cached file.

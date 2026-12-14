@@ -325,7 +325,10 @@ export function createLibraryHub(
 
   async function refreshCatalogLocales() {
     const revision = ++localeRevision;
-    const read = (key: PreferenceName) => mediaStore ? mediaStore.readPreference(key) : storageBackend.get('library.' + key);
+    const read = async (key: PreferenceName) => {
+      try { return await (mediaStore ? mediaStore.readPreference(key) : storageBackend.get('library.' + key)); }
+      catch { return null; }
+    };
     const [ui, metadata, collator] = await Promise.all([
       read('ui_locale'), read('metadata_locale'), read('collator_locale'),
     ]);

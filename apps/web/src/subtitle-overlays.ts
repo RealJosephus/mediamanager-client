@@ -129,9 +129,9 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   const embedded = original?.tracks.filter(track => track.styled) ?? [];
   if (!files.length && !embedded.length && !remote.length) return session;
   const first = Math.max(-1, ...(original?.tracks.map(track => track.id) ?? [])) + 1;
-  const fileTracks = files.map((file, i) => ({ id: first + i, label: file.label }));
+  const fileTracks = files.map((file, i) => ({ id: first + i, label: file.label, language: file.language }));
   const remoteFirst = first + files.length;
-  const remoteTracks = remote.map((entry, i) => ({ id: remoteFirst + i, index: entry.index, label: entry.label }));
+  const remoteTracks = remote.map((entry, i) => ({ id: remoteFirst + i, index: entry.index, label: entry.label, language: entry.language }));
   const cachedRemote = new Map<number, File>();
   let active: AbortController | undefined;
   let overlay: { destroy(): void | Promise<void>; delay(milliseconds: number): void | Promise<void> } | undefined;

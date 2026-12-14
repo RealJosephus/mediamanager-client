@@ -281,6 +281,76 @@ export function languageMatchesPreference(
   return true;
 }
 
+export interface TrackPreferences {
+  uiLocale: string;
+  audioLanguage: string;
+  subtitleLanguage: string;
+  subtitleMode: 'Default' | 'Smart' | 'Always' | 'OnlyForced' | 'None';
+  preferAudio?: boolean;
+  preferSubtitles?: boolean;
+}
+
+const serverLanguages: Readonly<Record<string, string>> = {
+  en: 'eng', zh: 'zho', ja: 'jpn', ko: 'kor', de: 'deu', fr: 'fra', es: 'spa', ar: 'ara', he: 'heb',
+};
+
+/** Sent only by the explicit per-account sync action. Clear obsolete choices as well. */
+export function accountTrackSettings(preference: TrackPreferences) {
+  function resolve(value: string) {
+    if (value === 'original' || value === 'off') return '';
+    if (value !== 'follow-ui') return value;
+    const tag = new Intl.Locale(resolveUiLocale(preference.uiLocale));
+    if (tag.language === 'zh' && tag.maximize().script === 'Hant') return 'zh-Hant';
+    return serverLanguages[tag.language] ?? tag.language;
+  }
+  return {
+    audioLanguage: resolve(preference.audioLanguage),
+    playDefaultAudio: preference.audioLanguage === 'original',
+    subtitleLanguage: resolve(preference.subtitleLanguage),
+    subtitleMode: preference.subtitleLanguage === 'off' ? 'None' as const : preference.subtitleMode,
+  };
+}
+
+export interface SelectableTrack {
+  kind: 'audio' | 'subtitle';
+  index: number;
+  language?: string | null;
+  forced?: boolean;
+  default?: boolean;
+}
+
+/** An unset preference leaves the provider or decoder's remembered selection intact. */
+export function preferredTracks(tracks: readonly SelectableTrack[] | undefined, preference?: TrackPreferences, audioOverride?: number) {
+  const selection: { audio?: number; subtitle?: number } = {};
+  if (!tracks?.length || !preference) return selection;
+  const ui = resolveUiLocale(preference.uiLocale);
+  const matching = (track: SelectableTrack, language: string) => languageMatchesPreference(track.language, language, ui);
+  const audio = tracks.filter(track => track.kind === 'audio');
+  const current = audio.find(track => track.default) ?? audio[0];
+  if (preference.preferAudio && preference.audioLanguage !== 'original') {
+    const match = audio.filter(track => matching(track, preference.audioLanguage));
+    const desired = match.find(track => track.default) ?? match[0];
+    if (desired) selection.audio = desired.index;
+  }
+  const subtitles = tracks.filter(track => track.kind === 'subtitle');
+  if (!preference.preferSubtitles || !subtitles.length) return selection;
+  const mode = preference.subtitleMode, language = preference.subtitleLanguage;
+  if (mode === 'None' || language === 'off') return { ...selection, subtitle: -1 };
+  const selected = audio.find(track => track.index === (audioOverride ?? selection.audio)) ?? current;
+  const candidates = subtitles.filter(track => matching(track, language));
+  const forced = candidates.find(track => track.forced && track.default) ?? candidates.find(track => track.forced)
+    ?? subtitles.find(track => track.forced && (!track.language || track.language === 'und'));
+  const full = candidates.find(track => !track.forced && track.default) ?? candidates.find(track => !track.forced);
+  if (mode === 'OnlyForced' || (mode === 'Smart' && selected && matching(selected, language))) {
+    selection.subtitle = forced?.index ?? -1;
+  } else {
+    const desired = full ?? forced ?? (mode === 'Always' ? subtitles.find(track => track.default) ?? subtitles[0] : undefined);
+    if (desired) selection.subtitle = desired.index;
+    else if (mode === 'Smart') selection.subtitle = -1;
+  }
+  return selection;
+}
+
 export type ServerContractCategory = 'task' | 'vfsState' | 'deliveryMode' | 'backupError';
 
 const serverContractMap: Readonly<Record<ServerContractCategory, Readonly<Record<string, MessageKey>>>> = {
@@ -390,6 +460,7 @@ export const supportedTrackLanguageCatalog = [
   { value: 'fra', label: localeOptionLabel('fr', 'French').replace('(fr)', '(fra)') },
   { value: 'spa', label: localeOptionLabel('es', 'Spanish').replace('(es)', '(spa)') },
   { value: 'ara', label: localeOptionLabel('ar', 'Arabic').replace('(ar)', '(ara)') },
+  { value: 'heb', label: localeOptionLabel('he', 'Hebrew').replace('(he)', '(heb)') },
 ] as const;
 
 export const supportedCollatorCatalog = [

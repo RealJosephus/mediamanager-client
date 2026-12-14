@@ -21,6 +21,7 @@ import { toBase64 } from '@exodus/bytes/base64.js';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { FlashList } from '@shopify/flash-list';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
+import { preferredTracks } from '@mediamanager/i18n';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
@@ -357,7 +358,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           mode === 'all' && (await hub.readPreference('cinema_mode').catch(() => null)) === 'true', mode === 'main') };
         const step = queue.steps[queue.index]!;
         const target = await resolveVideoStep(hub, main, step);
-        return { queue, target, preference: step.role === 'main' ? tracks : {} };
+        const defaults = preferredTracks(target.versions.find(version => version.id === target.versionId)?.tracks, localePrefs.values);
+        return { queue, target, preference: step.role === 'main' ? { ...defaults, ...tracks } : defaults };
       } catch (reason) {
         const code = reason instanceof Error ? reason.message : '';
         if (['unauthorized', 'configuration-changed', 'forbidden'].includes(code)) throw reason;
@@ -749,7 +751,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       formatLocale: locales.formatLocale, hourCycle: locales.hourCycle };
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
     return withMusic(<>
-      {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie}
+      {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie} trackPreferences={localePrefs.values}
         add={movie.slotId && lists.available(movie.slotId) ? () => lists.add(movie.slotId!, [movie.id], movie.title) : undefined}
         history={hasWatchHistory(movie, slots, destinations)} play={(at, tracks) => begin(movie, at, tracks)}
         favorite={() => void run(() => hub.setFavorite(movie, !movie.favorite), detail => { changed.current = true; setMovie(detail); })}

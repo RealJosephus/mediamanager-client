@@ -8,7 +8,7 @@ import { searchChoices } from './search-sources';
 import { useVideoPreferences } from '@mediamanager/app-state/video';
 import type { IconName } from '@mediamanager/design-tokens';
 import {
-  supportedCollatorCatalog, supportedLocaleCatalog, supportedTrackLanguageCatalog,
+  accountTrackSettings, supportedCollatorCatalog, supportedLocaleCatalog, supportedTrackLanguageCatalog,
   type HourCyclePreference, type MessageKey,
 } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -125,16 +125,8 @@ export function ClientSettingsModal({
     setTrackSyncBusy(true);
     setTrackSyncNotice('');
     try {
-      const audioLang = localePrefs.values.audioLanguage === 'original' ? ''
-        : localePrefs.values.audioLanguage === 'follow-ui' ? localePrefs.values.uiLocale : localePrefs.values.audioLanguage;
-      const subLang = localePrefs.values.subtitleLanguage === 'off' ? ''
-        : localePrefs.values.subtitleLanguage === 'follow-ui' ? localePrefs.values.uiLocale : localePrefs.values.subtitleLanguage;
       const updated = await source.home.updatePresentation(preferredAccount.slot.slotId, preferredAccount.model.revision, {
-        settings: {
-          ...(audioLang && audioLang !== 'system' ? { audioLanguage: audioLang } : {}),
-          ...(subLang && subLang !== 'system' ? { subtitleLanguage: subLang } : {}),
-          subtitleMode: localePrefs.values.subtitleMode as 'Default' | 'Always' | 'OnlyForced' | 'None' | 'Smart',
-        },
+        settings: accountTrackSettings(localePrefs.values),
       });
       home.replace(preferredAccount.slot.slotId, updated);
       setTrackSyncNotice(t('home:syncTracksSaved', { name: preferredAccount.slot.serverName }));
