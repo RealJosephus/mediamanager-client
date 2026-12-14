@@ -815,17 +815,20 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           if (!movie) { openSeries(target.itemId, target.slotId); return; }
           if (movie.type === 'episode' && activeMergedEntry.domain === 'series') {
             void run(async active => {
+              const next = await resolveEpisodeSource(active.episodes, movie, target);
               await release.current?.();
-              return resolveEpisodeSource(active.episodes, movie, target);
+              return next;
             }, result => {
+              selected.current = null;
               setSeries(result.detail); setSeasonId(result.seasonId); setEpisodes(result.episodes);
               setAutoplay(false); setMovie(result.movie);
             });
             return;
           }
           void run(async active => {
+            const next = await active.call('details', target.itemId, undefined, target.slotId);
             await release.current?.();
-            return active.call('details', target.itemId, undefined, target.slotId);
+            return next;
           }, value => { setAutoplay(false); setMovie(value); });
         }} />
     </fieldset>;

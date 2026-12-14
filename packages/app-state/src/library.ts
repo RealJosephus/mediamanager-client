@@ -1573,13 +1573,16 @@ export function createLibraryHub(
       const runtime = requirePlayable(slotId);
       if (!runtime.session.seriesSeasons) throw new Error('unsupported');
       const show = await runtime.session.seriesSeasons(seriesId);
+      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
       return { ...show, slotId: runtime.slot.slotId };
     },
 
     async seasonEpisodes(seriesId: string, seasonId?: string, slotId?: string): Promise<readonly LibraryEpisode[]> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.seasonEpisodes) throw new Error('unsupported');
-      return runtime.session.seasonEpisodes(seriesId, seasonId);
+      const entries = await runtime.session.seasonEpisodes(seriesId, seasonId);
+      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
+      return entries;
     },
 
     async nextUp(offset: number, slotId?: string): Promise<LibraryNextUpPage> {

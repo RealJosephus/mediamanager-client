@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
-import type { LibraryMovie } from '../../packages/app-state/src/library.ts';
+import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 
 test('technical details localize ISO languages while keeping track names and transport identifiers intact', async t => {
   const original = i18n.language;
@@ -83,9 +83,13 @@ test('episode transitions skip unavailable files and resolve the target season b
   };
   const target = { itemId: show.id, slotId: 'other', pluginId: 'test', serverName: 'Two', playable: true };
   const resolved = await resolveEpisodeSource(client, movie, target);
+  assert.ok(resolved.movie);
   assert.equal(resolved.movie.id, 'copy');
   assert.equal(resolved.movie.slotId, target.slotId);
-  await assert.rejects(resolveEpisodeSource(client, { ...movie, episodeNumber: 3 }, target), /response/);
+  const missing = await resolveEpisodeSource(client, { ...movie, episodeNumber: 3 }, target);
+  assert.equal(missing.movie, undefined);
+  assert.equal(missing.detail.id, 'away');
+  assert.equal(missing.episodes[0]?.id, 'copy');
   const result = await followingEpisode(client, movie, {
     detail: show, seasonId: 'first', episodes: [entry, { ...entry, id: 'unavailable', missing: true, episodeNumber: 2 }],
   });
@@ -95,4 +99,48 @@ test('episode transitions skip unavailable files and resolve the target season b
   assert.equal(hasWatchHistory({ ...movie, providerIds: { tmdb: '1' } }, hubs, []), true);
   assert.equal(hasWatchHistory({ ...movie, providerIds: { anilist: '1' } }, hubs, []), false);
   assert.equal(hasWatchHistory({ ...movie, providerIds: { imdb: 'tt221' } }, [], []), false);
+});
+
+test('switching episode order follows a unique external ID and the target edition bookmark', async () => {
+  const target = { itemId: 'target', slotId: 'alternate', pluginId: 'test', serverName: 'Alt', playable: true };
+  const movie: LibraryMovie = { ...feature, type: 'episode', seriesId: 'origin', seasonNumber: 1, episodeNumber: 3,
+    providerIds: { tmdb: '30', imdb: 'tt30' } };
+  const show = { id: 'target', title: 'Target', overview: '', seasons: [
+    { id: 'one', name: 'One', number: 1 }, { id: 'arc', name: 'Story arc', number: 5 },
+  ] };
+  const conflicting = { ...movie, id: 'same-number', seriesName: 'Target', seriesId: 'target', seasonId: 'one',
+    providerIds: { tmdb: '30', imdb: 'tt31' } };
+  const grouped = { ...conflicting, id: 'grouped', seasonNumber: 5, seasonId: 'arc', episodeNumber: 37,
+    providerIds: { tmdb: '30', imdb: 'TT30' } };
+  const requests: (string | undefined)[] = [];
+  let rows: LibraryEpisode[] = [conflicting, grouped];
+  const client = {
+    seriesSeasons: async () => show,
+    seasonEpisodes: async (_: string, season?: string) => {
+      requests.push(season);
+      return rows.filter(row => !season || row.seasonId === season);
+    },
+    details: async (id: string, _: string | undefined, slotId?: string) => {
+      requests.push(id);
+      return { ...movie, id, slotId, position: 58, versionId: 'target-cut' };
+    },
+  };
+  const result = await resolveEpisodeSource(client, movie, target);
+  assert.deepEqual(requests, [undefined, 'arc', 'grouped']);
+  assert.deepEqual(result.episodes, [grouped]);
+  assert.equal(result.movie?.position, 58);
+  assert.equal(result.movie?.versionId, 'target-cut');
+  rows = [conflicting, { ...grouped, missing: true }];
+  assert.equal((await resolveEpisodeSource(client, movie, target)).movie, undefined);
+  rows = [grouped, { ...grouped, id: 'duplicate' }];
+  assert.equal((await resolveEpisodeSource(client, movie, target)).movie, undefined);
+  assert.deepEqual(requests.slice(3), [undefined, 'one', undefined, 'one']);
+  const episode = { ...movie, providerIds: undefined };
+  const combined = { ...conflicting, episodeNumber: 2, episodeNumberEnd: 3, id: 'double' };
+  rows = [combined];
+  assert.equal((await resolveEpisodeSource(client, episode, target)).movie?.id, 'double');
+  rows = [conflicting, { ...conflicting, episodeNumber: 2, id: 'first-half' }];
+  assert.equal((await resolveEpisodeSource(client, { ...episode, episodeNumber: 2, episodeNumberEnd: 3 }, target)).movie?.id, 'first-half');
+  rows = [conflicting, combined];
+  assert.equal((await resolveEpisodeSource(client, episode, target)).movie?.id, 'same-number');
 });

@@ -540,7 +540,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (movie && movie.type === 'episode' && series?.alternatives) {
       void run(() => resolveEpisodeSource(hub, movie, target), result => {
         setSeries({ ...series, detail: result.detail, seasonId: result.seasonId, episodes: result.episodes });
-        setMovie(result.movie); selectEpisode(result.movie.id);
+        setMovie(result.movie); selectEpisode(result.movie?.id);
       });
     } else if (movie) void run(() => hub.details(target.itemId, undefined, target.slotId), setMovie);
     else if (series) open({ key: series.alternatives?.key ?? target.itemId, id: target.itemId,

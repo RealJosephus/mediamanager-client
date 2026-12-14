@@ -1,6 +1,7 @@
 import type { SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
 import { formatMeasurement, mediaLanguageName, message } from '@mediamanager/i18n';
+import { normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedSourceRef } from './library.ts';
 import { usePreference, type PreferenceStore } from './preferences.ts';
 
@@ -182,18 +183,55 @@ export interface EpisodeContext {
   episodes: readonly LibraryEpisode[];
   seasonId?: string;
 }
+function correspondingEpisode(movie: LibraryMovie, entries: readonly LibraryEpisode[]) {
+  const ids = normalizeProviderIds(movie.providerIds);
+  const available = entries.filter(entry => !entry.missing);
+  const identified = available.filter(entry => providerIdsCompatible(ids, normalizeProviderIds(entry.providerIds)));
+  if (identified.length) return identified.length === 1 ? identified[0] : undefined;
+
+  // Numbering is local to the series. Never override a contradictory external ID.
+  const candidates = available.filter(entry => {
+    if (movie.seasonNumber !== undefined && movie.seasonNumber !== entry.seasonNumber) return false;
+    const other = normalizeProviderIds(entry.providerIds);
+    return !Object.keys(ids).some(key => other[key as keyof typeof ids]);
+  });
+  const start = movie.episodeNumber;
+  if (start === undefined) {
+    const title = movie.title.trim().toLowerCase();
+    const named = candidates.filter(entry => title && entry.title.trim().toLowerCase() === title);
+    return named.length === 1 ? named[0] : undefined;
+  }
+  const end = movie.episodeNumberEnd ?? start;
+  const exact = candidates.filter(entry => entry.episodeNumber === start && (entry.episodeNumberEnd ?? start) === end);
+  if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+  // A split file opens at its first episode. A combined file uses the target
+  // server's own bookmark, never a proportion of the other server's duration.
+  const containing = candidates.filter(entry => entry.episodeNumber !== undefined &&
+    entry.episodeNumber <= start && (entry.episodeNumberEnd ?? entry.episodeNumber) >= start);
+  return containing.length === 1 ? containing[0] : undefined;
+}
+
 export async function resolveEpisodeSource(client: Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes' | 'details'>,
-  movie: LibraryMovie, target: MergedSourceRef) {
+  movie: LibraryMovie, target: MergedSourceRef): Promise<EpisodeContext & { movie?: LibraryMovie }> {
   const detail = await client.seriesSeasons(target.itemId, target.slotId);
-  const season = movie.seasonNumber === undefined ? undefined : detail.seasons.find(item => item.number === movie.seasonNumber);
-  const seasonId = detail.display === 'episodes' ? undefined : season?.id;
-  const episodes = await client.seasonEpisodes(target.itemId, seasonId, target.slotId);
-  const candidates = episodes.filter(ep => !ep.missing && (movie.seasonNumber === undefined || ep.seasonNumber === movie.seasonNumber));
-  const matched = movie.episodeNumber === undefined ? candidates.filter(ep => ep.title.trim().toLowerCase() === movie.title.trim().toLowerCase())
-    : candidates.filter(ep => ep.episodeNumber === movie.episodeNumber && ep.episodeNumberEnd === movie.episodeNumberEnd);
-  if (matched.length !== 1) throw new Error('response');
-  const next = await client.details(matched[0]!.id, undefined, target.slotId);
-  return { detail, episodes, seasonId, movie: next };
+  const seasonFor = (number?: number) => number === undefined ? undefined : detail.seasons.find(item => item.number === number)?.id;
+  const flat = detail.display === 'episodes';
+  // Episode groups and absolute order may put the same episode in another season.
+  const requested = flat || Object.keys(normalizeProviderIds(movie.providerIds)).length ? undefined : seasonFor(movie.seasonNumber);
+  const rows = await client.seasonEpisodes(detail.id, requested, target.slotId);
+  const match = correspondingEpisode(movie, rows);
+  const seasonId = flat ? undefined : detail.seasons.find(row => row.id === match?.seasonId)?.id ??
+    seasonFor(match?.seasonNumber) ?? requested ?? firstSeasonId(detail);
+  const episodes = seasonId === requested ? rows : await client.seasonEpisodes(detail.id, seasonId, target.slotId);
+  const context = { detail, episodes, seasonId };
+  // Ambiguous or missing files still allow the viewer to choose from the target server's real list.
+  if (!match || !episodes.some(entry => entry.id === match.id && !entry.missing)) return context;
+  const next = await client.details(match.id, undefined, target.slotId);
+  if (next.type !== 'episode' || next.id !== match.id) throw new Error('response');
+  const expected = normalizeProviderIds(movie.providerIds);
+  const actual = normalizeProviderIds(next.providerIds);
+  if (Object.keys(expected).some(key => actual[key as keyof typeof expected]) && !providerIdsCompatible(expected, actual)) return context;
+  return { ...context, movie: next };
 }
 
 export async function followingEpisode(client: Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes'>,
