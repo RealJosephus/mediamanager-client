@@ -1,4 +1,4 @@
-import { feedbackStyles } from './player-feedback.mjs';
+import { feedbackStyles } from '../plugin-sdk/osd/feedback.mjs';
 
 export const skin = `
 :host { all: initial; position: absolute !important; inset: 0 !important; display: block !important;

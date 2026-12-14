@@ -10,6 +10,8 @@ import { recordWebProgram, releaseInputs } from './release/vite-inputs.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const packages = resolve(root, 'packages/plugins');
 const sdk = resolve(root, 'packages/plugin-sdk/src');
+// Standalone browser helpers shared by the client and the isolated page programs.
+const osd = resolve(root, 'packages/plugin-sdk/osd');
 const exportsBySlot = {
   source: ['connectSource', 'restoreSource', 'beginDeviceSignIn'],
   danmaku: ['fetchDanmakuComments', 'findDanmakuMatches', 'filterDanmakuComments'],
@@ -34,7 +36,7 @@ async function dependencies(directory, entry) {
     if (inputs.has(path)) return;
     if (await realpath(path) !== path) throw Error('Plugin dependency cannot be a symbolic link: ' + path);
     const local = inside(directory, path) && /\.(?:m?js|json)$/i.test(path);
-    const shared = standard && dirname(path) === packages && path.endsWith('.mjs');
+    const shared = standard && (dirname(path) === packages || dirname(path) === osd) && path.endsWith('.mjs');
     const version = standard && path === resolve(root, 'package.json');
     if (!local && !shared && !version && !(inside(sdk, path) && path.endsWith('.ts'))) {
       throw Error('Plugin dependency outside its package: ' + path);
@@ -60,6 +62,7 @@ async function dependencies(directory, entry) {
       ts.forEachChild(node, check);
     }
     check(source);
+    if (dirname(path) === osd && imports.length) throw Error('OSD helpers must be standalone: ' + path);
     for (const dependency of imports) await visit(dependency);
   }
   await visit(entry);

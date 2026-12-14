@@ -1,7 +1,7 @@
 import { tr, pageDirection } from './page-language.mjs';
 import { gestures } from './site-gestures.mjs';
 import { skin } from './site-controls-style.mjs';
-import { boostCycle, osdPaths, rateLabel, skipSeconds } from './player-osd.mjs';
+import { boostCycle, osdPaths, rateLabel, skipSeconds } from '../plugin-sdk/osd/controls.mjs';
 
 const paths = {
   ...osdPaths, sound: osdPaths.volume, muted: osdPaths.mute, captions: osdPaths.subtitles, queue: osdPaths['list-tree'],

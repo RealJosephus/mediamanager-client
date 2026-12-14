@@ -90,8 +90,8 @@ export function useIdleControls(playingTitle: string | null | undefined) {
 }
 
 import { PlayerIcon as Icon } from './icon';
-import { boostCycle, rateLabel, skipSeconds } from '../../../packages/plugins/player-osd.mjs';
-import { feedbackStyles } from '../../../packages/plugins/player-feedback.mjs';
+import { boostCycle, rateLabel, skipSeconds } from '@mediamanager/plugin-sdk/player-osd';
+import { feedbackStyles } from '@mediamanager/plugin-sdk/player-feedback';
 export { Icon } from './icon';
 
 export interface TransportState {

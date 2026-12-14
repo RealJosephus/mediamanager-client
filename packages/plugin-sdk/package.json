@@ -5,6 +5,8 @@
   "type": "module",
   "license": "GPL-3.0-or-later",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./player-osd": "./osd/controls.mjs",
+    "./player-feedback": "./osd/feedback.mjs"
   }
 }

@@ -1,5 +1,5 @@
 import { tr } from './page-language.mjs';
-import { skipSeconds, swipeSeconds } from './player-osd.mjs';
+import { skipSeconds, swipeSeconds } from '../plugin-sdk/osd/controls.mjs';
 const clamp = (n, max = 1) => Math.min(max, Math.max(0, n));
 
 // A pending gesture never changes the playback position. A single release

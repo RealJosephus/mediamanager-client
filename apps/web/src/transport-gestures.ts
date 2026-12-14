@@ -3,7 +3,7 @@ import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { TransportProps } from './transport';
 import { brightnessControl } from './window-appearance';
-import { skipSeconds, swipeSeconds } from '../../../packages/plugins/player-osd.mjs';
+import { skipSeconds, swipeSeconds } from '@mediamanager/plugin-sdk/player-osd';
 
 interface Touch {
   id: number;

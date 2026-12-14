@@ -4,7 +4,7 @@ import { formatPlaybackTime } from '@mediamanager/i18n';
 import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanager/app-state/library';
 import type { Preselection } from '@mediamanager/app-state/video';
 import type { openLibrarySource } from './library-source';
-import { skipSeconds } from '../../../packages/plugins/player-osd.mjs';
+import { skipSeconds } from '@mediamanager/plugin-sdk/player-osd';
 import { Icon } from './icon';
 import { Modal } from './modal';
 import './device-playback.css';

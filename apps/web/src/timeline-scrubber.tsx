@@ -6,7 +6,7 @@ import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-cus
 import { watchMatroskaPreviews, type MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { SourcePlaybackSettings, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import { skipSeconds } from '../../../packages/plugins/player-osd.mjs';
+import { skipSeconds } from '@mediamanager/plugin-sdk/player-osd';
 import { watchPlayedFrames } from './played-frames';
 
 export interface TimelineProps {
