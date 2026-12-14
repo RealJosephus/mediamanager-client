@@ -1268,7 +1268,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </div>}
     </div>}
     {connected && <>
-      {source.current && <div inert={detail}>
+      {source.current && <div inert={detail} aria-hidden={detail || undefined}>
         <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered} detailOpen={detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome && !startHubOpen} busy={busy} tools={tools}
           capsule={capsuleProps} discoveryNavigation={discoveryNavigation}
           openCard={openCard} download={downloads} files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
