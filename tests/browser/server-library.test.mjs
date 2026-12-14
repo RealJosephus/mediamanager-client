@@ -1728,6 +1728,48 @@ test('protects a signed-in profile on return and recovers it with a password', {
   await button(enable).waitFor();
   await page.reload();
   await button('Private cinema').waitFor();
+  await button('Sources (1)').click();
+  const source = panel('Sources').getByRole('switch', { name: 'Emby Server', exact: true });
+  await source.click();
+  const review = page.getByRole('alertdialog', { name: 'Disable this source plugin?' });
+  await review.getByText(/Ava/).waitFor();
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await source.getAttribute('aria-checked'), 'true');
+  await source.click();
+  await review.getByRole('button', { name: 'Stop and disconnect' }).click();
+  await panel('Sources').waitFor({ state: 'hidden' });
+  assert.equal(await button('Private cinema').count(), 0);
+});
+
+test('the installed plugin panel persists explicit choices for every playback category without activating effects', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const open = async () => {
+    await page.goto(player);
+    await page.getByRole('button', { name: 'Media library', exact: true }).click();
+    await page.getByRole('button', { name: 'Plugins', exact: true }).click();
+  };
+  await open();
+  const panel = page.getByRole('region', { name: 'Installed plugins' });
+  const names = ['DandanPlay danmaku', 'Standard video shaders', 'MediaPipe Selfie Segmentation',
+    'Standard playback filters', 'ZipDepth Spatial Depth'];
+  const toggle = name => panel.getByRole('switch', { name, exact: true });
+  for (const name of names) {
+    assert.equal(await toggle(name).getAttribute('aria-checked'), 'false');
+    await toggle(name).click();
+    await panel.getByRole('switch', { name, exact: true, checked: true }).waitFor();
+  }
+  await open();
+  for (const name of names) {
+    assert.equal(await toggle(name).getAttribute('aria-checked'), 'true');
+    await toggle(name).click();
+    await panel.getByRole('switch', { name, exact: true, checked: false }).waitFor();
+  }
+  await open();
+  for (const name of names) assert.equal(await toggle(name).getAttribute('aria-checked'), 'false');
+  assert.equal(await panel.getByText(/Available on first use/).count(), 0);
 });
 
 test('restores a filtered home, browses the selected library and renews an expired identity without deleting it', { timeout: 90000 }, async t => {

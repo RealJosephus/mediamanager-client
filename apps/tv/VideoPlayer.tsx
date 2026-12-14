@@ -24,6 +24,7 @@ import { ForegroundMask } from './ForegroundMask';
 import type { TVMaskTarget } from './MaskedCommentWindow';
 import type { MaskPlan } from '@mediamanager/host-core/video-mask';
 import type { NativeMaskUpdate } from '../tauri/playback/foreground-mask';
+import { usePlaybackPlugins } from './playback-plugins';
 import { PlaybackFilters } from './PlaybackFilters';
 import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
 import { VideoShaders } from './VideoShaders';
@@ -192,7 +193,9 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   const [maskError, setMaskError] = useState(false);
   const maskQueue = useRef(Promise.resolve());
   const maskRevision = state?.trackRevision;
-  const eligibleMasks = network?.stream.protectedContent ? undefined : state?.videoMaskProviders;
+  const { allowed, plugins } = usePlaybackPlugins();
+  const eligibleMasks = network?.stream.protectedContent ? undefined : state?.videoMaskProviders?.filter(id => allowed.has(id));
+  const pluginKey = (slot: string) => JSON.stringify(plugins.filter(p => p.slot === slot && allowed.has(p.id)).map(p => p.id));
   const activePlan = mask && mask.revision === maskRevision && eligibleMasks?.includes(mask.plan.pluginId) ? mask.plan : undefined;
   useEffect(() => {
     if (mask && !activePlan) {
@@ -649,7 +652,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     },
   } : undefined;
   const filterControls = !!state?.trackRevision && !!state.playbackFilters?.length && !network?.stream.protectedContent &&
-    <PlaybackFilters key={'filters-' + state.trackRevision} revision={state.trackRevision} kinds={state.playbackFilters}
+    plugins.some(p => p.slot === 'playback-filter' && allowed.has(p.id)) &&
+    <PlaybackFilters key={pluginKey('playback-filter') + state.trackRevision} revision={state.trackRevision} kinds={state.playbackFilters}
       dispatch={dispatchFilter} interact={wakeOsd} onOpen={setMenuOpen} />;
 
   if (network?.audioOnly) return <View className={compactAudio ? 'flex-row items-center gap-2' : audioContent ? 'flex-1 gap-2' : 'gap-2'}>
@@ -684,11 +688,11 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       accessibilityElementsHidden={inactive} style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
       <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
-        {comments && maskRevision && !!eligibleMasks?.length && <ForegroundMask key={maskRevision}
+        {comments && maskRevision && !!eligibleMasks?.length && <ForegroundMask key={pluginKey('video-mask') + maskRevision}
           available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} preparing={!!activePlan && activePlan !== readyMask} failed={maskError}
           change={plan => { setReadyMask(undefined); setMaskError(false); setMask(plan ? { revision: maskRevision, plan } : undefined); }}
           interact={wakeOsd} onOpen={setMenuOpen} />}
-        {commentMedia && !network?.stream.isLive && <DanmakuControls maskUnavailable={!eligibleMasks?.length || maskError} key={commentMedia.scope + '/' + item.uri}
+        {commentMedia && !network?.stream.isLive && <DanmakuControls allowed={allowed} maskUnavailable={!eligibleMasks?.length || maskError} key={pluginKey('danmaku') + commentMedia.scope + '/' + item.uri}
           media={commentMedia} duration={duration} interact={wakeOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />}
         <Action overlay onFocus={wakeOsd} label={t(group ? 'player:stop' : 'player:backToVideos')} press={close} />
       </TVFocusGuideView>
@@ -710,7 +714,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         {statistics && formattedNotice ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">{formattedNotice}</Text> : null}
         {filterControls}
         {!!state?.trackRevision && state.videoShaderAvailable && !network?.stream.protectedContent &&
-          <VideoShaders key={state.trackRevision} revision={state.trackRevision} tier={state.videoShaderTier ?? 'fast'} scope={network?.stream.slotId}
+          <VideoShaders key={pluginKey('video-shader') + state.trackRevision} allowed={allowed} revision={state.trackRevision} tier={state.videoShaderTier ?? 'fast'} scope={network?.stream.slotId}
             interact={wakeOsd} onOpen={setMenuOpen} apply={applyShader} />}
         {/* Up from the transport reaches the track and chapter controls on either video output. */}
         <PlaybackMenus key={'menu/' + item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}

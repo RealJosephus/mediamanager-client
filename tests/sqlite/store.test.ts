@@ -107,6 +107,7 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   await assert.rejects(store.writePreference('cjk_glyph_variant', 'fr-FR' as never));
   await assert.rejects(store.writePreference('hour_cycle', '24h' as never));
   await store.setPluginEnabled(slotB.pluginId, false);
+  await store.setPluginEnabled(slotB.pluginId, true, true);
   assert.deepEqual(await store.listPluginEnabledStates(), new Map([[slotB.pluginId, false]]));
 
   // Scoped storage isolates plugin settings and credentials per (pluginId, instanceSlotId).

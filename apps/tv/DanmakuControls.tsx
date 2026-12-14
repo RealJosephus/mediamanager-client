@@ -13,7 +13,7 @@ import { Action } from './Action';
 import { canExportRules, canImportRules, exportRuleFile, importRuleFile, PluginFields } from './PluginFields';
 import type { CommentDisplay } from './DanmakuOverlay';
 import { commentFiles, readXml, type CommentMedia } from './danmaku-media';
-import { localFingerprint, openComments, providers, type CommentSession } from './danmaku-runtime';
+import { localFingerprint, openComments, providers as installed, type CommentSession } from './danmaku-runtime';
 
 type Panel = 'main' | 'xml' | 'online' | 'connection' | 'filters' | 'appearance';
 type CommentSource = { kind: 'xml'; file: File | string } | { kind: 'server' }
@@ -34,7 +34,8 @@ function Input({ label, value, change, disabled, numeric = false, url = false, o
       onSubmitEditing={url ? event => change(event.nativeEvent.text) : undefined} /></View>;
 }
 
-export const DanmakuControls = memo(function DanmakuControls({ media, duration, show, onOpen, interact, rendererError, maskUnavailable }: {
+export const DanmakuControls = memo(function DanmakuControls({ media, duration, show, onOpen, interact, rendererError, maskUnavailable, allowed }: {
+  allowed: ReadonlySet<string>;
   media: CommentMedia; duration: number; show(display: CommentDisplay | undefined): void; onOpen(open: boolean): void;
   interact(): void; rendererError: boolean; maskUnavailable?: boolean;
 }) {
@@ -43,6 +44,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   const [panel, setPanel] = useState<Panel>(), [enabled, enable] = useState(false);
   const [presentation, setPresentation] = useState(0);
   const [returning, setReturning] = useState<Panel>();
+  const providers = installed.filter(item => allowed.has(item.manifest.id));
   const [provider, setProvider] = useState(providers[0]);
   const schema = provider?.manifest.uiSchema;
   const [fields, setFields] = useState<SourcePluginFieldValues>({});

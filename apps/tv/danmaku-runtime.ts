@@ -8,6 +8,7 @@ import { fetch as streamFetch } from 'expo/fetch';
 import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
 import { commentPort, type CommentVM } from './danmaku-port';
 import { effectStorage } from './library';
+import { playbackPlugins } from './playback-plugins';
 import { version } from './package.json';
 
 interface NativeComments {
@@ -26,6 +27,9 @@ export const providers = danmaku.flatMap(entry => {
 });
 export type CommentProvider = typeof providers[number];
 export async function openComments(provider: CommentProvider, scope: string, locale: string) {
+  const slot = provider.manifest.slot;
+  if (slot !== 'video-mask' && slot !== 'danmaku') throw Error('unsupported');
+  await playbackPlugins.activate(slot, provider.manifest.id);
   const storage = effectStorage(provider.manifest.id, scope);
   let access: SourceAccess | undefined;
   const { service, dispose } = commentServices(storage, streamFetch as typeof fetch, bytes => digest(CryptoDigestAlgorithm.SHA256, bytes),

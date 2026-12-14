@@ -33,7 +33,8 @@ import { firstSeasonId, editionFor, hasWatchHistory, resolveEpisodeSource, follo
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
-import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { ChoiceMenu } from './selection-controls';
+import { InstalledPlugins } from './installed-plugins';
 import { StartHubView, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -109,6 +110,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [fieldError, setFieldError] = useState<string>();
   const [sourceLabel, setSourceLabel] = useState('');
   const [pluginsPanelOpen, setPluginsPanelOpen] = useState(false);
+  const [disablePlugin, setDisablePlugin] = useState<RegisteredSourcePluginInfo>();
 
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
   const [watchDestinations, setWatchDestinations] = useState<readonly WatchSyncDestination[]>([]);
@@ -508,7 +510,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         setError('library:expired');
         setBusy(false);
       } else {
-        setError(code === 'identity-mismatch' ? 'library:differentIdentity' : code === 'address' ? 'library:addressError' : code === 'unauthorized' ? 'library:loginError'
+        setError(code === 'stop-failed' ? 'library:disableSourceFailed' : code === 'identity-mismatch' ? 'library:differentIdentity' : code === 'address' ? 'library:addressError' : code === 'unauthorized' ? 'library:loginError'
           : code === 'forbidden' ? 'library:forbidden' : code === 'response' ? 'library:responseError'
           : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
           : code === 'device-sign-in-unavailable' ? 'library:deviceSignInUnavailable' : 'library:requestError');
@@ -516,7 +518,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     } finally { if (source.current === active) setBusy(false); }
   }
 
-  function togglePlugin(pluginId: string, enabled: boolean) {
+  function togglePlugin(pluginId: string, enabled: boolean, confirmed = false) {
+    if (!enabled && !confirmed && slots.some(slot => slot.pluginId === pluginId)) {
+      setDisablePlugin(plugins.find(plugin => plugin.id === pluginId));
+      return;
+    }
     void run(async active => {
       const nextList = await active.call('setPluginEnabled', pluginId, enabled);
       const slotList = await active.call('connectionOverview');
@@ -869,13 +875,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   const pluginTogglePanel = plugins.length > 0 && <section className="sources-panel" aria-label={t('library:installedPlugins')}>
     <strong>{t('library:installedPlugins')}</strong>
-    <div className="sources-list">
-      {plugins.map(plugin => <SettingSwitch key={plugin.id}
-        label={plugin.playable ? plugin.name : `${plugin.name} · ${t('library:metadataOnlyBadge')}`}
-        checked={plugin.enabled}
-        disabled={busy}
-        onChange={next => togglePlugin(plugin.id, next)} />)}
-    </div>
+    {source.current && <InstalledPlugins source={source.current} plugins={plugins} busy={busy} toggle={togglePlugin} />}
   </section>;
 
   const challenge = deviceSignIn.challenge;
@@ -904,7 +904,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </div>
     </div>
     <button type="button" className="secondary" autoFocus onClick={deviceSignIn.cancel}>{t('common:cancel')}</button>
-  </section> : !enabledPlugins.length ? <p>{t('library:noEnabledPlugins')}</p> : <form className="server-login" onSubmit={event => {
+  </section> : !enabledPlugins.length ? <div>
+    <p>{t('library:noEnabledPlugins')}</p>
+    {!pluginsPanelOpen && plugins.map(plugin => <button key={plugin.id} type="button" className="secondary"
+      disabled={busy} onClick={() => togglePlugin(plugin.id, true)}>{plugin.name}</button>)}
+  </div> : <form className="server-login" onSubmit={event => {
     event.preventDefault(); connectSource();
   }}>
     <ChoiceMenu<string> label={t('library:sourcePlugin')} value={selectedPlugin?.id} disabled={busy || !!renewing}
@@ -1104,6 +1108,18 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           onTogglePlugin={togglePlugin}
         />
       )}
+      {!covered && disablePlugin && <Modal alert title={t('library:disableSourceTitle')} onCancel={() => setDisablePlugin(undefined)}>
+        <p>{disablePlugin.name}</p>
+        <p>{t('library:disableSourceHint')}</p>
+        <ul>{slots.filter(slot => slot.pluginId === disablePlugin.id).map(slot => <li key={slot.slotId} dir="auto">
+          {[slot.serverName, slot.username].filter(Boolean).join(' · ')}</li>)}</ul>
+        <div className="library-detail-actions">
+          <button type="button" className="secondary" autoFocus onClick={() => setDisablePlugin(undefined)}>{t('common:cancel')}</button>
+          <button type="button" className="primary" disabled={busy} onClick={() => {
+            setDisablePlugin(undefined); togglePlugin(disablePlugin.id, false, true);
+          }}>{t('library:disableSourceConfirm')}</button>
+        </div>
+      </Modal>}
       {!covered && prompt && <Modal title={t(prompt.title)} onCancel={prompt.close}>
         <form className="server-login" onSubmit={event => { event.preventDefault(); void prompt.submit(); }}>
           <strong dir="auto">{[prompt.slot.serverName, prompt.slot.username].filter(Boolean).join(' · ')}</strong>

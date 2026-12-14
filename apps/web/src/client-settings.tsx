@@ -20,6 +20,7 @@ import type {
 } from './library-source';
 import { Modal } from './modal';
 import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
+import { InstalledPlugins } from './installed-plugins';
 import { useShellActions } from './shell-bar';
 import './client-settings.css';
 
@@ -102,8 +103,7 @@ export function ClientSettingsModal({
   const searchScope = useSearchScope(source, slots, true, tab === 'sources', shell.workspaces);
   const [groupDraft, setGroupDraft] = useState<SearchGroup>();
   const [groupBusy, setGroupBusy] = useState(false);
-  const [wsBusy, setWsBusy] = useState(false);
-  const [groupError, setGroupError] = useState(false), [workspaceError, setWorkspaceError] = useState(false);
+  const [groupError, setGroupError] = useState(false);
   const [trackSyncNotice, setTrackSyncNotice] = useState('');
   const [trackSyncBusy, setTrackSyncBusy] = useState(false);
 
@@ -453,31 +453,7 @@ export function ClientSettingsModal({
               {(plugins.length > 0 || (shell.workspaces?.length ?? 0) > 0) && (
                 <section className="mm-settings-card" aria-label={t('library:installedPlugins')}>
                   <h4>{t('library:installedPlugins')}</h4>
-                  {workspaceError && <p role="alert">{t('common:preferenceError')}</p>}
-                  <div className="sources-list">
-                    {plugins.map(plugin => (
-                      <SettingSwitch
-                        key={plugin.id}
-                        label={plugin.playable ? plugin.name : `${plugin.name} · ${t('library:metadataOnlyBadge')}`}
-                        checked={plugin.enabled}
-                        disabled={busy}
-                        onChange={next => onTogglePlugin(plugin.id, next)}
-                      />
-                    ))}
-                    {shell.onToggleWorkspacePlugin && shell.workspaces?.map(ws => (
-                      <SettingSwitch
-                        key={ws.id}
-                        label={ws.name}
-                        checked={ws.enabled}
-                        disabled={busy || wsBusy}
-                        onChange={next => {
-                          setWsBusy(true);
-                          setWorkspaceError(false);
-                          void shell.onToggleWorkspacePlugin!(ws.id, next).catch(() => setWorkspaceError(true)).finally(() => setWsBusy(false));
-                        }}
-                      />
-                    ))}
-                  </div>
+                  <InstalledPlugins source={source} plugins={plugins} busy={busy} toggle={onTogglePlugin} />
                 </section>
               )}
             </>}

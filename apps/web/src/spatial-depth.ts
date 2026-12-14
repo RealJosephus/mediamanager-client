@@ -8,8 +8,17 @@ export interface DepthRequest { displayAspect?: number; pluginId?: string; value
 export interface DepthChoice { id: string; name: string; uiSchema?: UiSchemaDocument }
 
 export function queryDepth(request: DepthRequest & { pluginId: string }, signal: AbortSignal, scope?: DepthScope): Promise<SpatialDepthDescriptor>;
-export function queryDepth(request: DepthRequest & { pluginId?: undefined }, signal: AbortSignal): Promise<DepthChoice[]>;
-export function queryDepth(request: DepthRequest, signal: AbortSignal, { host, slotId = 'local' }: DepthScope = {}) {
+export function queryDepth(request: DepthRequest & { pluginId?: undefined }, signal: AbortSignal, scope?: DepthScope): Promise<DepthChoice[]>;
+export async function queryDepth(request: DepthRequest, signal: AbortSignal, { host, slotId = 'local' }: DepthScope = {}) {
+  const states = async () => new Map(await host?.storage({ operation: 'pluginEnabledStates' }) as [string, boolean][] | undefined);
+  const saved = await states();
+  if (host && request.pluginId) {
+    if (saved.get(request.pluginId) === false) throw Error('forbidden');
+    if (!saved.has(request.pluginId)) {
+      await host.storage({ operation: 'setPluginEnabled', pluginId: request.pluginId, enabled: true, onlyIfUnset: true });
+      if ((await states()).get(request.pluginId) === false) throw Error('forbidden');
+    }
+  }
   return new Promise<SpatialDepthDescriptor | DepthChoice[]>((resolve, reject) => {
     signal.throwIfAborted();
     const worker = new Worker(new URL('./spatial-depth-worker.ts', import.meta.url), { type: 'module' });
@@ -47,7 +56,7 @@ export function queryDepth(request: DepthRequest, signal: AbortSignal, { host, s
     port1.onmessage = ({ data }) => {
       if (data.error) { failed(); return; }
       close();
-      resolve(data.value);
+      resolve(request.pluginId ? data.value : (data.value as DepthChoice[]).filter(p => saved.get(p.id) !== false));
     };
     worker.postMessage({ ...request, base: new URL('spatial-depth/', document.baseURI).href, port: port2, storagePort: services.port2 }, [port2, services.port2]);
   });

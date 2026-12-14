@@ -1,5 +1,6 @@
 import { version } from '../package.json';
-import { detectWebHostCapabilities, discoverPluginEntries, discoverSourcePlugins, hasExtractorPackages } from './plugin-loader';
+import { detectWebHostCapabilities, discoverPluginEntries, discoverSourcePlugins, hasExtractorPackages, installedPlaybackPackages } from './plugin-loader';
+import { playbackPluginPolicy } from '@mediamanager/app-state/playback-plugins';
 import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-filters';
 import { createVideoShaderCatalog, type ShaderBackend } from '@mediamanager/host-core/video-shaders';
 import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferences';
@@ -21,6 +22,8 @@ let servicesReady: ReturnType<typeof openServices> | undefined;
 let danmakuReady: Promise<ReturnType<typeof createDanmakuRuntime>> | undefined;
 let downloads: OfflineDownloads | undefined;
 let native: Awaited<ReturnType<typeof nativeDownloads>>;
+const playback = playbackPluginPolicy(installedPlaybackPackages(), async () =>
+  (await (servicesReady ??= openServices(false))).store);
 
 
 async function openServices(withDownloads = true) {
@@ -55,20 +58,29 @@ const filterCatalog = () => filters ??= createPlaybackFilterCatalog(discoverPlug
 async function execute(command: LibraryRequest) {
   const danmaku = () => danmakuReady ??= initializeDanmaku();
   switch (command.method) {
-    case 'playbackFilterProviders': return filterCatalog().providers;
-    case 'playbackFilterPlans': return filterCatalog().plans(...command.args);
+    case 'playbackFilterProviders': return playback.choices('playback-filter', filterCatalog().providers);
+    case 'playbackFilterPlans':
+      await playback.activate('playback-filter', command.args[0]);
+      return filterCatalog().plans(...command.args);
     case 'detectPlaybackCrop': return filterCatalog().detect(...command.args);
-    case 'workspaceShaderPasses': return shaderCatalog('webgpu').passes(...command.args);
-    case 'shaderProviders': return shaderCatalog(command.args[0]).providers;
+    case 'workspaceShaderPasses':
+      await playback.activate('video-shader', command.args[0]);
+      return shaderCatalog('webgpu').passes(...command.args);
+    case 'shaderProviders': return playback.choices('video-shader', shaderCatalog(command.args[0]).providers);
     case 'shaderPasses': {
       const [backend, provider, tier, values, slotId] = command.args;
+      await playback.activate('video-shader', provider);
       const services = await (servicesReady ??= openServices(false));
       return shaderCatalog(backend, services.store).passes(provider, tier, values, slotId);
     }
-    case 'listVideoMasks': return (await danmaku()).listVideoMasks(...command.args);
-    case 'configureVideoMask': return (await danmaku()).configureVideoMask(...command.args);
-    case 'listDanmakuPlugins': return (await danmaku()).listDanmakuPlugins();
-    case 'activateDanmaku': return (await danmaku()).activateDanmaku(...command.args);
+    case 'listVideoMasks': return playback.choices('video-mask', (await danmaku()).listVideoMasks(...command.args));
+    case 'configureVideoMask':
+      if (command.args[0]) await playback.activate('video-mask', command.args[0]);
+      return (await danmaku()).configureVideoMask(...command.args);
+    case 'listDanmakuPlugins': return playback.choices('danmaku', (await danmaku()).listDanmakuPlugins());
+    case 'activateDanmaku':
+      await playback.activate('danmaku', command.args[0]);
+      return (await danmaku()).activateDanmaku(...command.args);
     case 'commentSettings': return (await danmaku()).commentSettings();
     case 'saveCommentSettings': return (await danmaku()).saveCommentSettings(...command.args);
     case 'findDanmaku': return (await danmaku()).findDanmaku(...command.args);
@@ -95,6 +107,8 @@ async function execute(command: LibraryRequest) {
     case 'setLocale': return hub.setLocale(...command.args);
     case 'resolveDeliveryRoute': return hub.resolveDeliveryRoute(...command.args);
     case 'listPlugins': return hub.listPlugins();
+    case 'listPlaybackPlugins': return playback.list();
+    case 'setPlaybackPlugin': return playback.set(...command.args);
     case 'setPluginEnabled': return hub.setPluginEnabled(...command.args);
     case 'connectSlot': return hub.connectSlot(...command.args);
     case 'beginDeviceSignIn': return hub.beginDeviceSignIn(...command.args);
@@ -251,7 +265,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
   }
   if (data.method === 'writePreference' || data.method === 'connectSlot' || data.method === 'beginDeviceSignIn' || data.method === 'pollDeviceSignIn'
     || data.method === 'loadAdminView' || data.method === 'saveAdminView' || data.method === 'performAdminAction'
-    || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled'
+    || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled' || data.method === 'setPlaybackPlugin'
     || data.method === 'setProfileLock' || data.method === 'unlockProfile' || data.method === 'lockProfiles'
     || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'restorePersistedState' || data.method === 'setWatchSyncDestination') {
     // Finish an in-flight sign-in before a closing view relinquishes its session.

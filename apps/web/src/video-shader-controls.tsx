@@ -10,6 +10,7 @@ import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './
 import type { LibraryHost } from './library-host-port';
 import { openPluginWorker } from './library-source';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { usePlaybackPluginRevision } from './playback-plugin-events';
 import type { ShaderTarget } from './video-shader-target';
 import { HeadsetOptions } from './headset-options';
 
@@ -17,6 +18,7 @@ export function VideoShaderControls({ target, scope = 'local', host, expanded = 
   target?: ShaderTarget; scope?: string; host?: LibraryHost; expanded?: boolean;
 }) {
   const [opened, setOpened] = useState<ShaderTarget>();
+  const plugins = usePlaybackPluginRevision('video-shader');
   const details = useRef<HTMLDetailsElement>(null);
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
@@ -30,7 +32,7 @@ export function VideoShaderControls({ target, scope = 'local', host, expanded = 
   if (!target || blocked || target.lifetime?.aborted) return null;
   return <details ref={details} className="audio-options" onToggle={e => { if (e.currentTarget.open) setOpened(target); }}>
     <summary>Video shaders</summary>
-    {opened === target && <ShaderSettings host={host} key={scope} target={target} scope={scope} />}
+    {opened === target && <ShaderSettings host={host} key={scope + ':' + plugins} target={target} scope={scope} />}
   </details>;
 }
 
@@ -101,6 +103,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
   owner: ActiveWorkspace; tab: WebEngineTabViewport; open: boolean; close(): void; suspended: boolean;
 }) {
   const { profileId, tabId, video } = tab;
+  const plugins = usePlaybackPluginRevision('video-shader');
   const store = useMemo(() => owner.shaderPreferences!(profileId), [owner, profileId]);
   const [settings, update] = useState<ViewportShaderSettings>();
   const [saving, save] = useState(false), [storageError, storageFailure] = useState(false);
@@ -158,7 +161,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
       }
     }).catch(() => { if (current) { lease?.release(); fail(true); } });
     return () => { current = false; lease?.release(); };
-  }, [owner, profileId, tabId, needTarget, video?.mediaKey, revision]);
+  }, [owner, profileId, tabId, needTarget, video?.mediaKey, revision, plugins]);
 
   useEffect(() => {
     let current = true;

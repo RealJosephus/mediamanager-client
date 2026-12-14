@@ -84,7 +84,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
       {!library.queueReady && !library.storageError && <p role="status">{t('library:loading')}</p>}
       {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} />}
     </section>}
-    {current && <LibraryMusicPlayer entry={current} library={library} listening={listening} playback={playback}
+    {current && <LibraryMusicPlayer entry={current} library={library} listening={listening} playback={playback} host={source.host}
       compact={!expanded} restore={() => expand(true)} formatTime={formatTime} />}
   </>;
 }

@@ -1,5 +1,6 @@
 import { usePlayerAction } from './player-panels';
 import { commentDefaults, commentWrites, danmakuError as errorKey } from '@mediamanager/app-state/danmaku';
+import { usePlaybackPluginRevision } from './playback-plugin-events';
 import { i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
@@ -219,7 +220,8 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
 }
 
 export function DanmakuPanel(props: PlaybackComments) {
-  return <ScopedComments key={props.scope ?? 'local'} {...props} />;
+  const revision = usePlaybackPluginRevision('danmaku', 'video-mask');
+  return <ScopedComments key={JSON.stringify([props.scope, revision])} {...props} />;
 }
 
 function ScopedComments(props: PlaybackComments) {

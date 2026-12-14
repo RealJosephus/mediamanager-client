@@ -288,9 +288,9 @@ export class ClientMediaStore {
     return new Map(rows.map(row => [String(row.plugin_id), Number(row.enabled) === 1]));
   }
 
-  async setPluginEnabled(pluginId: string, enabled: boolean): Promise<void> {
+  async setPluginEnabled(pluginId: string, enabled: boolean, onlyIfUnset = false): Promise<void> {
     await this.#db.run(`INSERT INTO source_plugin_preference (plugin_id, enabled) VALUES (?1, ?2)
-      ON CONFLICT(plugin_id) DO UPDATE SET enabled = excluded.enabled`, [pluginId, enabled ? 1 : 0]);
+      ON CONFLICT(plugin_id) DO UPDATE SET enabled = excluded.enabled WHERE ?3 = 0`, [pluginId, enabled ? 1 : 0, onlyIfUnset ? 1 : 0]);
   }
 
   async linkPlaybackPlugin(pluginId: string, slotId: string): Promise<boolean> {

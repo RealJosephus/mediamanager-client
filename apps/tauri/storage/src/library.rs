@@ -89,6 +89,8 @@ pub enum LibraryStorageRequest {
     SetPluginEnabled {
         plugin_id: String,
         enabled: bool,
+        #[serde(default)]
+        only_if_unset: bool,
     },
     UpsertWatchProgress {
         progress: WatchProgress,
@@ -515,11 +517,15 @@ impl MediaStore {
                 })?;
                 Ok(json!(states.collect::<Result<Vec<_>>>()?))
             }
-            SetPluginEnabled { plugin_id, enabled } => {
+            SetPluginEnabled {
+                plugin_id,
+                enabled,
+                only_if_unset,
+            } => {
                 self.0.execute(
                     "INSERT INTO source_plugin_preference (plugin_id, enabled) VALUES (?1, ?2)
-                     ON CONFLICT(plugin_id) DO UPDATE SET enabled = excluded.enabled",
-                    params![plugin_id, enabled],
+                     ON CONFLICT(plugin_id) DO UPDATE SET enabled = excluded.enabled WHERE ?3 = 0",
+                    params![plugin_id, enabled, only_if_unset],
                 )?;
                 Ok(Value::Null)
             }
@@ -893,6 +899,10 @@ mod tests {
             execute(
                 &mut store,
                 json!({ "operation": "setPluginEnabled", "pluginId": "source-metadata", "enabled": true }),
+            );
+            execute(
+                &mut store,
+                json!({ "operation": "setPluginEnabled", "pluginId": "source-metadata", "enabled": false, "onlyIfUnset": true }),
             );
             execute(
                 &mut store,

@@ -15,6 +15,7 @@
     "./home-editor": "./src/home-editor.ts",
     "./home": "./src/home.ts",
     "./profile-lock": "./src/profile-lock.ts",
+    "./playback-plugins": "./src/playback-plugins.ts",
     "./idle-overlay": "./src/idle-overlay.ts",
     "./library": "./src/library.ts",
     "./live-tv": "./src/live-tv.ts",

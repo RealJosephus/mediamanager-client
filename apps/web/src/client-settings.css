@@ -1,3 +1,17 @@
+.plugin-preference {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.plugin-preference > :first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Two-Column 4-Tab Client Settings Modal Sheet & Dual-Polarity Surface Tokens */
 
 dialog.modal.mm-settings-modal {

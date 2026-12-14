@@ -215,7 +215,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           } : undefined,
           shaderCatalog() {
             signal.throwIfAborted();
-            return shaders ??= openPluginWorker();
+            return shaders ??= openPluginWorker(host);
           },
           async attachShader(profileId: string, tabId: string) {
             signal.throwIfAborted();

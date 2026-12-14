@@ -132,7 +132,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       <PlaybackOutput player={player} onError={() => setError(t('library:outputError'))} />
     </>}
     effects={<>
-      <PlaybackFilterControls target={player.filterTarget} />
+      <PlaybackFilterControls target={player.filterTarget} host={source.host} />
       <VideoShaderControls host={source.host} target={player.shaderTarget} scope={item.slotId} />
     </>}
     tracks={<>

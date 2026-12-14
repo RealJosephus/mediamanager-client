@@ -22,7 +22,8 @@ import { Icon } from './transport';
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
 type Controls = { beforeStop?(): Promise<void>; play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
 
-export function LibraryMusicPlayer({ entry, library, listening, playback, compact, restore, formatTime }: {
+export function LibraryMusicPlayer({ entry, library, listening, playback, host, compact, restore, formatTime }: {
+  host?: import('./library-host-port').LibraryHost;
   entry: QueuedTrack; library: ReturnType<typeof useMusicLibrary>; listening: ReturnType<typeof useMusicListening>;
   playback?: LibraryPlaybackBackend; compact: boolean; restore(): void; formatTime?(value: Date | number): string;
 }) {
@@ -394,7 +395,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     {failed ? <p role="alert">{t(failed === 'playback-limit' ? 'library:playbackLimit' : 'player:playbackFailed')}{' '}
       <button className="secondary" onClick={retry}>{t('common:retry')}</button></p>
       : library.attached && !output && !compact && <p role="status">{t('library:loading')}</p>}
-    {filterTarget && <div hidden={compact}><PlaybackFilterControls target={filterTarget} /></div>}
+    {filterTarget && <div hidden={compact}><PlaybackFilterControls target={filterTarget} host={host} /></div>}
     {!compact && <div className="music-listening-options">
       {output && <PlaybackQuality options={output.stream.qualities} selected={output.stream.selectedQualityId}
         disabled={!ready} select={quality => output.selectQuality(quality.id)} />}

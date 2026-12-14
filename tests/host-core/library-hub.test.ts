@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { playbackPluginPolicy } from '../../packages/app-state/src/playback-plugins.ts';
 import { HOST_PLAYBACK_MIME_TYPES } from '../../apps/web/src/playback-probe.ts';
 import { buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '../../packages/host-core/src/index.ts';
 import { createMemoryBackend, type CrossSourceWatchEvent, type QualityOption, type SourcePreparedStream, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
@@ -79,6 +80,75 @@ test('pre-encoded options with equal bitrates preserve source identity, edition 
   assert.equal(result.selectedQualityId, 'sdr-avc');
   await hub.update(result.id, 'stop', 13, true);
   assert.deepEqual(events, ['sdr-avc', 'provider-session/stop']);
+  await hub.close();
+});
+
+test('playback plugin choices stay isolated by category and an explicit disable wins over first activation', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const entries = await Promise.all(['standard-playback-filters', 'shader-pack', 'danmaku-dandanplay', 'mask-mediapipe-selfie',
+    'zipdepth', 'source-emby', 'web-browser'].map(async name => ({
+    manifest: JSON.parse(await readFile(new URL('../../packages/plugins/' + name + '/manifest.json', import.meta.url), 'utf8')),
+  })));
+  const first = playbackPluginPolicy(entries, async () => mediaStore);
+  const fresh = await first.list();
+  assert.equal(fresh.length, 5);
+  assert.ok(fresh.every(item => !item.enabled && item.onDemand));
+  await assert.rejects(first.set('source-emby', true), /unsupported/);
+  await assert.rejects(first.set('web-browser', true), /unsupported/);
+  for (const { id, slot } of fresh) {
+    assert.deepEqual((await first.choices(slot, fresh)).map(item => item.id), [id]);
+    await assert.rejects(first.activate(slot === 'danmaku' ? 'video-mask' : 'danmaku', id), /unsupported/);
+    await first.activate(slot, id);
+    assert.equal((await mediaStore.listPluginEnabledStates()).get(id), true);
+    await first.set(id, false);
+    const restored = playbackPluginPolicy(entries, async () => mediaStore);
+    assert.deepEqual(await restored.choices(slot, fresh), []);
+    await assert.rejects(restored.activate(slot, id), /forbidden/);
+    await restored.set(id, true);
+    await restored.activate(slot, id);
+  }
+  let firstRead = true;
+  const stale = playbackPluginPolicy(entries, async () => ({
+    async listPluginEnabledStates() {
+      if (!firstRead) return mediaStore.listPluginEnabledStates();
+      firstRead = false;
+      return new Map<string, boolean>();
+    },
+    async setPluginEnabled(id, enabled, onlyIfUnset) {
+      await first.set(id, false);
+      await mediaStore.setPluginEnabled(id, enabled, onlyIfUnset);
+    },
+  }));
+  await assert.rejects(stale.activate('playback-filter', 'standard-playback-filters'), /forbidden/);
+  assert.equal((await mediaStore.listPluginEnabledStates()).get('standard-playback-filters'), false);
+});
+
+test('disabling a source waits for successful stops before revoking accounts and persisting the switch', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const events: string[] = [];
+  let busy = true;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1.0.0', slot: 'source', sourceCapabilities: ['playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'a', playable: true, async signOut() { events.push('disconnect'); },
+        async prepare() { return { id: 'movie', url: 'https://movies.test/video', audioIndices: [], subtitleIndices: [],
+          hasAudio: false, audioTracks: [], qualities: [], selectedQualityId: 'original',
+          externalSubtitles: [], isHls: false, playMethod: 'DirectPlay' }; },
+        async update(_, event) { events.push(event); if (busy && event === 'stop') throw Error('busy'); } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
+  await hub.prepare('film', 0, [], true, { slotId });
+  await assert.rejects(hub.setPluginEnabled(plugin.manifest.id, false), /stop-failed/);
+  assert.deepEqual(events, ['stop']);
+  assert.equal((await mediaStore.listPluginEnabledStates()).has(plugin.manifest.id), false);
+  assert.equal((await hub.connectionOverview()).slots.length, 1);
+  busy = false;
+  await hub.setPluginEnabled(plugin.manifest.id, false);
+  assert.deepEqual(events, ['stop', 'stop', 'disconnect']);
+  assert.equal((await mediaStore.listPluginEnabledStates()).get(plugin.manifest.id), false);
+  assert.equal((await mediaStore.listConnectionSlots()).length, 0);
   await hub.close();
 });
 

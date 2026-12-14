@@ -4,6 +4,7 @@ import { pluginInputValues, type SourceSpatialVideo } from '@mediamanager/plugin
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { LibraryHost } from './library-host-port';
+import { usePlaybackPluginRevision } from './playback-plugin-events';
 import { queryDepth, type DepthChoice } from './spatial-depth';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { circularLensDegrees, circularLensModel, detectHeadsetLayout, lensFields, packings as packingOptions, screens as screenOptions,
@@ -35,15 +36,16 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
   const [plugins, setPlugins] = useState<DepthChoice[]>([]);
   const [depthFields, setDepthFields] = useState<PluginFieldValues>({});
   const session = useRef<AbortController | null>(null);
+  const depthRevision = usePlaybackPluginRevision('spatial-depth');
   useEffect(() => {
     const controller = new AbortController();
     session.current = controller;
     setPlugins([]); selectDepth(undefined);
-    if (spatialDepthAvailable) void queryDepth({ displayAspect }, controller.signal).then(setPlugins).catch(() => {
+    if (spatialDepthAvailable) void queryDepth({ displayAspect }, controller.signal, { host }).then(setPlugins).catch(() => {
       if (!controller.signal.aborted) setDepthError(true);
     });
     return () => controller.abort();
-  }, [spatialDepthAvailable, displayAspect]);
+  }, [spatialDepthAvailable, displayAspect, host, depthRevision]);
   const canConvert = spatialDepthAvailable && !views && (viewport || detected.packing === 'mono') && packing === 'mono' &&
     (projection === 'flat' || projection === 'cylinder');
   const depth = canConvert && plugins.find(p => p.id === selectedId);

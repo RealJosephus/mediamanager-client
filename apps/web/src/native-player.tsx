@@ -255,7 +255,7 @@ export function NativePlayerApp() {
         clock={state} readFingerprint={() => invoke('playback_fingerprint', { revision: state.trackRevision })}
         readLocalSidecar={state.canReadLocalCompanion ? () => invoke('playback_comment_sidecar', { revision: state.trackRevision }) : undefined} /> : null}
       effects={<>
-        <PlaybackFilterControls key={'filters-' + state.trackRevision} target={filterTarget} />
+        <PlaybackFilterControls key={'filters-' + state.trackRevision} target={filterTarget} host={nativeHost} />
         <VideoShaderControls host={nativeHost} key={'shader-' + state.trackRevision} target={shaderTarget} />
       </>}
       headset={state.immersiveAvailable && <HeadsetOptions host={nativeHost} key={state.documentRevision ?? state.title}

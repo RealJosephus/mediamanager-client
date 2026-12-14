@@ -2,6 +2,7 @@ import type { ShaderPlan, ShaderTier } from '@mediamanager/host-core/video-shade
 import { tvShaderCatalog } from './shader-runtime';
 import { tvPluginHost } from './plugin-native';
 import { effectStorage } from './library';
+import { playbackPlugins } from './playback-plugins';
 import { version } from './package.json';
 import { shaders } from '@mediamanager/tv-library-bundle';
 import { i18n } from '@mediamanager/i18n';
@@ -11,7 +12,8 @@ import { Modal, ScrollView, Text, View, type PressableInstance } from 'react-nat
 import { Action } from './Action';
 import { PluginFields } from './PluginFields';
 
-export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 'local' }: {
+export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 'local', allowed }: {
+  allowed: ReadonlySet<string>;
   revision: number; tier: ShaderTier; scope?: string; apply(revision: number, selection: string): Promise<void>;
   interact(): void; onOpen(value: boolean): void;
 }) {
@@ -19,7 +21,7 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
   const locale = i18n.resolvedLanguage ?? 'en-US';
   useEffect(() => {
     const owner = tvShaderCatalog(shaders, scope, tvPluginHost, effectStorage, version, locale);
-    setCatalog(owner);
+    setCatalog({ ...owner, providers: owner.providers.filter(item => allowed.has(item.id)) });
     return () => { void owner.close(); };
   }, [scope, locale]);
   const [open, setOpen] = useState(false), [provider, setProvider] = useState('');
@@ -40,7 +42,8 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
   }, [revision, apply, onOpen, empty]);
   useEffect(() => {
     let active = true;
-    if (catalog && provider && !schemaInputError(schema, applied)) void catalog.passes(provider, tier, applied, scope).then(items => {
+    if (catalog && provider && !schemaInputError(schema, applied)) void playbackPlugins.activate('video-shader', provider)
+      .then(() => active ? catalog.passes(provider, tier, applied, scope) : []).then(items => {
       if (active) { setPlans(items); setError(!items.length); }
     }).catch(() => { if (active) setError(true); });
     return () => { active = false; };

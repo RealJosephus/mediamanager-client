@@ -11,6 +11,12 @@ const manifestModules = import.meta.glob<Record<string, unknown>>(
 
 declare const __MM_PROGRAMS__: Record<string, { file: string; exports: readonly string[]; pages: Record<string, string> }>;
 
+export function installedPlaybackPackages() {
+  // Depth descriptors are packaged in their own catalog, separate from the provider workers.
+  return Object.values(manifestModules).filter(manifest => typeof manifest.id === 'string'
+    && (manifest.slot === 'spatial-depth' || !!__MM_PROGRAMS__[manifest.id]?.file)).map(manifest => ({ manifest }));
+}
+
 /** Workspaces run in their own window-owned workers, outside the library worker. */
 export function discoverWorkspaces(load: (file: string) => NonNullable<RawPluginModuleExports['openWorkspace']>) {
   const entries: RawDiscoveredPlugin[] = [];

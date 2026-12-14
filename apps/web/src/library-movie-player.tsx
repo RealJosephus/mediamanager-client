@@ -530,7 +530,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         save={layout => headsetAction(() => headset.save(layout))} />}
     comments={danmaku}
     effects={<>
-      <PlaybackFilterControls target={player.filterTarget} />
+      <PlaybackFilterControls target={player.filterTarget} host={source.host} />
       <VideoShaderControls host={source.host} target={player.shaderTarget} scope={movie.slotId} />
     </>}
     settings={<>

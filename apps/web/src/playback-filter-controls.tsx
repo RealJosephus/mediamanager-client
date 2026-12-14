@@ -1,20 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { LibraryHost } from './library-host-port';
 import type { FilterTarget } from '@mediamanager/host-core/playback-filters';
 import { usePlaybackFilters, type FilterCatalogPort } from '@mediamanager/app-state/playback-filters';
 import { openPluginWorker } from './library-source';
+import { usePlaybackPluginRevision } from './playback-plugin-events';
 import { ChoiceMenu } from './selection-controls';
 
-function openCatalog(): FilterCatalogPort {
-  const worker = openPluginWorker();
+function openCatalog(host?: LibraryHost): FilterCatalogPort {
+  const worker = openPluginWorker(host);
   return { providers: () => worker.call('playbackFilterProviders'),
     plans: (id, kinds) => worker.call('playbackFilterPlans', id, kinds),
     detect: (id, preset, frame) => worker.call('detectPlaybackCrop', id, preset, frame),
     close: worker.close };
 }
 
-export function PlaybackFilterControls({ target }: { target?: FilterTarget }) {
+export function PlaybackFilterControls({ target, host }: { target?: FilterTarget; host?: LibraryHost }) {
   const [opened, setOpened] = useState(false), [blocked, setBlocked] = useState<FilterTarget>();
   const [generation, refresh] = useState(0);
+  const plugins = usePlaybackPluginRevision('playback-filter');
   useEffect(() => target?.subscribe?.(() => refresh(value => value + 1)), [target]);
   useEffect(() => {
     const stop = () => setBlocked(target);
@@ -24,12 +27,12 @@ export function PlaybackFilterControls({ target }: { target?: FilterTarget }) {
   if (!target?.kinds.length || target === blocked || target.lifetime?.aborted) return null;
   return <details className="audio-options" onToggle={e => { if (e.currentTarget.open) setOpened(true); }}>
     <summary>Playback filters</summary>
-    {opened && <FilterSettings key={generation} target={target} />}
+    {opened && <FilterSettings key={generation + ':' + plugins} target={target} host={host} />}
   </details>;
 }
 
-function FilterSettings({ target }: { target: FilterTarget }) {
-  const settings = usePlaybackFilters(target, openCatalog);
+function FilterSettings({ target, host }: { target: FilterTarget; host?: LibraryHost }) {
+  const settings = usePlaybackFilters(target, useCallback(() => openCatalog(host), [host]));
   const off = { value: '', label: 'Off' };
   return <>
     <ChoiceMenu label="Filter provider" value={settings.provider} disabled={settings.busy}

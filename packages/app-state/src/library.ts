@@ -199,6 +199,7 @@ export function createLibraryHub(
   const starting = new Map<string, { pluginId: string; controller: AbortController }>();
   const reauthenticating = new Map<string, { target: ConnectionSlot; promote(): Promise<void> }>();
   const disconnecting = new Map<string, Promise<void>>();
+  const disabling = new Set<string>();
   const negotiating = new Map<Promise<LibraryStream>, string>();
   const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; directories: Map<string, Set<string>> }>();
   const priorityOrder: string[] = [];
@@ -703,7 +704,7 @@ export function createLibraryHub(
       music?: boolean;
       watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch'];
     } = {}) {
-    if (closed || disconnecting.has(slotId)) throw new Error('closed');
+    if (closed || disconnecting.has(slotId) || disabling.has(runtimes.get(slotId)?.slot.pluginId ?? '')) throw new Error('closed');
     const generation = releaseGeneration;
     const pending = (async () => {
       const stream = await prepare();
@@ -1010,17 +1011,28 @@ export function createLibraryHub(
 
     async setPluginEnabled(pluginId: string, enabled: boolean): Promise<RegisteredSourcePluginInfo[]> {
       if (!pluginMap.has(pluginId)) throw new Error('response');
-      await mediaStore?.setPluginEnabled(pluginId, enabled);
+      if (disabling.has(pluginId)) throw new Error('unavailable');
       if (enabled) {
+        await mediaStore?.setPluginEnabled(pluginId, true);
         enabledPlugins.add(pluginId);
       } else {
-        enabledPlugins.delete(pluginId);
-        for (const start of starting.values()) if (start.pluginId === pluginId) start.controller.abort();
-        await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
-          pending.plugin.manifest.id === pluginId ? cancelDeviceSignIn(id) : undefined));
-        // Disconnect any active slots belonging to a disabled plugin so it stops participating immediately.
-        const slots = mediaStore ? await mediaStore.listConnectionSlots() : savedSlots();
-        await Promise.all(slots.filter(slot => slot.pluginId === pluginId).map(slot => disconnectSlotInternal(slot.slotId)));
+        disabling.add(pluginId);
+        try {
+          for (const start of starting.values()) if (start.pluginId === pluginId) start.controller.abort();
+          await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
+            pending.plugin.manifest.id === pluginId ? cancelDeviceSignIn(id) : undefined));
+          const slots = (mediaStore ? await mediaStore.listConnectionSlots() : savedSlots())
+            .filter(slot => slot.pluginId === pluginId);
+          const ids = new Set(slots.map(slot => slot.slotId));
+          await Promise.allSettled(Array.from(negotiating, ([pending, id]) => ids.has(id) ? pending : undefined));
+          // A failed stop must not destroy the token or the account's cached data.
+          const reports = await Promise.allSettled(Array.from(playbackSessions, ([id, binding]) => ids.has(binding.slotId)
+            ? hub.update(id, 'stop', binding.position, binding.paused, binding.tracks) : undefined));
+          if (reports.some(report => report.status === 'rejected')) throw Error('stop-failed');
+          await mediaStore?.setPluginEnabled(pluginId, false);
+          enabledPlugins.delete(pluginId);
+          await Promise.all(slots.map(slot => disconnectSlotInternal(slot.slotId)));
+        } finally { disabling.delete(pluginId); }
       }
       return pluginInfos();
     },
@@ -1028,7 +1040,7 @@ export function createLibraryHub(
     async connectSlot(input: ConnectSlotRequest): Promise<ConnectionSlot> {
       const plugin = pluginMap.get(input.pluginId);
       if (!plugin) throw new Error('response');
-      if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
+      if (!enabledPlugins.has(input.pluginId) || disabling.has(input.pluginId)) throw new Error('forbidden');
       if (input.reauthenticateSlotId && locked.has(input.reauthenticateSlotId)
         && !plugin.manifest.uiSchema?.sections.some(section => section.fields.some(field =>
           field.kind === 'secret' && field.autocomplete === 'current-password'
@@ -1049,7 +1061,7 @@ export function createLibraryHub(
       if (input.reauthenticateSlotId && protectedSlots.has(input.reauthenticateSlotId)) throw new Error('forbidden');
       const plugin = pluginMap.get(input.pluginId);
       if (!plugin?.beginDeviceSignIn || !plugin.manifest.sourceCapabilities?.includes('deviceSignIn')) throw new Error('unsupported');
-      if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
+      if (!enabledPlugins.has(input.pluginId) || disabling.has(input.pluginId)) throw new Error('forbidden');
       await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
         pending.challenge.expiresAtMs <= Date.now() ? cancelDeviceSignIn(id) : undefined));
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
@@ -1739,7 +1751,13 @@ export function createLibraryHub(
           await mediaStore?.markWatchProgressSynced(runtime.slot.slotId, mutation.itemId, mutation.mediaSourceId, updatedAt);
         }
       })();
-      if (event === 'stop') binding.stopping = report.finally(() => playbackSessions.delete(id));
+      if (event === 'stop') binding.stopping = report.then(() => {
+        playbackSessions.delete(id);
+      }, error => {
+        if (disabling.has(runtime.slot.pluginId)) binding.stopping = undefined;
+        else playbackSessions.delete(id);
+        throw error;
+      });
       return binding.stopping ?? report;
     },
 

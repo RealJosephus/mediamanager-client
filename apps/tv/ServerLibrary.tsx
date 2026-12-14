@@ -11,6 +11,8 @@ import { deviceVideoOptions, firstSeasonId, followingEpisode, hasWatchHistory, r
 import { TVVideoDetail, VideoFailure, type VideoIssue } from './TVVideoDetail';
 import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
 import { useProfileLock } from '@mediamanager/app-state/profile-lock';
+import { playbackSlotLabels } from '@mediamanager/app-state/playback-plugins';
+import { usePlaybackPlugins } from './playback-plugins';
 import { TVHome, type HomeLocation } from './TVHome';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
@@ -109,6 +111,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const heroPref = usePreference(hub, 'hero_enabled', 'false');
   const [settingsTab, setSettingsTab] = useState<'sources' | 'display' | 'language' | 'quality'>('sources');
   const [plugins, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
+  const [disablePlugin, setDisablePlugin] = useState<RegisteredSourcePluginInfo>();
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
   const [overview, setOverview] = useState<ConnectionOverview>();
   const [revision, setRevision] = useState(0);
@@ -239,6 +242,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       const code = reason instanceof Error ? reason.message : '';
       if (operation.current === token) setError(t(code === 'identity-mismatch' ? 'library:differentIdentity' : code === 'unauthorized' ? login ? 'library:loginError' : 'library:expired'
         : code === 'playback-limit' ? 'library:playbackLimit'
+        : code === 'stop-failed' ? 'library:disableSourceFailed'
         : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
         : code === 'device-sign-in-unavailable' ? 'library:deviceSignInUnavailable' : 'library:requestError'));
     } finally {
@@ -278,6 +282,16 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
 
   function refreshSlots(target: Hub) {
     return Promise.all([target.connectionOverview(), target.listPlugins(), target.watchSyncDestinations()]);
+  }
+
+  function togglePlugin(plugin: RegisteredSourcePluginInfo, confirmed = false) {
+    if (!hub || busy) return;
+    if (plugin.enabled && !confirmed && slots.some(slot => slot.pluginId === plugin.id)) {
+      setDisablePlugin(plugin);
+      return;
+    }
+    setDisablePlugin(undefined);
+    void run(async () => { await hub.setPluginEnabled(plugin.id, !plugin.enabled); return refreshSlots(hub); }, applySlots);
   }
 
   function applySlots([saved, registered, watch]: Awaited<ReturnType<typeof refreshSlots>>) {
@@ -555,7 +569,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }
 
   const backAction = () => {
-    if (prompt) prompt.close();
+    if (disablePlugin) setDisablePlugin(undefined);
+    else if (prompt) prompt.close();
     else if (sync.visible) sync.hide();
     else if (playerRef.current) stopPlayback();
     else if (receiver) leaveReceiver();
@@ -583,7 +598,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return () => subscription.remove();
   }, []);
   // tvOS cannot redispatch an intercepted Menu press to the system. Leave the root gesture to UIKit.
-  const handlesBack = !!(prompt || sync.visible || player || adminSlot || login || sources || discovery || issue || movie || series ||
+  const handlesBack = !!(disablePlugin || prompt || sync.visible || player || adminSlot || login || sources || discovery || issue || movie || series ||
     legacy && overview?.landing === 'home' || location.path.length || expanded || photosOpen || liveOpen || booksOpen);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !handlesBack) return;
@@ -674,6 +689,19 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           busy={busy} problem={error} open={entry => openCard(entry, 'open')} />}
     </View>;
   }
+  if (disablePlugin) return withMusic(<View className="flex-1 bg-canvas gap-5 justify-center" style={insets}>
+    <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t('library:disableSourceTitle')}</Text>
+    <Text className="text-ink text-2xl">{disablePlugin.name}</Text>
+    <Text className="text-secondary text-xl">{t('library:disableSourceHint')}</Text>
+    <ScrollView style={{ maxHeight: 220 }}>
+      {slots.filter(slot => slot.pluginId === disablePlugin.id).map(slot => <Text key={slot.slotId} className="text-ink text-xl">
+        {[slot.serverName, slot.username].filter(Boolean).join(' · ')}</Text>)}
+    </ScrollView>
+    <View className="flex-row gap-3">
+      <Action preferred label={t('common:cancel')} press={() => setDisablePlugin(undefined)} />
+      <Action disabled={busy} label={t('library:disableSourceConfirm')} press={() => togglePlugin(disablePlugin, true)} />
+    </View>
+  </View>);
   if (prompt) return withMusic(<View className="flex-1 bg-canvas gap-5 justify-center" style={insets}>
     <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t(prompt.title)}</Text>
     <Text className="text-ink text-2xl">{[prompt.slot.serverName, prompt.slot.username].filter(Boolean).join(' · ')}</Text>
@@ -868,10 +896,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         </View>)}
         {slots.filter(slot => slot.playable && !slot.isApiKeyAdmin).length > 1 && <Action label={t('library:allSources')} checked={!scope} press={() => changeScope('')} />}
         <Text className="text-ink text-xl font-semibold">{t('library:addSource')}</Text>
+        {!plugins.some(plugin => plugin.enabled) && <Text className="text-secondary text-lg">{t('library:noEnabledPlugins')}</Text>}
         {plugins.map(plugin => <View key={plugin.id} className="flex-row gap-3">
-          <Action label={plugin.name} checked={plugin.enabled} press={() => void run(async () => { await hub.setPluginEnabled(plugin.id, !plugin.enabled); return refreshSlots(hub); }, applySlots)} />
+          <Action label={plugin.name} checked={plugin.enabled} disabled={busy} press={() => togglePlugin(plugin)} />
           {plugin.enabled && <Action label={t('home:connectTo', { name: plugin.name })} press={() => startLogin(plugin)} />}
         </View>)}
+        <InstalledPlaybackPlugins />
       </> : settingsTab === 'display' ? <View className="gap-3 rounded-xl bg-stage p-4 border border-[#262628]">
         <Action toggle label={t('home:hero')} checked={heroPref.value === 'true'}
           press={() => heroPref.update(heroPref.value === 'true' ? 'false' : 'true')} />
@@ -938,6 +968,30 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         </Pressable>} />
     </>}
   </View>);
+}
+
+function InstalledPlaybackPlugins() {
+  const t = useMessages(), { plugins, failed, change } = usePlaybackPlugins();
+  const [busy, setBusy] = useState(false), [error, setError] = useState(false);
+  const toggle = (id: string, enabled: boolean) => {
+    if (busy) return;
+    setBusy(true); setError(false);
+    void change(id, enabled).catch(() => setError(true)).finally(() => setBusy(false));
+  };
+  return <View className="gap-3">
+    <Text className="text-ink text-xl font-semibold">{t('library:playbackPlugins')}</Text>
+    <Text className="text-secondary text-lg">{t('library:playbackPluginHint')}</Text>
+    {(failed || error) && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('common:preferenceError')}</Text>}
+    {plugins.map(plugin => <View key={plugin.id} className="gap-2">
+      <Text className="text-secondary text-lg">{[t(playbackSlotLabels[plugin.slot]), plugin.version,
+        plugin.onDemand && t('library:firstUsePlugin')].filter(Boolean).join(' · ')}</Text>
+      <View className="flex-row flex-wrap gap-3">
+        <Action toggle label={plugin.name} checked={plugin.enabled} disabled={busy} press={() => toggle(plugin.id, !plugin.enabled)} />
+        {plugin.onDemand && <Action label={t('library:blockPlugin')} accessibilityLabel={t('library:blockPlugin') + ' ' + plugin.name}
+          disabled={busy} press={() => toggle(plugin.id, false)} />}
+      </View>
+    </View>)}
+  </View>;
 }
 
 function ApproveDeviceCode({ approve }: { approve(code: string): Promise<void> }) {
