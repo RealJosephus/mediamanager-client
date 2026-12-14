@@ -2,7 +2,8 @@ import type { Chapter } from '@mediamanager/app-state/reading';
 import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
 import { useState } from 'react';
-import { Modal, Text, TextInput, TVFocusGuideView, View } from 'react-native';
+import { Text, TextInput, TVFocusGuideView, View } from 'react-native';
+import { Modal } from '../LocalizedModal';
 import { Action } from '../Action';
 import type { Location, ReaderGo } from './session';
 

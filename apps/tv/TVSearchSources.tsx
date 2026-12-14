@@ -1,7 +1,8 @@
 import { localSearchId, type SearchGroup, type useSearchScope } from '@mediamanager/app-state/search-scope';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useState } from 'react';
-import { Modal, ScrollView, Text, TextInput, TVFocusGuideView } from 'react-native';
+import { ScrollView, Text, TextInput, TVFocusGuideView } from 'react-native';
+import { Modal } from './LocalizedModal';
 import { Action } from './Action';
 import { createLibraryDeviceId } from './library';
 

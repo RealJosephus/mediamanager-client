@@ -253,8 +253,15 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await visible('Garden.png');
   await page.keyboard.press('ArrowRight');
   await visible('Harbour.png');
+  await page.evaluate(() => { document.documentElement.dir = 'rtl'; });
+  await page.keyboard.press('ArrowRight');
+  await visible('Garden.png');
+  await page.evaluate(() => window.pressPad(14));
+  await visible('Harbour.png');
   await page.getByRole('button', { name: 'Photo information' }).click();
   await page.getByText('17 × 11', { exact: true }).waitFor();
+  assert.ok(await page.locator('.photo-lightbox aside').evaluate(node => node.getBoundingClientRect().left < innerWidth / 2));
+  await page.evaluate(() => { document.documentElement.dir = 'ltr'; });
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.activeElement?.textContent === 'Harbour.png');

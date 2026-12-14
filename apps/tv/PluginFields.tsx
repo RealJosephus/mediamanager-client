@@ -1,12 +1,13 @@
-import { message as localText, ruleTransferLabels } from '@mediamanager/i18n';
+import { inlineStep, message as localText, ruleTransferLabels } from '@mediamanager/i18n';
 import { RuleFileError, SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { requireOptionalNativeModule } from 'expo';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { I18nManager, Modal, Platform, Pressable, ScrollView, Text, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
-import { useMessages } from '@mediamanager/i18n/react';
+import { Platform, Pressable, ScrollView, Text, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
+import { Modal } from './LocalizedModal';
+import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { Action } from './Action';
 
 type NativeForm = {
@@ -225,6 +226,7 @@ export const TVChoices = controls.Choices;
 const rangeControls: FieldControls = {
   ...controls,
   Input: function Range(props) {
+    const layout = useInterfaceDirection();
     const { field, label, value, change, disabled } = props;
     const focused = useRef(false);
     function adjust(direction: -1 | 1) {
@@ -235,7 +237,7 @@ const rangeControls: FieldControls = {
     useTVEventHandler(event => {
       if (!focused.current || disabled || Number(event.eventKeyAction) === 0) return;
       if (['left', 'right', 'swipeLeft', 'swipeRight'].includes(event.eventType)) {
-        adjust(event.eventType.toLowerCase().endsWith('right') !== I18nManager.isRTL ? 1 : -1);
+        adjust(inlineStep(event.eventType.toLowerCase().endsWith('right'), layout));
       }
     });
     if (field?.kind !== 'number' || field.min === undefined || field.max === undefined || !field.step || field.max <= field.min) {

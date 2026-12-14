@@ -1,14 +1,14 @@
 import { adjacentProgram, channelLabel, programTags, programTime, useGuideGrid, type LiveGuide, type Placement } from '@mediamanager/app-state/live-tv';
-import { useMessages } from '@mediamanager/i18n/react';
+import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
-import { findNodeHandle, I18nManager, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type PressableInstance } from 'react-native';
+import { findNodeHandle, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type PressableInstance } from 'react-native';
 
 const laneHeight = 94, channelWidth = 240;
 const styles = StyleSheet.create({
   frame: { flex: 1, backgroundColor: '#121212', borderWidth: 1, borderColor: '#262628', borderRadius: 16, padding: 8, gap: 6 },
   row: { flexDirection: 'row', alignItems: 'stretch' },
   track: { overflow: 'hidden', flex: 1 },
-  channel: { width: channelWidth, backgroundColor: '#121212', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, borderRightWidth: 1, borderColor: '#262628' },
+  channel: { width: channelWidth, backgroundColor: '#121212', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, borderEndWidth: 1, borderColor: '#262628' },
   cell: { position: 'absolute', justifyContent: 'center', overflow: 'hidden', borderRadius: 10, height: laneHeight - 6,
     borderWidth: 1, borderColor: '#262628', backgroundColor: '#1A1A1C' },
   selected: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
@@ -26,7 +26,7 @@ export function ProgramGrid({ guide }: { guide: LiveGuide }) {
   const { rows, ticks, now } = useGuideGrid(guide);
   const t = useMessages(), { width } = useWindowDimensions();
   const slot = width * .19, span = ticks.length * slot;
-  const rtl = I18nManager.isRTL;
+  const rtl = useInterfaceDirection() === 'rtl';
   const [offset, setOffset] = useState(0);
   const rail = useRef<ComponentRef<typeof ScrollView>>(null);
   const [viewport, setViewport] = useState(0);

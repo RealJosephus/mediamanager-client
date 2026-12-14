@@ -10,7 +10,8 @@ import { shaders } from '@mediamanager/tv-library-bundle';
 import { i18n } from '@mediamanager/i18n';
 import { defaultValuesForSchema, schemaInputError, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
-import { Modal, ScrollView, Text, View, type PressableInstance } from 'react-native';
+import { ScrollView, Text, View, type PressableInstance } from 'react-native';
+import { Modal } from './LocalizedModal';
 import { Action } from './Action';
 import { PluginFields } from './PluginFields';
 

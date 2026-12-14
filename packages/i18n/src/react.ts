@@ -6,9 +6,17 @@ import {
   preferredTracks, textDirection, type HourCyclePreference, type TrackPreferences,
 } from './index.ts';
 
-export function useMessages() {
+function useInterfaceLanguage() {
   const { i18n: instance } = useTranslation('common', { i18n, useSuspense: false });
-  const language = instance.resolvedLanguage ?? instance.language;
+  return instance.resolvedLanguage ?? instance.language;
+}
+
+export function useInterfaceDirection() {
+  return textDirection(useInterfaceLanguage());
+}
+
+export function useMessages() {
+  const language = useInterfaceLanguage();
   return useCallback(
     ((key: Parameters<typeof message>[0], ...args: unknown[]) =>
       (message as (k: Parameters<typeof message>[0], ...a: unknown[]) => string)(key, ...args)) as typeof message,

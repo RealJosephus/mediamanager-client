@@ -20,6 +20,10 @@ export function textDirection(tag: string): 'rtl' | 'ltr' {
   } catch { return 'ltr'; }
 }
 
+export function inlineStep(towardRight: boolean, direction: string): -1 | 1 {
+  return towardRight !== (direction === 'rtl') ? 1 : -1;
+}
+
 const regions = new Map(Object.keys(localeLoaders).map(tag => [tag.split('-')[0]!, tag]));
 
 function fallbackLanguages(tag: string) {

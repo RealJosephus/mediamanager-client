@@ -1,5 +1,5 @@
-import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
-import { formatNumber, resolvedUiLocale, textDirection } from '@mediamanager/i18n';
+import { useDeviceFormats, useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
+import { formatNumber } from '@mediamanager/i18n';
 import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import "./global.css";
 import { FlashList, type ListRenderItemInfo } from "@shopify/flash-list";
@@ -63,8 +63,8 @@ function MediaGrid({ items, kind, returnTo, open, manage }: {
 }
 
 export function App() {
-  useMessages();
-  return <View style={{ flex: 1, direction: textDirection(resolvedUiLocale()) }}><Television /></View>;
+  const direction = useInterfaceDirection();
+  return <View style={{ flex: 1, direction }}><Television /></View>;
 }
 
 function Television() {

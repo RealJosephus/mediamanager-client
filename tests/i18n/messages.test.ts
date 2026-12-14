@@ -5,7 +5,7 @@ import { localeLoaders } from '../../packages/i18n/src/locales.ts';
 import {
   accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatWallClockTime, i18n, languageMatchesPreference,
   extensionLabels, ruleTransferLabels, preferredTracks, supportedLocaleCatalog, type TrackPreferences,
-  localeTag, mediaLanguageName, message, metadataFallbackChain, resolveCjkGlyphVariant,
+  inlineStep, localeTag, mediaLanguageName, message, metadataFallbackChain, resolveCjkGlyphVariant,
   resolveFormatLocale, resolveMetadataLocale, textDirection, translateServerContractTerm,
 } from '../../packages/i18n/src/index.ts';
 
@@ -41,6 +41,10 @@ test('determines direction from the language and script of a BCP 47 tag', () => 
   assert.equal(textDirection('ar-EG'), 'rtl');
   assert.equal(textDirection('ar-Latn'), 'ltr');
   assert.equal(textDirection('he-IL'), 'rtl');
+  for (const [locale, forward] of [['es-AR', true], ['ar-EG', false], ['ar-Latn', true], ['he-IL', false]] as const) {
+    assert.equal(inlineStep(forward, textDirection(locale)), 1);
+    assert.equal(inlineStep(!forward, textDirection(locale)), -1);
+  }
 });
 
 test('resolves regional resources, interpolates ICU fields and falls back to English', async () => {

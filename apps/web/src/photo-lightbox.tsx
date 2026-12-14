@@ -1,6 +1,7 @@
 import { useWindowAppearance } from './window-appearance';
 import type { PadAction } from '@mediamanager/app-state/gamepad';
 import { fitPhoto, transformPhoto, usePhotoViewer, type PhotoFeed, type PhotoTransform, type Point } from '@mediamanager/app-state/photos';
+import { inlineStep } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { Icon } from './icon';
@@ -70,7 +71,7 @@ export function PhotoLightbox({ feed, first, close }: {
     if (zoomed && (horizontal || key === 'ArrowUp' || key === 'ArrowDown')) {
       const d = key === 'ArrowLeft' || key === 'ArrowUp' ? 100 : -100;
       adjust(transform, { x: 0, y: 0 }, { x: horizontal ? d : 0, y: horizontal ? 0 : d }, 1);
-    } else if (horizontal) viewer.step(key === 'ArrowLeft' ? -1 : 1);
+    } else if (horizontal) viewer.step(inlineStep(key === 'ArrowRight', getComputedStyle(scene.current!).direction));
     else return false;
     return true;
   }
@@ -131,7 +132,7 @@ export function PhotoLightbox({ feed, first, close }: {
     const end = point(event), dx = end.x - origin.focus.x, dy = end.y - origin.focus.y;
     if (!origin.moved && Math.hypot(dx, dy) < 8) viewer.toggleChrome();
     else if (origin.transform.scale === 1 && Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      viewer.step(dx < 0 ? 1 : -1);
+      viewer.step(inlineStep(dx < 0, getComputedStyle(event.currentTarget).direction));
     }
   }
   return <dialog ref={dialog} className="photo-lightbox" aria-label={slide?.title ?? t('player:photos')} role="dialog" aria-modal="true"

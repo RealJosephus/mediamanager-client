@@ -5,7 +5,8 @@ import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@m
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { findNodeHandle, FlatList, Modal, ScrollView, StyleSheet, Text, TextInput, View, type PressableInstance } from 'react-native';
+import { findNodeHandle, FlatList, ScrollView, StyleSheet, Text, TextInput, View, type PressableInstance } from 'react-native';
+import { Modal } from './LocalizedModal';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
 import type { SourceChapter, QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';

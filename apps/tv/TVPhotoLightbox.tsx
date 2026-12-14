@@ -1,12 +1,15 @@
+import { inlineStep } from '@mediamanager/i18n';
 import { usePhotoViewer, type PhotoFeed } from '@mediamanager/app-state/photos';
-import { useMessages } from '@mediamanager/i18n/react';
+import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef } from 'react';
-import { AppState, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View } from 'react-native';
+import { AppState, Image, Pressable, ScrollView, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View } from 'react-native';
+import { Modal } from './LocalizedModal';
 import { Action } from './Action';
 
 export function TVPhotoLightbox({ feed, first, close }: {
   feed: PhotoFeed; first: string; close(key: string, index: number): void;
 }) {
+  const layout = useInterfaceDirection();
   const t = useMessages(), viewer = usePhotoViewer(feed, first);
   const { slide, photo, index, broken, facts, details, chrome, playing } = viewer;
   const { width, height } = useWindowDimensions();
@@ -27,7 +30,7 @@ export function TVPhotoLightbox({ feed, first, close }: {
     if (!['left', 'right', 'up', 'down'].includes(event.eventType)) return;
     viewer.pause();
     if (!focused.current) return;
-    if (event.eventType === 'left' || event.eventType === 'right') viewer.step(event.eventType === 'right' ? 1 : -1);
+    if (event.eventType === 'left' || event.eventType === 'right') viewer.step(inlineStep(event.eventType === 'right', layout));
     else if (!chrome) viewer.toggleChrome();
   });
   return <Modal onRequestClose={() => details ? viewer.toggleDetails() : exit()}>

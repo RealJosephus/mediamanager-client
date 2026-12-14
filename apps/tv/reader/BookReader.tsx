@@ -8,7 +8,8 @@ import type { LibraryBook } from '@mediamanager/app-state/library';
 import type { SourceBookProgressInput } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTvOverlay } from '../useTvOverlay';
-import { Animated, AppState, BackHandler, findNodeHandle, Modal, Platform, Pressable, Text, TextInput,
+import { Animated, AppState, BackHandler, findNodeHandle, Platform, Pressable, Text, TextInput,
+import { Modal } from '../LocalizedModal';
   TVFocusGuideView, useTVEventHandler, useWindowDimensions, View, type PressableInstance } from 'react-native';
 import { Action } from '../Action';
 import { TVChoices } from '../PluginFields';

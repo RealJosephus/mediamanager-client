@@ -1,10 +1,10 @@
 import { timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
 import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
-import { formatPlaybackTime } from '@mediamanager/i18n';
-import { useMessages } from '@mediamanager/i18n/react';
+import { formatPlaybackTime, inlineStep } from '@mediamanager/i18n';
+import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import type { SourceChapter, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, findNodeHandle, I18nManager, Image, Pressable, type PressableInstance, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View } from 'react-native';
+import { AppState, BackHandler, findNodeHandle, Image, Pressable, type PressableInstance, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View } from 'react-native';
 import { TVControlsActive } from './Action';
 
 const styles = StyleSheet.create({
@@ -67,7 +67,7 @@ interface Props {
 }
 
 export function TVTimeline({ time, duration, seekable, peek, chapters, preview, back, forward, up, down, onAnchor, onFocusChange, seek, returnFocus }: Props) {
-  const t = useMessages();
+  const t = useMessages(), layout = useInterfaceDirection();
   const active = useContext(TVControlsActive) && seekable;
   const attach = useCallback((button: PressableInstance | null) => {
     onAnchor(button ? findNodeHandle(button) ?? undefined : undefined);
@@ -101,7 +101,7 @@ export function TVTimeline({ time, duration, seekable, peek, chapters, preview, 
     if (position.current === undefined || !active) return;
     const key = event.eventType;
     if (!['left', 'right', 'swipeLeft', 'swipeRight', 'longLeft', 'longRight'].includes(key)) return;
-    const direction = key.toLowerCase().endsWith('right') !== I18nManager.isRTL ? 1 : -1;
+    const direction = inlineStep(key.toLowerCase().endsWith('right'), layout);
     const pressed = Number(event.eventKeyAction) === 0;
     if (key.startsWith('long')) {
       if (!pressed) { stop(); return; }
@@ -116,7 +116,7 @@ export function TVTimeline({ time, duration, seekable, peek, chapters, preview, 
       stop();
       move(direction);
     }
-  }, [active, move, stop]));
+  }, [active, layout, move, stop]));
   const focused = draft !== undefined;
   useEffect(() => {
     if (!focused) return;

@@ -4,10 +4,13 @@ body:has(.photo-lightbox[open]) { overflow: hidden; }
   --edge-r: max(env(safe-area-inset-right, 0px), var(--host-right, 0px));
   --edge-b: max(env(safe-area-inset-bottom, 0px), var(--host-bottom, 0px));
   --edge-l: max(env(safe-area-inset-left, 0px), var(--host-left, 0px));
+  --edge-start: var(--edge-l);
+  --edge-end: var(--edge-r);
   position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none;
   padding: 0; margin: 0; border: 0; border-radius: 0; background: #000; color: #fff;
   overflow: hidden; overscroll-behavior: contain; text-align: center;
 }
+.photo-lightbox:dir(rtl) { --edge-start: var(--edge-r); --edge-end: var(--edge-l); }
 .photo-lightbox::backdrop { background: #000; }
 .photo-scene { position: absolute; inset: 0; display: grid; place-items: center; touch-action: none; user-select: none; overflow: hidden; }
 .photo-scene[data-zoomed=true] { cursor: grab; }
@@ -16,7 +19,7 @@ body:has(.photo-lightbox[open]) { overflow: hidden; }
 .photo-scene img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .photo-lightbox :is(header, footer) {
   position: absolute; inset-inline: 0; display: flex; align-items: center; gap: clamp(0px, 1vw, 12px);
-  padding-inline: calc(8px + var(--edge-l)) calc(8px + var(--edge-r)); pointer-events: none;
+  padding-inline: calc(8px + var(--edge-start)) calc(8px + var(--edge-end)); pointer-events: none;
 }
 .photo-lightbox header {
   top: 0; padding-block: calc(8px + var(--edge-t)) 24px; background: linear-gradient(#000c, #0008 56%, transparent);
@@ -35,7 +38,7 @@ body:has(.photo-lightbox[open]) { overflow: hidden; }
 }
 .photo-lightbox button:is(:hover, [aria-pressed=true]):enabled { background: #242426; color: #fff; }
 .photo-lightbox aside {
-  position: absolute; inset-block-start: calc(68px + var(--edge-t)); right: calc(12px + var(--edge-r));
+  position: absolute; inset-block-start: calc(68px + var(--edge-t)); inset-inline-end: calc(12px + var(--edge-end));
   max-height: calc(100dvh - 144px - var(--edge-t) - var(--edge-b)); width: min(320px, 88vw); border-radius: 16px;
   overflow: auto; padding: 16px; text-align: start; background: rgba(20, 20, 22, 0.92);
   border: 1px solid #262628; box-shadow: 0 16px 40px rgb(0 0 0 / 55%);

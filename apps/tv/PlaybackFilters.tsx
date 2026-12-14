@@ -1,7 +1,8 @@
 import { pluginLabel } from '@mediamanager/i18n';
 import { message as localText } from '@mediamanager/i18n';
 import { useMemo, useRef, useState, useEffect } from 'react';
-import { Modal, ScrollView, Text, View, type PressableInstance } from 'react-native';
+import { ScrollView, Text, View, type PressableInstance } from 'react-native';
+import { Modal } from './LocalizedModal';
 import { nativeFilterTarget, type FilterTarget } from '@mediamanager/host-core/playback-filters';
 import { usePlaybackFilters } from '@mediamanager/app-state/playback-filters';
 import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
