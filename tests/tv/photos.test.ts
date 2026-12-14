@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { adjacentMedia, mediaAddress, mediaLibrary, mediaName, sameCachedFile } from "../../apps/tv/media-files.ts";
+import { adjacentMedia, mediaAddress, mediaLibrary, mediaName, sameCachedFile, televisionStream } from "../../apps/tv/media-files.ts";
+
+test("direct TV playback accepts signed HTTPS URLs without putting credentials or query values into labels", () => {
+  const uri = "https://media.example/Day%201?signature=hidden";
+  assert.deepEqual(televisionStream(uri), { name: "Day 1", uri });
+  assert.equal(televisionStream("https://media.example/?signed=secret")?.name, "media.example");
+  assert.equal(televisionStream("https://media.example/100%live.m3u8")?.name, "100%live.m3u8");
+  for (const address of ["https://user:pw@example.org/a.mp4", "https://example.org/a.mp4#t=10",
+    "https://media.example:0/a.mp4", "http://media.example/a.mp4", "https://media.example/dir\\a.mp4"]) {
+    assert.equal(televisionStream(address), undefined);
+    assert.throws(() => mediaAddress(address, "video"));
+  }
+});
 
 test("device cache removal checks the confirmed file and restores the nearest surviving tile", () => {
   const file = { uri: "file:///photos/Trees.png", name: "Trees.png", kind: "photo" as const, size: 23, modified: 108 };

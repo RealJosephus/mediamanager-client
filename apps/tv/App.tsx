@@ -13,7 +13,7 @@ import { Action } from "./Action";
 import { VideoPlayer, supportsVideo } from "./VideoPlayer";
 import { ServerLibrary } from "./ServerLibrary";
 import { CachedFileExists, cacheMedia, cacheVersion, listMedia, removeCachedMedia } from "./media-cache";
-import { adjacentMedia, type CachedMedia, type CachedVersion, type MediaKind } from "./media-files";
+import { adjacentMedia, televisionStream, type CachedMedia, type CachedVersion, type MediaKind } from "./media-files";
 
 type Screen = { kind: "library" } | { kind: "server-library" } | { kind: "add" } | { kind: "detail"; item: CachedMedia }
   | { kind: "manage" } | { kind: "confirm"; version: CachedVersion; from: 'manage' | 'library' }
@@ -175,13 +175,11 @@ export function App() {
   const playStream = () => {
     const trimmed = address.trim();
     if (!trimmed) { setError(t('player:invalidAddress')); return; }
-    let parsed: URL;
-    try { parsed = new URL(trimmed); } catch { setError(t('player:invalidAddress')); return; }
-    if (parsed.protocol !== 'https:' || !parsed.hostname) { setError(t('player:requireHttps')); return; }
-    const lastSegment = parsed.pathname.split('/').filter(Boolean).at(-1);
-    const name = (lastSegment && decodeURIComponent(lastSegment).trim()) || parsed.hostname;
+    const item = televisionStream(trimmed);
+    if (!item) { setError(t('player:requireHttps')); return; }
     setError("");
-    setScreen({ kind: "stream", item: { uri: parsed.href, name } });
+    setAddress("");
+    setScreen({ kind: "stream", item });
   };
 
   if (screen.kind === "server-library") return <ServerLibrary insets={insets} close={back} notices={() => notices('server-library')} />;

@@ -1,3 +1,5 @@
+import { streamAddress } from '@mediamanager/app-state/stream-address';
+
 export interface ParsedDirectStream {
   readonly url: string;
   readonly title: string;
@@ -40,29 +42,14 @@ export function parseDirectStreamUrl(
   raw: string,
   canPlayType?: (mimeType: string) => boolean,
 ): ParsedDirectStream | null {
-  const trimmed = raw.trim();
-  if (!/^https?:\/\/[^/\\\s?#]/i.test(trimmed) || /[\\#\x00-\x1f\x7f]/.test(trimmed)) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (!parsed.hostname || parsed.username || parsed.password || parsed.port === '0') return null;
-  const lastSegment = parsed.pathname.split('/').filter(Boolean).at(-1) ?? '';
-  let decodedName = lastSegment;
-  try {
-    decodedName = decodeURIComponent(lastSegment).replace(/[\x00-\x1f\x7f]/g, '').trim();
-  } catch {
-    // Keep raw segment if percent-decoding fails.
-  }
-  const extMatch = /\.([a-z0-9]{2,5})$/i.exec(decodedName);
-  const extension = extMatch?.[1]?.toLowerCase();
+  const parsed = streamAddress(raw, false);
+  if (!parsed) return null;
+  const { url, title, extension } = parsed;
   const isHls = extension === 'm3u8';
   const candidateType = extension ? nativeStreamTypes[extension] : undefined;
   return {
-    url: parsed.href,
-    title: decodedName || parsed.hostname,
+    url: url.href,
+    title,
     extension,
     isHls,
     contentType: playableType(candidateType, canPlayType),

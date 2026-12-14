@@ -10,6 +10,7 @@
     "./back-stack": "./src/back-stack.ts",
     "./catalog": "./src/catalog.ts",
     "./search-scope": "./src/search-scope.ts",
+    "./stream-address": "./src/stream-address.ts",
     "./danmaku": "./src/danmaku.ts",
     "./device-sign-in": "./src/device-sign-in.ts",
     "./gamepad": "./src/gamepad.ts",

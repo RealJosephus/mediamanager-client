@@ -1,4 +1,5 @@
 import { message as t } from '@mediamanager/i18n';
+import { streamAddress } from '@mediamanager/app-state/stream-address';
 export type MediaKind = "photo" | "video";
 const extensions = { photo: /\.(?:jpe?g|png)$/i, video: /\.(?:mkv|mp4|m4v|mov|webm|avi|m2?ts|mpg|mpeg)$/i };
 const titleOrder = new Intl.Collator(undefined, { numeric: true });
@@ -28,15 +29,19 @@ export function mediaName(uri: string, kind: MediaKind): string | undefined {
 }
 
 export function mediaAddress(address: string, kind: MediaKind): { url: string; name: string } {
-  let url: URL;
-  try { url = new URL(address.trim()); } catch { throw new Error(t('player:invalidAddress')); }
-  if (url.protocol !== "https:" || url.username || url.password) throw new Error(t('player:requireHttps'));
+  const parsed = streamAddress(address, true);
+  if (!parsed) throw new Error(t('player:requireHttps'));
+  const { url } = parsed;
   const name = mediaName(url.pathname, kind);
   if (!name) throw new Error(kind === "photo" ? t('player:choosePhoto') : t('player:chooseVideo'));
   return { url: url.href, name };
 }
 
 export type CachedMedia = Readonly<{ uri: string; name: string }>;
+export function televisionStream(address: string): CachedMedia | undefined {
+  const parsed = streamAddress(address, true);
+  return parsed && { uri: parsed.url.href, name: parsed.title };
+}
 export type CachedVersion = CachedMedia & Readonly<{ size: number; modified: number; kind: MediaKind }>;
 
 /** Revalidate the exact entry selected before showing a destructive confirmation. */
