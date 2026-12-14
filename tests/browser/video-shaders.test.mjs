@@ -282,7 +282,7 @@ test('a headset viewport keeps one site player, exports only active captions and
   assert.deepEqual(await site.locator('video').boundingBox(), { x: 0, y: 0, width: 640, height: 360 });
   const pixel = async () => [...PNG.sync.read(await site.screenshot({ clip: { x: 320, y: 180, width: 1, height: 1 } })).data];
   const [red, green, blue] = await pixel();
-  assert.ok(red < 30 && green > 220 && blue < 30, 'Site controls must be hidden on the compositor');
+  assert.ok(red < 30 && green > 220 && blue < 30, 'Site controls must be hidden on the compositor, RGB ' + [red, green, blue]);
   assert.equal((await command('play')).paused, false);
   assert.equal((await command('pause')).paused, true);
   await command('seek', { seconds: 6 });

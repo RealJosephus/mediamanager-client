@@ -18,7 +18,8 @@ html[data-mm-screen], html[data-mm-screen] [data-mm-screen-parent] {
 }
 html[data-mm-screen] { background: black !important; overflow: hidden !important; }
 html[data-mm-screen] :not([data-mm-screen-parent], [data-mm-screen-video]) {
-  clip-path: inset(50%) !important;
+  opacity: 0 !important; pointer-events: none !important;
+  animation: none !important; transition: none !important;
 }
 html[data-mm-screen] *::before, html[data-mm-screen] *::after { content: none !important; }
 html[data-mm-screen] video[data-mm-screen-video] {
@@ -28,7 +29,7 @@ html[data-mm-screen] video[data-mm-screen-video] {
   object-fit: contain !important; object-position: center !important; background: black !important;
   clip-path: none !important; transition: none !important; animation: none !important;
 }
-html[data-mm-screen="closed"] body, html[data-mm-screen="closed"] video[data-mm-screen-video] {
+html[data-mm-screen="closed"] [data-mm-screen-parent], html[data-mm-screen="closed"] video[data-mm-screen-video] {
   visibility: hidden !important; opacity: 0 !important;
 }
 html[data-mm-screen] video::-webkit-media-controls { display: none !important; }
