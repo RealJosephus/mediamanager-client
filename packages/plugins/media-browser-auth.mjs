@@ -44,7 +44,7 @@ export function authenticatePlayback(url, root, field, token) {
   const resource = url.pathname.slice(base.pathname.length);
   if (!/^(?:videos|audio|items|livetv)\//i.test(resource)) return url;
   for (const key of url.searchParams.keys()) {
-    if (/^(?:api_?key|x-emby-token|.*token|auth(?:orization)?|sig(?:nature)?|policy|key-pair-id|x-amz-.+|x-goog-.+)$/i.test(key)) return url;
+    if (/^(?:api_?key|.*token|auth(?:orization|_key)?|sig(?:n|nature)?|key|policy|expires|key-pair-id|x-amz-.+|x-goog-.+)$/i.test(key)) return url;
   }
   url.search += (url.search ? '&' : '') + field + '=' + encodeURIComponent(token);
   return url;

@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
+
+const root = 'https://library.invalid/prefix/emby/';
+const movie = '123', session = 'ps-1', token = 'TESTKEY';
+const file = {
+  Id: 'src-1', Protocol: 'File', Container: 'mkv', ETag: 'tag-7', SupportsDirectPlay: true, SupportsDirectStream: true,
+  MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0 }, { Type: 'Audio', Codec: 'aac', Index: 1 }],
+};
+const stream = { ...file, SupportsDirectPlay: false };
+const signed = { DirectStreamUrl: '/Videos/123/custom.mkv?sig=test%2bkey%20value' };
+const hls = { SupportsTranscoding: true, TranscodingSubProtocol: 'hls', TranscodingUrl: '/Videos/123/master.m3u8?sig=test' };
+const encode = { ...stream, ...hls, Id: 'first', SupportsDirectStream: false };
+const staticQuery = '?Static=true&mediaSourceId=src-1&deviceId=dev-1&api_key=TESTKEY&Tag=tag-7';
+
+async function fixture(sources: object[]) {
+  const calls: { url: URL; method: string; body: Record<string, unknown> }[] = [];
+  const client = await connectEmby({
+    address: root, username: 'viewer', password: '', deviceId: 'dev-1',
+    loginSnapshot: { AccessToken: token, User: { Id: 'viewer' } },
+    transport: async (input, init) => {
+      const url = new URL(String(input));
+      assert.ok(url.href.startsWith(root));
+      assert.equal(new Headers(init?.headers).get('X-Emby-Token'), token);
+      assert.ok(!url.href.includes(token));
+      calls.push({ url, body: JSON.parse(String(init?.body ?? '{}')), method: init?.method ?? 'GET' });
+      if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({ PlaySessionId: session, MediaSources: sources });
+      return new Response(null, { status: 204 });
+    },
+  });
+  return { client, calls };
+}
+
+// PlaybackInfo variants compared with the Android 3.5.82 video player.
+// Keep wire PlayMethod separate from the host's track-selection strategy.
+for (const [label, sources, path, sourceId, method] of [
+  ['static MKV', [file], 'Videos/123/stream.mkv' + staticQuery, file.Id, 'DirectStream'],
+  ['signed direct URL', [{ ...file, ...signed }], signed.DirectStreamUrl.slice(1), file.Id, 'DirectStream'],
+  ['signed direct stream only', [{ ...stream, ...signed }], signed.DirectStreamUrl.slice(1), file.Id, 'DirectStream'],
+  ['direct stream only', [stream], 'Videos/123/stream.mkv' + staticQuery, file.Id, 'DirectStream'],
+  ['HLS only', [encode], hls.TranscodingUrl.slice(1), encode.Id, 'Transcode'],
+  ['direct stream before HLS', [{ ...stream, ...signed, ...hls }], signed.DirectStreamUrl.slice(1), file.Id, 'DirectStream'],
+  ['later direct edition', [encode, { ...file, ...signed }], signed.DirectStreamUrl.slice(1), file.Id, 'DirectStream'],
+  ['M4V uses MP4', [{ ...file, Container: 'm4v' }], 'Videos/123/stream.mp4' + staticQuery, file.Id, 'DirectStream'],
+  ['preselected StreamUrl', [{ ...file, StreamUrl: 'https://cdn.invalid/movie?sig=test' }], 'https://cdn.invalid/movie?sig=test', file.Id, 'Transcode'],
+] as const) {
+  test('Emby Android video negotiation: ' + label, async () => {
+    const { client, calls } = await fixture([...sources]);
+    const result = await client.prepare(movie, 10, [], true);
+    assert.equal(result.url, new URL(path, root).href);
+    assert.equal(result.id, session);
+    assert.equal(result.mediaSourceId, sourceId);
+    assert.equal(result.playMethod, label === 'static MKV' || label === 'M4V uses MP4' ? 'DirectPlay' : method);
+    await client.update(result.id, 'start', 10, false);
+    await client.update(result.id, 'progress', 12, false);
+    await client.update(result.id, 'stop', 17, true);
+    assert.equal(calls[0]?.url.searchParams.get('StartTimeTicks'), '100000000');
+    assert.equal(calls[0]?.url.searchParams.has('MediaSourceId'), false);
+    assert.deepEqual(calls.slice(1, 4).map(c => c.url.pathname.slice(new URL(root).pathname.length)),
+      ['Sessions/Playing', 'Sessions/Playing/Progress', 'Sessions/Playing/Stopped']);
+    for (const { body } of calls.slice(1, 4)) {
+      assert.equal(body.PlayMethod, method);
+      assert.equal(body.PlaySessionId, session);
+      assert.equal(body.MediaSourceId, sourceId);
+      assert.equal(body.AudioStreamIndex, 1);
+    }
+    assert.equal(calls[3]?.body.PositionTicks, 170000000);
+    if (method === 'DirectStream') assert.equal(calls.length, 4);
+    else {
+      assert.equal(calls[4]?.method, 'DELETE');
+      assert.equal(calls[4]?.url.searchParams.get('PlaySessionId'), session);
+    }
+  });
+}
+
+test('Emby keeps explicit versions, requested bitrates and decoder support ahead of source preference', async () => {
+  const { client, calls } = await fixture([encode, { ...file, ...signed, ...hls }]);
+  const pinned = await client.prepare(movie, 0, [], true, { mediaSourceId: encode.Id });
+  assert.equal(pinned.mediaSourceId, encode.Id);
+  assert.equal(pinned.playMethod, 'Transcode');
+  assert.equal(calls[0]?.url.searchParams.get('MediaSourceId'), encode.Id);
+  const lower = await client.prepare(movie, 0, [], true, { mediaSourceId: file.Id, qualityId: 'bitrate:720000' });
+  assert.equal(lower.url, new URL(hls.TranscodingUrl.slice(1), root).href);
+  assert.equal(lower.selectedQualityId, 'bitrate:720000');
+  await assert.rejects(client.prepare(movie, 0, [], true, { mediaSourceId: 'missing' }), /unsupported/);
+  const limited = await fixture([{ ...file, Id: 'incompatible', MediaStreams: [{ Type: 'Video', Codec: 'unsupported' }] }, stream]);
+  assert.equal((await limited.client.prepare(movie, 0, [], true)).mediaSourceId, stream.Id);
+});
+
+test('Emby preserves signed paths, rebases proxy prefixes and rejects invalid playback addresses', async () => {
+  const path = '/emby/Videos/123/custom.mkv';
+  const local = await fixture([{ ...stream, DirectStreamUrl: path }]);
+  assert.equal((await local.client.prepare(movie, 0, [], true)).url, root + 'Videos/123/custom.mkv?api_key=' + token);
+  const remote = await fixture([{ ...stream, DirectStreamUrl: 'https://cdn.invalid/Videos/123/index.m3u8?key=opaque' }]);
+  const playlist = await remote.client.prepare(movie, 0, [], true);
+  assert.equal(playlist.url, 'https://cdn.invalid/Videos/123/index.m3u8?key=opaque');
+  assert.equal(playlist.isHls, true);
+  assert.equal(playlist.extension, 'm3u8');
+  const adaptive = await fixture([{ ...stream, StreamUrl: 'https://cdn.invalid/auto.m3u8?sig=server' }]);
+  const auto = await adaptive.client.prepare(movie, 0, [], true, { qualityId: 'auto' });
+  assert.equal(auto.selectedQualityId, 'auto');
+  assert.equal(auto.playMethod, 'Transcode');
+  assert.equal(auto.url, 'https://cdn.invalid/auto.m3u8?sig=server');
+  for (const DirectStreamUrl of ['../../outside', '//cdn.invalid/a', 'file:///path', 'https://u:p@cdn.invalid/a']) {
+    const { client, calls } = await fixture([{ ...stream, DirectStreamUrl }]);
+    await assert.rejects(client.prepare(movie, 0, [], true), /response/);
+    assert.equal(calls.length, 1);
+  }
+});

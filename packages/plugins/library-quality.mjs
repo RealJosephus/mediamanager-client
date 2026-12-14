@@ -2,6 +2,40 @@
 
 /** @typedef {import('../plugin-sdk/src/index.ts').QualityOption} QualityOption */
 
+/**
+ * Match the selected audio track and video together before preferring a
+ * server's direct stream over another edition or an encoded alternative.
+ * @param {{ MediaStreams?: unknown, DefaultAudioStreamIndex?: number, Container?: string }} source
+ * @param {number | undefined} requestedAudio
+ * @param {readonly string[]} supported
+ * @param {{ codec: string, container: string, audio: string, audioMime: string, mime: string }[]} formats
+ * @param {{ Container: string, AudioCodec: string, VideoCodec: string, extension: string }[]} playbackDecoders
+ */
+export function matchVideoProfile(source, requestedAudio, supported, formats, playbackDecoders) {
+  /** @typedef {{ Type?: string, Index?: number, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} VideoTrack */
+  const streams = /** @type {VideoTrack[]} */ (Array.isArray(source.MediaStreams) ? source.MediaStreams.filter(Boolean) : []);
+  const videoStream = streams.find(s => s?.Type === 'Video' && !s.IsAttachedPic);
+  const audioStreams = streams.filter(s => s?.Type === 'Audio');
+  const audio = (requestedAudio !== undefined ? audioStreams.find(s => s.Index === requestedAudio) : undefined)
+    ?? audioStreams.find(s => s.Index != null && s.Index === source.DefaultAudioStreamIndex)
+    ?? audioStreams.find(s => s.IsDefault) ?? audioStreams[0];
+  const containers = String(source.Container ?? '').toLowerCase().split(',').map(c => c.trim()).filter(Boolean);
+  const videoCodec = String(videoStream?.Codec ?? '').toLowerCase();
+  const audioCodec = String(audio?.Codec ?? '').toLowerCase();
+  const needsAvcDecoder = videoCodec === 'h264' && ((videoStream?.BitDepth ?? 8) > 8 || /high (10|4:2:2|4:4:4)/i.test(videoStream?.Profile ?? ''));
+  const matchedFormat = needsAvcDecoder || audio?.IsExternal ? undefined : formats.find(f =>
+    f.codec === videoCodec
+    && f.container.split(',').some(c => containers.includes(c))
+    && (!audio || (f.audio === audioCodec && supported.includes(f.audioMime))));
+  const matchedDecoder = !audio?.IsExternal ? playbackDecoders.find(d =>
+    d.Container.split(',').some(c => containers.includes(c))
+    && (!videoStream || d.VideoCodec.split(',').includes(videoCodec))
+    && (!audio || d.AudioCodec.split(',').includes(audioCodec))) : undefined;
+  const hasMediaMetadata = Boolean(containers.length || videoStream || audioStreams.length);
+  const canDirectPlayLocally = hasMediaMetadata ? Boolean(matchedFormat || matchedDecoder) : true;
+  return { streams, videoStream, audioStreams, audio, containers, matchedFormat, matchedDecoder, canDirectPlayLocally };
+}
+
 /** @type {readonly QualityOption[]} */
 const budgets = [
   { id: 'bitrate:40000000', bitrate: 40000000, label: '4K · 40 Mbps', tierHint: 'ultra', original: false },

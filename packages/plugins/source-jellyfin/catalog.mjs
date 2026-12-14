@@ -3,7 +3,7 @@ import { devicePlayback } from '../device-playback.mjs';
 import { validId as validSourceId } from '../presentation-cards.mjs';
 import { episodeOrder, videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
-import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
+import { buildQualities, matchVideoProfile, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
@@ -837,8 +837,8 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         if (result.ErrorCode || !source || source.RequiresOpening || typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) {
           throw new Error('unsupported');
         }
-        /** @typedef {{ Type?: string, Index?: number, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} JfStream */
-        const streams = /** @type {JfStream[]} */ (Array.isArray(source.MediaStreams) ? source.MediaStreams : []);
+        const { streams, videoStream, audioStreams, audio, containers, matchedFormat, matchedDecoder, canDirectPlayLocally } =
+          matchVideoProfile(source, requestedAudio, supported, formats, useDecoder ? playbackDecoders : []);
         /** @param {'Audio' | 'Subtitle'} type */
         function embeddedIndices(type) {
           /** @type {number[]} */
@@ -878,32 +878,13 @@ export async function connectJellyfin({ address, username, password, deviceId, c
           }
           return external.sort((a, b) => a.index - b.index);
         }
-        const videoStream = streams.find(s => s?.Type === 'Video' && !s.IsAttachedPic);
         const metadata = videoMetadata(source);
-        const audioStreams = streams.filter(s => s?.Type === 'Audio');
-        const audio = (requestedAudio !== undefined ? audioStreams.find(s => s.Index === requestedAudio) : undefined)
-          ?? audioStreams.find(s => s.Index != null && s.Index === source.DefaultAudioStreamIndex)
-          ?? audioStreams.find(s => s.IsDefault) ?? audioStreams[0];
         const audioIndices = embeddedIndices('Audio');
         const embeddedSubtitleIndices = embeddedIndices('Subtitle');
         const { tracks: externalTracks } = metadata.protectedContent || source.IsInfiniteStream
           ? { tracks: [] } : libraryAudio(source.Path, streams);
         const audioTracks = audioStreams.filter(s => !s.IsExternal && typeof s.Index === 'number' && Number.isSafeInteger(s.Index) && s.Index >= 0)
           .map(libraryAudioTrack).concat(externalTracks).sort((a, b) => a.index - b.index);
-        const containers = String(source.Container ?? '').toLowerCase().split(',').map(c => c.trim()).filter(Boolean);
-        const videoCodec = String(videoStream?.Codec ?? '').toLowerCase();
-        const audioCodec = String(audio?.Codec ?? '').toLowerCase();
-        const needsAvcDecoder = videoCodec === 'h264' && ((videoStream?.BitDepth ?? 8) > 8 || /high (10|4:2:2|4:4:4)/i.test(videoStream?.Profile ?? ''));
-        const matchedFormat = needsAvcDecoder || audio?.IsExternal ? undefined : formats.find(f =>
-          f.codec === videoCodec
-          && f.container.split(',').some(c => containers.includes(c))
-          && (!audio || (f.audio === audioCodec && supported.includes(f.audioMime))));
-        const matchedDecoder = useDecoder && !audio?.IsExternal ? playbackDecoders.find(d =>
-          d.Container.split(',').some(c => containers.includes(c))
-          && (!videoStream || d.VideoCodec.split(',').includes(videoCodec))
-          && (!audio || d.AudioCodec.split(',').includes(audioCodec))) : undefined;
-        const hasMediaMetadata = Boolean(containers.length || videoStream || audioStreams.length);
-        const canDirectPlayLocally = hasMediaMetadata ? Boolean(matchedFormat || matchedDecoder) : true;
         const sourceBitrate = typeof source.Bitrate === 'number' && Number.isFinite(source.Bitrate) && source.Bitrate > 0 ? source.Bitrate : undefined;
         const audioIndex = audio?.Index !== undefined && audioTracks.some(track => track.index === audio.Index) ? audio.Index : audioIndices[0];
         // HTTP sources already have a playback URI. Let the server handle
