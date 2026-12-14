@@ -19,7 +19,7 @@ import { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   createDeviceId, openLibrarySource,
   type ConnectionSlot, type LibraryBook, type LibraryEpisode, type LibraryMovie, type LibraryNextUpPage, type LibraryPage,
@@ -124,6 +124,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [locks, setLocks] = useState<Pick<ConnectionOverview, 'locked' | 'protectedSlots'>>({});
   const [renewing, setRenewing] = useState<ProfileRenewal>();
+  const loginForm = useRef<HTMLFormElement>(null);
   const [notice, setNotice] = useState('');
   const [showForm, setShowForm] = useState(!!connectOnEntry || !quickStart);
   const [revision, setRevision] = useState(0);
@@ -464,8 +465,15 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       ...slot.isApiKeyAdmin && { loginMethod: 'api-key' } });
     setSourceLabel(slot.serverName); setRenewing(slot);
     setSourcesOpen(true); setAddingSource(true);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('.server-login input[type=password], .server-login input')?.focus());
   }
+
+  useLayoutEffect(() => {
+    const form = loginForm.current;
+    if (!renewing || !form?.closest('dialog[open]')) return;
+    // A selector list would pick a prefilled address ahead of the credential.
+    const password = form.querySelector<HTMLInputElement>('input[type=password]:enabled');
+    (password ?? form.querySelector<HTMLInputElement>('input:enabled'))?.focus();
+  }, [renewing, sourcesOpen, addingSource]);
 
   function resetForm() {
     setRenewing(undefined);
@@ -943,7 +951,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     <p>{t('library:noEnabledPlugins')}</p>
     {!pluginsPanelOpen && plugins.map(plugin => <button key={plugin.id} type="button" className="secondary"
       disabled={busy} onClick={() => togglePlugin(plugin.id, true)}>{plugin.name}</button>)}
-  </div> : <form className="server-login" onSubmit={event => {
+  </div> : <form ref={loginForm} className="server-login" onSubmit={event => {
     event.preventDefault(); connectSource();
   }}>
     <ChoiceMenu<string> label={t('library:sourcePlugin')} value={selectedPlugin?.id} disabled={busy || !!renewing}

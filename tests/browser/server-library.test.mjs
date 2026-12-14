@@ -1874,10 +1874,18 @@ test('protects a signed-in profile on return and recovers it with a password', {
   async function recover() {
     await forget.click();
     assert.equal(await button('Use a sign-in code').count(), 0);
+    await page.waitForFunction(() => document.activeElement?.matches('dialog[open] .server-login input[type=password]'));
+    assert.equal(await password.inputValue(), '');
     await password.fill('server-password');
     await login.getByRole('button', { name: 'Sign in again' }).click();
-    await panel('Sources').waitFor({ state: 'hidden' });
-    await button('Private cinema').waitFor();
+    try {
+      await panel('Sources').waitFor({ state: 'hidden' });
+      await button('Private cinema').waitFor();
+    } catch (error) {
+      t.diagnostic(JSON.stringify({ logins, views, invalid: await login.locator('input:invalid').count(),
+        alerts: await panel('Sources').getByRole('alert').allTextContents() }));
+      throw error;
+    }
   }
   async function confirm(title, pin) {
     if (pin) await panel(title).getByLabel('Profile PIN', { exact: true }).fill(pin);
