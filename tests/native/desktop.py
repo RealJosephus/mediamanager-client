@@ -325,20 +325,30 @@ try:
     exercise_workspace()
     print(json.dumps({"green": green, "afterSeek": magenta, "resized": [660, 425], "fullscreen": True, "stopped": True}))
 finally:
-    if sys.exc_info()[0]:
+    failed = sys.exc_info()[0] is not None
+    if failed:
         directory = Path(".test-output")
         directory.mkdir(exist_ok=True)
         ImageGrab.grab().save(directory / "native-desktop.png")
         print(command("xwininfo", "-root", "-tree"), file=sys.stderr)
     if process.poll() is None:
+        if not failed:
+            command("xdotool", "windowactivate", "--sync", window)
         subprocess.run(["xdotool", "key", "alt+F4"], check=False)
         try:
             exit_code = process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as timeout:
+            # Keep the original close failure even if emergency cleanup succeeds.
+            subprocess.run(["ps", "-L", "-p", str(process.pid), "-o", "pid,tid,stat,wchan:36,comm"], check=False)
+            subprocess.run(["xwininfo", "-root", "-tree"], check=False)
             process.terminate()
-            exit_code = process.wait(timeout=5)
-            if not sys.exc_info()[0]:
-                raise AssertionError(f"Desktop player did not exit cleanly after Alt+F4 (code {exit_code})")
-        if not sys.exc_info()[0] and exit_code != 0:
+            try:
+                exit_code = process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                exit_code = process.wait(timeout=5)
+            if not failed:
+                raise AssertionError(f"Desktop player did not exit cleanly after Alt+F4 (code {exit_code})") from timeout
+        if not failed and exit_code != 0:
             raise AssertionError(f"Desktop player exited with non-zero status {exit_code}")
     config.cleanup()

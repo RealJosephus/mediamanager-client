@@ -98,11 +98,7 @@ pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::err
         front.show();
         let host = NonNull::new(unsafe { mm_wayland_create(front.as_ptr().cast()) })
             .ok_or("Cannot create the Wayland video subsurface")?;
-        front.connect_destroy(|_| {
-            PLAYBACK.with_borrow_mut(|state| {
-                state.take();
-            })
-        });
+        front.connect_destroy(release_player);
         return Ok(Surface::Wayland(host));
     }
     let back = gtk::Window::new(gtk::WindowType::Toplevel);
@@ -126,12 +122,12 @@ pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::err
     });
     let target = back.clone();
     front.connect_unmap(move |_| target.hide());
-    let target = back.clone();
-    front.connect_destroy(move |_| {
-        PLAYBACK.with_borrow_mut(|state| {
-            state.take();
-        });
-        target.close();
-    });
+    front.connect_destroy(release_player);
     Ok(Surface::X11(back))
+}
+
+fn release_player(_: &gtk::ApplicationWindow) {
+    // Drop outside the thread-local borrow. Surface owns the only close of
+    // the video window, after mpv has joined its output thread.
+    drop(PLAYBACK.with_borrow_mut(Option::take));
 }
