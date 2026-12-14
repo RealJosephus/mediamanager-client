@@ -147,8 +147,9 @@ export async function nativeWorkspaces(host: LibraryHost) {
       try {
         await stage?.open();
         signal.throwIfAborted();
+        const locale = resolvedUiLocale();
         const viewportPolicy = item.manifest.webMatches && await (await import('@mediamanager/host-core/web-viewport'))
-          .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name), item.manifest.authProbe);
+          .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name), item.manifest.authProbe, locale);
         const video = stage && capabilities?.documentScripts && (await import('./viewport-frames')).viewportFrames(stage.exchange, signal, capabilities.webHeadset);
         signal.throwIfAborted();
         const media = stage && video ? viewportMedia(stage.exchange) : undefined;
@@ -172,7 +173,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           async clear(slotId) { await host.storage({ operation: 'clearScope', pluginId, slotId }); },
         });
         signal.throwIfAborted();
-        activation = createPluginRuntimeRegistry([entry], { ...options, locale: resolvedUiLocale(),
+        activation = createPluginRuntimeRegistry([entry], { ...options, locale,
           scopedWebEngine: (owner, slot) => owner === pluginId && slot === 'default' ? engine?.controller : undefined,
         });
         await activation.setPluginEnabled(pluginId, true);

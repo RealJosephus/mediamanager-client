@@ -1,3 +1,5 @@
+import { localize } from './localize.mjs';
+import messages from './site-labels.mjs';
 import { subscriptions, subscriptionPanel } from './web-subscriptions.mjs';
 
 const action = (id, label, icon, payload, extra) => ({ id, label, icon, payload, ...extra });
@@ -5,8 +7,10 @@ const field = (name, label) => ({ name, label, required: true });
 const identity = () => crypto.randomUUID().replace(/-/g, '');
 
 export async function siteWorkspace(site, context) {
+  const tr = localize(messages, context.locale);
+  const profileName = row => row.builtInDefault ? tr('Default') : row.ephemeral ? tr('Private') : row.label;
   const { storage, webEngine: engine } = context;
-  if (!engine) throw Error('This site requires a web engine');
+  if (!engine) throw Error(tr('This site requires a web engine'));
   const filters = await subscriptions(context);
   let profiles = await engine.listProfiles();
   const saved = await storage.get('profile');
@@ -24,13 +28,13 @@ export async function siteWorkspace(site, context) {
   }
 
   async function visit(input, replace = false) {
-    if (disposed) throw Error('Site closed');
+    if (disposed) throw Error(tr('Site closed'));
     const url = site.layout(input, mode());
     if (!tab || tab.crashed || replace) {
       const next = await engine.openTab({ profileId: profile.profileId, url, contentMode: mode(), originalPage: original });
       try {
         if (tab) await engine.closeTab(tab.tabId);
-        if (disposed) throw Error('Site closed');
+        if (disposed) throw Error(tr('Site closed'));
       } catch (reason) { await engine.closeTab(next.tabId); throw reason; }
       tab = next;
     } else tab = await engine.navigateTab(tab.tabId, url);
@@ -43,7 +47,7 @@ export async function siteWorkspace(site, context) {
     const value = () => restore !== undefined ? String(original) : override ?? 'auto';
     if (restore !== undefined) original = restore;
     else if (layouts.includes(layout) || layout === 'auto') override = layout === 'auto' ? undefined : layout;
-    else throw Error('Unsupported site layout');
+    else throw Error(tr('Unsupported site layout'));
     try {
       await engine.setProfileValue(profile.profileId, key, value());
       await visit(tab?.url ?? home(), true);
@@ -56,7 +60,7 @@ export async function siteWorkspace(site, context) {
 
   async function selectProfile(id) {
     const next = profiles.find(row => row.profileId === id);
-    if (!next || (!next.builtInDefault && !next.ephemeral && !engine.namedProfiles)) throw Error('Unknown profile');
+    if (!next || (!next.builtInDefault && !next.ephemeral && !engine.namedProfiles)) throw Error(tr('Unknown profile'));
     if (next.profileId !== profile.profileId) {
       await engine.hibernateInactiveProfiles(id);
       tab = undefined;
@@ -71,31 +75,31 @@ export async function siteWorkspace(site, context) {
   function profilePanel() {
     const title = site.title;
     const actions = [], forms = [];
-    if (engine.namedProfiles) forms.push({ key: 'name', fields: [field('label', 'Profile name')],
-      submit: action('create', 'Add profile', 'plus') });
-    if (engine.privateProfiles) actions.push(action('private', 'Private session', 'incognito'));
-    return { title: title + ' profiles', actions, forms, rows: profiles.map(row => {
+    if (engine.namedProfiles) forms.push({ key: 'name', fields: [field('label', tr('Profile name'))],
+      submit: action('create', tr('Add profile'), 'plus') });
+    if (engine.privateProfiles) actions.push(action('private', tr('Private session'), 'incognito'));
+    return { title: tr('{site} profiles', { site: title }), actions, forms, rows: profiles.map(row => {
       const payload = { id: row.profileId };
       const current = row.profileId === profile.profileId;
-      const actions = [action('choose', current ? 'Return' : 'Use profile', 'user', payload,
+      const actions = [action('choose', current ? tr('Return') : tr('Use profile'), 'user', payload,
         { disabled: !row.builtInDefault && !row.ephemeral && !engine.namedProfiles })];
-      if (!row.builtInDefault) actions.push(action('delete', 'Remove', 'trash', payload,
-        { danger: true, confirmation: 'Remove the ' + title + ' profile ' + row.label + ' and its site data?' }));
-      return { key: row.profileId, title: row.label, detail: row.ephemeral ? 'Private' : current ? 'Current' : '', actions };
+      if (!row.builtInDefault) actions.push(action('delete', tr('Remove'), 'trash', payload,
+        { danger: true, confirmation: tr('Remove the {site} profile {profile} and its site data?', { site: title, profile: profileName(row) }) }));
+      return { key: row.profileId, title: profileName(row), detail: row.ephemeral ? tr('Private') : current ? tr('Current') : '', actions };
     }) };
   }
 
   function snapshot() {
     const profileId = profile.profileId;
     const unavailable = !tab || !!tab.crashed;
-    const profileAction = action('profiles', 'Profile · ' + profile.label, profile.ephemeral ? 'incognito' : 'user');
+    const profileAction = action('profiles', tr('Profile') + ' · ' + profileName(profile), profile.ephemeral ? 'incognito' : 'user');
     const account = tab?.authenticated === false
-      ? action('signIn', 'Sign in for watch history and available video quality', 'user', {}, { emphasis: true })
-      : tab?.authenticated === true ? action('profiles', 'Signed in · Switch profile', 'user') : action('account', 'Account', 'user');
-    const back = action('back', 'Back', 'back', {}, { disabled: unavailable || !tab?.canGoBack });
-    const close = panel ? action('dismiss', 'Return to page', 'back') : !back.disabled ? back : undefined;
-    const forward = action('forward', 'Forward', 'forward', {}, { disabled: unavailable || !tab?.canGoForward });
-    const reload = action('reload', unavailable ? 'Restore page' : 'Reload', 'reload');
+      ? action('signIn', tr('Sign in for watch history and available video quality'), 'user', {}, { emphasis: true })
+      : tab?.authenticated === true ? action('profiles', tr('Signed in · Switch profile'), 'user') : action('account', tr('Account'), 'user');
+    const back = action('back', tr('Back'), 'back', {}, { disabled: unavailable || !tab?.canGoBack });
+    const close = panel ? action('dismiss', tr('Return to page'), 'back') : !back.disabled ? back : undefined;
+    const forward = action('forward', tr('Forward'), 'forward', {}, { disabled: unavailable || !tab?.canGoForward });
+    const reload = action('reload', unavailable ? tr('Restore page') : tr('Reload'), 'reload');
     const host = tab && new URL(tab.url).hostname;
     const rules = filters?.snapshot();
     const status = !tab || !rules?.count ? 'unavailable' : tab.adblockPaused ? 'paused' : 'active';
@@ -103,33 +107,33 @@ export async function siteWorkspace(site, context) {
     const layout = mode();
     const video = tab?.video;
     const quality = video?.status ?? 'unavailable';
-    const shader = action('videoShaders', quality === 'protected' ? 'Protected video' : video?.spatial ? 'Video shaders and headset' : 'Video shaders',
+    const shader = action('videoShaders', quality === 'protected' ? tr('Protected video') : video?.spatial ? tr('Video shaders and headset') : tr('Video shaders'),
       'shader', { tabId: tab?.tabId }, { pressed: !!video?.target, disabled: quality !== 'available' && !video?.spatial,
-        disabledReason: quality === 'protected' ? 'This video is protected. Showing the original picture.' :
-          quality !== 'available' && !video?.spatial ? 'Video enhancement is unavailable.' : undefined });
+        disabledReason: quality === 'protected' ? tr('This video is protected. Showing the original picture.') :
+          quality !== 'available' && !video?.spatial ? tr('Video enhancement is unavailable.') : undefined });
     const preferences = [
       ...layouts.filter(value => value !== layout).map(value => action('contentMode',
-        value === 'desktop' ? 'Request desktop site' : value === 'mobile' ? 'Request mobile site' : 'Touch browsing with full player',
+        value === 'desktop' ? tr('Request desktop site') : value === 'mobile' ? tr('Request mobile site') : tr('Touch browsing with full player'),
         value === 'desktop' ? 'desktop' : 'mobile', { mode: value, tabId: tab?.tabId })),
-      override && action('contentMode', 'Use device default', 'reload', { mode: 'auto', tabId: tab?.tabId }),
-      action('original', original ? 'Enable page enhancements' : 'Restore original page', 'theater', { tabId: tab?.tabId, original: !original }),
+      override && action('contentMode', tr('Use device default'), 'reload', { mode: 'auto', tabId: tab?.tabId }),
+      action('original', original ? tr('Enable page enhancements') : tr('Restore original page'), 'theater', { tabId: tab?.tabId, original: !original }),
     ].filter(Boolean);
     const sections = [
       { label: site.title, actions: [account] },
-      { label: 'Browse', actions: [action('home', 'Home', 'home'), action('following', site.following, 'play'),
-        action('history', 'Watch history', 'history'), forward, reload] },
-      { label: 'Page layout', actions: preferences },
-      { label: 'Content filters · ' + status, actions: [
-        tab && rules?.count && action('toggleFilter', tab.adblockPaused ? 'Resume blocking on ' + host : 'Pause blocking on ' + host,
+      { label: tr('Browse'), actions: [action('home', tr('Home'), 'home'), action('following', tr(site.following), 'play'),
+        action('history', tr('Watch history'), 'history'), forward, reload] },
+      { label: tr('Page layout'), actions: preferences },
+      { label: tr('Content filters') + ' · ' + tr({ unavailable: 'Unavailable', paused: 'Paused', active: 'Active' }[status]), actions: [
+        tab && rules?.count && action('toggleFilter', tab.adblockPaused ? tr('Resume blocking on {host}', { host }) : tr('Pause blocking on {host}', { host }),
           shield, { site: host, tabId: tab.tabId }, { pressed: !tab.adblockPaused, input: 'switch' }),
-        action('filters', 'Filter subscriptions', shield, {}, { disabled: !rules }),
+        action('filters', tr('Filter subscriptions'), shield, {}, { disabled: !rules }),
       ].filter(Boolean) },
-      { label: 'Site data', actions: [profileAction] },
+      { label: tr('Site data'), actions: [profileAction] },
     ];
     const controls = {
       leading: [back, forward, reload],
-      primary: { key: 'search-' + profileId, fields: [field('query', 'Search ' + site.title + ' or paste a video link')],
-        submit: action('go', 'Go', 'search') },
+      primary: { key: 'search-' + profileId, fields: [field('query', tr('Search {site} or paste a video link', { site: site.title }))],
+        submit: action('go', tr('Go'), 'search') },
       actions: [account, ...sections[1].actions, ...preferences, profileAction],
       chrome: {
         mode: 'site-workspace', title: site.title, contentMode: layout, primaryActions: [back], overflowSections: sections,
@@ -139,7 +143,7 @@ export async function siteWorkspace(site, context) {
     };
     if (panel === 'profiles') controls.panel = profilePanel();
     else if (panel === 'filters' && rules) controls.panel = subscriptionPanel(rules, context.locale);
-    else if (unavailable) controls.panel = { title: 'Page stopped responding', actions: [reload, profileAction], rows: [] };
+    else if (unavailable) controls.panel = { title: tr('Page stopped responding'), actions: [reload, profileAction], rows: [] };
     return { controls, activeProfileId: profileId, profiles, tabs: tab ? [tab] : [], activeTabId: tab?.tabId,
       bookmarks: [], history: [], downloads: [] };
   }
@@ -148,7 +152,7 @@ export async function siteWorkspace(site, context) {
   await visit(site.initialMedia ? site.address(site.initialMedia, mode()) : home());
   return {
     async getSnapshot() {
-      if (disposed) throw Error('Site closed');
+      if (disposed) throw Error(tr('Site closed'));
       filters?.tick();
       if (tab && !tab.crashed && !panel) {
         const { view, popups } = await engine.readTab(tab.tabId);
@@ -159,14 +163,14 @@ export async function siteWorkspace(site, context) {
       return snapshot();
     },
     async executeAction(id, input = {}) {
-      if (disposed) throw Error('Site closed');
+      if (disposed) throw Error(tr('Site closed'));
       if (Object.hasOwn(links(), id)) await visit(links()[id]);
       else if (id === 'go') await visit(site.address(String(input.query ?? ''), mode()));
       else if (id === 'dismiss') panel = undefined;
       else if (id === 'profiles') panel = 'profiles';
       else if (id === 'choose' && panel === 'profiles') await selectProfile(input.id);
       else if (id === 'delete' && panel === 'profiles') {
-        if (input.id === 'default') throw Error('Cannot remove the default profile');
+        if (input.id === 'default') throw Error(tr('Cannot remove the default profile'));
         if (profile.profileId === input.id) await selectProfile('default');
         await engine.deleteProfile(input.id);
         profiles = await engine.listProfiles();
@@ -187,7 +191,7 @@ export async function siteWorkspace(site, context) {
       else if (['back', 'forward', 'reload'].includes(id) && tab) {
         await engine.controlTab(tab.tabId, id);
         panel = undefined;
-      } else throw Error('Unknown site action');
+      } else throw Error(tr('Unknown site action'));
       return snapshot();
     },
     async dispose() {

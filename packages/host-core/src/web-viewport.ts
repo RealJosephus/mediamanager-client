@@ -12,7 +12,8 @@ export interface ViewportPolicy {
 /** Compiled only for the owning workspace. Top-level navigation is restricted
  * to the HTTPS sites, while each asset has its own narrower path rules. */
 export async function compileViewportPolicy(rules: readonly WebViewportMatchRule[], read: (path: string) => Promise<string>,
-  authProbe?: WebAuthProbe): Promise<ViewportPolicy> {
+  authProbe?: WebAuthProbe, locale = 'en-US'): Promise<ViewportPolicy> {
+  const language = JSON.stringify(new Intl.Locale(locale).baseName);
   const hosts = new Set<string>();
   const programs: { code: string; modes: WebViewportMatchRule['contentModes'] }[] = [];
   for (const rule of rules) {
@@ -34,7 +35,8 @@ export async function compileViewportPolicy(rules: readonly WebViewportMatchRule
       ' observer.observe(document, { childList: true });',
       '}',
     ].join('\n') : '';
-    const action = 'function(){\n' + css + '\n' + scripts.map(code => '(function(){\n' + code + '\n}).call(window);').join('\n') + '\n}';
+    const action = 'function(){\n' + css + '\n' + scripts.map(code =>
+      '(function(pluginLocale){\n' + code + '\n}).call(window,' + language + ');').join('\n') + '\n}';
     programs.push({ modes: rule.contentModes, code: 'if (' + JSON.stringify(matches) + '.some(rule => matches(rule, address))) {'
       + (rule.runAt === 'document-end' ? 'document.addEventListener("DOMContentLoaded", ' + action + ', {once:true});'
         : '(' + action + ')();') + '}' });

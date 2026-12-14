@@ -37,7 +37,7 @@ function environment(owner = 'web-browser') {
   return { backend, pages, commands, transport, storage };
 }
 
-async function packaged(transport: WebEngineTransport, fetch?: SourceFetch) {
+async function packaged(transport: WebEngineTransport, fetch?: SourceFetch, locale = 'en-US') {
   const program = await portablePlugin('packages/plugins/web-browser/manifest.json');
   assert.deepEqual(program.exports, ['openWorkspace']);
   const module: WorkspacePlugin = await import('data:text/javascript;base64,' + Buffer.from(program.code).toString('base64'));
@@ -47,12 +47,30 @@ async function packaged(transport: WebEngineTransport, fetch?: SourceFetch) {
   assert.equal(unavailable.listPlugins('workspace')[0]?.eligible, false);
   await assert.rejects(unavailable.openWorkspace(id), /unsupported/);
   const { controller } = await createWebEngine(transport);
-  const registry = createPluginRuntimeRegistry([entry], { scopedWebEngine: () => controller,
+  const registry = createPluginRuntimeRegistry([entry], { scopedWebEngine: () => controller, locale,
     scopedStorage: (_plugin, slot) => transport.storage(slot), fetchSource: fetch && (() => fetch),
     availableHostCapabilities: new Set(['webEngine']) });
   assert.equal(registry.listPlugins('workspace')[0]?.enabled, true);
   return { registry, session: await registry.openWorkspace(id), id };
 }
+
+test('the packaged workspace localizes its own actions without translating profile names or interpolating their content', async () => {
+  const { transport } = environment();
+  const { session, registry } = await packaged(transport, undefined, 'es-AR');
+  try {
+    const start = await session.getSnapshot();
+    assert.equal(start.controls?.chrome?.title, 'Navegador');
+    assert.equal(start.controls?.panel?.title, 'Nueva pestaña');
+    const title = 'History {name}';
+    await session.executeAction('createProfile', { label: title });
+    const panel = (await session.executeAction('panel', { name: 'profiles' })).controls?.panel;
+    assert.equal(panel?.title, 'Perfiles');
+    const profile = panel?.rows.find(row => row.title === title);
+    const remove = profile?.actions.find(item => item.id === 'deleteProfile');
+    assert.equal(remove?.label, 'Eliminar');
+    assert.ok(remove?.confirmation?.includes(title));
+  } finally { await registry.disposeAll(); }
+});
 
 test('a site runs without a browser plugin and cannot leave the declared origins', async () => {
   const program = await portablePlugin('packages/plugins/source-bilibili/manifest.json');

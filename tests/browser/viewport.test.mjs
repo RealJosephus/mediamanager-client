@@ -17,6 +17,22 @@ const watch = 'https://www.bilibili.com/video/av123/';
 const button = '[data-mm-theater-toggle]';
 
 for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' localizes site controls without modifying the page language or exposing a host binding', async t => {
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const localized = await compileViewportPolicy(program.manifest.webMatches,
+      async path => program.pageAssets.get(path).source, undefined, 'de-DE');
+    await page.route('**/*', route => route.fulfill({ contentType: 'text/html',
+      body: '<!doctype html><html lang="fr"><body>' + video + '</body></html>' }));
+    await page.addInitScript({ content: localized.initialization });
+    await page.goto(watch);
+    await page.locator(button).waitFor();
+    assert.equal(await page.locator(button).textContent(), 'Kinomodus');
+    assert.equal(await page.locator('html').getAttribute('lang'), 'fr');
+    assert.equal(await page.evaluate(() => 'pluginLocale' in window), false);
+  });
+
   test(engine.name() + ' keeps the original player and limits styling to matching top-level documents', { timeout: 45000 }, async t => {
     const browser = await engine.launch();
     t.after(() => browser.close());

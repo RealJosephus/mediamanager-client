@@ -1,3 +1,4 @@
+import { tr } from './page-language.mjs';
 import { mountControls } from './site-controls.mjs';
 
 export const list = (root, selectors) => [...root.querySelectorAll(selectors)];
@@ -92,10 +93,10 @@ export function installPlayer(site) {
     }
     player?.toggleAttribute('data-mm-theater', active);
     root.toggleAttribute('data-mm-theater-page', active);
-    const next = original ? 'Player controls' : active ? 'Show page' : 'Theater';
+    const next = original ? tr('Player controls') : active ? tr('Show page') : tr('Theater');
     if (toggle.textContent !== next) toggle.textContent = next;
     toggle.setAttribute('aria-pressed', String(active));
-    toggle.setAttribute('aria-label', original ? 'Use player controls' : active ? 'Show video page' : 'Expand player');
+    toggle.setAttribute('aria-label', original ? tr('Use player controls') : active ? tr('Show video page') : tr('Expand player'));
     controls?.update();
   }
   const theater = {

@@ -1,3 +1,4 @@
+import { tr, pageDirection } from './page-language.mjs';
 import { gestures } from './site-gestures.mjs';
 import { skin } from './site-controls-style.mjs';
 
@@ -69,8 +70,9 @@ export function mountControls(player, video, site, theater, original) {
   const dimmer = element('div', stage, 'shade');
   const surface = element('div', stage, 'surface');
   const overlay = element('div', stage, 'controls');
+  overlay.dir = pageDirection;
   overlay.setAttribute('role', 'group');
-  overlay.setAttribute('aria-label', 'Video controls');
+  overlay.setAttribute('aria-label', tr('Video controls'));
   const top = element('div', overlay, 'top');
   const bottom = element('div', overlay, 'bottom');
   const hintBox = element('div', stage, 'hint');
@@ -83,7 +85,7 @@ export function mountControls(player, video, site, theater, original) {
   sheet.setAttribute('aria-modal', 'true');
   const heading = element('div', sheet, 'heading');
   const name = element('span', heading);
-  const dismiss = button(heading, 'Close', () => close(true), 'close');
+  const dismiss = button(heading, tr('Close'), () => close(true), 'close');
   const items = element('div', sheet, 'items');
   let locked = false, idle, message, dismissTimer, seekId, preview, lastSeek, focus, pending, sequence = 0;
   let section = '', restoreStyle;
@@ -131,7 +133,7 @@ export function mountControls(player, video, site, theater, original) {
   function lock(value) {
     locked = value;
     stage.toggleAttribute('data-locked', locked);
-    label(lockButton, locked ? 'Unlock controls' : 'Lock controls', locked ? 'unlock' : 'lock');
+    label(lockButton, locked ? tr('Unlock controls') : tr('Lock controls'), locked ? 'unlock' : 'lock');
     syncFullscreen();
     wake();
   }
@@ -148,7 +150,7 @@ export function mountControls(player, video, site, theater, original) {
     try {
       video.currentTime = time;
       lastSeek = { time, previous, at: performance.now() };
-    } catch { hint('This position is unavailable', 2000); }
+    } catch { hint(tr('This position is unavailable'), 2000); }
   }
   let steps = 0, lastStep = -Infinity;
   function step(delta) {
@@ -160,11 +162,11 @@ export function mountControls(player, video, site, theater, original) {
     steps = (continuing && Math.sign(steps) === Math.sign(delta) && now - lastStep <= 1000 ? steps : 0) + delta;
     lastStep = now;
     seek(target);
-    hint((steps > 0 ? '+' : '') + steps + ' s  ·  ' + clock(target), 900);
+    hint(tr('{value} s', { value: (steps > 0 ? '+' : '') + steps }) + '  ·  ' + clock(target), 900);
   }
   function toggle() {
     wake();
-    if (video.paused) void video.play().catch(() => { if (!signal.aborted) hint('Tap Play to continue', 2400); });
+    if (video.paused) void video.play().catch(() => { if (!signal.aborted) hint(tr('Tap Play to continue'), 2400); });
     else video.pause();
   }
   function syncFullscreen() {
@@ -173,8 +175,8 @@ export function mountControls(player, video, site, theater, original) {
       clearTimeout(dismissTimer);
       pending = undefined;
     }
-    if (locked && !active) label(expand, 'Exit player controls', 'close');
-    else label(expand, active ? 'Exit fullscreen' : 'Fullscreen', active ? 'shrink' : 'expand');
+    if (locked && !active) label(expand, tr('Exit player controls'), 'close');
+    else label(expand, active ? tr('Exit fullscreen') : tr('Fullscreen'), active ? 'shrink' : 'expand');
     expand.disabled = !!pending;
     wake();
   }
@@ -190,8 +192,8 @@ export function mountControls(player, video, site, theater, original) {
       clearTimeout(dismissTimer);
       if (attempt.enter && !full()) {
         theater.set(true);
-        hint('Fullscreen unavailable. Staying in theater mode.', 2800);
-      } else hint('Use the system fullscreen controls', 2500);
+        hint(tr('Fullscreen unavailable. Staying in theater mode.'), 2800);
+      } else hint(tr('Use the system fullscreen controls'), 2500);
       wake();
     };
     dismissTimer = setTimeout(failed, 1500);
@@ -202,12 +204,12 @@ export function mountControls(player, video, site, theater, original) {
     } catch { failed(); }
   }
 
-  button(top, 'Original controls', () => original(), 'original', 'original', true);
-  const lockButton = button(top, 'Lock controls', () => lock(!locked), 'lock', 'lock');
-  const expand = button(top, 'Fullscreen', fullscreen, 'expand', 'exit');
+  button(top, tr('Original controls'), () => original(), 'original', 'original', true);
+  const lockButton = button(top, tr('Lock controls'), () => lock(!locked), 'lock', 'lock');
+  const expand = button(top, tr('Fullscreen'), fullscreen, 'expand', 'exit');
   const timeline = element('div', bottom, 'timeline');
   timeline.setAttribute('role', 'slider');
-  timeline.setAttribute('aria-label', 'Playback position');
+  timeline.setAttribute('aria-label', tr('Playback position'));
   timeline.setAttribute('aria-valuemin', '0');
   timeline.tabIndex = 0;
   const track = element('div', timeline, 'track');
@@ -216,22 +218,22 @@ export function mountControls(player, video, site, theater, original) {
   const tip = element('div', timeline, 'tip');
   tip.hidden = true;
   const row = element('div', bottom, 'row');
-  const play = button(row, 'Play', toggle, 'play', 'play');
+  const play = button(row, tr('Play'), toggle, 'play', 'play');
   const time = element('span', row, 'clock');
-  const mute = button(row, 'Mute', () => { video.muted = !video.muted; }, 'sound', 'mute');
-  const wide = button(row, 'Theater', () => theater.set(!theater.active()), 'theater', 'theater');
-  const captions = button(row, site.commentLabel, () => open('comments'), 'captions');
-  const queue = button(row, 'Episodes and chapters', () => open('queue'), 'queue');
-  const more = button(row, 'Video options', () => open('options'), 'more');
+  const mute = button(row, tr('Mute'), () => { video.muted = !video.muted; }, 'sound', 'mute');
+  const wide = button(row, tr('Theater'), () => theater.set(!theater.active()), 'theater', 'theater');
+  const captions = button(row, tr(site.commentLabel), () => open('comments'), 'captions');
+  const queue = button(row, tr('Episodes and chapters'), () => open('queue'), 'queue');
+  const more = button(row, tr('Video options'), () => open('options'), 'more');
   function state() {
-    label(play, video.paused ? 'Play' : 'Pause', video.paused ? 'play' : 'pause');
+    label(play, video.paused ? tr('Play') : tr('Pause'), video.paused ? 'play' : 'pause');
     const silenced = video.muted || !video.volume;
-    label(mute, silenced ? 'Unmute' : 'Mute', silenced ? 'muted' : 'sound');
+    label(mute, silenced ? tr('Unmute') : tr('Mute'), silenced ? 'muted' : 'sound');
     wide.setAttribute('aria-pressed', String(theater.active()));
     const canSeek = seekable();
     timeline.hidden = !canSeek;
     const position = preview ?? video.currentTime;
-    time.textContent = Number.isFinite(video.duration) ? clock(position) : 'Live';
+    time.textContent = Number.isFinite(video.duration) ? clock(position) : tr('Live');
     if (!timeline.hidden) {
       element('span', time, 'duration', ' / ' + clock(video.duration));
       const fraction = Math.min(position / video.duration, 1);
@@ -300,7 +302,7 @@ export function mountControls(player, video, site, theater, original) {
   function showOptions(options) {
     for (const entry of options) {
       const row = option(entry.text, () => {
-        if (entry.target && !entry.target.isConnected) { hint('The page changed. Try again.', 1800); return; }
+        if (entry.target && !entry.target.isConnected) { hint(tr('The page changed. Try again.'), 1800); return; }
         close(true);
         entry.select();
       }, entry.selected);
@@ -316,7 +318,7 @@ export function mountControls(player, video, site, theater, original) {
   }
   function comments() {
     const switcher = site.captions(player);
-    if (switcher) option(site.commentLabel, () => {
+    if (switcher) option(tr(site.commentLabel), () => {
       switcher.target.click();
       close(true);
     }, switcher.selected);
@@ -324,7 +326,7 @@ export function mountControls(player, video, site, theater, original) {
       .filter(node => !node.parentElement?.closest(site.commentLayers));
     if (targets.length) {
       const label = element('label', items, 'opacity');
-      element('span', label, '', 'Opacity');
+      element('span', label, '', tr('Opacity'));
       const opacity = element('input', label);
       opacity.type = 'range';
       opacity.min = '0'; opacity.max = '100'; opacity.step = '5';
@@ -342,22 +344,22 @@ export function mountControls(player, video, site, theater, original) {
     const tracks = Array.from(video.textTracks ?? []).filter(track => ['captions', 'subtitles'].includes(track.kind));
     if (tracks.length) {
       for (const track of [undefined, ...tracks]) {
-        option(track ? track.label || track.language || 'Subtitles' : 'Subtitles off', () => {
+        option(track ? track.label || track.language || tr('Subtitles') : tr('Subtitles off'), () => {
           for (const item of tracks) item.mode = item === track ? 'showing' : 'disabled';
           close(true);
         }, track ? track.mode === 'showing' : tracks.every(item => item.mode !== 'showing'));
       }
     }
-    if (!switcher && !tracks.length) showNative('Open site controls');
+    if (!switcher && !tracks.length) showNative(tr('Open site controls'));
   }
   async function quality(request) {
-    const waiting = element('p', items, '', 'Reading available quality options…');
+    const waiting = element('p', items, '', tr('Reading available quality options…'));
     let levels;
     try { levels = await site.quality(player, () => !signal.aborted && request === sequence); } catch {}
     if (request !== sequence || signal.aborted) return;
     waiting.remove();
     if (levels?.length) showOptions(levels);
-    else showNative('Open site quality settings');
+    else showNative(tr('Open site quality settings'));
   }
   function open(next) {
     if (!section) focus = shadow.activeElement;
@@ -365,16 +367,16 @@ export function mountControls(player, video, site, theater, original) {
     section = next;
     items.replaceChildren();
     curtain.hidden = false;
-    name.textContent = ({ options: 'Video options', quality: 'Quality', queue: 'Episodes and chapters',
-      comments: site.commentLabel, speed: 'Playback speed' })[next];
+    name.textContent = ({ options: tr('Video options'), quality: tr('Quality'), queue: tr('Episodes and chapters'),
+      comments: tr(site.commentLabel), speed: tr('Playback speed') })[next];
     sheet.setAttribute('aria-label', name.textContent);
     wake();
     dismiss.focus({ preventScroll: true });
     if (next === 'options') {
-      option('Quality', () => open('quality'));
-      if (seekable()) option('Playback speed', () => open('speed'));
-      option(theater.active() ? 'Show page' : 'Theater', () => { close(true); theater.set(!theater.active()); });
-      option(video.muted ? 'Unmute' : 'Mute', () => { video.muted = !video.muted; close(true); });
+      option(tr('Quality'), () => open('quality'));
+      if (seekable()) option(tr('Playback speed'), () => open('speed'));
+      option(theater.active() ? tr('Show page') : tr('Theater'), () => { close(true); theater.set(!theater.active()); });
+      option(video.muted ? tr('Unmute') : tr('Mute'), () => { video.muted = !video.muted; close(true); });
     } else if (next === 'quality') void quality(request);
     else if (next === 'speed') {
       for (const speed of [.5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]) option(speed + '×', () => {
@@ -382,17 +384,17 @@ export function mountControls(player, video, site, theater, original) {
           video.playbackRate = speed;
           if (video.playbackRate !== speed) throw Error();
           close(true);
-        } catch { hint('This speed is unavailable', 1600); }
+        } catch { hint(tr('This speed is unavailable'), 1600); }
       }, video.playbackRate === speed);
     } else if (next === 'comments') comments();
     else {
       const rows = site.episodes(player);
       for (const track of Array.from(video.textTracks ?? [])) if (track.kind === 'chapters') {
-        for (const cue of Array.from(track.cues ?? [])) rows.push({ text: clock(cue.startTime) + ' · ' + (cue.text || 'Chapter'),
+        for (const cue of Array.from(track.cues ?? [])) rows.push({ text: clock(cue.startTime) + ' · ' + (cue.text || tr('Chapter')),
           select: () => seek(cue.startTime), selected: video.currentTime >= cue.startTime && video.currentTime < cue.endTime });
       }
       showOptions(rows);
-      if (!rows.length) element('p', items, '', 'No episodes or chapters on this page.');
+      if (!rows.length) element('p', items, '', tr('No episodes or chapters on this page.'));
     }
   }
   listen(curtain, 'click', event => { if (event.target === curtain) close(true); });

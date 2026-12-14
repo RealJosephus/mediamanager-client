@@ -1,3 +1,4 @@
+import { tr } from './page-language.mjs';
 const clamp = (n, max = 1) => Math.min(max, Math.max(0, n));
 
 // A pending gesture never changes the playback position. A single release
@@ -89,16 +90,16 @@ export function gestures(surface, video, controls, signal) {
     } else if (down.axis === 'brightness') {
       brightness = clamp(down.brightness + dy * 2 / box.height);
       controls.dim(1 - brightness);
-      hint('Brightness ' + Math.round(brightness * 100) + '%');
+      hint(tr('Brightness') + ' ' + Math.round(brightness * 100) + '%');
     } else {
       const value = clamp(down.volume + dy * 2 / box.height);
       try {
         video.volume = value;
         if (Math.abs(video.volume - value) < 0.01) {
           video.muted = !value;
-          hint('Volume ' + Math.round(value * 100) + '%');
-        } else hint('Use device volume');
-      } catch { hint('Use device volume'); }
+          hint(tr('Volume') + ' ' + Math.round(value * 100) + '%');
+        } else hint(tr('Use device volume'));
+      } catch { hint(tr('Use device volume')); }
     }
   });
   on(surface, 'pointerup', event => {

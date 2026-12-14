@@ -1,3 +1,5 @@
+import { localize } from './localize.mjs';
+import messages from './subscriptions-labels.mjs';
 // Rule text is fetched only for subscriptions chosen by the user. Cached data
 // is workspace-wide and contains no visited URLs or profile exceptions.
 const sources = [
@@ -20,6 +22,7 @@ function lists(cache) {
 }
 
 export async function subscriptions(context) {
+  const tr = localize(messages, context.locale);
   const { storage, webEngine: engine } = context;
   if (!engine.setFilterRules || !engine.setDomainShields) return;
   let cache = {}, count = 0, busy = false, failure = '', next = 0, closed = false;
@@ -29,23 +32,23 @@ export async function subscriptions(context) {
   }
 
   async function change(ids, remove) {
-    if (busy) throw Error('A subscription is already updating');
+    if (busy) throw Error(tr('A subscription is already updating'));
     busy = true;
     failure = '';
     try {
       const updated = { ...cache };
       for (const id of ids) {
         const source = sources.find(item => item.id === id);
-        if (!source) throw Error('Unknown filter subscription');
+        if (!source) throw Error(tr('Unknown filter subscription'));
         if (remove) {
           delete updated[id];
           continue;
         }
-        if (!context.fetch) throw Error('Subscription downloads unavailable');
+        if (!context.fetch) throw Error(tr('Subscription downloads unavailable'));
         const reply = await context.fetch(source.url);
-        if (!reply.ok) throw Error(source.title + ' returned HTTP ' + reply.status);
+        if (!reply.ok) throw Error(source.title + ' · HTTP ' + reply.status);
         const body = await reply.text();
-        if (!valid(source, body)) throw Error('Invalid response for ' + source.title);
+        if (!valid(source, body)) throw Error(tr('Invalid response for {name}', { name: source.title }));
         updated[id] = { body, updated: Date.now() };
         if (closed) return;
       }
@@ -88,7 +91,7 @@ export async function subscriptions(context) {
       }
     },
     async update(id, remove) {
-      if (remove && !id) throw Error('Choose a subscription');
+      if (remove && !id) throw Error(tr('Choose a subscription'));
       await change(id ? [id] : Object.keys(cache), remove);
     },
     snapshot() {
@@ -101,18 +104,19 @@ export async function subscriptions(context) {
 }
 
 export function subscriptionPanel(filters, locale) {
+  const tr = localize(messages, locale);
   const button = (id, label, payload, extra) => ({ id, label, payload, ...extra });
   const actions = [], rows = [];
   const { count, sources, failure, busy } = filters;
-  const title = busy ? 'Updating filters…' : 'Content filters · ' + count.toLocaleString(locale) + ' rules';
-  actions.push(button('subscription', 'Update now', {}, { disabled: busy || !sources.some(source => source.updated) }));
-  if (failure) rows.push({ key: 'error', title: 'Could not update filters', detail: failure, actions: [] });
+  const title = busy ? tr('Updating filters…') : tr('Content filters · {count} rules', { count: count.toLocaleString(locale) });
+  actions.push(button('subscription', tr('Update now'), {}, { disabled: busy || !sources.some(source => source.updated) }));
+  if (failure) rows.push({ key: 'error', title: tr('Could not update filters'), detail: failure, actions: [] });
   for (const item of sources) {
     const { id, updated } = item;
-    const action = updated ? button('subscription', 'Unsubscribe', { id, remove: true }, { disabled: busy }) :
-      button('subscription', 'Subscribe', { id }, { disabled: busy, confirmation: 'Download ' + item.title + ' from ' +
-        new URL(item.url).host + ' and check for updates daily while this workspace is open? This applies to every profile in this workspace.' });
-    rows.push({ key: id, title: item.title, detail: updated ? item.url + ' · Updated ' + new Date(updated).toLocaleString(locale) : item.url,
+    const action = updated ? button('subscription', tr('Unsubscribe'), { id, remove: true }, { disabled: busy }) :
+      button('subscription', tr('Subscribe'), { id }, { disabled: busy, confirmation: tr('Download {title} from {host} and check for updates daily while this workspace is open? This applies to every profile in this workspace.',
+        { title: item.title, host: new URL(item.url).host }) });
+    rows.push({ key: id, title: item.title, detail: updated ? item.url + ' · ' + tr('Updated {time}', { time: new Date(updated).toLocaleString(locale) }) : item.url,
       actions: [action] });
   }
   return { title, actions, rows };

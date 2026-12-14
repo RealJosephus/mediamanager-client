@@ -1258,6 +1258,7 @@ export interface WebViewportMatchRule {
   contentModes?: readonly Exclude<WebContentMode, 'auto'>[];
   matches: readonly string[];
   cssAssets?: readonly string[];
+  /** Matched scripts receive pluginLocale as a lexical BCP 47 string, never a host or account object. */
   jsAssets?: readonly string[];
   runAt?: 'document-start' | 'document-end';
 }
