@@ -81,6 +81,8 @@
   "openNetworkUrl": "Open stream URL",
   "networkUrlTitle": "Open network stream",
   "networkUrlLabel": "HTTP or HTTPS stream URL",
+  "networkUrlError": "Enter an HTTP or HTTPS media URL without a username, password or fragment.",
+  "streamUnavailable": "Could not read the stream format. Check the URL and the server’s browser access settings.",
   "networkUrlHint": "Enter a direct HTTP(S) media or HLS/DASH stream URL to play locally on this device.",
   "playStream": "Play stream",
   "quickAccess": "Quick access",

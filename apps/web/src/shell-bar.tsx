@@ -255,8 +255,9 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
   const [draft, setDraft] = useState('');
   const [invalid, setInvalid] = useState(false);
   if (!open) return null;
+  function close() { setDraft(''); setInvalid(false); onClose(); }
   return (
-    <Modal title={t('home:networkUrlTitle')} onCancel={onClose}>
+    <Modal title={t('home:networkUrlTitle')} onCancel={close}>
       <form
         className="mm-stream-form"
         onSubmit={event => {
@@ -266,9 +267,7 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
             setInvalid(true);
             return;
           }
-          setInvalid(false);
-          setDraft('');
-          onClose();
+          close();
           onPlay(parsed);
         }}
       >
@@ -278,6 +277,8 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
           <input
             type="url"
             required
+            autoComplete="off"
+            spellCheck={false}
             autoFocus
             dir="ltr"
             placeholder="https://example.com/stream.m3u8"
@@ -288,10 +289,10 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
             }}
           />
         </label>
-        {invalid && <p role="alert" className="error">{t('library:addressError')}</p>}
+        {invalid && <p role="alert" className="error">{t('home:networkUrlError')}</p>}
         <div className="library-detail-actions">
           <button type="submit" className="primary"><Icon name="play" size={16} />{t('home:playStream')}</button>
-          <button type="button" className="secondary" onClick={onClose}>{t('common:cancel')}</button>
+          <button type="button" className="secondary" onClick={close}>{t('common:cancel')}</button>
         </div>
       </form>
     </Modal>

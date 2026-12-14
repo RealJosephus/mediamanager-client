@@ -21,6 +21,7 @@ import { VideoShaderControls } from './video-shader-controls';
 import { bookFormat } from '@mediamanager/app-state/reading';
 import { LocalReader, readerExtensions } from './local-reader';
 import { photoTypes, useLocalPhotos } from './local-photos';
+import { resolveDirectStream } from './direct-stream';
 import { ServerLibrary } from './server-library';
 import { BrandScopeCapsule, NetworkStreamModal, ShellActionsProvider, type ParsedDirectStream } from './shell-bar';
 import './player.css';
@@ -134,19 +135,22 @@ function PlayerApp() {
     const controller = new AbortController();
     operation.current = controller; setError(''); setPhase('opening');
     try {
+      const stream = !file && networkStream ? await resolveDirectStream(networkStream, controller.signal).catch(() => undefined) : undefined;
+      controller.signal.throwIfAborted();
+      if (!file && !stream) throw new Error(t('home:streamUnavailable'));
       const open = (audio: AssociatedAudioFile<File> | undefined, allTracks: boolean) =>
         file
           ? playFile(container, frame, file, prepared!.probe, controller.signal,
             message => { if (!controller.signal.aborted) setError(message); }, audio, title?.captions, allTracks)
           : playNetworkMovie(container, frame, {
-            url: networkStream!.url,
-            title: networkStream!.title,
+            url: stream!.url,
+            title: stream!.title,
             hasAudio: true,
-            contentType: networkStream!.contentType,
-            extension: networkStream!.extension,
+            contentType: stream!.contentType,
+            extension: stream!.extension,
             startTime: 0,
             audioIndices: [],
-            isHls: networkStream!.isHls,
+            isHls: stream!.isHls,
             playMethod: 'DirectPlay',
           }, controller.signal, message => { if (!controller.signal.aborted) setError(message); });
       let player: FilePlayback, restoreTrack = -1;

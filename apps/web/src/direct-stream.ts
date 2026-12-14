@@ -22,44 +22,101 @@ const nativeStreamTypes: Readonly<Record<string, string>> = {
   wav: 'audio/wav',
 };
 
+const formats = new Map<string, string>([
+  ...Object.entries(nativeStreamTypes).map(([ext, type]) => [type, ext] as const),
+  ['application/x-mpegurl', 'm3u8'], ['audio/mpegurl', 'm3u8'], ['audio/x-mpegurl', 'm3u8'],
+  ['application/dash+xml', 'mpd'], ['video/x-matroska', 'mkv'], ['audio/x-matroska', 'mka'],
+  ['video/mp4', 'mp4'], ['audio/mp4', 'm4a'], ['audio/ogg', 'ogg'], ['audio/webm', 'webm'],
+  ['audio/x-flac', 'flac'], ['audio/x-wav', 'wav'], ['video/mp2t', 'ts'], ['video/x-flv', 'flv'],
+  ['video/quicktime', 'mov'], ['video/x-msvideo', 'avi'], ['video/mpeg', 'mpg'], ['video/ogg', 'ogv'],
+]);
+
+function playableType(type?: string, probe?: (mimeType: string) => boolean) {
+  if (!type) return;
+  if (probe ? probe(type) : typeof document === 'object' && document.createElement('video').canPlayType(type)) return type;
+}
+
 export function parseDirectStreamUrl(
   raw: string,
   canPlayType?: (mimeType: string) => boolean,
 ): ParsedDirectStream | null {
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!/^https?:\/\/[^/\\\s?#]/i.test(trimmed) || /[\\#\x00-\x1f\x7f]/.test(trimmed)) return null;
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
     return null;
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (!parsed.hostname || parsed.username || parsed.password || parsed.port === '0') return null;
   const lastSegment = parsed.pathname.split('/').filter(Boolean).at(-1) ?? '';
   let decodedName = lastSegment;
   try {
-    decodedName = decodeURIComponent(lastSegment);
+    decodedName = decodeURIComponent(lastSegment).replace(/[\x00-\x1f\x7f]/g, '').trim();
   } catch {
     // Keep raw segment if percent-decoding fails.
   }
-  const extMatch = /\.([a-z0-9]{2,5})$/i.exec(lastSegment);
+  const extMatch = /\.([a-z0-9]{2,5})$/i.exec(decodedName);
   const extension = extMatch?.[1]?.toLowerCase();
   const isHls = extension === 'm3u8';
   const candidateType = extension ? nativeStreamTypes[extension] : undefined;
-  let contentType: string | undefined;
-  if (candidateType) {
-    if (canPlayType) {
-      if (canPlayType(candidateType)) contentType = candidateType;
-    } else if (typeof document === 'object') {
-      const probe = document.createElement('video');
-      if (probe.canPlayType(candidateType)) contentType = candidateType;
-    }
-  }
   return {
     url: parsed.href,
     title: decodedName || parsed.hostname,
     extension,
     isHls,
-    contentType,
+    contentType: playableType(candidateType, canPlayType),
   };
+}
+
+const probeBytes = 4096;
+async function inspectPrefix(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) return;
+  const bytes = new Uint8Array(probeBytes);
+  let length = 0;
+  try {
+    while (length < bytes.length) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const part = value.subarray(0, bytes.length - length);
+      bytes.set(part, length); length += part.length;
+      const text = new TextDecoder().decode(bytes.subarray(0, length));
+      if (/^\s*#EXTM3U(?:\s|$)/.test(text)) return 'm3u8';
+      if (/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<MPD(?:\s|>)/.test(text)) return 'mpd';
+      if (text.startsWith('fLaC')) return 'flac';
+      if (text.startsWith('OggS')) return 'ogg';
+      if (text.startsWith('ID3')) return 'mp3';
+      if (text.startsWith('FLV')) return 'flv';
+      if (length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70)
+        return bytes[8] === 77 && bytes[9] === 52 && bytes[10] === 65 ? 'm4a' : 'mp4';
+      if (text.startsWith('RIFF') && text.slice(8, 12) === 'WAVE') return 'wav';
+      if (text.startsWith('RIFF') && text.slice(8, 12) === 'AVI ') return 'avi';
+      if (length >= 64 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3)
+        return text.includes('webm') ? 'webm' : 'mkv';
+      if (length >= 377 && bytes[0] === 71 && bytes[188] === 71 && bytes[376] === 71) return 'ts';
+    }
+  } finally { reader.releaseLock(); }
+}
+
+/** Some media servers expose a signed endpoint with no container name. Only
+ * probe those endpoints, then let the player reopen the original signed URL. */
+export async function resolveDirectStream(stream: ParsedDirectStream, signal: AbortSignal,
+  fetcher: typeof fetch = fetch, canPlayType?: (mimeType: string) => boolean): Promise<ParsedDirectStream | undefined> {
+  signal.throwIfAborted();
+  if (stream.extension && !['php', 'aspx', 'cgi', 'ashx', 'jsp', 'bin'].includes(stream.extension)) return stream;
+  const response = await fetcher(stream.url, { headers: { Range: 'bytes=0-' + (probeBytes - 1) },
+    credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+  try {
+    signal.throwIfAborted();
+    if (response.status !== 200 && response.status !== 206) return;
+    const range = response.headers.get('Content-Range');
+    if (response.status === 206 && range && !/^bytes 0-\d+\/(?:\d+|\*)$/i.test(range)) return;
+    const type = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+    const extension = formats.get(type) ?? await inspectPrefix(response);
+    signal.throwIfAborted();
+    if (!extension) return;
+    const candidate = type === 'audio/webm' ? type : nativeStreamTypes[extension];
+    return { ...stream, extension, isHls: extension === 'm3u8', contentType: playableType(candidate, canPlayType) };
+  } finally { await response.body?.cancel().catch(() => undefined); }
 }

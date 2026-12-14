@@ -88,6 +88,49 @@ test('opens local albums, releases object URLs and finds individual photos witho
   assert.equal(await page.getByRole('button', { name: 'Next photo' }).isDisabled(), true);
 });
 
+test('plays an extensionless stream from the start hub while keeping its query out of the title', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: 'block' });
+  const media = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x90:r=8:d=16',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=16', '-c:v', 'libvpx', '-threads', '1', '-c:a', 'libopus', '-f', 'webm', '-']);
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const address = origin + '/screening?token=sample-access';
+  const ranges = [];
+  await page.route(address, route => {
+    const request = route.request(), range = request.headers().range;
+    ranges.push(range);
+    const match = /^bytes=(\d+)-(\d*)$/.exec(range ?? '');
+    const start = Number(match?.[1] ?? 0), end = match?.[2] ? Math.min(Number(match[2]), media.length - 1) : media.length - 1;
+    return route.fulfill({ status: match ? 206 : 200, contentType: 'video/webm', body: media.subarray(start, end + 1),
+      headers: { 'Accept-Ranges': 'bytes', ...(match && { 'Content-Range': 'bytes ' + start + '-' + end + '/' + media.length }) } });
+  });
+  await page.goto(origin);
+  const open = page.locator('.mm-start-hub').getByRole('button', { name: 'Open stream URL' });
+  await open.click();
+  const input = page.getByLabel('HTTP or HTTPS stream URL');
+  await input.fill('https://user:pass@example.org/stream');
+  await page.getByRole('button', { name: 'Play stream' }).click();
+  await page.getByRole('alert').filter({ hasText: 'username' }).waitFor();
+  await page.keyboard.press('Escape');
+  await open.click();
+  assert.equal(await input.inputValue(), '');
+  await input.fill(address);
+  await page.getByRole('button', { name: 'Play stream' }).click();
+  await page.getByRole('heading', { name: 'screening', exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const video = document.querySelector('.surface video');
+    return video?.videoWidth === 160 && video.currentTime > 0;
+  });
+  assert.equal(ranges[0], 'bytes=0-4095');
+  assert.ok(ranges.length >= 2);
+  assert.equal(await page.getByText(/sample-access/).count(), 0);
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+});
+
 test('previews played video frames without seeking or opening another media source', async t => {
   const work = await mkdtemp(join(tmpdir(), 'mediamanager-preview-'));
   t.after(() => rm(work, { recursive: true, force: true }));
