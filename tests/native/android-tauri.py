@@ -94,7 +94,6 @@ def find(name, seconds=25, reveal_controls=False, foreground_player=False):
 
 def pause_playback(seconds=25):
     deadline = time.monotonic() + seconds
-    attempt = 0
     while True:
         nodes = screen()
         if any(label(n) == "Play" for n in nodes):
@@ -104,11 +103,19 @@ def pause_playback(seconds=25):
         target = next((n for n in nodes if label(n) == "Pause"
                        for left, top, right, bottom in [rectangle(n)] if right > left and bottom > top), None)
         player = next((n for n in nodes if n.get("package") == package and n.get("class") == "android.webkit.WebView"), None)
-        if target is not None and attempt % 2 == 0:
+        if target is not None:
+            # UIAutomation lists the controls even when the overlay is hidden
+            # and ignores taps. Check the actual white glyph in this solid
+            # color fixture before sending a touch to its accessibility bounds.
+            with Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))) as image:
+                region = image.convert("RGB").crop(rectangle(target))
+                visible = sum(min(pixel) > 180 for pixel in region.getdata()) > 60
+            if not visible and player is not None:
+                tap(player, vertical=0.35)
+                time.sleep(0.45)
             tap(target)
         elif player is not None and any(n.get("package") == package and label(n) in ("Open file", filename) for n in nodes):
             tap(player, vertical=0.35)
-        attempt += 1
         if time.monotonic() >= deadline:
             raise AssertionError(f"Cannot pause playback: {[label(n) for n in nodes if label(n)]}")
         time.sleep(0.35)
