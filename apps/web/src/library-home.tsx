@@ -21,7 +21,7 @@ import './library-home.css';
 
 type Props = Omit<CatalogActions, 'refresh' | 'sourceName'> & {
   home: LibraryHome; active: boolean; covered: boolean; tools: ReactNode; roomStatus?: ReactNode; spaces?: ReactNode; profile: string; count: number;
-  capsule?: ScopeCapsuleProps; children?: ReactNode;
+  capsule?: ScopeCapsuleProps; children?: ReactNode; discoveryNavigation?: ReactNode;
   files?(): void; live?(): void; onHome(): void; retry(): void; sources(): void;
   manage(id: string): void; reconnect(slot: ConnectionSlot): void;
 };
@@ -80,13 +80,15 @@ function HomeStrip({ row, actions, home }: { row: ReadyHomeRow; actions: Catalog
   if (section.kind === 'downloads') return actions.download && <button className="secondary" onClick={actions.download}>{title}</button>;
   if (section.kind === 'information') return <section className="home-row"><h2 dir="auto">{title}</h2><p dir="auto">{section.text}</p></section>;
   if (row.pending.length && !entries.length && !row.failed.length) return <HomeSkeleton structure={[section.viewType]} />;
-  const tiles = section.viewType === 'tiles' || section.viewType === 'buttons';
+  const libraryArt = section.kind === 'libraries' && section.viewType === 'tiles' &&
+    entries.some(({ card }) => artwork(card, 'landscape'));
+  const tiles = !libraryArt && (section.viewType === 'tiles' || section.viewType === 'buttons');
   const shape = shapeOf(section.viewType);
   const cards = entries.map(entry => <CardButton key={cardKey(entry)} entry={entry} actions={actions} compact={tiles} shape={shape} />);
   if (row.more.length) cards.push(<button key="more" className="load-card" onClick={() => row.more.forEach(home.request)}>
     <Icon name="plus" />{t('home:more')}</button>);
   const columns = tiles && [0, breakpoints.medium, breakpoints.expanded].map(width => tileColumns(cards.length, width));
-  return <section className="home-row" data-row-key={section.id}>
+  return <section className="home-row" data-row-key={section.id} data-library-art={libraryArt || undefined}>
     {section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> : <>
       <header><h2 dir="auto">{title}</h2></header>
       {columns ? <div className="library-tiles">{cards.map((card, i) => <div key={card.key}
@@ -191,8 +193,10 @@ export function LibraryHomeScreen(props: Props) {
           ? { ...previous, index: previous.index + 1 } : previous);
         return;
       }
-      if (searchable && !event.altKey && !event.shiftKey && (event.key === '/' && !event.ctrlKey && !event.metaKey || (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
-        event.preventDefault(); search();
+      if (!event.altKey && !event.shiftKey && (event.key === '/' && !event.ctrlKey && !event.metaKey || (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
+        const field = root.current?.parentElement?.querySelector<HTMLInputElement>('.discovery-view input[type=search]:not([hidden] *)');
+        if (field) { event.preventDefault(); field.focus(); }
+        else if (searchable) { event.preventDefault(); search(); }
       }
     };
     window.addEventListener('keydown', key);
@@ -246,13 +250,13 @@ export function LibraryHomeScreen(props: Props) {
         onOpenSettings={sources}
       />}
       <nav aria-label={t('home:navigation')}>
-        {canBrowse && <>
+        {props.discoveryNavigation ?? (canBrowse && <>
           <button aria-current={active && !props.capsule?.inStartHub && !path.length ? 'page' : undefined} onClick={() => { props.onHome(); setPath([]); }}>
             <Icon name="home" size={18} />{t('home:home')}</button>
           <button aria-current={!props.capsule?.inStartHub && (!active || path.length && path[0]?.type !== 'search') ? 'page' : undefined}
             ref={libraryTrigger} aria-haspopup={docked ? undefined : 'dialog'} aria-expanded={drawer || docked}
             onClick={libraryButton}><Icon name="library" size={18} />{t('home:library')}</button>
-        </>}
+        </>)}
         {searchable && (active || props.capsule?.inStartHub) && <button aria-current={active && !props.capsule?.inStartHub && path.at(-1)?.type === 'search' ? 'page' : undefined}
           onClick={search}><Icon name="search" size={18} />{t('library:search')}</button>}
         {live && <button onClick={live}><Icon name="tv" size={18} />{t('library:liveTv')}</button>}

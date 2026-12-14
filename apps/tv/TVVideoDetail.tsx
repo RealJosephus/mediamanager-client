@@ -84,8 +84,9 @@ function Summary({ item, context, poster, end, formatLocale, hourCycle = 'auto' 
   useEffect(() => { const timer = setInterval(() => update(Date.now()), 30000); return () => clearInterval(timer); }, []);
   const movie = 'versions' in item ? item : undefined;
   const finish = movie && end ? finishTime(movie.duration, movie.position, formatLocale ?? i18n.resolvedLanguage ?? 'en-US', now, hourCycle) : undefined;
-  const parts = [item.year, 'seasons' in item && item.seasons.length ? t('library:seasonCount') + ' ' + item.seasons.length : '',
-    'episodeCount' in item && item.episodeCount ? t('library:episodeCount') + ' ' + item.episodeCount : '',
+  const seasonCount = 'seasons' in item ? item.seasons.filter(row => row.number !== 0).length : 0;
+  const parts = [item.year, seasonCount ? t('library:seasonCount', { count: seasonCount }) : '',
+    'episodeCount' in item && item.episodeCount ? t('library:episodeCount', { count: item.episodeCount }) : '',
     item.contentRating, item.communityRating ? '★ ' + formatMeasurement(item.communityRating, formatLocale, 1) : '', ...(item.genres ?? []).slice(0, 3),
     movie && movie.duration > 0 && formatPlaybackTime(movie.duration), finish && t('library:endsAt', { time: finish })];
   const badges = movie ? mediaBadges(editionFor(movie)) : [];
@@ -253,7 +254,7 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
         const tracks = version?.tracks?.filter(row => row.kind === kind);
         if (!tracks?.length) return null;
         if (kind === 'audio' && tracks.length === 1) return <Text className="text-ink text-lg" key={kind}>{displayTrack(tracks[0]!)}</Text>;
-        return <TVChoices key={kind} label={t(kind === 'audio' ? 'library:audioChoices' : 'library:subtitleChoices')}
+        return <TVChoices key={kind} label={t(kind === 'audio' ? 'player:audioTrack' : 'player:subtitles')}
           disabled={busy} selected={[String(values[kind] ?? -2)]}
           choices={[{ value: '-2', label: t('common:automatic') }, ...(kind === 'subtitle' ? [{ value: '-1', label: t('common:off') }] : []),
             ...tracks.map(row => ({ value: String(row.index), label: displayTrack(row) }))]}

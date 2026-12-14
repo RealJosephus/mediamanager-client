@@ -704,7 +704,8 @@ test('switches between movie versions with independent resume positions and chap
   assert.equal(await page.locator('select').count(), 0);
   const versionGroup = page.getByRole('group', { name: 'Version' });
   await versionGroup.getByRole('button', { name: 'Version Extended Cut · 0:15' }).waitFor();
-  assert.match(await page.locator('.detail-title').innerText(), /0:35 · 0:20 remaining/);
+  await page.locator('.detail-facts').getByText('0:35', { exact: true }).waitFor();
+  await page.locator('.detail-progress').getByText('0:20 remaining', { exact: true }).waitFor();
   assert.equal(await page.locator('.detail-start .start').innerText(), 'Resume at 0:15');
 
   await page.getByRole('button', { name: 'Play on another device' }).click();
@@ -1537,7 +1538,8 @@ async function playFromLibrary(t, engine, format) {
   await last.click();
   await page.getByText('The final film in the library.').waitFor();
   assert.equal(requests.filter(r => r.url.pathname.endsWith('/Items'))[1].url.searchParams.get('StartIndex'), '40');
-  assert.match(await page.locator('.detail-title').innerText(), /0:30 · 0:18 remaining/);
+  await page.locator('.detail-facts').getByText('0:30', { exact: true }).waitFor();
+  await page.locator('.detail-progress').getByText('0:18 remaining', { exact: true }).waitFor();
   assert.equal(await page.locator('.detail-start .start').innerText(), 'Resume at 0:12');
   assert.equal(negotiations, 0);
   assert.equal(await page.evaluate(() => typeof window.AVPlayer), 'undefined');
@@ -1824,6 +1826,104 @@ test('a folder breadcrumb returns to the selected ancestor and removes deeper pa
   await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
   await button('Archive').waitFor();
   assert.equal(await entry('2025').count(), 0);
+});
+
+test('a standalone discovery source has a searchable home, real details and seasons without playback', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const film = { id: 21, title: 'The lagoon', release_date: '2021-01-02', overview: 'A marine expedition.', poster_path: '/poster.jpg' };
+  const series = { id: 88, name: 'The coast', first_air_date: '2022-01-02', overview: 'A journey along the coast.' };
+  const reads = [];
+  const api = await listen(t, createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const url = new URL(req.url, 'http://localhost');
+    reads.push(url.pathname);
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === '/discover/movie') return json({ total_pages: 1, results: [film] });
+    if (url.pathname === '/tv/on_the_air') return json({ total_pages: 1, results: [series] });
+    if (url.pathname === '/search/tv') return json({ total_pages: 1, results: [series] });
+    if (url.pathname === '/search/movie') return json({ total_pages: 1, results: [] });
+    if (url.pathname === '/movie/21') return json({ ...film, runtime: 95, vote_average: 8.3, backdrop_path: '/view.jpg',
+      genres: [{ name: 'Documentary' }], credits: { cast: [{ id: 1, name: 'Anna', character: 'Guide' }] },
+      videos: { results: [{ type: 'Trailer', site: 'YouTube', key: 'ABcdef12345', name: 'Trailer' }] } });
+    if (url.pathname === '/tv/88') return json({ ...series, number_of_episodes: 12, seasons: [
+      { season_number: 0, name: 'Specials' }, { season_number: 1, name: 'The coast' }, { season_number: 2, name: 'Season 2' },
+    ] });
+    if (url.pathname.startsWith('/tv/88/season/')) {
+      const number = Number(url.pathname.split('/').pop());
+      return json({ season_number: number, episodes: [{ id: 200 + number, name: 'Arrival ' + number,
+        overview: 'At the shore.', episode_number: 1, runtime: 22, still_path: '/still.jpg' }] });
+    }
+    return res.writeHead(404).end();
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const card = name => page.locator('.card-link:visible').filter({ hasText: name });
+  await page.route('https://image.tmdb.org/**', route => route.fulfill({ contentType: 'image/png',
+    headers: { 'Cross-Origin-Resource-Policy': 'cross-origin' }, body: PNG.sync.write(new PNG({ width: 2, height: 3 })) }));
+  await page.goto(player);
+  await button('Media library').click();
+  await button('Plugins').click();
+  const provider = 'TMDB Metadata Discovery · Metadata only';
+  await page.getByRole('switch', { name: provider, exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^Source plugin/ }).click();
+  await page.getByRole('option', { name: provider, exact: true }).click();
+  await page.getByLabel(/TMDB API key/).fill('catalog-key');
+  await page.getByLabel('API base URL (optional)').fill(api);
+  await button('Sign in').click();
+  await card(series.name).waitFor();
+  await card(film.title).click();
+  const sheet = page.locator('.detail-sheet');
+  await sheet.getByText('Documentary').waitFor();
+  assert.match(await sheet.locator('.detail-facts').innerText(), /1:35:00/);
+  assert.match(await sheet.locator('.cast').innerText(), /Anna/);
+  assert.equal(await sheet.locator('.trailer-links a').getAttribute('href'), 'https://www.youtube.com/watch?v=ABcdef12345');
+  await page.waitForFunction(() => document.querySelector('.detail-backdrop')?.naturalWidth > 0);
+  assert.equal(await sheet.locator('.detail-start, .detail-controls').count(), 0);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 354, height: 760 });
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('searchbox');
+  assert.equal(await search.evaluate(node => node === document.activeElement), true);
+  await search.fill('coast');
+  await search.press('Enter');
+  await card(film.title).waitFor({ state: 'detached' });
+  await card(series.name).click();
+  await sheet.getByText(/Arrival 1/).waitFor();
+  assert.equal(await sheet.locator('.episode-synopsis').getAttribute('data-spoiler-blurred'), null);
+  assert.match(await sheet.locator('.detail-facts').innerText(), /2 seasons/);
+  assert.match(await sheet.locator('.detail-facts').innerText(), /12 episodes/);
+  await sheet.getByRole('button', { name: /Season 1/ }).click();
+  await page.getByRole('option', { name: 'Season 2' }).click();
+  await sheet.getByText(/Arrival 2/).click();
+  assert.equal(await sheet.locator('.episode-link').getAttribute('aria-expanded'), 'true');
+  assert.equal(await sheet.locator('.episode-synopsis').getAttribute('data-spoiler-blurred'), null);
+  assert.ok(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth));
+  assert.deepEqual(reads.filter(path => path.includes('/season/')), ['/tv/88/season/1', '/tv/88/season/2']);
+  await page.keyboard.press('Escape');
+  await button('All movies').click();
+  await page.locator('.mm-discovery-card').waitFor();
+  await page.keyboard.press('Escape');
+  await card(series.name).waitFor();
+  assert.equal(await search.inputValue(), 'coast');
+  await page.reload();
+  await card(film.title).waitFor();
+  await card(series.name).waitFor();
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await button('Sources (1)').click();
+  await button('Display and playback').click();
+  const blur = page.getByRole('switch', { name: 'Blur unplayed episode synopses' });
+  assert.equal(await blur.getAttribute('aria-checked'), 'false');
+  await blur.click();
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await card(series.name).click();
+  await sheet.locator('.episode-synopsis[data-spoiler-blurred]').click();
+  assert.equal(await sheet.locator('.episode-synopsis').getAttribute('data-spoiler-blurred'), null);
 });
 
 test('one personal account can combine a discovery catalog or browse it in isolation across reloads', async t => {
@@ -2410,16 +2510,16 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.ok(await quickActions.count());
   assert.ok(await quickActions.evaluateAll(buttons => buttons.every(button => {
     const box = button.getBoundingClientRect();
-    return button.title && button.getAttribute('aria-label') && box.width >= 44 && box.height >= 44 &&
+    return button.title && button.getAttribute('aria-label') && button.offsetWidth >= 44 && button.offsetHeight >= 44 &&
       box.left >= 0 && box.right <= innerWidth;
   })));
-  await button('Source, version and tracks').click();
+  assert.equal(await sheet.getByRole('button', { name: /Preferred audio|Preferred subtitle/ }).count(), 0);
   assert.ok(await sheet.locator('.edition-label').evaluateAll(nodes => nodes.length > 0 &&
     nodes.every(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)' && !node.closest('button'))));
   assert.ok(await sheet.locator('.detail-back').evaluate(node => node.title && node.offsetWidth >= 44 && node.offsetWidth < 52));
-  await sheet.getByRole('button', { name: /Preferred audio/ }).click();
+  await sheet.getByRole('button', { name: /^Audio track/ }).click();
   await page.getByRole('option', { name: 'English' }).click();
-  assert.match(await button('Source, version and tracks').innerText(), /English/);
+  await button('Audio track English').waitFor();
   await button('Read more').click();
   await button('Show less').click();
   await button('Resume playback').click();

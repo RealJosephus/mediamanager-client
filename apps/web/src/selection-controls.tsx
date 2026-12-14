@@ -15,6 +15,7 @@ export interface ChoiceOption<T extends Value> {
   readonly value: T;
   readonly label: string;
   readonly subtitle?: string;
+  readonly triggerLabel?: string;
   readonly icon?: IconName;
   readonly group?: string;
   readonly dividerBefore?: boolean;
@@ -60,7 +61,7 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
   const [opening, setOpening] = useState<Opening>();
   const pointer = useRef('');
   const summary = choices.filter(item => props.multiple ? props.value.includes(item.value) : props.value === item.value)
-    .map(item => item.label).join(', ');
+    .map(item => item.triggerLabel ?? item.label).join(', ');
   const unavailable = disabled || !choices.some(item => !item.disabled);
   useLayoutEffect(() => { if (unavailable) setOpening(undefined); }, [unavailable]);
   function show(touch: boolean, fromEnd = false) {

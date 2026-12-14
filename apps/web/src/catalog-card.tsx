@@ -50,8 +50,11 @@ export function CardButton({ entry, actions, shape, compact }: {
   const options = !!entry.musicSources || addable || card.playable || card.seriesId || card.canSetPlayed || card.canHideFromResume || downloadable;
   const episode = card.kind === 'episode' && card.seasonNumber !== undefined && card.episodeNumber !== undefined ?
     t('library:episodeCode', { season: card.seasonNumber, episode: card.episodeNumber }) : undefined;
-  const context = [episode ? card.seriesName : undefined, episode ?? card.year, card.duration ? formatPlaybackTime(card.duration) : undefined]
-    .filter(Boolean).join(' · ');
+  const episodeOf = episode && card.seriesName;
+  const year = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
+  const context = episodeOf ? [episode, card.title].join(' · ') :
+    episode ?? year ?? (card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined);
+  const unplayed = !card.played && (card.kind === 'series' || card.kind === 'season') ? card.unplayedCount : undefined;
   function show() { setError(false); setDialog('actions'); }
   function activate(action: Parameters<OpenCard>[1]) {
     setDialog(undefined);
@@ -83,10 +86,11 @@ export function CardButton({ entry, actions, shape, compact }: {
             : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />}
         {merged && <bdi className="card-source" title={actions.sourceName(slot)}>{actions.sourceName(slot, 'badge')}</bdi>}
         {card.played && <span className="card-flag"><Icon name="check" size={14} /></span>}
+        {!!unplayed && <span className="card-flag count" title={t('catalog:unplayed') + ' · ' + unplayed}>{unplayed}</span>}
         {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
       </span>}
       {compact && <span className="tile-icon-box"><Icon name={card.kind === 'library' ? 'library' : 'folder'} size={18} /></span>}
-      <span className="card-caption"><bdi>{card.title}</bdi>
+      <span className="card-caption"><bdi title={episodeOf || card.title}>{episodeOf || card.title}</bdi>
         {context && <small dir="auto">{context}</small>}
         {compact && merged && <small dir="auto" title={actions.sourceName(slot)}>{actions.sourceName(slot, 'badge')}</small>}
       </span>

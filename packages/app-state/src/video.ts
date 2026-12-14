@@ -80,7 +80,7 @@ export function useVideoPreferences(store: PreferenceStore | null | undefined, t
   const poster = usePreference(store, television ? 'detail_poster_tv' : 'detail_poster', television ? 'false' : 'true');
   const showFinish = usePreference(store, 'detail_end_time', 'true');
   const showMedia = usePreference(store, 'detail_media_info', 'true');
-  const spoilerBlur = usePreference(store, 'spoiler_blur_synopsis', 'true');
+  const spoilerBlur = usePreference(store, 'spoiler_blur_synopsis', 'false');
   return { cinema, poster, showFinish, showMedia, spoilerBlur };
 }
 export const deviceVideoOptions = ['cinema', 'poster', 'showFinish', 'showMedia'] as const;

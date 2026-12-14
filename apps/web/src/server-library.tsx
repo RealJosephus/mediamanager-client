@@ -13,6 +13,7 @@ import { Modal } from './modal';
 import { DevicePlayback } from './device-playback';
 import { resumeAt } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen, HomeSkeleton } from './library-home';
+import { DiscoveryCard, DiscoveryDetails, DiscoveryHome } from './library-discovery';
 import { CatalogScreen, DiscoveryGrid } from './library-catalog';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
@@ -35,7 +36,7 @@ import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { firstSeasonId, editionFor, hasWatchHistory, playbackSourceChoices, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type Preselection } from '@mediamanager/app-state/video';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
-import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
+import { DetailSheet, EditionPlayer, Episode, Related, Summary, TechnicalInfo, TrackPicker } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields } from './library-search';
@@ -273,6 +274,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }
   const discoverySlotId = !mergedMode && activeSlot && !activeSlot.playable && !activeSlot.isApiKeyAdmin ? activeSlot.slotId : undefined;
   const discovery = mediaSlots.length > 0 && (!!discoverySlotId || !mediaSlots.some(slot => slot.playable));
+  const standaloneDiscovery = discovery && !mediaSlots.some(slot => slot.playable);
   const mergedView = (mergedMode || discovery) && (section === 'movies' || section === 'shows');
   const scopedSlotId = (section === 'books' ? bookPage?.slotId : section === 'shows' ? series?.slotId : undefined) ?? activeSlotId;
   const showId = series?.id;
@@ -586,11 +588,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     });
   }
 
-  // Restore, reconnect, removal and the scope picker can all land on a
-  // discovery catalog. It has no personal home feed to render.
+  // A single catalog selected from a mixed library opens directly in its own grid.
   useEffect(() => {
-    if (foreground && discovery && section === 'home' && !busy && !error) browseMovies('', 0, false);
-  }, [foreground, discovery, discoverySlotId, section, busy, error]);
+    if (foreground && discovery && !standaloneDiscovery && section === 'home' && !busy && !error) browseMovies('', 0, false);
+  }, [foreground, discovery, standaloneDiscovery, discoverySlotId, section, busy, error]);
 
   function browseMovies(query: string, offset = 0, resumeList = section === 'resume', targetSlotId = activeSlotId, useMerged = mergedMode) {
     if (!resumeList && (useMerged && hasMultipleSlots || discovery)) {
@@ -675,7 +676,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     });
   }
 
-  function openMergedEntry(entry: MergedCatalogEntry) {
+  function openDiscovery(entry: MergedCatalogEntry, trigger: HTMLButtonElement) {
+    selectedSeries.current = entry.domain === 'series' ? trigger : null;
+    selected.current = entry.domain === 'movie' ? trigger : null;
     if (entry.allSources.some(source => !source.playable)) {
       void run(async active => {
         const updatedEntry = await active.call('resolveMergedEntry', entry);
@@ -810,7 +813,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const detailSlot = slots.find(slot => slot.slotId === (movie?.slotId ?? series?.slotId));
   function playbackSource(item: LibraryMovie | LibrarySeries) {
     if (!activeMergedEntry || activeMergedEntry.playableSources.length < 2) {
-      return detailSlot && <bdi className="edition-label">{home.sourceName(detailSlot)}</bdi>;
+      return detailSlot && (mediaSlots.length > 1 || detailSlot.reportedServerName) &&
+        <bdi className="edition-label">{home.sourceName(detailSlot)}</bdi>;
     }
     const menu = playbackSourceChoices(activeMergedEntry.playableSources, item, locales.formatLocale);
     return <fieldset className="audio-options library-version" disabled={busy}>
@@ -932,7 +936,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const challenge = deviceSignIn.challenge;
   useBackAction('library', !foreground ? undefined : standaloneSearch ? () => setStandaloneSearch(false)
     : connected && startHubOpen ? () => setStartHubOpen(false)
-    : connected && hasPlayableSlot && section !== 'home' ? returnHome
+    : connected && (hasPlayableSlot || standaloneDiscovery) && section !== 'home' ? returnHome
     : !connected && (pluginsPanelOpen || showForm && quickStart) ? () => {
       if (pluginsPanelOpen) setPluginsPanelOpen(false);
       else if (!busy) { setShowForm(false); resetForm(); }
@@ -1047,6 +1051,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     {hasPersonalFeed && <button aria-current={section === 'nextUp' ? 'page' : undefined} disabled={busy}
       onClick={() => browseNextUp(0)}><Icon name="next" size={17} />{t('library:nextUp')}</button>}
   </>;
+  const discoveryNavigation = standaloneDiscovery ? <>
+    <button aria-current={section === 'home' && !startHubOpen ? 'page' : undefined} disabled={busy}
+      onClick={returnHome}><Icon name="home" size={18} />{t('home:home')}</button>
+    {videoSections}
+  </> : undefined;
   const tools = <div className="library-nav">
     {videoSections}
     {accountChoices(home.accounts.filter(row => row.model.playlists).map(row => row.slot)).map(({ value, label }) =>
@@ -1061,9 +1070,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const browsePage = (
     <div className="home-body discovery-view" hidden={detail || inHome || startHubOpen || !mediaSlots.length}>
       <div className="library-heading">
-        <h1 ref={listHeading} tabIndex={-1}>{t(headingKey)}</h1>
+        <h1 ref={listHeading} tabIndex={-1}>{t(section === 'home' ? 'home:home' : headingKey)}</h1>
       </div>
-      {section !== 'books' && <nav className="catalog-tabs" aria-label={t('home:library')}>{videoSections}</nav>}
+      {standaloneDiscovery && source.current && <div hidden={section !== 'home'}>
+        <DiscoveryHome key={JSON.stringify([home.key, localePrefs.metadataLocale.value])} slotId={discoverySlotId} source={source.current} busy={busy} open={openDiscovery}
+          browse={(domain, query) => {
+            if (domain === 'movie') { setDraft(query); browseMovies(query, 0, false); }
+            else { setSeriesDraft(query); browseShows(query, 0); }
+          }} />
+      </div>}
+      {!standaloneDiscovery && section !== 'books' && <nav className="catalog-tabs" aria-label={t('home:library')}>{videoSections}</nav>}
       {section === 'movies' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseMovies(draft.trim(), 0, false); }}>
         <LibrarySearchFields label={t('library:searchMovies')} submitDisabled={busy} value={draft} onChange={event => setDraft(event.target.value)} />
       </form>}
@@ -1097,24 +1113,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </>}
       {showMergedList && mergedPage && <>
         {mergedPage.warnings.length > 0 && <p role="status">{t('library:sourceUnavailable', { names: mergedPage.warnings.join(', ') })}</p>}
-        {mergedPage.entries.length ? <DiscoveryGrid>{mergedPage.entries.map(entry => {
-          const sub = [entry.year, entry.metadataOnlyFallback ? t('library:metadataOnlyBadge') : entry.cardServerName].filter(Boolean).join(' · ');
-          return <li key={entry.key}>
-            <button className="mm-discovery-card" disabled={busy} onClick={event => {
-              if (entry.domain === 'series') selectedSeries.current = event.currentTarget;
-              else selected.current = event.currentTarget;
-              openMergedEntry(entry);
-            }}>
-              <span className="mm-discovery-art">
-                {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
-              </span>
-              <span className="mm-discovery-caption">
-                <span className="mm-discovery-title" lang={entry.titleLanguage} dir="auto">{entry.title}</span>
-                {sub && <>{' '}<span className="mm-discovery-sub">{sub}</span></>}
-              </span>
-            </button>
-          </li>;
-        })}</DiscoveryGrid> : <p>{t(section === 'shows' ? 'library:noShows' : 'library:empty')}</p>}
+        {mergedPage.entries.length ? <DiscoveryGrid>{mergedPage.entries.map(entry => <li key={entry.key}>
+          <DiscoveryCard entry={entry} merged={mergedMode && hasMultipleSlots} busy={busy} open={openDiscovery} />
+        </li>)}</DiscoveryGrid> : <p>{t(section === 'shows' ? 'library:noShows' : 'library:empty')}</p>}
         {mergedPage.nextOffset != null && <button className="secondary" disabled={busy}
           onClick={() => section === 'shows' ? browseShows(seriesSearch, mergedPage.nextOffset!) : browseMovies(search, mergedPage.nextOffset!, false)}>
           {t(section === 'shows' ? 'library:loadMoreShows' : 'library:loadMore')}
@@ -1263,7 +1264,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     {connected && <>
       {source.current && <div hidden={detail}>
         <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome && !startHubOpen} busy={busy} tools={tools}
-          capsule={capsuleProps}
+          capsule={capsuleProps} discoveryNavigation={discoveryNavigation}
           openCard={openCard} download={downloads} files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
             open: item => void run(active => active.call('openDownloadedFile', item), setLocalResult) } : undefined}
           spaces={spaces} live={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}
@@ -1330,16 +1331,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           onClick={() => { setSourcesOpen(true); setAddingSource(false); resetForm(); }}>
           <Icon name="user" /><bdi>{mergedMode ? t('library:allSources') : accountLabel}</bdi><Icon name="down" size={16} />
         </button></>}>
-      {metadataOnlyItem && !movie && <article className="library-detail">
-        <button className="secondary detail-back" disabled={busy} onClick={() => {
-          setError(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
-        }}>{t(section === 'shows' ? 'library:backToShows' : 'library:back')}</button>
-        <h1 ref={title} tabIndex={-1} lang={metadataOnlyItem.titleLanguage} dir="auto">{metadataOnlyItem.title}</h1>
-        {metadataOnlyItem.posterUrl && <img className="discovery-poster" src={metadataOnlyItem.posterUrl} referrerPolicy="no-referrer" alt="" />}
-        {metadataOnlyItem.year && <p>{metadataOnlyItem.year}</p>}
-        <p className="metadata-only-notice">{t('library:metadataOnlyNotice')}</p>
-        {metadataOnlyItem.overview && <p lang={metadataOnlyItem.overviewLanguage} dir="auto">{metadataOnlyItem.overview}</p>}
-      </article>}
+      {metadataOnlyItem && !movie && source.current && <DiscoveryDetails entry={metadataOnlyItem} key={metadataOnlyItem.key}
+        source={source.current} locale={locales.formatLocale} heading={title} spoilerBlur={videoPrefs.spoilerBlur.value === 'true'}
+        label={t(section === 'home' ? 'library:musicBack' : section === 'shows' ? 'library:backToShows' : 'library:back')}
+        busy={busy} back={() => { setError(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined); }} />}
       {series && !movie && source.current && <article className="library-detail" key={JSON.stringify([series.slotId, series.id])}>
         <div className="library-detail-actions">
           <button className="secondary detail-back" disabled={busy} title={t(trail.length || section === 'home' ? 'library:musicBack' : 'library:backToShows')} onClick={() => {
@@ -1348,7 +1343,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           }}><Icon name="back" /><span>{t(trail.length || section === 'home' ? 'library:musicBack' : 'library:backToShows')}</span></button>
         </div>
         <Summary item={series} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={seriesTitle} settings={display} />
-        <Synopsis text={series.overview} />
         {playbackSource(series)}
         {series.display !== 'episodes' && series.seasons.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
           <legend>{t('library:season')}</legend>
@@ -1405,9 +1399,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             }, value => { setAutoplay(false); setMovie(value); });
           }}>{t('library:nextEpisode')}</button>}
         </div>
-        <Summary item={movie} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
-          context={movie.type === 'episode' ? [movie.seriesName, detailEpisodeCode].filter(Boolean).join(' · ') : undefined} />
-        <div className="detail-controls">
         <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display} versionRecovery={versionMenu(true)}
           release={release} disabled={busy || groupPlaying} playback={playback} autoplay={autoplay && !group} active={setPlaying} stopped={complete => {
             setAutoplay(false);
@@ -1415,54 +1406,60 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             void run(active => active.call('details', movie.id, movie.versionId, movie.slotId), value => {
               setMovie(value); home.refresh();
             });
-          }} />
-        {!movie.missing && groupSlots.some(slot => slot.slotId === movie.slotId) && (group
-          ? <button className="secondary" disabled={busy || !!syncState?.pending || !!syncState?.awaiting}
-            onClick={() => void run(async () => { await release.current?.(); }, () => sync.enqueue(movie))}>
-            <Icon name="people" />{t('library:groupAdd', { name: movie.title })}</button>
-          : <button className="secondary" disabled={busy}
-            onClick={() => void run(async () => { await release.current?.(); return movie.slotId!; }, sync.open)}>{t('library:syncPlay')}</button>)}
-        <Preplay movie={movie} sourceLabel={detailSlot && home.sourceName(detailSlot)} selection={tracks}>
-        {playbackSource(movie)}
-        {movie.versions.length === 1 && editionFor(movie)?.name !== movie.title && <bdi className="edition-label">{editionFor(movie)?.name}</bdi>}
-        {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
-          <legend>{t('library:version')}</legend>
-          {versionMenu(false)}
-        </fieldset>}
-        {!playing && <TrackPicker movie={movie} value={tracks} change={patch => chooseTrack({ key: editionKey, selected: { ...manual, ...patch } })} disabled={busy} />}
-        </Preplay>
-        {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
-          <DevicePlayback key={'device:' + editionKey} source={source.current} movie={movie} tracks={tracks}
-            resume={resumeAt(movie, display)} server={home.sourceName(detailSlot)} disabled={busy} />}
-        {download && <button className="secondary detail-action" type="button" disabled={busy}
-          aria-label={t('library:saveOffline')} title={t('library:saveOffline')} onClick={() => {
-          const worker = source.current!;
-          void navigator.storage?.persist?.().catch(() => undefined);
-          setFailedDownloadSlot(undefined);
-          setDownloadSlotId(download.slotId);
-          void worker.call('startDownload', download).catch(() => {
-            if (worker === source.current) setFailedDownloadSlot(download.slotId);
-          });
-        }}><Icon name="download" size={20} /></button>}
-        {!playing && !movie.missing && movie.slotId && lists.available(movie.slotId) &&
-          <button className="secondary detail-action" type="button" disabled={busy} onClick={() => lists.add(movie.slotId!, [movie.id], movie.title)}
-            aria-label={t('catalog:addToPlaylist')} title={t('catalog:addToPlaylist')} aria-haspopup="dialog">
-            <Icon name="plus" size={20} /></button>}
-        {movie.favorite !== undefined && <button className="secondary detail-action" type="button" aria-pressed={movie.favorite} disabled={busy}
-          aria-label={t('library:favorite')} title={t('library:favorite')}
-          onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>
-          <Icon name={movie.favorite ? 'heart-filled' : 'heart'} size={20} /></button>}
-        {movie.slotId && !movie.missing && !playing && <button className="secondary detail-action" disabled={busy}
-          aria-label={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} aria-pressed={!!movie.played}
-          title={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} onClick={() => void run(async active => {
-          await active.call('setPlayed', movie.slotId!, movie.id, !movie.played);
-          return active.call('details', movie.id, movie.versionId, movie.slotId);
-        }, value => { setMovie(value); home.refresh(); })}>
-          <Icon name="check" size={20} /></button>}
-        </div>
-        {movie.spoilerHidden && <button className="secondary" disabled={busy} onClick={() => void run(active =>
-          active.call('details', movie.id, movie.versionId, movie.slotId, true), setMovie)}>{t('library:showSpoiler')}</button>}
-        <Synopsis text={movie.overview} />
+          }}>
+          {(action, activeSource) => (
+            <Summary item={movie} source={activeSource} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
+              context={movie.type === 'episode' ? [movie.seriesName, detailEpisodeCode].filter(Boolean).join(' · ') : undefined}>
+              <div className="detail-controls">
+                {action}
+                {!movie.missing && groupSlots.some(slot => slot.slotId === movie.slotId) && (group
+                  ? <button className="secondary" disabled={busy || !!syncState?.pending || !!syncState?.awaiting}
+                    onClick={() => void run(async () => { await release.current?.(); }, () => sync.enqueue(movie))}>
+                    <Icon name="people" />{t('library:groupAdd', { name: movie.title })}</button>
+                  : <button className="secondary" disabled={busy}
+                    onClick={() => void run(async () => { await release.current?.(); return movie.slotId!; }, sync.open)}>{t('library:syncPlay')}</button>)}
+                <div className="detail-options">
+                  {playbackSource(movie)}
+                  {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
+                    <legend>{t('library:version')}</legend>
+                    {versionMenu(false)}
+                  </fieldset>}
+                  {!playing && <TrackPicker movie={movie} value={tracks} change={patch => chooseTrack({ key: editionKey, selected: { ...manual, ...patch } })} disabled={busy} />}
+                </div>
+                {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
+                  <DevicePlayback key={'device:' + editionKey} source={activeSource} movie={movie} tracks={tracks}
+                    resume={resumeAt(movie, display)} server={home.sourceName(detailSlot)} disabled={busy} />}
+                {download && <button className="secondary detail-action" type="button" disabled={busy}
+                  aria-label={t('library:saveOffline')} title={t('library:saveOffline')} onClick={() => {
+                  const worker = source.current!;
+                  void navigator.storage?.persist?.().catch(() => undefined);
+                  setFailedDownloadSlot(undefined);
+                  setDownloadSlotId(download.slotId);
+                  void worker.call('startDownload', download).catch(() => {
+                    if (worker === source.current) setFailedDownloadSlot(download.slotId);
+                  });
+                }}><Icon name="download" size={20} /></button>}
+                {!playing && !movie.missing && movie.slotId && lists.available(movie.slotId) &&
+                  <button className="secondary detail-action" type="button" disabled={busy} onClick={() => lists.add(movie.slotId!, [movie.id], movie.title)}
+                    aria-label={t('catalog:addToPlaylist')} title={t('catalog:addToPlaylist')} aria-haspopup="dialog">
+                    <Icon name="plus" size={20} /></button>}
+                {movie.favorite !== undefined && <button className="secondary detail-action" type="button" aria-pressed={movie.favorite} disabled={busy}
+                  aria-label={t('library:favorite')} title={t('library:favorite')}
+                  onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>
+                  <Icon name={movie.favorite ? 'heart-filled' : 'heart'} size={20} /></button>}
+                {movie.slotId && !movie.missing && !playing && <button className="secondary detail-action" disabled={busy}
+                  aria-label={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} aria-pressed={!!movie.played}
+                  title={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} onClick={() => void run(async active => {
+                  await active.call('setPlayed', movie.slotId!, movie.id, !movie.played);
+                  return active.call('details', movie.id, movie.versionId, movie.slotId);
+                }, value => { setMovie(value); home.refresh(); })}>
+                  <Icon name="check" size={20} /></button>}
+              </div>
+              {movie.spoilerHidden && <button className="secondary" disabled={busy} onClick={() => void run(active =>
+                active.call('details', movie.id, movie.versionId, movie.slotId, true), setMovie)}>{t('library:showSpoiler')}</button>}
+            </Summary>
+          )}
+        </EditionPlayer>
         {movie.positionKnown === false && <p>{t('library:progressUnknown')}</p>}
         <Related source={source.current} item={movie} open={related} enabled={!!display && !movie.spoilerHidden} />
         <TechnicalInfo movie={movie} source={source.current} />
