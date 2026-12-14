@@ -728,7 +728,7 @@ test('switches between movie versions with independent resume positions and chap
   await chooseTrack(versionGroup, 'Theatrical');
   await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Resume playback' }).count(), 0);
-  await chooseTrack(versionGroup, 'Extended Cut');
+  await chooseTrack(versionGroup, 'Extended Cut · 0:15');
   await page.getByRole('button', { name: 'Resume playback' }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Start playback', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Play on another device' }).count(), 1);
