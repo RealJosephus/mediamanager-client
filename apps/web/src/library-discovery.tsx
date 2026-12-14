@@ -1,6 +1,7 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useState, type RefObject } from 'react';
-import type { LibraryEpisode, MergedBrowseResult, MergedCatalogEntry, openLibrarySource } from './library-source';
+import { discoveryVideo, useDiscoverySeasons } from '@mediamanager/app-state/video';
+import { useCallback, useEffect, useState, type RefObject } from 'react';
+import type { MergedBrowseResult, MergedCatalogEntry, openLibrarySource } from './library-source';
 import { CatalogRail } from './catalog-rail';
 import { Icon } from './icon';
 import { ChoiceMenu } from './selection-controls';
@@ -71,31 +72,14 @@ export function DiscoveryHome(props: Browse) {
 
 function DiscoverySeasons({ source, entry, spoilerBlur }: { source: Source; entry: MergedCatalogEntry; spoilerBlur: boolean }) {
   const t = useMessages();
-  const seasons = entry.discoveryDetail?.seasons ?? [];
-  const [season, select] = useState(() => (seasons.find(row => row.number !== 0) ?? seasons[0])?.id);
-  const [episodes, show] = useState<readonly LibraryEpisode[]>();
-  const [attempt, retry] = useState(0), [error, fail] = useState(false);
-  useEffect(() => {
-    if (!season) return;
-    let active = true;
-    fail(false);
-    void source.call('discoveryEpisodes', entry.targetSlotId, entry.targetItemId, season).then(
-      rows => { if (active) show(rows); }, () => { if (active) fail(true); });
-    return () => { active = false; };
-  }, [source, entry.targetSlotId, entry.targetItemId, season, attempt]);
+  const { choices, season, episodes, select, error, retry } = useDiscoverySeasons(entry, useCallback(
+    (slot, series, id) => source.call('discoveryEpisodes', slot, series, id), [source]));
   if (!season) return null;
   return <>
-    {seasons.length > 1 ? <ChoiceMenu label={t('library:season')} hideLabel value={season}
-      choices={seasons.map(row => {
-        const name = row.name.trim();
-        const seasonLabel = row.number ? t('library:seasonNumber', { number: row.number }) : '';
-        const named = name === entry.title || name === row.id ? '' : name;
-        return { value: row.id, label: seasonLabel && !name.includes(String(row.number))
-          ? [seasonLabel, named].filter(Boolean).join(' · ') : named || seasonLabel || name };
-      })}
-      onChange={id => { if (id !== season) { show(undefined); select(id); } }} /> : <h2>{seasons[0]?.name}</h2>}
+    {choices.length > 1 ? <ChoiceMenu label={t('library:season')} hideLabel value={season}
+      choices={choices} onChange={select} /> : <h2>{choices[0]?.label}</h2>}
     {error ? <div role="alert" className="catalog-notice">{t('library:requestError')}
-      <button className="secondary" onClick={() => retry(attempt + 1)}>{t('common:retry')}</button></div>
+      <button className="secondary" onClick={retry}>{t('common:retry')}</button></div>
       : !episodes ? <p role="status">{t('library:loading')}</p>
         : !episodes.length ? <p>{t('library:noEpisodes')}</p>
           : <ul className="episode-list">{episodes.map(row => <Episode key={row.id} entry={row} busy={false}
@@ -108,9 +92,7 @@ export function DiscoveryDetails({ entry, source, locale, heading, spoilerBlur, 
   spoilerBlur: boolean; back(): void; label: string; busy: boolean;
 }) {
   const t = useMessages();
-  const item = { id: entry.targetItemId, duration: 0, position: 0, ...entry.discoveryDetail,
-    title: entry.title, titleLanguage: entry.titleLanguage, year: entry.year, posterUrl: entry.posterUrl,
-    overview: entry.overview, overviewLanguage: entry.overviewLanguage };
+  const item = discoveryVideo(entry);
   return <article className="library-detail">
     <div className="library-detail-actions">
       <button className="secondary detail-back" title={label} disabled={busy} onClick={back}><Icon name="back" /><span>{label}</span></button>

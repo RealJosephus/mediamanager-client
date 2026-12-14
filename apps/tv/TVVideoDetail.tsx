@@ -6,10 +6,10 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { displayTrack, editionFor, finishTime, mediaBadges, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
+import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, finishTime, mediaBadges, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
   useWatchHistory, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
-import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedSourceRef } from '@mediamanager/app-state/library';
-import type { SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
+import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
+import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { Action } from './Action';
 import { TVChoices } from './PluginFields';
 import { Icon } from './Icon';
@@ -78,17 +78,17 @@ export function VideoFailure({ issue, close }: { issue: VideoIssue; close(): voi
 }
 
 function Summary({ item, context, poster, end, formatLocale, hourCycle = 'auto' }: {
-  item: Item; context?: SourceDisplaySettings; poster: boolean; end: boolean; formatLocale?: string; hourCycle?: 'auto' | 'h23' | 'h12';
+  item: Item | SourceCatalogDetail; context?: SourceDisplaySettings; poster: boolean; end: boolean; formatLocale?: string; hourCycle?: 'auto' | 'h23' | 'h12';
 }) {
   const t = useMessages(), [broken, fail] = useState(false), [now, update] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => update(Date.now()), 30000); return () => clearInterval(timer); }, []);
   const movie = 'versions' in item ? item : undefined;
   const finish = movie && end ? finishTime(movie.duration, movie.position, formatLocale ?? i18n.resolvedLanguage ?? 'en-US', now, hourCycle) : undefined;
-  const seasonCount = 'seasons' in item ? item.seasons.filter(row => row.number !== 0).length : 0;
+  const seasonCount = 'seasons' in item && item.seasons ? item.seasons.filter(row => row.number !== 0).length : 0;
   const parts = [item.year, seasonCount ? t('library:seasonCount', { count: seasonCount }) : '',
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount', { count: item.episodeCount }) : '',
     item.contentRating, item.communityRating ? '★ ' + formatMeasurement(item.communityRating, formatLocale, 1) : '', ...(item.genres ?? []).slice(0, 3),
-    movie && movie.duration > 0 && formatPlaybackTime(movie.duration), finish && t('library:endsAt', { time: finish })];
+    'duration' in item && item.duration > 0 && formatPlaybackTime(item.duration), finish && t('library:endsAt', { time: finish })];
   const badges = movie ? mediaBadges(editionFor(movie)) : [];
   return <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 28 }}>
     {poster && item.posterUrl && <Image source={{ uri: item.posterUrl }} style={{ height: 210, width: 140, borderRadius: 12 }} />}
@@ -164,17 +164,29 @@ function Extra({ hub, id, slot, kind, title, open, optional }: { hub: Hub; id: s
   </View>;
 }
 
+function RemoteTrailers({ item }: { item: Item | SourceCatalogDetail }) {
+  const t = useMessages(), [failed, fail] = useState(false);
+  const videos = item.remoteTrailers?.filter(row => {
+    try { const url = new URL(row.url); return url.protocol === 'https:' && !url.username && !url.password; }
+    catch { return false; }
+  });
+  if (!videos?.length) return null;
+  return <View className="gap-2 items-start">
+    {videos.map((row, i) => <Action key={i} label={row.title || t('library:externalTrailer')}
+      press={() => { fail(false); void Linking.openURL(row.url).catch(() => fail(true)); }} />)}
+    {failed && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:unavailableExternal')}</Text>}
+  </View>;
+}
+
 function Related({ hub, item, open, enabled }: { hub: Hub; item: Item; open: Open; enabled: boolean }) {
-  const t = useMessages(), [person, select] = useState<{ id: string; name: string }>(), [failed, fail] = useState(false);
+  const t = useMessages(), [person, select] = useState<{ id: string; name: string }>();
   if (!item.slotId || item.spoilerHidden) return null;
   const shared = { hub, slot: item.slotId, id: item.id, open };
   const edition = 'versions' in item ? editionFor(item) : undefined;
   return <View className="gap-5">
     {edition && (edition.partCount ?? 0) > 1 && <Extra {...shared} id={edition.id} kind="parts" title={t('library:parts')} />}
     {!!item.trailerCount && <Extra {...shared} kind="trailers" title={t('library:trailers')} />}
-    {!item.trailerCount && item.remoteTrailers?.map((row, i) => <Action key={i} label={row.title || t('library:externalTrailer')}
-      press={() => { fail(false); void Linking.openURL(row.url).catch(() => fail(true)); }} />)}
-    {failed && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:unavailableExternal')}</Text>}
+    {!item.trailerCount && <RemoteTrailers item={item} />}
     {!!item.featureCount && <Extra {...shared} kind="features" title={t('library:extras')} />}
     {enabled && <Extra {...shared} kind="themes" optional title={t('library:themes')} />}
     {!!item.people?.length && <View className="gap-2">
@@ -280,17 +292,20 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
   </View>;
 }
 
-function Episode({ entry, props, preferred, spoilerBlur }: { entry: LibraryEpisode; props: Common & ShowProps; preferred: boolean; spoilerBlur: boolean }) {
+function Episode({ entry, props, preferred, spoilerBlur }: { entry: LibraryEpisode; props?: Common & ShowProps; preferred: boolean; spoilerBlur: boolean }) {
   const t = useMessages(), [visible, show] = useState<LibraryMovie>(), [failed, fail] = useState(false), [pending, load] = useState(false);
-  const [revealed, setRevealed] = useState(false);
+  const [revealed, setRevealed] = useState(false), [expanded, expand] = useState(false);
   const name = [entry.seasonNumber === 0 && t('library:special'), code(t, entry), entry.title].filter(Boolean).join(' · ');
   const item = visible ?? entry, url = item.thumbUrl ?? item.posterUrl;
   const shouldMaskOverview = spoilerBlur && !entry.played && entry.position === 0 && !entry.spoilerHidden && !!item.overview && !revealed;
   const subtitle = [entry.played && t('library:watched'), entry.missing && t('library:missing'),
     entry.duration > 0 && formatPlaybackTime(entry.duration)].filter(Boolean).join(' · ');
   return <View className="flex-row items-center gap-5 p-3">
-    <Pressable disabled={props.busy || entry.missing} focusable={!entry.missing} accessibilityRole="button"
-      accessibilityLabel={name} onPress={() => props.episode(entry.id)} hasTVPreferredFocus={preferred}
+    <Pressable disabled={props?.busy || entry.missing} focusable={!entry.missing} accessibilityRole="button"
+      accessibilityLabel={name} onPress={() => {
+        if (props) props.episode(entry.id);
+        else { setRevealed(true); expand(!expanded); }
+      }} hasTVPreferredFocus={preferred}
       style={({ focused }) => [{ flex: 1, flexDirection: 'row', gap: 20, alignItems: 'center', padding: 10, borderRadius: 14, backgroundColor: '#1a1a1c', borderWidth: 1, borderColor: '#262628' }, focused && styles.focused]}>
       <View style={[styles.frame, { width: '24%', aspectRatio: 16 / 9 }]}>
         {url ? <Image source={{ uri: url }} style={StyleSheet.absoluteFill} /> : <Icon name="film" color="#a1a1a6" />}
@@ -300,17 +315,79 @@ function Episode({ entry, props, preferred, spoilerBlur }: { entry: LibraryEpiso
       <View className="flex-1 gap-2">
         <Text className="text-ink text-xl font-semibold">{name}</Text>
         {!!subtitle && <Text className="text-secondary text-lg">{subtitle}</Text>}
-        {!!item.overview && <Text className="text-secondary text-lg" style={shouldMaskOverview ? { opacity: 0.14 } : undefined} numberOfLines={3}>{item.overview}</Text>}
+        {!!item.overview && <Text className="text-secondary text-lg" style={shouldMaskOverview ? { opacity: 0.14 } : undefined} numberOfLines={expanded ? undefined : 3}>{item.overview}</Text>}
       </View>
     </Pressable>
-    {shouldMaskOverview && <Action label={t('home:clickToReveal')} disabled={props.busy} press={() => setRevealed(true)} />}
-    {entry.spoilerHidden && <Action label={t(visible ? 'library:hideSpoiler' : 'library:showSpoiler')}
+    {shouldMaskOverview && <Action label={t('home:clickToReveal')} disabled={props?.busy} press={() => setRevealed(true)} />}
+    {props && entry.spoilerHidden && <Action label={t(visible ? 'library:hideSpoiler' : 'library:showSpoiler')}
       disabled={props.busy || pending} press={() => {
         if (visible) { show(undefined); return; }
         load(true); fail(false);
         void props.hub.details(entry.id, undefined, props.show.detail.slotId, true).then(show, () => fail(true)).finally(() => load(false));
       }} />}
     {failed && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>}
+  </View>;
+}
+
+function DetailBackdrop({ art }: { art?: string }) {
+  if (!art) return null;
+  return <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Image source={{ uri: art }} style={{ width: '100%', height: '85%', opacity: 0.7 }} />
+      <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
+        <Defs>
+          <LinearGradient id="side" x1="0%" y1="0%" x2="100%" y2="0%">
+            <Stop offset="0" stopColor="#0a0a0a" stopOpacity={0.92} /><Stop offset="1" stopColor="#0a0a0a" stopOpacity={0.1} />
+          </LinearGradient>
+          <LinearGradient id="bottom" x1="0%" y1="0%" x2="0%" y2="100%">
+            <Stop offset="0" stopColor="#0a0a0a" stopOpacity={0} /><Stop offset="0.84" stopColor="#0a0a0a" />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill="url(#side)" /><Rect width="100%" height="100%" fill="url(#bottom)" />
+      </Svg>
+    </View>;
+}
+
+export function TVDiscoveryDetail({ hub, entry, insets, close, formatLocale }: Pick<Common, 'hub' | 'insets' | 'close' | 'formatLocale'> & {
+  entry: MergedCatalogEntry;
+}) {
+  const t = useMessages(), prefs = useVideoPreferences(hub, true), height = useWindowDimensions().height;
+  const [person, select] = useState<NonNullable<SourceCatalogDetail['people']>[number]>();
+  const item = discoveryVideo(entry), art = item.backdropUrl ?? item.thumbUrl;
+  const { season, choices, episodes, error, retry, select: change } = useDiscoverySeasons(entry, hub.discoveryEpisodes);
+  const header = <View className="gap-5" style={{ padding: 10, paddingTop: art ? Math.min(148, height * 0.15) : 10 }}>
+    <Summary item={item} poster={prefs.poster.value === 'true' || !art} end={false} formatLocale={formatLocale} />
+    <Synopsis text={item.overview} />
+    {season && choices.length > 1 && <TVChoices label={t('library:season')} selected={[season]} choices={choices} disabled={false} choose={change} />}
+    {season && (error ? <View className="flex-row items-center gap-4">
+      <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>
+      <Action label={t('common:retry')} press={retry} />
+    </View> : !episodes || !episodes.length ? <Text className="text-secondary text-lg">
+      {t(episodes ? 'library:noEpisodes' : 'library:loading')}</Text> : null)}
+  </View>;
+  const footer = <View style={{ padding: 10, gap: 20 }}>
+    <RemoteTrailers item={item} />
+    {!!item.people?.length && <View className="gap-2">
+      <Text accessibilityRole="header" className="text-ink text-2xl font-semibold">{t('library:people')}</Text>
+      <ScrollView horizontal contentContainerStyle={styles.row}>
+        {item.people.map(row => <Thumb key={row.id} url={row.imageUrl} person name={row.name} subtitle={row.role} open={() => select(row)} />)}
+      </ScrollView>
+    </View>}
+    {person && <Panel close={() => select(undefined)} title={person.name}>
+      <View className="items-center gap-4">
+        {person.imageUrl && <Image source={{ uri: person.imageUrl }} resizeMode="contain" style={{ height: Math.min(380, height / 2), width: 260 }} />}
+        {!!person.role && <Text className="text-ink text-xl">{person.role}</Text>}
+      </View>
+    </Panel>}
+  </View>;
+  return <View className="flex-1 bg-canvas" style={insets}>
+    <DetailBackdrop art={art} />
+    <View className="flex-row gap-5 items-center justify-between p-2">
+      <Text className="text-secondary text-xl">{[entry.cardServerName, t('library:metadataOnlyBadge')].join(' · ')}</Text>
+      <Action label={t('library:musicBack')} preferred press={close} />
+    </View>
+    {season ? <FlashList data={episodes ?? []} keyExtractor={row => row.id} ListHeaderComponent={header} ListFooterComponent={footer}
+      renderItem={({ item: row }) => <Episode key={row.id} entry={row} preferred={false} spoilerBlur={prefs.spoilerBlur.value === 'true'} />} />
+      : <ScrollView>{header}{footer}</ScrollView>}
   </View>;
 }
 
@@ -341,20 +418,7 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps)) {
     {'movie' in props && props.history && <History movie={props.movie} hub={hub} />}
   </View>;
   return <View className="flex-1 bg-canvas" style={insets}>
-    {art && <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <Image source={{ uri: art }} style={{ width: '100%', height: '85%', opacity: 0.7 }} />
-      <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
-        <Defs>
-          <LinearGradient id="side" x1="0%" y1="0%" x2="100%" y2="0%">
-            <Stop offset="0" stopColor="#0a0a0a" stopOpacity={0.92} /><Stop offset="1" stopColor="#0a0a0a" stopOpacity={0.1} />
-          </LinearGradient>
-          <LinearGradient id="bottom" x1="0%" y1="0%" x2="0%" y2="100%">
-            <Stop offset="0" stopColor="#0a0a0a" stopOpacity={0} /><Stop offset="0.84" stopColor="#0a0a0a" />
-          </LinearGradient>
-        </Defs>
-        <Rect width="100%" height="100%" fill="url(#side)" /><Rect width="100%" height="100%" fill="url(#bottom)" />
-      </Svg>
-    </View>}
+    <DetailBackdrop art={art} />
     <View className="flex-row gap-5 items-center justify-between p-2">
       <View className="flex-1">
         {!!props.error && <Text accessibilityRole="alert" className="text-red-200 text-xl">{props.error}</Text>}

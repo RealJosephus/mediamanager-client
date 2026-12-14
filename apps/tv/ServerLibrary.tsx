@@ -11,7 +11,7 @@ import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
 import { deviceVideoOptions, firstSeasonId, followingEpisode, hasWatchHistory, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
   useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
-import { TVVideoDetail, VideoFailure, type VideoIssue } from './TVVideoDetail';
+import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, type VideoIssue } from './TVVideoDetail';
 import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { playbackSlotLabels } from '@mediamanager/app-state/playback-plugins';
@@ -833,6 +833,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   if (booksOpen && hub && readerSlots.length) return withMusic(<BookLibrary hub={hub} slots={readerSlots} insets={insets}
     initialBook={targetCard?.card.id} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setBooksOpen(false); setTargetCard(undefined); }} />);
 
+  if (hub && !sources && !login && discovery) return withMusic(
+    <TVDiscoveryDetail key={discovery.key} entry={discovery} insets={insets} hub={hub} close={() => setDiscovery(undefined)} formatLocale={locales.formatLocale} />);
   if (hub && !sources && !login && (movie || series)) {
     const item = movie ?? series!.detail;
     const slot = slots.find(row => row.slotId === item.slotId);
@@ -1030,15 +1032,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       ) : (
         <QualitySettings hub={hub} autoLoad />
       )}
-    </ScrollView> : discovery ? <View className="flex-1 flex-row gap-5">
-      {discovery.posterUrl && <Image source={{ uri: discovery.posterUrl }} resizeMode="contain" accessible={false}
-        style={{ width: '26%', height: '100%' }} />}
-      <ScrollView className="flex-1" contentContainerStyle={{ gap: 16, padding: 4 }}>
-        <Text className="text-ink text-xl">{[discovery.cardServerName, discovery.year, t('library:metadataOnlyBadge')].filter(Boolean).join(' · ')}</Text>
-        <Text className="text-secondary text-lg">{t('library:metadataOnlyNotice')}</Text>
-        {!!discovery.overview && <Text lang={discovery.overviewLanguage} className="text-ink text-xl">{discovery.overview}</Text>}
-      </ScrollView>
-    </View> : hub && <>
+    </ScrollView> : hub && <>
       <View className="flex-row flex-wrap gap-3">
         <Action label={t('library:allMovies')} checked={shelf === 'movie'} press={() => changeShelf('movie')} />
         <Action label={t('library:shows')} checked={shelf === 'series'} press={() => changeShelf('series')} />

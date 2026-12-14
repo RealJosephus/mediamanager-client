@@ -114,7 +114,10 @@ const server = createServer(async (req, res) => {
   if (route === 'Users/' + user || route === 'Users/Me') return json({ ...login.User,
     HasConfiguredPassword: true, Configuration: { ProfilePin: '0168' } });
   if (url.pathname === '/metadata/discover/movie') return json({ total_pages: 1, results: [{ id: 8, title: 'Metadata result' }] });
-  if (url.pathname === '/metadata/movie/8') return json({ id: 8, title: 'Metadata result', overview: 'Unabridged discovery synopsis' });
+  if (url.pathname === '/metadata/movie/8') return json({ id: 8, title: 'Metadata result', overview: 'Unabridged discovery synopsis',
+    runtime: 92, backdrop_path: '/landscape.jpg', credits: { cast: [{ id: 52, name: 'Sally', character: 'Visitor' }] } });
+  if (url.pathname === '/metadata/tv/88/season/1') return json({ season_number: 1,
+    episodes: [{ id: 81, episode_number: 1, name: 'Arrival', runtime: 27 }] });
   if (route.startsWith('api/danmu/')) return res.end('<i>Captions 🌙</i>');
   if (route.startsWith('Sessions/') || req.method === 'HEAD') return res.writeHead(204).end();
   return json({ route }, 404);
@@ -283,6 +286,10 @@ try {
   const publicDetail = await hub.resolveMergedEntry(discovery);
   assert.equal(publicDetail.metadataOnlyFallback, true);
   assert.equal(publicDetail.overview, 'Unabridged discovery synopsis');
+  assert.equal(publicDetail.discoveryDetail?.duration, 92 * 60);
+  assert.match(publicDetail.discoveryDetail?.backdropUrl, /landscape.jpg$/);
+  assert.equal(publicDetail.discoveryDetail?.people[0].role, 'Visitor');
+  assert.equal((await hub.discoveryEpisodes(metadata.slotId, '88', '1'))[0]?.duration, 27 * 60);
   assert.deepEqual(publicDetail.playableSources, []);
   negotiation = { entered: Promise.withResolvers(), resume: Promise.withResolvers() };
   const tunerCloses = () => calls.filter(r => r.path.endsWith('LiveStreams/Close')).length;

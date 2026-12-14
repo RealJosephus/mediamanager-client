@@ -1,8 +1,8 @@
-import type { QualityOption, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
+import type { QualityOption, SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
 import { diagnosticValue, formatMeasurement, mediaLanguageName, message } from '@mediamanager/i18n';
 import { normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
-import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedSourceRef } from './library.ts';
+import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedCatalogEntry, MergedSourceRef } from './library.ts';
 import { usePreference, type PreferenceStore } from './preferences.ts';
 import { mediaFailureCode } from './playback-recovery.ts';
 import { sourceLabels } from './accounts.ts';
@@ -124,6 +124,36 @@ export function mediaBadges(edition?: SourceMediaVersion) {
 }
 export function firstSeasonId(show: LibrarySeries) {
   return show.display === 'episodes' ? undefined : (show.seasons.find(season => season.number !== 0) ?? show.seasons[0])?.id;
+}
+
+export function discoveryVideo(entry: MergedCatalogEntry): SourceCatalogDetail {
+  return { id: entry.targetItemId, duration: 0, position: 0, ...entry.discoveryDetail,
+    title: entry.title, titleLanguage: entry.titleLanguage, year: entry.year, posterUrl: entry.posterUrl,
+    overview: entry.overview, overviewLanguage: entry.overviewLanguage };
+}
+
+export function useDiscoverySeasons(entry: MergedCatalogEntry, read: ReturnType<typeof createLibraryHub>['discoveryEpisodes']) {
+  const seasons = entry.discoveryDetail?.seasons ?? [];
+  const [season, select] = useState(() => (seasons.find(row => row.number !== 0) ?? seasons[0])?.id);
+  const [episodes, show] = useState<readonly LibraryEpisode[]>();
+  const [attempt, retry] = useState(0), [error, fail] = useState(false);
+  useEffect(() => {
+    if (!season) return;
+    let active = true;
+    fail(false);
+    void read(entry.targetSlotId, entry.targetItemId, season).then(
+      rows => { if (active) show(rows); }, () => { if (active) fail(true); });
+    return () => { active = false; };
+  }, [read, entry.targetSlotId, entry.targetItemId, season, attempt]);
+  const choices = seasons.map(row => {
+    const name = row.name.trim();
+    const prefix = row.number ? message('library:seasonNumber', { number: row.number }) : '';
+    const named = name === entry.title || name === row.id ? '' : name;
+    return { value: row.id, label: prefix && !name.includes(String(row.number))
+      ? [prefix, named].filter(Boolean).join(' · ') : named || prefix || name };
+  });
+  return { choices, season, episodes, error, retry: () => retry(value => value + 1),
+    select(id: string) { if (id !== season) { show(undefined); select(id); } } };
 }
 
 function orderLabel(order: LibrarySeries['episodeOrder']) {
