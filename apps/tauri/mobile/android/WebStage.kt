@@ -2,6 +2,7 @@ package dev.mediamanager.playback
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
@@ -142,6 +143,26 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         permissions[profile] = next
     }
     private var visible: String? = null
+    private var screen: QuestWebDisplay? = null
+
+    fun launchScreen(data: JSONObject, intent: Intent, launch: (Intent) -> Unit) {
+        val key = data.getString("tabId")
+        val tab = tabs.getValue(key)
+        check(screen == null && key == visible && tab.profile == data.getString("profileId") &&
+            !tab.loading && !tab.crashed && tab.view.parent != null) { "Web viewport changed" }
+        tab.exitFullscreen()
+        val session = QuestWebDisplay(host, tab.view, data) { screen = null }
+        screen = session
+        try {
+            session.launch(intent)
+            launch(intent)
+        } catch (failure: Exception) {
+            session.close(true)
+            throw failure
+        }
+    }
+
+    fun endScreen() { screen?.close(true) }
     private val closed = mutableSetOf<String>()
 
     private fun partition(profile: String): String {
@@ -409,6 +430,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 }
                 override fun onPageStarted(web: WebView, url: String, icon: Bitmap?) {
                     if (sites != null && !permits(url)) { web.stopLoading(); return }
+                    if (screen?.owns(web) == true) endScreen()
                     exitFullscreen()
                     if (findResult != null) clearMatches()
                     pressSerial++; touchMedia = null
@@ -420,6 +442,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 }
                 override fun onRenderProcessGone(web: WebView, detail: RenderProcessGoneDetail): Boolean {
                     crashed = true
+                    if (screen?.owns(web) == true) screen?.close(false)
                     exitFullscreen(false)
                     loading = false
                     transfers[profile]?.detach(web)
@@ -585,6 +608,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         }
 
         fun close() {
+            if (screen?.owns(view) == true) screen?.close(false)
             exitFullscreen()
             pressSerial++; touchMedia = null
             if (!crashed) {
@@ -627,6 +651,10 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
     }
 
     private fun present(key: String?, bounds: JSONObject?, occluded: Boolean = false) {
+        if (screen != null) {
+            if (key == visible) return
+            endScreen()
+        }
         if (visible != key) {
             visible?.let { tabs[it]?.hide() }
             visible = null

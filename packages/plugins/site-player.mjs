@@ -126,7 +126,20 @@ export function installPlayer(site) {
     }
   });
   window.addEventListener('mm-exit-theater', () => theater.set(false));
+  const captionLayers = new Set();
+  function markCaptions(container) {
+    const layers = container && site.captionLayers ? list(container, site.captionLayers) : [];
+    for (const layer of captionLayers) if (!layers.includes(layer)) {
+      layer.removeAttribute('data-mm-screen-caption');
+      captionLayers.delete(layer);
+    }
+    for (const layer of layers) if (!captionLayers.has(layer)) {
+      layer.setAttribute('data-mm-screen-caption', '');
+      captionLayers.add(layer);
+    }
+  }
   function unmount() {
+    markCaptions();
     controls?.remove();
     controls = undefined;
     toggle.remove();
@@ -163,6 +176,7 @@ export function installPlayer(site) {
     const blocked = interrupted || protectedVideo || video.webkitDisplayingFullscreen ||
       document.pictureInPictureElement === video || (full && full !== player && !full.contains(player));
     root.toggleAttribute('data-mm-skip-frames', !!blocked);
+    markCaptions(blocked ? undefined : player);
     const ready = video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 &&
       player.clientWidth >= 230 && player.clientHeight >= 130;
     const eligible = ready && !original && !blocked;

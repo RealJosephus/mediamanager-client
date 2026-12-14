@@ -94,7 +94,7 @@ function scopedStorage(host: LibraryHost, pluginId: string, slotId: string): Sco
 export async function nativeWorkspaces(host: LibraryHost) {
   const entries = discoverWorkspaces(load);
   if (!entries.length) return;
-  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean; webExtensions?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
+  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean; webExtensions?: boolean; webHeadset?: boolean; webDepth?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
     fetchSource: (base: string, pluginId: string): SourceFetch => async input => {
@@ -148,7 +148,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
         signal.throwIfAborted();
         const viewportPolicy = item.manifest.webMatches && await (await import('@mediamanager/host-core/web-viewport'))
           .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name), item.manifest.authProbe);
-        const video = stage && capabilities?.documentScripts && (await import('./viewport-frames')).viewportFrames(stage.exchange, signal);
+        const video = stage && capabilities?.documentScripts && (await import('./viewport-frames')).viewportFrames(stage.exchange, signal, capabilities.webHeadset);
         signal.throwIfAborted();
         const media = stage && video ? viewportMedia(stage.exchange) : undefined;
         const engine = stage && capabilities && await createWebEngine({
@@ -199,6 +199,20 @@ export async function nativeWorkspaces(host: LibraryHost) {
           host,
           shaderTarget: video ? video.target : undefined,
           shaderPreferences: engine?.shaderPreferences,
+          webDepth: !!capabilities?.webDepth,
+          enterHeadset: stage && engine && video && capabilities?.webHeadset ? async (
+            profileId: string, tabId: string, mediaKey: string, layout: Record<string, unknown>
+          ) => {
+            signal.throwIfAborted();
+            if (!engine.ownsTab(tabId, profileId) || !(await engine.shaderPreferences(profileId).read()).allowSdr)
+              throw Error('SDR output requires consent');
+            const frame = await video.space(tabId, mediaKey);
+            await media?.transfer(tabId);
+            if (!engine.ownsTab(tabId, profileId) || !(await engine.shaderPreferences(profileId).read()).allowSdr)
+              throw Error('Tab closed or consent revoked');
+            signal.throwIfAborted();
+            await stage.enterHeadset({ ...frame, profileId, tabId, layout });
+          } : undefined,
           shaderCatalog() {
             signal.throwIfAborted();
             return shaders ??= openPluginWorker();

@@ -155,7 +155,7 @@ public final class DepthPlaybackActivity extends Activity {
              ImageReader output = ImageReader.newInstance(2 * WIDTH, HEIGHT, PixelFormat.RGBA_8888, 4,
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
             long renderer = QuestDepth.openRenderer(model, getAssets(), plugin.scene, plugin.normalize, plugin.dibr,
-                output.getSurface(), WIDTH, HEIGHT, period, 1.0f);
+                output.getSurface(), WIDTH, HEIGHT, period, 1.0f, false);
             Surface input = null;
             long player = 0;
             try {
@@ -223,7 +223,7 @@ public final class DepthPlaybackActivity extends Activity {
              ImageReader output = ImageReader.newInstance(2 * width, height, PixelFormat.RGBA_8888, 4,
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
             long renderer = QuestDepth.openRenderer(model, getAssets(), plugin.scene, plugin.normalize, plugin.dibr,
-                output.getSurface(), width, height, PERIOD, 1.0f);
+                output.getSurface(), width, height, PERIOD, 1.0f, false);
             Surface input = null;
             long player = 0;
             try {

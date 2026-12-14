@@ -11,6 +11,7 @@ import type { LibraryHost } from './library-host-port';
 import { openPluginWorker } from './library-source';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { ShaderTarget } from './video-shader-target';
+import { HeadsetOptions } from './headset-options';
 
 export function VideoShaderControls({ target, scope = 'local', host, expanded = false }: {
   target?: ShaderTarget; scope?: string; host?: LibraryHost; expanded?: boolean;
@@ -106,6 +107,9 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
   const [revision, retry] = useState(0);
   const [draft, setDraft] = useState<PluginFieldValues>({});
   const [frame, attach] = useState<FrameSession>();
+  const [headsetError, setHeadsetError] = useState(false);
+  const spatial = !suspended && !tab.crashed && !tab.loading && owner.enterHeadset && video?.mediaKey &&
+    video.status !== 'protected' && video.spatial;
   const [catalog, load] = useState<{ providers: ShaderProvider[]; tier: ShaderTier }>();
   const [plans, list] = useState<ShaderPlan[]>([]);
   const [error, fail] = useState(false);
@@ -185,12 +189,13 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
   if (!open) return null;
   const off = { value: '', label: 'Off' };
   const failed = error || !!catalog && !catalog.providers.length || !!plans.length && !!settings?.preset && !selected;
-  return <Sheet title="Video shaders" close={close} suspended={suspended}>
+  return <Sheet title={spatial ? 'Video shaders and headset' : 'Video shaders'} close={close} suspended={suspended}>
     <div className="space-shaders">
       {!usable && <p role="status">{video?.status === 'protected' ? 'This video is protected. Showing the original picture.' :
         'Video enhancement is unavailable.'}</p>}
-      <SettingSwitch label="Allow SDR output" checked={enabled} disabled={saving || !settings || !usable && !enabled}
-        description="Shaders convert HDR to SDR. Applies only to this profile."
+      <SettingSwitch label="Allow SDR output" checked={enabled} disabled={saving || !settings || !usable && !spatial && !enabled}
+        description={spatial ? 'Shaders and headset view convert HDR to SDR. Applies only to this profile.' :
+          'Shaders convert HDR to SDR. Applies only to this profile.'}
         onChange={allowSdr => void commit({ allowSdr, provider: '', preset: '', values: {} })} />
       {storageError && <p role="alert">Could not read or save this profile’s settings.</p>}
       {usable && enabled && catalog && settings && <>
@@ -214,6 +219,18 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
       </>}
       {failed && <p role="status">Video enhancement is unavailable. Showing the original picture.</p>}
       {(storageError || failed) && <button disabled={saving} onClick={() => retry(count => count + 1)}>Retry</button>}
+      {spatial && enabled && !storageError && (settings?.preset && usable ?
+        <p>Turn off the video shader to use headset view.</p> :
+        <HeadsetOptions key={video.mediaKey} viewport host={owner.host} scope={profileId} title="Web video" loading={saving}
+          displayAspect={spatial.width / spatial.height} hasSubtitles spatialDepthAvailable={owner.webDepth}
+          enter={async layout => {
+            setHeadsetError(false);
+            try {
+              await owner.enterHeadset!(profileId, tabId, video.mediaKey!, layout);
+              return true;
+            } catch { setHeadsetError(true); return false; }
+          }} />)}
+      {headsetError && <p role="alert">Headset view was interrupted. Check the original video and try again.</p>}
     </div>
   </Sheet>;
 }

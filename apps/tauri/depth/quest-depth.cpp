@@ -66,7 +66,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_mediamanager_playback_QuestDepth_clos
 }
 extern "C" JNIEXPORT jlong JNICALL Java_dev_mediamanager_playback_QuestDepth_openRenderer(
     JNIEnv* env, jclass, jlong runtime, jobject assets, jstring scene, jstring normalize, jstring dibr,
-    jobject target, jint width, jint height, jint period, jfloat strength) {
+    jobject target, jint width, jint height, jint period, jfloat strength, jboolean compositor) {
     return checked(env, [&]() {
         auto* manager = AAssetManager_fromJava(env, assets);
         std::unique_ptr<ANativeWindow, decltype(&ANativeWindow_release)> window(ANativeWindow_fromSurface(env, target), ANativeWindow_release);
@@ -74,7 +74,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_mediamanager_playback_QuestDepth_ope
         auto renderer = std::make_unique<spatial_depth::MovieRenderer>(*reinterpret_cast<Runtime*>(runtime)->model,
                                                                   width, height, period, strength);
         renderer->open(window.get(), shaderText(manager, value(env, scene)).c_str(),
-                       shaderText(manager, value(env, normalize)).c_str(), shaderText(manager, value(env, dibr)).c_str());
+                       shaderText(manager, value(env, normalize)).c_str(), shaderText(manager, value(env, dibr)).c_str(), compositor);
         return reinterpret_cast<jlong>(renderer.release());
     });
 }

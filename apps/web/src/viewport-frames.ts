@@ -19,7 +19,7 @@ async function packagedGraph(plan: ShaderPlan, signal: AbortSignal) {
   return payload;
 }
 
-export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: AbortSignal) {
+export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: AbortSignal, headset = false) {
   const binding = '_video' + crypto.randomUUID().replaceAll('-', '');
   const selected = new Map<string, { document: string; media: number; abort: AbortController; target: ShaderTarget;
     check?(status: FrameStatus): void }>();
@@ -39,6 +39,21 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
     selected.delete(tab);
   }
   lifetime.addEventListener('abort', () => { for (const id of selected.keys()) close(id); }, { once: true });
+  function geometry(current: FrameStatus) {
+    if (!headset || !current.spatial || current.video !== 'available' && current.video !== 'unavailable') return;
+    const { width, height } = current.spatial;
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return;
+    const scale = Math.min(1, 3840 / width, 2160 / height);
+    const w = Math.floor(width * scale / 2) * 2, h = Math.floor(height * scale / 2) * 2;
+    if (w >= 160 && h >= 90) return { width: w, height: h };
+  }
+  async function space(tab: string, mediaKey: string) {
+    const current = await send(tab);
+    lifetime.throwIfAborted();
+    const size = current && geometry(current);
+    if (!current || !size || current.job || mediaKey !== current.document + '-' + current.media) throw Error('Video changed');
+    return { binding, document: current.document, media: current.media, ...size };
+  }
   function attach(tab: string, document: string, media: number) {
     const abort = new AbortController();
     const target: ShaderTarget = {
@@ -98,7 +113,8 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
       if (!owner || current?.video !== 'available' || current.document !== owner.document || current.media !== owner.media) close(tab);
       else owner.check?.(current);
       if (current?.video === 'available' || current?.video === 'protected' || current?.video === 'unavailable') {
-        return { mediaKey: current.document + '-' + current.media, status: current.video, target: selected.has(tab) ? 'webgpu-canvas' : undefined };
+        return { mediaKey: current.document + '-' + current.media, status: current.video, spatial: geometry(current),
+          target: selected.has(tab) ? 'webgpu-canvas' : undefined };
       }
     },
     async select(tab, target) {
@@ -121,5 +137,5 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
     },
     close,
   };
-  return { frames, target: (tab: string) => selected.get(tab)?.target };
+  return { frames, target: (tab: string) => selected.get(tab)?.target, space };
 }

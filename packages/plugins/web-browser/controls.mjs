@@ -40,10 +40,10 @@ export function controls(state, ui) {
     { tabId: tab.tabId, site }, { icon: tab.adblockPaused ? 'shield-off' : 'shield', input: 'switch', pressed: !tab.adblockPaused });
   const find = tab && !tab.crashed ? button('find', 'Find in page', {}, { icon: 'find', pressed: ui.finding }) : undefined;
   const shader = tab?.video ? button('videoShaders',
-    tab.video.status === 'protected' ? 'Protected video' : 'Video shaders', { tabId: tab.tabId }, {
-      icon: 'shader', pressed: !!tab.video.target, disabled: tab.video.status !== 'available',
+    tab.video.status === 'protected' ? 'Protected video' : tab.video.spatial ? 'Video shaders and headset' : 'Video shaders', { tabId: tab.tabId }, {
+      icon: 'shader', pressed: !!tab.video.target, disabled: tab.video.status !== 'available' && !tab.video.spatial,
       disabledReason: tab.video.status === 'protected' ? 'This video is protected. Showing the original picture.' :
-        tab.video.status !== 'available' ? 'Video enhancement is unavailable.' : undefined,
+        tab.video.status !== 'available' && !tab.video.spatial ? 'Video enhancement is unavailable.' : undefined,
     }) : undefined;
   const siteActions = [filterToggle, scriptToggle].filter(Boolean);
   const mobile = tab?.contentMode === 'mobile';
@@ -84,7 +84,7 @@ export function controls(state, ui) {
       select: button('select', item.crashed ? 'Restore' : 'View', { tabId: item.tabId }, { pressed: item.tabId === activeTabId }),
       close: button('close', 'Close tab', { tabId: item.tabId }, { icon: 'close' }) })),
     find, bookmark, siteActions, profile: profileAction, newTab, reopenTab, back: backAction,
-    mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: false, action: shader },
+    mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: !!tab.video.spatial, action: shader },
     activeSheet: ({ context: 'context-menu', filters: 'shields', edit: 'bookmark-editor', scriptEditor: 'script-editor' })[panel] ?? panel,
     findBar: tab && { open: ui.finding, query: ui.findText, result: tab.matches?.query === ui.findText ? tab.matches : undefined,
       previous: button('match', 'Previous match', { backwards: true }, { disabled: !ui.findText, icon: 'back' }),
@@ -104,8 +104,8 @@ export function controls(state, ui) {
     primary: form(blank ? 'new-' + (activeTabId ?? activeProfileId) : 'url-' + tab?.tabId,
       [field('address', 'Search or enter an address', blank ? '' : tab?.url, true, blank)], button('go', 'Go')),
     actions: [
-      ...(tab?.video && !panel ? [button('videoShaders', tab.video.status === 'protected' ? 'Protected video' : 'Video shaders',
-        { tabId: tab.tabId }, { disabled: tab.video.status !== 'available', pressed: !!tab.video.target })] : []),
+      ...(tab?.video && !panel ? [button('videoShaders', tab.video.status === 'protected' ? 'Protected video' : tab.video.spatial ? 'Video shaders and headset' : 'Video shaders',
+        { tabId: tab.tabId }, { disabled: tab.video.status !== 'available' && !tab.video.spatial, pressed: !!tab.video.target })] : []),
       section('new', 'New tab'), section('tabs', 'Tabs (' + tabs.length + ')'),
       ...(tab ? [button('edit', saved ? 'Edit bookmark' : 'Save page', { id: saved?.id })] : []),
       section('bookmarks', 'Bookmarks'), section('history', 'History'),

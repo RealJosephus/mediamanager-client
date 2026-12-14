@@ -42,6 +42,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var video: PlaybackSurface? = null
     private var documentPicker: ActivityResultLauncher<Intent>? = null
     private var headset: ActivityResultLauncher<Intent>? = null
+    private var webHeadset: Invoke? = null
     private var sentToHeadset: Intent? = null
     private var headsetNotice: String? = null
     private val quest3 by lazy { headTracking && (Build.MODEL.equals("Quest 3", true) || Build.DEVICE.equals("eureka", true)) }
@@ -62,7 +63,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var networkView: QuestStreamLease? = null
     private val stopping = mutableListOf<Invoke>()
     private var panel: WebView? = null
-    private var webStage: WebStage? = null
+    @Volatile private var webStage: WebStage? = null
     private val main = Handler(Looper.getMainLooper())
     private var expiry: Runnable? = null
     private fun wakeLibrary() {
@@ -326,6 +327,16 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (headTracking) {
                 headset = (host as AppCompatActivity).activityResultRegistry.register("dev.mediamanager.playback.headset",
                     ActivityResultContracts.StartActivityForResult()) { result ->
+                    val webRequest = webHeadset
+                    if (webRequest != null) {
+                        webHeadset = null
+                        webStage?.endScreen()
+                        val failure = result.data?.getStringExtra("error")
+                        if (failure != null || result.resultCode != Activity.RESULT_OK) {
+                            webRequest.reject(failure ?: "The headset display was interrupted")
+                        } else webRequest.resolve()
+                        return@register
+                    }
                     val data = result.data?.takeIf { it.data != null } ?: sentToHeadset
                     sentToHeadset = null
                     try {
@@ -452,8 +463,22 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 when (request.getString("operation")) {
                     "capabilities" -> {
                         check(!host.packageManager.hasSystemFeature("android.software.leanback")) { "Web workspaces unavailable on TV" }
-                        invoke.resolve(WebStage.capabilities())
+                        val capabilities = WebStage.capabilities()
+                        if (!quest3 || headset == null) invoke.resolve(capabilities)
+                        else {
+                            val probe = depthDevice
+                            headsetIO.execute {
+                                val available = runCatching { probe.get() }.getOrDefault(false)
+                                host.runOnUiThread {
+                                    invoke.resolve(capabilities.apply {
+                                        put("webHeadset", true)
+                                        put("webDepth", available)
+                                    })
+                                }
+                            }
+                        }
                     }
+                    "webHeadset" -> launchWebHeadset(invoke, request)
                     "clearWebData" -> requireNotNull(webStage) { "Web stage closed" }.clearData(request) { invoke.resolve() }
                     "scriptExchange" -> requireNotNull(webStage) { "Web stage closed" }.exchange(request) { invoke.resolve(it) }
                     "begin" -> {
@@ -482,6 +507,58 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     }
                 }
             } catch (failure: Exception) { invoke.reject(failure.message ?: failure.toString()) }
+        }
+    }
+
+    private fun launchWebHeadset(invoke: Invoke, data: JSONObject) {
+        val stage = requireNotNull(webStage) { "Web stage closed" }
+        val launcher = requireNotNull(headset) { "Headset unavailable" }
+        check(quest3 && webHeadset == null && networkView == null && sentToHeadset == null && !preparingDepth)
+        val width = data.getInt("width")
+        val height = data.getInt("height")
+        val layout = data.getJSONObject("layout")
+        val projection = listOf("flat", "cylinder").indexOf(layout.getString("projection"))
+        val metres = layout.getDouble("widthMetres")
+        val distance = layout.getDouble("distanceMetres")
+        val arc = layout.getDouble("arcDegrees")
+        val convergence = layout.optDouble("convergenceDegrees", 0.0)
+        val subtitles = if (layout.isNull("subtitleDistanceMetres")) 0.0 else layout.getDouble("subtitleDistanceMetres")
+        require(projection >= 0 && layout.getString("packing") == "mono" && width in 160..3840 && height in 90..2160 &&
+            width % 2 == 0 && height % 2 == 0 && metres in 0.6..6.0 && distance in 0.5..6.0 && arc in 20.0..160.0 &&
+            convergence in -2.0..2.0 && (subtitles == 0.0 || subtitles in 0.5..6.0)) { "Invalid web screen geometry" }
+        val request = Intent(host, QuestActivity::class.java)
+            .putExtra("width", width).putExtra("height", height).putExtra("projection", projection)
+            .putExtra("widthMetres", metres.toFloat()).putExtra("distanceMetres", distance.toFloat())
+            .putExtra("arcDegrees", arc.toFloat()).putExtra("subtitleDistanceMetres", subtitles.toFloat())
+            .putExtra("surroundings", layout.optBoolean("surroundings", false))
+            .putExtra("swapEyes", layout.optBoolean("swapEyes", false)).putExtra("convergenceDegrees", convergence.toFloat())
+        fun launch() {
+            check(!host.isDestroyed && webStage === stage && webHeadset == null && networkView == null && sentToHeadset == null)
+            webHeadset = invoke
+            try { stage.launchScreen(data, request) { launcher.launch(it) } }
+            catch (failure: Exception) { webHeadset = null; throw failure }
+        }
+        val descriptor = layout.optJSONObject("depth")
+        if (descriptor == null) { launch(); return }
+        val strength = descriptor.getDouble("strength")
+        require(strength > 0 && strength <= 1)
+        val device = depthDevice
+        preparingDepth = true
+        headsetIO.execute {
+            val files = runCatching {
+                check(device.get()) { "Spatial depth is unavailable on this device" }
+                val plugin = DepthPluginAssets.resolve(host.assets::open, descriptor)
+                require(plugin.acceptsSource(width, height, width.toDouble() / height)) { "Unsupported web video aspect ratio" }
+                DepthModelFiles.install(host.noBackupFilesDir, host.assets::open, plugin) { host.isDestroyed || webStage !== stage }
+            }
+            host.runOnUiThread {
+                preparingDepth = false
+                try {
+                    QuestActivity.configureDepth(request, files.getOrThrow(), MediaFormat.COLOR_STANDARD_BT709,
+                        MediaFormat.COLOR_RANGE_FULL, data.optInt("periodUs", 33333).coerceIn(8333, 100000), strength.toFloat())
+                    launch()
+                } catch (error: Exception) { invoke.reject(error.message ?: "Cannot prepare spatial depth") }
+            }
         }
     }
 
@@ -1001,6 +1078,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             activity.savedStateRegistry.unregisterSavedStateProvider(savedDocumentKey)
             documentPicker?.unregister()
             headset?.unregister()
+            webHeadset?.reject("Web stage closed")
+            webHeadset = null
             headset = null
             documentPicker = null
             pendingChoice = null

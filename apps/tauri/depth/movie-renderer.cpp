@@ -112,7 +112,8 @@ MovieRenderer::MovieRenderer(MovieInference& inference, int w, int h, int period
             "Invalid depth presentation settings");
 }
 
-void MovieRenderer::open(ANativeWindow* target, const char* sceneShader, const char* normalizeShader, const char* dibrShader) {
+void MovieRenderer::open(ANativeWindow* target, const char* sceneShader, const char* normalizeShader, const char* dibrShader,
+                         bool compositor) {
     display = eglGetCurrentDisplay();
     context = eglGetCurrentContext();
     previousDraw = eglGetCurrentSurface(EGL_DRAW);
@@ -143,7 +144,8 @@ void MovieRenderer::open(ANativeWindow* target, const char* sceneShader, const c
     for (auto& picture : pictures) storage(picture.texture, width, height, GL_RGBA8);
     for (auto& texture : depthTextures) storage(texture, worker.depthWidth(), worker.depthHeight(), GL_R8);
     checkGl("Allocating the depth presentation textures");
-    require(AImageReader_newWithUsage(width, height, AIMAGE_FORMAT_PRIVATE, AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, 4,
+    const int format = compositor ? AIMAGE_FORMAT_RGBA_8888 : AIMAGE_FORMAT_PRIVATE;
+    require(AImageReader_newWithUsage(width, height, format, AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, 4,
             &reader) == AMEDIA_OK, "Cannot create a sampled decoder surface");
 }
 

@@ -24,6 +24,7 @@ installPlayer({
   interrupted: player => player.classList.contains('bpx-state-ad') || list(document, interaction).some(displayed),
   commentLabel: 'Danmaku',
   commentLayers: '.bpx-player-row-dm-wrap, .bpx-player-dm-wrap, .bilibili-player-video-danmaku, .danmaku-screen, .danmaku-container',
+  captionLayers: '.bpx-player-subtitle-panel, .bilibili-player-video-subtitle, .subtitle-wrap',
   captions(player) {
     const target = player.querySelector(danmaku);
     if (!target) return;

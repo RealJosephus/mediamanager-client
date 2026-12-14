@@ -83,6 +83,12 @@ export function nativeWebStage(scope: string) {
       const { message } = await request<{ message?: string }>({ operation: 'scriptExchange', tabId, text });
       return message;
     },
+    async enterHeadset(data: Record<string, unknown>) {
+      if (stages.active !== owner || suspended) throw Error('This stage has closed');
+      // The activity result resolves on return. Do not lock the stage queue
+      // while a page can navigate, crash or lose authorization.
+      await request<void>({ ...data, operation: 'webHeadset' });
+    },
     readBook: (profileId: string, id: string, fileName: string, expectedBytes: number) => runNative(async () => {
       if (stages.active !== owner || suspended) throw Error('This stage has closed');
       const reader: StageBackend = { kind: 'web-media' };

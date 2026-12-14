@@ -9,16 +9,17 @@ import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { circularLensDegrees, circularLensModel, detectHeadsetLayout, lensFields, packings as packingOptions, screens as screenOptions,
   type LensModel, type Packing, type SavedHeadsetLayout, type Screen } from './headset-layout';
 
-export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, projectionMode, displayAspect, hasSubtitles, spatialDepthAvailable, saved, loading, save, enter }: {
+export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, projectionMode, displayAspect, hasSubtitles, spatialDepthAvailable, saved, loading, save, enter, viewport }: {
   host?: LibraryHost; scope?: string;
   title: string; sourcePacking?: SourceSpatialVideo['packing']; stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; spatialDepthAvailable?: boolean;
-  saved?: SavedHeadsetLayout; loading?: boolean;
-  save(layout: SavedHeadsetLayout | null): Promise<boolean>; enter(options: Record<string, unknown>): Promise<boolean>;
+  saved?: SavedHeadsetLayout; loading?: boolean; viewport?: boolean;
+  save?(layout: SavedHeadsetLayout | null): Promise<boolean>; enter(options: Record<string, unknown>): Promise<boolean>;
 }) {
   const t = useMessages();
-  const screens = screenOptions.map(item => ({ ...item, label: t(item.label) }));
+  const screens = screenOptions.filter(item => !viewport || item.value === 'flat' || item.value === 'cylinder')
+    .map(item => ({ ...item, label: t(item.label) }));
   const packings = packingOptions.map(item => ({ ...item, label: t(item.label) }));
-  const [screenChoice, setScreenChoice] = useState<Screen | 'auto'>('auto');
+  const [screenChoice, setScreenChoice] = useState<Screen | 'auto'>(viewport ? 'flat' : 'auto');
   const [packingChoice, setPackingChoice] = useState<Packing | 'auto'>('auto');
   const [eyeChoice, setEyeChoice] = useState<boolean>();
   const detected = detectHeadsetLayout(title, stereoMode, projectionMode, saved, displayAspect, sourcePacking);
@@ -26,7 +27,7 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
     : stereoMode === 'mvc-left-right' || stereoMode === 'mvc-right-left' ? 'H.264 MVC' : undefined;
   const packingChoices = views ? [{ value: 'mono', label: t('vr:primaryEye') }, { value: 'full-sbs', label: t('vr:bothEyes') }] as const : packings;
   const projection = screenChoice === 'auto' ? detected.projection : screenChoice;
-  const packing = packingChoice === 'auto' ? detected.packing : packingChoice;
+  const packing = viewport ? 'mono' : packingChoice === 'auto' ? detected.packing : packingChoice;
   const swapEyes = packing !== 'mono' && (eyeChoice ?? detected.swapEyes);
   const [selectedId, selectDepth] = useState<string>(), [strength, setStrength] = useState(50);
   const [entering, setEntering] = useState(false);
@@ -43,7 +44,7 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
     });
     return () => controller.abort();
   }, [spatialDepthAvailable, displayAspect]);
-  const canConvert = spatialDepthAvailable && !views && detected.packing === 'mono' && packing === 'mono' &&
+  const canConvert = spatialDepthAvailable && !views && (viewport || detected.packing === 'mono') && packing === 'mono' &&
     (projection === 'flat' || projection === 'cylinder');
   const depth = canConvert && plugins.find(p => p.id === selectedId);
   const [widthMetres, setWidthMetres] = useState(2.4), [distanceMetres, setDistanceMetres] = useState(2);
@@ -67,7 +68,7 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
     convergenceDegrees: packing === 'mono' ? 0 : convergenceDegrees,
   } : null;
   async function persist(value: SavedHeadsetLayout | null) {
-    if (entering || saving) return;
+    if (!save || entering || saving) return;
     setSaving(true); setSaveError(false);
     try {
       if (!await save(value)) { setSaveError(true); return; }
@@ -82,11 +83,11 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
   const [subtitleDistance, setSubtitleDistance] = useState(2);
   const [surroundings, setSurroundings] = useState(false);
   return <div className="headset-options">
-    <ChoiceMenu<Screen | 'auto'> label={t('vr:screen')} value={screenChoice} onChange={setScreenChoice} choices={[
+    <ChoiceMenu<Screen | 'auto'> label={t('vr:screen')} value={screenChoice} onChange={setScreenChoice} choices={viewport ? screens : [
       { value: 'auto', label: t('vr:automaticLayout', { layout: screens.find(item => item.value === detected.projection)?.label ?? (t('vr:unsupportedProjection', { projection: projectionMode ?? '' })) }) }, ...screens]} />
-    <ChoiceMenu<Packing | 'auto'> label={t('vr:stereoLayout')} value={packingChoice} onChange={setPackingChoice} choices={[
+    {!viewport && <ChoiceMenu<Packing | 'auto'> label={t('vr:stereoLayout')} value={packingChoice} onChange={setPackingChoice} choices={[
       { value: 'auto', label: t('vr:automaticLayout', { layout: views ?? packings.find(item => item.value === detected.packing)?.label ?? t('vr:unsupportedLayout') }) },
-      ...packingChoices]} />
+      ...packingChoices]} />}
     {canConvert && <>
       {plugins.map(plugin => <SettingSwitch key={plugin.id} label={t('vr:spatialDepth', { name: plugin.name })}
         checked={plugin.id === selectedId} disabled={entering} onChange={on => {
@@ -134,7 +135,7 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
         <output>{t('vr:shortMetres', { value: subtitleDistance.toFixed(1) })}</output></label>}
     </>}
     <SettingSwitch label={t('vr:showSurroundings')} checked={surroundings} onChange={setSurroundings} />
-    {layout && <section className="headset-review" id={review}>
+    {save && layout && <section className="headset-review" id={review}>
       <h3>{t('vr:layoutContents')}</h3>
       <dl>
         <dt>{t('vr:screen')}</dt><dd>{screens.find(entry => entry.value === layout.projection)?.label}</dd>
@@ -149,9 +150,9 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
       <p>{t('vr:sessionSettings')}</p>
     </section>}
     {saveError && <p role="alert">{t('vr:saveFailed')}</p>}
-    <button className="secondary" disabled={!layout || loading || saving || entering} aria-describedby={layout ? review : undefined}
-      onClick={() => { if (layout) void persist(layout); }}>{t('vr:saveLayout')}</button>
-    {saved && <button className="secondary" disabled={loading || saving || entering} onClick={() => void persist(null)}>{t('vr:forgetLayout')}</button>}
+    {save && <button className="secondary" disabled={!layout || loading || saving || entering} aria-describedby={layout ? review : undefined}
+      onClick={() => { if (layout) void persist(layout); }}>{t('vr:saveLayout')}</button>}
+    {save && saved && <button className="secondary" disabled={loading || saving || entering} onClick={() => void persist(null)}>{t('vr:forgetLayout')}</button>}
     <p>{t('vr:backgroundControls')}</p>
     <button className="secondary" disabled={!layout || loading || saving || entering} onClick={async () => {
       if (!layout) return;

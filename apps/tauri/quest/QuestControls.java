@@ -224,7 +224,7 @@ final class QuestControls implements AutoCloseable {
                 menu = 0;
         }
         double target = Math.min(duration, Math.max(0, seconds));
-        PlaybackSurface.seekTo(player, target);
+        if (player != 0) PlaybackSurface.seekTo(player, target);
         pending = target;
         return 0;
     }

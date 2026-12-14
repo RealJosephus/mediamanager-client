@@ -226,6 +226,81 @@ test('a separate site renders its original MSE video with no frame transport, st
   assert.deepEqual(errors, []);
 });
 
+test('a headset viewport keeps one site player, exports only active captions and blanks on protection', async t => {
+  const host = await shaderPage(t);
+  const site = await host.context().browser().newPage({ viewport: { width: 640, height: 360 } });
+  const renderer = await site.context().newCDPSession(site);
+  const movie = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=lime:size=320x180:rate=8',
+    '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-an', '-f', 'webm', 'pipe:1']);
+  const mediaRequests = [];
+  await site.route('**/*', route => {
+    if (route.request().url().endsWith('/clip')) {
+      mediaRequests.push(route.request().url());
+      return route.fulfill({ contentType: 'video/webm', body: movie });
+    }
+    return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main style="transform:translateX(10px)">' +
+      '<video controls src="/clip" muted></video><aside data-mm-screen-caption>Page subtitle</aside>' +
+      '<button style="position:fixed;inset:0;background:red;z-index:2147483647">Site controls</button></main>' });
+  });
+  async function run(expression) {
+    const evaluated = await renderer.send('Runtime.evaluate', { expression, returnByValue: true });
+    assert.ok(!evaluated.exceptionDetails, evaluated.exceptionDetails?.exception?.description);
+    return evaluated.result.value;
+  }
+  await host.exposeFunction('exchange', (_, expression) => run(expression));
+  const source = await host.evaluate(async () => {
+    await import('/@vite/client');
+    const { viewportFrames } = await import('/src/viewport-frames.ts');
+    window.service = viewportFrames(window.exchange, new AbortController().signal, true);
+    return service.frames.initialization;
+  });
+  await renderer.send('Page.enable');
+  await renderer.send('Page.addScriptToEvaluateOnNewDocument', { source });
+  await site.goto('https://viewport.example/watch');
+  await site.evaluate(async () => {
+    Object.defineProperty(navigator, 'gpu', { value: undefined });
+    const video = window.original = document.querySelector('video');
+    const track = video.addTextTrack('subtitles');
+    track.mode = 'showing';
+    track.addCue(new VTTCue(0, 4, '<i>First</i>\nSecond'));
+    await video.play();
+    video.pause();
+  });
+  const inspect = () => host.evaluate(() => service.frames.inspect('owned'));
+  const before = await inspect();
+  assert.equal(before.status, 'unavailable');
+  assert.deepEqual(before.spatial, { width: 320, height: 180 });
+  const frame = await host.evaluate(key => service.space('owned', key), before.mediaKey);
+  const command = async (op, extra = {}) => {
+    const result = await run(frame.binding + '(' + JSON.stringify({
+      action: 'space', document: frame.document, media: frame.media, op, subtitles: true, ...extra,
+    }) + ')');
+    return result && JSON.parse(result);
+  };
+  assert.equal(await command('enter', { media: frame.media + 1 }), undefined);
+  assert.equal((await command('enter')).caption, 'First\nSecond');
+  assert.deepEqual(await site.locator('video').boundingBox(), { x: 0, y: 0, width: 640, height: 360 });
+  const pixel = async () => [...PNG.sync.read(await site.screenshot({ clip: { x: 320, y: 180, width: 1, height: 1 } })).data];
+  const [red, green, blue] = await pixel();
+  assert.ok(red < 30 && green > 220 && blue < 30, 'Site controls must be hidden on the compositor');
+  assert.equal((await command('play')).paused, false);
+  assert.equal((await command('pause')).paused, true);
+  await command('seek', { seconds: 6 });
+  await site.waitForFunction(() => !original.seeking && original.currentTime === 6);
+  assert.equal((await command('read')).caption, 'Page subtitle');
+  await command('leave');
+  assert.deepEqual(await site.evaluate(() => [original === document.querySelector('video'), original.controls,
+    original.textTracks[0].mode, original.currentTime, document.adoptedStyleSheets.length]), [true, true, 'showing', 6, 0]);
+  assert.equal((await command('enter', { subtitles: false })).caption, '');
+  await site.evaluate(() => original.dispatchEvent(new Event('encrypted')));
+  assert.equal(await command('read'), undefined);
+  assert.equal((await inspect()).spatial, undefined);
+  assert.deepEqual((await pixel()).slice(0, 3), [0, 0, 0]);
+  await command('leave');
+  assert.equal(await command('enter'), undefined);
+  assert.deepEqual(mediaRequests, ['https://viewport.example/clip']);
+});
+
 test('all packaged compute graphs render; C4F16 agrees with the upstream ONNX model', async t => {
   const page = await shaderPage(t);
   const frames = await page.evaluate(async passes => {

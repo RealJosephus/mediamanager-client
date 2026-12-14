@@ -38,6 +38,8 @@ public class QuestActivity extends Activity {
     private double position, duration;
     private QuestStreamLease.Client remote;
     private Bundle stream;
+    private QuestWebFrames web;
+    private double webSeek = Double.NaN;
     private boolean restoredTracks, streamFailed, externalSubtitles;
     private boolean paused, ended;
     private String failure;
@@ -77,12 +79,14 @@ public class QuestActivity extends Activity {
                 remote = binding.connect(request.getStringExtra(QuestStreamLease.EXTRA), () -> { closing = true; opening.cancel(); });
                 playSession(request);
             } catch (IOException | RuntimeException error) {
+                failure = "Cannot connect to the playback session";
                 Log.w("MMOpenXR", "Could not complete the library handoff");
             } finally {
                 remote = null;
                 stream = null;
-                // Decoder exceptions may contain a signed address. Only local document errors may enter an Activity result.
-                failure = null;
+                // Decoder exceptions may contain signed addresses. Only a
+                // fixed, local error can leave the viewport process.
+                failure = request.getBooleanExtra("webViewport", false) && failure != null ? "Web display unavailable" : null;
             }
         } else playSession(request);
         finished = true;
@@ -174,7 +178,10 @@ public class QuestActivity extends Activity {
         if ((result & QuestControls.TOGGLE) != 0) toggle.set(true);
         if ((result & QuestControls.EXIT) != 0) closing = true;
         double target = controls.takeSeek();
-        if (Double.isFinite(target)) position = target;
+        if (Double.isFinite(target)) {
+            position = target;
+            if (web != null) webSeek = target;
+        }
         return result;
     }
 
@@ -182,11 +189,12 @@ public class QuestActivity extends Activity {
         try {
             Intent request = getIntent();
             int projection = request.getIntExtra("projection", 0);
+            boolean viewport = stream != null && stream.getBoolean("viewport");
             Surface input = surface;
             if (depthModel != 0) {
                 depthRenderer = QuestDepth.openRenderer(depthModel, getAssets(), request.getStringExtra("depthScene"),
                     request.getStringExtra("depthNormalize"), request.getStringExtra("depthDibr"), surface, request.getIntExtra("width", 0),
-                    request.getIntExtra("height", 0), request.getIntExtra("depthPeriodUs", 0), request.getFloatExtra("depthStrength", 0));
+                    request.getIntExtra("height", 0), request.getIntExtra("depthPeriodUs", 0), request.getFloatExtra("depthStrength", 0), viewport);
                 depthSurface = QuestDepth.inputSurface(depthRenderer);
                 if (depthSurface == null) throw new IllegalStateException("The depth decoder surface is unavailable");
                 input = depthSurface;
@@ -200,6 +208,12 @@ public class QuestActivity extends Activity {
             }
             if (controls != null && subtitles == null && subtitleWidth > 0) {
                 subtitles = controls.captureCaptions(subtitleWidth, subtitleHeight);
+            }
+            if (viewport) {
+                web = new QuestWebFrames(remote, subtitles);
+                web.attach(input);
+                lastPoll = 0;
+                return true;
             }
             player = PlaybackSurface.attach(input, subtitles, false);
             audioRoute = new AndroidAudioRoute(this);
@@ -304,6 +318,7 @@ public class QuestActivity extends Activity {
 
     final void stopVideo() {
         try {
+            if (web != null) { web.close(); web = null; webSeek = Double.NaN; }
             if (player != 0) {
                 double next = PlaybackSurface.position(player);
                 if (next > 0) position = next;
@@ -327,6 +342,24 @@ public class QuestActivity extends Activity {
         if (closing || failure != null || ended) return true;
         try {
             boolean mediaKey = toggle.getAndSet(false);
+            if (web != null) {
+                long now = SystemClock.uptimeMillis();
+                if (controllerToggle || mediaKey || Double.isFinite(webSeek) || now - lastPoll >= 33) {
+                    if (controllerToggle || mediaKey) web.send(paused ? QuestStreamLease.PLAY : QuestStreamLease.PAUSE, 0);
+                    if (Double.isFinite(webSeek)) { web.send(QuestStreamLease.SEEK, webSeek); webSeek = Double.NaN; }
+                    Bundle state = web.read();
+                    if (state == null) { failure = "Web display closed"; return true; }
+                    if (state.containsKey("time")) {
+                        position = state.getDouble("time");
+                        duration = state.getDouble("duration");
+                        paused = state.getBoolean("paused");
+                        ended = state.getBoolean("ended");
+                        seekable = state.getBoolean("seekable");
+                    }
+                    lastPoll = now;
+                }
+                return closing || ended;
+            }
             if (controllerToggle || mediaKey) {
                 paused = !paused;
                 if (player != 0) PlaybackSurface.pause(player, paused);

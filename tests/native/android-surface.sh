@@ -12,6 +12,21 @@ bash tests/native/foreground-mask-movie.sh ffmpeg "$out/assets/tv-mask.mp4"
 cp tests/native/foreground-mask-fixture.json "$out/assets/"
 mkdir -p "$out/assets/quest"
 cp apps/tauri/quest/shaders/* "$out/assets/quest/"
+ffmpeg -v error -f lavfi -i 'color=lime:s=320x180:r=10:d=4' -f lavfi -i 'color=magenta:s=320x180:r=10:d=6' \
+  -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v libx264 -profile:v baseline -g 10 -movflags faststart -y "$out/viewport.mp4"
+node --input-type=module - "$out" <<'JS'
+import { readFile, writeFile } from 'node:fs/promises';
+import { rendererSource } from './apps/web/viewport-renderer.mjs';
+const out = process.argv[2];
+const movie = await readFile(out + '/viewport.mp4', 'base64');
+await writeFile(out + '/assets/viewport.html', '<!doctype html><meta name="viewport" content="width=device-width">' +
+  '<video muted playsinline controls width="320" height="180" src="data:video/mp4;base64,' + movie + '"></video>' +
+  '<button style="position:fixed;inset:0;background:red;z-index:2147483647">Controls</button><script>' +
+  'const _video0123456789abcdef0123456789abcdef=' + rendererSource + ';' +
+  'window.original=document.querySelector("video"); const track=original.addTextTrack("subtitles");' +
+  'track.mode="showing";track.addCue(new VTTCue(0,4,"Viewport captions"));' +
+  'original.play().then(()=>{original.pause();window.ready=true;});</script>');
+JS
 ffmpeg -v error -f lavfi -i 'color=lime:s=128x72:r=8:d=30' -f lavfi -i 'color=magenta:s=128x72:r=8:d=30' \
   -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact -y "$out/assets/colors.mkv"
 ffmpeg -v error -f lavfi -i 'color=lime:s=256x144:r=30:d=30' -f lavfi -i 'color=magenta:s=256x144:r=30:d=30' \
@@ -166,6 +181,11 @@ writer=$(adb logcat -d -s MMLayouts:I -v raw | sed -n 's/^Wrote movie layouts in
 adb shell am force-stop dev.mediamanager.surfacetest
 adb shell am start -W -n "$layout_activity" --ei writer "$writer"
 timeout 20 bash -c 'until adb logcat -d -s MMLayouts:I | grep -F "Restored two separate documents"; do sleep 0.5; done' || status=1
+adb shell am force-stop dev.mediamanager.surfacetest
+adb logcat -c
+adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.WebViewportActivity
+timeout 55 bash -c 'until adb logcat -d -s MMViewport:I | grep -F "Restored web video, controls and captions"; do sleep 0.5; done' || status=1
+adb logcat -d -s MMViewport:I AndroidRuntime:E chromium:W
 adb shell am force-stop dev.mediamanager.surfacetest
 for gpu in false true; do
   adb logcat -c

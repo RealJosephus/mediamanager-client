@@ -1,18 +1,20 @@
 import type { ShaderPlan, ShaderTier } from '@mediamanager/host-core/video-shaders';
 import { presentShader } from './video-shader-presenter';
 import { hasMediaKeys, videoAdapter } from './video-shader-target';
+import { spatialViewport, type SpatialCommand } from './viewport-spatial';
 
 export interface FrameStatus {
   document: string;
   media: number;
   video?: 'available' | 'protected' | 'unavailable';
+  spatial?: { width: number; height: number };
   tier?: ShaderTier | 'pending' | 'unavailable';
   job?: string;
   state?: 'buffering' | 'compiling' | 'ready' | 'failed';
 }
 
 export type FrameCommand = { document: string; media: number } & (
-  { action: 'probe' } | { action: 'stop'; job: string } | { action: 'prepare'; job: string } |
+  SpatialCommand | { action: 'probe' } | { action: 'stop'; job: string } | { action: 'prepare'; job: string } |
   { action: 'append'; job: string; part: string } | { action: 'start'; job: string }
 );
 
@@ -22,15 +24,21 @@ export default function viewportVideo() {
   if (window !== window.top || !/^https?:$/.test(location.protocol)) return;
   const nonce = crypto.getRandomValues(new Uint32Array(4)).join('-');
   const encrypted = new WeakSet<HTMLVideoElement>();
+  const screen = spatialViewport();
   const status: FrameStatus = { document: nonce, media: 0 };
   let input: HTMLVideoElement | undefined, controller: AbortController | undefined;
   let program = '';
-  function stop() {
+  function stopShader() {
     controller?.abort();
     controller = undefined;
     program = '';
     delete status.job;
     delete status.state;
+  }
+  function stop() {
+    screen.invalidate();
+    delete status.spatial;
+    stopShader();
   }
   function protectedVideo(event: Event) {
     if (!(event.target instanceof HTMLVideoElement)) return;
@@ -54,7 +62,7 @@ export default function viewportVideo() {
       stop();
     }
   }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-mm-skip-frames'] });
-  window.addEventListener('pagehide', stop);
+  window.addEventListener('pagehide', () => { stop(); screen.close(); });
   for (const name of ['webkitbeginfullscreen', 'enterpictureinpicture', 'fullscreenchange']) {
     window.addEventListener(name, () => {
       if (input && (document.fullscreenElement === input || document.pictureInPictureElement === input ||
@@ -77,14 +85,21 @@ export default function viewportVideo() {
     return best;
   }
   function inspect() {
-    const next = primary();
+    const next = screen.active && input?.isConnected ? input : primary();
     if (next !== input) { stop(); status.media++; }
     input = next;
-    status.video = !input ? undefined : encrypted.has(input) || hasMediaKeys(input) ? 'protected'
-      : document.documentElement.hasAttribute('data-mm-skip-frames') || !navigator.gpu || typeof input.requestVideoFrameCallback !== 'function' || status.tier === 'unavailable'
+    if (!input || encrypted.has(input) || hasMediaKeys(input) || document.documentElement.hasAttribute('data-mm-skip-frames')
         || (input as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen
-        || document.fullscreenElement === input || document.pictureInPictureElement === input ? 'unavailable' : 'available';
-    if (status.video !== 'available') stop();
+        || document.fullscreenElement === input || document.pictureInPictureElement === input) {
+      status.video = !input ? undefined : encrypted.has(input) || hasMediaKeys(input) ? 'protected' : 'unavailable';
+      stop();
+      return;
+    }
+    status.spatial = input.videoWidth && input.videoHeight && !document.fullscreenElement &&
+      typeof CSSStyleSheet.prototype.replaceSync === 'function' ? { width: input.videoWidth, height: input.videoHeight } : undefined;
+    status.video = !navigator.gpu || typeof input.requestVideoFrameCallback !== 'function' || status.tier === 'unavailable'
+      ? 'unavailable' : 'available';
+    if (status.video !== 'available') stopShader();
   }
   function start(video: HTMLVideoElement) {
     const { plan, assets }: { plan: ShaderPlan; assets: [string, string][] } = JSON.parse(program);
@@ -102,21 +117,29 @@ export default function viewportVideo() {
     }, failed);
   }
   return (command?: FrameCommand) => {
+    if (command?.action === 'space' && command.op === 'leave' && command.document === nonce) {
+      screen.close(command.media);
+      return;
+    }
     if (!command || command.action !== 'append') inspect();
-    if (command && command.document === nonce && command.media === status.media && input && status.video === 'available') {
+    if (command?.action === 'space') {
+      if (command.document !== nonce || command.media !== status.media || !input || !status.spatial || status.job) return;
+      return JSON.stringify(screen.update(input, command));
+    }
+    if (command && command.document === nonce && command.media === status.media && input && status.video === 'available' && !screen.active) {
       if (command.action === 'probe' && !status.tier) {
         status.tier = 'pending';
         void videoAdapter().then(({ tier }) => { status.tier = tier; }, () => { status.tier = 'unavailable'; });
       } else if (command.action === 'prepare') {
-        stop();
+        stopShader();
         status.job = command.job;
         status.state = 'buffering';
       } else if (command.action !== 'probe' && command.job === status.job) {
-        if (command.action === 'stop') stop();
+        if (command.action === 'stop') stopShader();
         else if (status.state === 'buffering') {
           if (command.action === 'start') start(input);
           else if (program.length + command.part.length <= 16 * 1024 * 1024) program += command.part;
-          else stop();
+          else stopShader();
         }
       }
     }

@@ -999,7 +999,11 @@ export interface WebEngineTabViewport {
   adblockPaused: boolean;
   scriptsPaused: boolean;
   crashed?: boolean;
-  video?: { mediaKey?: string; status: 'available' | 'protected' | 'unavailable'; target?: 'webgpu-canvas' | 'openxr-surface' };
+  video?: {
+    mediaKey?: string; status: 'available' | 'protected' | 'unavailable'; target?: 'webgpu-canvas' | 'openxr-surface';
+    /** Available geometry of the host's unprotected SDR display. No access to its surface or pixels. */
+    spatial?: { width: number; height: number };
+  };
 }
 
 export interface WebEngineUserscriptRegistration {

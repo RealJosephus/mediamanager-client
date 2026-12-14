@@ -2101,7 +2101,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
       if (method !== 'web_engine') throw Error('Unsupported ' + method);
       entries.push(r);
       switch (r.operation) {
-        case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true, downloadTargets: 'http' };
+        case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true, downloadTargets: 'http', webHeadset: true };
+        case 'webHeadset': return;
         case 'downloadFiles': return { items: r.ids.map(id => id === book.id ? book : { id, fileName: 'Sample.mp4', receivedBytes: 1200, playableInClient: true }) };
         case 'readBookRange': {
           if (r.id !== book.id || r.profileId !== book.profileId || r.fileName !== book.fileName ||
@@ -2207,6 +2208,21 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await button('Video shaders').click();
   await consent.click();
   await page.waitForFunction(() => !window.shader.job);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { window.shader.spatial = { width: 7680, height: 4320 }; window.shader.video = 'unavailable'; });
+  await button('Video shaders and headset').click();
+  assert.equal(await button('Enter headset view').count(), 0);
+  await consent.click();
+  await button('Enter headset view').click();
+  await page.waitForFunction(() => window.operations.some(r => r.operation === 'webHeadset'));
+  const view = await page.evaluate(() => window.operations.find(r => r.operation === 'webHeadset'));
+  assert.deepEqual([view.width, view.height, view.document, view.media, view.profileId], [3840, 2160, '4-3-2-1', 2, 'default']);
+  assert.match(view.binding, /^_video[0-9a-f]{32}$/);
+  assert.equal(view.layout.subtitleDistanceMetres, 2);
+  assert.equal(view.layout.projection, 'flat');
+  assert.equal(view.layout.packing, 'mono');
+  assert.equal(view.url, undefined);
+  await consent.click();
   await page.keyboard.press('Escape');
   await page.evaluate(() => { window.shader.video = 'protected'; });
   await button('Protected video').waitFor();

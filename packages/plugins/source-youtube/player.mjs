@@ -27,6 +27,7 @@ installPlayer({
   },
   commentLabel: 'Captions',
   commentLayers: '.ytp-caption-window-container, .player-caption-window-container',
+  captionLayers: '.ytp-caption-window-container, .player-caption-window-container',
   captions(player) {
     const target = player.querySelector(subtitles);
     if (target) return { target, selected: target.getAttribute('aria-pressed') === 'true' };

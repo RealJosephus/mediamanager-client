@@ -13,7 +13,8 @@ class MovieRenderer {
 public:
     MovieRenderer(MovieInference& worker, int width, int height, int periodUs, float strength);
     ~MovieRenderer();
-    void open(ANativeWindow* target, const char* sceneShader, const char* normalizeShader, const char* dibrShader);
+    void open(ANativeWindow* target, const char* sceneShader, const char* normalizeShader, const char* dibrShader,
+              bool compositor = false);
     ANativeWindow* inputWindow() const;
     bool present(bool depthActive);
     std::string diagnostics() const;

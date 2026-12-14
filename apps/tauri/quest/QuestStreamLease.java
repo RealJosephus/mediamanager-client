@@ -7,6 +7,7 @@ import android.os.IBinder;
 import android.os.Parcel;
 import android.os.Process;
 import android.os.RemoteException;
+import android.view.Surface;
 import java.util.UUID;
 
 /** One flat-to-OpenXR handoff, claimed through a private bound service. */
@@ -14,6 +15,8 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     static final int RETURNED = 0, VIEW_FAILED = 1, STREAM_FAILED = 2;
     static final String EXTRA = "dev.mediamanager.playback.streamLease";
     private static final int OPEN = FIRST_CALL_TRANSACTION, CLOCK = OPEN + 1, RELEASE = OPEN + 2, CANCEL = OPEN + 3;
+    private static final int SCREEN = CANCEL + 1;
+    static final int ATTACH = 1, READ = 2, PLAY = 3, PAUSE = 4, SEEK = 5, DETACH = 6;
     private Bundle source;
     private String pendingKey;
     private IBinder decoder;
@@ -36,6 +39,10 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     interface Listener {
         void sampled(QuestStreamLease lease);
         void finished(QuestStreamLease lease, int outcome);
+    }
+
+    interface Viewport extends Listener {
+        Bundle update(int operation, Surface surface, double seconds);
     }
 
     QuestStreamLease(Bundle source, long expiresAtMs, Clock clock, Listener listener) {
@@ -80,7 +87,29 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
         owner.finished(this, outcome);
     }
 
-    @Override protected synchronized boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+    @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+        if (code != SCREEN) return transfer(code, data, reply, flags);
+        if (getCallingUid() != Process.myUid()) throw new SecurityException("Private playback session");
+        IBinder peer = data.readStrongBinder();
+        int op = data.readInt();
+        double seconds = data.readDouble();
+        Viewport target;
+        synchronized (this) {
+            if (!valid() || decoder == null || !decoder.equals(peer) || !(listener instanceof Viewport) ||
+                    op < ATTACH || op > DETACH || !Double.isFinite(seconds)) {
+                reply.writeBundle(null);
+                return true;
+            }
+            target = (Viewport)listener;
+        }
+        // Moving the producer to a display may need the UI thread, which can
+        // independently revoke this lease. Never call it while holding our lock.
+        Surface surface = op == ATTACH ? Surface.CREATOR.createFromParcel(data) : null;
+        reply.writeBundle(target.update(op, surface, seconds));
+        return true;
+    }
+
+    private synchronized boolean transfer(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
         if (code != OPEN && code != CLOCK && code != RELEASE) return super.onTransact(code, data, reply, flags);
         if (getCallingUid() != Process.myUid()) throw new SecurityException("Private playback session");
         IBinder peer = data.readStrongBinder();
@@ -131,6 +160,18 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
 
         boolean sample(double time, double duration, boolean paused, boolean ended) throws RemoteException {
             return report(CLOCK, time, duration, paused, ended, RETURNED);
+        }
+
+        Bundle screen(int op, Surface surface, double seconds) throws RemoteException {
+            Parcel data = Parcel.obtain(), reply = Parcel.obtain();
+            try {
+                data.writeStrongBinder(this);
+                data.writeInt(op);
+                data.writeDouble(seconds);
+                if (op == ATTACH) surface.writeToParcel(data, 0);
+                if (!owner.transact(SCREEN, data, reply, 0)) throw new RemoteException();
+                return reply.readBundle();
+            } finally { data.recycle(); reply.recycle(); }
         }
 
         void finish(double time, double duration, boolean paused, boolean ended, int outcome) throws RemoteException {

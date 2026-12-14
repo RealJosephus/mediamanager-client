@@ -103,10 +103,10 @@ export async function siteWorkspace(site, context) {
     const layout = mode();
     const video = tab?.video;
     const quality = video?.status ?? 'unavailable';
-    const shader = action('videoShaders', quality === 'protected' ? 'Protected video' : 'Video shaders',
-      'shader', { tabId: tab?.tabId }, { pressed: !!video?.target, disabled: quality !== 'available',
+    const shader = action('videoShaders', quality === 'protected' ? 'Protected video' : video?.spatial ? 'Video shaders and headset' : 'Video shaders',
+      'shader', { tabId: tab?.tabId }, { pressed: !!video?.target, disabled: quality !== 'available' && !video?.spatial,
         disabledReason: quality === 'protected' ? 'This video is protected. Showing the original picture.' :
-          quality !== 'available' ? 'Video enhancement is unavailable.' : undefined });
+          quality !== 'available' && !video?.spatial ? 'Video enhancement is unavailable.' : undefined });
     const preferences = [
       ...layouts.filter(value => value !== layout).map(value => action('contentMode',
         value === 'desktop' ? 'Request desktop site' : value === 'mobile' ? 'Request mobile site' : 'Touch browsing with full player',
@@ -133,7 +133,7 @@ export async function siteWorkspace(site, context) {
       actions: [account, ...sections[1].actions, ...preferences, profileAction],
       chrome: {
         mode: 'site-workspace', title: site.title, contentMode: layout, primaryActions: [back], overflowSections: sections,
-        mediaAccessory: { status: quality, shaderActive: !!video?.target, spatialCaptureAvailable: false, action: shader },
+        mediaAccessory: { status: quality, shaderActive: !!video?.target, spatialCaptureAvailable: !!video?.spatial, action: shader },
         back: close, activeSheet: panel === 'filters' ? 'shields' : panel ?? (unavailable ? 'recovery' : undefined),
       },
     };

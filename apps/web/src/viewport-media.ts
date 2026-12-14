@@ -85,6 +85,12 @@ export function viewportMedia(exchange: ScriptServices['exchange']) {
   }
   return {
     initialization,
+    async transfer(tab: string) {
+      if (current?.tabId !== tab) throw Error('Tab changed');
+      // Play and pause now belong to the headset. Revealing the flat tab
+      // must not resume a video the viewer paused while immersed.
+      await send(tab, 'forget');
+    },
     native(tab: string, active?: boolean) {
       if (current?.tabId !== tab) return;
       if (typeof active === 'boolean') native.set(tab, active);
