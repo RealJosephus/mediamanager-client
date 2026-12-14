@@ -359,6 +359,28 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(saved.position, 21.75);
     const continuing = await catalog.browse('', 0, true);
     assert.deepEqual(continuing.entries.map(item => [item.id, item.position]), [[movie.id, saved.position]]);
+    await t.test('home exclusions respect the scanned library without hiding an explicitly opened movie', async () => {
+      const home = catalog.presentation;
+      const initial = await home.presentation({ television: false });
+      const movies = initial.library.views.find(view => view.name === 'Movies');
+      const delegated = initial.library.views.find(view => view.name === 'Delegated');
+      assert.ok(movies && delegated);
+      const resume = async model => {
+        const row = model.home.sections.find(section => section.kind === 'resume-video');
+        assert.ok(row);
+        const page = await home.fetchPage(model.revision, row.id, 0);
+        return page.entries.map(entry => [entry.id, entry.position]);
+      };
+      const visible = await home.updatePresentation(initial.revision, { excludedViews: [delegated.id] });
+      assert.deepEqual(await resume(visible), [[movie.id, saved.position]]);
+      const filtered = await home.updatePresentation(visible.revision, { excludedViews: [movies.id] });
+      assert.deepEqual(await resume(filtered), []);
+      assert.equal(filtered.home.sections.some(row => row.kind === 'latest' && row.libraryId === movies.id), false);
+      const selected = await home.libraryPage(filtered.revision, { viewId: movies.id, tab: 'movies', offset: 0, limit: 48 });
+      assert.ok(selected.entries.some(entry => entry.id === movie.id));
+      const reset = await home.updatePresentation(filtered.revision, { excludedViews: [] });
+      assert.deepEqual(await resume(reset), [[movie.id, saved.position]]);
+    });
     const resumed = await catalog.prepare(movie.id, saved.position, playbackTypes);
     assert.notEqual(resumed.id, stream.id);
     await catalog.update(resumed.id, 'start', saved.position, false);
