@@ -436,13 +436,6 @@
   .mm-bento-grid { --tile-gap: 10px; }
   .mm-bento-grid .mm-bento-tile { padding: 9px; gap: 8px; min-height: 52px; }
   .mm-bento-grid .mm-bento-icon { width: 30px; height: 30px; border-radius: 8px; }
-  .mm-bento-grid .mm-bento-title {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-}
   .mm-start-content .mm-connect-banner { padding: 16px; gap: 12px; }
 }
 @media (max-width: 759px), (pointer: coarse) {
@@ -500,10 +493,10 @@
 .mm-bento-title {
   font-size: 14px;
   font-weight: 600;
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  white-space: normal;
 }
 
 .mm-bento-sub {

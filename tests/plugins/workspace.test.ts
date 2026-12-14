@@ -254,6 +254,27 @@ test('standalone workspace follows SPA changes, remembers the opener and restore
   await assert.rejects(registry.openWorkspace(id), /forbidden/);
 });
 
+test('one new tab is always available without starting a renderer or overwriting the last closed page', async () => {
+  const { transport, pages } = environment();
+  const { session } = await packaged(transport);
+  const initial = await session.getSnapshot();
+  assert.deepEqual(initial.tabs.map(tab => tab.url), ['about:blank']);
+  assert.equal(initial.tabs[0]!.tabId, initial.activeTabId);
+  assert.equal(initial.controls?.chrome?.back, undefined);
+  assert.equal(initial.controls?.chrome?.tabs?.[0]?.close.disabled, true);
+  assert.equal(pages.size, 0);
+  const page = await session.executeAction('go', { address: 'example.org/home' });
+  assert.deepEqual(page.tabs.map(tab => tab.url), ['https://example.org/home']);
+  const empty = await session.executeAction('close', { tabId: page.activeTabId });
+  assert.equal(pages.size, 0);
+  assert.equal(empty.controls?.chrome?.activeSheet, 'new');
+  await session.executeAction('close', { tabId: empty.activeTabId });
+  const restored = await session.executeAction('reopen');
+  assert.deepEqual(restored.tabs.map(tab => tab.url), ['https://example.org/home']);
+  assert.equal(pages.size, 1);
+  await session.dispose();
+});
+
 test('tabs open beside their opener and a closed tab restores its position and history only in its profile', async () => {
   const { transport, pages } = environment();
   const { session } = await packaged(transport);
@@ -320,8 +341,11 @@ test('subscriptions are opt-in, survive a bad refresh and restore before the fir
   assert.match(JSON.stringify(afterFailure), /Could not update filters/);
   assert.equal(await storage('default').get(key), cached);
   const page = await session.executeAction('panel', {});
-  const toggle = page.controls!.leading!.find(button => button.id === 'toggleFilter')!;
+  const toggle = page.controls!.chrome!.siteActions!.find(button => button.id === 'toggleFilter')!;
+  assert.equal(toggle.label, 'Block ads on this site');
+  assert.equal(toggle.pressed, true);
   const paused = await session.executeAction(toggle.id, toggle.payload);
+  assert.equal(paused.controls!.chrome!.siteActions!.find(button => button.id === 'toggleFilter')!.pressed, false);
   assert.equal(paused.tabs[0]!.adblockPaused, true);
   assert.deepEqual(commands.at(-2)?.hosts, ['video.example.org']);
   assert.equal(commands.at(-1)?.operation, 'reload');

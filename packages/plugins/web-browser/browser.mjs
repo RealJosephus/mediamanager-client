@@ -85,7 +85,7 @@ export async function openWorkspace(_values, context) {
     await save();
   }
 
-  async function switchProfile(profileId) {
+  async function switchProfile(profileId, openingLink = false) {
     const profile = profiles.find(p => p.profileId === profileId);
     if (!profile || (!profile.ephemeral && !profile.builtInDefault && !engine.namedProfiles)) throw workspaceMessage(tr('Profile unavailable'));
     const [session, items, visits, files, remembered, modes] = await Promise.all([
@@ -112,6 +112,8 @@ export async function openWorkspace(_values, context) {
     tabs = (session.tabs ?? []).map(t => ({ ...t, profileId, loading: false, canGoBack: false, canGoForward: false,
       adblockPaused: false, scriptsPaused: false }));
     activeTabId = session.activeTabId;
+    if (!current()) activeTabId = tabs[0]?.tabId;
+    if (!tabs.length && !openingLink) insertBlank();
     show();
     const tab = current();
     if (tab && tab.url !== 'about:blank') {
@@ -129,11 +131,15 @@ export async function openWorkspace(_values, context) {
     await save();
   }
 
-  async function newTab() {
+  function insertBlank() {
     const index = tabs.findIndex(tab => tab.tabId === activeTabId);
     const blank = { tabId: id(), parentTabId: activeTabId, profileId: activeProfileId, url: 'about:blank', title: '', stack: [], cursor: 0 };
     tabs.splice(index === -1 ? tabs.length : index + 1, 0, blank);
     activeTabId = blank.tabId;
+  }
+
+  async function newTab() {
+    insertBlank();
     show();
     await save();
   }
@@ -144,6 +150,7 @@ export async function openWorkspace(_values, context) {
     const tab = { ...savedTab(saved), profileId: activeProfileId };
     if (!tabs.some(item => item.tabId === tab.parentTabId)) tab.parentTabId = undefined;
     if (tab.url !== 'about:blank') await attach(tab);
+    if (tabs.length === 1 && tabs[0].url === 'about:blank' && !tabs[0].parentTabId) tabs.pop();
     tabs.splice(Math.min(saved.index, tabs.length), 0, tab);
     closedTabs.shift();
     activeTabId = tab.tabId;
@@ -169,6 +176,7 @@ export async function openWorkspace(_values, context) {
   async function close(tabId) {
     const index = tabs.findIndex(t => t.tabId === tabId);
     if (index < 0) return;
+    if (tabs.length === 1 && current()?.url === 'about:blank') { show(); return; }
     if (live.has(tabId)) { await engine.closeTab(tabId); live.delete(tabId); }
     const [removed] = tabs.splice(index, 1);
     closedTabs = [{ ...savedTab(removed), index, closedAt: Date.now() }, ...closedTabs.slice(0, 19)];
@@ -177,7 +185,7 @@ export async function openWorkspace(_values, context) {
       activeTabId = undefined;
       const next = tabs[index] ?? tabs[index - 1];
       if (next) await activate(next);
-      else show();
+      else { insertBlank(); show(); }
     }
     await save();
   }
@@ -448,7 +456,7 @@ export async function openWorkspace(_values, context) {
         if (!engine.privateProfiles) throw workspaceMessage(tr('Private browsing unavailable'));
         const profile = await engine.ensureProfile(id(), { label: 'Private', ephemeral: true });
         profiles = await engine.listProfiles();
-        await switchProfile(profile.profileId);
+        await switchProfile(profile.profileId, true);
         return open(data.url);
       }
       case 'stop': return engine.controlTab(tab.tabId, 'stop');

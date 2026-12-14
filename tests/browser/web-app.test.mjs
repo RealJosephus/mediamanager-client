@@ -2355,7 +2355,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 1.5 });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 800 }, deviceScaleFactor: 1.5 });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const protectedPdf = await readFile(new URL('./fixtures/password-protected.pdf', import.meta.url));
@@ -2420,6 +2420,9 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await button('Spaces').click();
   await page.getByRole('dialog', { name: 'Spaces' }).getByRole('button', { name: 'Browser', exact: true }).click();
   const address = page.getByRole('textbox', { name: 'Search or enter an address' });
+  await address.waitFor();
+  assert.equal(await button('Edit address').count(), 0);
+  assert.equal(await button('Tabs (1)').count(), 1);
   await address.fill('https://video.example/watch');
   await address.press('Enter');
   const presentation = async () => page.evaluate(() => window.operations.filter(call => call.operation === 'present').at(-1));
@@ -2448,7 +2451,6 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.keyboard.press('Control+f');
   const find = page.getByRole('textbox', { name: 'Find in page' });
   await find.fill('news');
-  await find.press('Enter');
   await page.locator('.space-find').getByText('1 / 3').waitFor();
   await find.press('Shift+Enter');
   await page.locator('.space-find').getByText('Match found').waitFor();
@@ -2457,10 +2459,33 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await page.evaluate(() => window.operations.filter(call => call.operation === 'clearMatches').length), 1);
   await page.setViewportSize({ width: 1024, height: 800 });
   await page.getByRole('tab', { name: 'The current page' }).waitFor();
+  assert.deepEqual(await page.locator('.browser-tab-bar .space-home--capsule').boundingBox(),
+    { x: 20, y: 7, width: 171, height: 34 });
   await page.keyboard.press('Control+l');
   await page.locator('.space-bar').getByRole('textbox').waitFor();
+  await address.fill('video.ex');
+  await address.press('ArrowDown');
+  await page.getByRole('option', { selected: true, name: /The current page/ }).waitFor();
+  assert.equal(await address.evaluate(node => document.activeElement === node), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await address.inputValue(), 'video.ex');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+t');
+  await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
+  const switcherButton = await button('Tabs (2)').boundingBox();
+  await button('Tabs (2)').click();
+  const switcher = page.getByRole('dialog', { name: 'Open tabs' });
+  await switcher.locator('button[aria-current=true]').filter({ hasText: 'New tab' }).waitFor();
+  const tabMenuBox = await switcher.boundingBox();
+  assert.ok(Math.abs(tabMenuBox.y - switcherButton.y - switcherButton.height - 8) <= 1 &&
+    tabMenuBox.height < 400, JSON.stringify(tabMenuBox));
+  await switcher.getByRole('button', { name: /The current page/ }).filter({ hasText: 'The current page' }).click();
+  await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();
+  await page.keyboard.press('Control+9');
+  await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
+  await page.keyboard.press('Control+1');
+  await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();
+  await page.keyboard.press('Control+9');
   await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
   await page.keyboard.press('Control+w');
   await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();
@@ -2518,6 +2543,11 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.ok(await page.locator('.space-bar').evaluate(bar => bar.scrollWidth <= bar.clientWidth));
   await button('More').click();
   assert.equal(await button('New private profile').count(), 0);
+  const more = page.getByRole('dialog');
+  await more.getByRole('button', { name: 'Ad blocking' }).waitFor();
+  assert.equal(await more.getByRole('switch', { name: 'Block ads on this site' }).count(), 0);
+  assert.ok(await more.evaluate(node => [...node.querySelectorAll('.space-grid button')].every(button =>
+    button.clientWidth >= button.scrollWidth && button.getBoundingClientRect().height >= 44)));
   await page.getByRole('dialog').getByRole('button', { name: 'Tabs (1)', exact: true }).click();
   await page.getByRole('dialog', { name: 'Open tabs' }).waitFor();
   await page.keyboard.press('Escape');

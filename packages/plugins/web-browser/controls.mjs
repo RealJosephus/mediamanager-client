@@ -30,7 +30,7 @@ export function controls(state, ui) {
   const backAction = panel ? (panel === 'scriptEditor' ? section('scripts', tr('Cancel')) :
     panel === 'edit' ? section('bookmarks', tr('Back to bookmarks')) :
     tab && !tab.crashed ? section(undefined, tr('Return to page')) : panel !== 'new' && panel !== 'recovery' ?
-      section(tab?.crashed ? 'recovery' : undefined, tr('Back')) : blank && selected ? close : undefined) :
+      section(tab?.crashed ? 'recovery' : undefined, tr('Back')) : blank && selected && tabs.length > 1 ? close : undefined) :
     ui.finding ? button('find', tr('Close find bar')) : tab?.canGoBack ? back : tab?.parentTabId ? close : undefined;
   const tabsAction = { ...section('tabs', tr('Tabs ({count})', { count: tabs.length.toLocaleString(ui.formatLocale ?? ui.locale) })), icon: 'tabs', badge: tabs.length };
   const bookmark = tab && button('edit', saved ? tr('Edit bookmark') : tr('Save page'), { id: saved?.id },
@@ -40,7 +40,7 @@ export function controls(state, ui) {
     icon: profile.ephemeral ? 'incognito' : 'user' };
   const scriptToggle = tab && ui.scripts?.some(item => item.enabled) && button('toggleScripts', tab.scriptsPaused ? tr('Resume scripts') : tr('Pause scripts'),
     { tabId: tab.tabId, site }, { icon: 'script', input: 'switch', pressed: !tab.scriptsPaused, badge: scriptCount });
-  const filterToggle = tab && !!ui.filters?.count && button('toggleFilter', tab.adblockPaused ? tr('Resume blocking') : tr('Pause blocking'),
+  const filterToggle = tab && !!ui.filters?.count && button('toggleFilter', tr('Block ads on this site'),
     { tabId: tab.tabId, site }, { icon: tab.adblockPaused ? 'shield-off' : 'shield', input: 'switch', pressed: !tab.adblockPaused });
   const find = tab && !tab.crashed ? button('find', tr('Find in page'), {}, { icon: 'find', pressed: ui.finding }) : undefined;
   const shader = tab?.video ? button('videoShaders',
@@ -75,7 +75,7 @@ export function controls(state, ui) {
         { ...section('downloads', downloads.length ? tr('Downloads') + ' (' + downloads.length.toLocaleString(ui.formatLocale ?? ui.locale) + ')' : tr('Downloads')),
           icon: 'download', badge: downloads.filter(item => item.status === 'downloading').length || undefined }] },
       { label: tr('Manage'), actions: [
-        ui.filters && { ...section('filters', tr('Filters')), icon: 'shield' },
+        ui.filters && { ...section('filters', tr('Ad blocking')), icon: 'shield' },
         ui.scripts && { ...section('scripts', tr('Scripts')), icon: 'script' },
         ui.extensions && { ...section('extensions', tr('Extensions')), icon: 'external' },
         { ...section('permissions', tr('Site permissions')), icon: 'lock' },
@@ -86,7 +86,7 @@ export function controls(state, ui) {
     tabs: tabs.map(item => ({ tabId: item.tabId, label: tabLabel(item), depth: 0,
       status: item.crashed ? 'crashed' : item.sleeping ? 'sleeping' : item.loading ? 'loading' : item.tabId === activeTabId ? 'active' : 'ready',
       select: button('select', item.crashed ? tr('Restore') : tr('View'), { tabId: item.tabId }, { pressed: item.tabId === activeTabId }),
-      close: button('close', tr('Close tab'), { tabId: item.tabId }, { icon: 'close' }) })),
+      close: button('close', tr('Close tab'), { tabId: item.tabId }, { icon: 'close', disabled: !tab && tabs.length === 1 }) })),
     find, bookmark, siteActions, profile: profileAction, newTab, reopenTab, back: backAction,
     mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: !!tab.video.spatial, action: shader },
     activeSheet: ({ context: 'context-menu', filters: 'shields', edit: 'bookmark-editor', scriptEditor: 'script-editor' })[panel] ?? panel,
@@ -116,7 +116,7 @@ export function controls(state, ui) {
       section('downloads', downloads.length ? tr('Downloads') + ' (' + downloads.length.toLocaleString(ui.formatLocale ?? ui.locale) + ')' : tr('Downloads')),
       ...(tab && !panel ? [button('find', tr('Find'), {}, { pressed: ui.finding })] : []),
       ...(tab && !panel ? [section('context', tr('Page'))] : []),
-      ...(ui.filters ? [section('filters', tr('Filters'))] : []),
+      ...(ui.filters ? [section('filters', tr('Ad blocking'))] : []),
       ...(ui.scripts ? [section('scripts', tr('Scripts'))] : []),
       ...(ui.extensions ? [section('extensions', tr('Extensions'))] : []),
       section('profiles', (profile.ephemeral ? tr('Private') : tr('Profile')) + ' · ' + profileName(profile)),
@@ -158,7 +158,7 @@ export function controls(state, ui) {
         rows.push({ key: tabId, title: tabLabel(item),
           detail: [status, item.url === 'about:blank' ? undefined : item.url].filter(Boolean).join(' · '),
           actions: [button('select', crashed ? tr('Restore') : tr('View'), { tabId }, { pressed: tabId === activeTabId }),
-            button('close', tr('Close'), { tabId })] });
+            button('close', tr('Close'), { tabId }, { disabled: !tab && tabs.length === 1 })] });
       }
       break;
     case 'profiles':
