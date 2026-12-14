@@ -1,4 +1,4 @@
-import { openPanel } from './playback-controls.mjs';
+import { closePanel, openPanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -25,7 +25,7 @@ test('packaged player measures hard bars and filters captured PCM independently,
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch({ channel: 'chromium', args: ['--autoplay-policy=no-user-gesture-required'] });
   t.after(() => browser.close());
-  const page = await browser.newPage({ serviceWorkers: 'block' });
+  const page = await browser.newPage({ locale: 'en-US', serviceWorkers: 'block' });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   // Observe copies of the PCM delivered to the real destination. The player still owns the original connection.
@@ -146,8 +146,8 @@ test('packaged player measures hard bars and filters captured PCM independently,
   if (await page.evaluate(() => document.pictureInPictureEnabled)) {
     await choose('Letterbox crop', 'Detect hard black bars');
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.surface video')).getPropertyValue('object-view-box').includes('inset'));
-    await openPanel(page, 'settings');
-    await page.getByRole('button', { name: 'Picture in picture', exact: true }).click();
+    await closePanel(page);
+    await page.locator('.controls').getByRole('button', { name: 'Picture in picture', exact: true }).click();
     await page.waitForFunction(() => document.pictureInPictureElement === document.querySelector('.surface video'));
     await page.waitForFunction(() => window.testFilterMeters.every(m => m.context.state === 'closed'));
     assert.equal(await box(), 'none');

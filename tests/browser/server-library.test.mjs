@@ -1752,13 +1752,13 @@ async function playFromLibrary(t, engine, format) {
     await page.getByRole('button', { name: 'System fullscreen' }).click();
     await page.waitForFunction(() => document.fullscreenElement === document.querySelector('.surface video'));
     await page.evaluate(() => document.exitFullscreen());
-    const pip = page.getByRole('button', { name: 'Picture in picture' });
+    await closePanel(page);
+    const pip = page.locator('.controls').getByRole('button', { name: 'Picture in picture' });
     if (await page.evaluate(() => document.pictureInPictureEnabled && !!HTMLVideoElement.prototype.requestPictureInPicture)) {
       await pip.click();
       await page.waitForFunction(() => document.pictureInPictureElement === document.querySelector('.surface video'));
       await page.evaluate(() => document.exitPictureInPicture());
     } else assert.equal(await pip.count(), 0);
-    await closePanel(page);
     assert.equal(negotiations, 1);
   }
   const slider = page.getByRole('slider', { name: 'Seek' });
