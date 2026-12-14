@@ -77,6 +77,11 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   await toggle.click();
   await panel.getByText('2 comments', { exact: true }).waitFor();
+  const heat = stage.locator('.timeline-heatmap svg');
+  await heat.waitFor();
+  const curve = await heat.locator('path').last().getAttribute('d');
+  assert.ok(curve.startsWith('M0 2') && !curve.includes('NaN'));
+  assert.equal(await heat.evaluate(node => getComputedStyle(node).pointerEvents), 'none');
   assert.deepEqual(requests, []);
   await closePanel(page);
   async function seek(time) {
@@ -124,6 +129,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await offset.blur();
   assert.equal(await offset.inputValue(), '0');
   await offset.fill('-600');
+  await heat.waitFor({ state: 'detached' });
   assert.ok(await panel.getByRole('button', { name: 'Comments earlier' }).isDisabled());
   await offset.fill('-6');
   await panel.getByRole('button', { name: 'Comments earlier' }).click();
@@ -132,6 +138,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await colorFrame(1);
   await openPanel(page, 'comments');
   await offset.fill('0');
+  await heat.waitFor();
   await filters.click();
   await panel.getByText('Find comments online', { exact: true }).click();
   await panel.getByRole('button', { name: /Service DandanPlay/ }).click();
@@ -156,6 +163,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await panel.getByLabel('Filter value').fill('CHORUS');
   await panel.getByRole('button', { name: 'Add filter' }).click();
   await panel.getByText('0 comments', { exact: true }).waitFor();
+  await heat.waitFor({ state: 'detached' });
   assert.equal(await stage.locator('.danmaku-overlay').count(), 0);
   await panel.getByRole('button', { name: 'Remove filter' }).click();
   await panel.getByText('1 comment', { exact: true }).waitFor();
@@ -190,6 +198,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), settings);
   await toggle.click();
   await stage.locator('.danmaku-overlay').waitFor({ state: 'detached' });
+  await heat.waitFor({ state: 'detached' });
   for (let i = 0; i < 30 && page.workers().length > workerCount; i++) await delay(50);
   assert.equal(page.workers().length, workerCount);
   // Reopen the chosen timeline without network or OffscreenCanvas, as on older webviews.

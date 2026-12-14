@@ -5,7 +5,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import { watchMatroskaPreviews, type MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { SourcePlaybackSettings, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { watchPlayedFrames } from './played-frames';
 
 export interface TimelineProps {
@@ -116,6 +116,15 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
   const [preview, setPreview] = useState<Preview>();
   const duration = Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
   const canSeek = duration > 0 && state.seekable !== false;
+  const chapterMask = useMemo(() => {
+    if (!canSeek || hidePreviews || !chapters || chapters.length > 100) return;
+    const stops = chapters.filter(c => c.start > 0 && c.start < duration).map(c => {
+      const position = (c.start / duration * 100).toFixed(3) + '%';
+      return '#000 calc(' + position + ' - 2px),transparent calc(' + position + ' - 2px) calc(' + position +
+        ' + 2px),#000 calc(' + position + ' + 2px)';
+    });
+    if (stops.length) return 'linear-gradient(var(--timeline-direction, to right), #000, ' + stops.join(',') + ', #000)';
+  }, [canSeek, chapters, duration, hidePreviews]);
   const current = Number.isFinite(state.time) ? Math.min(duration, Math.max(0, state.time)) : 0;
   useLayoutEffect(() => {
     pending.current = undefined;
@@ -276,7 +285,8 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
           const next = event.currentTarget.valueAsNumber;
           if (Number.isFinite(next) && next !== current) { show(event.currentTarget, next); onSeek(next); }
         }} />
-      <span className="timeline-band" aria-hidden="true"><span className="timeline-rail" /><span className="timeline-handle" /></span>
+      <span className="timeline-heatmap" aria-hidden="true" hidden={!canSeek || hidePreviews} />
+      <span className="timeline-band" aria-hidden="true"><span className="timeline-rail" style={{ maskImage: chapterMask, WebkitMaskImage: chapterMask }} /><span className="timeline-handle" /></span>
     </span>
     {visible && <div className="seek-preview" data-touch={visible.touch || undefined} aria-hidden="true"
       style={{ '--preview-x': visible.x + 'px' } as CSSProperties}>

@@ -12,6 +12,7 @@ import type { LibraryHost } from './library-host-port';
 import { PluginFields, type PluginFieldValues } from './plugin-fields';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { DanmakuLayer } from './video-mask-controls';
+import { DanmakuHeatmap } from './danmaku-heatmap';
 import type { MaskFrameSource } from './video-mask-plan';
 import { DanmakuFilters, initialDanmakuSettings, type DanmakuSettings } from './danmaku-filters';
 
@@ -214,6 +215,8 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
       : comments && <p role="status">{t('danmaku:loaded', { count: comments.length })}</p>}
     {error && <p role="alert">{t(error)}</p>}
     {rendererFailed && <p role="alert">{t('danmaku:rendererError')}</p>}
+    {!!comments?.length && stage.current && <DanmakuHeatmap stage={stage.current} comments={comments}
+      duration={fingerprint.durationSeconds ?? 0} offset={settings.offset} />}
     {!!comments?.length && stage.current && client.current && !rendererFailed &&
       <DanmakuLayer stage={stage.current} comments={comments} readTime={overlayTime} offset={settings.offset} layout={settings.layout ?? commentDefaults}
         onError={() => setRendererFailed(true)} source={maskSource} worker={client.current} scope={scope} />}
