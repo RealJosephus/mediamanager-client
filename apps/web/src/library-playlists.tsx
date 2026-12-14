@@ -6,6 +6,7 @@ import type { SourceListMember } from '@mediamanager/plugin-sdk';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { Icon } from './icon';
 import { Modal } from './modal';
+import { LibraryHeading } from './library-heading';
 import './library-playlists.css';
 
 export function LibraryPlaylists(props: ListProps) {
@@ -61,16 +62,14 @@ export function LibraryPlaylists(props: ListProps) {
     </div>;
   }
   const title = route.itemIds ? t('catalog:addToPlaylist') : list?.title ?? route.title ?? t('catalog:playlistTitle');
-  return <Modal title={title} className="media-list" onCancel={state.back}>
+  return <Modal title={title} hideTitle className="media-list" onCancel={state.back}>
     <div ref={root}>
       {state.feed && state.photo && <PhotoLightbox feed={state.feed} first={state.photo} close={(key, index) => {
         state.closePhoto(key); restoreThumbnail(root.current, key, index);
       }} />}
-      <div className="list-heading">
-        <bdi>{[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}</bdi>
-        <button className="secondary" disabled={state.saving} onClick={state.back}>
-          {t(navigation.nested ? 'library:musicBack' : 'common:close')}</button>
-      </div>
+      <LibraryHeading dialog title={title} subtitle={[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}
+        action={{ label: t(navigation.nested ? 'library:musicBack' : 'common:close'), icon: navigation.nested ? 'back' : 'close',
+          disabled: state.saving, run: state.back }} />
       {saved ? <p role="status">{t('catalog:playlistSaved')}</p> : <>
         {route.itemIds && <>
           <p dir="auto">{route.title}</p>

@@ -1,6 +1,20 @@
-.server-library.live-guide { max-width: none; min-width: 0; }
-.live-sections { display: flex; overflow: auto; gap: 8px; padding: 4px; margin-block-end: 1rem; }
-.live-guide h2 { margin: 1.25rem 0 .75rem; }
+.server-library.live-guide:has(.live-scroll) { max-width: none; }
+.live-day, .live-day nav { display: flex; align-items: center; }
+.live-day { margin-block: var(--panel-gap); flex-wrap: wrap; gap: var(--mm-space-xs) var(--panel-gap); }
+.live-day h2 { margin-inline-end: auto; font-size: 15px; color: var(--mm-ink-secondary); }
+.live-stations { display: grid; gap: var(--panel-gap); }
+.live-stations li { display: flex; align-items: center; padding: var(--mm-space-xs) var(--mm-space-sm); background: var(--mm-surface-1); border-radius: var(--panel-radius); }
+.live-stations li > div { flex: 1; min-width: 0; }
+.live-station, .live-airing {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--mm-space-xs) var(--mm-space-sm);
+  width: 100%; padding: var(--mm-space-xs) var(--mm-space-sm); min-height: var(--tap-target);
+  border-radius: var(--control-radius); font-size: 15px; text-align: start; overflow-wrap: anywhere;
+}
+.live-station { font-weight: 600; }
+.live-stations button:is(:hover, :focus-visible) { background: var(--mm-surface-3); }
+.live-stations small { flex-basis: 100%; font-size: 13px; font-weight: 400; color: var(--mm-ink-secondary); }
+.live-stations .live-tags { flex-wrap: wrap; }
+.live-stations .live-tags > span { flex: none; max-width: 100%; }
 .live-scroll {
   --slot: min(50ch, 34vw);
   --channel: 88px;

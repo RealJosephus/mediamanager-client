@@ -88,11 +88,12 @@
 .library-drawer .library-nav { padding-block-start: var(--menu-divider-gap); border-block-start: 1px solid var(--color-line); margin-block-start: var(--menu-divider-gap); }
 .library-drawer button svg { flex: none; color: var(--mm-ink-secondary); }
 .anchored-popover[data-sheet=true] .library-nav { grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr)); }
-dialog.modal.home-settings { width: min(780px, 96vw); }
+dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inset) var(--menu-padding);
+  scroll-padding-block: calc(var(--tap-target) + var(--panel-padding)); }
 .catalog-notice { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px var(--gutter);
   background: #19191b; border-block-end: 1px solid var(--color-line); }
 .catalog-notice span { flex: 1; min-width: 10rem; overflow-wrap: anywhere; }
-.home-title, .home-row header, .catalog-heading, .catalog-search, .catalog-tools, .settings-top {
+.home-title, .home-row header, .catalog-heading, .catalog-search, .catalog-tools {
   display: flex; align-items: center; gap: 8px; justify-content: space-between;
 }
 .home-title { margin-block: var(--mm-space-sm) 0; }
@@ -197,13 +198,21 @@ dialog.modal.home-settings { width: min(780px, 96vw); }
 .home-spotlight p { margin-block: 12px 20px; max-width: 58ch; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .home-spotlight .library-nav { margin-block-start: 16px; }
 .catalog-actions[open], .home-editor, .block-settings, .home-editor details[open] { display: grid; gap: 12px; }
-.home-settings .settings-top { align-items: end; }
+.home-settings .library-page-head { margin: 0; }
+.home-settings .catalog-tabs { margin-block: var(--mm-space-xs) var(--panel-gap); }
+.home-settings .catalog-tabs button { white-space: normal; flex: 1 1 auto; min-width: min-content; overflow-wrap: break-word; padding-inline: var(--mm-space-sm); }
 .home-settings .setting-switch { width: 100%; }
 .home-editor summary { font-weight: 600; padding-block: var(--mm-space-sm); }
-.editor-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--mm-space-sm); padding-block: var(--mm-space-xs); }
-.editor-row > :first-child { flex: 1 1 16rem; min-width: 0; }
-.home-editor .secondary { min-height: 44px; padding: 8px 14px; }
-.home-editor > .primary, .home-editor fieldset > .primary { position: sticky; bottom: 0; justify-self: end; }
+.home-editor, .home-editor fieldset { min-width: 0; }
+.editor-row, .editor-order { display: flex; align-items: center; }
+.editor-row { padding-block: var(--mm-space-xxs); }
+.editor-row > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.editor-row .choice-menu { margin-inline-end: var(--mm-space-sm); }
+.editor-row .choice-menu > span { min-width: 2ch; color: var(--mm-ink-secondary); text-align: center; font-variant-numeric: tabular-nums; }
+.editor-row .choice-menu .choice-trigger { flex: 1; min-width: 0; }
+.editor-order { justify-content: flex-end; }
+.home-editor footer { position: sticky; bottom: calc(-1 * var(--menu-padding)); display: flex; justify-content: end;
+  padding-block: var(--menu-padding); background: var(--mm-surface-modal); }
 .catalog-heading { justify-content: start; margin-block: var(--mm-space-xs); }
 .catalog-heading h1 { min-width: 0; overflow-wrap: anywhere; }
 .folder-path, .folder-path span { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -266,9 +275,7 @@ dialog.modal.home-settings { width: min(780px, 96vw); }
   .catalog-tools { font-size: 12px; gap: 0; }
   .catalog-tools .choice-trigger { padding-inline: 6px; max-width: 30vw; }
   .catalog-tools > span { max-height: 40px; overflow: auto; }
-  dialog.modal.home-settings { padding: 16px; }
-  .settings-top { flex-wrap: wrap; }
-  .home-settings .catalog-tabs { position: sticky; top: -16px; z-index: 2; background: var(--mm-surface-modal); }
+  dialog.modal.home-settings { width: 100%; max-height: min(94dvh, var(--visible-height, 100dvh)); padding-inline: var(--mm-space-lg); }
 }
 
 .room-status {

@@ -64,8 +64,14 @@ for (const engine of [chromium, webkit]) {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Library', exact: true }).click();
     await page.getByRole('button', { name: 'Photos', exact: true }).click();
+    const originalViewport = page.viewportSize();
+    await page.setViewportSize({ width: 354, height: 780 });
     await page.getByRole('button', { name: 'Spring album Album' }).click();
     await page.getByRole('heading', { name: 'Spring album' }).waitFor();
+    await page.getByRole('button', { name: 'Load more', exact: true }).waitFor();
+    const thumbnail = await page.locator('.library-photo-thumbnail').first().boundingBox();
+    assert.ok(thumbnail.width <= 110 && Math.abs(thumbnail.width - thumbnail.height) <= 1);
+    await page.setViewportSize(originalViewport);
     assert.equal(await page.getByText('Motion companion', { exact: true }).count(), 0);
     assert.equal(await page.getByText('Motion marked as photo', { exact: true }).count(), 0);
     await page.getByRole('button', { name: 'Sunrise', exact: true }).click();

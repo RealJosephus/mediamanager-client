@@ -7,6 +7,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
 import { useState } from 'react';
 import { Modal } from './modal';
+import { IconButton, LibraryHeading } from './library-heading';
 import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 import type { openLibrarySource } from './library-source';
 
@@ -29,13 +30,12 @@ export function HomeSettings(props: Props) {
     if (dirty) setDiscard(() => action);
     else action();
   }
-  return <Modal title={t('home:customize')} className="home-settings" onCancel={() => change(close)}>
-    <div className="settings-top">
-      <ChoiceMenu<string> label={t('home:server')} value={account.slot.slotId} disabled={saving}
-        choices={accountChoices(home.accounts.map(row => row.slot))}
-        onChange={id => change(() => select(id))} />
-      <button className="secondary" disabled={saving} onClick={() => change(close)}>{t('common:close')}</button>
-    </div>
+  return <Modal title={t('home:customize')} hideTitle className="home-settings" onCancel={() => change(close)}>
+    <LibraryHeading dialog title={t('home:customize')}
+      action={{ label: t('common:close'), icon: 'close', disabled: saving, run: () => change(close) }} />
+    {home.accounts.length > 1 && <ChoiceMenu<string> label={t('home:server')} value={account.slot.slotId} disabled={saving}
+      choices={accountChoices(home.accounts.map(row => row.slot))}
+      onChange={id => change(() => select(id))} />}
     <SettingSwitch label={t('home:hero')} checked={hero.value === 'true'} onChange={value => hero.update(value ? 'true' : 'false')} />
     {panel === 'display' && deviceVideoOptions.map(name => <SettingSwitch key={name} label={t(`library:${name}` as const)}
       checked={local[name].value === 'true'} onChange={value => local[name].update(value ? 'true' : 'false')} />)}
@@ -62,9 +62,9 @@ export function HomeSettings(props: Props) {
 
 function Reorder({ index, count, move }: { index: number; count: number; move(to: number): void }) {
   const t = useMessages();
-  return <div className="library-nav">
-    <button className="secondary" disabled={!index} onClick={() => move(index - 1)}>{t('library:moveUp')}</button>
-    <button className="secondary" disabled={index === count - 1} onClick={() => move(index + 1)}>{t('library:moveDown')}</button>
+  return <div className="editor-order">
+    <IconButton label={t('library:moveUp')} icon="up" disabled={!index} onClick={() => move(index - 1)} />
+    <IconButton label={t('library:moveDown')} icon="down" disabled={index === count - 1} onClick={() => move(index + 1)} />
   </div>;
 }
 
@@ -82,9 +82,9 @@ function EditorPanel({ editor, panel, controller, account, dirty, setDirty }: {
   function changeView(value: SourceLibraryView) {
     update(views.map(view => view.id === value.id ? value : view)); setDirty(true);
   }
-  const submit = <button className="primary" disabled={!dirty} onClick={() => void save(panel === 'sections'
+  const submit = <footer><button className="primary" disabled={!dirty} onClick={() => void save(panel === 'sections'
     ? { action: 'replace', values: blocks.map(row => row.value) } : panel === 'display'
-      ? { settings } : viewChanges(editor.views, views))}>{t('home:save')}</button>;
+      ? { settings } : viewChanges(editor.views, views))}>{t('home:save')}</button></footer>;
   return <fieldset className="home-editor" disabled={controller.saving}>
     {panel === 'libraries' ? <>
       {views.map((view, index) => <details key={view.id}>
@@ -116,8 +116,8 @@ function EditorPanel({ editor, panel, controller, account, dirty, setDirty }: {
           }} />
           {!fixed && <>
             {row.value !== 'unknown' && editor.choices.some(item => item === row.value) &&
-              <button className="secondary" onClick={() => configure(row)}>{t('catalog:editSection')}</button>}
-            <button className="secondary" onClick={() => confirm(row)}>{t('catalog:delete')}</button>
+              <IconButton label={t('catalog:editSection')} icon="edit" size={18} onClick={() => configure(row)} />}
+            <IconButton label={t('catalog:delete')} icon="trash" size={18} onClick={() => confirm(row)} />
           </>}
         </div>)}
         {fixed ? submit : <button className="secondary" onClick={() => configure({ id: '', value: 'libraries' })}>{t('catalog:newSection')}</button>}

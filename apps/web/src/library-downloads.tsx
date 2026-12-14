@@ -8,6 +8,7 @@ import { downloadChannel, type DownloadEntry, type DownloadItem } from './offlin
 import { OfflinePlayback } from './offline-playback';
 import { ChoiceMenu } from './selection-controls';
 import { Modal } from './modal';
+import { LibraryHeading } from './library-heading';
 
 type Source = ReturnType<typeof openLibrarySource>;
 
@@ -121,10 +122,10 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     ready: 'library:downloadReady', failed: 'library:downloadFailed' } as const;
   const failure = { space: 'library:downloadSpace', missing: 'library:downloadMissing', decoder: 'library:downloadDecoder', forbidden: 'library:downloadForbidden',
     response: 'library:downloadResponse', request: 'library:downloadRequest' } as const;
-  return <section className="server-library">
-    <div className="library-heading"><h1>{t('library:downloads')}</h1>
-      <button className="secondary" ref={closeButton} onClick={close}>{t('common:close')}</button></div>
-    <ChoiceMenu<string> label={t('library:activeSource')} value={slot.slotId} choices={accounts} onChange={choose} />
+  return <section className="server-library library-page">
+    <LibraryHeading title={t('library:downloads')} action={{ label: t('library:musicBack'), run: close, ref: closeButton }}>
+      {accounts.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} hideLabel value={slot.slotId} choices={accounts} onChange={choose} />}
+    </LibraryHeading>
     {entries === undefined ? <p role="status">{t('library:loading')}</p> : !entries.length ? <p>{t('library:noDownloads')}</p>
       : <ul ref={list} className="sources-list">{entries.map(({ item, bytes, total, state, error, removalRevision }) => <li key={JSON.stringify([item.itemId, item.versionId])}>
         <div className="source-meta"><strong dir="auto">{item.title}</strong>

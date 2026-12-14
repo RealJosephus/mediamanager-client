@@ -3,6 +3,8 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePhotoLibrary, type LoadPhotos } from '@mediamanager/app-state/photos';
 import { useMessages } from '@mediamanager/i18n/react';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
+import { LibraryHeading } from './library-heading';
+import { Icon } from './icon';
 import { useCallback, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
@@ -26,43 +28,42 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
   const [draft, setDraft] = useState('');
   const grid = useRef<HTMLUListElement>(null);
 
-  useBackAction('page', () => {
+  const back = () => {
     if (gallery.title) { setDraft(''); gallery.backAlbum(); }
     else close();
-  }, gallery.title ? 2 : 1);
-  return <section className="server-library">
+  };
+  useBackAction('page', back, gallery.title ? 2 : 1);
+  return <section className="server-library library-page">
     {gallery.selection && <PhotoLightbox feed={gallery.feed} first={gallery.selection} close={(key, index) => {
       gallery.select(undefined); restoreThumbnail(grid.current, key, index);
     }} />}
-    <div className="library-heading">
-      <h1 dir="auto">{gallery.title ?? t('player:photos')}</h1>
-      <div className="library-nav">
-        {slots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={slot.slotId}
-          choices={accountChoices(slots)}
-          onChange={choose} />}
-        <button className="secondary" onClick={() => { if (gallery.title) { setDraft(''); gallery.backAlbum(); } else close(); }}>
-          {gallery.title ? t('player:backAlbums') : t('common:close')}
-        </button>
-      </div>
-    </div>
+    <LibraryHeading title={gallery.title ?? t('player:photos')}
+      action={{ label: t(gallery.title ? 'player:backAlbums' : 'library:musicBack'), run: back }}>
+      {slots.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:activeSource')} value={slot.slotId}
+        choices={accountChoices(slots)} onChange={choose} />}
+    </LibraryHeading>
     <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); gallery.setSearch(draft.trim()); }}>
       <LibrarySearchFields value={draft} onChange={event => setDraft(event.target.value)} />
     </form>
     {gallery.loading && <p role="status">{t('library:loading')}</p>}
     {gallery.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={gallery.retry}>{t('common:retry')}</button></p>}
-    {!!gallery.page.entries.length && <ul ref={grid} className="library-movies library-photo-grid">
+    {!!gallery.page.entries.length && <ul ref={grid} className="library-photo-grid">
       {gallery.page.entries.map(entry => <li key={`${entry.kind}:${entry.id}`}>
         <button data-slide={entry.kind === 'photo' ? entry.id : undefined} onClick={() => {
           if (entry.kind === 'photo') gallery.select(entry.id);
           else { setDraft(''); gallery.openAlbum(entry); }
         }}>
-          <span className="library-photo-thumbnail">{entry.thumbnailUrl && <img loading="lazy" src={entry.thumbnailUrl} alt="" referrerPolicy="no-referrer" />}</span>
-          <span dir="auto">{entry.title}</span>
-          {entry.kind === 'album' && <span>{t('player:photoAlbum')}</span>}
+          <span className="library-photo-thumbnail">{entry.thumbnailUrl
+            ? <img loading="lazy" src={entry.thumbnailUrl} alt="" referrerPolicy="no-referrer" /> : <Icon name={entry.kind === 'album' ? 'folder' : 'photo'} />}</span>
+          <span className="photo-caption">
+            {entry.kind === 'album' && <Icon name="folder" size={16} />}
+            <bdi>{entry.title}</bdi>
+            {entry.kind === 'album' && <span className="sr-only">{t('player:photoAlbum')}</span>}
+          </span>
         </button>
       </li>)}
     </ul>}
     {!gallery.loading && !gallery.failed && !gallery.page.entries.length && <p>{t('player:emptyPhotos')}</p>}
-    {gallery.page.next !== null && <button className="secondary" disabled={gallery.loading} onClick={gallery.loadMore}>{t('library:loadMore')}</button>}
+    {gallery.page.next !== null && <button className="secondary" disabled={gallery.loading} onClick={gallery.loadMore}>{t('home:more')}</button>}
   </section>;
 }

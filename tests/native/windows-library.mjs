@@ -331,7 +331,7 @@ try {
   await page.getByRole('button', { name: 'Resume download' }).click();
   await page.getByRole('button', { name: 'Play offline' }).waitFor();
   assert.equal(transfers, 2);
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await playNativeMusic(page, music);
   await stop();
   const database = new DatabaseSync(join(dataDirectory, 'library.sqlite3'), { readOnly: true });
@@ -361,10 +361,10 @@ try {
   const confirmation = reopened.getByRole('alertdialog', { name: /Remove this offline copy/ });
   await confirmation.getByRole('button', { name: 'Remove download' }).click();
   await reopened.getByText('No downloads for this account.').waitFor();
-  await reopened.waitForFunction(() => document.activeElement?.textContent === 'Close');
+  await reopened.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Back');
   assert.deepEqual(requests.slice(before).filter(row => row.path.startsWith('Videos/') || row.path.endsWith('/Download')
     || row.path.endsWith('/PlaybackInfo')), []);
-  await reopened.getByRole('button', { name: 'Close', exact: true }).click();
+  await reopened.getByRole('button', { name: 'Back', exact: true }).click();
   await reopened.getByRole('button', { name: /^Sources \(/ }).click();
   await reopened.getByRole('button', { name: 'Manage server' }).click();
   await reopened.getByRole('button', { name: 'Server plugins' }).click();

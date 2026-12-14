@@ -42,7 +42,7 @@
    extends vertically, so add its inset to the outer vertical radius only.
    The two radii at the painted edge are then equal at every input density. */
 :where(.primary, .secondary, .choice-trigger, .choice-panel footer button,
-  .scope-chips > button, .catalog-tabs button, .live-sections button, .address-options button, .delay-stepper input) {
+  .scope-chips > button, .catalog-tabs button, .address-options button, .delay-stepper input) {
   --face-edge: var(--control-edge);
   min-height: var(--control-height);
   padding: var(--mm-space-xs) var(--control-padding);
@@ -232,14 +232,14 @@ input[type="range"]:not(.timeline-scrubber > input)::-moz-range-thumb {
 }
 
 /* Sections and single-choice tools share selection and focus feedback. */
-:is(.catalog-tabs, .live-sections, .space-options) > button {
+:is(.catalog-tabs, .space-options) > button {
   flex: none; padding-inline: var(--mm-space-md); white-space: nowrap;
   background-color: transparent; color: var(--mm-ink-secondary);
 }
-:is(.catalog-tabs, .live-sections, .space-options) > button:is(:hover, :focus-visible) {
+:is(.catalog-tabs, .space-options) > button:is(:hover, :focus-visible) {
   background-color: var(--mm-surface-2); color: var(--mm-ink);
 }
-:is(.catalog-tabs, .live-sections, .space-options) > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page]) {
+:is(.catalog-tabs, .space-options) > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page]) {
   background-color: var(--mm-surface-3); color: var(--mm-ink); font-weight: 600;
 }
 

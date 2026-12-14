@@ -2346,13 +2346,25 @@ test('restores a filtered home, browses the selected library and renews an expir
   await button('Cinema').waitFor();
   assert.equal(await button('Cinema').evaluate(node => document.activeElement === node), true);
   await button('Home').click();
+  const originalViewport = page.viewportSize();
+  await page.setViewportSize({ width: 354, height: 780 });
   await button('Customize home').click();
   const dialog = page.getByRole('dialog', { name: 'Customize home' });
+  await dialog.locator('.editor-row').last().waitFor();
+  assert.ok(await dialog.locator('.editor-row').evaluateAll(rows => rows.every(row => {
+    const [current, up, down] = [...row.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+    return current.right <= up.left && up.right <= down.left && up.width >= 44 && down.height >= 44 &&
+      Math.abs(current.top - up.top) <= 1 && up.top === down.top;
+  })));
+  const lastSection = await dialog.locator('.editor-row').last().boundingBox();
+  const save = await dialog.getByRole('button', { name: 'Save', exact: true }).boundingBox();
+  assert.ok(lastSection.y + lastSection.height <= save.y && save.y + save.height <= 780);
   await dialog.locator('.editor-row').nth(1).getByRole('button', { name: 'Move down' }).click();
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await dialog.getByText('Saved', { exact: true }).waitFor();
   assert.equal(prefs.homesection2, 'resume');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.setViewportSize(originalViewport);
   const editAlias = async () => {
     await button('Sources (1)').click();
     await page.locator('.mm-source-more').click();
