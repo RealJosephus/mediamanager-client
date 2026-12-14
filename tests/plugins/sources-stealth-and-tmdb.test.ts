@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { mergeCatalogEntries, resolveCardPresentation, resolveDetailTarget } from '../../packages/host-core/src/index.ts';
-import { createMemoryBackend, createScopedStorage, validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, validatePluginManifest, type SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
 import { beginDeviceSignIn as beginEmbySignIn, connectEmby, connectSource as openEmby, playbackTypes as embyTypes, restoreSource as restoreEmby } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin, connectSource as openJellyfin, playbackTypes as jfTypes, restoreSource as restoreJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { createTmdbSource } from '../../packages/plugins/source-tmdb/catalog.mjs';
@@ -61,9 +61,10 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
     await assert.rejects(opted.prepare(id, 0, [], true, options), /unsupported/);
     direct = true;
     if (kind === 'emby') {
-      for (directUrl of ['https://cdn.invalid/Videos/' + id + '/stream.mkv?Static=true',
+      for (const candidate of ['https://cdn.invalid/Videos/' + id + '/stream.mkv?Static=true',
         '/Videos/' + id + '/stream.mkv?Static=false', '/Videos/' + id + '/stream.mkv?Static=true&MediaSourceId=other']) {
-        const remote = await opted.prepare(id, 0, [], true, options);
+        directUrl = candidate;
+        const remote: SourcePreparedStream = await opted.prepare(id, 0, [], true, options);
         assert.equal(remote.playMethod, 'DirectStream');
         assert.ok(!('matroskaWindows' in remote));
       }
