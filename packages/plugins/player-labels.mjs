@@ -1,4 +1,4 @@
-// Columns follow the language order in localize.mjs.
+// Columns follow the language order in page-language.mjs.
 export default {
   "Video controls": ["Video controls", "视频控件", "影片控制項", "影片控制項", "動画の操作", "동영상 컨트롤", "Videosteuerung", "Commandes vidéo", "Controles de vídeo", "عناصر تحكم الفيديو", "פקדי וידאו"],
   "Close": ["Close", "关闭", "關閉", "關閉", "閉じる", "닫기", "Schließen", "Fermer", "Cerrar", "إغلاق", "סגירה"],
