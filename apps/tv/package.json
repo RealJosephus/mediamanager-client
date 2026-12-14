@@ -10,6 +10,10 @@
   },
   "dependencies": {
     "@exodus/bytes": "1.16.0",
+    "@formatjs/intl-displaynames": "8.0.6",
+    "@formatjs/intl-getcanonicallocales": "4.0.1",
+    "@formatjs/intl-locale": "5.6.0",
+    "@formatjs/intl-pluralrules": "7.2.1",
     "@mediamanager/app-state": "workspace:*",
     "@mediamanager/design-tokens": "workspace:*",
     "@mediamanager/host-core": "workspace:*",
