@@ -1,5 +1,5 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Children, useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { SourceCardShape } from '@mediamanager/plugin-sdk';
 import { Icon } from './icon';
 
@@ -78,6 +78,36 @@ function bindRailDrag(track: HTMLElement) {
   } };
 }
 
+function feather(element: HTMLElement) {
+  const offset = Math.abs(element.scrollLeft);
+  const hasPrev = offset >= 1, hasNext = element.scrollWidth - element.clientWidth - offset >= 1;
+  element.dataset.feather = hasPrev && hasNext ? 'both' : hasPrev ? 'start' : hasNext ? 'end' : 'none';
+  return { hasPrev, hasNext };
+}
+
+export function CatalogTabs({ children, selected }: { children: ReactNode; selected?: string }) {
+  const nav = useRef<HTMLElement>(null);
+  const count = Children.count(children);
+  useLayoutEffect(() => {
+    const element = nav.current!;
+    const update = () => feather(element);
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    for (const tab of element.children) observer.observe(tab);
+    const drag = bindRailDrag(element);
+    element.addEventListener('scroll', update, { passive: true });
+    update();
+    return () => { observer.disconnect(); element.removeEventListener('scroll', update); drag.release(); };
+  }, [count]);
+  useLayoutEffect(() => {
+    const element = nav.current!;
+    if (element.scrollWidth > element.clientWidth) {
+      element.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [selected, count]);
+  return <nav ref={nav} className="catalog-tabs rail-track">{children}</nav>;
+}
+
 export function CatalogRail({ shape, children, count }: { shape?: SourceCardShape; children: ReactNode; count: number }) {
   const t = useMessages(), track = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLButtonElement>(null), next = useRef<HTMLButtonElement>(null);
@@ -85,12 +115,9 @@ export function CatalogRail({ shape, children, count }: { shape?: SourceCardShap
   useLayoutEffect(() => {
     const element = track.current!;
     function updateEdges() {
-      const offset = Math.abs(element.scrollLeft);
-      const hasPrev = offset >= 1;
-      const hasNext = element.scrollWidth - element.clientWidth - offset >= 1;
+      const { hasPrev, hasNext } = feather(element);
       previous.current!.hidden = !hasPrev;
       next.current!.hidden = !hasNext;
-      element.dataset.feather = hasPrev && hasNext ? 'both' : hasPrev ? 'start' : hasNext ? 'end' : 'none';
     }
     function measure() {
       updateEdges();

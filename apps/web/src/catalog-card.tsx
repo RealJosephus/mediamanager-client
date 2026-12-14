@@ -82,7 +82,8 @@ export function CardButton({ entry, actions, shape, compact, resume }: {
   const duplicate = episode && [episode, t('library:episodeNumber', { episode: card.episodeNumber! })]
     .some(value => value.replace(/\s/g, '') === card.title.replace(/\s/g, ''));
   const remaining = resume ? remainingTime(card) : undefined;
-  const context = episodeOf && !duplicate ? [episode, card.title].join(' · ') :
+  const namedEpisode = episodeOf && !duplicate;
+  const context = namedEpisode ? [episode, card.title].join(' · ') :
     episode ?? year ?? (!remaining && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined);
   const unplayed = !card.played && (card.kind === 'series' || card.kind === 'season') ? card.unplayedCount : undefined;
   function show() { setError(false); setDialog('actions'); }
@@ -127,6 +128,8 @@ export function CardButton({ entry, actions, shape, compact, resume }: {
       <span className="card-caption"><bdi title={episodeOf || card.title}>{episodeOf || card.title}</bdi>
         {remaining ? <small className="resume-caption" title={[context, remaining].filter(Boolean).join(' · ')}>
           {context && <><bdi>{context}</bdi>{' · '}</>}<span>{remaining}</span>
+        </small> : namedEpisode ? <small className="episode-caption" title={String(context)}>
+          <bdi>{episode}</bdi><span> · </span><bdi>{card.title}</bdi>
         </small> : context && <small dir="auto" title={String(context)}>{context}</small>}
       </span>
       {compact && !options && <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>}

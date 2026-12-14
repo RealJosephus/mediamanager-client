@@ -1769,6 +1769,61 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
+test('narrow episode cards keep the title visible and catalog tabs scroll without switching views', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const [user, library, series, episode] = ['1', '2', '3', '4'].map(n => n.repeat(32));
+  const api = await listen(t, createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava' }, ServerId: 'tv', AccessToken: 'login' });
+    if (path === '/Users/' + user) return json({ Id: user, Configuration: {} });
+    if (path === '/UserViews') return json({ Items: [{ Id: library, Name: 'Drama', CollectionType: 'tvshows' }] });
+    if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: { homesection0: 'smalllibrarytiles' } });
+    if (path.endsWith('/Items') && url.searchParams.get('IncludeItemTypes') === 'Episode') {
+      return json({ Items: [{ Id: episode, Type: 'Episode', Name: 'The Crossing', SeriesId: series,
+        SeriesName: 'Northbound', ParentIndexNumber: 2, IndexNumber: 22 }], TotalRecordCount: 1 });
+    }
+    return json({ Items: [], TotalRecordCount: 0 });
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.setViewportSize({ width: 354, height: 760 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByLabel('Username').fill('Ava');
+  await button('Sign in').click();
+  await button('Drama').click();
+  const tabs = page.locator('.catalog-view .catalog-tabs');
+  const episodes = tabs.getByRole('button', { name: 'Episodes', exact: true });
+  await episodes.click();
+  const caption = page.locator('.catalog-grid .episode-caption');
+  await caption.waitFor();
+  const line = index => caption.locator('bdi').nth(index).boundingBox();
+  assert.deepEqual(await caption.locator('bdi').allTextContents(), ['S2E22', 'The Crossing']);
+  assert.ok((await line(1)).y < (await line(0)).y);
+  assert.ok(await caption.locator('bdi').last().evaluate(node => node.clientWidth >= node.scrollWidth));
+  const box = await tabs.boundingBox();
+  await page.mouse.move(box.x + box.width - 30, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 30, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  assert.ok(await tabs.evaluate(node => node.scrollLeft > 0));
+  assert.equal(await episodes.getAttribute('aria-pressed'), 'true');
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.waitForFunction(() => {
+    const [code, title] = document.querySelectorAll('.catalog-grid .episode-caption bdi');
+    return title && code.getBoundingClientRect().top === title.getBoundingClientRect().top;
+  });
+});
+
 test('a folder breadcrumb returns to the selected ancestor and removes deeper pages from Back', { timeout: 60000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const [user, root, year, trip, film] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
@@ -2271,6 +2326,7 @@ test('a merged music card opens the selected release and rebinds its tracks when
   await page.keyboard.press('Escape');
   assert.ok(await category.evaluate(button => button === document.activeElement));
   const homeScope = page.locator('.home-row header .media-scope .choice-trigger');
+  await homeScope.getByText('All libraries', { exact: true }).waitFor();
   await homeScope.click();
   await page.getByRole('option').filter({ hasText: 'Archive' }).click();
   await button('Records').waitFor();

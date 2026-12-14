@@ -210,8 +210,8 @@
   .sheet-handle::after { content: ""; width: 34px; height: 4px; border-radius: 2px; background: #ffffff40; }
   .category-scroll .catalog-heading { padding-block: 0; }
   .category-scroll .catalog-heading .choice-trigger { min-height: var(--tap-target); }
-  .category-scroll .catalog-tools { gap: var(--mm-space-xs); }
-  .category-scroll .catalog-tools .choice-trigger { padding-inline: var(--mm-space-sm); }
+  .category-scroll .catalog-tools { gap: clamp(0px, 12.5vw - 40px, var(--mm-space-xs)); margin-inline-end: -8px; }
+  .category-scroll .catalog-tools .choice-trigger { padding-inline: 6px; gap: var(--mm-space-xs); font-size: 13px; }
   .category-scroll .catalog-tools > span { font-size: 13px; }
   .category-scroll .catalog-tabs { margin-block-end: var(--mm-space-xs); }
   .detail-sheet { --side: max(16px, env(safe-area-inset-left), env(safe-area-inset-right), var(--host-left, 0px), var(--host-right, 0px));

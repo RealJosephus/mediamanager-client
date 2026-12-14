@@ -130,7 +130,7 @@ function HomeStrip({ row, actions, home, browse, edit }: {
       <HomeHeading title={title} edit={edit}>
         {sources.length > 1 && <ChoiceMenu<string> className="media-scope" label={t('library:sources')} hideLabel
           value={selected?.slot.slotId ?? ''} onChange={select}
-          choices={[{ value: '', label: t('library:allSources') }, ...sources.map(({ slot }) => ({
+          choices={[{ value: '', label: t('catalog:allLibraries') }, ...sources.map(({ slot }) => ({
             value: slot.slotId, label: home.sourceName(slot), badge: home.sourceName(slot, 'badge'),
             triggerLabel: home.sourceName(slot, 'badge') + ' · ' + home.sourceName(slot, 'compact'),
           }))]} />}

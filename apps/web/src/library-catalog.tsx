@@ -12,6 +12,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, type CatalogActions } from './catalog-card';
+import { CatalogTabs } from './catalog-rail';
 import { Icon } from './icon';
 import { Modal, useModal, usePullDown } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
@@ -268,20 +269,20 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       {localItems.length > 0 && <section><h2>{t('catalog:localFiles')}</h2><div className="local-search-results">{localItems.map(item =>
         <button key={item.key} className="secondary" onClick={item.open}><Icon name={localIcons[item.group]} /><bdi>{item.title}</bdi></button>)}</div></section>}
       {stored?.key === offlineKey && stored.failed.length > 0 && <p role="alert">{t('library:downloadError')} <button onClick={() => retryLocal(n => n + 1)}>{t('common:retry')}</button></p>}
-      {term && !link && <nav className="catalog-tabs">
+      {term && !link && <CatalogTabs selected={activeGroup}>
         <button aria-pressed={!activeGroup} onClick={() => choose(undefined)}>{t('catalog:all')}</button>
         {groups.map(key => <button key={key} aria-pressed={activeGroup === key} onClick={() => choose(key)}>{t(`catalog:${key}` as const)}</button>)}
-      </nav>}
+      </CatalogTabs>}
       {!term && history.length > 0 && pages.entries.length > 0 && <div className="library-nav">
         <h2>{t('catalog:recentSearch')}</h2><button className="secondary" onClick={() => void clearHistory()}>{t('catalog:clearHistory')}</button>
       </div>}
       {failed && <p role="alert">{t('library:requestError')}</p>}
     </> : <>
-      {tabs.length > 1 && !(route.type === 'library' && (route.parentId || route.filters)) && <nav className="catalog-tabs">
+      {tabs.length > 1 && !(route.type === 'library' && (route.parentId || route.filters)) && <CatalogTabs selected={tab}>
         {tabs.map(value => <button key={value} aria-pressed={tab === value} onClick={() => {
           if (tab !== value) { setTab(value); filter({}); jump(undefined); }
         }}>{sheet && route.type === 'category' && value === route.kind ? t('catalog:all') : t(`catalog:${value}` as const)}</button>)}
-      </nav>}
+      </CatalogTabs>}
       <div className="catalog-tools">
         <span>{t('catalog:shown', { count: pages.entries.length })}</span>
         {tab !== 'suggestions' && tab !== 'upcoming' && <>
