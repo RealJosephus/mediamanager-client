@@ -162,7 +162,9 @@ const server = createServer(async (req, res) => {
     const profiles = body?.DeviceProfile?.DirectPlayProfiles;
     if (!profiles?.some(profile => profile.Container.includes('mkv') && profile.VideoCodec.split(',').includes('ffv1'))) return json(400, {});
     const direct = body.EnableDirectPlay;
-    if (encoding || body.MediaSourceId !== movieId || body.MaxStreamingBitrate !== body.DeviceProfile.MaxStreamingBitrate ||
+    // The movie has no listed editions. Resolve once, then pin every retry and quality change.
+    const expectedSource = movieRevision === 0 ? undefined : movieId;
+    if (encoding || body.MediaSourceId !== expectedSource || body.MaxStreamingBitrate !== body.DeviceProfile.MaxStreamingBitrate ||
         (!direct && (body.MaxStreamingBitrate !== 720000 || !body.EnableTranscoding || body.AudioStreamIndex !== 2))) return json(400, {});
     const session = (++movieRevision).toString().padStart(32, '3');
     sessions.get(movieId).id = session;

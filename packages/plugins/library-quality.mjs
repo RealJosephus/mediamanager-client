@@ -36,6 +36,51 @@ export function matchVideoProfile(source, requestedAudio, supported, formats, pl
   return { streams, videoStream, audioStreams, audio, containers, matchedFormat, matchedDecoder, canDirectPlayLocally };
 }
 
+/** Multi-format probes often start with mov for an MP4 file. Restrict
+ * generated endpoints to containers accepted by the selected device profile.
+ * @param {string[]} containers @param {string | undefined} profile @param {unknown} path
+ */
+export function videoContainer(containers, profile, path) {
+  const allowed = profile?.toLowerCase().split(',').map(name => name.trim());
+  const matches = containers.filter(name => /^[a-z0-9][a-z0-9_-]*$/.test(name) && (!allowed || allowed.includes(name)));
+  const extension = typeof path === 'string' ? path.split(/[?#]/, 1)[0]?.match(/\.([a-z0-9_-]+)$/i)?.[1]?.toLowerCase() : undefined;
+  return matches.find(name => name === (extension === 'm4v' ? 'mp4' : extension)) ?? matches[0];
+}
+
+/** PlaybackInfo implementations with separate static, container and HLS routes.
+ * Keep these request flags and the resulting route IDs entirely inside the plugins.
+ * @param {import('../plugin-sdk/src/index.ts').SourcePrepareOptions} options
+ * @param {{ EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean } | undefined} policy
+ * @param {boolean} canPlayHls
+ */
+export function progressiveVideoPlan(options, policy, canPlayHls) {
+  const stage = options.recoveryId;
+  const locked = options.qualityId === 'original' || (!options.qualityId && options.preferredTier === 'original');
+  const allowRemux = policy?.EnablePlaybackRemuxing !== false;
+  const videoTranscoding = policy?.EnableVideoPlaybackTranscoding !== false;
+  const requestedBitrate = qualityBudget(options, videoTranscoding, canPlayHls);
+  const allowDirectPlay = stage === undefined && options.qualityId !== 'auto' && (requestedBitrate === undefined
+    || options.qualityId === undefined && options.maxBitrate === undefined && !!options.preferredTier);
+  if (stage !== undefined && (locked || !(stage === 'remux' && allowRemux || stage === 'transcode' && videoTranscoding && canPlayHls))) {
+    throw new Error('unsupported');
+  }
+  const allowDirectStream = stage !== 'transcode' && allowRemux && (allowDirectPlay || stage === 'remux' || canPlayHls);
+  const requestedSubtitle = typeof options.subtitleStreamIndex === 'number' && Number.isSafeInteger(options.subtitleStreamIndex)
+    && options.subtitleStreamIndex >= -1 ? options.subtitleStreamIndex : undefined;
+  /** @param {{ IsInfiniteStream?: boolean, LiveStreamId?: string, SupportsDirectStream?: boolean, SupportsTranscoding?: boolean }} source
+   * @param {'DirectPlay' | 'DirectStream' | 'Transcode'} method @param {boolean | undefined} protectedContent */
+  function recovery(source, method, protectedContent) {
+    if (protectedContent || source.IsInfiniteStream || source.LiveStreamId) return;
+    const alternatives = [];
+    if (!locked && method !== 'Transcode' && stage !== 'transcode') {
+      if (method === 'DirectPlay' && allowRemux && source.SupportsDirectStream === true) alternatives.push('remux');
+      if (canPlayHls && videoTranscoding && source.SupportsTranscoding === true) alternatives.push('transcode');
+    }
+    return { alternatives };
+  }
+  return { stage, videoTranscoding, requestedBitrate, requestedSubtitle, allowDirectPlay, allowDirectStream, recovery };
+}
+
 /** @type {readonly QualityOption[]} */
 const budgets = [
   { id: 'bitrate:40000000', bitrate: 40000000, label: '4K · 40 Mbps', tierHint: 'ultra', original: false },

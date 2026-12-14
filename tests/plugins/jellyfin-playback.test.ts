@@ -188,3 +188,14 @@ test('Jellyfin never escalates a user-locked original or retries an unrecognized
   await assert.rejects(client.prepare(movie, 0, [], true, { recoveryId: 'transcode', preferredTier: 'original' }), /unsupported/);
   assert.equal(calls.length, 1);
 });
+
+test('Jellyfin uses a supported copy container and the server-selected audio on an unpinned direct stream', async () => {
+  const { client } = await fixture([{ ...remux, Container: 'mov,mp4,m4a,3gp', Path: '/library/movie.mov', DefaultAudioStreamIndex: 2,
+    MediaStreams: [...file.MediaStreams, { Type: 'Audio', Codec: 'aac', Index: 2 }] }]);
+  const result = await client.prepare(movie, 0, [], true, { directVideoProfiles: [
+    { extension: 'mp4', containers: ['mp4'], videoCodecs: ['h264'], audioCodecs: ['aac'] },
+  ] });
+  const url = new URL(result.url);
+  assert.ok(url.pathname.endsWith('/stream.mp4'));
+  assert.equal(url.searchParams.get('AudioStreamIndex'), '2');
+});

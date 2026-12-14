@@ -9,6 +9,9 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
+import { connectJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
+import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery.ts';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
@@ -197,11 +200,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const [{ Result }] = await scan;
   assert.equal(Result.Status, 'Completed', Result.ErrorMessage);
   await runtime.metadata.drain();
-  async function createViewer(username, audioLanguage, transport = fetch) {
+  async function createViewer(username, audioLanguage, transport = fetch, connect = connectCatalog) {
     const password = randomUUID();
     const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
     await provision('/Users/' + user.Id + '/Configuration', { ...user.Configuration, AudioLanguagePreference: audioLanguage, PlayDefaultAudioTrack: false });
-    return connectCatalog({ address, username, password, deviceId: randomUUID(), version: '1', transport });
+    return connect({ address, username, password, deviceId: randomUUID(), version: '1', transport });
   }
   let scannedVideo;
   const catalog = await createViewer('Movie viewer', 'fra', async (input, init) => {
@@ -298,6 +301,68 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
 
     const [mkv] = (await catalog.browse(mkvTitle, 0)).entries;
     assert.equal(mkv.title, mkvTitle);
+    // Exercise the real plugin contracts against a single scan. A server may offer
+    // both a progressive copy and an HLS fallback in the same PlaybackInfo.
+    for (const [name, connect] of [['MediaManager', connectCatalog], ['Jellyfin', connectJellyfin], ['Emby', connectEmby]]) {
+      await t.test(name + ' retains a pinned MKV and second audio through playback recovery', async () => {
+        const viewer = await createViewer(name + ' recovery', 'fra', fetch, connect);
+        const emby = name === 'Emby';
+        const recovery = new PlaybackRecovery();
+        const sessions = new Set();
+        const options = { audioStreamIndex: 2, subtitleStreamIndex: -1, mediaSourceId: mkv.id };
+        const steps = emby ? ['refresh', 'remux', 'video', 'full'] : ['refresh', 'remux', 'transcode'];
+        try {
+          let stream = await viewer.prepare(mkv.id, 0, playbackTypes, true, options);
+          assert.equal(stream.playMethod, 'DirectPlay');
+          sessions.add(stream.id);
+          for (const step of steps) {
+            assert.equal(recovery.next(stream, 'media-open', true)?.kind, 'source', step);
+            await viewer.update(stream.id, 'stop', 18.5, true);
+            stream = await recovery.prepare(stream, recoveryId => {
+              assert.equal(recoveryId ?? 'refresh', step);
+              return viewer.prepare(mkv.id, 18.5, playbackTypes, true, { ...options, recoveryId });
+            }, () => false);
+            assert.ok(!sessions.has(stream.id));
+            sessions.add(stream.id);
+            assert.equal(stream.mediaSourceId, mkv.id);
+            assert.equal(stream.audioIndex, 2);
+            const url = new URL(stream.url);
+            assert.equal(url.origin, address);
+            assert.ok(url.searchParams.has(emby ? 'api_key' : 'ApiKey'));
+            if (step === 'refresh') {
+              assert.equal(stream.playMethod, 'DirectPlay');
+              const range = await fetch(url, { headers: { Range: 'bytes=64-127' } });
+              assert.equal(range.status, 206);
+              assert.deepEqual(Buffer.from(await range.arrayBuffer()), (await readFile(mkvFile)).subarray(64, 128));
+            } else if (step === 'remux' && !emby) {
+              assert.equal(stream.playMethod, 'DirectStream');
+              assert.ok(url.pathname.endsWith('/stream.mkv'));
+              assert.equal(url.searchParams.has('Static'), false);
+              assert.equal(url.searchParams.get('AudioStreamIndex'), '2');
+              const copy = await fetch(url);
+              assert.equal(copy.status, 200);
+              const pcm = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', 'pipe:0', '-map', '0:a:0', '-t', '1',
+                '-ac', '1', '-ar', '48000', '-f', 's16le', 'pipe:1'], { input: Buffer.from(await copy.arrayBuffer()) });
+              let crossings = 0;
+              for (let i = 2; i < pcm.length; i += 2) if (pcm.readInt16LE(i - 2) <= 0 && pcm.readInt16LE(i) > 0) crossings++;
+              assert.ok(Math.abs(crossings - 960) < 60, 'Expected 960 Hz from the second audio track, got ' + crossings);
+            } else {
+              assert.equal(stream.isHls, true);
+              assert.equal(url.searchParams.get('AudioStreamIndex'), '2');
+              if (emby) {
+                assert.equal(url.searchParams.get('allowVideoStreamCopy'), step === 'remux' ? null : 'false');
+                assert.equal(url.searchParams.get('allowAudioStreamCopy'), step === 'full' ? 'false' : null);
+              }
+              const master = await fetch(url);
+              assert.equal(master.status, 200);
+              assert.match(await master.text(), /^#EXTM3U/);
+            }
+          }
+          assert.equal(recovery.next(stream, 'media-open', true), undefined);
+          await viewer.update(stream.id, 'stop', 18.5, true);
+        } finally { await viewer.signOut(); }
+      });
+    }
     const transcoded = await catalog.prepare(mkv.id, 0, playbackTypes, false);
     assert.equal(transcoded.isHls, true);
     assert.equal(transcoded.extension, 'm3u8');

@@ -431,3 +431,73 @@ test('browses TV series, seasons, multi-episode ranges and next up items', async
     await catalog.signOut();
   }
 });
+
+test('MediaManager resolves an unlisted channel source and keeps it pinned through remux and HLS', async () => {
+  const item = '1'.repeat(32), user = '2'.repeat(32), sourceId = 'plugin-source-ab-01';
+  const base = 'https://library.invalid/sub/', calls: RecordedRequest[] = [];
+  let listed = false, sessions = 0;
+  const catalog = await connectCatalog({
+    address: base, username: 'viewer', password: '', deviceId: 'player', version: '1',
+    loginSnapshot: { AccessToken: 'sample', User: { Id: user } },
+    transport: async (input, init) => {
+      const url = new URL(String(input)), method = init?.method ?? 'GET';
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      calls.push({ method, url, body });
+      if (url.pathname.endsWith('/Items/' + item)) return Response.json({
+        Id: item, Name: 'Channel video', Type: 'Video', CanDownload: true, UserData: { PlaybackPositionTicks: 150000000 },
+        MediaSources: listed ? [{ Id: sourceId, Container: 'mkv' }] : [],
+      });
+      if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({
+        PlaySessionId: String(++sessions).padStart(32, 'f'), MediaSources: [{
+          Id: sourceId, Container: 'mkv', SupportsDirectPlay: true, SupportsDirectStream: true, SupportsTranscoding: true,
+          TranscodingUrl: '/Videos/' + item + '/master.m3u8?ApiKey=sample&TranscodeReasons=DirectPlayError',
+          MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0 }, { Type: 'Audio', Codec: 'aac', Index: 2 }],
+        }],
+      });
+      if (method === 'HEAD') return new Response(null, { headers: { 'X-Stream-Strip-Mode': 'server' } });
+      return new Response(null, { status: 204 });
+    },
+  });
+  const unlisted = await catalog.details(item);
+  assert.equal(unlisted.versionIdIsPlaceholder, true);
+  const original = await catalog.prepare(item, 15, [], true);
+  assert.equal(original.mediaSourceId, sourceId);
+  assert.equal(original.playMethod, 'DirectPlay');
+  assert.equal(new URL(original.url).searchParams.get('MediaSourceId'), sourceId);
+  assert.deepEqual(original.recovery?.alternatives, ['remux', 'transcode']);
+  listed = true;
+  const resolved = await catalog.details(item, sourceId);
+  assert.equal(resolved.versionId, sourceId);
+  assert.equal(resolved.position, 15);
+  assert.equal(resolved.versions[0]?.downloadable, false);
+  assert.equal(calls.some(c => c.url.pathname.endsWith('/Items/' + sourceId)), false);
+  const options = { mediaSourceId: sourceId, subtitleStreamIndex: -1, audioStreamIndex: 2 };
+  const copy = await catalog.prepare(item, 18.5, [], true, { ...options, recoveryId: 'remux' });
+  assert.equal(copy.playMethod, 'DirectStream');
+  assert.ok(!('matroskaWindows' in copy) || copy.matroskaWindows === undefined);
+  const url = new URL(copy.url);
+  assert.equal(url.pathname, '/sub/Videos/' + item + '/stream.mkv');
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    MediaSourceId: sourceId, PlaySessionId: copy.id, DeviceId: 'player', ApiKey: 'sample',
+    AudioStreamIndex: '2', SubtitleStreamIndex: '-1',
+  });
+  assert.equal(calls.filter(c => c.method === 'HEAD').length, 1);
+  assert.deepEqual(copy.recovery?.alternatives, ['transcode']);
+  await catalog.update(copy.id, 'start', 18.5, true, { audio: 2, subtitle: -1 });
+  const encoded = await catalog.prepare(item, 18.5, [], true, { ...options, recoveryId: 'transcode' });
+  assert.equal(encoded.isHls, true);
+  assert.equal(encoded.selectedQualityId, 'auto');
+  assert.deepEqual(encoded.recovery?.alternatives, []);
+  const plans = calls.filter(c => c.url.pathname.endsWith('/PlaybackInfo')).map(c => c.body!);
+  assert.deepEqual(plans.map(b => [b.MediaSourceId, b.EnableDirectPlay, b.EnableDirectStream]),
+    [[undefined, true, true], [sourceId, false, true], [sourceId, false, false]]);
+  assert.ok(plans.slice(1).every(b => b.AudioStreamIndex === 2 && b.SubtitleStreamIndex === -1 && b.StartTimeTicks === 185000000));
+  assert.equal(calls.find(c => c.url.pathname.endsWith('/Stopped'))?.body?.PlayMethod, 'DirectStream');
+  await catalog.update(encoded.id, 'stop', 18.5, true);
+  assert.deepEqual(calls.filter(c => c.method === 'DELETE').map(c => c.url.searchParams.get('playSessionId')), [copy.id, encoded.id]);
+  const locked = await catalog.prepare(item, 0, [], true, { ...options, qualityId: 'original' });
+  assert.deepEqual(locked.recovery?.alternatives, []);
+  await assert.rejects(catalog.prepare(item, 0, [], true, { ...options, qualityId: 'original', recoveryId: 'transcode' }), /unsupported/);
+  await assert.rejects(catalog.prepare(item, 0, [], true, { mediaSourceId: '../private' }), /response/);
+  await assert.rejects(catalog.prepare(item, 0, [], true, { mediaSourceId: 'pluginsourceab01' }), /unsupported/);
+});

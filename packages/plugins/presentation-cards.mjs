@@ -35,7 +35,7 @@ export function checkedId(id) {
 }
 /** @param {unknown} value */
 export function key(value) {
-  return typeof value === 'string' && /^[a-f\d-]{32,36}$/i.test(value) ? value.replaceAll('-', '').toLowerCase() : value;
+  return typeof value === 'string' && /^(?:[a-f\d]{32}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i.test(value) ? value.replaceAll('-', '').toLowerCase() : value;
 }
 /** @param {Row} row @param {unknown} list */
 export function included(row, list) {

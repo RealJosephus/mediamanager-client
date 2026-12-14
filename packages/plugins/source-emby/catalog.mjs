@@ -1,9 +1,10 @@
 // @ts-check
+import { key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
 import { episodeOrder, videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
-import { buildQualities, matchVideoProfile, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
+import { buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
@@ -141,10 +142,10 @@ function isOriginalStream(url, root, itemId, sourceId) {
   const base = new URL(root);
   if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) return false;
   const [videos, item, stream, ...rest] = url.pathname.slice(base.pathname.length).split('/');
-  if (videos?.toLowerCase() !== 'videos' || item !== encodeURIComponent(itemId) || rest.length ||
+  if (videos?.toLowerCase() !== 'videos' || sourceKey(item) !== sourceKey(encodeURIComponent(itemId)) || rest.length ||
     !/^(?:stream|original)(?:\.[a-z0-9_-]+)?$/i.test(stream ?? '')) return false;
   for (const [key, value] of url.searchParams) {
-    if (/^mediasourceid$/i.test(key) && value !== sourceId) return false;
+    if (/^mediasourceid$/i.test(key) && sourceKey(value) !== sourceKey(sourceId)) return false;
     if (/^static$/i.test(key) && !/^true$/i.test(value)) return false;
   }
   return true;
@@ -315,9 +316,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
   }
 
   /** @param {string} itemId @param {{Id: string, ETag?: string, LiveStreamId?: string}} source
-   * @param {string[]} containers */
-  function staticVideoUrl(itemId, source, containers) {
-    const container = containers.find(name => /^[a-z0-9][a-z0-9_-]*$/.test(name));
+   * @param {string | undefined} container */
+  function staticVideoUrl(itemId, source, container) {
     const extension = container === 'm4v' ? 'mp4' : container;
     const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream' + (extension ? '.' + extension : ''), root);
     url.search = new URLSearchParams({ Static: 'true', mediaSourceId: source.Id, deviceId, api_key: token }).toString();
@@ -923,7 +923,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
         const candidates = [];
         for (const source of result.MediaSources) {
           if (!isSafePathSegment(source?.Id) || source.RequiresOpening || source.IsPlaceHolder ||
-            (options.mediaSourceId !== undefined && source.Id !== options.mediaSourceId)) continue;
+            (options.mediaSourceId !== undefined && sourceKey(source.Id) !== sourceKey(options.mediaSourceId))) continue;
           const profile = matchVideoProfile(source, requestedAudio, supported, formats, useDecoder ? playbackDecoders : []);
           const streamUrl = typeof source.StreamUrl === 'string' ? source.StreamUrl.trim() : '';
           const directUrl = source.SupportsDirectStream === true && typeof source.DirectStreamUrl === 'string'
@@ -1028,7 +1028,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
           const directStream = source.SupportsDirectStream === true;
           const url = supplied
             ? authenticatePlayback(playbackAddress(supplied, root, resolveEmbyUrl), root, 'api_key', token)
-            : directStream ? staticVideoUrl(itemId, source, containers)
+            : directStream ? staticVideoUrl(itemId, source, videoContainer(containers, matchedFormat?.container ?? matchedDecoder?.Container, source.Path))
               : directStreamUrl('Videos', itemId, source.Id, result.PlaySessionId);
           const externalSubtitles = collectExternalSubtitles(Boolean(!playlist && !streamUrl && matchedDecoder && !matchedFormat));
           const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);

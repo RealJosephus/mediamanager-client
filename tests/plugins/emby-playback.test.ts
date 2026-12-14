@@ -166,3 +166,17 @@ test('Emby honors server copy exclusions, policy, selected quality and stream pr
   const live = await fixture([{ ...file, ...hls, IsInfiniteStream: true }]);
   assert.equal((await live.client.prepare(movie, 0, [], true)).recovery, undefined);
 });
+
+test('Emby retains MOV originals and normalizes GUIDs only for matching supplied original routes', async () => {
+  for (const [fileName, extension] of [['film.mp4', 'mp4'], ['film.mov', 'mov'], ['film.m4v', 'mp4']]) {
+    const { client } = await fixture([{ ...file, Container: 'mov,mp4,m4a,3gp', Path: '/library/' + fileName }]);
+    assert.equal(new URL((await client.prepare(movie, 0, [], true)).url).pathname, '/prefix/emby/Videos/123/stream.' + extension);
+  }
+  const compact = 'a'.repeat(32), dashed = 'AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA';
+  const path = '/Videos/' + compact + '/stream.mkv?Static=true&MediaSourceId=' + compact + '&api_key=TESTKEY&Tag=a%2bb';
+  const { client } = await fixture([{ ...file, Id: dashed, DirectStreamUrl: path }]);
+  const prepared = await client.prepare(dashed, 0, [], true, { mediaSourceId: compact });
+  assert.equal(prepared.playMethod, 'DirectPlay');
+  assert.equal(prepared.url, root + path.slice(1));
+  assert.equal(prepared.mediaSourceId, dashed);
+});

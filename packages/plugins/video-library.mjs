@@ -244,7 +244,7 @@ export function videoLibrary(options) {
       const streams = Array.isArray(source.MediaStreams) && source.MediaStreams.length ? source : row ?? source;
       /** @type {Edition} */
       const version = { id, name: value.spoilerHidden ? value.title : label(source.Name) ?? value.title, duration, position: (position ?? 0) / 10000000,
-        positionKnown: position !== undefined, downloadable: native && row?.CanDownload === true && policy.EnableContentDownloading !== false,
+        positionKnown: position !== undefined, downloadable: native && isId(id) && row?.CanDownload === true && policy.EnableContentDownloading !== false,
         chapters: options.chapters(source.Chapters ?? row?.Chapters, duration)
           .map(chapter => value.spoilerHidden ? { start: chapter.start, title: '' } : chapter), container: label(source.Container ?? row?.Container),
         bitrate: count(source.Bitrate), partCount: count(source.PartCount ?? row?.PartCount ?? item.PartCount), ...summary(streams) };
@@ -275,7 +275,7 @@ export function videoLibrary(options) {
     } else if (!value.spoilerHidden && !variant) timelinePreview = options.preview(row?.Trickplay ?? item.Trickplay, value.id, id, String(root), options.token());
     return { ...value, ...metadata(item, value, root), ...options.spatial(source, row ?? (sources.length === 1 ? item : undefined)),
       type: value.kind === 'episode' ? 'episode' : 'movie', versionId: id, duration, position, positionKnown,
-      ...(!native && unlisted && selectedVersionId === undefined ? { versionIdIsPlaceholder: true } : {}),
+      ...(unlisted && selectedVersionId === undefined ? { versionIdIsPlaceholder: true } : {}),
       chapters, segments, timelinePreview, playbackSettings: playbackSettings(model?.settings), versions: candidates.map(entry => entry === active && segments
         ? { ...entry.version, segments } : entry.version) };
   }

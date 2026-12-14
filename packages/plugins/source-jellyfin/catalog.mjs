@@ -1,9 +1,9 @@
 // @ts-check
 import { devicePlayback } from '../device-playback.mjs';
-import { validId as validSourceId } from '../presentation-cards.mjs';
+import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { episodeOrder, videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
-import { buildQualities, matchVideoProfile, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
+import { buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
@@ -199,7 +199,7 @@ function readMediaSegments(payload, duration) {
  */
 function readTrickplay(data, itemId, version, root, token) {
   if (!data || typeof data !== 'object') return;
-  const set = Object.entries(data).find(([id]) => sameId(id, version))?.[1];
+  const set = Object.entries(data).find(([id]) => sourceKey(id) === sourceKey(version))?.[1];
   if (!set || typeof set !== 'object') return;
   const variants = Object.entries(set).flatMap(([key, info]) => {
     const width = Number(key), height = info?.Height, columns = info?.TileWidth, rows = info?.TileHeight;
@@ -786,16 +786,9 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
         if (policy?.EnableMediaPlayback === false || /^0+$/.test(userId.replace(/-/g, ''))) throw new Error('forbidden');
-        const videoTranscoding = policy?.EnableVideoPlaybackTranscoding !== false;
-        const requestedBitrate = qualityBudget(options, videoTranscoding, supported.includes(hlsMime) || useDecoder);
-        const stage = options.recoveryId;
-        const locked = options.qualityId === 'original' || (!options.qualityId && options.preferredTier === 'original');
-        const allowRemux = policy?.EnablePlaybackRemuxing !== false;
-        if (stage !== undefined && (locked || !(stage === 'remux' && allowRemux || stage === 'transcode' && videoTranscoding))) {
-          throw new Error('unsupported');
-        }
-        const requestedSubtitle = typeof options.subtitleStreamIndex === 'number' && Number.isSafeInteger(options.subtitleStreamIndex)
-          && options.subtitleStreamIndex >= -1 ? options.subtitleStreamIndex : undefined;
+        const canPlayHls = supported.includes(hlsMime) || useDecoder;
+        const { stage, videoTranscoding, requestedBitrate, requestedSubtitle, allowDirectPlay, allowDirectStream, recovery } =
+          progressiveVideoPlan(options, policy, canPlayHls);
         const requestedAudio = typeof options?.audioStreamIndex === 'number' && Number.isSafeInteger(options.audioStreamIndex) && options.audioStreamIndex >= 0
           ? options.audioStreamIndex : undefined;
         if (!guid.test(itemId) || (options.mediaSourceId !== undefined && !validSourceId(options.mediaSourceId))) throw new Error('response');
@@ -815,18 +808,15 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         if (useDecoder) for (const { Type, Container, VideoCodec, AudioCodec } of playbackDecoders) {
           DirectPlayProfiles.push({ Type, Container, VideoCodec, AudioCodec });
         }
-        const canPlayHls = supported.includes(hlsMime) || useDecoder;
         if (!DirectPlayProfiles.length && !canPlayHls) throw new Error('unsupported');
         const maxBitrate = requestedBitrate ?? 2147483647;
-        const allowDirectPlay = stage === undefined && options.qualityId !== 'auto' && (requestedBitrate === undefined
-          || options.qualityId === undefined && options.maxBitrate === undefined && !!options.preferredTier);
         const result = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', {
           method: 'POST',
           body: JSON.stringify({
             UserId: userId, MediaSourceId: requestedSourceId, StartTimeTicks: ticks(position),
             AudioStreamIndex: requestedAudio, SubtitleStreamIndex: requestedSubtitle,
             MaxStreamingBitrate: maxBitrate, EnableDirectPlay: allowDirectPlay,
-            EnableDirectStream: stage !== 'transcode' && (canPlayHls || (allowDirectPlay || stage === 'remux') && DirectPlayProfiles.length > 0),
+            EnableDirectStream: allowDirectStream,
             EnableTranscoding: canPlayHls,
             DeviceProfile: {
               MaxStreamingBitrate: maxBitrate, DirectPlayProfiles,
@@ -891,16 +881,6 @@ export async function connectJellyfin({ address, username, password, deviceId, c
           return external.sort((a, b) => a.index - b.index);
         }
         const metadata = videoMetadata(source);
-        /** @param {'DirectPlay' | 'DirectStream' | 'Transcode'} method */
-        function recovery(method) {
-          if (metadata.protectedContent || source.IsInfiniteStream || source.LiveStreamId) return;
-          const alternatives = [];
-          if (!locked && method !== 'Transcode' && stage !== 'transcode') {
-            if (method === 'DirectPlay' && allowRemux && source.SupportsDirectStream === true) alternatives.push('remux');
-            if (canPlayHls && videoTranscoding && source.SupportsTranscoding === true) alternatives.push('transcode');
-          }
-          return { alternatives };
-        }
         const audioIndices = embeddedIndices('Audio');
         const embeddedSubtitleIndices = embeddedIndices('Subtitle');
         const { tracks: externalTracks } = metadata.protectedContent || source.IsInfiniteStream
@@ -917,10 +897,10 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         const playlist = !!http && (/\.m3u8$/i.test(http.pathname) || containers.some(c => c === 'hls' || c === 'm3u8')
           || !containers.length && !/\.[a-z0-9]{2,5}$/i.test(http.pathname));
         const direct = allowDirectPlay && source.SupportsDirectPlay === true && (playlist ? canPlayHls : canDirectPlayLocally);
-        const container = containers.find(name => /^[a-z0-9][a-z0-9_-]*$/.test(name));
+        const container = videoContainer(containers, matchedFormat?.container ?? matchedDecoder?.Container, source.Path);
         // The container endpoint is a remux request. Static=true would
         // instead return the original file and bypass the negotiated remux.
-        const remux = !direct && (allowDirectPlay || stage === 'remux') && source.SupportsDirectStream === true && !!container && canDirectPlayLocally;
+        const remux = !direct && allowDirectStream && (allowDirectPlay || stage === 'remux') && source.SupportsDirectStream === true && !!container && canDirectPlayLocally;
         if (direct || remux) {
           const externalSubtitles = collectExternalSubtitles(Boolean(!playlist && !remux && matchedDecoder && !matchedFormat));
           const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
@@ -933,13 +913,14 @@ export async function connectJellyfin({ address, username, password, deviceId, c
             url.searchParams.set('MediaSourceId', source.Id);
             url.searchParams.set('DeviceId', deviceId);
             url.searchParams.set('PlaySessionId', playback.id);
-            if (remux && requestedAudio !== undefined) url.searchParams.set('AudioStreamIndex', String(requestedAudio));
+            const selectedAudio = requestedAudio ?? audioIndex;
+            if (remux && selectedAudio !== undefined) url.searchParams.set('AudioStreamIndex', String(selectedAudio));
             if (remux && requestedSubtitle !== undefined) url.searchParams.set('SubtitleStreamIndex', String(requestedSubtitle));
             url.searchParams.set('ApiKey', token);
           }
           return {
             ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
-            recovery: recovery(playback.playMethod),
+            recovery: recovery(source, playback.playMethod, metadata.protectedContent),
             ...(direct && !http && options.supportsMatroskaWindows === true && matchedDecoder?.extension === 'mkv' && !matchedFormat
               && containers.some(value => value === 'mkv' || value === 'matroska') && !source.IsInfiniteStream
               && !metadata.protectedContent && audioIndices.length > 1 && audioIndex !== undefined
@@ -980,7 +961,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
           position, paused: false, tracks: { audio: requestedAudio ?? audioIndex } };
         return {
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
-          recovery: recovery(playback.playMethod),
+          recovery: recovery(source, playback.playMethod, metadata.protectedContent),
           contentType, extension,
           hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
           audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
