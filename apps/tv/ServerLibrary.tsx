@@ -192,7 +192,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const group = syncState?.group, groupPlaying = !!syncState?.playback;
   const groupLabel = group ? t('library:groupStatus', { name: group.name, count: group.participants.length })
     : sync.canRejoin ? t('library:groupRejoin') : syncState?.rejoinId ? t('library:groupDisconnected') : undefined;
-  const sourceSlot = originSlots.find(slot => slot.slotId === (scope || overview?.activeSlotId)) ?? originSlots[0];
+  const sourceSlot = overview?.landing === 'discovery' ? undefined :
+    originSlots.find(slot => slot.slotId === (scope || overview?.activeSlotId)) ?? originSlots[0];
   const home = useLibraryHome(hub, overview ?? { slots: [], unavailable: [], merged: false },
     { television: true, locale: locales.uiLocale }, String(revision));
   const lists = useListNavigation(home);
@@ -229,8 +230,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       return { next, entries: entries.map(entry => ({ key: `${slotId}:${entry.id}`, id: entry.id, kind: 'episode',
         title: `${entry.seriesName} · ${entry.title}`, slotId: slotId || undefined })) };
     }
-    if (!slotId && kind !== 'resume') {
-      const result = await target.browseMerged(kind, term, { offset });
+    if ((!slotId || overview?.landing === 'discovery') && kind !== 'resume') {
+      const result = await target.browseMerged(kind, term, { offset, discoverySlotId: slotId || undefined });
       return { next: result.nextOffset, entries: result.entries.map(entry => ({ key: entry.key, id: entry.targetItemId,
         kind: entry.domain, title: entry.title, slotId: entry.targetSlotId, poster: entry.posterUrl, merged: entry })) };
     }
@@ -304,7 +305,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   function applySlots([saved, registered, watch]: Awaited<ReturnType<typeof refreshSlots>>) {
     setSlots(saved.slots); setPlugins(registered); setDestinations(watch);
     setOverview(saved);
-    setScope(saved.merged || saved.landing !== 'home' ? '' : saved.activeSlotId ?? '');
+    setScope(saved.merged || saved.landing === 'administration' ? '' : saved.activeSlotId ?? '');
+    if (saved.landing === 'discovery' && (shelf === 'resume' || shelf === 'next')) {
+      setShelf('movie'); setSearch(''); setQuery('');
+    }
     setLegacy(saved.landing === 'discovery');
     navigate({ path: [] });
     setCatalog(undefined);
@@ -873,7 +877,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         {slots.map((slot, index) => <View key={slot.slotId} className="gap-2 rounded-xl bg-stage p-4 border border-[#262628]">
           <Text className="text-ink text-xl font-semibold">{slot.serverName}{slot.username ? ` · ${slot.username}` : ''}</Text>
           <View className="flex-row flex-wrap gap-2">
-            {slot.playable && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
+            {!slot.isApiKeyAdmin && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
               press={() => changeScope(slot.slotId)} />}
             {slot.enabled && slot.capabilities.includes('devicePlayback') && !overview?.unavailable.includes(slot.slotId) &&
               <Action label={localText('library:receive')} icon="tv" disabled={busy || !!group}
@@ -903,7 +907,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
                 press={() => void run(() => hub.setWatchSyncDestination(slot.slotId, candidate.slotId), setDestinations)} />)}</View>
           </View>)}
         </View>)}
-        {slots.filter(slot => slot.playable && !slot.isApiKeyAdmin).length > 1 && <Action label={t('library:allSources')} checked={!scope} press={() => changeScope('')} />}
+        {slots.filter(slot => !slot.isApiKeyAdmin).length > 1 && <Action label={t('library:allSources')} checked={!scope} press={() => changeScope('')} />}
         <Text className="text-ink text-xl font-semibold">{t('library:addSource')}</Text>
         {!plugins.some(plugin => plugin.enabled) && <Text className="text-secondary text-lg">{t('library:noEnabledPlugins')}</Text>}
         {plugins.map(plugin => <View key={plugin.id} className="flex-row gap-3">

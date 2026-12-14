@@ -1259,10 +1259,13 @@ export function createLibraryHub(
       const preferredSlotId = personal.find(slot => slot.slotId === preferred)?.slotId ?? personal[0]?.slotId;
       const selected = personal.find(slot => slot.slotId === (selectedId ?? activeSlotId)) ?? personal[0];
       const discovery = slots.filter(slot => !slot.isApiKeyAdmin && !slot.playable);
-      const landing = personal.length ? 'home' : discovery.length ? 'discovery' : slots.length ? 'administration' : 'welcome';
-      return { slots, unavailable, preferredSlotId, activeSlotId: selected?.slotId ?? discovery[0]?.slotId ?? slots[0]?.slotId,
+      const merged = personal.length + discovery.length > 1 && scope !== 'single';
+      const catalog = !merged ? discovery.find(slot => slot.slotId === (selectedId ?? activeSlotId)) : undefined;
+      const active = catalog ?? selected ?? discovery[0];
+      const landing = active ? active.playable ? 'home' : 'discovery' : slots.length ? 'administration' : 'welcome';
+      return { slots, unavailable, preferredSlotId, activeSlotId: active?.slotId ?? slots[0]?.slotId,
         ...protectedSlots.size && { locked: [...locked.keys()], protectedSlots: [...protectedSlots] },
-        merged: personal.length > 1 && scope !== 'single', landing } as const;
+        merged, landing } as const;
     },
     async listSlots(): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
       return { slots: orderedSlots(), activeSlotId };
@@ -1835,13 +1838,18 @@ export function createLibraryHub(
     async browseMerged(
       domain: 'movie' | 'series',
       search = '',
-      browseOptions: { excludeUnreleased?: boolean; nowMs?: number; offset?: number } = {},
+      browseOptions: { excludeUnreleased?: boolean; nowMs?: number; offset?: number; discoverySlotId?: string } = {},
     ): Promise<MergedBrowseResult> {
       const enabledRuntimes = priorityOrder
         .map(id => runtimes.get(id))
         .filter((runtime): runtime is SlotRuntime => Boolean(runtime && runtime.slot.enabled));
       if (!enabledRuntimes.length) throw new Error('unauthorized');
-      const activeRuntimes = enabledRuntimes.filter(runtime => !runtime.slot.isApiKeyAdmin);
+      // An explicitly selected discovery source supplies only its own cards.
+      // Playback lookups remain deferred until a user opens a specific title.
+      const { discoverySlotId } = browseOptions;
+      const activeRuntimes = enabledRuntimes.filter(({ slot }) => !slot.isApiKeyAdmin &&
+        (discoverySlotId === undefined || !slot.playable && slot.slotId === discoverySlotId));
+      if (discoverySlotId !== undefined && !activeRuntimes.length) throw new Error('unavailable');
 
       const offset = typeof browseOptions.offset === 'number' && Number.isFinite(browseOptions.offset) && browseOptions.offset >= 0
         ? Math.floor(browseOptions.offset) : 0;

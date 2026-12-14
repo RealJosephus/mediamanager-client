@@ -107,8 +107,8 @@ export function ClientSettingsModal({
   const [trackSyncNotice, setTrackSyncNotice] = useState('');
   const [trackSyncBusy, setTrackSyncBusy] = useState(false);
 
-  const personal = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
-  const hasMultipleSlots = personal.length > 1;
+  const catalogs = slots.filter(slot => !slot.isApiKeyAdmin);
+  const hasMultipleSlots = catalogs.length > 1;
   const adminSlots = slots.filter(slot => !unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin'));
   const preferredAccount = home.accounts.find(acc => acc.slot.slotId === preferredSlotId) ?? home.accounts[0];
 
@@ -224,7 +224,7 @@ export function ClientSettingsModal({
                     disabled={busy}
                     choices={[
                       { value: '__merged__', label: t('library:allSources') },
-                      ...slots.filter(slot => slot.playable).map(slot => ({ value: slot.slotId, label: slot.serverName })),
+                      ...catalogs.map(slot => ({ value: slot.slotId, label: slot.serverName })),
                     ]}
                     onChange={onChangeScope}
                   />

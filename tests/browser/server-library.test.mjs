@@ -1696,6 +1696,66 @@ test('a folder breadcrumb returns to the selected ancestor and removes deeper pa
   assert.equal(await entry('2025').count(), 0);
 });
 
+test('one personal account can combine a discovery catalog or browse it in isolation across reloads', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const user = 'a'.repeat(32), reads = [];
+  const discovery = { id: 88, title: 'The lagoon', release_date: '2021-01-02', overview: 'A marine expedition.' };
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const url = new URL(req.url, 'http://localhost');
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava' }, AccessToken: 'account' });
+    if (url.pathname === '/metadata/discover/movie') return json({ total_pages: 1, results: [discovery] });
+    if (url.pathname === '/metadata/movie/88') return json(discovery);
+    if (url.pathname === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Movie') {
+      reads.push(url.searchParams.get('SearchTerm'));
+      return json({ Items: [{ Id: 'b'.repeat(32), Name: 'Family album', Type: 'Movie', ProviderIds: { Tmdb: '731' } }], TotalRecordCount: 1 });
+    }
+    return res.writeHead(404).end();
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const cards = page.locator('.mm-discovery-card');
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByLabel('Username').fill('Ava');
+  await button('Sign in').click();
+  await button('Sources (1)').click();
+  const provider = 'TMDB Metadata Discovery · Metadata only';
+  await page.getByRole('switch', { name: provider, exact: true }).click();
+  await button('Add source').click();
+  const login = page.locator('.server-login');
+  await login.getByRole('button', { name: /^Source plugin/ }).click();
+  await page.getByRole('option', { name: provider, exact: true }).click();
+  await login.getByLabel(/TMDB API key/).fill('catalog-key');
+  await login.getByLabel('API base URL (optional)').fill(api + '/metadata');
+  await login.getByRole('button', { name: 'Add source', exact: true }).click();
+  await button('Library').click();
+  await button('All movies').click();
+  await cards.filter({ hasText: discovery.title }).waitFor();
+  await cards.filter({ hasText: 'Family album' }).waitFor();
+  const before = reads.length;
+  await button('Sources (2)').click();
+  await button('Active source All sources').click();
+  await page.getByRole('option', { name: 'TMDB', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Search movies' }).waitFor();
+  await cards.filter({ hasText: 'Family album' }).waitFor({ state: 'detached' });
+  await cards.filter({ hasText: discovery.title }).waitFor();
+  await page.reload();
+  await cards.filter({ hasText: discovery.title }).waitFor();
+  assert.equal(await cards.count(), 1);
+  assert.equal(reads.length, before);
+  await cards.first().click();
+  await page.getByText(discovery.overview, { exact: true }).waitFor();
+  assert.deepEqual(reads.slice(before), [discovery.title]);
+});
+
 test('changes the server for a merged series before selecting an episode', async t => {
   const player = await listen(t, await createPlayerServer());
   const series = '1'.repeat(32);

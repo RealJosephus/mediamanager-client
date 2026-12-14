@@ -221,8 +221,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     onClick={sync.resume}><Icon name="people" /><bdi>{groupLabel}</bdi></button>;
   const accountLabel = activeSlot?.username || activeSlot?.serverName || null;
   const mediaSlots = slots.filter(slot => !slot.isApiKeyAdmin);
-  const personal = mediaSlots.filter(slot => slot.playable);
-  const hasMultipleSlots = personal.length > 1;
+  const hasMultipleSlots = mediaSlots.length > 1;
   const home = useLibraryHome(source.current?.home, { slots, activeSlotId, preferredSlotId, merged: mergedMode, unavailable, locked: locks.locked },
     { locale, television: false }, String(revision));
   const lists = useListNavigation(home);
@@ -263,9 +262,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setDraft(''); setSearch(''); setSeriesDraft(''); setSeriesSearch(''); setBookDraft(''); setBookSearch('');
     selected.current = null; selectedSeries.current = null;
   }
-  const hasMetadataOnly = mediaSlots.length === 1 && !mediaSlots[0]?.playable;
-  const effectiveMerged = mergedMode && hasMultipleSlots && (section === 'movies' || section === 'shows');
-  const mergedView = effectiveMerged || (hasMetadataOnly && (section === 'movies' || section === 'shows'));
+  const discoverySlotId = !mergedMode && activeSlot && !activeSlot.playable && !activeSlot.isApiKeyAdmin ? activeSlot.slotId : undefined;
+  const discovery = mediaSlots.length > 0 && (!!discoverySlotId || !mediaSlots.some(slot => slot.playable));
+  const mergedView = (mergedMode || discovery) && (section === 'movies' || section === 'shows');
   const scopedSlotId = (section === 'books' ? bookPage?.slotId : section === 'shows' ? series?.slotId : undefined) ?? activeSlotId;
   const showId = series?.id;
   const visibleRows = (mergedView ? mergedPage : section === 'shows' ? seriesPage : section === 'books' ? bookPage
@@ -333,9 +332,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         if (saved.landing === 'administration') {
           setSourcesOpen(true);
           if (saved.slots.length === 1 && !saved.unavailable.length) setAdminSlotId(saved.slots[0]?.slotId);
-        } else if (saved.landing === 'discovery') {
-          const result = await worker.call('browseMerged', 'movie');
-          if (active && request === revision) { setSection('movies'); setMergedPage(result); }
         }
       } catch (reason) {
         if (active && revision === request) setError(reason instanceof Error && reason.message === 'unauthorized'
@@ -398,7 +394,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         const warnings = new Set<string>();
         let totalCountKnown = true;
         const result = await refreshVisiblePages(async offset => {
-          const page = await worker.call('browseMerged', domain, domain === 'series' ? seriesSearch : search, { offset });
+          const page = await worker.call('browseMerged', domain, domain === 'series' ? seriesSearch : search, { offset, discoverySlotId });
           for (const warning of page.warnings) warnings.add(warning);
           totalCountKnown &&= page.totalCountKnown;
           return { entries: page.entries, next: page.nextOffset };
@@ -435,7 +431,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     }, 350);
     return () => { active = false; clearTimeout(timer); };
   }, [foreground, visible, busy, movie, book, photosOpen, liveOpen, musicOpen, groupSlotId, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
-    search, seriesSearch, bookSearch, visibleRows, mergedMode, activeSlotId]);
+    search, seriesSearch, bookSearch, visibleRows, mergedMode, activeSlotId, discoverySlotId]);
 
 
   useEffect(() => {
@@ -565,11 +561,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         await active.writePreference('view_scope', 'single');
       }
       const list = await active.call('connectionOverview');
-      const discovery = list.landing === 'discovery' ? await active.call('browseMerged', 'movie', '') : undefined;
-      return { created, list, discovery };
+      return { created, list };
     }, result => {
       if (!result) return;
-      const { created, list, discovery } = result;
+      const { created, list } = result;
       resetForm();
       setAddingSource(false);
       setSourcesOpen(created.isApiKeyAdmin);
@@ -577,13 +572,18 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       setRevision(value => value + 1);
       returnHome();
       if (created.isApiKeyAdmin) { setAdminSlotId(created.slotId); return; }
-      if (discovery) { setSection('movies'); setMergedPage(discovery); }
     });
   }
 
+  // Restore, reconnect, removal and the scope picker can all land on a
+  // discovery catalog. It has no personal home feed to render.
+  useEffect(() => {
+    if (foreground && discovery && section === 'home' && !busy && !error) browseMovies('', 0, false);
+  }, [foreground, discovery, discoverySlotId, section, busy, error]);
+
   function browseMovies(query: string, offset = 0, resumeList = section === 'resume', targetSlotId = activeSlotId, useMerged = mergedMode) {
-    if (!resumeList && (useMerged && hasMultipleSlots || hasMetadataOnly)) {
-      void run(active => active.call('browseMerged', 'movie', query, { offset }), result => {
+    if (!resumeList && (useMerged && hasMultipleSlots || discovery)) {
+      void run(active => active.call('browseMerged', 'movie', query, { offset, discoverySlotId }), result => {
         setSearch(query); setSection('movies');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
         setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
@@ -613,8 +613,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }
 
   function browseShows(query: string, offset = 0, targetSlotId = activeSlotId, useMerged = mergedMode) {
-    if (useMerged && hasMultipleSlots || hasMetadataOnly) {
-      void run(active => active.call('browseMerged', 'series', query, { offset }), result => {
+    if (useMerged && hasMultipleSlots || discovery) {
+      void run(active => active.call('browseMerged', 'series', query, { offset, discoverySlotId }), result => {
         setSeriesSearch(query); setSection('shows');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
         setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
@@ -897,7 +897,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const backKey: LibraryMessage = (trail.at(-1)?.movie && !series || section === 'home' && !series) ? 'library:musicBack' : series ? 'library:backToEpisodes'
     : section === 'nextUp' ? 'library:backToNextUp' : 'library:back';
   const detailEpisodeCode = movie && movie.type === 'episode' ? formatEpisodeTag(t, movie) : '';
-  const hasPlayableSlot = slots.some(slot => slot.playable);
+  const hasPlayableSlot = !discovery && mediaSlots.some(slot => slot.playable);
   const accessible = mediaSlots.filter(slot => !profile.isLocked(slot.slotId));
   const readerSlots = accessible.filter(slot => slot.playable && slot.capabilities.includes('reader'));
   const photoSlots = accessible.filter(slot => slot.playable && slot.capabilities.includes('photos'));
@@ -906,7 +906,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const download = movie && downloadSlots.some(slot => slot.slotId === movie.slotId) ? downloadableEdition(movie) : undefined;
   const liveSlots = accessible.filter(slot => slot.playable && slot.capabilities.includes('liveTvDvr'));
   const musicSlots = accessible.filter(slot => slot.enabled && slot.playable && slot.capabilities.includes('music'));
-  const showMergedList = Boolean(mergedPage && (effectiveMerged || (!hasPlayableSlot && (section === 'movies' || section === 'shows'))));
+  const showMergedList = !!mergedPage && mergedView;
 
   const pluginTogglePanel = plugins.length > 0 && <section className="sources-panel" aria-label={t('library:installedPlugins')}>
     <strong>{t('library:installedPlugins')}</strong>

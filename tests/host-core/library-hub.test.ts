@@ -696,7 +696,7 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   const mmPlaybackCalls: string[] = [];
   const jfPlaybackCalls: string[] = [];
   const jfAuthHeaders: string[] = [];
-  let hiddenSearches = 0, discoveryReads = 0;
+  let hiddenSearches = 0, discoveryReads = 0, personalReads = 0;
   let jfLoggedOut = false;
 
   const mmUrl = await listen(t, createServer(async (req, res) => {
@@ -708,6 +708,7 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
       return;
     }
     if (url.pathname === `/Users/${mmUser}/Items`) {
+      personalReads++;
       const term = url.searchParams.get('SearchTerm') ?? '';
       const all: { Id: string; Type: string; Name: string; ProductionYear: number; PremiereDate: string; ProviderIds: { Tmdb: string; Imdb?: string } }[] = [
         { Id: mmMovie, Type: 'Movie', Name: 'Blade Runner (NAS Cut)', ProductionYear: 1982, PremiereDate: '1982-06-25T00:00:00Z', ProviderIds: { Tmdb: '78', Imdb: 'tt0083658' } },
@@ -908,6 +909,31 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   assert.ok(!(await mediaStore.findCatalog('movie', { tmdb: '78' }, Date.now())).some(row => row.slotId === jfSlot.slotId));
   assert.equal(jfLoggedOut, true);
   assert.equal(remaining.slots.length, 2);
+  // One playable server plus one discovery catalog still has two list scopes.
+  assert.equal((await hub.connectionOverview()).merged, true);
+  await hub.selectSlot(metaSlot.slotId);
+  await hub.writePreference('view_scope', 'single');
+  const standalone = await hub.connectionOverview();
+  assert.equal(standalone.activeSlotId, metaSlot.slotId);
+  assert.equal(standalone.landing, 'discovery');
+  assert.equal(standalone.merged, false);
+  const before = personalReads;
+  const isolated = await hub.browseMerged('movie', '', { discoverySlotId: metaSlot.slotId, nowMs });
+  assert.deepEqual(isolated.entries.map(entry => entry.title), ['Hidden Gem', 'Blade Runner (Official Metadata)']);
+  assert.ok(isolated.entries.every(entry => entry.metadataOnlyFallback && entry.cardSlotId === metaSlot.slotId));
+  await assert.rejects(hub.browseMerged('movie', '', { discoverySlotId: mmSlot.slotId }), /unavailable/);
+  await assert.rejects(hub.browseMerged('movie', '', { discoverySlotId: jfSlot.slotId }), /unavailable/);
+  assert.equal(personalReads, before);
+  assert.equal((await hub.resolveMergedEntry(isolated.entries[0]!)).targetSlotId, mmSlot.slotId);
+  await hub.writePreference('view_scope', 'all');
+  const combined = await hub.connectionOverview();
+  assert.equal(combined.merged, true);
+  assert.equal(combined.activeSlotId, mmSlot.slotId);
+  assert.equal(combined.landing, 'home');
+  await hub.selectSlot(mmSlot.slotId);
+  await hub.writePreference('view_scope', 'single');
+  assert.equal((await hub.connectionOverview()).merged, false);
+  assert.equal((await hub.connectionOverview()).landing, 'home');
   await hub.signOut();
 });
 

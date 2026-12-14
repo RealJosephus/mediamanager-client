@@ -87,7 +87,7 @@ export function BrandScopeCapsule({
   const shell = useShellActions();
   const [open, setOpen] = useState(false);
   const peerRef = useRef<HTMLButtonElement>(null);
-  const playableSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
+  const catalogSlots = slots.filter(slot => !slot.isApiKeyAdmin);
   const enabledWorkspaces = (shell.workspaces ?? []).filter(entry => entry.enabled);
 
   function act(fn?: () => void) {
@@ -173,7 +173,7 @@ export function BrandScopeCapsule({
         {slots.length > 0 && onSelectScope && <>
           <div className="mm-scope-divider" role="separator" />
           <div className="mm-scope-group-label">{t('library:sources')}</div>
-          {playableSlots.length > 1 && (
+          {catalogSlots.length > 1 && (
             <button
               type="button"
               className="mm-scope-item"
@@ -393,7 +393,7 @@ export function StartHubView({
   const t = useMessages();
   const shell = useShellActions();
   const hasShellQuickOpen = Boolean(shell.onChooseFiles || shell.onOpenFolder || shell.onOpenStreamModal);
-  const playableSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
+  const catalogSlots = slots.filter(slot => !slot.isApiKeyAdmin);
   const enabledWorkspaces = (shell.workspaces ?? []).filter(entry => entry.enabled);
 
   const featureTiles: BentoItem[] = [
@@ -441,12 +441,12 @@ export function StartHubView({
   }
 
   const sourceTiles: BentoItem[] = [];
-  if (playableSlots.length > 1) {
+  if (catalogSlots.length > 1) {
     sourceTiles.push({
       key: 'all-sources',
       icon: 'layers',
       title: t('library:allSources'),
-      subtitle: playableSlots.map(slot => slot.serverName).join(' / '),
+      subtitle: catalogSlots.map(slot => slot.serverName).join(' / '),
       onClick: () => onSelectScope('__merged__'),
     });
   }
