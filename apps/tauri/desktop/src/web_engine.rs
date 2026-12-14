@@ -88,6 +88,8 @@ pub(super) enum Request {
         kind: String,
         id: Option<String>,
         tab_id: Option<String>,
+        #[serde(default)]
+        extension_labels: HashMap<String, String>,
     },
     Begin {
         scope: String,
@@ -978,6 +980,7 @@ impl SystemWebViewBackend {
                 kind,
                 id,
                 tab_id,
+                extension_labels,
             } => {
                 let key = self.key(&profile.id)?;
                 if profile.ephemeral
@@ -1004,7 +1007,14 @@ impl SystemWebViewBackend {
                 } else {
                     None
                 };
-                self.extensions[&profile.id].request(window, tab, kind, id, tx)?;
+                self.extensions[&profile.id].request(
+                    window,
+                    tab,
+                    kind,
+                    id,
+                    extension_labels,
+                    tx,
+                )?;
             }
             WebDataSites { profile } => self.manage_data(window, profile, None, tx)?,
             SetFilterRules { .. } => {

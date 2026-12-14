@@ -4,7 +4,7 @@ import { english, messageFields } from '../../packages/i18n/src/en.ts';
 import { localeLoaders } from '../../packages/i18n/src/locales.ts';
 import {
   accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatWallClockTime, i18n, languageMatchesPreference,
-  preferredTracks, supportedLocaleCatalog, type TrackPreferences,
+  extensionLabels, preferredTracks, supportedLocaleCatalog, type TrackPreferences,
   localeTag, mediaLanguageName, message, metadataFallbackChain, resolveCjkGlyphVariant,
   resolveFormatLocale, resolveMetadataLocale, textDirection, translateServerContractTerm,
 } from '../../packages/i18n/src/index.ts';
@@ -80,6 +80,10 @@ test('every selectable language has complete namespaces, matching ICU fields and
       await applyLocaleEnvironment({ uiLocale: value });
       assert.equal(i18n.resolvedLanguage, value);
       const pack = value === 'en-US' ? english : (await localeLoaders[value]()).default;
+      const disclosure = extensionLabels();
+      assert.equal(disclosure[english.extensions.prompt], pack.extensions.prompt);
+      assert.equal(disclosure[english.extensions.warning], pack.extensions.warning);
+      assert.equal(disclosure[english.extensions.install], pack.extensions.install);
       assert.deepEqual(Object.keys(pack).sort(), Object.keys(english).sort());
       let changed = 0, total = 0;
       for (const ns of Object.keys(english) as Array<keyof typeof english>) {

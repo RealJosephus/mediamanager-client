@@ -105,6 +105,7 @@ API_AVAILABLE(macos(15.4), ios(18.4))
         WKWebExtensionControllerConfiguration *config = [WKWebExtensionControllerConfiguration configurationWithIdentifier:identifier];
         config.defaultWebsiteDataStore = store;
         _directory = profileDirectory(identifier);
+        _localizedLabels = @{};
         _controller = [[WKWebExtensionController alloc] initWithConfiguration:config];
         _controller.delegate = self;
         _tabs = [NSMutableArray array];
@@ -188,25 +189,32 @@ API_AVAILABLE(macos(15.4), ios(18.4))
 - (NSURL *)receipt:(NSString *)identifier {
     return [[self folder:identifier] URLByAppendingPathComponent:@"package.plist"];
 }
+- (NSString *)text:(NSString *)literal {
+    NSString *translation = self.localizedLabels[literal];
+    return translation.length ? translation : literal;
+}
+
 - (void)finish:(NSString *)failure {
     MMExtensionReply reply = self.pending;
     if (!reply) return;
     self.pending = nil;
-    if (failure) { reply(nil, failure); return; }
+    if (failure) { reply(nil, [self text:failure]); return; }
     NSMutableArray *items = [NSMutableArray array];
     for (NSString *identifier in [self.packages.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
         NSDictionary *package = self.packages[identifier];
         [items addObject:@{@"id": identifier, @"name": package[@"name"], @"version": package[@"version"],
             @"enabled": @(self.contexts[identifier] != nil), @"hasAction": package[@"action"],
-            @"error": self.failures[identifier] ?: @""}];
+            @"error": self.failures[identifier] ? [self text:self.failures[identifier]] : @""}];
     }
     reply(@{@"items": items}, nil);
 }
 
 - (void)confirm:(NSString *)name permissions:(NSArray<NSString *> *)access completion:(void (^)(BOOL))completion {
-    NSString *message = [NSString stringWithFormat:@"Install “%@” in this browser profile?", name];
-    NSString *details = [@"This extension can change the pages you visit. Install only software you trust.\n\nRequested access:\n"
-        stringByAppendingString:access.count ? [access componentsJoinedByString:@"\n"] : @"No additional permissions"];
+    NSString *message = [[self text:@"Install “{name}” in this browser profile?"]
+        stringByReplacingOccurrencesOfString:@"{name}" withString:name];
+    NSString *details = [NSString stringWithFormat:@"%@\n\n%@\n%@",
+        [self text:@"This extension can change the pages you visit. Install only software you trust."],
+        [self text:@"Requested access"], access.count ? [access componentsJoinedByString:@"\n"] : [self text:@"No additional permissions"]];
     if (!self.presenter || self.closed) { completion(NO); return; }
     __weak MMWebExtensions *owner = self;
 #if TARGET_OS_OSX
@@ -214,8 +222,8 @@ API_AVAILABLE(macos(15.4), ios(18.4))
     self.prompt = prompt;
     prompt.messageText = message;
     prompt.informativeText = details;
-    [prompt addButtonWithTitle:@"Cancel"];
-    [prompt addButtonWithTitle:@"Install"];
+    [prompt addButtonWithTitle:[self text:@"Cancel"]];
+    [prompt addButtonWithTitle:[self text:@"Install"]];
     [prompt beginSheetModalForWindow:self.presenter completionHandler:^(NSModalResponse result) {
         owner.prompt = nil;
         completion(result == NSAlertSecondButtonReturn);
@@ -225,11 +233,11 @@ API_AVAILABLE(macos(15.4), ios(18.4))
     if (parent.presentedViewController) { completion(NO); return; }
     UIAlertController *prompt = [UIAlertController alertControllerWithTitle:message message:details preferredStyle:UIAlertControllerStyleAlert];
     self.prompt = prompt;
-    [prompt addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+    [prompt addAction:[UIAlertAction actionWithTitle:[self text:@"Cancel"] style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
         owner.prompt = nil;
         completion(NO);
     }]];
-    [prompt addAction:[UIAlertAction actionWithTitle:@"Install" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [prompt addAction:[UIAlertAction actionWithTitle:[self text:@"Install"] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         owner.prompt = nil;
         completion(YES);
     }]];
@@ -342,7 +350,7 @@ API_AVAILABLE(macos(15.4), ios(18.4))
     panel.canChooseDirectories = YES;
     panel.canChooseFiles = NO;
     panel.allowsMultipleSelection = NO;
-    panel.prompt = @"Review extension";
+    panel.prompt = [self text:@"Review extension"];
     [panel beginSheetModalForWindow:self.presenter completionHandler:^(NSModalResponse result) {
         [owner importFolder:result == NSModalResponseOK ? owner.picker.URL : nil];
     }];
@@ -386,7 +394,7 @@ API_AVAILABLE(macos(15.4), ios(18.4))
 
 - (void)request:(NSString *)kind identifier:(NSString *)identifier view:(WKWebView *)view
       presenter:(id)presenter completion:(MMExtensionReply)completion {
-    if (self.closed || self.pending) { completion(nil, @"The extension profile is unavailable."); return; }
+    if (self.closed || self.pending) { completion(nil, [self text:@"The extension profile is unavailable."]); return; }
     self.presenter = presenter;
     self.pending = completion;
     if ([kind isEqual:@"list"]) {
@@ -516,10 +524,13 @@ void mm_extensions_view(void *handle, WKWebView *view, int change) {
         else [profile detach:view];
     }
 }
-void mm_extensions_request(void *handle, NSWindow *window, WKWebView *view, const char *kind, const char *identifier,
+void mm_extensions_request(void *handle, NSWindow *window, WKWebView *view, const char *kind, const char *identifier, const char *labels,
                            void *token, void (*reply)(void *, const char *, const char *)) {
     if (@available(macOS 15.4, *)) {
-        [(__bridge MMWebExtensions *)handle request:@(kind) identifier:@(identifier) view:view presenter:window
+        MMWebExtensions *manager = (__bridge MMWebExtensions *)handle;
+        NSData *bytes = [@(labels) dataUsingEncoding:NSUTF8StringEncoding];
+        manager.localizedLabels = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] ?: @{};
+        [manager request:@(kind) identifier:@(identifier) view:view presenter:window
             completion:^(NSDictionary *result, NSString *failure) {
                 NSData *json = result ? [NSJSONSerialization dataWithJSONObject:result options:0 error:nil] : nil;
                 NSString *response = json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;

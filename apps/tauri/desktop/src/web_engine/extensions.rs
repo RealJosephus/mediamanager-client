@@ -17,6 +17,7 @@ unsafe extern "C" {
         view: *const c_void,
         kind: *const c_char,
         id: *const c_char,
+        labels: *const c_char,
         token: *mut c_void,
         complete: extern "C" fn(*mut c_void, *const c_char, *const c_char),
     );
@@ -62,6 +63,7 @@ impl Manager {
         view: Option<&WebView>,
         kind: String,
         id: Option<String>,
+        labels: std::collections::HashMap<String, String>,
         tx: Sender,
     ) -> Result<(), String> {
         extern "C" fn complete(token: *mut c_void, json: *const c_char, failure: *const c_char) {
@@ -81,6 +83,7 @@ impl Manager {
         let web = view.map(|view| view.webview());
         let kind = CString::new(kind).map_err(error)?;
         let id = CString::new(id.unwrap_or_default()).map_err(error)?;
+        let labels = CString::new(serde_json::to_vec(&labels).map_err(error)?).map_err(error)?;
         unsafe {
             mm_extensions_request(
                 self.0.as_ptr(),
@@ -88,6 +91,7 @@ impl Manager {
                 web.as_deref().map_or(null(), |view| from_ref(view).cast()),
                 kind.as_ptr(),
                 id.as_ptr(),
+                labels.as_ptr(),
                 Box::into_raw(Box::new(tx)).cast(),
                 complete,
             );

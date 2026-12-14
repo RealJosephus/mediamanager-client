@@ -5,6 +5,7 @@ NS_ASSUME_NONNULL_BEGIN
 // A single native profile owns the extension controller and its data store.
 API_AVAILABLE(macos(15.4), ios(18.4))
 @interface MMWebExtensions : NSObject
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *localizedLabels;
 - (instancetype)initWithIdentifier:(NSUUID *)identifier store:(WKWebsiteDataStore *)store;
 - (void)configure:(WKWebViewConfiguration *)config;
 - (void)attach:(WKWebView *)view;

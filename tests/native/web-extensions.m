@@ -75,6 +75,14 @@ int main(int argc, const char *argv[]) {
         NSUUID *uuid = NSUUID.UUID, *separate = NSUUID.UUID;
         TestProfile *profile = newProfile(uuid);
         NSCAssert(!request(profile, @"list", nil, window, nil).count, @"New profile was not empty");
+        profile.localizedLabels = @{@"Unknown extension.": @"Missing package"};
+        __block NSString *diagnostic = nil;
+        [profile request:@"enable" identifier:@"unavailable" view:nil presenter:window completion:^(NSDictionary *result, NSString *failure) {
+            diagnostic = failure;
+        }];
+        waitUntil(^BOOL{ return diagnostic != nil; });
+        NSCAssert([diagnostic isEqual:@"Missing package"], @"Missing native translation");
+        profile.localizedLabels = @{};
         NSFileManager *fm = NSFileManager.defaultManager;
         NSURL *fixture = [fm.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
         NSCAssert([fm createDirectoryAtURL:fixture withIntermediateDirectories:YES attributes:nil error:nil], @"Cannot create fixture");

@@ -1,6 +1,7 @@
 import reader from './en-US/reader.json' with { type: 'json' };
 import admin from './en-US/admin.json' with { type: 'json' };
 import errors from './en-US/errors.json' with { type: 'json' };
+import extensions from './en-US/extensions.json' with { type: 'json' };
 import fields from './en-US/fields.json' with { type: 'json' };
 import catalog from './en-US/catalog.json' with { type: 'json' };
 import common from './en-US/common.json' with { type: 'json' };
@@ -12,11 +13,12 @@ import player from './en-US/player.json' with { type: 'json' };
 import vr from './en-US/vr.json' with { type: 'json' };
 import workspace from './en-US/workspace.json' with { type: 'json' };
 
-export const english = { common, catalog, contracts, danmaku, home, library, player, vr, admin, errors, fields, reader, workspace };
+export const english = { common, catalog, contracts, danmaku, home, library, player, vr, admin, errors, extensions, fields, reader, workspace };
 type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
+  'extensions:prompt': ['name'],
   'contracts:readOnly': ['name'],
   'contracts:runTask': ['name'],
   'contracts:stopTask': ['name'],

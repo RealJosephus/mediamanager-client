@@ -11,6 +11,7 @@ struct WebStageRequest: Decodable {
     let operation: String
     let scope, profileId, id, tabId, url, text: String?
     let kind, site: String?
+    let extensionLabels: [String: String]?
     let hosts, ids: [String]?
     let page, fileName: String?
     let offset, expectedBytes, length: Int?
@@ -557,6 +558,7 @@ private func siteOrigin(_ url: URL?) -> String? {
             let manager = partition.extensions as? MMWebExtensions ??
                 MMWebExtensions(identifier: identifier(profile), store: partition.store)
             partition.extensions = manager
+            manager.localizedLabels = request.extensionLabels ?? [:]
             let target = tabs[key]
             if kind == "perform" && (target?.profile != profile || target?.sites != nil || target?.crashed != false) {
                 throw NativePlaybackError("Extension tab changed")

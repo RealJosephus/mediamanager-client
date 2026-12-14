@@ -96,6 +96,13 @@ export function mediaTrackLabel(track: { title?: string | null; language?: strin
   return language && title.toLowerCase() !== language.toLowerCase() ? title + ' · ' + language : title;
 }
 
+/** The native picker receives trusted UI text only. WebKit supplies the name and actual permissions. */
+export function extensionLabels() {
+  const keys = Object.keys(english.extensions) as (keyof typeof english.extensions)[];
+  return Object.fromEntries(keys.map(key => [english.extensions[key], key === 'prompt'
+    ? message('extensions:prompt', { name: '{name}' }) : message(`extensions:${key}`)]));
+}
+
 /** Only text for the current headset session crosses the native process boundary. */
 export function headsetControlLabels() {
   const locale = resolvedUiLocale();

@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { extensionLabels } from '@mediamanager/i18n';
 import { StageCoordinator, type StageBackend } from '@mediamanager/app-state/render-stage';
 
 const stages = new StageCoordinator();
@@ -61,7 +62,9 @@ export function leaveLocalStage() {
 export function nativeWebStage(scope: string) {
   let suspended = false;
   let reading: StageBackend | undefined;
-  const request = <T>(command: Record<string, unknown>) => invoke<T>('web_engine', { request: command });
+  const request = <T>(command: Record<string, unknown>) => invoke<T>('web_engine', {
+    request: command.operation === 'extensions' ? { ...command, extensionLabels: extensionLabels() } : command,
+  });
   const owner: StageBackend = {
     kind: 'web-engine',
     enter: () => request<void>({ operation: 'begin', scope }),
