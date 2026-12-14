@@ -1,4 +1,4 @@
-import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { backStack, useBackAction } from '@mediamanager/app-state/back-stack';
 import { RetainedPage } from './retained-page';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
@@ -138,14 +138,26 @@ export function LibraryHomeScreen(props: Props) {
   const t = useMessages();
   const [drawer, showDrawer] = useState(false), [settings, edit] = useState(false);
   const [photo, viewPhoto] = useState<{ entry: CatalogCard; row: Element | null }>();
-  const [path, setPath] = useState<CatalogRoute[]>([]);
-  const catalog = useSearchLibrary(home, source.home, path.some(route => route.type === 'search'));
+  // Keep the forward pages in memory only for the current access scope. Browser
+  // history never receives a route, a search term or a connection identifier.
+  const [trail, updateTrail] = useState<{ pages: CatalogRoute[]; index: number; scope: string }>(
+    () => ({ pages: [], index: 0, scope: home.key }));
+  const path = trail.pages.slice(0, trail.index);
+  const pages = trail.scope === home.key ? trail.pages : path;
+  const setPath = (next: CatalogRoute[] | ((previous: CatalogRoute[]) => CatalogRoute[])) => updateTrail(previous => {
+    const pages = typeof next === 'function' ? next(previous.pages.slice(0, previous.index)) : next;
+    return { pages, index: pages.length, scope: home.key };
+  });
+  const catalog = useSearchLibrary(home, source.home, pages.some(route => route.type === 'search'));
   const shell = useShellActions();
   const searchable = home.scope.slots.some(slot => slot.enabled && slot.playable && slot.capabilities.includes('search')) ||
     !!props.localItems || shell.workspaces?.some(item => item.enabled && item.manifest.mediaLinks?.length);
   const foreground = active && !props.covered;
-  const pop = () => setPath(previous => previous.slice(0, -1));
+  const pop = () => updateTrail(previous => ({ ...previous, index: Math.max(0, previous.index - 1) }));
   useBackAction('library', active ? pop : undefined, path.length);
+  useEffect(() => {
+    if (trail.scope !== home.key || !foreground && pages.length > path.length) setPath(current => current);
+  }, [home.key, foreground, trail.scope, trail.index, trail.pages]);
   const [wide, setWide] = useState(() => innerWidth >= 1280);
   const pin = usePreference(source, 'drawer_pinned', 'false'), hero = usePreference(source, 'hero_enabled', 'false');
   const docked = wide && pin.value === 'true';
@@ -171,6 +183,13 @@ export function LibraryHomeScreen(props: Props) {
     const key = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || props.covered || document.querySelector('dialog[open]') ||
           root.current?.closest('[hidden]') || (event.target as Element)?.closest?.('input,textarea,[contenteditable=true]')) return;
+      if (foreground && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && event.key === 'ArrowRight' &&
+          pages.length > path.length && (!backStack.top || backStack.top.layer === 'library')) {
+        event.preventDefault();
+        if (!event.repeat) updateTrail(previous => previous.scope === home.key && previous.index < previous.pages.length
+          ? { ...previous, index: previous.index + 1 } : previous);
+        return;
+      }
       if (searchable && !event.altKey && !event.shiftKey && (event.key === '/' && !event.ctrlKey && !event.metaKey || (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
         event.preventDefault(); search();
       }
@@ -264,9 +283,11 @@ export function LibraryHomeScreen(props: Props) {
         <HomeContent key={home.key} home={home} actions={actions} hero={hero.value === 'true'} edit={() => edit(true)}
           open={libraryButton} manage={props.manage} />
       </RetainedPage>
-      {path.map((route, i) => <RetainedPage key={JSON.stringify([i, route])} active={foreground && i === path.length - 1}>
+      {pages.map((route, i) => <RetainedPage key={JSON.stringify([i, route])} active={foreground && i === path.length - 1}>
         <CatalogScreen route={route} home={catalog} actions={actions} pinned={docked} foreground={foreground && i === path.length - 1} back={pop}
-          visitFolder={next => setPath(previous => previous.at(-1) === route ? folderPath(previous, next) : previous)} />
+          visitFolder={next => {
+            if (foreground && i === path.length - 1) setPath(previous => previous.at(-1) === route ? folderPath(previous, next) : previous);
+          }} />
       </RetainedPage>)}
       {settings && home.template && <HomeSettings hero={hero} home={home} source={source} close={() => edit(false)} />}
     </div>

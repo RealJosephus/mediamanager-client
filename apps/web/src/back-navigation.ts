@@ -58,6 +58,13 @@ export function connectBackNavigation(native: boolean) {
   const ended = () => { composing = false; };
   const system = () => { if (!composing) backStack.consume('system'); };
   function keyboard(event: KeyboardEvent) {
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === 'ArrowLeft' &&
+        !event.defaultPrevented && !composing && !event.isComposing && event.keyCode !== 229 &&
+        !document.querySelector('dialog[open]') && backStack.top?.layer !== 'workspace' &&
+        !(event.target instanceof Element && event.target.closest('input, textarea, [contenteditable=true]'))) {
+      if (event.repeat ? backStack.top : backStack.consume('keyboard')) event.preventDefault();
+      return;
+    }
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || composing || event.keyCode === 229 ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.repeat) { if (backStack.top) event.preventDefault(); return; }
