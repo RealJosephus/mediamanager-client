@@ -6,6 +6,8 @@ export interface PreferenceStore {
   writePreference(name: PreferenceName, value: string | null): Promise<void>;
 }
 
+export const discoveryOrders = ['day', 'week', 'popular', 'release'] as const;
+
 /** A slow initial read cannot replace a choice made while the view was opening. */
 export function usePreference<K extends PreferenceName>(store: PreferenceStore | null | undefined, name: K, fallback: PreferenceValue<K>) {
   const [value, setValue] = useState<PreferenceValue<K>>();

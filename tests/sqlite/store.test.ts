@@ -121,6 +121,10 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   await store.writePreference('cjk_glyph_variant', 'zh-HK');
   await store.writePreference('settings_theme', 'light');
   await store.writePreference('spoiler_blur_synopsis', 'true');
+  await store.writePreference('discovery_order', 'week');
+  await store.writePreference('video_shelf_order', 'date-added');
+  assert.equal(await store.readPreference('discovery_order'), 'week');
+  assert.equal(await store.readPreference('video_shelf_order'), 'date-added');
   assert.equal(await store.readPreference('ui_locale'), 'zh-TW');
   assert.equal(await store.readPreference('cjk_glyph_variant'), 'zh-HK');
   assert.equal(await store.readPreference('hour_cycle'), 'h23');

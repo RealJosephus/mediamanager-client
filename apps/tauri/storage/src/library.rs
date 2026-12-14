@@ -212,6 +212,9 @@ fn check_preference(name: &str, value: Option<&str>) -> Result<()> {
             &[]
         }
         "view_scope" => &["all", "single"],
+        "discovery_order" | "discovery_series_order" => &["day", "week", "popular", "release"],
+        "trending_window" => &["day", "week"],
+        "video_shelf_order" => &["release", "date-added"],
         "drawer_pinned"
         | "hero_enabled"
         | "cinema_mode"
@@ -918,6 +921,20 @@ mod tests {
                 json!({ "operation": "writePreference", "name": "admin_theme", "value": "dark" }),
             );
             for (name, value) in [
+                ("discovery_order", "popular"),
+                ("discovery_series_order", "week"),
+                ("trending_window", "day"),
+                ("video_shelf_order", "date-added"),
+            ] {
+                execute(
+                    &mut store,
+                    json!({ "operation": "writePreference", "name": name, "value": value }),
+                );
+            }
+            for (name, value) in [
+                ("discovery_order", "unknown"),
+                ("trending_window", "popular"),
+                ("video_shelf_order", "week"),
                 ("admin_theme", "sepia"),
                 ("active_slot", "one"),
                 ("preferred_slot", "unknown"),
@@ -1039,6 +1056,10 @@ mod tests {
         for (name, expected) in [
             ("preferred_slot", Value::Null),
             ("admin_theme", json!("dark")),
+            ("discovery_order", json!("popular")),
+            ("discovery_series_order", json!("week")),
+            ("trending_window", json!("day")),
+            ("video_shelf_order", json!("date-added")),
         ] {
             assert_eq!(
                 execute(

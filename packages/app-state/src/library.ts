@@ -493,12 +493,13 @@ export function createLibraryHub(
     return stopping;
   }
 
-  async function catalogPage(runtime: SlotRuntime, domain: 'movie' | 'series', search: string, offset: number, resume = false) {
+  async function catalogPage(runtime: SlotRuntime, domain: 'movie' | 'series', search: string, offset: number, resume = false,
+    order?: import('@mediamanager/plugin-sdk').SourceDiscoveryOrder) {
     const cachedAt = Date.now();
     const language = runtime.slot.playable ? undefined : metadataLocale;
     const page = await (domain === 'movie'
-      ? runtime.session.browseMovies?.(search, offset, resume, language)
-      : runtime.session.browseSeries?.(search, offset, language));
+      ? runtime.session.browseMovies?.(search, offset, resume, language, order)
+      : runtime.session.browseSeries?.(search, offset, language, order));
     if (!page) throw new Error('unsupported');
     if (mediaStore && runtime.slot.playable && page.entries.length && runtimes.get(runtime.slot.slotId) === runtime) {
       const entries = page.entries.map(entry => ({ itemId: entry.id, title: entry.title, providerIds: normalizeProviderIds(entry.providerIds) }));
@@ -1893,9 +1894,10 @@ export function createLibraryHub(
     },
 
     async browseMerged(
-      domain: 'movie' | 'series',
+      domain: 'movie' | 'series' | 'trending',
       search = '',
-      browseOptions: { excludeUnreleased?: boolean; nowMs?: number; offset?: number; discoverySlotId?: string; cursor?: MergedBrowseCursor } = {},
+      browseOptions: { excludeUnreleased?: boolean; nowMs?: number; offset?: number; discoverySlotId?: string; cursor?: MergedBrowseCursor;
+        discoveryOrder?: import('@mediamanager/plugin-sdk').SourceDiscoveryOrder } = {},
     ): Promise<MergedBrowseResult> {
       const enabledRuntimes = priorityOrder
         .map(id => runtimes.get(id))
@@ -1908,7 +1910,9 @@ export function createLibraryHub(
         (discoverySlotId === undefined || !slot.playable && slot.slotId === discoverySlotId));
       if (discoverySlotId !== undefined && !activeRuntimes.length) throw new Error('unavailable');
 
-      const scope = JSON.stringify([domain, search, discoverySlotId, metadataLocale, lockRevision,
+      const discoveryOrder = activeRuntimes.every(runtime => !runtime.slot.playable) ? browseOptions.discoveryOrder : undefined;
+      if (domain === 'trending' && (search || !discoveryOrder || !['day', 'week'].includes(discoveryOrder))) throw new Error('request');
+      const scope = JSON.stringify([domain, search, discoverySlotId, discoveryOrder, metadataLocale, lockRevision,
         activeRuntimes.map(runtime => runtime.slot.slotId)]);
       const previous = browseOptions.cursor?.scope === scope ? browseOptions.cursor.sources : undefined;
       const start = !browseOptions.cursor && typeof browseOptions.offset === 'number' && Number.isFinite(browseOptions.offset) && browseOptions.offset >= 0
@@ -1917,12 +1921,19 @@ export function createLibraryHub(
         const prior = previous?.[index];
         if (prior?.next === null) return prior;
         const offset = prior?.next ?? start;
-        const loader = domain === 'movie' ? runtime.session.browseMovies : runtime.session.browseSeries;
-        if (!loader) return { entries: [], next: null, failed: false };
-        const page = await catalogPage(runtime, domain, search, offset);
-        const entries = new Map<string, CatalogCandidate>(prior?.entries.map(entry => [entry.itemId, entry]));
+        const entries = new Map<string, CatalogCandidate>();
+        if (domain === 'movie' && !runtime.session.browseMovies || domain === 'series' && !runtime.session.browseSeries) {
+          return { entries: [], next: null, failed: false };
+        }
+        const append = (entry: CatalogCandidate) => entries.set(entry.domain + '/' + entry.itemId, entry);
+        prior?.entries.forEach(append);
+        const page = domain === 'trending'
+          ? await runtime.session.browseTrending?.(discoveryOrder === 'week' ? 'week' : 'day', offset, metadataLocale)
+          : await catalogPage(runtime, domain, search, offset, false, discoveryOrder);
+        if (!page) return { entries: [], next: null, failed: false };
         for (const entry of page.entries) {
-          entries.set(entry.id, videoCandidate(entry, domain, runtime.slot));
+          const type = domain === 'trending' ? 'domain' in entry && entry.domain : domain;
+          if (type === 'movie' || type === 'series') append(videoCandidate(entry, type, runtime.slot));
         }
         const invalid = page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset);
         return { entries: [...entries.values()], next: invalid ? null : page.next, failed: invalid };
@@ -1941,7 +1952,8 @@ export function createLibraryHub(
       });
       const entries = merged.groups.map(group => videoGroup(group, priorityOrder, id => runtimes.get(id)?.slot));
 
-      const sorted = sortByLatestRelease(entries, {
+      // Ranked feeds and relevance search keep the provider's page order.
+      const sorted = discoveryOrder && (discoveryOrder !== 'release' || search.trim()) ? entries : sortByLatestRelease(entries, {
         excludeUnreleased: browseOptions.excludeUnreleased ?? true,
         nowMs: browseOptions.nowMs,
         locale: collatorLocale,

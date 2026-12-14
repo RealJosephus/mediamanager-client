@@ -1846,7 +1846,19 @@ test('a standalone discovery source has a searchable home, real details and seas
     reads.push(url.pathname);
     const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (url.pathname === '/discover/movie') return json({ total_pages: 1, results: [film] });
-    if (url.pathname === '/tv/on_the_air') return json({ total_pages: 1, results: [series] });
+    if (url.pathname === '/trending/all/day') return json({ total_pages: 1, results: [
+      { media_type: 'tv', id: 125, name: 'Daily show', first_air_date: '2021-02-02' },
+      { media_type: 'person', id: 12, name: 'Somebody' },
+      { media_type: 'movie', id: 125, title: 'Daily film', release_date: '2025-03-05' },
+    ] });
+    if (url.pathname === '/trending/all/week') return json({ total_pages: 1, results: [
+      { media_type: 'movie', id: 126, title: 'Weekly film', release_date: '2025-04-03' },
+    ] });
+    if (url.pathname === '/trending/movie/day') return json({ total_pages: 1, results: [
+      film, { id: 22, title: 'Recent but second', release_date: '2024-01-01' },
+    ] });
+    if (url.pathname === '/movie/popular') return json({ total_pages: 1, results: [{ ...film, title: 'Audience favorite' }] });
+    if (url.pathname === '/tv/popular' || url.pathname === '/trending/tv/day') return json({ total_pages: 1, results: [series] });
     if (url.pathname === '/search/tv') return json({ total_pages: 1, results: [series] });
     if (url.pathname === '/search/movie') return json({ total_pages: 1, results: [] });
     if (url.pathname === '/movie/21') return json({ ...film, runtime: 95, vote_average: 8.3, backdrop_path: '/view.jpg',
@@ -1881,6 +1893,23 @@ test('a standalone discovery source has a searchable home, real details and seas
   await page.getByLabel('API base URL (optional)').fill(api);
   await button('Sign in').click();
   await card(series.name).waitFor();
+  await card('Daily show').waitFor();
+  const trending = page.locator('[data-discovery=trending]');
+  assert.deepEqual(await trending.locator('.card-caption bdi').allTextContents(), ['Daily show', 'Daily film']);
+  assert.match(await trending.locator('.card-caption small').first().textContent(), /2021/);
+  await trending.getByRole('button', { name: 'This week', exact: true }).click();
+  await card('Weekly film').waitFor();
+  await card('Audience favorite').waitFor();
+  await page.reload();
+  await card('Audience favorite').waitFor();
+  await card('Weekly film').waitFor();
+  const movieOrder = page.locator('[data-discovery=movie] .media-scope .choice-trigger');
+  assert.equal(await movieOrder.innerText(), 'Popular');
+  await movieOrder.click();
+  await page.getByRole('option', { name: 'Trending today' }).click();
+  assert.equal(await page.locator('[data-discovery=series] .media-scope .choice-trigger').innerText(), 'Popular');
+  await card('Recent but second').waitFor();
+  assert.equal(await page.locator('[data-discovery=movie] .card-caption bdi').first().textContent(), film.title);
   await card(film.title).click();
   const sheet = page.locator('.detail-sheet');
   await sheet.getByText('Documentary').waitFor();
@@ -1911,7 +1940,8 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.deepEqual(reads.filter(path => path.includes('/season/')), ['/tv/88/season/1', '/tv/88/season/2']);
   await page.keyboard.press('Escape');
   await button('All movies').click();
-  await page.locator('.mm-discovery-card').waitFor();
+  await page.locator('.mm-discovery-card').filter({ hasText: 'Recent but second' }).waitFor();
+  assert.deepEqual(await page.locator('.mm-discovery-card .mm-discovery-title').allTextContents(), [film.title, 'Recent but second']);
   await page.keyboard.press('Escape');
   await card(series.name).waitFor();
   assert.equal(await search.inputValue(), 'coast');
@@ -1950,7 +1980,8 @@ test('one personal account can combine a discovery catalog or browse it in isola
     const url = new URL(req.url, 'http://localhost');
     const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (url.pathname === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava' }, AccessToken: 'account' });
-    if (url.pathname === '/metadata/discover/movie') return json({ total_pages: 1, results: [discovery] });
+    if (url.pathname === '/metadata/discover/movie' || url.pathname === '/metadata/movie/popular')
+      return json({ total_pages: 1, results: [discovery] });
     if (url.pathname === '/metadata/movie/88') return json(discovery);
     if (url.pathname === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Movie') {
       reads.push(url.searchParams.get('SearchTerm'));

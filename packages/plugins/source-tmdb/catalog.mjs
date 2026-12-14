@@ -6,6 +6,7 @@ const DEFAULT_API_KEY = '4219e299c89411838049ab0dab19ebd5';
 const DEFAULT_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
 const DEFAULT_TTL_MS = 3600_000;
 const TMDB_PAGE_SIZE = 20;
+/** @typedef {import('../../plugin-sdk/src/index.ts').SourceDiscoveryOrder} DiscoveryOrder */
 
 /** @param {string} address */
 function normalizeApiBase(address) {
@@ -211,16 +212,32 @@ export function createTmdbSource(config) {
     async flushRevalidations() {
       await Promise.allSettled([...pendingRevalidations.values()]);
     },
-    /** @param {'movie' | 'series'} domain @param {number} [page] */
-    async discover(domain, page = 1) {
+    /** @param {'day' | 'week'} window @param {number} page */
+    async trending(window, page) {
+      const endpoint = 'trending/all/' + (window === 'week' ? 'week' : 'day');
+      return cached(endpoint + '|' + page, async () => {
+        const payload = await fetchJson(endpoint, { page: String(page) });
+        const entries = rows(payload.results).flatMap(item =>
+          item.media_type === 'movie' || item.media_type === 'tv'
+            ? [normalizeEntry(item, item.media_type === 'movie' ? 'movie' : 'series', imageBase, locale)] : []);
+        return { entries, totalPages: Number.isSafeInteger(payload.total_pages) ? payload.total_pages : 1 };
+      });
+    },
+    /** @param {'movie' | 'series'} domain @param {number} [page] @param {DiscoveryOrder} [order] */
+    async discover(domain, page = 1, order) {
       const safePage = Number.isInteger(page) && page >= 1 ? page : 1;
-      const endpoint = domain === 'movie' ? 'discover/movie' : 'tv/on_the_air';
+      const type = domain === 'movie' ? 'movie' : 'tv';
+      const endpoint = order === 'day' || order === 'week' ? 'trending/' + type + '/' + order
+        : order === 'popular' ? type + '/popular' : !order && type === 'tv' ? 'tv/on_the_air' : 'discover/' + type;
       const today = utcDateString(now());
       /** @type {Record<string, string>} */
-      const params = domain === 'movie'
-        ? { sort_by: 'primary_release_date.desc', 'primary_release_date.lte': today, page: String(safePage) }
-        : { page: String(safePage) };
-      const cacheKey = domain === 'movie' ? `${endpoint}|${today}|${safePage}` : `${endpoint}|${safePage}`;
+      const params = { page: String(safePage) };
+      if (endpoint.startsWith('discover/')) {
+        const field = type === 'movie' ? 'primary_release_date' : 'first_air_date';
+        params.sort_by = field + '.desc';
+        params[field + '.lte'] = today;
+      }
+      const cacheKey = endpoint.startsWith('discover/') ? `${endpoint}|${today}|${safePage}` : `${endpoint}|${safePage}`;
       return cached(cacheKey, async () => {
         const payload = await fetchJson(endpoint, params);
         const results = Array.isArray(payload.results) ? payload.results : [];
@@ -334,14 +351,14 @@ async function openSource(values, context, restoring) {
     };
   }
 
-  /** @param {'movie' | 'series'} domain @param {string} search @param {number} offset @param {string} [language] */
-  async function query(domain, search, offset = 0, language) {
+  /** @param {'movie' | 'series'} domain @param {string} search @param {number} offset @param {string} [language] @param {DiscoveryOrder} [order] */
+  async function query(domain, search, offset = 0, language, order) {
     const source = localized(language);
     const safeOffset = Number.isFinite(offset) && offset >= 0 ? Math.floor(offset) : 0;
     const page = Math.floor(safeOffset / TMDB_PAGE_SIZE) + 1;
     const result = search.trim()
       ? await source.search(domain, search.trim(), page)
-      : await source.discover(domain, page);
+      : await source.discover(domain, page, order);
     const hasNext = result.data.entries.length > 0 && page < result.data.totalPages;
     return {
       entries: result.data.entries.map(catalogEntry),
@@ -367,10 +384,17 @@ async function openSource(values, context, restoring) {
     serverName: 'TMDB',
     address: normalizeApiBase(baseUrl ?? DEFAULT_API_BASE),
     playable: false,
-    /** @param {string} search @param {number} [offset] @param {boolean} [_resume] @param {string} [language] */
-    browseMovies: (search, offset = 0, _resume, language) => query('movie', search, offset, language),
-    /** @param {string} search @param {number} [offset] @param {string} [language] */
-    browseSeries: (search, offset = 0, language) => query('series', search, offset, language),
+    /** @param {string} search @param {number} [offset] @param {boolean} [_resume] @param {string} [language] @param {DiscoveryOrder} [order] */
+    browseMovies: (search, offset = 0, _resume, language, order) => query('movie', search, offset, language, order),
+    /** @param {string} search @param {number} [offset] @param {string} [language] @param {DiscoveryOrder} [order] */
+    browseSeries: (search, offset = 0, language, order) => query('series', search, offset, language, order),
+    /** @param {'day' | 'week'} window @param {number} offset @param {string} [language] */
+    async browseTrending(window, offset, language) {
+      const page = Math.floor(Math.max(0, offset) / TMDB_PAGE_SIZE) + 1;
+      const { data } = await localized(language).trending(window, page);
+      return { entries: data.entries.map((/** @type {TmdbEntry} */ entry) => ({ ...catalogEntry(entry), domain: entry.domain })),
+        next: page < data.totalPages ? page * TMDB_PAGE_SIZE : null };
+    },
     /** @param {'movie' | 'series'} domain @param {string} itemId @param {string} [language] */
     async catalogDetails(domain, itemId, language) {
       return catalogEntry((await localized(language).details(domain, itemId)).data);

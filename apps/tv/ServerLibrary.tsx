@@ -18,7 +18,7 @@ import { playbackSlotLabels } from '@mediamanager/app-state/playback-plugins';
 import { usePlaybackPlugins } from './playback-plugins';
 import { TVHome, type HomeLocation } from './TVHome';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
-import { useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
+import { discoveryOrders, useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { toBase64 } from '@exodus/bytes/base64.js';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
@@ -51,7 +51,7 @@ import { TVLocaleSettings } from './TVLocaleSettings';
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type TextInputHandle = ComponentRef<typeof TextInput>;
 type Inset = { paddingHorizontal: number; paddingVertical: number };
-type Shelf = 'movie' | 'series' | 'resume' | 'next';
+type Shelf = 'movie' | 'series' | 'resume' | 'next' | 'trending';
 type Card = { key: string; id: string; title: string; kind: 'movie' | 'series' | 'episode'; slotId?: string; poster?: string; merged?: MergedCatalogEntry };
 type Catalog = { entries: Card[]; next: number | null; cursor?: MergedBrowseCursor; warnings?: string[] };
 type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
@@ -116,6 +116,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const locales = useAppliedLocales(localePrefs.values);
   const videoPrefs = useVideoPreferences(hub, true);
   const heroPref = usePreference(hub, 'hero_enabled', 'false');
+  const movieOrder = usePreference(hub, 'discovery_order', 'popular');
+  const seriesOrder = usePreference(hub, 'discovery_series_order', 'popular');
+  const period = usePreference(hub, 'trending_window', 'day');
   const [settingsTab, setSettingsTab] = useState<'sources' | 'display' | 'language' | 'quality'>('sources');
   const [installedSources, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const plugins = useMemo(() => installedSources.map(plugin => ({ ...plugin, name: pluginLabel(plugin) })),
@@ -131,6 +134,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [notice, setNotice] = useState('');
   const [scope, setScope] = useState('');
   const [shelf, setShelf] = useState<Shelf>('movie');
+  const discoveryOrder = shelf === 'series' ? seriesOrder : movieOrder;
   const [catalog, setCatalog] = useState<Catalog>();
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -239,7 +243,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         title: `${entry.seriesName} · ${entry.title}`, slotId: slotId || undefined })) };
     }
     if ((!slotId || overview?.landing === 'discovery') && kind !== 'resume') {
-      const result = await target.browseMerged(kind, term, { cursor, discoverySlotId: slotId || undefined });
+      const result = await target.browseMerged(kind, term, { cursor, discoverySlotId: slotId || undefined,
+        discoveryOrder: kind === 'trending' ? period.value : overview?.landing === 'discovery' ? discoveryOrder.value : undefined });
       return { next: result.nextOffset, cursor: result.cursor, warnings: result.warnings, entries: result.entries.map(entry => ({ key: entry.key, id: entry.targetItemId,
         kind: entry.domain, title: entry.title, slotId: entry.targetSlotId, poster: entry.posterUrl, merged: entry })) };
     }
@@ -290,13 +295,14 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
 
   useEffect(() => {
     if (!legacy || !hub || !slots.length || movie || series || discovery || sources || photosOpen || liveOpen || booksOpen) return;
+    if (overview?.landing === 'discovery' && (!discoveryOrder.loaded || !period.loaded)) return;
     let active = true;
     const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
     load(hub, shelf, slot ?? '', query, 0).then(page => { if (active) setCatalog(page); }, () => {
       if (active) setError(t('library:requestError'));
     });
     return () => { active = false; };
-  }, [legacy, hub, slots, shelf, scope, query, sources, movie, series, discovery, photosOpen, liveOpen, booksOpen, sourceSlot?.slotId, t]);
+  }, [legacy, hub, slots, shelf, scope, query, sources, movie, series, discovery, photosOpen, liveOpen, booksOpen, sourceSlot?.slotId, overview?.landing, discoveryOrder.loaded, discoveryOrder.value, period.loaded, period.value, t]);
 
   function refreshSlots(target: Hub) {
     return Promise.all([target.connectionOverview(), target.listPlugins(), target.watchSyncDestinations()]);
@@ -316,9 +322,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     setSlots(saved.slots); setPlugins(registered); setDestinations(watch);
     setOverview(saved);
     setScope(saved.merged || saved.landing === 'administration' ? '' : saved.activeSlotId ?? '');
-    if (saved.landing === 'discovery' && (shelf === 'resume' || shelf === 'next')) {
-      setShelf('movie'); setSearch(''); setQuery('');
-    }
+    if (saved.landing === 'discovery' && overview?.landing !== 'discovery') {
+      setShelf('trending'); setSearch(''); setQuery('');
+    } else if (saved.landing !== 'discovery' && shelf === 'trending') setShelf('movie');
     setLegacy(saved.landing === 'discovery');
     navigate({ path: [] });
     setCatalog(undefined);
@@ -1034,6 +1040,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       )}
     </ScrollView> : hub && <>
       <View className="flex-row flex-wrap gap-3">
+        {overview?.landing === 'discovery' && <Action label={t('catalog:trending')} checked={shelf === 'trending'} press={() => changeShelf('trending')} />}
         <Action label={t('library:allMovies')} checked={shelf === 'movie'} press={() => changeShelf('movie')} />
         <Action label={t('library:shows')} checked={shelf === 'series'} press={() => changeShelf('series')} />
         {!!sourceSlot && <Action label={t('library:continueWatching')} checked={shelf === 'resume'} press={() => changeShelf('resume')} />}
@@ -1048,6 +1055,17 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {(shelf === 'movie' || shelf === 'series') && <TextInput accessibilityLabel={t('library:search')} value={search} onChangeText={setSearch}
         className="bg-stage text-ink rounded-lg px-4 py-2 text-xl" onSubmitEditing={() => {
           if (query !== search.trim()) { focus.current = null; setCatalog(undefined); setQuery(search.trim()); }
+        }} />}
+      {shelf === 'trending' && <TVChoices label={t('catalog:trending')} disabled={busy} selected={[period.value]}
+        choices={(['day', 'week'] as const).map(value => ({ value, label: t(`catalog:trend-${value}` as const) }))}
+        choose={value => {
+          if ((value === 'day' || value === 'week') && value !== period.value) { focus.current = null; setCatalog(undefined); period.update(value); }
+        }} />}
+      {overview?.landing === 'discovery' && shelf !== 'trending' && !query && <TVChoices label={t('catalog:sort')} disabled={busy} selected={[discoveryOrder.value]}
+        choices={discoveryOrders.map(value => ({ value, label: t(`catalog:rank-${value}` as const) }))}
+        choose={value => {
+          const order = discoveryOrders.find(option => option === value);
+          if (order && order !== discoveryOrder.value) { focus.current = null; setCatalog(undefined); discoveryOrder.update(order); }
         }} />}
       {!!catalog?.warnings?.length && <Text className="text-secondary text-lg">{t('library:sourceUnavailable', { names: catalog.warnings.join(', ') })}</Text>}
       <FlashList data={catalog?.entries ?? []} numColumns={4} drawDistance={480} keyExtractor={entry => entry.key}

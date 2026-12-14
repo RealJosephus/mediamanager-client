@@ -13,12 +13,12 @@ import { Modal } from './modal';
 import { DevicePlayback } from './device-playback';
 import { resumeAt } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen, HomeSkeleton } from './library-home';
-import { DiscoveryCard, DiscoveryDetails, DiscoveryHome } from './library-discovery';
+import { DiscoveryCard, DiscoveryDetails, DiscoveryHome, DiscoveryOrder } from './library-discovery';
 import { CatalogScreen, DiscoveryGrid } from './library-catalog';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime, preferredTracks, type MessageKey } from '@mediamanager/i18n';
-import { useLocalePreferences } from '@mediamanager/app-state/preferences';
+import { useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
@@ -103,6 +103,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const t = useMessages();
   const source = useRef<Source | null>(null);
   const localePrefs = useLocalePreferences(source.current);
+  const discoveryOrder = usePreference(source.current, 'discovery_order', 'popular');
+  const seriesOrder = usePreference(source.current, 'discovery_series_order', 'popular');
   const locales = useAppliedLocales(localePrefs.values);
   const videoPrefs = useVideoPreferences(source.current, false);
   const locale = locales.uiLocale;
@@ -401,9 +403,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       } else if (mergedView) {
         const domain = section === 'shows' ? 'series' : 'movie';
         const term = domain === 'series' ? seriesSearch : search;
-        let result = await worker.call('browseMerged', domain, term, { discoverySlotId });
+        const order = discovery ? (domain === 'movie' ? discoveryOrder : seriesOrder).value : undefined;
+        let result = await worker.call('browseMerged', domain, term, { discoverySlotId, discoveryOrder: order });
         while (active && result.cursor && result.entries.length < visibleRows) {
-          result = await worker.call('browseMerged', domain, term, { discoverySlotId, cursor: result.cursor });
+          result = await worker.call('browseMerged', domain, term, { discoverySlotId, discoveryOrder: order, cursor: result.cursor });
         }
         if (active) setMergedPage(result);
       } else if (section === 'books') {
@@ -590,12 +593,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   // A single catalog selected from a mixed library opens directly in its own grid.
   useEffect(() => {
-    if (foreground && discovery && !standaloneDiscovery && section === 'home' && !busy && !error) browseMovies('', 0, false);
-  }, [foreground, discovery, standaloneDiscovery, discoverySlotId, section, busy, error]);
+    if (foreground && discovery && discoveryOrder.loaded && !standaloneDiscovery && section === 'home' && !busy && !error) browseMovies('', 0, false);
+  }, [foreground, discovery, standaloneDiscovery, discoverySlotId, discoveryOrder.loaded, section, busy, error]);
 
-  function browseMovies(query: string, offset = 0, resumeList = section === 'resume', targetSlotId = activeSlotId, useMerged = mergedMode) {
+  function browseMovies(query: string, offset = 0, resumeList = section === 'resume', targetSlotId = activeSlotId, useMerged = mergedMode, order = discoveryOrder.value) {
     if (!resumeList && (useMerged && hasMultipleSlots || discovery)) {
-      void run(active => active.call('browseMerged', 'movie', query, { discoverySlotId, cursor: offset ? mergedPage?.cursor : undefined }), result => {
+      void run(active => active.call('browseMerged', 'movie', query, { discoverySlotId, discoveryOrder: discovery ? order : undefined, cursor: offset ? mergedPage?.cursor : undefined }), result => {
         setSearch(query); setSection('movies');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
         setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
@@ -616,9 +619,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     });
   }
 
-  function browseShows(query: string, offset = 0, targetSlotId = activeSlotId, useMerged = mergedMode) {
+  function browseShows(query: string, offset = 0, targetSlotId = activeSlotId, useMerged = mergedMode, order = seriesOrder.value) {
     if (useMerged && hasMultipleSlots || discovery) {
-      void run(active => active.call('browseMerged', 'series', query, { discoverySlotId, cursor: offset ? mergedPage?.cursor : undefined }), result => {
+      void run(active => active.call('browseMerged', 'series', query, { discoverySlotId, discoveryOrder: discovery ? order : undefined, cursor: offset ? mergedPage?.cursor : undefined }), result => {
         setSeriesSearch(query); setSection('shows');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
         setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
@@ -1078,8 +1081,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       <div className="library-heading">
         <h1 ref={listHeading} tabIndex={-1}>{t(section === 'home' ? 'home:home' : headingKey)}</h1>
       </div>
-      {standaloneDiscovery && source.current && <div hidden={section !== 'home'}>
+      {discovery && (discoveryOrder.failed || seriesOrder.failed) && <p role="alert">{t('common:preferenceError')}</p>}
+      {standaloneDiscovery && discoveryOrder.loaded && seriesOrder.loaded && source.current && <div hidden={section !== 'home'}>
         <DiscoveryHome key={JSON.stringify([home.key, localePrefs.metadataLocale.value])} slotId={discoverySlotId} source={source.current} busy={busy} open={openDiscovery}
+          orders={{ movie: discoveryOrder, series: seriesOrder }}
           browse={(domain, query) => {
             if (domain === 'movie') { setDraft(query); browseMovies(query, 0, false); }
             else { setSeriesDraft(query); browseShows(query, 0); }
@@ -1092,6 +1097,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {section === 'shows' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseShows(seriesDraft.trim(), 0); }}>
         <LibrarySearchFields label={t('library:searchShows')} submitDisabled={busy} value={seriesDraft} onChange={event => setSeriesDraft(event.target.value)} />
       </form>}
+      {discovery && (section === 'movies' && !search || section === 'shows' && !seriesSearch) &&
+        <DiscoveryOrder order={(section === 'movies' ? discoveryOrder : seriesOrder).value} busy={busy} select={order => {
+          (section === 'movies' ? discoveryOrder : seriesOrder).update(order);
+          if (section === 'movies') browseMovies('', 0, false, activeSlotId, mergedMode, order);
+          else browseShows('', 0, activeSlotId, mergedMode, order);
+        }} />}
       {section === 'books' && bookPage && <>
         {readerSlots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={bookPage.slotId} disabled={busy}
           choices={accountChoices(readerSlots, locales.formatLocale)}

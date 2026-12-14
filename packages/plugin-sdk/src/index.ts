@@ -195,6 +195,7 @@ export interface SourceCatalogEntry {
   providerIds?: ProviderIds;
 }
 
+export type SourceDiscoveryOrder = 'day' | 'week' | 'popular' | 'release';
 export interface SourceCatalogPage {
   entries: readonly SourceCatalogEntry[];
   next: number | null;
@@ -776,8 +777,11 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   setPlaybackReceiver?(enabled: boolean): Promise<void>;
   decodeDeviceCommand?(message: unknown): SourceDeviceCommand | undefined | Promise<SourceDeviceCommand | undefined>;
   approveDeviceSignIn?(code: string): Promise<void>;
-  browseMovies?(search: string, offset: number, resumeOnly?: boolean, metadataLocale?: string): Promise<SourceCatalogPage>;
-  browseSeries?(search: string, offset: number, metadataLocale?: string): Promise<SourceCatalogPage>;
+  browseMovies?(search: string, offset: number, resumeOnly?: boolean, metadataLocale?: string, order?: SourceDiscoveryOrder): Promise<SourceCatalogPage>;
+  browseSeries?(search: string, offset: number, metadataLocale?: string, order?: SourceDiscoveryOrder): Promise<SourceCatalogPage>;
+  browseTrending?(window: 'day' | 'week', offset: number, metadataLocale?: string): Promise<{
+    entries: readonly (SourceCatalogEntry & { domain: 'movie' | 'series' })[]; next: number | null;
+  }>;
   /** Public metadata. Movie and series IDs can overlap within a discovery source. */
   catalogDetails?(domain: 'movie' | 'series', itemId: string, metadataLocale?: string): Promise<SourceCatalogDetail>;
   seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;

@@ -274,7 +274,8 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .discovery-view .library-heading { min-height: var(--tap-target); margin-block: var(--mm-space-xs) 0; }
 .discovery-view .catalog-tabs button svg, .home-shell[data-pinned] .discovery-view .catalog-tabs { display: none; }
 .discovery-view .library-search { max-width: 640px; margin-block: var(--mm-space-xs) var(--mm-space-md); }
-.discovery-more { display: flex; align-items: center; gap: var(--mm-space-xs); font-size: 13px; color: var(--mm-ink-secondary); min-height: var(--tap-target); }
+.discovery-more { display: flex; align-items: center; gap: var(--mm-space-xs); font: inherit; color: inherit; min-height: var(--tap-target); }
+.discovery-more .icon { color: var(--mm-ink-secondary); }
 .discovery-more:hover { color: var(--mm-ink); }
 .discovery-view > button.secondary { min-height: var(--control-height); padding: var(--mm-space-xs) var(--mm-space-md); }
 .library-drawer button[aria-current=page] { background: var(--mm-surface-3); }
@@ -289,6 +290,10 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .catalog-heading[data-search] > button { margin-inline-start: -8px; }
 .catalog-heading .catalog-search { margin: 0; min-width: 0; max-width: 720px; flex: 1; }
 .catalog-view > .catalog-tabs { margin-block-end: var(--mm-space-sm); }
+.discovery-view .discovery-order { margin-block-end: var(--panel-gap); }
+.home-shell[data-pinned] .discovery-view :is(.discovery-order, .trend-window) { display: flex; }
+.home-row[data-discovery="trending"] header { justify-content: start; gap: var(--mm-space-xl); }
+.home-row[data-discovery] .card-caption > small { font-size: 12px; }
 .catalog-alphabet { position: fixed; inset-inline-end: max(8px, var(--side-right)); top: calc(64px + var(--bar-top));
   bottom: calc(36px + var(--bar-bottom)); display: grid; gap: 0; z-index: 4; width: 28px;
   padding: 4px 2px; border-radius: 9999px; background: rgba(18, 18, 18, 0.88); border: 1px solid var(--mm-hairline, #262628); }
