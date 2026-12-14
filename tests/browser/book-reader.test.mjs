@@ -228,6 +228,10 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await volume.getByRole('button', { name: 'Reading settings' }).click();
   const sheet = volume.getByRole('dialog', { name: 'Reading settings' });
   assert.equal((await sheet.boundingBox()).width, 354);
+  assert.ok((await sheet.boundingBox()).height < 330);
+  assert.equal(await sheet.getByRole('group', { name: 'Paper' }).getByRole('radio').count(), 3);
+  assert.ok(await sheet.locator('fieldset label').evaluateAll(labels =>
+    labels.length === 9 && labels.every(label => label.getBoundingClientRect().height >= 44)));
   await sheet.getByRole('slider', { name: 'Zoom' }).press('ArrowRight');
   await sheet.getByText('Zoom 110%').waitFor();
   await sheet.getByRole('slider', { name: 'Zoom' }).press('ArrowLeft');

@@ -46,8 +46,7 @@ body:has(.photo-lightbox[open]) { overflow: hidden; }
 }
 .photo-lightbox h2 { font-size: 1rem; font-weight: 600; margin: 0; }
 .photo-lightbox dl { margin-bottom: 0; }
-.photo-lightbox dl div { display: flex; justify-content: space-between; gap: 12px; padding-block: 6px; font-size: .875rem; border-block-end: 1px solid rgba(255, 255, 255, 0.08); }
-.photo-lightbox dl div:last-child { border-block-end: 0; }
+.photo-lightbox dl div { display: flex; justify-content: space-between; gap: var(--panel-gap); padding-block: var(--mm-space-xs); font-size: .875rem; }
 .photo-lightbox dt { color: #a1a1a6; }
 .photo-lightbox dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
 .photo-retry {

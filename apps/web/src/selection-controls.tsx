@@ -70,7 +70,7 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
     {props.shortLabel && !hideLabel && <span aria-hidden="true">{props.shortLabel}</span>}
     <span className={hideLabel || props.shortLabel ? 'sr-only' : undefined} id={id + '-label'}>{label}</span>
     <button ref={trigger} type="button" className="choice-trigger" aria-haspopup="listbox" aria-expanded={!!opening}
-      aria-description={props.description}
+      aria-description={props.description} title={hideLabel && triggerIcon ? label : undefined}
       aria-controls={opening ? id : undefined} aria-labelledby={id + '-label ' + id + '-value'}
       aria-disabled={unavailable || undefined} tabIndex={unavailable ? -1 : 0} disabled={!choices.length}
       onPointerDown={event => { pointer.current = event.pointerType; }}

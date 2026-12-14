@@ -17,7 +17,7 @@ export function observePanelSize(update: () => void, ...elements: (HTMLElement |
 
 /** Place a fixed panel in the visible part of its viewport, including after panning or opening a keyboard. */
 export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
-  above?: boolean; boundary?: HTMLElement; width: number; height?: number | (() => number); align?: 'start' | 'end';
+  above?: boolean; boundary?: HTMLElement; width: number | (() => number); height?: number | (() => number); align?: 'start' | 'end';
   fallback?: HTMLElement | null; minBoundaryHeight?: number;
 }) {
   function place() {
@@ -34,7 +34,8 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     const preferAbove = target === trigger && options.above;
     const upwards = preferAbove ? above >= 100 || above >= below : below < 100 && above > below;
     const available = Math.max(0, Math.min(bottom - top, upwards ? above : below));
-    panel.style.width = Math.max(0, Math.min(options.width, right - left)) + 'px';
+    const width = typeof options.width === 'function' ? options.width() : options.width;
+    panel.style.width = Math.max(0, Math.min(width, right - left)) + 'px';
     const height = typeof options.height === 'function' ? options.height() : options.height;
     panel.style.maxHeight = Math.min(height ?? Infinity, available) + 'px';
     const fromRight = (options.align === 'end') !== (getComputedStyle(target).direction === 'rtl');

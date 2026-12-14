@@ -18,13 +18,13 @@ import type { PdfReader } from './pdf-reader';
 import { AnchoredPopover, rangeFillStyle } from './selection-controls';
 
 function ReadingChoice<T extends string>({ label, value, choices, onChange }: {
-  label: string; value: T; choices: { value: T; label: string }[]; onChange(value: T): void;
+  label: string; value: T; choices: { value: T; label: string; paper?: string }[]; onChange(value: T): void;
 }) {
   const name = useId();
-  return <fieldset><legend>{label}</legend>
+  return <fieldset aria-label={label}>
     <div>{choices.map(choice => <label key={choice.value}>
       <input type="radio" name={name} className="sr-only" checked={choice.value === value} onChange={() => onChange(choice.value)} />
-      <span>{choice.label}</span>
+      <span>{choice.paper && <i aria-hidden="true" style={{ background: choice.paper }} />}{choice.label}</span>
     </label>)}</div>
   </fieldset>;
 }
@@ -371,8 +371,9 @@ export default function BookReader({ book, source, release, back }: {
     {settings && reader && <AnchoredPopover title={t('reader:settings')} trigger={preferences} align="end"
       width={376} maxHeight={530} className="reader-settings" onClose={() => setSettings(false)}>
       {reader.mode !== 'comic' && <ReadingChoice<ReadingTheme> label={t('reader:paper')} value={theme} onChange={paperPreference.update}
-        choices={[{ value: 'light', label: t('reader:white') }, { value: 'sepia', label: t('reader:sepia') },
-          { value: 'dark', label: t('reader:dark') }]} />}
+        choices={[{ value: 'light', label: t('reader:white'), paper: readingColors('light').paper },
+          { value: 'sepia', label: t('reader:sepia'), paper: readingColors('sepia').paper },
+          { value: 'dark', label: t('reader:dark'), paper: readingColors('dark').paper }]} />}
       {(reader.mode === 'epub' || (total ?? 0) > 1) &&
         <ReadingChoice<ReadingLayout> label={t('reader:layout')} value={pageMode.value} onChange={pageMode.update}
           choices={[{ value: 'auto', label: t('common:automatic') }, { value: 'single', label: t('reader:single') },

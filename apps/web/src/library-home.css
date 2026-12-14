@@ -200,9 +200,8 @@ dialog.modal.home-settings { width: min(780px, 96vw); }
 .catalog-actions[open], .home-editor, .block-settings, .home-editor details[open] { display: grid; gap: 12px; }
 .home-settings .settings-top { align-items: end; }
 .home-settings .setting-switch { width: 100%; }
-.home-editor details { border-bottom: 1px solid var(--color-line); padding-bottom: 12px; }
-.home-editor summary { font-weight: 600; }
-.editor-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-block: 10px; border-top: 1px solid var(--color-line); }
+.home-editor summary { font-weight: 600; padding-block: var(--mm-space-sm); }
+.editor-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--mm-space-sm); padding-block: var(--mm-space-xs); }
 .editor-row > :first-child { flex: 1 1 16rem; min-width: 0; }
 .home-editor .secondary { min-height: 44px; padding: 8px 14px; }
 .home-editor > .primary, .home-editor fieldset > .primary { position: sticky; bottom: 0; justify-self: end; }

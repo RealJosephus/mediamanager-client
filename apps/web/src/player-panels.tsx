@@ -141,7 +141,12 @@ export function PlayerPanels(props: Props) {
     if (!trigger) return;
     return anchorPanel(node, trigger, {
       above: !!trigger.closest('.transport-menus'), fallback,
-      width: active === 'headset' || active === 'comments' ? 384 : 344, align: 'end',
+      width: () => {
+        if (active === 'tracks' && visibleHeight(window) <= 480 && host.clientWidth >= 520 &&
+            node.querySelectorAll('[data-group=tracks] .track-group').length > 1) return 528;
+        return active === 'headset' || active === 'comments' ? 384 : 344;
+      },
+      align: 'end',
       boundary: host, minBoundaryHeight: 250,
       height: expanded ? undefined : () => Math.max(240, visibleHeight(window) * .64),
     });

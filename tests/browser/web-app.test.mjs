@@ -1287,6 +1287,13 @@ test('keeps native controls reachable with a long title and a track list on a na
   await strip.getByRole('button', { name: 'Audio and subtitles' }).tap();
   await drawer.waitFor();
   assert.equal(await drawer.getByRole('button', { name: 'All playback controls' }).count(), 0);
+  const groups = drawer.locator('.track-group');
+  await groups.nth(1).waitFor();
+  const [audioGroup, subtitleGroup] = await groups.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
+  assert.equal(audioGroup.y, subtitleGroup.y);
+  assert.ok(subtitleGroup.right <= audioGroup.left || audioGroup.right <= subtitleGroup.left);
+  assert.ok(await groups.locator('.delay-stepper').evaluateAll(rows => rows.every(row =>
+    row.scrollWidth <= row.clientWidth && [...row.children].every(control => control.getBoundingClientRect().height >= 44))));
   await page.setViewportSize({ width: 274, height: 488 });
   await page.waitForFunction(() => {
     const box = document.querySelector('[data-player-drawer="open"]').getBoundingClientRect();

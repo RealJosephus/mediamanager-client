@@ -1,11 +1,10 @@
 .music-library .library-search, .music-library .library-detail-actions, .music-library > p { margin-block: 1rem; }
 .music-cover { flex: none; width: 3rem; height: 3rem; object-fit: cover; border-radius: .75rem; background: #121212; border: 1px solid #262628; }
 .music-cover.artist { border-radius: 50%; }
-.music-list { margin-block: 1rem; border: 1px solid var(--color-line); border-radius: 1rem; overflow: hidden; background: #121212; }
-.music-list h2 { margin: 0; padding: .85rem 1rem .4rem; font-weight: 600; font-size: .95rem; color: var(--color-secondary-ink); background: #141416; }
-.music-row { display: flex; align-items: center; gap: .75rem; padding-inline-end: .75rem; border-block-end: 1px solid var(--color-line); }
-.music-list > li:last-child .music-row { border-block-end: 0; }
-.music-item { display: flex; align-items: center; gap: .85rem; flex: 1; min-width: 0; min-height: 52px; padding: .55rem .85rem; text-align: start; overflow-wrap: anywhere; }
+.music-list { margin-block: var(--panel-padding); border-radius: var(--panel-radius); overflow: hidden; background: var(--mm-surface-1); }
+.music-list h2 { margin: 0; padding: var(--panel-gap) var(--panel-padding) var(--mm-space-xs); font-weight: 600; font-size: 15px; color: var(--color-secondary-ink); }
+.music-row { display: flex; align-items: center; gap: var(--panel-gap); padding-inline-end: var(--panel-gap); }
+.music-item { display: flex; align-items: center; gap: var(--panel-gap); flex: 1; min-width: 0; min-height: var(--tile-height); padding: var(--mm-space-sm) var(--panel-padding); text-align: start; overflow-wrap: anywhere; }
 .music-item:hover, .music-item[aria-current="true"] { background: #1a1a1c; }
 .music-item small { display: block; color: var(--color-secondary-ink); }
 .music-number, .music-player label { font-variant-numeric: tabular-nums; }

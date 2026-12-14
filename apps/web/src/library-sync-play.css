@@ -28,8 +28,8 @@
 .room-drawer legend { padding-block: 14px; font-size: 18px; font-weight: 600; }
 .room-roster { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 12px; }
 .room-roster p { flex: 1 1 160px; }
-.room-drawer li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-block: 8px; border-top: 1px solid var(--color-line); }
-.room-drawer li > button { border-radius: 12px; padding: 10px 12px; min-height: 44px; font-size: 14px; }
+.room-drawer li { display: flex; flex-wrap: wrap; gap: var(--mm-space-sm); align-items: center; padding-block: var(--mm-space-xs); }
+.room-drawer li > button { border-radius: var(--tile-radius); padding: var(--mm-space-xs) var(--control-padding); min-height: var(--control-height); font-size: 14px; }
 .room-drawer li > button:first-child { flex: 1 1 170px; min-width: 0; text-align: start; overflow-wrap: anywhere; }
 .room-drawer .room-occurrence[aria-current] { background: white; color: black; }
 .room-drawer .library-search { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }

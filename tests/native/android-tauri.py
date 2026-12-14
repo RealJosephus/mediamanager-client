@@ -483,6 +483,9 @@ try:
     tap(initial)
     tap(find("Right · French"))
     find("Subtitle track Right · French")
+    # Tracks was opened from Settings. System Back retraces each level.
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    find("Playback statistics")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     find(filename)
     color((0, 0, 255), point=(240, 32))

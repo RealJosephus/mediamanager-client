@@ -94,13 +94,17 @@ export function NativeTrackMenus({ revision, media, onRead }: {
   const choice = (track: PlaybackTrack) => ({ value: track.id, label: mediaTrackLabel(track, track.id) });
   return <div className="native-tracks">
     <fieldset aria-busy={busy} aria-label={t('player:audioAndSubtitles')}>
-      {audio.length > 1 && <ChoiceMenu label={t('player:audioTrack')} choices={audio.map(choice)} disabled={busy}
-        value={audio.find(track => track.selected)?.id} onChange={id => void select('audio', id)} />}
-      {subtitles.length > 0 && <ChoiceMenu label={t('player:subtitleTrack')} disabled={busy}
-        choices={[{ value: 0, label: t('common:off') }, ...subtitles.map(choice)]}
-        value={subtitles.find(track => track.selected)?.id ?? 0} onChange={id => void select('subtitle', id)} />}
-      {audio.length > 0 && <TrackDelayField value={media?.audioDelayMs ?? 0} write={ms => delay('audio', ms)} />}
-      {subtitles.length > 0 && <TrackDelayField subtitle value={media?.subtitleDelayMs ?? 0} write={ms => delay('subtitle', ms)} />}
+      {audio.length > 0 && <div className="track-group">
+        {audio.length > 1 && <ChoiceMenu label={t('player:audioTrack')} hideLabel triggerIcon="volume" choices={audio.map(choice)} disabled={busy}
+          value={audio.find(track => track.selected)?.id} onChange={id => void select('audio', id)} />}
+        <TrackDelayField value={media?.audioDelayMs ?? 0} write={ms => delay('audio', ms)} />
+      </div>}
+      {subtitles.length > 0 && <div className="track-group">
+        <ChoiceMenu label={t('player:subtitleTrack')} hideLabel triggerIcon="subtitles" disabled={busy}
+          choices={[{ value: 0, label: t('common:off') }, ...subtitles.map(choice)]}
+          value={subtitles.find(track => track.selected)?.id ?? 0} onChange={id => void select('subtitle', id)} />
+        <TrackDelayField subtitle value={media?.subtitleDelayMs ?? 0} write={ms => delay('subtitle', ms)} />
+      </div>}
       {error && <div><p role="alert">{error}</p><button type="button" className="secondary"
         onClick={() => setAttempt(n => n + 1)}>{t('common:retry')}</button></div>}
     </fieldset>

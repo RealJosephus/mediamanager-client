@@ -1,15 +1,20 @@
 import { delayLimitMs, useTrackDelay } from '@mediamanager/app-state/track-delay';
 import { useMessages } from '@mediamanager/i18n/react';
+import { useId } from 'react';
 import { audioTrackLabel, type FilePlayback } from './file-player';
+import { Icon } from './icon';
 import { ChoiceMenu } from './selection-controls';
 
 export function TrackDelayField({ subtitle, value, write, changed }: {
   subtitle?: boolean; value: number; write(ms: number): void | Promise<void>; changed?(value: number): void;
 }) {
-  const t = useMessages(), input = useTrackDelay(value, write, changed);
+  const t = useMessages(), input = useTrackDelay(value, write, changed), id = useId();
   return <div className="track-delay" aria-busy={input.saving}>
-    <label>{t(subtitle ? 'player:subtitleDelay' : 'player:audioDelay')}
-      <input type="number" step={1} min={-delayLimitMs} max={delayLimitMs} value={input.text}
+    <label htmlFor={id}>{t(subtitle ? 'player:subtitleDelay' : 'player:audioDelay')}</label>
+    <div className="delay-stepper">
+      <button type="button" className="secondary" aria-label={t('player:delayDown', { value: 50 })}
+        disabled={input.value === -delayLimitMs} onClick={() => input.step(-50)}><bdi dir="ltr">−50</bdi></button>
+      <input id={id} dir="ltr" type="number" step={1} min={-delayLimitMs} max={delayLimitMs} value={input.text}
         aria-invalid={input.error === 'player:delayRange'} onChange={event => input.edit(event.currentTarget.value, true)}
         onBlur={() => { if (input.value === undefined) input.cancel(); }}
         onKeyDown={event => {
@@ -18,13 +23,10 @@ export function TrackDelayField({ subtitle, value, write, changed }: {
             event.preventDefault(); event.stopPropagation(); input.cancel();
           }
         }} />
-    </label>
-    <div className="track-delay-actions">
-      <button type="button" className="secondary" aria-label={t('player:delayDown', { value: 50 })}
-        disabled={input.value === -delayLimitMs} onClick={() => input.step(-50)}>{t('player:milliseconds', { value: '−50' })}</button>
       <button type="button" className="secondary" aria-label={t('player:delayUp', { value: 50 })}
-        disabled={input.value === delayLimitMs} onClick={() => input.step(50)}>{t('player:milliseconds', { value: '+50' })}</button>
-      <button type="button" className="secondary" onClick={() => input.submit(0)}>{t('player:resetDelay')}</button>
+        disabled={input.value === delayLimitMs} onClick={() => input.step(50)}><bdi dir="ltr">+50</bdi></button>
+      <button type="button" className="secondary" aria-label={t('player:resetDelay')} title={t('player:resetDelay')}
+        onClick={() => input.submit(0)}><Icon name="reload" size={17} /></button>
     </div>
     {input.error && <p className="error" role="alert">{t(input.error)}</p>}
   </div>;
@@ -43,8 +45,8 @@ export function AudioTracks({ audio, select, delay, onDelay, more, disabled }: {
   const t = useMessages();
   const showMenu = audio && (audio.tracks.length > 1 || Boolean(audio.delay));
   if (!showMenu && !more) return null;
-  return <fieldset className="audio-options" disabled={disabled}><legend>{t('player:audioTracks')}</legend>
-    {showMenu && <ChoiceMenu<number> label={t('player:audioTrack')} hideLabel value={audio.selected()}
+  return <fieldset className="audio-options track-group" disabled={disabled} aria-label={t('player:audioTracks')}>
+    {showMenu && <ChoiceMenu<number> label={t('player:audioTrack')} hideLabel triggerIcon="volume" value={audio.selected()}
       choices={audio.tracks.map(track => ({ value: track.id, label: audioTrackLabel(track) }))}
       onChange={next => select(() => audio.select(next))} />}
     {more && <button disabled={more.loading} aria-busy={more.loading} onClick={more.open}>{t('player:showAllAudioTracks')}</button>}
@@ -60,8 +62,8 @@ export function SubtitleTracks({ captions, select, delay, onDelay, temporary }: 
   onDelay(value: number): void;
 }) {
   const t = useMessages();
-  return <fieldset className="audio-options"><legend>{t('player:subtitles')}</legend>
-    <ChoiceMenu<number> label={t('player:subtitleTrack')} hideLabel value={captions.selected()}
+  return <fieldset className="audio-options track-group" aria-label={t('player:subtitles')}>
+    <ChoiceMenu<number> label={t('player:subtitleTrack')} hideLabel triggerIcon="subtitles" value={captions.selected()}
       choices={[{ value: -1, label: t('common:off') }, ...captions.tracks.map(track => ({ value: track.id,
         label: temporary && track.id === captions.selected() ? t('player:rewoundSubtitle', { track: track.label }) : track.label }))]}
       onChange={next => select(() => captions.select(next))} />
