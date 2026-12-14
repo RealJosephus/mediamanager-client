@@ -194,6 +194,29 @@
   padding: 0;
 }
 
+.mm-topbar > .mm-brand-capsule { flex-shrink: 1; min-width: 90px; }
+.mm-topbar .mm-brand-capsule-peer { min-width: 44px; }
+.file-actions, .mm-topbar-end { gap: 10px; }
+.file-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: max-content;
+}
+.top.mm-topbar { container: file-bar / inline-size; }
+.file-actions button { min-width: 34px; }
+.file-actions span { max-width: 128px; overflow: hidden; text-overflow: ellipsis; }
+@container file-bar (max-width: 960px) {
+  .file-actions:has(:nth-child(3)) .mm-pill-btn { width: 34px; padding: 0; }
+  .file-actions:has(:nth-child(3)) span { display: none; }
+}
+@container file-bar (max-width: 564px) {
+  .file-actions .mm-pill-btn { width: 34px; padding: 0; }
+  .file-actions span { display: none; }
+}
+.file-actions .mm-pill-btn::after, .mm-topbar-end .mm-pill-btn::after { inset-inline: -5px; }
+
 /* Scope Switcher Anchored Popover Menu */
 .mm-scope-menu {
   display: grid;

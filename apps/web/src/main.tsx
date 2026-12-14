@@ -24,7 +24,7 @@ import { LocalReader, readerExtensions } from './local-reader';
 import { photoTypes, useLocalPhotos } from './local-photos';
 import { resolveDirectStream } from './direct-stream';
 import { ServerLibrary } from './server-library';
-import { BrandScopeCapsule, NetworkStreamModal, ShellActionsProvider, type ParsedDirectStream } from './shell-bar';
+import { BrandScopeCapsule, FileActions, NetworkStreamModal, ShellActionsProvider, type ParsedDirectStream } from './shell-bar';
 import './player.css';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
@@ -303,15 +303,13 @@ function PlayerApp() {
         onStartHub={() => { void stop(); setConnectOnEntry(false); setLibraryOpen(true); }}
         onLocalMedia={() => setLibraryOpen(false)}
       />
-      <div className="file-actions">
-        <button className="mm-pill-btn" onClick={() => setStreamModalOpen(true)}><Icon name="link" size={16} />{t('home:openNetworkUrl')}</button>
-        <button className="mm-pill-btn" onClick={() => {
+      <FileActions library={libraryOpen} stream={() => setStreamModalOpen(true)}
+        folder={(file || networkStream) && !libraryOpen ? () => folder.current?.click() : undefined}
+        files={(file || networkStream) && !libraryOpen ? () => picker.current?.click() : undefined}
+        toggle={() => {
           if (!libraryOpen) { setConnectOnEntry(true); void stop(); }
           setLibraryOpen(!libraryOpen);
-        }}>{t(libraryOpen ? 'player:localPlayback' : 'library:library')}</button>
-        {(file || networkStream) && !libraryOpen && <><button className="mm-pill-btn" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
-          <button className="mm-pill-btn" onClick={() => picker.current?.click()}><Icon name="folder" size={16} />{t('player:openFiles')}</button></>}
-      </div>
+        }} />
     </header>
     {photos.controls}
     <input ref={musicPicker} type="file" multiple accept="audio/*,.mka,.m4b,.dts,.truehd,.flac,.ac3,.eac3,.oga,.ogg,.opus,.alac,.aiff" className="hidden"

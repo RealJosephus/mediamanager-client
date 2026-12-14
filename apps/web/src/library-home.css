@@ -291,5 +291,11 @@ dialog.modal.profile-modal, dialog.modal.home-settings { width: min(780px, 96vw)
 @media (max-width: 1023px) {
   .room-status { max-width: 44vw; }
 }
+@media (max-width: 479px) {
+  .home-bar .mm-topbar-end { flex: none; }
+  .home-bar .mm-topbar-end :is(.profile-pill, .room-status) { padding: 0; width: 34px; }
+  .home-bar .mm-topbar-end :is(.profile-pill, .room-status) bdi { display: none; }
+  .home-bar .mm-topbar-end .room-status::after { inset-inline: -5px; }
+}
 
 .app:has(.admin-panel, .book-reader) > .top[data-shell=true] { display: none; }

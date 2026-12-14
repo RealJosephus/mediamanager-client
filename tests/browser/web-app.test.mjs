@@ -13,6 +13,42 @@ import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-medi
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
 import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
+test('local file controls stay on one row with distinct touch targets in both directions', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  await page.locator('.mm-start-hub').waitFor();
+  await page.getByLabel('Media files').setInputFiles({ name: 'Local.mp4', mimeType: 'video/mp4', buffer: Buffer.from('local') });
+  const bar = page.locator('.top .file-actions');
+  await bar.getByRole('button', { name: 'Open files' }).waitFor();
+  assert.deepEqual(await bar.locator('button').evaluateAll(nodes => nodes.map(node => node.ariaLabel)),
+    ['Open stream URL', 'Media library', 'Open folder', 'Open files']);
+  for (const [width, dir] of [[320, 'ltr'], [354, 'rtl'], [640, 'ltr'], [1024, 'rtl'], [1280, 'ltr']]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.evaluate(dir => {
+      document.documentElement.dir = dir;
+      document.documentElement.style.fontSize = '200%';
+    }, dir);
+    const result = await bar.evaluate(actions => {
+      const top = actions.closest('header'), brand = top.querySelector('.mm-brand-capsule').getBoundingClientRect();
+      const touches = Array.from(actions.children).every(button => {
+        const rect = button.getBoundingClientRect(), x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+        return (rect.left >= brand.right || rect.right <= brand.left) &&
+          [[0, 0], [21, 0], [-21, 0], [0, -21], [0, 21]].every(([dx, dy]) =>
+            document.elementFromPoint(x + dx, y + dy)?.closest('button') === button);
+      });
+      return { height: top.offsetHeight, fits: top.scrollWidth <= top.clientWidth, touches };
+    });
+    assert.deepEqual(result, { height: 48, fits: true, touches: true }, width + ' ' + dir);
+  }
+  await bar.getByRole('button', { name: 'Open stream URL' }).click();
+  await page.getByLabel('HTTP or HTTPS stream URL').waitFor();
+});
+
 test('walks dropped directories across batches and preserves the queue after rejected selections', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

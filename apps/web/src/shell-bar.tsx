@@ -38,6 +38,22 @@ export function useShellActions(): ShellActionsContextValue {
   return useContext(ShellActionsContext);
 }
 
+export function FileActions({ library, stream, toggle, folder, files }: {
+  library: boolean; stream(): void; toggle(): void; folder?(): void; files?(): void;
+}) {
+  const t = useMessages();
+  const action = (label: string, icon: IconName, click: () => void) =>
+    <button className="mm-pill-btn" type="button" aria-label={label} title={label} onClick={click}>
+      <Icon name={icon} size={17} /><span>{label}</span>
+    </button>;
+  return <div className="file-actions">
+    {action(t('home:openNetworkUrl'), 'link', stream)}
+    {action(t(library ? 'player:localPlayback' : 'library:library'), library ? 'play' : 'library', toggle)}
+    {folder && action(t('player:openFolder'), 'folder', folder)}
+    {files && action(t('player:openFiles'), 'plus', files)}
+  </div>;
+}
+
 export interface ScopeCapsuleProps {
   readonly scopeLabel: string;
   readonly inStartHub?: boolean;

@@ -46,7 +46,7 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .primary:hover { background: #e5e5ea; }
 .secondary { background: #1d1d1f; }
 .secondary:hover, aside button:hover { background: #242426; }
-.file-actions, .audio-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.audio-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .folder-action { margin-inline-start: .5rem; }
 .audio-options { margin-top: 16px; }
 .audio-options legend { margin-bottom: .5rem; color: var(--color-secondary-ink); font-size: 13px; }

@@ -20,7 +20,7 @@ import { VideoShaderControls } from './video-shader-controls';
 import { BookPicker, LocalReader, readerExtensions, type DownloadBook } from './local-reader';
 import { useLocalPhotos } from './local-photos';
 import { ServerLibrary } from './server-library';
-import { BrandScopeCapsule, NetworkStreamModal, ShellActionsProvider } from './shell-bar';
+import { BrandScopeCapsule, FileActions, NetworkStreamModal, ShellActionsProvider } from './shell-bar';
 import { HeadsetOptions } from './headset-options';
 import { NativeTrackMenus } from './native-tracks';
 import { nativeWorkspaces, type WorkspaceCatalog } from './native-workspace';
@@ -227,10 +227,7 @@ export function NativePlayerApp() {
         onStartHub={() => setConnectOnEntry(false)}
         onLocalMedia={() => setLibraryOpen(false)}
       />
-      <div className="file-actions">
-        <button className="mm-pill-btn" onClick={() => setStreamModalOpen(true)}><Icon name="link" size={16} />{t('home:openNetworkUrl')}</button>
-        <button className="mm-pill-btn" onClick={() => setLibraryOpen(false)}>{t('player:localPlayback')}</button>
-      </div>
+      <FileActions library stream={() => setStreamModalOpen(true)} toggle={() => setLibraryOpen(false)} />
     </header>
     <ServerLibrary foreground={libraryActive} connectOnEntry={connectOnEntry} openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
       localItems={photos.items.length ? photos.items : undefined}
