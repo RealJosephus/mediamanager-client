@@ -11,7 +11,7 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
-import { playbackFailureText } from '@mediamanager/app-state/video';
+import { playbackFailureText, serverStreamFallback, streamMetrics } from '@mediamanager/app-state/video';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
@@ -738,8 +738,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         </Text> : null}
         {statistics && network && <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
           {[network.stream.slotId, network.stream.mediaSourceId, network.stream.selectedQualityId, renditions?.current().label,
-            diagnosticValue('delivery', network.stream.streamStripStats?.deliveryMode),
-            diagnosticValue('fallback', network.stream.streamStripStats?.fallbackReason)].filter(Boolean).join(" · ")}
+            ...streamMetrics(triedFallback.current ? serverStreamFallback() : network.stream.streamStripStats, formatLocale)
+              .map(([label, value]) => label + ' ' + value)].filter(Boolean).join(" · ")}
         </Text>}
         {statistics && formattedNotice ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">{formattedNotice}</Text> : null}
         {filterControls}

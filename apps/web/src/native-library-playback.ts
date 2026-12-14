@@ -1,6 +1,6 @@
 import { playbackLevels, type LevelController, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { alignMusicDecoder } from '@mediamanager/app-state/music-playback';
-import { mediaFailureCode } from '@mediamanager/app-state/video';
+import { mediaFailureCode, serverStreamFallback } from '@mediamanager/app-state/video';
 import { invoke } from '@tauri-apps/api/core';
 import { nativeRenditions, separateVideoRenditions } from '@mediamanager/app-state/renditions';
 import { nativeMovieStage, runNative } from './native-stage';
@@ -241,7 +241,7 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
         if (libraryAudio || !movie.fallbackUrl || signal.aborted) throw error;
         await invoke('stop');
         await open(movie.fallbackUrl);
-        streamStripStats = { deliveryMode: 'server' };
+        streamStripStats = serverStreamFallback();
       }
       if (movie.playMethod === 'Transcode' && movie.contentType?.startsWith('audio/') && movie.startTime > 0) {
         await alignMusicDecoder(movie.startTime, status, () => !signal.aborted,

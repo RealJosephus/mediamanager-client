@@ -1,4 +1,5 @@
 import type { LevelController } from '@mediamanager/app-state/playback-levels';
+import { serverStreamFallback } from '@mediamanager/app-state/video';
 import { browserLevels } from './browser-levels';
 import { mediaLanguageName, mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { createRenditions, separateVideoRenditions, type Renditions, type VideoVariant } from '@mediamanager/app-state/renditions';
@@ -337,7 +338,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
     if (signal.aborted || files?.length || !movie.fallbackUrl && !cluster) throw error;
     cluster = undefined;
     session = await open(movie.fallbackUrl ?? movie.url);
-    if (movie.fallbackUrl) streamStripStats = { deliveryMode: 'server' };
+    if (movie.fallbackUrl) streamStripStats = serverStreamFallback();
     else if (movie.matroskaWindows?.expiresAtMs) streamStripStats = { deliveryMode: 'server', fallbackReason: 'Matroska decoder fallback' };
   }
   const remoteCaptions: RemoteCaption[] = (movie.externalSubtitles ?? []).map((entry, position) => ({

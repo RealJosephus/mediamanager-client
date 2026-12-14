@@ -1,12 +1,34 @@
-import type { SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
+import type { SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
-import { formatMeasurement, mediaLanguageName, message } from '@mediamanager/i18n';
+import { diagnosticValue, formatMeasurement, mediaLanguageName, message } from '@mediamanager/i18n';
 import { normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedSourceRef } from './library.ts';
 import { usePreference, type PreferenceStore } from './preferences.ts';
 
 export type VideoClient = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'videoExtras'>;
 export type Preselection = { audio?: number; subtitle?: number };
+
+export function serverStreamFallback(): SourceStreamStripStats {
+  return { deliveryMode: 'server', fallbackReason: 'Preferred stream route unavailable at startup' };
+}
+
+export function streamMetrics(stats?: SourceStreamStripStats, locale?: string): [string, string][] {
+  if (!stats) return [];
+  const rows: [string, string][] = [];
+  const mode = diagnosticValue('delivery', stats.deliveryMode);
+  const reason = diagnosticValue('fallback', stats.fallbackReason);
+  if (mode) rows.push([message('player:delivery'), mode]);
+  if (reason) rows.push([message('player:fallback'), reason]);
+  const { strippedBytes, retainedBytes, strippedTracks } = stats;
+  const count = (value?: number): value is number => value !== undefined && Number.isSafeInteger(value) && value >= 0;
+  if (count(strippedBytes)) rows.push([message('player:strippedBytes'), formatMeasurement(strippedBytes, locale)]);
+  if (count(retainedBytes)) rows.push([message('player:receivedBytes'), formatMeasurement(retainedBytes, locale)]);
+  if (count(strippedTracks)) rows.push([message('player:strippedTracks'), formatMeasurement(strippedTracks, locale)]);
+  if (count(retainedBytes) && count(strippedBytes) && retainedBytes + strippedBytes > 0) {
+    rows.push([message('player:savedBandwidth'), formatMeasurement(strippedBytes / (retainedBytes + strippedBytes), locale, 1, 'percent')]);
+  }
+  return rows;
+}
 
 // Native bridges reject with strings or Errors. A transport diagnostic must
 // never expose a server reason phrase, request headers or the media URL.
@@ -15,7 +37,10 @@ export function mediaFailureCode(reason: unknown) {
   return /(?:^|: )(media-(?:http-[45]\d\d|open|format|audio-output|video-output|decoder))$/.exec(raw)?.[1];
 }
 
-export function playbackFailure(reason: unknown, live = false) {
+type PlaybackFailure = 'library:expired' | 'library:forbidden' | 'library:playbackLimit' | 'library:tunerBusy'
+  | 'library:unsupported' | 'diagnostics:streamExpired' | 'diagnostics:networkFailed' | 'diagnostics:audioFailed'
+  | 'diagnostics:videoFailed' | 'player:decoderFailed' | 'library:livePlaybackError' | 'library:playError' | { status: string };
+export function playbackFailure(reason: unknown, live = false): PlaybackFailure {
   const code = mediaFailureCode(reason) ?? (reason instanceof Error ? reason.message : reason);
   if (typeof code === 'string' && /^media-http-[45]\d\d$/.test(code)) return { status: code.slice(-3) };
   switch (code) {

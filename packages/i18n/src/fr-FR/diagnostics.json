@@ -19,6 +19,7 @@
   "missingProxy": "Autorisation du proxy externe indisponible",
   "proxyRead": "Proxy externe indisponible pendant la lecture partielle",
   "routeRead": "Voie de diffusion préférée indisponible pendant la lecture partielle",
+  "routeOpen": "Chemin de diffusion préféré indisponible au démarrage",
   "missingWindows": "Lecture partielle Matroska indisponible",
   "decoderFallback": "Décodage Matroska de secours",
   "channels": "{count} canaux",

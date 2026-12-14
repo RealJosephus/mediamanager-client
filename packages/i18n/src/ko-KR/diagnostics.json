@@ -19,6 +19,7 @@
   "missingProxy": "외부 프록시 권한 없음",
   "proxyRead": "범위 읽기 중 외부 프록시 사용 불가",
   "routeRead": "범위 읽기 중 기본 스트림 경로 사용 불가",
+  "routeOpen": "재생 시작 시 기본 스트리밍 경로를 사용할 수 없습니다",
   "missingWindows": "Matroska 구간 읽기 사용 불가",
   "decoderFallback": "대체 Matroska 디코딩 방식으로 전환됨",
   "channels": "{count}채널",

@@ -19,6 +19,7 @@
   "missingProxy": "Autorización del proxy externo no disponible",
   "proxyRead": "Proxy externo no disponible durante la lectura por rangos",
   "routeRead": "Ruta de transmisión preferida no disponible al leer por rangos",
+  "routeOpen": "Ruta de transmisión preferida no disponible al iniciar",
   "missingWindows": "Lectura por rangos Matroska no disponible",
   "decoderFallback": "Decodificación alternativa de Matroska",
   "channels": "{count} canales",

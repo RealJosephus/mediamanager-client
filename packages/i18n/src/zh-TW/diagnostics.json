@@ -19,6 +19,7 @@
   "missingProxy": "外部代理伺服器授權不可用",
   "proxyRead": "分段讀取時外部代理伺服器不可用",
   "routeRead": "分段讀取時首選傳輸路徑不可用",
+  "routeOpen": "開播時首選出流路徑不可用",
   "missingWindows": "Matroska 分段讀取不可用",
   "decoderFallback": "已回退到備用 Matroska 解碼方式",
   "channels": "{count} 聲道",

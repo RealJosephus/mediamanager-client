@@ -19,6 +19,7 @@
   "missingProxy": "外部プロキシの認証を利用できません",
   "proxyRead": "範囲読み込み時に外部プロキシを利用できません",
   "routeRead": "範囲読み込み時に優先配信経路を利用できません",
+  "routeOpen": "再生開始時に優先ストリーム経路を利用できませんでした",
   "missingWindows": "Matroska の範囲読み込みを利用できません",
   "decoderFallback": "代替の Matroska デコード方式に切り替えました",
   "channels": "{count} チャンネル",

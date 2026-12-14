@@ -3,7 +3,18 @@ import test from 'node:test';
 import { displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
-import { mediaFailureCode, playbackFailure, playbackFailureText } from '../../packages/app-state/src/video.ts';
+import { mediaFailureCode, playbackFailure, playbackFailureText, serverStreamFallback, streamMetrics } from '../../packages/app-state/src/video.ts';
+
+test('stream statistics distinguish the active server fallback from measured savings', () => {
+  assert.deepEqual(streamMetrics(undefined), []);
+  const fallback = streamMetrics(serverStreamFallback());
+  assert.equal(fallback.length, 2);
+  assert.match(fallback[0]![1], /server/);
+  const measured = streamMetrics({ deliveryMode: 'client-proxy', retainedBytes: 640, strippedBytes: 360, strippedTracks: 2 }, 'en-US');
+  assert.deepEqual(measured.slice(1).map(([, value]) => value), ['360', '640', '2', '36.0%']);
+  const zeros = streamMetrics({ deliveryMode: 'server', retainedBytes: 0, strippedBytes: 0 }, 'en-US');
+  assert.deepEqual(zeros.slice(1).map(([, value]) => value), ['0', '0']);
+});
 
 test('playback errors separate server refusals from decoder failures without exposing a URL or reason phrase', () => {
   assert.deepEqual(playbackFailure(new Error('media-http-403')), { status: '403' });

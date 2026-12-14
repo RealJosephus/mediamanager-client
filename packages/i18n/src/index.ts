@@ -560,6 +560,7 @@ export function serverSchemaText(key: string, fallback: string, args?: Readonly<
   return contractText(term, fallback);
 }
 
+type DiagnosticTerm = Exclude<keyof typeof english.diagnostics, 'channels' | 'mediaHttp'>;
 const diagnosticTerms = {
   decoder: { no: 'software', software: 'software', hardware: 'hardware', unavailable: 'noHardware' },
   color: { tv: 'limited', limited: 'limited', pc: 'full', full: 'full', unknown: 'unknown', linear: 'linear',
@@ -568,12 +569,13 @@ const diagnosticTerms = {
     'External proxy authorization unavailable': 'missingProxy',
     'External proxy unavailable during a range read': 'proxyRead',
     'Preferred stream route unavailable during a range read': 'routeRead',
+    'Preferred stream route unavailable at startup': 'routeOpen',
     'Matroska windows unavailable': 'missingWindows',
     'Matroska decoder fallback': 'decoderFallback',
     'decoder error': 'decoderError',
     'unsupported codec': 'support',
   },
-} as const satisfies Record<string, Record<string, Exclude<keyof typeof english.diagnostics, 'channels'>>>;
+} as const satisfies Record<string, Record<string, DiagnosticTerm>>;
 
 export function diagnosticValue(kind: keyof typeof diagnosticTerms | 'delivery', raw: string | null | undefined) {
   if (!raw) return;
@@ -581,7 +583,7 @@ export function diagnosticValue(kind: keyof typeof diagnosticTerms | 'delivery',
     const text = translateServerContractTerm('deliveryMode', raw);
     return text === raw ? raw : text + ' · ' + raw;
   }
-  const table: Readonly<Record<string, Exclude<keyof typeof english.diagnostics, 'channels'>>> = diagnosticTerms[kind];
+  const table: Readonly<Record<string, DiagnosticTerm>> = diagnosticTerms[kind];
   if (!Object.hasOwn(table, raw)) return raw;
   return message(`diagnostics:${table[raw]!}`);
 }

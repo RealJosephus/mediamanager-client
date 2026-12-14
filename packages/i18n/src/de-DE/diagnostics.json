@@ -19,6 +19,7 @@
   "missingProxy": "Externe Proxy-Autorisierung nicht verfügbar",
   "proxyRead": "Externer Proxy beim Bereichsabruf nicht verfügbar",
   "routeRead": "Bevorzugter Übertragungsweg beim Bereichsabruf nicht verfügbar",
+  "routeOpen": "Bevorzugter Streamingpfad beim Start nicht verfügbar",
   "missingWindows": "Matroska-Bereichsabruf nicht verfügbar",
   "decoderFallback": "Alternative Matroska-Dekodierung",
   "channels": "{count} Kanäle",

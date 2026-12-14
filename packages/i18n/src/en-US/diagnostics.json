@@ -19,6 +19,7 @@
   "missingProxy": "External proxy authorization unavailable",
   "proxyRead": "External proxy unavailable during a range read",
   "routeRead": "Preferred stream route unavailable during a range read",
+  "routeOpen": "Preferred stream route unavailable at startup",
   "missingWindows": "Matroska windows unavailable",
   "decoderFallback": "Matroska decoder fallback",
   "channels": "{count} ch",
