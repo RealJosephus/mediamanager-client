@@ -771,7 +771,7 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
         total_pages: 1,
         results: [
           { id: 78, title: 'Blade Runner (Official Metadata)', release_date: '1982-06-25', overview: 'Metadata blurb' },
-          { id: 8888, title: 'Hidden Gem', release_date: '2025-05-01', overview: 'Discoverable via on-demand search' },
+          { id: 8888, original_title: 'Hidden Gem', original_language: 'en', release_date: '2025-05-01', overview: 'Discoverable via on-demand search' },
           { id: 999999, title: 'Far Future Unreleased', release_date: '2099-10-01', overview: 'Future placeholder' },
         ],
       }));
@@ -835,8 +835,13 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   await hub.writePreference('metadata_locale', 'zh-HK');
   await hub.writePreference('ui_locale', 'fr-FR');
   await hub.writePreference('collator_locale', 'de-DE');
-  await hub.browseMerged('movie', '', { nowMs });
-  assert.ok((await hub.resolveMergedEntry(hiddenEntry)).posterUrl?.endsWith('/chinese.jpg'));
+  const localized = await hub.browseMerged('movie', '', { nowMs });
+  assert.equal(localized.entries[0]?.titleLanguage, 'en');
+  assert.equal(localized.entries[0]?.overviewLanguage, 'zh-HK');
+  const localizedDetails = await hub.resolveMergedEntry(hiddenEntry);
+  assert.ok(localizedDetails.posterUrl?.endsWith('/chinese.jpg'));
+  assert.equal(localizedDetails.titleLanguage, 'zh-HK');
+  assert.equal(localizedDetails.overviewLanguage, 'zh-HK');
   await hub.writePreference('metadata_locale', 'follow-ui');
   await hub.browseMerged('movie', '', { nowMs });
   assert.ok((await hub.resolveMergedEntry(hiddenEntry)).posterUrl?.endsWith('/english.jpg'));

@@ -76,6 +76,8 @@ export interface CatalogCandidate {
   domain: MediaDomain;
   playable: boolean;
   title: string;
+  titleLanguage?: string;
+  overviewLanguage?: string;
   year?: number;
   premiereDate?: string;
   latestEpisodeAiredAt?: string;

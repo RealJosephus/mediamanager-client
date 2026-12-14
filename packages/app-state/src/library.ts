@@ -121,6 +121,8 @@ export interface MergedCatalogEntry {
   key: string;
   domain: 'movie' | 'series';
   title: string;
+  titleLanguage?: string;
+  overviewLanguage?: string;
   year?: number;
   premiereDate?: string;
   latestEpisodeAiredAt?: string;
@@ -1818,6 +1820,8 @@ export function createLibraryHub(
             domain,
             playable: runtime.slot.playable,
             title: entry.title,
+            titleLanguage: entry.titleLanguage,
+            overviewLanguage: entry.overviewLanguage,
             year: entry.year,
             premiereDate: entry.premiereDate,
             latestEpisodeAiredAt: entry.latestEpisodeAiredAt,
@@ -1863,6 +1867,8 @@ export function createLibraryHub(
           key: group.key,
           domain,
           title: card.title,
+          titleLanguage: card.titleLanguage,
+          overviewLanguage: card.overview ? card.overviewLanguage : detail.target.overviewLanguage,
           year: card.year ?? detail.target.year,
           premiereDate: card.premiereDate ?? detail.target.premiereDate,
           latestEpisodeAiredAt: card.latestEpisodeAiredAt ?? detail.target.latestEpisodeAiredAt,
@@ -1900,6 +1906,8 @@ export function createLibraryHub(
         if (detail.id !== entry.targetItemId || Object.keys(ids).length && Object.keys(entry.providerIds).length &&
           !providerIdsCompatible(entry.providerIds, ids)) throw new Error('response');
         entry = { ...entry, title: detail.title || entry.title, year: detail.year ?? entry.year,
+          titleLanguage: detail.title ? detail.titleLanguage : entry.titleLanguage,
+          overviewLanguage: detail.overview ? detail.overviewLanguage : entry.overviewLanguage,
           overview: detail.overview || entry.overview, posterUrl: detail.posterUrl ?? entry.posterUrl,
           premiereDate: detail.premiereDate ?? entry.premiereDate, latestEpisodeAiredAt: detail.latestEpisodeAiredAt ?? entry.latestEpisodeAiredAt,
           providerIds: { ...entry.providerIds, ...ids } };

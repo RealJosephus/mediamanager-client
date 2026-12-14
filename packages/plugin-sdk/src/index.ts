@@ -173,6 +173,9 @@ export interface SourceMediaVersion {
 export interface SourceCatalogEntry {
   id: string;
   title: string;
+  /** BCP 47 tags for the text actually displayed, independent of audio and subtitles. */
+  titleLanguage?: string;
+  overviewLanguage?: string;
   year?: number;
   premiereDate?: string;
   latestEpisodeAiredAt?: string;

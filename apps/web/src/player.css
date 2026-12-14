@@ -6,12 +6,12 @@
   --color-secondary-ink: #a1a1a6;
   --color-line: #262628;
 }
-:root { color-scheme: dark; font-family: "SF Pro Text", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk, system-ui), sans-serif; background: var(--color-canvas); color: var(--color-ink); }
-:lang(zh) { --font-cjk: "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC"; }
-:lang(zh-Hant), :lang(zh-TW), :lang(zh-HK), :lang(zh-MO) { --font-cjk: "PingFang TC", "Noto Sans CJK TC"; }
-:lang(ja) { --font-cjk: "Hiragino Sans", "Noto Sans CJK JP"; }
-:lang(ko) { --font-cjk: "Apple SD Gothic Neo", "Noto Sans CJK KR"; }
-[lang] { font-family: "SF Pro Text", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk, system-ui), sans-serif; }
+:root { color-scheme: dark; font-family: var(--mm-font-sans, system-ui), sans-serif; background: var(--color-canvas); color: var(--color-ink); }
+body [lang]:lang(zh) { --font-cjk: "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC"; }
+body [lang]:is(:lang(zh-Hant), :lang(zh-TW), :lang(zh-HK), :lang(zh-MO)) { --font-cjk: "PingFang TC", "Noto Sans CJK TC"; }
+body [lang]:lang(ja) { --font-cjk: "Hiragino Sans", "Noto Sans CJK JP"; }
+body [lang]:lang(ko) { --font-cjk: "Apple SD Gothic Neo", "Noto Sans CJK KR"; }
+body [lang]:is(:lang(zh), :lang(ja), :lang(ko)) { font-family: "SF Pro Text", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk), sans-serif; }
 video::cue { color: #e5e5ea; }
 * { box-sizing: border-box; }
 button { cursor: pointer; touch-action: manipulation; }

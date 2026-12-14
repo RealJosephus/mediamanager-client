@@ -36,9 +36,15 @@ test('changes interface language offline, mirrors the live settings panel and re
     await page.locator('.mm-settings-tab').filter({ hasText: labels.languageAndRegion }).waitFor();
     assert.equal(await picker.evaluate(node => getComputedStyle(node).direction), dir);
     assert.equal(await page.locator('html').getAttribute('data-cjk'), 'zh-CN');
+    assert.match(await page.locator('html').evaluate(node => getComputedStyle(node).fontFamily), /PingFang SC/);
   }
+  await page.locator('.mm-i18n-dimension .choice-trigger').last().click();
+  await page.getByRole('option').filter({ hasText: arabic.cjkJp }).click();
+  await page.locator('html[lang="ar-EG"][dir="rtl"][data-cjk="ja-JP"]').waitFor();
+  assert.match(await page.locator('html').evaluate(node => getComputedStyle(node).fontFamily), /Hiragino Sans/);
   await page.reload();
   await page.locator('html[lang="ar-EG"][dir="rtl"] .mm-start-hub h1').filter({ hasText: arabic.welcome }).waitFor();
+  assert.match(await page.locator('.mm-start-hub h1').evaluate(node => getComputedStyle(node).fontFamily), /Hiragino Sans/);
 });
 
 function attachController() {

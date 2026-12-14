@@ -26,6 +26,7 @@ function utcDateString(ms) {
 /**
  * @typedef {{ get(key: string): Promise<string | null>, set(key: string, value: string): Promise<void> }} CacheStorage
  * @typedef {{ id: string, domain: 'movie' | 'series', playable: false, title: string, year?: number,
+ *   titleLanguage?: string, overviewLanguage?: string,
  *   premiereDate?: string, latestEpisodeAiredAt?: string, overview: string, posterUrl?: string,
  *   providerIds: { tmdb: string, imdb?: string, tvdb?: string } }} TmdbEntry
  */
@@ -50,11 +51,14 @@ function localizedPoster(images, languages) {
   }
 }
 
-/** @param {Record<string, unknown>} raw @param {'movie' | 'series'} domain @param {string} imageBase @returns {TmdbEntry} */
-function normalizeEntry(raw, domain, imageBase) {
+/** @param {Record<string, unknown>} raw @param {'movie' | 'series'} domain @param {string} imageBase @param {string} locale @returns {TmdbEntry} */
+function normalizeEntry(raw, domain, imageBase, locale) {
   const id = String(raw.id ?? '');
   if (!/^\d+$/.test(id)) throw new Error('response');
-  const title = domain === 'movie' ? String(raw.title ?? raw.original_title ?? '') : String(raw.name ?? raw.original_name ?? '');
+  const original = domain === 'movie' ? raw.original_title : raw.original_name;
+  const title = String((domain === 'movie' ? raw.title : raw.name) || original || '');
+  const titleLanguage = title === original && typeof raw.original_language === 'string' && /^[a-z]{2,3}$/i.test(raw.original_language)
+    ? raw.original_language : locale;
   const premiereDate = domain === 'movie'
     ? (typeof raw.release_date === 'string' && raw.release_date ? raw.release_date : undefined)
     : (typeof raw.first_air_date === 'string' && raw.first_air_date ? raw.first_air_date : undefined);
@@ -69,6 +73,7 @@ function normalizeEntry(raw, domain, imageBase) {
     ? String(external.tvdb_id) : undefined;
   return {
     id, domain, playable: false, title, year: yearOf(premiereDate), premiereDate, latestEpisodeAiredAt,
+    titleLanguage, overviewLanguage: raw.overview ? locale : undefined,
     overview: typeof raw.overview === 'string' ? raw.overview : '',
     posterUrl: posterPath ? imageBase.replace(/\/*$/, '') + posterPath : undefined,
     providerIds: { tmdb: id, ...(imdb ? { imdb } : {}), ...(tvdb ? { tvdb } : {}) },
@@ -170,7 +175,7 @@ export function createTmdbSource(config) {
         const payload = await fetchJson(endpoint, params);
         const results = Array.isArray(payload.results) ? payload.results : [];
         return {
-          entries: results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase)),
+          entries: results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase, locale)),
           totalPages: Number.isInteger(payload.total_pages) && payload.total_pages > 0 ? payload.total_pages : 1,
         };
       });
@@ -184,7 +189,7 @@ export function createTmdbSource(config) {
         const payload = await fetchJson(endpoint, { query: trimmed, page: String(safePage) });
         const results = Array.isArray(payload.results) ? payload.results : [];
         return {
-          entries: results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase)),
+          entries: results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase, locale)),
           totalPages: Number.isInteger(payload.total_pages) && payload.total_pages > 0 ? payload.total_pages : 1,
         };
       });
@@ -198,7 +203,7 @@ export function createTmdbSource(config) {
           append_to_response: 'external_ids,images', include_image_language: imageLanguages.map(String).join(','),
         });
         const detail = normalizeEntry({ ...payload,
-          poster_path: localizedPoster(payload.images, imageLanguages) ?? payload.poster_path }, domain, imageBase);
+          poster_path: localizedPoster(payload.images, imageLanguages) ?? payload.poster_path }, domain, imageBase, locale);
         if (detail.id !== tmdbId) throw new Error('response');
         return detail;
       });
@@ -252,6 +257,7 @@ async function openSource(values, context, restoring) {
   function catalogEntry(entry) {
     return {
       id: entry.id, title: entry.title, year: entry.year, premiereDate: entry.premiereDate,
+      titleLanguage: entry.titleLanguage, overviewLanguage: entry.overviewLanguage,
       latestEpisodeAiredAt: entry.latestEpisodeAiredAt, overview: entry.overview,
       posterUrl: entry.posterUrl, duration: 0, position: 0, providerIds: entry.providerIds,
     };

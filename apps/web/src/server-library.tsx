@@ -1159,7 +1159,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                   {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
                 </span>
                 <span className="mm-discovery-caption">
-                  <span className="mm-discovery-title" dir="auto">{entry.title}</span>
+                  <span className="mm-discovery-title" lang={entry.titleLanguage} dir="auto">{entry.title}</span>
                   {sub && <>{' '}<span className="mm-discovery-sub">{sub}</span></>}
                 </span>
               </button>
@@ -1246,11 +1246,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <button className="secondary detail-back" disabled={busy} onClick={() => {
           setError(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
         }}>{t(section === 'shows' ? 'library:backToShows' : 'library:back')}</button>
-        <h1 ref={title} tabIndex={-1} dir="auto">{metadataOnlyItem.title}</h1>
+        <h1 ref={title} tabIndex={-1} lang={metadataOnlyItem.titleLanguage} dir="auto">{metadataOnlyItem.title}</h1>
         {metadataOnlyItem.posterUrl && <img className="discovery-poster" src={metadataOnlyItem.posterUrl} referrerPolicy="no-referrer" alt="" />}
         {metadataOnlyItem.year && <p>{metadataOnlyItem.year}</p>}
         <p className="metadata-only-notice">{t('library:metadataOnlyNotice')}</p>
-        {metadataOnlyItem.overview && <p dir="auto">{metadataOnlyItem.overview}</p>}
+        {metadataOnlyItem.overview && <p lang={metadataOnlyItem.overviewLanguage} dir="auto">{metadataOnlyItem.overview}</p>}
       </article>}
       {series && !movie && source.current && <article className="library-detail" key={series.id}>
         <div className="library-detail-actions">
