@@ -30,6 +30,26 @@ function count(value) { return typeof value === 'number' && Number.isSafeInteger
 /** @param {unknown} value */
 function ticks(value) { return count(typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value); }
 
+/** Keep language variants in external track names such as zh-Hant.Traditional. @param {Row} stream */
+function trackName(stream) {
+  let language = label(stream.Language);
+  let title = label(stream.Title) ?? (!language || language === 'und' ? label(stream.DisplayTitle) : undefined);
+  if (!title || /^(?:sound|audio|subtitle|text)(?: media)? ?handler$/i.test(title)) return { language };
+  const tag = /^([a-z]{2,3}(?:-[a-z]{4})?(?:-[a-z]{2}|-\d{3})?)(?:\.(.+))?$/i.exec(title);
+  if (tag?.[1] && language) {
+    try {
+      const base = new Intl.Locale(language);
+      const named = new Intl.Locale(tag[1]);
+      if (base.language === named.language) {
+        if (named.script || named.region) language = named.baseName;
+        title = tag[2];
+        if (named.script === 'Hans' && title === 'Simplified' || named.script === 'Hant' && title === 'Traditional') title = undefined;
+      }
+    } catch { /* A nonstandard server tag is still useful as a title. */ }
+  }
+  return { language, title };
+}
+
 /** @param {Row} row @returns {Pick<Edition, 'tracks' | 'videoCodec' | 'width' | 'height' | 'dynamicRange'>} */
 function summary(row) {
   if (!Array.isArray(row.MediaStreams)) return {};
@@ -41,9 +61,11 @@ function summary(row) {
     if (index === undefined || !['Audio', 'Subtitle'].includes(stream.Type)) continue;
     const kind = /** @type {'audio' | 'subtitle'} */ (stream.Type === 'Audio' ? 'audio' : 'subtitle');
     if (tracks.some(track => track.kind === kind && track.index === index)) continue;
-    tracks.push({ index, kind, title: label(stream.DisplayTitle) ?? label(stream.Title), language: label(stream.Language),
-      codec: label(stream.Codec), channels: count(stream.Channels), default: stream.IsDefault === true ||
-        index === (kind === 'audio' ? row.DefaultAudioStreamIndex : row.DefaultSubtitleStreamIndex),
+    // DisplayTitle often repeats the locale, codec and flags already supplied as fields.
+    const preferred = kind === 'audio' ? row.DefaultAudioStreamIndex : row.DefaultSubtitleStreamIndex;
+    tracks.push({ index, kind, ...trackName(stream), hearingImpaired: stream.IsHearingImpaired === true,
+      channelLayout: label(stream.ChannelLayout),
+      codec: label(stream.Codec), channels: count(stream.Channels), default: preferred == null ? stream.IsDefault === true : index === preferred,
       forced: stream.IsForced === true, external: stream.IsExternal === true });
   }
   return { tracks, videoCodec: label(video?.Codec), width: count(video?.Width), height: count(video?.Height),

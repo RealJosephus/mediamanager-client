@@ -723,7 +723,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     /** @param {'Movie' | 'Series'} itemType @param {string} search @param {number} offset */
     async browse(itemType, search, offset) {
       const query = new URLSearchParams({
-        IncludeItemTypes: itemType, Recursive: 'true', Fields: 'ProviderIds,Overview',
+        IncludeItemTypes: itemType, Recursive: 'true', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate',
         EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1', EnableTotalRecordCount: 'true',
         SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
         StartIndex: String(offset), Limit: String(pageSize),
@@ -739,7 +739,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     async browseMovies(search, offset, resumeOnly = false) {
       if (resumeOnly) return videos.resume(offset);
       const query = new URLSearchParams({
-        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview',
+        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate',
         EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1', EnableTotalRecordCount: 'true',
         StartIndex: String(offset), Limit: String(pageSize),
       });

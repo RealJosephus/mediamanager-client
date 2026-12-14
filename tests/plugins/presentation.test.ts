@@ -281,10 +281,11 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     const item = { Type: 'Movie', Id: a, Name: 'Film', PartCount: 2, SpecialFeatureCount: 1, LocalTrailerCount: 1,
       People: [{ Id: show, Name: 'Director', Type: 'Director', PrimaryImageTag: 'portrait' }],
       UserData: { PlaybackPositionTicks: 0, MediaSourceId: b },
-      MediaSources: [{ Id: a, Name: 'Main' }, { Id: b, Name: 'Alt', MediaStreams: [
+      MediaSources: [{ Id: a, Name: 'Main' }, { Id: b, Name: 'Alt', DefaultAudioStreamIndex: 2, DefaultSubtitleStreamIndex: -1, MediaStreams: [
         { Index: 0, Type: 'Video', Width: 3840, Height: 2160, VideoRangeType: 'DOVI', Codec: 'hevc' },
-        { Index: 2, Type: 'Audio', Language: 'jpn', Codec: 'ac3', Channels: 6 },
-        { Index: 4, Type: 'Subtitle', Language: 'chi', Codec: 'ass', IsExternal: true },
+        { Index: 2, Type: 'Audio', Language: 'jpn', Codec: 'ac3', Channels: 6, ChannelLayout: '5.1', Title: 'Audio Media Handler' },
+        { Index: 4, Type: 'Subtitle', Language: 'zho', Title: 'zh-Hant.Traditional', Codec: 'ass', IsExternal: true, IsDefault: true },
+        { Index: 5, Type: 'Subtitle', Language: 'eng', Title: 'en', Codec: 'srt', IsHearingImpaired: true },
       ] }, { Id: set, Name: 'Archive' }] };
     const { session, calls } = await fixture(connect, { pager(path, query) {
       if (path.endsWith('/' + a)) return Response.json(item);
@@ -304,7 +305,12 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     assert.equal(detail.people?.[0]?.role, 'Director');
     assert.equal(detail.versions[1]?.dynamicRange, 'DOVI');
     assert.equal(detail.versions[1]?.partCount, 2);
-    assert.deepEqual(detail.versions[1]?.tracks?.map(track => [track.index, track.kind]), [[2, 'audio'], [4, 'subtitle']]);
+    assert.deepEqual(detail.versions[1]?.tracks?.map(track => [track.index, track.kind, track.language, track.title,
+      track.default, track.channelLayout, track.hearingImpaired]), [
+      [2, 'audio', 'jpn', undefined, true, '5.1', false],
+      [4, 'subtitle', 'zh-Hant', undefined, false, undefined, false],
+      [5, 'subtitle', 'eng', undefined, false, undefined, true],
+    ]);
     assert.deepEqual(detail.versions.map(v => [v.position, v.positionKnown]), [[0, true], [15, true], [0, false]]);
     for (const kind of ['parts', 'intros', 'features', 'trailers', 'themes'] as const) {
       assert.equal((await session.videoExtras!(b, kind)).entries[0]?.id, song);
@@ -527,7 +533,8 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
       pager(path) {
         if (path === 'Users/' + user + '/Items/' + a) return Response.json({ Id: a, Name: 'Film', Type: 'Movie', RunTimeTicks: 1e9,
           HasSegments: true, MediaSources: [{ Id: a }], Chapters: [
-            { MarkerType: 'IntroStart', StartPositionTicks: 1e7 }, { MarkerType: 'IntroEnd', StartPositionTicks: 6e7 },
+            { MarkerType: 'Chapter', Name: 'Opening', StartPositionTicks: 1e7 },
+            { MarkerType: 'IntroStart', Name: 'IntroStart#SA', StartPositionTicks: 1e7 }, { MarkerType: 'IntroEnd', StartPositionTicks: 6e7 },
             { MarkerType: 'CreditsStart', StartPositionTicks: 7e8 },
           ] });
         if (path.includes('/MediaSegments/') || path.startsWith('MediaSegments/')) return Response.json({ Items: [
@@ -552,6 +559,10 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
       server ? ['Users/' + user + '/Configuration'] : []);
     const detail = await session.details!(a);
     assert.equal(detail.playbackSettings?.introSkip, 'automatic');
+    if (server) {
+      assert.deepEqual(detail.chapters, [{ start: 1, title: 'Opening' }]);
+      assert.deepEqual(detail.versions[0]?.chapters, detail.chapters);
+    }
     assert.deepEqual(detail.segments, [{ kind: 'intro', start: 1, end: 6 },
       { kind: 'outro', start: 70, end: 100, ...(server && { inferredEnd: true }) }]);
   });

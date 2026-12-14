@@ -679,7 +679,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     async browse(search, offset, resumeOnly = false) {
       if (resumeOnly) return videos.resume(offset);
       const query = new URLSearchParams({
-        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview', EnableUserData: 'true',
+        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate', EnableUserData: 'true',
         EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
         EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize),
       });
@@ -763,7 +763,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     /** @param {string} search @param {number} offset */
     async browseSeries(search, offset) {
       const query = new URLSearchParams({
-        IncludeItemTypes: 'Series', Recursive: 'true', Fields: 'ProviderIds,Overview', EnableUserData: 'true',
+        IncludeItemTypes: 'Series', Recursive: 'true', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate', EnableUserData: 'true',
         EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
         EnableTotalRecordCount: 'true', SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
         StartIndex: String(offset), Limit: String(pageSize),

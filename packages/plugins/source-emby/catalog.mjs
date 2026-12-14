@@ -163,10 +163,12 @@ function seconds(raw) {
   return Number.isFinite(value) && value > 0 ? value / 10000000 : 0;
 }
 
-/** @param {unknown} entries @param {number} duration */
-function extractChapters(entries, duration) {
+/** @param {unknown} entries @param {number} duration @param {boolean} [video] */
+function extractChapters(entries, duration, video = false) {
   const chapters = [];
   for (const chapter of Array.isArray(entries) ? entries : []) {
+    // Segment boundaries are parsed separately by readMarkers. A real chapter can share their start time.
+    if (video && segmentMarkers.has(chapter?.MarkerType)) continue;
     const raw = chapter?.StartPositionTicks;
     if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d+$/.test(raw))) continue;
     const t = Number(raw);
@@ -200,6 +202,7 @@ const markers = /** @type {const} */ ({
   CreditsStart: { kind: 'outro', end: 'CreditsEnd' },
   CommercialsStart: { kind: 'commercial', end: 'CommercialsEnd' },
 });
+const segmentMarkers = new Set([...Object.keys(markers), ...Object.values(markers).map(rule => rule.end)]);
 
 /** @param {unknown} entries @param {number} duration @returns {import('../../plugin-sdk/src/index.ts').SourceMediaSegment[]} */
 function readMarkers(entries, duration) {
@@ -708,7 +711,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
 
   const videos = videoLibrary({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
       variant: true, native: false, token: () => token,
-    isId: isSafePathSegment, chapters: extractChapters, spatial: videoMetadata,
+    isId: isSafePathSegment, chapters: (entries, duration) => extractChapters(entries, duration, true), spatial: videoMetadata,
     segments: readMarkers, preview: readThumbnails });
   return {
     matroskaProxyBase: proxy?.proxyBase,
@@ -821,7 +824,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     /** @param {'Movie' | 'Series'} itemType @param {string} search @param {number} offset */
     async browse(itemType, search, offset) {
       const query = new URLSearchParams({
-        IncludeItemTypes: itemType, Recursive: 'true', Fields: 'ProviderIds,Overview',
+        IncludeItemTypes: itemType, Recursive: 'true', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate',
         EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1', EnableTotalRecordCount: 'true',
         SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
         StartIndex: String(offset), Limit: String(pageSize),
@@ -837,7 +840,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     async browseMovies(search, offset, resumeOnly = false) {
       if (resumeOnly) return videos.resume(offset);
       const query = new URLSearchParams({
-        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview',
+        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate',
         EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1', EnableTotalRecordCount: 'true',
         StartIndex: String(offset), Limit: String(pageSize),
       });

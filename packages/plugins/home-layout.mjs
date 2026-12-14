@@ -202,7 +202,7 @@ export async function fetchSection({ plan, sectionId, offset, options, userId, s
   const user = 'Users/' + encodeURIComponent(userId);
   const size = kind === 'next-up' ? options.overflow === false ? 15 : 24 : options.overflow === false ? 5 : 12;
   const query = new URLSearchParams({ UserId: userId, StartIndex: String(offset), Limit: String(size),
-    Fields: 'Overview,ProviderIds,ParentId', EnableTotalRecordCount: 'true', EnableUserData: 'true',
+    Fields: 'Overview,ProviderIds,ParentId,ProductionYear,PremiereDate,EndDate', EnableTotalRecordCount: 'true', EnableUserData: 'true',
     EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop,Logo', ImageTypeLimit: '1' });
   const { excluded } = request;
   const needsRoot = !section.libraryId && !['on-now', 'active-recordings', 'playlists', 'collections'].includes(kind);

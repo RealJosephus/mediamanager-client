@@ -40,7 +40,7 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
       !Object.hasOwn(sorts, sort) || letter && (sort !== 'title' || !/^[#A-Z]$/.test(letter))) throw new Error('request');
   const params = new URLSearchParams({
     UserId: userId, ParentId: checkedId(query.parentId ?? view.id), StartIndex: String(offset),
-    Fields: 'Overview,ProviderIds,ParentId,CanDownload', EnableTotalRecordCount: 'true', EnableUserData: 'true',
+    Fields: 'Overview,ProviderIds,ParentId,CanDownload,ProductionYear,PremiereDate,EndDate', EnableTotalRecordCount: 'true', EnableUserData: 'true',
     EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop,Logo', ImageTypeLimit: '1',
     SortBy: sorts[sort], SortOrder: descending ? 'Descending' : 'Ascending',
   });

@@ -37,7 +37,7 @@ export async function searchItems({ variant, userId, query, search, hideMissing,
       !Number.isSafeInteger(limit) || limit < 1 || limit > 800 || term.includes('//')) throw new Error('request');
   const params = new URLSearchParams({ UserId: userId, StartIndex: String(offset), Limit: String(limit),
     Recursive: 'true', EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop,Logo', ImageTypeLimit: '1',
-    Fields: 'Overview,ParentId,ProviderIds,CanDownload', EnableUserData: 'true', EnableTotalRecordCount: 'true' });
+    Fields: 'Overview,ParentId,ProviderIds,CanDownload,ProductionYear,PremiereDate,EndDate', EnableUserData: 'true', EnableTotalRecordCount: 'true' });
   let path = 'Users/' + encodeURIComponent(userId) + '/Items';
   /** @type {Card['kind'] | undefined} */
   let kind;
