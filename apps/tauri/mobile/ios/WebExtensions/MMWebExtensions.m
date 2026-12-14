@@ -7,7 +7,7 @@
 #import <UIKit/UIKit.h>
 #endif
 
-typedef void (^MMExtensionReply)(NSDictionary *, NSString *);
+typedef void (^MMExtensionReply)(NSDictionary<NSString *, id> * _Nullable, NSString * _Nullable);
 
 static NSURL *profileDirectory(NSUUID *identifier) {
     NSURL *base = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
@@ -37,10 +37,10 @@ static BOOL snapshot(NSURL *folder, NSURL *target) {
         errorHandler:^BOOL(NSURL *file, NSError *error) { readable = NO; return NO; }];
     NSUInteger count = 0;
     unsigned long long bytes = 0;
-    NSArray *root = folder.standardizedFileURL.pathComponents;
+    NSArray *root = folder.URLByStandardizingPath.pathComponents;
     for (NSURL *file in contents) {
         NSDictionary *info = [file resourceValuesForKeys:keys error:nil];
-        NSArray *parts = file.standardizedFileURL.pathComponents;
+        NSArray *parts = file.URLByStandardizingPath.pathComponents;
         if (!info || [info[NSURLIsSymbolicLinkKey] boolValue] || ++count > 16384 || parts.count <= root.count ||
             ![[parts subarrayWithRange:NSMakeRange(0, root.count)] isEqual:root]) return NO;
         NSURL *dest = target;
