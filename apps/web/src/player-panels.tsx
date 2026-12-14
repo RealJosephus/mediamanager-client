@@ -179,7 +179,7 @@ export function PlayerPanels(props: Props) {
       above: !!bar && !byHeader, fallback,
       width: () => {
         if (active === 'tracks' && visibleHeight(window) <= 480 && host.clientWidth >= 520 &&
-            node.querySelectorAll('[data-group=tracks] .track-group').length > 1) return 528;
+            node.querySelectorAll('[data-group=tracks] .track-group .track-delay').length > 1) return 528;
         return active === 'headset' || active === 'comments' ? 384 : 344;
       },
       align: 'end',

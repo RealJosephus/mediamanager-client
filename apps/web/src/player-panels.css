@@ -53,7 +53,7 @@
 .player-drawer .choice-trigger > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The modal list lives in the top layer. Fade out the underlying controls
    instead of stacking two overlapping menus on a short screen. */
-:is(.stage,.native-stage):has(.choice-panel[open][data-side=end]) > :is(.player-strip,.controls,.player-drawer,.center-transport) {
+:is(.stage,.native-stage):has(.choice-panel[open][data-player]:is([data-side=end],[data-sheet=true])) > :is(.player-strip,.controls,.player-drawer,.center-transport) {
   opacity: 0;
 }
 .choice-panel[open][data-side=end] {
@@ -61,7 +61,7 @@
     max(env(safe-area-inset-bottom), var(--host-bottom, 0px)) max(env(safe-area-inset-left), var(--host-left, 0px));
   border: 0; border-inline-start: 1px solid var(--mm-hairline); border-radius: 0; background: #141416fa;
 }
-.choice-panel[data-side=end]::backdrop { background: rgb(0 0 0 / 28%); }
+.choice-panel[data-player]:is([data-side=end],[data-sheet=true])::backdrop { background: rgb(0 0 0 / 32%); }
 .choice-panel[data-side=end] .choice-heading {
   display: flex; flex: none; align-items: center; padding-inline: var(--menu-inset);
   min-height: 48px; font-size: 15px; border-block-end: 1px solid var(--mm-hairline);
@@ -84,6 +84,15 @@
 .player-drawer fieldset.audio-options:last-child { margin-block-end: 0; }
 .player-drawer[data-menu=tracks] > [data-group=tracks] { padding-block-start: var(--mm-space-xs); }
 .player-drawer[data-menu=tracks] { container: tracks / inline-size; }
+@media (orientation: landscape) and (max-height: 540px) {
+  @container tracks (306px <= width < 488px) {
+    .player-drawer .track-delay {
+      grid-template-columns: minmax(0, 1fr) minmax(182px, 62%); align-items: center;
+    }
+    .player-drawer .track-delay .error { grid-column: 1 / -1; }
+    .player-drawer fieldset.track-group { margin-block-end: 6px; gap: 4px; }
+  }
+}
 @container tracks (min-width: 488px) {
   .player-drawer > [data-group=tracks]:not([hidden]), .player-drawer .native-tracks fieldset {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--mm-space-md);

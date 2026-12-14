@@ -1336,7 +1336,7 @@ test('keeps native controls reachable with a long title and a track list on a na
     await page.keyboard.press('End');
     const sheet = page.getByRole('dialog', { name: 'Audio track' });
     assert.equal(await sheet.getAttribute('data-side'), 'sheet');
-    assert.ok((await sheet.boundingBox()).height <= 488 * .8);
+    assert.ok((await sheet.boundingBox()).height <= 344);
     const last = page.getByRole('option', { name: 'Commentary recording 20', exact: true });
     assert.equal(await last.getAttribute('aria-selected'), 'false');
     assert.ok((await last.boundingBox()).height >= 48);
@@ -1406,6 +1406,8 @@ test('keeps native controls reachable with a long title and a track list on a na
   const side = await picker.boundingBox();
   assert.ok(side.width < 390 && side.height === 354 && side.x + side.width === 780);
   await page.keyboard.press('End');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => document.querySelector('.choice-panel[data-side=sheet]')?.getBoundingClientRect().top >= innerHeight / 2);
   await page.setViewportSize({ width: 274, height: 488 });
   await page.waitForFunction(() => {
     const active = document.activeElement;

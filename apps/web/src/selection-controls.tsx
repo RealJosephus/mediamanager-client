@@ -98,6 +98,7 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
     const node = dialog.current!, button = trigger.current!;
     const win = button.ownerDocument.defaultView!, viewport = win.visualViewport;
     const player = button.closest('.player-drawer, .controls');
+    node.toggleAttribute('data-player', !!player);
     let lastSize = '';
     function place() {
       const rect = button.getBoundingClientRect();
@@ -122,7 +123,16 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
       node.style.width = sheet ? width + 'px' : 'max-content';
       node.style.maxWidth = (sheet ? width : Math.min(width - 16, Math.max(rect.width, 360))) + 'px';
       node.style.minWidth = sheet ? '0' : Math.min(width - 16, Math.max(rect.width, 192)) + 'px';
-      node.style.maxHeight = (sheet ? Math.floor(height * .8) : Math.min(348, Math.max(above, below))) + 'px';
+      let sheetHeight = height * .8;
+      if (player && sheet) {
+        // Prefer the lower letterbox for a wide movie in portrait fullscreen.
+        // Keep room for the heading and at least four choices on smaller phones.
+        const stage = player.closest<HTMLElement>('[data-immersive=true]');
+        const aspect = Number(stage?.style.getPropertyValue('--video-aspect'));
+        const space = aspect > 1 ? Math.max(272, (height - width / aspect) / 2 - 8) : Math.max(344, height / 2);
+        sheetHeight = Math.min(sheetHeight, space);
+      }
+      node.style.maxHeight = (sheet ? Math.floor(sheetHeight) : Math.min(348, Math.max(above, below))) + 'px';
       const left = getComputedStyle(button).direction === 'rtl' ? rect.right - node.offsetWidth : rect.left;
       const flip = !sheet && node.offsetHeight > below && above > below;
       node.dataset.side = sheet ? 'sheet' : flip ? 'above' : 'below';
