@@ -77,8 +77,9 @@
   border-radius: var(--control-radius); color: var(--color-secondary-ink); padding: 0 var(--control-padding); font-weight: 500; font-size: 13px; white-space: nowrap;
 }
 .home-bar > nav button::after { content: ""; position: absolute; inset: -5px 0; }
-.home-bar > nav button[aria-current=page] { color: var(--mm-ink, #fff); background: var(--mm-surface-3, #242426); font-weight: 600; }
-.home-bar > nav button:hover, .home-title button:hover,
+.home-bar > nav button:is(:hover, [aria-current=page]) { color: var(--mm-ink, #fff); font-weight: 600; }
+.home-bar > nav button[aria-current=page]::before { inset-block-end: -4px; }
+.home-title button:hover,
 .row-arrows button:hover, .catalog-tools > button:hover { color: #fff; background: #242426; }
 .profile-pill { max-width: min(210px, 23vw); }
 .profile-pill bdi { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; min-width: 0; }
@@ -147,6 +148,11 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 }
 .library-tiles .media-card { height: 100%; }
 .library-tiles .load-card { width: 100%; height: 100%; }
+.media-scope { min-width: 0; max-width: 54%; margin-inline-start: auto; color: var(--mm-ink-secondary); font-size: 13px; }
+.media-scope.choice-menu { display: flex; }
+.media-scope.choice-menu .choice-trigger { color: inherit; background: transparent; padding-inline: var(--mm-space-xs); font-size: inherit; gap: 5px; }
+.media-scope.choice-menu .choice-trigger:is(:hover, [aria-expanded=true]) { color: var(--mm-ink); }
+.category-tile .card-caption { text-align: start; }
 .tile-chevron { display: inline-flex; align-items: center; color: var(--mm-ink-secondary, #a1a1a6); opacity: 0.5; flex: none;
   transition: transform var(--mm-motion-press, 110ms ease), opacity var(--mm-motion-press, 110ms ease); }
 @media (max-width: 1023px) { .library-tiles > div { --cols: var(--medium-cols); } }
@@ -264,7 +270,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .folder-path :is(bdi, button) { overflow-wrap: anywhere; text-align: start; }
 .folder-path button { min-height: 44px; padding-inline: 8px; color: var(--color-secondary-ink); border-radius: 8px; }
 .folder-path button:hover { color: inherit; background: var(--mm-surface-2); }
-.catalog-tabs { display: flex; gap: var(--mm-space-xs); overflow: auto; scrollbar-width: none; white-space: nowrap; padding: var(--mm-space-xs) var(--mm-space-sm); margin: 0 calc(-1 * var(--mm-space-sm)); }
+.catalog-tabs { display: flex; gap: var(--mm-space-xs); overflow: auto; scrollbar-width: none; white-space: nowrap; margin: 0 calc(-1 * var(--mm-space-sm)); }
 .discovery-view .library-heading { min-height: var(--tap-target); margin-block: var(--mm-space-xs) 0; }
 .discovery-view .catalog-tabs button svg, .home-shell[data-pinned] .discovery-view .catalog-tabs { display: none; }
 .discovery-view .library-search { max-width: 640px; margin-block: var(--mm-space-xs) var(--mm-space-md); }
@@ -301,7 +307,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
     background: rgba(10, 10, 10, .97); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); z-index: 41; gap: 0; margin: 0; }
   .home-bar > nav button { flex: 1 1 0; min-width: 0; font-size: 11px; padding: 0; flex-direction: column; gap: 3px; border-radius: 0; height: 100%; }
   .home-bar > nav button::after { content: none; }
-  .home-bar > nav button[aria-current=page] { background: none; }
+  .home-bar > nav button[aria-current=page]::before { inset-block-start: 0; inset-block-end: auto; }
   .home-strip { --basis: 152px; }
   .catalog-alphabet { bottom: calc(64px + var(--bar-bottom)); }
 }
@@ -314,7 +320,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   .home-title { margin-block-start: 4px; }
   .catalog-shell :is(.home-title, .catalog-heading, .discovery-view .library-heading) h1 { font-size: 20px; line-height: 26px; }
   .catalog-heading { margin-block: 4px 0; }
-  .catalog-tabs button { font-size: 13px; padding-inline: 12px; }
+  .catalog-tabs button { font-size: 13px; }
   .catalog-tools { margin-block: 0 var(--mm-space-sm); }
   .library-tiles .card-caption { font-size: 13px; line-height: 17px; }
   .home-strip { --basis: clamp(108px, 31vw, 148px); }

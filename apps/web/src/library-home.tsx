@@ -2,26 +2,26 @@ import { backStack, useBackAction } from '@mediamanager/app-state/back-stack';
 import { RetainedPage } from './retained-page';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { cardKey, useSearchLibrary, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
+import { cardKey, homeSlots, mediaCategories, useSearchLibrary, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
 import { usePreference } from '@mediamanager/app-state/preferences';
-import { tileColumns, breakpoints } from '@mediamanager/design-tokens';
+import { tileColumns, breakpoints, type IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceHomeView } from '@mediamanager/plugin-sdk';
+import type { SourceHomeView, SourceLibraryKind } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, artwork, shapeOf, type CatalogActions } from './catalog-card';
 import { CatalogRail } from './catalog-rail';
-import { CatalogScreen, catalogTarget, type CatalogRoute } from './library-catalog';
-import { folderPath } from '@mediamanager/app-state/catalog';
+import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from './library-catalog';
+import { folderPath, type CategoryRoute } from '@mediamanager/app-state/catalog';
 import { HomeSettings } from './home-settings';
 import { Icon } from './icon';
-import { AnchoredPopover } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu } from './selection-controls';
 import type { ConnectionSlot } from './library-source';
 import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 import './library-home.css';
 
 type Props = Omit<CatalogActions, 'refresh' | 'sourceName'> & {
   home: LibraryHome; active: boolean; covered: boolean; tools: ReactNode; roomStatus?: ReactNode; spaces?: ReactNode; profile: string; count: number;
-  capsule?: ScopeCapsuleProps; children?: ReactNode; discoveryNavigation?: ReactNode;
+  capsule?: ScopeCapsuleProps; children?: ReactNode; discoveryNavigation?: ReactNode; detailOpen?: boolean;
   files?(): void; live?(): void; onHome(): void; retry(): void; sources(): void;
   manage(id: string): void; reconnect(slot: ConnectionSlot): void;
 };
@@ -74,8 +74,16 @@ function Spotlight({ items, actions, preview }: { items: CatalogCard[]; actions:
   </section>;
 }
 
-function HomeStrip({ row, actions, home }: { row: ReadyHomeRow; actions: CatalogActions; home: LibraryHome }) {
+const categoryIcon: Record<SourceLibraryKind, IconName> = {
+  movies: 'film', series: 'tv', music: 'music', books: 'book-open', audiobooks: 'volume', photos: 'photo',
+  'home-videos': 'film', 'music-videos': 'music', collections: 'layers', playlists: 'list-tree', 'live-tv': 'tv',
+  folders: 'folder', mixed: 'library',
+};
+type BrowseCategory = (route: CategoryRoute) => void;
+
+function HomeStrip({ row, actions, home, browse }: { row: ReadyHomeRow; actions: CatalogActions; home: LibraryHome; browse: BrowseCategory }) {
   const t = useMessages(), { section, entries } = row;
+  const [picked, select] = useState('');
   const title = section.title ?? [t(`home:${section.kind}` as const), section.libraryName].filter(Boolean).join(' · ');
   if (section.kind === 'downloads') return actions.download && <button className="secondary" onClick={actions.download}>{title}</button>;
   if (section.kind === 'information') return <section className="home-row"><h2 dir="auto">{title}</h2><p dir="auto">{section.text}</p></section>;
@@ -83,17 +91,36 @@ function HomeStrip({ row, actions, home }: { row: ReadyHomeRow; actions: Catalog
     <header><h2 dir="auto">{title}</h2></header>
     <SkeletonRow view={section.viewType} />
   </section>;
-  const libraryArt = section.kind === 'libraries' && section.viewType === 'tiles' &&
-    entries.some(({ card }) => artwork(card, 'landscape'));
-  const tiles = !libraryArt && (section.viewType === 'tiles' || section.viewType === 'buttons');
+  const grouped = section.kind === 'libraries' && actions.merged && homeSlots(home.scope).length > 1;
+  const sources = grouped ? home.accounts.filter(({ slot }) => entries.some(entry => entry.slot.slotId === slot.slotId)) : [];
+  const selected = sources.find(({ slot }) => slot.slotId === picked);
+  const visible = selected ? entries.filter(entry => entry.slot.slotId === picked) : entries;
+  const categories = grouped && !selected ? mediaCategories(visible, home.views) : undefined;
+  const libraryArt = !categories && section.kind === 'libraries' && section.viewType === 'tiles' &&
+    visible.some(({ card }) => artwork(card, 'landscape'));
+  const tiles = !!categories || !libraryArt && (section.viewType === 'tiles' || section.viewType === 'buttons');
   const shape = shapeOf(section.viewType);
-  const cards = entries.map(entry => <CardButton key={cardKey(entry)} entry={entry} actions={actions} compact={tiles} shape={shape} />);
+  const cards = categories ? [...categories.keys()].map(kind =>
+    <button key={kind} className="card-link mm-tile category-tile" data-item-key={kind}
+      disabled={actions.busy} aria-haspopup="dialog" onClick={() => browse({ type: 'category', kind })}>
+      <span className="tile-icon-box"><Icon name={categoryIcon[kind]} size={18} /></span>
+      <span className="card-caption"><bdi>{t(`catalog:${kind}` as const)}</bdi></span>
+      <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>
+    </button>) : visible.map(entry => <CardButton key={cardKey(entry)} entry={entry}
+      actions={selected ? { ...actions, merged: false } : actions} compact={tiles} shape={shape} />);
   if (row.more.length) cards.push(<button key="more" className="load-card" onClick={() => row.more.forEach(home.request)}>
     <Icon name="plus" />{t('home:more')}</button>);
   const columns = tiles && [0, breakpoints.medium, breakpoints.expanded].map(width => tileColumns(cards.length, width));
   return <section className="home-row" data-row-key={section.id} data-library-art={libraryArt || undefined}>
     {section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> : <>
-      <header><h2 dir="auto">{title}</h2></header>
+      <header><h2 dir="auto">{title}</h2>
+        {sources.length > 1 && <ChoiceMenu<string> className="media-scope" label={t('library:sources')} hideLabel
+          value={selected?.slot.slotId ?? ''} onChange={select}
+          choices={[{ value: '', label: t('library:allSources') }, ...sources.map(({ slot }) => ({
+            value: slot.slotId, label: home.sourceName(slot), badge: home.sourceName(slot, 'badge'),
+            triggerLabel: home.sourceName(slot, 'badge') + ' · ' + home.sourceName(slot, 'compact'),
+          }))]} />}
+      </header>
       {columns ? <div className="library-tiles">{cards.map((card, i) => <div key={card.key}
         style={{ '--compact-cols': columns[0]![i], '--medium-cols': columns[1]![i], '--large-cols': columns[2]![i] } as CSSProperties}>{card}</div>)}</div>
         : section.direction === 'vertical' || shape === 'list' ? <div className="home-strip" data-direction="vertical" data-shape={shape}
@@ -106,7 +133,7 @@ function HomeStrip({ row, actions, home }: { row: ReadyHomeRow; actions: Catalog
   </section>;
 }
 
-function HomeContent({ home, actions, hero, edit, open, manage }: { home: LibraryHome; actions: CatalogActions;
+function HomeContent({ home, actions, hero, edit, open, manage, browse }: { home: LibraryHome; actions: CatalogActions; browse: BrowseCategory;
   hero: boolean; edit(): void; open(): void; manage(id: string): void }) {
   const { template, rows } = home, t = useMessages();
   const [preview, setPreview] = useState<CatalogCard>();
@@ -134,7 +161,7 @@ function HomeContent({ home, actions, hero, edit, open, manage }: { home: Librar
       {template.model.administrator && template.slot.capabilities.includes('declarativeAdmin') &&
         <button className="secondary" onClick={() => manage(template.slot.slotId)}>{t('home:manage')}</button>}
     </div>}
-    {visible.filter(row => row !== explicit).map(row => <HomeStrip key={row.sources[0]!.key} row={row} actions={withPreview} home={home} />)}
+    {visible.filter(row => row !== explicit).map(row => <HomeStrip key={row.sources[0]!.key} row={row} actions={withPreview} home={home} browse={browse} />)}
   </>;
 }
 
@@ -158,8 +185,10 @@ export function LibraryHomeScreen(props: Props) {
   const searchable = home.scope.slots.some(slot => slot.enabled && slot.playable && slot.capabilities.includes('search')) ||
     !!props.localItems || shell.workspaces?.some(item => item.enabled && item.manifest.mediaLinks?.length);
   const foreground = active && !props.covered;
+  const sheet = pages[0]?.type === 'category';
+  const browsing = sheet && foreground && path.length > 0;
   const pop = () => updateTrail(previous => ({ ...previous, index: Math.max(0, previous.index - 1) }));
-  useBackAction('library', active ? pop : undefined, path.length);
+  useBackAction('library', active && !sheet ? pop : undefined, path.length);
   useEffect(() => {
     if (trail.scope !== home.key || !foreground && pages.length > path.length) setPath(current => current);
   }, [home.key, foreground, trail.scope, trail.index, trail.pages]);
@@ -206,8 +235,15 @@ export function LibraryHomeScreen(props: Props) {
     return () => window.removeEventListener('keydown', key);
   });
   const push = (route: CatalogRoute) => { props.onHome(); setPath(previous => [...previous, route]); showDrawer(false); };
+  function browse(route: CategoryRoute) {
+    showDrawer(false);
+    if (route.kind === 'live-tv' && live) { live(); return; }
+    props.onHome();
+    setPath([route]);
+  }
   function openView(view: CatalogView) {
     if (view.view.kind === 'live-tv' && live) { showDrawer(false); live(); return; }
+    if (merged) { browse({ type: 'category', kind: view.view.kind, slotId: view.slot.slotId, viewId: view.view.id }); return; }
     push({ type: 'library', viewId: view.view.id, slotId: view.slot.slotId });
   }
   const actions: CatalogActions = { ...props, sourceName: home.sourceName, refresh: home.refresh, openCard(entry, action, trigger) {
@@ -233,9 +269,9 @@ export function LibraryHomeScreen(props: Props) {
       <Icon name="pin" />{t('home:pinned')}</button>}
     {merged ? <>
       {[...new Set(home.views.map(item => item.view.kind))].map(kind =>
-        <button key={kind} onClick={() => { showDrawer(false); if (kind === 'live-tv' && live) live(); else push({ type: 'category', kind }); }}>
+        <button key={kind} onClick={() => browse({ type: 'category', kind })}>
           <Icon name="layers" size={17} />{t(`catalog:${kind}` as const)}</button>)}
-      {home.accounts.map(({ slot }) => <details key={slot.slotId}><summary dir="auto">{home.sourceName(slot)}</summary>
+      {home.accounts.map(({ slot }) => <details key={slot.slotId}><summary><bdi dir="ltr" className="source-number">{home.sourceName(slot, 'badge')}</bdi>{' '}<bdi>{home.sourceName(slot)}</bdi></summary>
         {home.views.filter(item => item.slot.slotId === slot.slotId).map(shelf)}</details>)}
     </> : home.views.map(shelf)}
     <div onClick={event => { if ((event.target as Element).closest('button')) showDrawer(false); }}>{tools}</div>
@@ -289,12 +325,15 @@ export function LibraryHomeScreen(props: Props) {
       <button className="secondary" disabled={props.busy} onClick={() => props.reconnect(slot)}>{t('home:reconnect')}</button>
     </div>)}
     <div className="home-body" hidden={!active}>
-      <RetainedPage active={foreground && !path.length}>
+      <RetainedPage active={foreground && (!path.length || sheet)}>
         <HomeContent key={home.key} home={home} actions={actions} hero={hero.value === 'true'} edit={() => edit(true)}
-          open={libraryButton} manage={props.manage} />
+          open={libraryButton} manage={props.manage} browse={browse} />
       </RetainedPage>
-      {pages.map((route, i) => <RetainedPage key={JSON.stringify([i, route])} active={foreground && i === path.length - 1}>
-        <CatalogScreen route={route} home={catalog} actions={actions} pinned={docked} foreground={foreground && i === path.length - 1} back={pop}
+      {sheet ? <CatalogSheet pages={pages} depth={path.length} visible={browsing} covered={!!props.detailOpen}
+        home={home} actions={actions} back={pop} change={route => setPath([route])}
+        visitFolder={next => setPath(previous => folderPath(previous, next))} />
+        : pages.map((route, i) => <RetainedPage key={JSON.stringify([i, route])} active={foreground && i === path.length - 1}>
+        <CatalogScreen route={route} home={catalog} actions={actions} pinned={docked} foreground={foreground && !props.detailOpen && i === path.length - 1} back={pop}
           visitFolder={next => {
             if (foreground && i === path.length - 1) setPath(previous => previous.at(-1) === route ? folderPath(previous, next) : previous);
           }} />

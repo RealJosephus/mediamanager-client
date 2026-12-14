@@ -814,7 +814,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   function playbackSource(item: LibraryMovie | LibrarySeries) {
     if (!activeMergedEntry || activeMergedEntry.playableSources.length < 2) {
       return detailSlot && (mediaSlots.length > 1 || detailSlot.reportedServerName) &&
-        <span className="edition-label">{mediaSlots.length > 1 && <bdi dir="ltr">{home.sourceName(detailSlot, 'badge')}</bdi>}
+        <span className="edition-label">{mediaSlots.length > 1 && <><bdi dir="ltr">{home.sourceName(detailSlot, 'badge')}</bdi>{' · '}</>}
           <bdi title={home.sourceName(detailSlot)}>{home.sourceName(detailSlot, 'compact')}</bdi></span>;
     }
     const menu = playbackSourceChoices(activeMergedEntry.playableSources, item, locales.formatLocale);
@@ -1074,7 +1074,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const detail = !!movie || !!series || !!metadataOnlyItem;
   const inHome = section === 'home' && hasPlayableSlot;
   const browsePage = (
-    <div className="home-body discovery-view" hidden={detail || inHome || startHubOpen || !mediaSlots.length}>
+    <div className="home-body discovery-view" hidden={inHome || startHubOpen || !mediaSlots.length}>
       <div className="library-heading">
         <h1 ref={listHeading} tabIndex={-1}>{t(section === 'home' ? 'home:home' : headingKey)}</h1>
       </div>
@@ -1219,7 +1219,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }
   const atStart = !showForm && !standaloneSearch;
   const configure = source.current ? () => setSourcesOpen(true) : undefined;
-  return withMusic(<section className={'server-library' + (connected && !detail && !covered ? ' catalog-shell' : !connected ? ' start-shell' : '')} aria-busy={busy}>
+  return withMusic(<section className={'server-library' + (connected && !covered ? ' catalog-shell' : !connected ? ' start-shell' : '')} aria-busy={busy}>
     {!connected && <div className={atStart ? 'mm-start-hub' : 'mm-start-page'}>
       <header className="mm-topbar start-bar">
         <BrandScopeCapsule scopeLabel={t('home:start')} inStartHub={atStart} onStartHub={showStart}
@@ -1268,8 +1268,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </div>}
     </div>}
     {connected && <>
-      {source.current && <div hidden={detail}>
-        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome && !startHubOpen} busy={busy} tools={tools}
+      {source.current && <div inert={detail}>
+        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered} detailOpen={detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome && !startHubOpen} busy={busy} tools={tools}
           capsule={capsuleProps} discoveryNavigation={discoveryNavigation}
           openCard={openCard} download={downloads} files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
             open: item => void run(active => active.call('openDownloadedFile', item), setLocalResult) } : undefined}

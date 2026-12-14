@@ -2114,7 +2114,10 @@ test('a merged music card opens the selected release and rebinds its tracks when
     if (pathname === '/Users/' + user) return json({ Id: user, Configuration: {} });
     if (pathname === '/UserViews') return json({ Items: [{ Id: library, Name: 'Records', CollectionType: 'music' }] });
     if (pathname === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(
-      Array.from({ length: 10 }, (_, i) => ['homesection' + i, i ? 'none' : 'latestmedia'])) });
+      Array.from({ length: 10 }, (_, i) => ['homesection' + i, ['smalllibrarytiles', 'latestmedia'][i] ?? 'none'])) });
+    if (pathname === '/Users/' + user + '/Items' && searchParams.get('ParentId') === library) {
+      return json({ Items: [{ Id: album, Name: 'Selection ' + name, Type: 'MusicAlbum' }], TotalRecordCount: 1 });
+    }
     if (pathname === '/Users/' + user + '/Items/Latest') return json([
       { Id: album, Name: 'Overture ' + name, Type: 'MusicAlbum', ProviderIds: { MusicBrainzAlbum: 'same-release' } },
       { Id: '9'.repeat(32), Name: 'Exclusive ' + name, Type: 'MusicAlbum' },
@@ -2145,6 +2148,28 @@ test('a merged music card opens the selected release and rebinds its tracks when
     await login.getByRole('button', { name: index ? 'Add source' : 'Sign in', exact: true }).click();
     await page.locator('.card-link').filter({ hasText: 'Exclusive ' + account.name }).waitFor();
   }
+  const category = page.locator('.category-tile');
+  await page.setViewportSize({ width: 354, height: 760 });
+  assert.deepEqual(await category.allTextContents(), ['Music']);
+  await category.click();
+  const sheet = page.locator('.category-sheet[open]');
+  for (const { name } of accounts) await sheet.getByText('Selection ' + name, { exact: true }).waitFor();
+  assert.ok(await sheet.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.top > 12 && box.top < innerHeight * .1 && box.bottom === innerHeight && node.scrollWidth <= node.clientWidth;
+  }));
+  await sheet.locator('.media-scope .choice-trigger').click();
+  await sheet.getByRole('option').filter({ hasText: 'Broadcast' }).click();
+  await sheet.getByText('Selection Broadcast', { exact: true }).waitFor();
+  assert.equal(await sheet.getByText('Selection Archive', { exact: true }).count(), 0);
+  assert.equal(await sheet.locator('.card-source').count(), 0);
+  await page.keyboard.press('Escape');
+  assert.ok(await category.evaluate(button => button === document.activeElement));
+  const homeScope = page.locator('.home-row header .media-scope .choice-trigger');
+  await homeScope.click();
+  await page.getByRole('option').filter({ hasText: 'Archive' }).click();
+  await button('Records').waitFor();
+  await page.setViewportSize({ width: 1280, height: 720 });
   const cards = page.locator('.media-card').filter({ hasText: 'Overture' });
   assert.equal(await cards.count(), 1);
   assert.equal(await cards.locator('.card-source').getAttribute('title'), '#1 · ' + label('Archive') + '\n#2 · ' + label('Broadcast'));

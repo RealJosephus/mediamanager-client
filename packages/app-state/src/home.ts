@@ -29,11 +29,26 @@ export interface CardSource {
   card: SourceMediaCard;
 }
 export interface CatalogCard extends CardSource {
+  /** Originating library for navigation within a merged category. */
+  viewId?: string;
   merged?: MergedCatalogEntry;
   musicSources?: readonly CardSource[];
 }
 export interface CatalogView extends AccountHome {
   view: SourceLibraryView;
+}
+
+/** Only use libraries returned by this section. Home exclusions and permissions still apply. */
+export function mediaCategories(entries: readonly CatalogCard[], views: readonly CatalogView[]) {
+  const categories = new Map<CatalogView['view']['kind'], CatalogView[]>();
+  for (const { slot, card } of entries) {
+    const item = views.find(row => row.slot.slotId === slot.slotId && row.view.id === card.id);
+    if (!item || card.kind !== 'library') continue;
+    const group = categories.get(item.view.kind) ?? [];
+    group.push(item);
+    categories.set(item.view.kind, group);
+  }
+  return categories;
 }
 export interface HomePage {
   entries: readonly SourceMediaCard[];

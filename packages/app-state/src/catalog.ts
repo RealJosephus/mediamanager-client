@@ -8,7 +8,8 @@ export type LibraryRoute = {
   type: 'library'; slotId: string; viewId: string; parentId?: string; title?: string; tab?: SourceLibraryTab;
   filters?: SourceLibraryRequest['filters']; ancestors?: readonly Folder[]; stay?: boolean;
 };
-export type CatalogRoute = { type: 'search' } | { type: 'category'; kind: SourceLibraryKind } | LibraryRoute;
+export type CategoryRoute = { type: 'category'; kind: SourceLibraryKind; slotId?: string; viewId?: string };
+export type CatalogRoute = { type: 'search' } | CategoryRoute | LibraryRoute;
 export type CatalogConditions = {
   tab?: SourceLibraryTab; sort?: SourceLibraryRequest['sort']; descending?: boolean; filters?: SourceLibraryRequest['filters'];
   text?: string; group?: SourceSearchGroup; sourceIds?: readonly string[]; letter?: string; limit: number;
@@ -24,10 +25,11 @@ export function catalogIdentifiers(text: string, plugins: readonly {
   });
   return matches.length || isMediaAddress(text) ? matches : undefined;
 }
-export function catalogTarget({ card, slot }: CatalogCard, views: readonly CatalogView[], from?: CatalogRoute): CatalogRoute | undefined {
+export function catalogTarget({ card, slot, viewId }: CatalogCard, views: readonly CatalogView[], from?: CatalogRoute): CatalogRoute | undefined {
   const available = views.filter(item => item.slot.slotId === slot.slotId);
   const local = from?.type === 'library' ? available.find(item => item.view.id === from.viewId)
-    : from?.type === 'category' ? available.find(item => item.view.kind === from.kind) : undefined;
+    : from?.type === 'category' ? available.find(item => item.view.kind === from.kind &&
+      (!(viewId ?? from.viewId) || item.view.id === (viewId ?? from.viewId))) : undefined;
   const filter = { genre: 'genreId', studio: 'studioId', tag: 'tagId', author: 'personId', person: 'personId' } as const;
   const nested = ['folder', 'photo-album'].includes(card.kind);
   if (!nested && !Object.hasOwn(filter, card.kind)) return;
@@ -84,7 +86,8 @@ export function singleFolderDestination(route: CatalogRoute, source: CatalogView
 
 export function routeViews(route: CatalogRoute, home: Pick<LibraryHome, 'views'>) {
   return home.views.filter(({ slot, view }) => route.type === 'library' ? route.viewId === view.id && slot.slotId === route.slotId
-    : route.type === 'category' && view.kind === route.kind);
+    : route.type === 'category' && view.kind === route.kind &&
+      (!route.slotId || route.slotId === slot.slotId) && (!route.viewId || route.viewId === view.id));
 }
 export function normalizedTab(tab: SourceLibraryTab, kind: SourceLibraryKind) {
   return tab === 'videos' && kind === 'movies' ? 'movies' : tab;
@@ -199,7 +202,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
         if (page.previous) previous.push(target);
       }
       for (const card of page?.entries ?? []) {
-        const entry = { card, slot: target.slot };
+        const entry = { card, slot: target.slot, viewId: target.view?.id };
         known.set(cardKey(entry), entry);
       }
     }

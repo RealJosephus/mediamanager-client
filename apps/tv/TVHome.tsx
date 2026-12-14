@@ -3,7 +3,7 @@ import { homePhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { canAddToList, type useListNavigation } from '@mediamanager/app-state/playlists';
 import { catalogTarget, folderPath, type CatalogRoute } from '@mediamanager/app-state/catalog';
-import { cardKey, musicSource, useSearchLibrary, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
+import { cardKey, homeSlots, mediaCategories, musicSource, useSearchLibrary, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
 import { TVChoices } from './PluginFields';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { styles, televisionGrid, TVCard, type TVCardActions } from './TVCard';
@@ -257,8 +257,11 @@ export function TVHome(props: Props) {
             if (row.pending.length && !entries.length && !row.failed.length) return <Skeleton key={key} type={section.viewType} width={width} />;
             if (row === spotlight && !row.failed.length) return null;
             const vertical = section.direction === 'vertical' || section.viewType === 'list';
-            const tiles = section.viewType === 'tiles' || section.viewType === 'buttons';
-            const columns = tileColumns(tiles ? entries.length + Number(!!row.more.length) : 0, width, true);
+            const categories = section.kind === 'libraries' && merged && homeSlots(home.scope).length > 1
+              ? [...mediaCategories(entries, home.views).keys()] : undefined;
+            const count = categories?.length ?? entries.length;
+            const tiles = !!categories || section.viewType === 'tiles' || section.viewType === 'buttons';
+            const columns = tileColumns(tiles ? count + Number(!!row.more.length) : 0, width, true);
             const tileWidth = (index: number) => (width - 16 + 20) / columns[index]! - 20;
             return <View key={key}>
               <Text className="text-ink text-2xl font-semibold px-2" numberOfLines={1}>
@@ -268,9 +271,12 @@ export function TVHome(props: Props) {
                 section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> :
                 <ScrollView horizontal={!vertical && !tiles} scrollEnabled={!vertical && !tiles} contentContainerStyle={[styles.row,
                   (vertical || tiles) && { flexDirection: 'row', flexWrap: 'wrap' }]}>
-                  {entries.map((entry, index) => <TVCard key={cardKey(entry)} entry={entry} actions={actions} shape={rowShape(section.viewType)}
+                  {categories ? categories.map((kind, index) => <View key={kind} style={{ width: tileWidth(index) }}>
+                    <Action label={t(`catalog:${kind}` as const)} preferred={row === first && index === 0}
+                      press={() => kind === 'live-tv' && live ? live() : push({ type: 'category', kind })} />
+                  </View>) : entries.map((entry, index) => <TVCard key={cardKey(entry)} entry={entry} actions={actions} shape={rowShape(section.viewType)}
                     tileWidth={tiles ? tileWidth(index) : undefined} first={row === first && index === 0} />)}
-                  {!!row.more.length && <View style={tiles ? { width: tileWidth(entries.length) } : undefined}>
+                  {!!row.more.length && <View style={tiles ? { width: tileWidth(count) } : undefined}>
                     <Action label={t('home:more')} press={() => row.more.forEach(home.request)} /></View>}
                 </ScrollView>}
               {row.failed.map(source => <Action key={source.key} label={t('common:retry') + ' · ' + home.sourceName(source.slot)} press={() => home.request(source)} />)}

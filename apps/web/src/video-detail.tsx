@@ -25,7 +25,7 @@ export function DetailSheet({ children, name, tools, busy, depth }: { depth: num
     if (stop) { stop.click(); return; }
     node.querySelector<HTMLButtonElement>('.detail-back')?.click();
   }
-  return <dialog ref={panel} className="detail-sheet" aria-label={name} onCancel={event => {
+  return <dialog ref={panel} className="detail-sheet media-sheet" aria-label={name} onCancel={event => {
     event.preventDefault();
     if (!document.fullscreenElement) back();
   }} onClick={event => { if (event.target === panel.current) back(); }}>

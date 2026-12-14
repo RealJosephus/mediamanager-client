@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
@@ -13,7 +13,7 @@ import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceLi
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, type CatalogActions } from './catalog-card';
 import { Icon } from './icon';
-import { Modal } from './modal';
+import { Modal, useModal, usePullDown } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
 import { LibrarySearchFields } from './library-search';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
@@ -40,7 +40,64 @@ export function DiscoveryGrid({ landscape = false, children }: { landscape?: boo
   return <ul ref={list} className="catalog-grid mm-discovery-grid" data-shape={landscape ? 'landscape' : 'poster'}>{children}</ul>;
 }
 
-export function CatalogScreen({ route, home, actions, pinned, back, foreground, visitFolder }: {
+function CategoryScope({ route, home, change }: {
+  route: CategoryRoute; home: LibraryHome; change(next: CategoryRoute): void;
+}) {
+  const t = useMessages(), { kind } = route;
+  const views = routeViews({ type: 'category', kind }, home);
+  const sources = [...new Map(views.map(item => [item.slot.slotId, item.slot])).values()];
+  const options = sources.flatMap(slot => {
+    const slotId = slot.slotId, badge = home.sourceName(slot, 'badge'), label = home.sourceName(slot);
+    const libraries = views.filter(item => item.slot.slotId === slotId);
+    const account = { slotId, viewId: undefined, label, badge, triggerLabel: badge + ' · ' + home.sourceName(slot, 'compact'),
+      subtitle: libraries.length === 1 ? libraries[0]!.view.name : t('catalog:allLibraries') };
+    return [account, ...libraries.length > 1 ? libraries.map(({ view }) => ({
+      slotId, viewId: view.id, label: view.name, badge, subtitle: undefined, triggerLabel: badge + ' · ' + view.name,
+    })) : []];
+  });
+  if (!options.length) return null;
+  if (options.length === 1) return <bdi className="media-scope" title={options[0]!.label}>{options[0]!.triggerLabel}</bdi>;
+  const exact = options.findIndex(item => item.slotId === route.slotId && item.viewId === route.viewId);
+  const selected = exact >= 0 ? exact : options.findIndex(item => item.slotId === route.slotId);
+  return <ChoiceMenu<number> label={t('library:sources')} className="media-scope" hideLabel value={selected}
+    choices={[{ value: -1, label: t('library:allSources') }, ...options.map((item, value) => ({ ...item, value }))]}
+    onChange={value => {
+      const option = options[value];
+      change({ type: 'category', kind, slotId: option?.slotId, viewId: option?.viewId });
+    }} />;
+}
+
+/** Leave home mounted behind the sheet and retain folder scroll positions on return. */
+export function CatalogSheet({ pages, depth, visible, covered, home, actions, back, change, visitFolder }: {
+  pages: CatalogRoute[]; depth: number; visible: boolean; covered: boolean; home: LibraryHome; actions: CatalogActions;
+  back(): void; change(route: CategoryRoute): void; visitFolder(route: LibraryRoute): void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null), t = useMessages();
+  useModal(dialog, undefined, visible, 'library', depth);
+  const drag = usePullDown(back);
+  const root = pages[0], current = pages[depth - 1];
+  const name = current?.type === 'library' && current.title || (root?.type === 'category' ? t(`catalog:${root.kind}` as const) : t('home:library'));
+  useLayoutEffect(() => {
+    if (!visible || covered) return;
+    const container = dialog.current?.querySelector<HTMLElement>('.category-scroll:not([hidden])');
+    if (container && !container.contains(document.activeElement)) container.querySelector<HTMLButtonElement>('.catalog-heading button')?.focus({ preventScroll: true });
+  }, [depth, visible, pages]);
+  return <dialog ref={dialog} className="category-sheet media-sheet" aria-label={name}
+    onCancel={event => { event.preventDefault(); back(); }}
+    onClick={event => { if (event.target === dialog.current) back(); }}>
+    <div className="category-body" data-sheet="true" {...drag}>
+      <div className="sheet-handle" data-handle="" aria-hidden="true" />
+      {pages.map((route, index) => <div key={JSON.stringify([index, route])} className="category-scroll" hidden={depth !== index + 1}>
+        <CatalogScreen route={route} home={home} pinned={false} foreground={visible && !covered && depth === index + 1}
+          actions={{ ...actions, merged: route.type === 'category' && !route.slotId }} back={back} visitFolder={visitFolder}
+          sheet={change} />
+      </div>)}
+    </div>
+  </dialog>;
+}
+
+export function CatalogScreen({ route, home, actions, pinned, back, foreground, visitFolder, sheet }: {
+  sheet?(route: CategoryRoute): void;
   foreground: boolean;
   visitFolder?(next: import('@mediamanager/app-state/catalog').LibraryRoute): void;
   route: CatalogRoute; home: LibraryHome; actions: CatalogActions; pinned: boolean; back(): void;
@@ -109,7 +166,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && dimensions.height > 500 &&
     !!singular?.alphabet && ((singular.total ?? 0) > 30 || !!letter);
   const geometry = mediaGrid(dimensions.width, shape === 'banner' || shape === 'list' ? 'landscape' : shape,
-    { pinned, adjust: size, indexRail: indexVisible && dimensions.height > alphabet.length * 24 + 120 ? 32 : 0 });
+    { pinned, adjust: size, indexRail: indexVisible && !sheet && dimensions.height > alphabet.length * 24 + 120 ? 32 : 0 });
   const columns = shape === 'list' ? 1 : geometry.columns;
   const loading = pages.pending.length > 0;
   const canFilter = tab && ['movies', 'series', 'episodes', 'videos', 'books', 'songs', 'albums', 'music-videos', 'mixed', 'audiobooks'].includes(tab);
@@ -117,10 +174,16 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const) : route.title ?? first?.name;
   const history = libraryAccounts.filter(account => account.model.search?.empty === 'recent');
   useEffect(() => {
-    const onResize = () => measure({ width: innerWidth, height: innerHeight });
+    const container = sheet && items.current?.closest<HTMLElement>('.category-scroll');
+    const onResize = () => {
+      if (container?.clientWidth === 0) return;
+      measure({ width: container?.clientWidth ?? innerWidth, height: container?.clientHeight ?? innerHeight });
+    };
+    const observer = new ResizeObserver(onResize);
+    if (container) observer.observe(container);
     window.addEventListener('resize', onResize);
     if (search && foreground) input.current?.focus();
-    return () => { clearTimeout(timer.current); window.removeEventListener('resize', onResize); };
+    return () => { clearTimeout(timer.current); observer.disconnect(); window.removeEventListener('resize', onResize); };
   }, []);
   useEffect(() => {
     const end = next.current;
@@ -138,7 +201,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   useLayoutEffect(() => {
     if (!anchor.current || loading) return;
     const card = [...items.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []].find(item => item.dataset.card === anchor.current?.id);
-    if (card) window.scrollBy(0, card.getBoundingClientRect().top - anchor.current.top);
+    if (card) (card.closest('.category-scroll') ?? window).scrollBy(0, card.getBoundingClientRect().top - anchor.current.top);
     anchor.current = undefined;
   }, [size, shape, loading]);
   function submit(value: string) {
@@ -179,7 +242,9 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       viewPhoto(undefined); restoreThumbnail(items.current, key, index);
     }} />}
     <div className="catalog-heading" data-search={search || undefined}>
-      <button onClick={back} aria-label={t('library:musicBack')}><Icon name="back" /></button><h1 dir="auto">{title}</h1>
+      <button onClick={back} aria-label={t('library:musicBack')}><Icon name={sheet && route.type === 'category' ? 'down' : 'back'} /></button>
+      <h1 dir="auto">{title}</h1>
+      {sheet && route.type === 'category' && <CategoryScope route={route} home={home} change={sheet} />}
       {search && <form className="catalog-search" role="search" onSubmit={event => {
         event.preventDefault(); if (!composing.current) submit(draft);
       }}>
@@ -215,10 +280,10 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       </div>}
       {failed && <p role="alert">{t('library:requestError')}</p>}
     </> : <>
-      {!(route.type === 'library' && (route.parentId || route.filters)) && <nav className="catalog-tabs">
+      {tabs.length > 1 && !(route.type === 'library' && (route.parentId || route.filters)) && <nav className="catalog-tabs">
         {tabs.map(value => <button key={value} aria-pressed={tab === value} onClick={() => {
           setTab(value); filter({}); order('title'); reverse(false); jump(undefined);
-        }}>{t(`catalog:${value}` as const)}</button>)}
+        }}>{sheet && route.type === 'category' && value === route.kind ? t('catalog:all') : t(`catalog:${value}` as const)}</button>)}
       </nav>}
       <div className="catalog-tools">
         <span>{t('catalog:shown', { count: pages.entries.length })}</span>

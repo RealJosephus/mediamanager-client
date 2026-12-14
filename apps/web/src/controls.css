@@ -38,11 +38,11 @@
 }
 :root:is([data-spatial], [data-headset-panel]) { --control-face: var(--tap-target); }
 
-/* Text actions, pickers and tabs share one silhouette. The transparent target
+/* Text actions and pickers share one silhouette. The transparent target
    extends vertically, so add its inset to the outer vertical radius only.
    The two radii at the painted edge are then equal at every input density. */
 :where(.primary, .secondary, .choice-trigger, .choice-panel footer button,
-  .scope-chips > button, .catalog-tabs button, .address-options button, .delay-stepper input) {
+  .scope-chips > button, .address-options button, .delay-stepper input) {
   --face-edge: var(--control-edge);
   min-height: var(--control-height);
   padding: var(--mm-space-xs) var(--control-padding);
@@ -231,15 +231,30 @@ input[type="range"]:not(.timeline-scrubber > input)::-moz-range-thumb {
   border-color: var(--mm-light-border-strong, #c7c7cc);
 }
 
-/* Sections and single-choice tools share selection and focus feedback. */
-:is(.catalog-tabs, .space-options) > button {
+/* Navigation stays flat. Reserve filled faces for actions and toggles. */
+.catalog-tabs > button {
+  position: relative; flex: none; min-height: var(--tap-target);
+  padding: var(--mm-space-xs) var(--mm-space-sm); border: 0;
+  font-size: var(--control-font); font-weight: 500; white-space: nowrap;
+  color: var(--mm-ink-secondary); background: transparent;
+}
+.catalog-tabs > button:is(:hover, :focus-visible) { color: var(--mm-ink); outline-offset: -2px; }
+.catalog-tabs > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page], [aria-selected=true]) {
+  color: var(--mm-ink); font-weight: 600;
+}
+.catalog-tabs > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page], [aria-selected=true])::after,
+.home-bar > nav button[aria-current=page]::before {
+  content: ""; position: absolute; inset-block-end: 1px; inset-inline: 0; margin-inline: auto;
+  width: min(60%, 30px); height: 2px; border-radius: 2px; background: currentColor;
+}
+.space-options > button {
   flex: none; padding-inline: var(--mm-space-md); white-space: nowrap;
   background-color: transparent; color: var(--mm-ink-secondary);
 }
-:is(.catalog-tabs, .space-options) > button:is(:hover, :focus-visible) {
+.space-options > button:is(:hover, :focus-visible) {
   background-color: var(--mm-surface-2); color: var(--mm-ink);
 }
-:is(.catalog-tabs, .space-options) > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page]) {
+.space-options > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page]) {
   background-color: var(--mm-surface-3); color: var(--mm-ink); font-weight: 600;
 }
 

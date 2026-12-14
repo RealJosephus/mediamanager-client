@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appendCards, cardKey, homeRows, homeSlots, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
+import { appendCards, cardKey, homeRows, homeSlots, mediaCategories, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
 import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
 import { mergeCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
@@ -88,6 +88,25 @@ function account(id: string, ...kinds: SourceHomeKind[]): AccountHome {
 function card(id: string, versionId = '', activityAt?: string): SourceMediaCard {
   return { kind: 'episode', id, versionId, title: id, playable: true, duration: 123, position: 11, overview: '', activityAt };
 }
+
+test('my media uses authorized home tiles and can narrow a category to an account or library', () => {
+  const accounts = [account('one'), account('two')];
+  const view = (id: string, index: number, kind: 'movies' | 'books' = 'movies'): CatalogView => ({
+    ...accounts[index]!, view: { id, name: id, kind, tabs: [kind, 'folders'], defaultLandingTab: kind,
+      defaultSort: 'title', defaultViewShape: 'poster', collectionGrouping: 'none', excludeFromHome: false },
+  });
+  const views = [view('same', 0), view('same', 1), view('foreign', 1), view('hidden', 0, 'books')];
+  const categories = mediaCategories(views.slice(0, 3).map(({ slot, view }) =>
+    ({ slot, card: { ...card(view.id), kind: 'library' } })), views);
+  assert.deepEqual([...categories.keys()], ['movies']);
+  assert.equal(categories.get('movies')?.length, 3);
+  const route = { type: 'category', kind: 'movies', slotId: 'two' } as const;
+  assert.equal(libraryTargets(route, { accounts, views }, { limit: 48 }).length, 2);
+  assert.deepEqual(libraryTargets({ ...route, viewId: 'same' }, { accounts, views }, { limit: 48 })
+    .map(row => [row.slot.slotId, row.view?.id]), [['two', 'same']]);
+  const folder = catalogTarget({ slot: accounts[1]!.slot, viewId: 'foreign', card: { ...card('child'), kind: 'folder' } }, views, route);
+  assert.ok(folder?.type === 'library' && folder.viewId === 'foreign');
+});
 
 test('single-folder navigation skips back entries and preserves explicit breadcrumb choices', () => {
   const source: CatalogView = { ...account('one'), view: { id: 'view', name: 'Archive', kind: 'folders',

@@ -1,4 +1,30 @@
-:root:has(.detail-sheet[open]) { overflow: hidden; }
+:root:has(.media-sheet[open]) { overflow: hidden; }
+.media-sheet::backdrop {
+  background: linear-gradient(180deg, rgb(0 0 0 / 44%), rgb(0 0 0 / 74%) 24%);
+  backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+}
+.category-sheet {
+  --side: clamp(20px, 3vw, 36px);
+  --bottom: max(env(safe-area-inset-bottom, 0px), var(--host-bottom, 0px));
+  position: fixed; inset: 0; margin: auto;
+  width: min(1120px, calc(100vw - 48px)); height: 92dvh; max-width: none; max-height: none;
+  padding: 0; border: 1px solid var(--mm-hairline); border-radius: 20px; overflow: clip;
+  background: #141416; color: var(--color-ink); box-shadow: var(--mm-shadow-elevated);
+}
+.category-body { display: flex; flex-direction: column; height: 100%; }
+.category-scroll {
+  min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 var(--side) calc(var(--side) + var(--bottom)); scroll-padding-block-start: 76px;
+}
+.category-scroll .catalog-heading {
+  position: sticky; inset-block-start: 0; z-index: 4; background: #141416;
+  margin: 0 calc(-1 * var(--side)); padding: var(--mm-space-md) var(--side) var(--mm-space-xs); gap: var(--mm-space-xs);
+}
+.category-scroll .catalog-heading > button { margin-inline-start: -8px; }
+.category-scroll .catalog-heading h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.category-scroll bdi.media-scope { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.category-scroll .catalog-tabs { margin-block-end: var(--mm-space-xs); }
+.sheet-handle { display: none; }
 .detail-sheet {
   --side: clamp(24px, 4vw, 40px);
   --top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px));
@@ -7,7 +33,6 @@
   max-width: none; max-height: 92dvh; padding: 0; border: 1px solid var(--mm-hairline, #262628); border-radius: 20px; margin: auto;
   overflow: clip; background: #141416; color: var(--color-ink); box-shadow: var(--mm-shadow-elevated); overflow-wrap: anywhere;
 }
-.detail-sheet::backdrop { background: rgb(0 0 0 / 76%); }
 .detail-scroll { max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block-start: 78px; }
 .detail-scroll > :is(.error, [role=status]) { padding-inline: var(--side); }
 .detail-sheet .library-detail { padding: 0 var(--side) calc(32px + var(--bottom)); }
@@ -134,6 +159,25 @@
 .extra-row.chapter-row > div > button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .extra-row time, .media-info { color: #bcbcc1; font-size: .875rem; }
 @media (max-width: 639px) {
+  .media-sheet:not(:has(.detail-playing)) {
+    --reveal: max(clamp(22px, 5.5dvh, 48px), calc(max(env(safe-area-inset-top, 0px), var(--host-top, 0px)) + 12px));
+    --top: 0px;
+    --side: max(16px, env(safe-area-inset-left), env(safe-area-inset-right), var(--host-left, 0px), var(--host-right, 0px));
+    inset-block: auto 0; width: 100%; height: calc(100dvh - var(--reveal)); max-height: none;
+    border: 0; border-radius: 20px 20px 0 0;
+  }
+  .media-sheet:not(:has(.detail-playing))::backdrop {
+    background: linear-gradient(180deg, rgb(0 0 0 / 28%), rgb(0 0 0 / 78%) 10%);
+  }
+  .media-sheet:not(:has(.detail-playing)) .detail-scroll { max-height: 100%; }
+  .sheet-handle { display: grid; place-items: center; height: 18px; touch-action: none; }
+  .sheet-handle::after { content: ""; width: 34px; height: 4px; border-radius: 2px; background: #ffffff40; }
+  .category-scroll .catalog-heading { padding-block: 0; }
+  .category-scroll .catalog-heading .choice-trigger { min-height: var(--tap-target); }
+  .category-scroll .catalog-tools { gap: var(--mm-space-xs); }
+  .category-scroll .catalog-tools .choice-trigger { padding-inline: var(--mm-space-sm); }
+  .category-scroll .catalog-tools > span { font-size: 13px; }
+  .category-scroll .catalog-tabs { margin-block-end: var(--mm-space-xs); }
   .detail-sheet { --side: max(16px, env(safe-area-inset-left), env(safe-area-inset-right), var(--host-left, 0px), var(--host-right, 0px));
     width: 100%; height: 100dvh; max-height: none; border-radius: 0; }
   .detail-scroll { max-height: 100dvh; }
