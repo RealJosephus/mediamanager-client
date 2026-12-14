@@ -21,6 +21,7 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
   for (const [kind, connect, restore] of [['emby', openEmby, restoreEmby], ['jellyfin', openJellyfin, restoreJellyfin]] as const) {
     const backend = createMemoryBackend(), enabled = createScopedStorage(backend, kind, 'one'), off = createScopedStorage(backend, kind, 'two');
     let mints = 0, direct = true, resolvedBase = base;
+    let directUrl: string | undefined;
     const context = (storage: typeof enabled) => ({ storage, deviceId: 'device', appVersion: '1', locale: 'en-US',
       fetch: async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const url = new URL(String(input));
@@ -28,7 +29,8 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
         if (url.pathname.endsWith('/Users/AuthenticateByName')) return Response.json({ AccessToken: 'session', User: {
           Id: user, Policy: { EnableMediaPlayback: true, SyncPlayAccess: 'None' } } });
         if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({ PlaySessionId: playSession, MediaSources: [
-          { Id: id, SupportsDirectPlay: direct, Container: 'mkv', DefaultAudioStreamIndex: 1, MediaStreams: [
+          { Id: id, SupportsDirectPlay: direct, SupportsDirectStream: !!directUrl, DirectStreamUrl: directUrl,
+            Container: 'mkv', DefaultAudioStreamIndex: 1, MediaStreams: [
             { Type: 'Video', Codec: 'h264', Index: 0 }, { Type: 'Audio', Codec: 'flac', Index: 1 },
             { Type: 'Audio', Codec: 'flac', Index: 2 },
           ] }] });
@@ -58,8 +60,19 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
     direct = false;
     await assert.rejects(opted.prepare(id, 0, [], true, options), /unsupported/);
     direct = true;
+    if (kind === 'emby') {
+      for (directUrl of ['https://cdn.invalid/Videos/' + id + '/stream.mkv?Static=true',
+        '/Videos/' + id + '/stream.mkv?Static=false', '/Videos/' + id + '/stream.mkv?Static=true&MediaSourceId=other']) {
+        const remote = await opted.prepare(id, 0, [], true, options);
+        assert.equal(remote.playMethod, 'DirectStream');
+        assert.ok(!('matroskaWindows' in remote));
+      }
+      directUrl = '/Videos/' + id + '/stream.mkv?static=true&mediaSourceId=' + id + '&api_key=session&Tag=a%2bb';
+    }
     assert.equal(mints, 0);
     const stream = await opted.prepare(id, 0, [], true, options);
+    if (kind === 'emby') assert.equal(stream.url, address + '/emby' + directUrl);
+    assert.equal(stream.playMethod, 'DirectPlay');
     assert.ok('matroskaWindows' in stream && stream.matroskaWindows?.endpoint.startsWith(base));
     assert.equal(new URL(stream.url).origin, new URL(address).origin);
     const endpoint = stream.matroskaWindows!.endpoint;

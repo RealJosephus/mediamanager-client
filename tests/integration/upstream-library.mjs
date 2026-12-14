@@ -127,7 +127,12 @@ test('upstream source plays real media and persists per-account sessions', { tim
         t.diagnostic(JSON.stringify({ operation: 'PlaybackInfo', status: response.status,
           isPlayback: url.searchParams.get('IsPlayback'), directPlay: url.searchParams.get('EnableDirectPlay'),
           transcoding: url.searchParams.get('EnableTranscoding'), edition: url.searchParams.has('MediaSourceId'),
-          error: ErrorCode ?? null, sources: MediaSources?.length ?? 0, session: Boolean(PlaySessionId) }));
+          error: ErrorCode ?? null, sources: MediaSources?.length ?? 0, session: Boolean(PlaySessionId),
+          videoRoutes: MediaSources?.filter(source => source.MediaStreams?.some(track => track.Type === 'Video')).map(source => ({
+            file: source.SupportsDirectPlay, direct: source.SupportsDirectStream,
+            supplied: Boolean(source.DirectStreamUrl), preselected: Boolean(source.StreamUrl),
+            static: /[?&]static=true(?:&|$)/i.test(source.DirectStreamUrl ?? ''),
+          })) }));
       }
       return response;
     },

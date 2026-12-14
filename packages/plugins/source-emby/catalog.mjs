@@ -134,6 +134,22 @@ function resolveEmbyUrl(target, root) {
   return resolved;
 }
 
+/** A server-generated DirectStreamUrl can be the static original too.
+ * Check routing fields without reserializing the signed query.
+ * @param {URL} url @param {string} root @param {string} itemId @param {string} sourceId */
+function isOriginalStream(url, root, itemId, sourceId) {
+  const base = new URL(root);
+  if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) return false;
+  const [videos, item, stream, ...rest] = url.pathname.slice(base.pathname.length).split('/');
+  if (videos?.toLowerCase() !== 'videos' || item !== encodeURIComponent(itemId) || rest.length ||
+    !/^stream(?:\.[a-z0-9_-]+)?$/i.test(stream ?? '')) return false;
+  for (const [key, value] of url.searchParams) {
+    if (/^mediasourceid$/i.test(key) && value !== sourceId) return false;
+    if (/^static$/i.test(key) && !/^true$/i.test(value)) return false;
+  }
+  return true;
+}
+
 /** @param {number} position */
 function ticks(position) {
   const value = Math.round(position * 10000000);
@@ -985,9 +1001,10 @@ export async function connectEmby({ address, username, password, deviceId, clien
           const qualities = buildQualities(sourceBitrate, true, Boolean((source.SupportsTranscoding || streamUrl && playlist) && canPlayHls && videoTranscoding),
             allowDirectPlay ? undefined : requestedBitrate, videoStream);
           // Emby calls a network read of the original file DirectStream.
-          // Keep the host's local track selection and MKV range support for
-          // unmodified originals. Never replace a supplied URL with a proxy.
-          const originalFile = !supplied && source.SupportsDirectPlay === true;
+          // Keep local track selection and authorized MKV windows for the
+          // same file, whether Emby or the plugin assembled the endpoint.
+          const originalFile = source.SupportsDirectPlay === true && !streamUrl && !playlist &&
+            (!supplied || isOriginalStream(url, root, itemId, source.Id));
           playback = { id: result.PlaySessionId, itemId, sourceId: source.Id,
             playMethod: streamUrl ? 'Transcode' : directStream ? 'DirectStream' : 'DirectPlay',
             activeEncoding: !!streamUrl || playlist, started: false, position, paused: false, tracks: { audio: audioIndex } };
