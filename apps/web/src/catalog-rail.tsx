@@ -78,20 +78,23 @@ function bindRailDrag(track: HTMLElement) {
   } };
 }
 
-export function CatalogRail({ shape, children, count }: { shape: SourceCardShape; children: ReactNode; count: number }) {
+export function CatalogRail({ shape, children, count }: { shape?: SourceCardShape; children: ReactNode; count: number }) {
   const t = useMessages(), track = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLButtonElement>(null), next = useRef<HTMLButtonElement>(null);
   const drag = useRef<ReturnType<typeof bindRailDrag>>(undefined);
   useLayoutEffect(() => {
     const element = track.current!;
-    const first = element.querySelector<HTMLElement>('.card-art') ?? element.firstElementChild;
-    function measure() {
+    function updateEdges() {
       const offset = Math.abs(element.scrollLeft);
       const hasPrev = offset >= 1;
       const hasNext = element.scrollWidth - element.clientWidth - offset >= 1;
       previous.current!.hidden = !hasPrev;
       next.current!.hidden = !hasNext;
       element.dataset.feather = hasPrev && hasNext ? 'both' : hasPrev ? 'start' : hasNext ? 'end' : 'none';
+    }
+    function measure() {
+      updateEdges();
+      const first = element.firstElementChild?.querySelector('.card-art, img, .icon') ?? element.firstElementChild;
       if (first) {
         const box = first.getBoundingClientRect();
         element.parentElement!.style.setProperty('--art-center', (box.top + box.height / 2 - element.parentElement!.getBoundingClientRect().top) + 'px');
@@ -100,10 +103,10 @@ export function CatalogRail({ shape, children, count }: { shape: SourceCardShape
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    if (first) observer.observe(first);
-    element.addEventListener('scroll', measure, { passive: true });
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    element.addEventListener('scroll', updateEdges, { passive: true });
     drag.current = bindRailDrag(element);
-    return () => { observer.disconnect(); element.removeEventListener('scroll', measure); drag.current?.release(); };
+    return () => { observer.disconnect(); element.removeEventListener('scroll', updateEdges); drag.current?.release(); };
   }, [shape, count]);
   function page(direction: number) {
     const element = track.current!, width = element.firstElementChild?.getBoundingClientRect().width ?? 0;
@@ -120,7 +123,7 @@ export function CatalogRail({ shape, children, count }: { shape: SourceCardShape
   }
   return <div className="catalog-rail">
     <button hidden ref={previous} className="rail-paddle" aria-label={t('home:previous')} onClick={() => page(-1)}><Icon name="chevron-left" /></button>
-    <div ref={track} className="home-strip" data-shape={shape}>{children}</div>
+    <div ref={track} className={shape ? 'rail-track home-strip' : 'rail-track'} data-shape={shape}>{children}</div>
     <button hidden ref={next} className="rail-paddle" aria-label={t('home:next')} onClick={() => page(1)}><Icon name="chevron-right" /></button>
   </div>;
 }

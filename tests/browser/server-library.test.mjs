@@ -707,6 +707,7 @@ test('switches between movie versions with independent resume positions and chap
   await page.locator('.detail-facts').getByText('0:35', { exact: true }).waitFor();
   await page.locator('.detail-progress').getByText('0:20 remaining', { exact: true }).waitFor();
   assert.equal(await page.locator('.detail-start .start').innerText(), 'Resume at 0:15');
+  assert.equal(await page.locator('.chapter-row [aria-current=true] span').innerText(), 'Overture');
 
   await page.getByRole('button', { name: 'Play on another device' }).click();
   const receiver = page.getByRole('dialog', { name: 'Play on another device' });
@@ -764,6 +765,7 @@ test('switches between movie versions with independent resume positions and chap
   assert.match(await page.locator('.detail-title').innerText(), /0:25/);
   assert.doesNotMatch(await page.locator('.detail-title').innerText(), /remaining/);
   assert.equal(await page.locator('.detail-start .start').innerText(), 'Start playback');
+  assert.equal(await page.locator('.chapter-row [aria-current=true]').count(), 0);
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   await pause.waitFor();
   assert.equal(await page.getByRole('button', { name: 'Skip intro' }).count(), 0);
@@ -1862,7 +1864,8 @@ test('a standalone discovery source has a searchable home, real details and seas
     if (url.pathname === '/search/tv') return json({ total_pages: 1, results: [series] });
     if (url.pathname === '/search/movie') return json({ total_pages: 1, results: [] });
     if (url.pathname === '/movie/21') return json({ ...film, runtime: 95, vote_average: 8.3, backdrop_path: '/view.jpg',
-      genres: [{ name: 'Documentary' }], credits: { cast: [{ id: 1, name: 'Anna', character: 'Guide' }] },
+      genres: [{ name: 'Documentary' }], credits: { cast: [{ id: 1, name: 'Anna', character: 'Guide' },
+        ...Array.from({ length: 10 }, (_, i) => ({ id: i + 2, name: 'Diver ' + i }))] },
       videos: { results: [{ type: 'Trailer', site: 'YouTube', key: 'ABcdef12345', name: 'Trailer' }] } });
     if (url.pathname === '/tv/88') return json({ ...series, number_of_episodes: 12, seasons: [
       { season_number: 0, name: 'Specials' }, { season_number: 1, name: 'The coast' }, { season_number: 2, name: 'Season 2' },
@@ -1920,6 +1923,15 @@ test('a standalone discovery source has a searchable home, real details and seas
   await sheet.getByText('Documentary').waitFor();
   assert.match(await sheet.locator('.detail-facts').innerText(), /1:35:00/);
   assert.match(await sheet.locator('.cast').innerText(), /Anna/);
+  const cast = sheet.locator('.cast');
+  const nextPerson = cast.getByRole('button', { name: 'Next', exact: true });
+  await cast.hover();
+  const portrait = await cast.locator('.rail-track .icon').first().boundingBox(), arrow = await nextPerson.boundingBox();
+  assert.ok(Math.abs(arrow.y + arrow.height / 2 - portrait.y - portrait.height / 2) <= 1);
+  await nextPerson.click();
+  await nextPerson.waitFor({ state: 'hidden' });
+  assert.ok(await cast.locator('.rail-track').evaluate(node => node.scrollLeft > 0));
+  assert.ok(await cast.getByRole('button', { name: 'Previous', exact: true }).isVisible());
   assert.equal(await sheet.locator('.trailer-links a').getAttribute('href'), 'https://www.youtube.com/watch?v=ABcdef12345');
   await page.waitForFunction(() => document.querySelector('.detail-backdrop')?.naturalWidth > 0);
   assert.equal(await sheet.locator('.detail-start, .detail-controls').count(), 0);

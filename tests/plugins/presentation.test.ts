@@ -365,7 +365,7 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
 
 test('specials and multi-episode files retain their order and spoilers require explicit per-request consent', async () => {
   const special = { ...showCard, Id: song, ParentIndexNumber: 0, IndexNumber: 4, AirsBeforeSeasonNumber: 1, AirsBeforeEpisodeNumber: 1 };
-  const entry = { ...showCard, ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2,
+  const entry = { ...showCard, ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, SeriesPrimaryImageTag: 'show-poster',
     Chapters: [{ StartPositionTicks: 0, Name: 'secret ending' }], HasThumbnailSet: true };
   let preordered = false;
   const { session } = await fixture(emby, { prefs: { hideEpisodeSpoilerInfo: 'true' },
@@ -397,7 +397,11 @@ test('specials and multi-episode files retain their order and spoilers require e
     assert.doesNotMatch(JSON.stringify(result), /secret ending|ending-frame/);
     assert.match(JSON.stringify(result), /safe-show/);
   }
-  assert.equal((await session.details!(episode, undefined, true)).overview, entry.Overview);
+  const revealed = await session.details!(episode, undefined, true);
+  assert.equal(revealed.overview, entry.Overview);
+  assert.match(revealed.posterUrl!, /show-poster/);
+  assert.match(revealed.thumbUrl!, /ending-frame/);
+  assert.match(revealed.backdropUrl!, /safe-show/);
   assert.equal((await session.details!(episode)).overview, '');
 });
 

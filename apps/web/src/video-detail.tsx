@@ -5,6 +5,7 @@ import { displayTrack, editionFor, finishTime, mediaBadges, remainingTime, resol
   useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
+import { CatalogRail } from './catalog-rail';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { ChoiceMenu } from './selection-controls';
 import { Modal, useModal } from './modal';
@@ -29,7 +30,9 @@ export function DetailSheet({ children, name, tools, busy, depth }: { depth: num
     event.preventDefault();
     if (!document.fullscreenElement) back();
   }} onClick={event => { if (event.target === panel.current) back(); }}>
-    <div className="detail-scroll">
+    <div className="detail-scroll" onScroll={({ currentTarget }) => {
+      currentTarget.toggleAttribute('data-scrolled', currentTarget.scrollTop > 8);
+    }}>
       <div className="detail-tools">{tools}</div>
       {children}
     </div>
@@ -59,10 +62,11 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount', { count: item.episodeCount }) : undefined,
     duration, item.contentRating, item.communityRating ? '★ ' + formatMeasurement(item.communityRating, locale, 1) : undefined].filter(Boolean);
   const badges = movie ? mediaBadges(editionFor(movie)) : [];
-  const art = item.backdropUrl ?? (item.thumbUrl !== item.posterUrl ? item.thumbUrl : undefined);
+  const poster = prefs.poster.value === 'true' ? item.posterUrl : undefined;
+  const art = [item.backdropUrl, item.thumbUrl].find(url => url && url !== poster);
   return <div className="detail-summary">
     <Artwork url={art} className="detail-backdrop" />
-    {prefs.poster.value === 'true' && <Artwork url={item.posterUrl} className="detail-poster" />}
+    <Artwork url={poster} className="detail-poster" />
     <div className="detail-body">
       <header className="detail-title">
         {context && <p className="library-context" dir="auto">{context}</p>}
@@ -151,13 +155,13 @@ type Person = NonNullable<SourceCatalogDetail['people']>[number];
 export function CastList({ people, select }: { people?: readonly Person[]; select?(person: Person): void }) {
   const t = useMessages();
   if (!people?.length) return null;
-  return <section className="extra-row cast"><h2>{t('library:people')}</h2><div>
+  return <section className="extra-row cast"><h2>{t('library:people')}</h2><CatalogRail count={people.length}>
     {people.map((entry, index) => {
       const person = <><Artwork url={entry.imageUrl} fallback={<Icon name="user" />} />
-        <bdi>{entry.name}</bdi>{entry.role && <small dir="auto">{entry.role}</small>}</>;
+        <bdi title={entry.name}>{entry.name}</bdi>{entry.role && <small dir="auto" title={entry.role}>{entry.role}</small>}</>;
       return select ? <button onClick={() => select(entry)} key={index}>{person}</button> : <div key={index}>{person}</div>;
     })}
-  </div></section>;
+  </CatalogRail></section>;
 }
 
 export function TrailerLinks({ trailers }: { trailers: SourceCatalogDetail['remoteTrailers'] }) {
@@ -231,10 +235,12 @@ function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
   if (!page.entries.length && (optional || !page.failed && !page.busy)) return null;
   return <section className="extra-row">
     <h2>{title}</h2>
-    <div>{page.entries.map((entry, i) => <button key={entry.id + i} disabled={entry.missing} onClick={event => open(entry, event.currentTarget)}>
-      <Artwork url={entry.thumbUrl ?? entry.posterUrl} fallback={<Icon name={entry.kind === 'track' ? 'music' : 'film'} />} />
-      <bdi>{entry.title}</bdi>
-    </button>)}</div>
+    <CatalogRail count={page.entries.length}>
+      {page.entries.map((entry, i) => <button key={entry.id + i} disabled={entry.missing} onClick={event => open(entry, event.currentTarget)}>
+        <Artwork url={entry.thumbUrl ?? entry.posterUrl} fallback={<Icon name={entry.kind === 'track' ? 'music' : 'film'} />} />
+        <bdi>{entry.title}</bdi>
+      </button>)}
+    </CatalogRail>
     {page.busy && <p role="status">{t('library:loading')}</p>}
     {page.more && <button className="secondary" onClick={page.load}>{t(page.failed ? 'common:retry' : 'home:more')}</button>}
   </section>;
@@ -372,9 +378,15 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
     </Modal>}
     {!movie.spoilerHidden && movie.chapters.length > 0 && <section className="extra-row chapter-row">
       <h2>{t('library:showChapters')}</h2>
-      <div>{movie.chapters.map((chapter, i) => <button key={i} disabled={busy || disabled}
-        aria-label={t('library:jumpTo', { time: formatPlaybackTime(chapter.start) })} onClick={() => void begin(chapter.start, 'skip')}>
-        <span dir="auto">{chapter.title || String(i + 1)}</span><time>{formatPlaybackTime(chapter.start)}</time></button>)}</div>
+      <CatalogRail count={movie.chapters.length}>
+        {movie.chapters.map((chapter, i) => <button key={i} disabled={busy || disabled}
+          aria-current={movie.position > 0 && movie.position < movie.duration && movie.position >= chapter.start &&
+            movie.position < (movie.chapters[i + 1]?.start ?? movie.duration) || undefined}
+          aria-label={t('library:jumpTo', { time: formatPlaybackTime(chapter.start) })} onClick={() => void begin(chapter.start, 'skip')}>
+          <span dir="auto" title={chapter.title}>{chapter.title || String(i + 1)}</span>
+          <time>{formatPlaybackTime(chapter.start)}</time>
+        </button>)}
+      </CatalogRail>
     </section>}
   </>;
 }

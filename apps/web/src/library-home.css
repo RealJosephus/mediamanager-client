@@ -118,8 +118,8 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .home-row header, .skeleton-title { min-height: 36px; }
 .home-row h2 { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -.012em; overflow-wrap: anywhere; }
 .home-row[data-shelf] h2 { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.catalog-rail { position: relative; }
-:is(.catalog-rail, .home-skeleton) .home-strip { scroll-snap-type: none; user-select: none; -webkit-user-select: none; }
+.catalog-rail { position: relative; isolation: isolate; }
+.catalog-rail .rail-track, .home-skeleton .home-strip { scroll-snap-type: none; user-select: none; -webkit-user-select: none; }
 .catalog-rail [data-dragging] { cursor: grabbing; }
 .catalog-rail [data-dragging] button { cursor: inherit; }
 .rail-paddle { position: absolute; z-index: 4; inset-block-start: var(--art-center, 50%); transform: translateY(-50%);
@@ -132,20 +132,20 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .rail-paddle:first-child { inset-inline-start: 10px; }
 .rail-paddle:last-child { inset-inline-end: 10px; }
 .rail-paddle[hidden] { display: none; }
-.home-strip[data-feather]:not([data-feather=none]) {
+.rail-track[data-feather]:not([data-feather=none]) {
   --fade: clamp(10px, 3%, 20px);
   --rail-mask: linear-gradient(var(--rail-direction, 90deg), transparent, #000 var(--fade-start, 0px),
     #000 calc(100% - var(--fade-end, 0px)), transparent);
   -webkit-mask-image: var(--rail-mask); mask-image: var(--rail-mask);
 }
-[dir=rtl] .home-strip { --rail-direction: 270deg; }
-.home-strip:is([data-feather=start], [data-feather=both]) { --fade-start: var(--fade); }
-.home-strip:is([data-feather=end], [data-feather=both]) { --fade-end: var(--fade); }
+[dir=rtl] .rail-track { --rail-direction: 270deg; }
+.rail-track:is([data-feather=start], [data-feather=both]) { --fade-start: var(--fade); }
+.rail-track:is([data-feather=end], [data-feather=both]) { --fade-end: var(--fade); }
 @media (hover: hover) {
   .catalog-rail:not(:hover):not(:has(:focus-visible)) .rail-paddle { opacity: 0; }
 }
 @media (hover: none) {
-  .catalog-rail .home-strip { scroll-snap-type: x proximity; scroll-padding-inline: 6px; }
+  .catalog-rail .rail-track { scroll-snap-type: x proximity; scroll-padding-inline: 6px; }
 }
 @media (max-width: 639px) and (hover: none) { .rail-paddle { display: none; } }
 .library-tiles { --tile-gap: var(--mm-space-md); display: flex; flex-wrap: wrap; gap: var(--tile-gap); }
@@ -180,11 +180,14 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   .library-tiles .category-tile .card-caption { flex: 0 1 auto; }
   .category-tile .tile-icon-box { width: 18px; }
 }
+.home-strip, .rail-track {
+  overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none;
+  padding: 6px; margin-inline: -6px;
+}
 .home-strip {
   --basis: clamp(144px, 14vw, 204px);
   display: grid; grid-auto-flow: column; grid-auto-columns: var(--basis); gap: var(--grid-gap, 20px);
-  overflow-x: auto; overscroll-behavior-inline: contain; scroll-snap-type: x proximity; scrollbar-width: none;
-  padding: 6px; margin-inline: -6px;
+  scroll-snap-type: x proximity;
 }
 .home-strip[data-shape=landscape] { --basis: clamp(272px, 26vw, 364px); }
 .home-strip[data-shape=square] { --basis: clamp(164px, 16vw, 224px); }
