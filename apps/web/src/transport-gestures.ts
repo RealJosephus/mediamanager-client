@@ -144,7 +144,7 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
         const { state, levels } = latest.current;
         if (!down || down.moved || state.paused || state.ended || document.hidden) return;
         down.release = levels?.hold();
-        if (down.release) { clearTap(); feedback('2×'); }
+        if (down.release) { clearTap(); feedback(levels!.read().rate + '×'); }
       }, 400);
     }, { signal });
     function move(event: PointerEvent) {

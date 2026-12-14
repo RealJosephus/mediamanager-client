@@ -2279,8 +2279,8 @@ test('opens local media online and offline and loads the pinned engine only for 
     await page.waitForFunction(() => !document.querySelector('video').muted && document.querySelector('video').volume === 0.9);
     const speed = page.getByRole('button', { name: /^Playback speed / });
     await speed.click();
-    await page.getByRole('option', { name: '3×', exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('video').playbackRate === 3);
+    await page.getByRole('option', { name: '4×', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('video').playbackRate === 4);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('video').paused);
     await page.getByRole('slider', { name: 'Seek' }).press('End');
@@ -2445,7 +2445,9 @@ test('opens local media online and offline and loads the pinned engine only for 
   const firstTone = await outputTone(page, 480);
   const hybridSpeed = page.getByRole('button', { name: /^Playback speed / });
   await hybridSpeed.click();
-  assert.equal(await page.getByRole('option', { name: '2.25×', exact: true }).count(), 0);
+  await page.getByRole('option', { name: '4×', exact: true }).click();
+  await page.waitForFunction(() => AVPlayer.Instances.length === 2 && AVPlayer.Instances.every(player => player.getPlaybackRate() === 4));
+  await hybridSpeed.click();
   await page.getByRole('option', { name: '1.25×', exact: true }).click();
   await page.waitForFunction(() => AVPlayer.Instances.length === 2 && AVPlayer.Instances.every(player => player.getPlaybackRate() === 1.25));
   await page.getByRole('slider', { name: 'Player volume' }).press('ArrowDown');

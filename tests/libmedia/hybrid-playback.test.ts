@@ -23,7 +23,7 @@ test('hybrid playback keeps the chosen tempo through clock gaps, display predict
   };
   let output: { mediaTime: number; performanceTime: number; decoderClock: boolean } | null = null;
   const sync = synchronizeHybridVideo(video, () => output);
-  for (const rate of [2, 0.5, 1.25, 1]) {
+  for (const rate of [4, 2, 0.5, 1.25, 1]) {
     sync.setPlaybackRate(rate);
     output = { mediaTime: 3, performanceTime: 800, decoderClock: rate !== 1 };
     next!(800, { mediaTime: 3 + rate / 20, expectedDisplayTime: 850, presentedFrames: 1 } as VideoFrameCallbackMetadata);
@@ -32,7 +32,7 @@ test('hybrid playback keeps the chosen tempo through clock gaps, display predict
     next!(1200, { mediaTime: 3, expectedDisplayTime: 1220 } as VideoFrameCallbackMetadata);
     assert.equal(video.playbackRate, rate);
   }
-  assert.throws(() => sync.setPlaybackRate(2.5), RangeError);
+  assert.throws(() => sync.setPlaybackRate(4.25), RangeError);
   assert.equal(seekClock(10, 800, 2)({ mediaTime: 10.8, performanceTime: 1200 }), true);
   assert.equal(seekClock(10, 800, 0.5)({ mediaTime: 10.8, performanceTime: 1200 }), false);
   sync.destroy();

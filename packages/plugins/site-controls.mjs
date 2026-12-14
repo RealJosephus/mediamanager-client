@@ -380,7 +380,7 @@ export function mountControls(player, video, site, theater, original) {
       option(video.muted ? tr('Unmute') : tr('Mute'), () => { video.muted = !video.muted; close(true); });
     } else if (next === 'quality') void quality(request);
     else if (next === 'speed') {
-      for (const speed of [.5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]) option(speed + '×', () => {
+      for (let speed = .5; speed <= 4; speed += .25) option(speed + '×', () => {
         try {
           video.playbackRate = speed;
           if (video.playbackRate !== speed) throw Error();

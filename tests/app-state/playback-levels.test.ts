@@ -37,7 +37,7 @@ test('volume drags, muting and a held speed restore through one asynchronous dec
 
 test('unsupported channels stay absent and rejected levels roll back to acknowledged values', async () => {
   assert.deepEqual(rateSteps(2), [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
-  assert.equal(rateSteps(4).at(-1), 3);
+  assert.equal(rateSteps(5).at(-1), 4);
   const control = playbackLevels({ muted: false, volume: NaN }, 2, () => { throw Error('replaced'); });
   assert.equal(control.hold(), undefined);
   await control.update({ rate: 2, volume: 30 });
@@ -48,4 +48,16 @@ test('unsupported channels stay absent and rejected levels roll back to acknowle
   control.refresh({ rate: 1, volume: 50, muted: false });
   await control.update({ rate: 3, volume: -1 });
   assert.deepEqual(control.saved(), { rate: 1, volume: 50, muted: false });
+});
+
+test('four times is the speed limit and holding at high speed never slows playback', async () => {
+  const writes: number[] = [];
+  const control = playbackLevels({ rate: 3.75 }, 5, (_, value) => { writes.push(value); });
+  await control.stepRate(.25);
+  await control.stepRate(.25);
+  const release = control.hold()!;
+  assert.equal(control.read().rate, 4);
+  release();
+  await control.update({ rate: 4.25 });
+  assert.deepEqual(writes, [4]);
 });

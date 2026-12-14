@@ -1,6 +1,6 @@
 import { headsetNotice, message as localText, pluginLabel } from '@mediamanager/i18n';
 import { PlayerPanels } from './player-panels';
-import { playbackLevels } from '@mediamanager/app-state/playback-levels';
+import { maximumPlaybackRate, playbackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -69,7 +69,7 @@ export function NativePlayerApp() {
   const levels = useMemo(() => {
     const revision = state.trackRevision;
     if (!revision || !state.levels) return;
-    return playbackLevels(state.levels, 3, async (key, value) => {
+    return playbackLevels(state.levels, maximumPlaybackRate, async (key, value) => {
       const current = await panelCommand<Status>('playback_level', { revision, key, value });
       setState(previous => previous.trackRevision === revision ? current : previous);
     });

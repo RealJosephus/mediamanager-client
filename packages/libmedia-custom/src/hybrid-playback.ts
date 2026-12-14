@@ -200,7 +200,7 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
   return {
     getSyncErrorMs: () => syncErrorMs,
     setPlaybackRate(rate: number) {
-      if (!Number.isFinite(rate) || rate < 0.5 || rate > 2) throw new RangeError('Invalid playback rate');
+      if (!Number.isFinite(rate) || rate < 0.5 || rate > 4) throw new RangeError('Invalid playback rate');
       video.playbackRate = rate;
       normalRate = rate;
       lastPictureTime = lastDrift = NaN;
@@ -514,7 +514,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       setPlaybackRate(next: number) {
         return enqueue(async () => {
           if (groupTransport || !native.setPlaybackRate || !current?.player.setPlaybackRate || !sync ||
-            !Number.isFinite(next) || next < 0.5 || next > 2) throw new RangeError('Unsupported playback rate');
+            !Number.isFinite(next) || next < 0.5 || next > 4) throw new RangeError('Unsupported playback rate');
           try {
             current.player.setPlaybackRate(next);
             native.setPlaybackRate(next);

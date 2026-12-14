@@ -12,7 +12,7 @@ pub struct PlaybackLevels {
 
 fn property(key: &str, value: f64) -> Result<(&'static str, String), String> {
     match key {
-        "rate" if (0.5..=3.0).contains(&value) => Ok(("speed", value.to_string())),
+        "rate" if (0.5..=4.0).contains(&value) => Ok(("speed", value.to_string())),
         "volume" if (0.0..=100.0).contains(&value) => Ok(("volume", value.to_string())),
         "muted" if value == 0.0 => Ok(("mute", "no".into())),
         "muted" if value == 1.0 => Ok(("mute", "yes".into())),
@@ -100,12 +100,13 @@ mod tests {
             ("rate", f64::NAN),
             ("rate", f64::INFINITY),
             ("rate", 0.49),
-            ("rate", 3.01),
+            ("rate", 4.01),
             ("muted", 0.5),
             ("ao-volume", 0.0),
         ] {
             assert!(property(key, value).is_err());
         }
+        assert_eq!(property("rate", 4.0).unwrap(), ("speed", "4".into()));
         assert_eq!(
             PlaybackLevels::default().options().unwrap(),
             "speed=1,volume=100,mute=no"

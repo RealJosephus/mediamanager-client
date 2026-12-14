@@ -5,20 +5,22 @@ export interface PlaybackLevels { rate?: number; volume?: number; muted?: boolea
 export type LevelChannel = keyof PlaybackLevels;
 export type LevelWrite = (key: LevelChannel, value: number) => void | Promise<void>;
 type Snapshot = PlaybackLevels & { failed?: LevelChannel };
+export const maximumPlaybackRate = 4;
 
 export function rateSteps(maximum: number) {
-  return Array.from({ length: Math.floor((Math.min(maximum, 3) - 0.5) * 4) + 1 }, (_, i) => 0.5 + i / 4);
+  return Array.from({ length: Math.floor((Math.min(maximum, maximumPlaybackRate) - 0.5) * 4) + 1 }, (_, i) => 0.5 + i / 4);
 }
 
 const channels = ['rate', 'volume', 'muted'] as const;
 function valid(key: LevelChannel, value: unknown, maximum: number) {
   return key === 'muted' ? typeof value === 'boolean' :
     typeof value === 'number' && Number.isFinite(value) && (key === 'rate'
-      ? value >= 0.5 && value <= Math.min(3, maximum) : value >= 0 && value <= 100);
+      ? value >= 0.5 && value <= maximum : value >= 0 && value <= 100);
 }
 
 /** Keep writes ordered on a single decoder. Sliding while the bridge is busy replaces only the pending value. */
 export function playbackLevels(initial: PlaybackLevels, maximum: number, write: LevelWrite) {
+  maximum = Math.min(maximumPlaybackRate, maximum);
   let confirmed: PlaybackLevels = {}, snapshot: Snapshot = {};
   const listeners = new Set<() => void>();
   const pending = new Map<LevelChannel, number | boolean>();
@@ -92,7 +94,7 @@ export function playbackLevels(initial: PlaybackLevels, maximum: number, write: 
     hold() {
       if (hold || snapshot.rate === undefined || maximum < 2) return;
       const saved = { rate: snapshot.rate };
-      void update({ rate: 2 });
+      void update({ rate: Math.max(2, snapshot.rate) });
       hold = saved;
       return () => {
         if (hold !== saved) return;

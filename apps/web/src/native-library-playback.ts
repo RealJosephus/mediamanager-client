@@ -1,4 +1,4 @@
-import { playbackLevels, type LevelController, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
+import { maximumPlaybackRate, playbackLevels, type LevelController, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { alignMusicDecoder } from '@mediamanager/app-state/music-playback';
 import { mediaFailureCode, serverStreamFallback } from '@mediamanager/app-state/video';
 import { invoke } from '@tauri-apps/api/core';
@@ -135,7 +135,7 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
       const values = status.levels && { ...status.levels, rate: movie.isLive || movie.groupTransport ? undefined : status.levels.rate };
       if (!revision || !values) levels = undefined;
       else if (!levels || previous.trackRevision !== revision) {
-        levels = playbackLevels(values, 3, (key, value) =>
+        levels = playbackLevels(values, maximumPlaybackRate, (key, value) =>
           command(() => invoke<void>('playback_level', { revision, key, value })));
       } else levels.refresh(values);
       if (previous.trackRevision !== status.trackRevision || previous.playbackFilters?.join('/') !== status.playbackFilters?.join('/')) {

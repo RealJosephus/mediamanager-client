@@ -1,5 +1,5 @@
 import { rewindSubtitles, useRewindTrack } from '@mediamanager/app-state/rewind-subtitles';
-import { playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
+import { maximumPlaybackRate, playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import type { LibraryStream } from '@mediamanager/app-state/library';
 import { matchingTier } from '@mediamanager/app-state/quality-preferences';
@@ -402,7 +402,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
               levelState.current.controller.refresh(next);
             } else {
               const restore = levelState.current?.controller.saved() ?? network?.levels;
-              const controller = playbackLevels(next, 3, async (key, value) => {
+              const controller = playbackLevels(next, maximumPlaybackRate, async (key, value) => {
                 if (surface.current !== handle) throw new Error(t('player:stateUnavailable'));
                 await handle.playbackLevel(revision, key, value);
               });

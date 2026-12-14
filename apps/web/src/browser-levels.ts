@@ -1,4 +1,4 @@
-import { playbackLevels } from '@mediamanager/app-state/playback-levels';
+import { maximumPlaybackRate, playbackLevels } from '@mediamanager/app-state/playback-levels';
 
 interface EngineLevels {
   getPlaybackRate(): number;
@@ -30,7 +30,7 @@ export function browserLevels({ element, engine, hasAudio, canChangeSpeed, signa
       muted: hasAudio && (element || variable) ? element?.muted ?? muted : undefined,
     };
   }
-  const controller = playbackLevels(read(), engine ? 2 : 3, async (key, value) => {
+  const controller = playbackLevels(read(), maximumPlaybackRate, async (key, value) => {
     signal.throwIfAborted();
     if (key === 'rate') {
       if (engine) await engine.setPlaybackRate(value);

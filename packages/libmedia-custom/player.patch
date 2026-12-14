@@ -207,6 +207,13 @@
    /** Preferred embedded audio stream for independent playback beside native video, or -1. */
    public getHybridAudioStreamId(): number {
      if (defined(ENABLE_MSE) && support.mse && support.audioWorklet && this.formatContext
+@@ -3432,5 +3438,5 @@
+   public setPlaybackRate(rate: number) {
+     if (!this.isLive_) {
+-      this.playRate = restrain(rate, 0.5, 2)
++      this.playRate = restrain(rate, 0.5, 4)
+       if (defined(ENABLE_MSE) && this.useMSE) {
+         AVPlayer.MSEThread?.setPlayRate(this.taskId, this.playRate)
 @@ -3925,5 +3931,5 @@
     * @returns 
     */

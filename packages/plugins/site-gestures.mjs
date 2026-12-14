@@ -22,8 +22,9 @@ export function gestures(surface, video, controls, signal) {
       if (video.paused || controls.locked() || !controls.seekable()) return;
       const before = video.playbackRate;
       try {
-        video.playbackRate = 2;
-        if (video.playbackRate === 2) { speed = before; hint('2×'); }
+        const held = Math.max(2, before);
+        video.playbackRate = held;
+        if (video.playbackRate === held) { speed = before; hint(held + '×'); }
       } catch {}
     }, 400);
   }
