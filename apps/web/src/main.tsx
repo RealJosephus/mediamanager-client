@@ -331,8 +331,10 @@ function PlayerApp() {
             <bdi>{file.webkitRelativePath || file.name}</bdi> · {t(`player:${reason}` as const)}
           </li>)}</ul>
         </details>
-        <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
-        <button className="secondary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
+        {libraryOpen && <div className="file-reselect">
+          <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
+          <button className="secondary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
+        </div>}
         <button className="secondary" aria-label={t('common:close')} onClick={() => explain([])}><Icon name="close" /></button>
       </section>}
       {reading && <LocalReader file={reading} back={() => setReading(undefined)} />}

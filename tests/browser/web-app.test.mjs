@@ -1350,6 +1350,8 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       const files = page.getByLabel('Media files');
       await files.setInputFiles(join(root, 'direct', 'Film.it.SRT'));
       await page.getByRole('alert').filter({ hasText: 'Choose a video together with its matching subtitle files.' }).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Choose files' }).count(), 1);
+      assert.equal(await page.getByRole('button', { name: 'Open folder' }).count(), 1);
       const opening = page.waitForEvent('filechooser');
       await page.getByRole('button', { name: 'Choose files' }).click();
       const chooser = await opening;
