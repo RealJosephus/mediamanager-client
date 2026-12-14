@@ -18,6 +18,9 @@ export interface ShellActionsContextValue {
   readonly workspaces?: readonly RegisteredPluginStatus[];
   readonly extraQuickActions?: ReactNode;
   onChooseFiles?(): void;
+  onChooseMusic?(): void;
+  onChooseBooks?(): void;
+  onChoosePhotos?(): void;
   onOpenFolder?(): void;
   onOpenStreamModal?(): void;
   onOpenLocalStage?(): void;
@@ -388,19 +391,19 @@ export function StartHubView({
       key: 'music',
       icon: 'music',
       title: t('home:bentoMusic'),
-      onClick: () => (onOpenMusic ?? shell.onChooseFiles ?? onLocalMedia)?.(),
+      onClick: () => (onOpenMusic ?? shell.onChooseMusic)?.(),
     },
     {
       key: 'books',
       icon: 'book-open',
       title: t('home:bentoBooks'),
-      onClick: () => (onOpenBooks ?? shell.onChooseFiles ?? onLocalMedia)?.(),
+      onClick: () => (onOpenBooks ?? shell.onChooseBooks)?.(),
     },
     {
       key: 'photos',
       icon: 'photo',
       title: t('home:bentoPhotos'),
-      onClick: () => (onOpenPhotos ?? shell.onChooseFiles ?? onLocalMedia)?.(),
+      onClick: () => (onOpenPhotos ?? shell.onChoosePhotos)?.(),
     },
   ];
   for (const workspace of enabledWorkspaces) {

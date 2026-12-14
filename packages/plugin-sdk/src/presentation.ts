@@ -150,7 +150,7 @@ export interface SourceDisplaySettings extends SourcePlaybackSettings {
   seriesDisplay?: SourceLibraryViewConfig['seriesDisplay'];
 }
 export type SourceSearchGroup = 'movies' | 'series' | 'episodes' | 'persons' | 'studios' | 'artists' | 'albums'
-  | 'songs' | 'books' | 'videos' | 'channels' | 'programs';
+  | 'songs' | 'books' | 'photos' | 'videos' | 'channels' | 'programs';
 export interface SourceSearchRequest {
   group?: SourceSearchGroup;
   text: string;

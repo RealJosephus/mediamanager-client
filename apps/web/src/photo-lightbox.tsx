@@ -131,7 +131,7 @@ export function PhotoLightbox({ feed, first, close }: {
       {broken ? <p role="alert">{t('player:photoUnavailable')}</p> : photo ?
         <img ref={image} key={slide?.key} src={photo.imageUrl} alt={photo.title} draggable={false} referrerPolicy="no-referrer"
           style={{ transform: 'translate(' + transform.x + 'px, ' + transform.y + 'px) scale(' + transform.scale + ')' }}
-          onError={() => viewer.mark(true)} onLoad={() => viewer.mark(false)} /> : <p role="status">{t('library:loading')}</p>}
+          onError={() => viewer.mark(true)} onLoad={({ currentTarget }) => viewer.mark(false, currentTarget.naturalWidth, currentTarget.naturalHeight)} /> : <p role="status">{t('library:loading')}</p>}
     </div>
     {chrome && <>
       <header>

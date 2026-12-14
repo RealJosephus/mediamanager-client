@@ -10,7 +10,7 @@ unsafe extern "C" {
     fn mm_metal_create(parent: *mut c_void) -> *mut c_void;
     fn mm_metal_layer(view: *mut c_void) -> *mut c_void;
     fn mm_metal_destroy(view: *mut c_void);
-    fn mm_pick_file() -> *mut c_char;
+    fn mm_pick_file(audio_only: bool) -> *mut c_char;
     fn free(pointer: *mut c_void);
 }
 
@@ -44,8 +44,8 @@ pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::err
     Ok(Surface(view))
 }
 
-pub(super) fn pick(_: &WebviewWindow) -> Result<Option<PathBuf>, String> {
-    let Some(path) = NonNull::new(unsafe { mm_pick_file() }) else {
+pub(super) fn pick(_: &WebviewWindow, audio_only: bool) -> Result<Option<PathBuf>, String> {
+    let Some(path) = NonNull::new(unsafe { mm_pick_file(audio_only) }) else {
         return Ok(None);
     };
     let bytes = unsafe { CStr::from_ptr(path.as_ptr()) }.to_bytes();

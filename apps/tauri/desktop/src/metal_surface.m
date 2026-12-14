@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <string.h>
@@ -62,10 +63,22 @@ void mm_metal_destroy(void *view) {
     [video removeFromSuperview];
 }
 
-char *mm_pick_file(void) {
+char *mm_pick_file(bool audioOnly) {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.title = @"Open media";
     panel.canChooseDirectories = NO;
+    if (audioOnly) {
+        if (@available(macOS 11.0, *)) {
+            NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeAudio];
+            for (NSString *ext in @[@"m4b", @"mka", @"dts", @"truehd", @"dsf", @"dff"]) {
+                UTType *type = [UTType typeWithFilenameExtension:ext];
+                if (type) [types addObject:type];
+            }
+            panel.allowedContentTypes = types;
+        } else {
+            panel.allowedFileTypes = @[@"public.audio", @"m4b", @"mka", @"dts", @"truehd", @"dsf", @"dff"];
+        }
+    }
     if ([panel runModal] != NSModalResponseOK || !panel.URL.fileSystemRepresentation) return NULL;
     return strdup(panel.URL.fileSystemRepresentation);
 }

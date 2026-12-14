@@ -4,6 +4,7 @@ import Network
 import WebKit
 
 private struct PauseArgs: Decodable { let paused: Bool }
+private struct ChooseFileArgs: Decodable { let audioOnly: Bool? }
 private struct FingerprintArgs: Decodable { let revision: UInt64 }
 private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; let id: UInt32 }
 private struct RenditionArgs: Decodable { let revision: UInt64; let id: UInt32 }
@@ -155,7 +156,8 @@ final class PlaybackPlugin: Plugin {
         DispatchQueue.main.async {
             guard let host = invoke.presentingViewController() else { invoke.reject("The document picker has no active window"); return }
             do {
-                try self.playback().chooseFile(from: host) { result in
+                let selection = try invoke.parseArgs(ChooseFileArgs.self)
+                try self.playback().chooseFile(from: host, audioOnly: selection.audioOnly ?? false) { result in
                     switch result {
                     case .success: invoke.resolve()
                     case .failure(let error): invoke.reject(error.localizedDescription)

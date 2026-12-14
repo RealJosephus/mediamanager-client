@@ -7,6 +7,13 @@ const audio = /\.(?:mka|flac|dts|truehd|ac3|eac3|wav|mp3|m4[ab]|aac|oga|ogg|opus
 const sidecar = /\.(?:mka|flac|dts)$/i;
 const caption = /\.(?:vtt|srt|ass|ssa|sup|mks|idx|sub)$/i;
 const xml = /\.xml$/i;
+export function localAudio(file: File) {
+  return audio.test(file.name) || !video.test(file.name) && file.type.startsWith('audio/');
+}
+export function localPhoto(file: File) {
+  return /\.(?:jpe?g|jfif|png|gif|webp|avif|bmp|heic|heif|tiff?)$/i.test(file.name)
+    || /^image\/(?:jpeg|png|gif|webp|avif|bmp|heic|heif|tiff)$/i.test(file.type);
+}
 export interface LocalCaption { input: File; language: string; label: string; vobSubData?: File }
 
 const stem = (file: File) => companionStem(file.name);
@@ -29,8 +36,8 @@ function vobSubPairs(items: readonly { file: File }[], directorySelection: boole
 
 /** Match sidecars by the most specific video basename. Audio requires a known directory. */
 export function groupLocalMedia(files: readonly File[], directorySelection: boolean) {
-  const media = files.filter(file => !directorySelection || video.test(file.name) || audio.test(file.name) || caption.test(file.name) || xml.test(file.name)
-    || /^(audio|video)\//.test(file.type));
+  const media = files.filter(file => !localPhoto(file) && (!directorySelection || video.test(file.name) || audio.test(file.name) || caption.test(file.name) || xml.test(file.name)
+    || /^(audio|video)\//.test(file.type)));
   const titles = media.map(file => ({ file, companions: [] as AssociatedAudioFile<File>[], captions: [] as LocalCaption[], commentFiles: [] as File[] }));
   const directories = new Map<string, typeof titles>();
   const attached = new Set<File>();

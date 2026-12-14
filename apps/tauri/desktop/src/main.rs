@@ -410,8 +410,8 @@ fn load_remote_subtitle(window: WebviewWindow, subtitle: RemoteSubtitle) -> Resu
 }
 
 #[tauri::command]
-fn choose_file(window: WebviewWindow) -> Result<(), String> {
-    if let Some(path) = platform::pick(&window)? {
+fn choose_file(window: WebviewWindow, audio_only: Option<bool>) -> Result<(), String> {
+    if let Some(path) = platform::pick(&window, audio_only.unwrap_or(false))? {
         open(&path)?;
     }
     Ok(())

@@ -295,7 +295,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         return result
     }
 
-    func chooseFile(from host: UIViewController, completion: @escaping (Result<Void, Error>) -> Void) {
+    func chooseFile(from host: UIViewController, audioOnly: Bool = false, completion: @escaping (Result<Void, Error>) -> Void) {
         var presenter = host
         while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
             presenter = presented
@@ -304,7 +304,8 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
             completion(.failure(NativePlaybackError("The document picker is unavailable")))
             return
         }
-        let sheet = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: false)
+        let audioTypes: [UTType] = [.audio] + ["m4b", "mka", "dts", "truehd", "dsf", "dff"].compactMap { UTType(filenameExtension: $0) }
+        let sheet = UIDocumentPickerViewController(forOpeningContentTypes: audioOnly ? audioTypes : [.item], asCopy: false)
         if let directory = file?.url.deletingLastPathComponent(), directory != Bundle.main.bundleURL {
             sheet.directoryURL = directory
         } else {

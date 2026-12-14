@@ -55,7 +55,7 @@ impl HasWindowHandle for Surface {
     }
 }
 
-pub(super) fn pick(window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
+pub(super) fn pick(window: &WebviewWindow, audio_only: bool) -> Result<Option<PathBuf>, String> {
     let parent = window.gtk_window().map_err(|e| e.to_string())?;
     let chooser = gtk::FileChooserNative::new(
         Some("Open media"),
@@ -64,6 +64,19 @@ pub(super) fn pick(window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
         Some("Open"),
         Some("Cancel"),
     );
+    if audio_only {
+        let audio = gtk::FileFilter::new();
+        audio.set_name(Some("Audio files"));
+        audio.add_mime_type("audio/*");
+        for pattern in ["*.m4b", "*.mka", "*.dts", "*.truehd", "*.dsf", "*.dff"] {
+            audio.add_pattern(pattern);
+        }
+        chooser.add_filter(audio);
+        let all = gtk::FileFilter::new();
+        all.set_name(Some("All files"));
+        all.add_pattern("*");
+        chooser.add_filter(all);
+    }
     Ok(if chooser.run() == gtk::ResponseType::Accept {
         Some(chooser.filename().ok_or("Select a local media file")?)
     } else {

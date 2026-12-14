@@ -3,7 +3,7 @@ import { playbackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, useIdleControls } from './transport';
 import { Brand } from './brand';
@@ -17,7 +17,8 @@ import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { nativePlaybackFilters, nativeShaderTarget } from './native-library-playback';
 import { VideoShaderControls } from './video-shader-controls';
-import { BookPicker, LocalReader, type DownloadBook } from './local-reader';
+import { BookPicker, LocalReader, readerExtensions, type DownloadBook } from './local-reader';
+import { useLocalPhotos } from './local-photos';
 import { ServerLibrary } from './server-library';
 import { BrandScopeCapsule, NetworkStreamModal, ShellActionsProvider } from './shell-bar';
 import { HeadsetOptions } from './headset-options';
@@ -163,6 +164,8 @@ export function NativePlayerApp() {
     } catch (reason) { setError(String(reason)); }
     finally { setSwitching(false); }
   }
+  const photos = useLocalPhotos(setError);
+  const bookPicker = useRef<HTMLInputElement>(null);
   if (libraryOpen === undefined) return <main className="native-stage" aria-busy="true"><Brand /></main>;
   const libraryActive = libraryOpen && !workspace && !reading;
   const files = <>{download ? <button className="secondary" disabled={switching} onClick={() => void stopOrReturn()}>
@@ -172,10 +175,10 @@ export function NativePlayerApp() {
       <button className="secondary" aria-label={t('player:openFile')} disabled={switching} onClick={() => void command('choose_file')}>
         <Icon name="folder" /><span>{t('player:openFile')}</span></button>
       {!state.title && <BookPicker select={setReading} disabled={switching} />}</>}</>;
-  const chooseNativeFile = async () => {
+  const chooseNativeFile = async (audioOnly = false) => {
     setSwitching(true);
     try {
-      const next = await panelCommand<Status>('choose_file');
+      const next = await panelCommand<Status>('choose_file', { audioOnly });
       if (next.title) { setState(next); setLibraryOpen(false); }
     } catch (reason) { setError(String(reason)); }
     finally { setSwitching(false); }
@@ -191,11 +194,21 @@ export function NativePlayerApp() {
       setEntries(catalog.list());
     } : undefined,
     onChooseFiles: () => void chooseNativeFile(),
+    onChooseMusic: () => void chooseNativeFile(true),
+    onChooseBooks: () => bookPicker.current?.click(),
+    onChoosePhotos: photos.open,
     onOpenStreamModal: () => setStreamModalOpen(true),
     onOpenLocalStage: () => setLibraryOpen(false),
     extraQuickActions: <BookPicker select={setReading} disabled={switching} />,
   };
   return <ShellActionsProvider value={nativeShellActions}>
+  {photos.controls}
+  <input type="file" ref={bookPicker} accept={readerExtensions} className="hidden" aria-label={t('home:bentoBooks')}
+    onChange={({ currentTarget }) => {
+      const file = currentTarget.files?.[0];
+      currentTarget.value = '';
+      if (file) setReading(file);
+    }} />
   <NetworkStreamModal open={streamModalOpen} onClose={() => setStreamModalOpen(false)} onPlay={async stream => {
     setSwitching(true);
     try {
@@ -220,10 +233,11 @@ export function NativePlayerApp() {
       </div>
     </header>
     <ServerLibrary foreground={libraryActive} connectOnEntry={connectOnEntry} openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
+      localItems={photos.items.length ? photos.items : undefined}
       spaces={catalog && entries.length ? <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
         open={openWorkspace} onChange={setEntries} onError={setError} /> : undefined}
       quickStart={<section><Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('home:local')}</p>
-        <button className="primary" disabled={switching} onClick={chooseNativeFile}>{t('player:openFile')}</button>
+        <button className="primary" disabled={switching} onClick={() => void chooseNativeFile()}>{t('player:openFile')}</button>
         <BookPicker select={setReading} disabled={switching} />
         {error && <p role="alert" className="error">{error}</p>}
       </section>} />

@@ -20,6 +20,7 @@ export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalo
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
 const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 const sizes = ['large', 'medium', 'small'] as const;
+const localIcons = { videos: 'film', songs: 'music', books: 'book-open', photos: 'photo' } as const;
 
 export function CatalogScreen({ route, home, actions, pinned, back, foreground }: {
   foreground: boolean;
@@ -55,8 +56,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground }
   const local = search && scope.selected.includes(localSearchId);
   const libraryAccounts = search ? home.accounts.filter(a => scope.selected.includes(a.slot.slotId)) : home.accounts;
   const groups = [...new Set(libraryAccounts.flatMap(a => a.model.search?.groups ?? []))];
-  if (local) for (const kind of ['videos', 'books'] as const) {
-    if (!groups.includes(kind) && (actions.localItems?.some(item => !!item.book === (kind === 'books')) || kind === 'videos' && actions.offline)) groups.push(kind);
+  if (local) for (const kind of ['videos', 'songs', 'books', 'photos'] as const) {
+    if (!groups.includes(kind) && (actions.localItems?.some(item => item.group === kind) || kind === 'videos' && actions.offline)) groups.push(kind);
   }
   const activeGroup = group && groups.includes(group) ? group : undefined;
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
@@ -82,8 +83,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground }
   }, [offlineKey, actions.source, attempt]);
   const localItems = local && term && !link ? [...actions.localItems ?? [],
     ...(stored?.key === offlineKey ? stored.items : []).map(item => ({ key: JSON.stringify([item.slotId, item.itemId, item.versionId]),
-      book: false, title: item.title, open: () => actions.offline?.open(item) }))].filter(item =>
-      (!activeGroup || activeGroup === (item.book ? 'books' : 'videos')) && item.title.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
+      group: 'videos' as const, title: item.title, open: () => actions.offline?.open(item) }))].filter(item =>
+      (!activeGroup || activeGroup === item.group) && item.title.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
   const singular = pages.single;
   const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && dimensions.height > 500 &&
     !!singular?.alphabet && ((singular.total ?? 0) > 30 || !!letter);
@@ -178,7 +179,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground }
         <bdi dir="ltr">{id}</bdi><Icon name="forward" size={18} />
       </button>)}
       {localItems.length > 0 && <section><h2>{t('catalog:localFiles')}</h2><div className="local-search-results">{localItems.map(item =>
-        <button key={item.key} className="secondary" onClick={item.open}><Icon name={item.book ? 'book-open' : 'film'} /><bdi>{item.title}</bdi></button>)}</div></section>}
+        <button key={item.key} className="secondary" onClick={item.open}><Icon name={localIcons[item.group]} /><bdi>{item.title}</bdi></button>)}</div></section>}
       {stored?.key === offlineKey && stored.failed.length > 0 && <p role="alert">{t('library:downloadError')} <button onClick={() => retryLocal(n => n + 1)}>{t('common:retry')}</button></p>}
       {term && !link && <nav className="catalog-tabs">
         <button aria-pressed={!activeGroup} onClick={() => choose(undefined)}>{t('catalog:all')}</button>

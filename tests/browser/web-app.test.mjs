@@ -13,6 +13,81 @@ import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-medi
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
 import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
+test('opens local albums, releases object URLs and finds individual photos without connecting a server', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 720 } });
+  await page.addInitScript(() => {
+    const active = window.photoUrls = new Set();
+    const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = blob => {
+      const url = create(blob);
+      if (blob instanceof File && blob.type === 'image/png') active.add(url);
+      return url;
+    };
+    URL.revokeObjectURL = url => { active.delete(url); revoke(url); };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const tile = name => page.locator('.mm-start-hub .mm-bento-tile').filter({ hasText: name });
+  for (const [title, type] of [['Music and audiobooks', 'audio/*'], ['Books and comics', '.epub']]) {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), tile(title).click()]);
+    assert.ok((await chooser.element().getAttribute('accept')).includes(type));
+    await chooser.setFiles([]);
+  }
+  const [pictures] = await Promise.all([page.waitForEvent('filechooser'), tile('Photos').click()]);
+  assert.ok(pictures.isMultiple());
+  assert.equal((await pictures.element().getAttribute('accept')).includes('video/'), false);
+  const image = new PNG({ width: 17, height: 11 });
+  image.data.fill(255);
+  const buffer = PNG.sync.write(image);
+  await pictures.setFiles(['Garden.png', 'Harbour.png'].map(name => ({ name, buffer, mimeType: 'image/png' })));
+  const album = page.getByRole('dialog', { name: 'Local photos' });
+  const visible = name => page.waitForFunction(title => {
+    const img = document.querySelector('.photo-scene img');
+    return img?.alt === title && img.naturalWidth === 17;
+  }, name);
+  await album.getByRole('button', { name: 'Garden.png' }).click();
+  await visible('Garden.png');
+  await page.keyboard.press('ArrowRight');
+  await visible('Harbour.png');
+  await page.getByRole('button', { name: 'Photo information' }).click();
+  await page.getByText('17 × 11', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Harbour.png');
+  await album.getByRole('searchbox').fill('garden');
+  assert.equal(await album.locator('[data-slide]').count(), 1);
+  await album.getByRole('button', { name: 'Close' }).click();
+  await page.waitForFunction(() => !window.photoUrls.size);
+  await page.locator('.mm-start-hub').getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Search your library' }).fill('Harbour');
+  await page.locator('.catalog-tabs').getByRole('button', { name: 'Photos' }).click();
+  await page.locator('.local-search-results').getByRole('button', { name: 'Harbour.png' }).click();
+  await visible('Harbour.png');
+  assert.equal(await page.evaluate(() => window.photoUrls.size), 1);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !window.photoUrls.size);
+  assert.equal(await page.getByRole('searchbox').inputValue(), 'Harbour');
+  const root = await mkdtemp(join(tmpdir(), 'mediamanager-album-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const folder of ['East', 'West']) {
+    await mkdir(join(root, folder));
+    await writeFile(join(root, folder, 'Sea.png'), buffer);
+  }
+  await page.getByLabel('Media folder').setInputFiles(root);
+  const folders = album.getByRole('combobox', { name: 'Photo folders' });
+  await folders.waitFor();
+  const east = await folders.locator('option').filter({ hasText: /East$/ }).getAttribute('value');
+  await folders.selectOption(east);
+  assert.equal(await album.locator('[data-slide]').count(), 1);
+  await album.getByRole('button', { name: 'Sea.png' }).click();
+  await visible('Sea.png');
+  assert.equal(await page.getByRole('button', { name: 'Next photo' }).isDisabled(), true);
+});
+
 test('previews played video frames without seeking or opening another media source', async t => {
   const work = await mkdtemp(join(tmpdir(), 'mediamanager-preview-'));
   t.after(() => rm(work, { recursive: true, force: true }));
@@ -2089,6 +2164,7 @@ test('phone site toolbar hosts a single account-aware page without an address ba
     const operations = window.operations = [];
     window.__TAURI_INTERNALS__ = { invoke: async (method, args = {}) => {
       if (method === 'host_navigation') { window.navigationState = args; return; }
+      if (method === 'choose_file') { window.nativePicker = args; return; }
       const r = args.request;
       if (method === 'playback_status') return { title: null, paused: true, ended: false, time: 0, duration: 0 };
       if (method === 'library_storage') {
@@ -2126,6 +2202,14 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   });
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native&mobile');
   const button = name => page.getByRole('button', { name, exact: true });
+  const localTile = title => page.locator('.mm-start-hub .mm-bento-tile').filter({ hasText: title });
+  await localTile('Music and audiobooks').click();
+  await page.waitForFunction(() => window.nativePicker?.audioOnly === true);
+  for (const [title, type] of [['Books and comics', '.epub'], ['Photos', 'image/jpeg']]) {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), localTile(title).click()]);
+    assert.ok((await chooser.element().getAttribute('accept')).includes(type));
+    await chooser.setFiles([]);
+  }
   await button('Spaces').click();
   const spaces = page.getByRole('dialog', { name: 'Spaces', exact: true });
   await spaces.getByRole('button', { name: 'Plugins', exact: true }).click();

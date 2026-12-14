@@ -100,8 +100,13 @@ async fn web_engine(webview: Webview, request: Value) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn choose_file(webview: Webview) -> Result<Value, String> {
-    call(webview, "chooseFile", json!({})).await
+async fn choose_file(webview: Webview, audio_only: Option<bool>) -> Result<Value, String> {
+    call(
+        webview,
+        "chooseFile",
+        json!({ "audioOnly": audio_only.unwrap_or(false) }),
+    )
+    .await
 }
 
 #[tauri::command]

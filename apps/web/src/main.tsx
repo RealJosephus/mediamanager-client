@@ -8,7 +8,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
-import { groupLocalMedia } from '@mediamanager/libmedia-custom/local-library';
+import { groupLocalMedia, localAudio, localPhoto } from '@mediamanager/libmedia-custom/local-library';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { loadPlaybackDecoder, playFile, playNetworkMovie, type FilePlayback } from './file-player';
 import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
@@ -20,6 +20,7 @@ import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
 import { bookFormat } from '@mediamanager/app-state/reading';
 import { LocalReader, readerExtensions } from './local-reader';
+import { photoTypes, useLocalPhotos } from './local-photos';
 import { ServerLibrary } from './server-library';
 import { BrandScopeCapsule, NetworkStreamModal, ShellActionsProvider, type ParsedDirectStream } from './shell-bar';
 import './player.css';
@@ -41,6 +42,7 @@ function PlayerApp() {
   const t = useMessages();
   const picker = useRef<HTMLInputElement>(null), surface = useRef<HTMLDivElement>(null);
   const folder = useRef<HTMLInputElement>(null);
+  const musicPicker = useRef<HTMLInputElement>(null), bookPicker = useRef<HTMLInputElement>(null);
   const session = useRef<FilePlayback | null>(null), operation = useRef<AbortController | null>(null);
   const selection = useRef(0);
   const [connectOnEntry, setConnectOnEntry] = useState(false);
@@ -62,6 +64,7 @@ function PlayerApp() {
   const audio = session.current?.audio;
   const hasUnlistedAudio = session.current?.hasUnlistedAudioTracks?.();
   const captions = session.current?.captions;
+  const photos = useLocalPhotos(setError, () => { if (session.current || operation.current) void stop(); });
   function stop() {
     selection.current++;
     operation.current?.abort(); operation.current = null;
@@ -72,10 +75,17 @@ function PlayerApp() {
   function choose(items: FileList | File[], directory = false) {
     if (reading || document.querySelector('dialog[open], .book-reader')) return;
     const files = Array.from(items);
+    if (!files.length) return;
     const readable = files.filter(item => bookFormat(item.name));
+    const pictures = files.filter(localPhoto);
     const selected = groupLocalMedia(files.filter(item => !bookFormat(item.name)), directory);
+    if (pictures.length) {
+      const standalone = !readable.length && !selected.length;
+      photos.replace(pictures, standalone);
+      if (standalone) { void stop(); setError(''); return; }
+    }
     if (readable.length && !selected.length && !directory && readable.length === 1) {
-      void stop(); setNetworkStream(undefined); setError(''); setReading(readable[0]); return;
+      void stop(); setNetworkStream(undefined); setBooks(readable); setError(''); setReading(readable[0]); return;
     }
     setBooks(readable);
     if (readable.length && !selected.length) {
@@ -237,6 +247,9 @@ function PlayerApp() {
     activeLocalLabel: activeMediaName ?? undefined,
     localError: error || undefined,
     onChooseFiles: () => picker.current?.click(),
+    onChooseMusic: () => musicPicker.current?.click(),
+    onChooseBooks: () => bookPicker.current?.click(),
+    onChoosePhotos: photos.open,
     onOpenFolder: () => folder.current?.click(),
     onOpenStreamModal: () => setStreamModalOpen(true),
     onOpenLocalStage: () => setLibraryOpen(false),
@@ -268,21 +281,31 @@ function PlayerApp() {
           <button className="mm-pill-btn" onClick={() => picker.current?.click()}><Icon name="folder" size={16} />{t('player:openFiles')}</button></>}
       </div>
     </header>
-    <input ref={picker} type="file" multiple accept={readerExtensions + ",video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ssif,.ts,.dts,.truehd,.aac,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml"} className="hidden"
+    {photos.controls}
+    <input ref={musicPicker} type="file" multiple accept="audio/*,.mka,.m4b,.dts,.truehd,.flac,.ac3,.eac3,.oga,.ogg,.opus,.alac,.aiff" className="hidden"
+      aria-label={t('player:audioFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
+    <input ref={bookPicker} type="file" multiple accept={readerExtensions} className="hidden"
+      aria-label={t('reader:file')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
+    <input ref={picker} type="file" multiple accept={readerExtensions + ',' + photoTypes + ",video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ssif,.ts,.dts,.truehd,.aac,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml"} className="hidden"
       aria-label={t('player:mediaFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
     <main>
       {reading && <LocalReader file={reading} back={() => setReading(undefined)} />}
       <ServerLibrary foreground={libraryOpen && !reading} connectOnEntry={connectOnEntry} files={() => setLibraryOpen(false)}
-        localItems={[...titles.map(({ file }, i) => ({ key: 'video-' + i, title: file.name, open: () => { select(i); setLibraryOpen(false); } })),
-          ...books.map((book, i) => ({ key: 'book-' + i, title: book.name, book: true, open: () => setReading(book) }))]} quickStart={<section>
+        localItems={[...titles.map(({ file }, i) => ({ key: 'media-' + i, title: file.webkitRelativePath || file.name,
+            group: localAudio(file) ? 'songs' as const : 'videos' as const, open: () => { select(i); setLibraryOpen(false); } })),
+          ...books.map((book, i) => ({ key: 'book-' + i, title: book.webkitRelativePath || book.name,
+            group: 'books' as const, open: () => setReading(book) })), ...photos.items]} quickStart={<section>
         <Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('player:dropMedia')}</p>
         <button className="primary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
         <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
         {activeMediaName && <button className="secondary" onClick={() => setLibraryOpen(false)} dir="auto">{activeMediaName}</button>}
         {error && <p role="alert" className="error">{error}</p>}
       </section>} />
+      {!libraryOpen && !reading && phase === 'idle' && photos.items.length > 0 && <section className="book-files">
+        <button className="secondary" onClick={photos.open}><Icon name="photo" />{t('player:localPhotos')} ({photos.items.length})</button>
+      </section>}
       {!libraryOpen && !reading && books.length > 0 && <section aria-label={t('reader:collection')} className="book-files">
         <h2>{t('reader:collection')}</h2>
         {books.map((item, index) => <button key={index} className="secondary"

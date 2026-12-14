@@ -10,6 +10,7 @@ export type Slide = { key: string; id: string; title: string; slotId?: string; p
 export type PhotoFeed = {
   slides: Slide[];
   client?: Pick<HomeClient, 'photo'>;
+  acquire?(slide: Slide): { photo: SourcePhotoEntry; release(): void };
   loading?: boolean;
   more?(): void;
   retry?(): void;
@@ -111,17 +112,17 @@ export function photoFacts(photo?: SourcePhotoEntry) {
 
 // A pending advance belongs to a particular slide. A prefetch alone never changes the selection.
 export function usePhotoViewer(feed: PhotoFeed, first: string) {
-  const { slides, client, loading, more, retry, wrap } = feed;
+  const { slides, client, acquire, loading, more, retry, wrap } = feed;
   const [selection, select] = useState({ key: first, index: 0 });
   const index = slideLocation(slides, selection.key, selection.index);
   const slide = slides[index], key = slide?.key, next = slides[index + 1], previous = slides[index - 1];
   const [waiting, wait] = useState<string>();
   const [playing, play] = useState(false), [chrome, show] = useState(true), [details, info] = useState(false);
   const [resolved, resolve] = useState<{ key: string; photo?: SourcePhotoEntry }>();
-  const [loaded, ready] = useState<{ key: string; url: string; error: boolean }>();
+  const [loaded, ready] = useState<{ key: string; url: string; error: boolean; width?: number; height?: number }>();
   const photo = slide?.photo ?? (resolved?.key === key ? resolved?.photo : undefined);
   const settled = !!photo && loaded?.key === key && loaded?.url === photo.imageUrl;
-  const broken = settled ? loaded?.error : !!slide && !photo && (resolved?.key === key || !client || !slide.slotId);
+  const broken = settled ? loaded?.error : !!slide && !photo && (resolved?.key === key || !acquire && (!client || !slide.slotId));
   const loop = wrap && slides.length > 1;
   const hasNext = !!(next || more || loading || loop);
   const failed = !!retry && !next && !loading;
@@ -130,14 +131,22 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
     if (slide && (selection.key !== slide.key || selection.index !== index)) select({ key: slide.key, index });
   }, [key, index]);
   useEffect(() => {
-    if (!slide || slide.photo || !client || !slide.slotId) return;
+    if (!slide || slide.photo) return;
+    if (acquire) {
+      try {
+        const lease = acquire(slide);
+        resolve({ key: slide.key, photo: lease.photo });
+        return () => lease.release();
+      } catch { resolve({ key: slide.key }); return; }
+    }
+    if (!client || !slide.slotId) return;
     let active = true;
     const token = slide.key;
     void client.photo(slide.slotId, slide.id).then(value => {
       if (active) resolve({ key: token, photo: value.id === slide.id ? value : undefined });
     }, () => { if (active) resolve({ key: token }); });
     return () => { active = false; };
-  }, [client, key, slide?.id, slide?.slotId, slide?.photo]);
+  }, [client, acquire, key, slide?.id, slide?.slotId, slide?.photo]);
   useEffect(() => {
     if (slide && index + 3 >= slides.length && !loading && !retry) more?.();
   }, [key, index, slides.length, loading, retry, more]);
@@ -163,11 +172,12 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
     const timer = setTimeout(() => tick.current(), 5000);
     return () => clearTimeout(timer);
   }, [playing, waiting, key, settled, broken, failed, hasNext]);
-  function mark(error: boolean) {
-    if (key && photo) ready({ key, url: photo.imageUrl, error });
+  function mark(error: boolean, width?: number, height?: number) {
+    if (key && photo) ready({ key, url: photo.imageUrl, error, width, height });
   }
   return { slide, index, photo, broken, mark, chrome, details, playing, pause, waiting, failed,
-    previous: !!(previous || loop), next: !failed && hasNext, facts: photoFacts(photo),
+    previous: !!(previous || loop), next: !failed && hasNext, facts: photoFacts(photo && settled && !photo.width && !photo.height
+      ? { ...photo, width: loaded?.width, height: loaded?.height } : photo),
     step(direction: -1 | 1) { pause(); advance(direction); },
     toggleChrome() { pause(); info(false); show(value => !value); },
     toggleDetails() { pause(); info(value => !value); show(true); },

@@ -1,0 +1,124 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PhotoFeed, Slide } from '@mediamanager/app-state/photos';
+import { localPhoto } from '@mediamanager/libmedia-custom/local-library';
+import { useMessages } from '@mediamanager/i18n/react';
+import { Icon } from './icon';
+import { Modal } from './modal';
+import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
+import './local-photos.css';
+
+export const photoTypes = 'image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp,image/heic,image/heif,image/tiff,.jfif';
+
+function album(files: readonly File[]) {
+  const entries = files.map((file, i) => {
+    const path = file.webkitRelativePath || file.name;
+    return { file, path, directory: path.slice(0, Math.max(0, path.lastIndexOf('/'))),
+      key: 'photo-' + i, id: String(i), title: file.name };
+  });
+  const folders = [...new Set(entries.map(entry => entry.directory).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  function acquire(slide: Slide) {
+    const file = files[Number(slide.id)]!;
+    const imageUrl = URL.createObjectURL(file);
+    return { photo: { kind: 'photo' as const, id: slide.id, title: slide.title, imageUrl },
+      release() { URL.revokeObjectURL(imageUrl); } };
+  }
+  return { entries, folders, acquire };
+}
+
+type Album = ReturnType<typeof album>;
+
+function PhotoGrid({ entries, select, root }: {
+  entries: Album['entries']; select(key: string): void; root: React.RefObject<HTMLDivElement | null>;
+}) {
+  const t = useMessages();
+  useEffect(() => {
+    const grid = root.current!;
+    const urls = new Map<HTMLImageElement, string>();
+    function release(image: HTMLImageElement) {
+      const url = urls.get(image);
+      if (!url) return;
+      image.removeAttribute('src');
+      URL.revokeObjectURL(url);
+      urls.delete(image);
+    }
+    const observer = new IntersectionObserver(records => {
+      for (const record of records) {
+        const image = record.target as HTMLImageElement;
+        if (!record.isIntersecting) { release(image); continue; }
+        if (urls.has(image)) continue;
+        const entry = entries[Number(image.dataset.index)];
+        if (!entry || !grid.contains(image)) continue;
+        const url = URL.createObjectURL(entry.file);
+        urls.set(image, url);
+        image.src = url;
+      }
+    }, { rootMargin: '200px' });
+    grid.querySelectorAll('img').forEach(image => observer.observe(image));
+    return () => { observer.disconnect(); urls.forEach((_, image) => release(image)); };
+  }, [entries, root]);
+  return <div ref={root} className="local-photo-grid">
+    {entries.map((entry, index) => <button key={entry.key} data-slide={entry.key} title={entry.path} onClick={() => select(entry.key)}>
+      <img alt="" decoding="async" data-index={index} />
+      <bdi>{entry.title}</bdi>
+    </button>)}
+    {!entries.length && <p role="status">{t('player:emptyPhotos')}</p>}
+  </div>;
+}
+
+export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: () => void) {
+  const t = useMessages(), input = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null);
+  const [collection, setCollection] = useState(() => album([]));
+  const [visible, show] = useState(false), [first, select] = useState<string>();
+  const [folder, setFolder] = useState(''), [query, search] = useState('');
+  const slides = useMemo(() => {
+    if (!visible) return collection.entries;
+    const term = query.trim().toLocaleLowerCase();
+    return collection.entries.filter(entry => (!folder || entry.directory === folder) && entry.path.toLocaleLowerCase().includes(term));
+  }, [collection, visible, folder, query]);
+  const feed: PhotoFeed = { slides, acquire: collection.acquire };
+  function replace(files: File[], display: boolean) {
+    const next = album(files);
+    setCollection(next); setFolder(''); search(''); select(undefined);
+    show(display && files.length > 1);
+    if (display && files.length === 1) select(next.entries[0]!.key);
+  }
+  function open() {
+    if (!collection.entries.length) { input.current?.click(); return; }
+    beforeOpen?.(); show(true);
+  }
+  const items = useMemo(() => collection.entries.map(({ key, path }) => ({
+    key, title: path, group: 'photos' as const, open() { beforeOpen?.(); select(key); },
+  })), [collection, beforeOpen]);
+  const controls = <>
+    <input ref={input} type="file" multiple accept={photoTypes} className="hidden" aria-label={t('player:photoFiles')}
+      onChange={({ currentTarget }) => {
+        const files = Array.from(currentTarget.files ?? []);
+        currentTarget.value = '';
+        if (!files.length) return;
+        if (!files.every(localPhoto)) { onError(t('player:photoUnsupported')); return; }
+        beforeOpen?.(); onError(''); replace(files, true);
+      }} />
+    {visible && <Modal title={t('player:localPhotos')} className="local-photo-album" hideTitle onCancel={() => show(false)}>
+      <div className="local-photo-actions">
+        <button className="secondary" aria-label={t('common:close')} onClick={() => show(false)}><Icon name="back" /></button>
+        <h2>{t('player:localPhotos')}</h2>
+        <button className="primary" onClick={() => input.current?.click()}><Icon name="folder" />{t('player:openPhotos')}</button>
+      </div>
+      <div className="local-photo-actions">
+        <input type="search" aria-label={t('player:searchPhotos')} placeholder={t('player:searchPhotos')} value={query}
+          onChange={event => search(event.currentTarget.value)} />
+        {collection.folders.length > 0 && <select aria-label={t('player:photoFolders')} value={folder}
+          onChange={event => setFolder(event.currentTarget.value)}>
+          <option value="">{t('player:allPhotos')}</option>
+          {collection.folders.map(path => <option key={path} value={path} dir="auto">{path}</option>)}
+        </select>}
+      </div>
+      <PhotoGrid entries={slides} root={root} select={select} />
+    </Modal>}
+    {first && <PhotoLightbox feed={feed} first={first} close={(key, index) => {
+      select(undefined);
+      if (visible) restoreThumbnail(root.current, key, index);
+    }} />}
+  </>;
+  return { controls, replace, open, items };
+}

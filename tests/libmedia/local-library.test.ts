@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupLocalMedia, readVobSubTracks } from '../../packages/libmedia-custom/src/local-library.ts';
+import { groupLocalMedia, localAudio, localPhoto, readVobSubTracks } from '../../packages/libmedia-custom/src/local-library.ts';
 import { vobSubTiming } from '../../packages/libmedia-custom/src/vobsub-index.ts';
 
 function file(path: string) {
@@ -19,6 +19,16 @@ test('associates deduplicated sidecars only with the most specific local title i
   ]);
   assert.ok(groupLocalMedia(files, false).every(t => !t.companions.length));
   assert.equal(groupLocalMedia([file('Movie.mp4'), file('Movie.mka')], true).length, 2);
+});
+
+test('classifies local images and standalone audio without passing photographs to a decoder queue', () => {
+  const photo = new File([], 'Camera', { type: 'image/jpeg' });
+  const song = new File([], 'Recording', { type: 'audio/ogg' });
+  const files = [photo, file('Cover.AVIF'), file('Folder/Scan.tiff'), song, file('Book.M4B'), file('Film.mkv')];
+  assert.deepEqual(files.filter(localPhoto), files.slice(0, 3));
+  assert.deepEqual(files.filter(localAudio), files.slice(3, 5));
+  for (const directory of [false, true])
+    assert.deepEqual(groupLocalMedia(files, directory).map(item => item.file), files.slice(3));
 });
 
 test('associates subtitle sidecars with the longest same-folder title and preserves language labels', () => {

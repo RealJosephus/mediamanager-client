@@ -6,7 +6,7 @@ import { Icon } from './icon';
 import { Modal } from './modal';
 import { MultiChoiceMenu } from './selection-controls';
 
-export interface LocalSearchItem { key: string; title: string; book?: boolean; open(): void }
+export interface LocalSearchItem { key: string; title: string; group: 'songs' | 'books' | 'photos' | 'videos'; open(): void }
 export function searchChoices(scope: ReturnType<typeof useSearchScope>, localLabel?: string) {
   return [
     ...scope.searchable.map(slot => ({ value: slot.slotId, label: [slot.serverName, slot.username].filter(Boolean).join(' · ') })),

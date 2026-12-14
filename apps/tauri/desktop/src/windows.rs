@@ -98,16 +98,22 @@ pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::err
     Ok(surface)
 }
 
-pub(super) fn pick(window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
+pub(super) fn pick(window: &WebviewWindow, audio_only: bool) -> Result<Option<PathBuf>, String> {
     let owner = window.hwnd().map_err(|e| e.to_string())?.0;
     let mut file = vec![0u16; 32768];
     let mut config: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     config.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
     config.hwndOwner = owner;
     config.lpstrTitle = w!("Open media");
-    config.lpstrFilter = w!(
-        "Media files\0*.mkv;*.mp4;*.webm;*.mov;*.avi;*.m4v;*.mpg;*.flac;*.mp3;*.mka\0All files\0*.*\0"
-    );
+    config.lpstrFilter = if audio_only {
+        w!(
+            "Audio files\0*.mp3;*.m4a;*.m4b;*.mka;*.flac;*.ogg;*.oga;*.opus;*.aac;*.alac;*.wav;*.aif;*.aiff;*.dts;*.truehd;*.ac3;*.eac3;*.wma;*.ape;*.wv;*.dsf;*.dff\0All files\0*.*\0"
+        )
+    } else {
+        w!(
+            "Media files\0*.mkv;*.mp4;*.webm;*.mov;*.avi;*.m4v;*.mpg;*.flac;*.mp3;*.mka\0All files\0*.*\0"
+        )
+    };
     config.lpstrFile = file.as_mut_ptr();
     config.nMaxFile = file.len() as u32;
     config.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;

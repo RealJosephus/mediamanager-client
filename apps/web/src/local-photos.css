@@ -1,0 +1,35 @@
+dialog.modal.local-photo-album {
+  width: min(1120px, 96vw);
+  padding: clamp(12px, 3vw, 28px);
+  overscroll-behavior: contain;
+}
+.local-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-block-end: 18px;
+}
+.local-photo-actions h2 { flex: 1; margin: 0; min-width: 7em; }
+.local-photo-actions :is(input, select) { flex: 1 1 220px; width: 0; min-width: 0; max-width: 100%; min-height: 44px; }
+.local-photo-grid {
+  display: grid;
+  gap: clamp(8px, 1.5vw, 16px);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(100px, 24vw, 168px)), 1fr));
+}
+.local-photo-grid button {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  min-width: 0;
+  color: inherit;
+  text-align: start;
+  border: 0;
+  background: transparent;
+}
+.local-photo-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--mm-surface-2); border-radius: var(--mm-radius-md); }
+.local-photo-grid bdi { font-size: .875rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.local-photo-grid p { grid-column: 1 / -1; }
+.local-search-results button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.local-search-results bdi { min-width: 0; }
+.local-search-results svg { flex-shrink: 0; }

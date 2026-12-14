@@ -398,7 +398,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (pendingChoice != null) { invoke.reject("A document picker is already open"); return@runOnUiThread }
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
+                type = if (invoke.getArgs().optBoolean("audioOnly", false)) "audio/*" else "*/*"
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             try {

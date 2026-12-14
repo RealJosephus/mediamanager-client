@@ -28,7 +28,14 @@ fn main() {
             .flag("-fblocks")
             .flag("-fobjc-arc")
             .compile("mm_metal_surface");
-        for framework in ["AppKit", "QuartzCore", "Metal", "Network", "WebKit"] {
+        for framework in [
+            "AppKit",
+            "QuartzCore",
+            "Metal",
+            "Network",
+            "WebKit",
+            "UniformTypeIdentifiers",
+        ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }
