@@ -221,7 +221,7 @@ export function videoLibrary(options) {
   }
   /** @type {NonNullable<Session['seriesSeasons']>} */
   async function seriesSeasons(seriesId) {
-    const id = pathId(seriesId), query = new URLSearchParams({ UserId: userId, ...images });
+    const id = pathId(seriesId), query = new URLSearchParams({ UserId: userId, ...images, Fields: 'ChildCount,RecursiveItemCount' });
     const [show, result] = await Promise.all([get(items + '/' + id), get('Shows/' + id + '/Seasons?' + query)]);
     const value = card(show);
     if (!value || value.kind !== 'series' || key(value.id) !== key(seriesId)) throw new Error('response');
@@ -230,7 +230,8 @@ export function videoLibrary(options) {
     return { ...value, ...metadata(show, value, root), display: model?.library.seriesDisplay, episodeOrder: episodeOrder(show),
       episodeCount: count(show.RecursiveItemCount), seasons: all.flatMap(row => {
         const item = card({ ...row, Type: 'Season' });
-        return item ? [{ ...item, name: item.title, number: count(row.IndexNumber) }] : [];
+        return item ? [{ ...item, name: item.title, number: count(row.IndexNumber),
+          episodeCount: count(row.RecursiveItemCount) ?? count(row.ChildCount) }] : [];
       }) };
   }
   /** @type {NonNullable<Session['seasonEpisodes']>} */

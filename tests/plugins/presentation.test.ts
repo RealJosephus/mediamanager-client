@@ -381,9 +381,14 @@ test('specials and multi-episode files retain their order and spoilers require e
       if (path.endsWith('/' + show)) return Response.json({ Id: show, Type: 'Series', Name: 'Show' });
       assert.match(query.get('EnableImageTypes')!, /Thumb/);
       assert.equal(query.get('EnableImages'), 'true');
-      if (path.endsWith('/Seasons')) return Response.json({ Items: [
-        { Id: a, Name: 'First', IndexNumber: 1 }, { Id: b, Name: 'Specials', IndexNumber: 0 },
-      ] });
+      if (path.endsWith('/Seasons')) {
+        assert.match(query.get('Fields')!, /ChildCount/);
+        assert.match(query.get('Fields')!, /RecursiveItemCount/);
+        return Response.json({ Items: [
+          { Id: a, Name: 'First', IndexNumber: 1, RecursiveItemCount: 24, UserData: { UnplayedItemCount: 7 } },
+          { Id: b, Name: 'Specials', IndexNumber: 0, ChildCount: 2 },
+        ] });
+      }
       if (path.endsWith('/Episodes')) return Response.json({ Items: query.get('SeasonId') === b ? [special]
         : preordered ? [entry, special] : [entry] });
       if (path.endsWith('/Resume')) {
@@ -393,7 +398,9 @@ test('specials and multi-episode files retain their order and spoilers require e
       return Response.json({ Items: [entry], TotalRecordCount: 1 });
     } });
   await session.presentation!({ locale: 'en-US', television: false });
-  await session.seriesSeasons!(show);
+  const series = await session.seriesSeasons!(show);
+  assert.deepEqual(series.seasons.map(season => season.episodeCount), [24, 2]);
+  assert.equal(series.seasons[0]?.unplayedCount, 7);
   const first = await session.seasonEpisodes!(show, a);
   assert.deepEqual(first.map(row => row.id), [song, episode]);
   assert.equal(first[1]?.episodeNumberEnd, 2);
