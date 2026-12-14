@@ -19,12 +19,14 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { rendererSource } from './apps/web/viewport-renderer.mjs';
 const out = process.argv[2];
 const movie = await readFile(out + '/viewport.mp4', 'base64');
-await writeFile(out + '/assets/viewport.html', '<!doctype html><meta name="viewport" content="width=device-width">' +
-  '<video muted playsinline controls width="320" height="180" src="data:video/mp4;base64,' + movie + '"></video>' +
-  '<button style="position:fixed;inset:0;background:red;z-index:2147483647">Controls</button><script>' +
+await writeFile(out + '/assets/viewport.html', '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">' +
+  '<body style="margin:0;background:black"><video style="width:100vw;height:100vh;object-fit:contain;display:block" muted playsinline src="data:video/mp4;base64,' + movie + '"></video>' +
+  '<button hidden style="position:fixed;inset:0;background:red;z-index:2147483647">Controls</button><script>' +
   'const _video0123456789abcdef0123456789abcdef=' + rendererSource + ';' +
-  'window.original=document.querySelector("video"); const track=original.addTextTrack("subtitles");' +
-  'track.mode="showing";track.addCue(new VTTCue(0,4,"Viewport captions"));' +
+  'window.original=document.querySelector("video");' +
+  'window.referenceSeek=time=>{window.ready=false;original.addEventListener("seeked",()=>{window.ready=true},{once:true});original.currentTime=time};' +
+  'window.cover=()=>{original.controls=true;document.querySelector("button").hidden=false;' +
+  'const track=original.addTextTrack("subtitles");track.mode="showing";track.addCue(new VTTCue(0,4,"Viewport captions"));};' +
   'original.play().then(()=>{original.pause();window.ready=true;});</script>');
 JS
 ffmpeg -v error -f lavfi -i 'color=lime:s=128x72:r=8:d=30' -f lavfi -i 'color=magenta:s=128x72:r=8:d=30' \
