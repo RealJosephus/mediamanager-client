@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import type { ViewportShaderSettings } from '@mediamanager/host-core/web-engine';
 import type { WebEngineTabViewport } from '@mediamanager/plugin-sdk';
 import type { ActiveWorkspace } from './native-workspace';
@@ -31,7 +32,7 @@ export function VideoShaderControls({ target, scope = 'local', host, expanded = 
   }, [target, expanded]);
   if (!target || blocked || target.lifetime?.aborted) return null;
   return <details ref={details} className="audio-options" onToggle={e => { if (e.currentTarget.open) setOpened(target); }}>
-    <summary>Video shaders</summary>
+    <summary>{localText('library:shaderPlugin')}</summary>
     {opened === target && <ShaderSettings host={host} key={scope + ':' + plugins} target={target} scope={scope} />}
   </details>;
 }
@@ -67,9 +68,9 @@ function ShaderSettings({ target, scope, host }: { target: ShaderTarget; scope: 
     return () => controller.abort();
   }, [selected, allowSdr, target]);
 
-  const off = { value: '', label: 'Off' };
+  const off = { value: '', label: localText('common:off') };
   return <>
-    {catalog && <ChoiceMenu label="Shader pack" value={provider} choices={[off, ...catalog.providers.map(p => ({ value: p.id, label: p.name }))]}
+    {catalog && <ChoiceMenu label={localText('player:shaderPack')} value={provider} choices={[off, ...catalog.providers.map(p => ({ value: p.id, label: p.name }))]}
       onChange={id => {
         const defaults = defaultValuesForSchema(catalog.providers.find(item => item.id === id)?.uiSchema);
         setSelected(undefined); setPlans([]); setError(false); setValues(defaults); apply(defaults); setProvider(id);
@@ -79,20 +80,20 @@ function ShaderSettings({ target, scope, host }: { target: ShaderTarget; scope: 
     }}>
       <PluginFields key={provider} schema={schema} scope={JSON.stringify([provider, scope])} locale={i18n.resolvedLanguage ?? 'en-US'} values={values}
         busy={false} change={(id, value) => setValues(prev => ({ ...prev, [id]: value }))} />
-      {values !== applied && <button type="submit" className="secondary" disabled={!!schemaInputError(schema, values)}>Apply shader settings</button>}
+      {values !== applied && <button type="submit" className="secondary" disabled={!!schemaInputError(schema, values)}>{localText('player:applyShader')}</button>}
     </form>}
     {provider && plans.length > 0 && <>
       {target.backend === 'webgpu' && <>
-        <p>Shaders display video in SDR. HDR video will be converted to SDR while a shader is active.</p>
-        <SettingSwitch label="Allow SDR output" checked={allowSdr} onChange={value => {
+        <p>{localText('player:shaderToneMap')}</p>
+        <SettingSwitch label={localText('player:allowSdr')} checked={allowSdr} onChange={value => {
           setSelected(undefined); setAllowSdr(value);
         }} />
       </>}
-      <ChoiceMenu label="Video shader" value={selected?.id ?? ''} disabled={target.backend === 'webgpu' && !allowSdr}
+      <ChoiceMenu label={localText('player:shader')} value={selected?.id ?? ''} disabled={target.backend === 'webgpu' && !allowSdr}
         choices={[off, ...plans.map(p => ({ value: p.id, label: p.name }))]}
         onChange={id => { setError(false); setSelected(plans.find(p => p.id === id)); }} />
     </>}
-    {(error || catalog?.providers.length === 0) && <p role="status">Video shaders are unavailable for this playback session.</p>}
+    {(error || catalog?.providers.length === 0) && <p role="status">{localText('player:shaderUnavailable')}</p>}
   </>;
 }
 
@@ -152,7 +153,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
     if (!needTarget) return;
     void owner.attachShader(profileId, tabId).then(async next => {
       if (!current) { next?.release(); return; }
-      if (!next) throw Error('Video changed');
+      if (!next) throw Error(localText('player:videoChanged'));
       lease = next;
       const [tier, providers] = await Promise.all([next.target.tier(), owner.shaderCatalog().call('shaderProviders', 'webgpu')]);
       if (current && !next.target.lifetime?.aborted) {
@@ -190,19 +191,19 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
   }, [frame, enabled, selected, needTarget, saving, storageError]);
 
   if (!open) return null;
-  const off = { value: '', label: 'Off' };
+  const off = { value: '', label: localText('common:off') };
   const failed = error || !!catalog && !catalog.providers.length || !!plans.length && !!settings?.preset && !selected;
-  return <Sheet title={spatial ? 'Video shaders and headset' : 'Video shaders'} close={close} suspended={suspended}>
+  return <Sheet title={spatial ? localText('player:shadersHeadset') : localText('library:shaderPlugin')} close={close} suspended={suspended}>
     <div className="space-shaders">
-      {!usable && <p role="status">{video?.status === 'protected' ? 'This video is protected. Showing the original picture.' :
-        'Video enhancement is unavailable.'}</p>}
-      <SettingSwitch label="Allow SDR output" checked={enabled} disabled={saving || !settings || !usable && !spatial && !enabled}
-        description={spatial ? 'Shaders and headset view convert HDR to SDR. Applies only to this profile.' :
-          'Shaders convert HDR to SDR. Applies only to this profile.'}
+      {!usable && <p role="status">{video?.status === 'protected' ? localText('player:protectedVideo') :
+        localText('player:enhancementUnavailable')}</p>}
+      <SettingSwitch label={localText('player:allowSdr')} checked={enabled} disabled={saving || !settings || !usable && !spatial && !enabled}
+        description={spatial ? localText('player:shaderHeadsetSdr') :
+          localText('player:shaderProfileSdr')}
         onChange={allowSdr => void commit({ allowSdr, provider: '', preset: '', values: {} })} />
-      {storageError && <p role="alert">Could not read or save this profile’s settings.</p>}
+      {storageError && <p role="alert">{localText('player:profileError')}</p>}
       {usable && enabled && catalog && settings && <>
-        <ChoiceMenu label="Shader pack" disabled={saving} value={provider}
+        <ChoiceMenu label={localText('player:shaderPack')} disabled={saving} value={provider}
           choices={[off, ...catalog.providers.map(item => ({ value: item.id, label: item.name }))]}
           onChange={id => void commit({ ...settings, provider: id, preset: '',
             values: defaultValuesForSchema(catalog.providers.find(item => item.id === id)?.uiSchema) })} />
@@ -214,17 +215,17 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
             locale={i18n.resolvedLanguage ?? 'en-US'} values={draft} busy={saving}
             change={(id, value) => setDraft(prev => ({ ...prev, [id]: value }))} />
           {settings.values !== draft && <button type="submit" className="secondary"
-            disabled={saving || !!schemaInputError(schema, draft)}>Apply shader settings</button>}
+            disabled={saving || !!schemaInputError(schema, draft)}>{localText('player:applyShader')}</button>}
         </form>}
-        {provider && !!plans.length && <ChoiceMenu label="Video shader" disabled={saving} value={selected?.id ?? ''}
+        {provider && !!plans.length && <ChoiceMenu label={localText('player:shader')} disabled={saving} value={selected?.id ?? ''}
           choices={[off, ...plans.map(item => ({ value: item.id, label: item.name }))]}
           onChange={preset => void commit({ ...settings, preset })} />}
       </>}
-      {failed && <p role="status">Video enhancement is unavailable. Showing the original picture.</p>}
-      {(storageError || failed) && <button disabled={saving} onClick={() => retry(count => count + 1)}>Retry</button>}
+      {failed && <p role="status">{localText('player:enhancementOff')}</p>}
+      {(storageError || failed) && <button disabled={saving} onClick={() => retry(count => count + 1)}>{localText('common:retry')}</button>}
       {spatial && enabled && !storageError && (settings?.preset && usable ?
-        <p>Turn off the video shader to use headset view.</p> :
-        <HeadsetOptions key={video.mediaKey} viewport host={owner.host} scope={profileId} title="Web video" loading={saving}
+        <p>{localText('player:shaderHeadsetHint')}</p> :
+        <HeadsetOptions key={video.mediaKey} viewport host={owner.host} scope={profileId} title={localText('player:webVideo')} loading={saving}
           displayAspect={spatial.width / spatial.height} hasSubtitles spatialDepthAvailable={owner.webDepth}
           enter={async layout => {
             setHeadsetError(false);
@@ -233,7 +234,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
               return true;
             } catch { setHeadsetError(true); return false; }
           }} />)}
-      {headsetError && <p role="alert">Headset view was interrupted. Check the original video and try again.</p>}
+      {headsetError && <p role="alert">{localText('player:headsetInterrupted')}</p>}
     </div>
   </Sheet>;
 }

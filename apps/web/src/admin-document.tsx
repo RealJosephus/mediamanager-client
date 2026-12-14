@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
 import type { SourceAdminState } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -44,23 +45,23 @@ export function AdminDocument({ editor, value, save, resource, disabled }: {
           if (data.method === 'resource' && typeof data.value?.reference === 'string'
             && (data.value.kind === 'script' || data.value.kind === 'style')) {
             void loadResource.current(data.value.reference, data.value.kind).then(text => port?.postMessage({ id, value: text }),
-              () => respond('The server did not provide this page resource.'));
+              () => respond(localText('admin:noPage')));
             return;
           }
           const current = JSON.parse(String(snapshot.current));
           if (data.method === 'read') { port?.postMessage({ id, value: current }); return; }
           if (data.method !== 'save' || pending.current || !data.value || typeof data.value !== 'object' || Array.isArray(data.value)) {
-            respond('Request unavailable.'); return;
+            respond(localText('admin:noRequest')); return;
           }
           const value = JSON.stringify(data.value);
-          if (new TextEncoder().encode(value).length > 1024 * 1024) { respond('Configuration is too large.'); return; }
+          if (new TextEncoder().encode(value).length > 1024 * 1024) { respond(localText('admin:tooLarge')); return; }
           const next = JSON.parse(value);
           const fields = [...new Set([...Object.keys(current), ...Object.keys(next)])]
             .filter(key => JSON.stringify(current[key]) !== JSON.stringify(next[key]));
           if (!fields.length) { respond(); return; }
           pending.current = { respond, value, fields };
           setProposal(pending.current);
-        } catch { respond('Invalid configuration.'); }
+        } catch { respond(localText('admin:invalidConfig')); }
       };
       child.postMessage({ type: 'settings-open', html: editor.html, adapter: editor.adapterScript }, '*', [channel.port2]);
     }
@@ -68,7 +69,7 @@ export function AdminDocument({ editor, value, save, resource, disabled }: {
     element.src = url;
     return () => {
       window.removeEventListener('message', connect);
-      pending.current?.respond('Editor closed.');
+      pending.current?.respond(localText('admin:closed'));
       pending.current = undefined;
       port?.close();
       if (!native) URL.revokeObjectURL(url);
@@ -79,7 +80,7 @@ export function AdminDocument({ editor, value, save, resource, disabled }: {
     const request = pending.current;
     if (!request || saving) return;
     setSaving(true);
-    try { request.respond(accept && await save(request.value) ? undefined : 'Changes were not applied.'); }
+    try { request.respond(accept && await save(request.value) ? undefined : localText('admin:rejected')); }
     finally { pending.current = undefined; setProposal(undefined); setSaving(false); }
   }
   return <section className="admin-fields">

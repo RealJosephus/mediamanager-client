@@ -8,12 +8,19 @@ import home from './en-US/home.json' with { type: 'json' };
 import library from './en-US/library.json' with { type: 'json' };
 import player from './en-US/player.json' with { type: 'json' };
 import vr from './en-US/vr.json' with { type: 'json' };
+import workspace from './en-US/workspace.json' with { type: 'json' };
 
-export const english = { common, catalog, danmaku, home, library, player, vr, admin, errors, reader };
+export const english = { common, catalog, danmaku, home, library, player, vr, admin, errors, reader, workspace };
 type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
+  'library:requestSent': ['name'],
+  'library:resumeDevice': ['time'],
+  'workspace:searchWith': ['engine'],
+  'workspace:from': ['origin'],
+  'workspace:target': ['method', 'origin'],
+  'workspace:matchCount': ['count'],
   'vr:seconds': ['value'],
   'reader:excerpt': ["excerpt"],
   'reader:paperChoice': ["name"],

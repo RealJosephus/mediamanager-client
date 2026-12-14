@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { bookFormat, bookFormats, type bookPreferences } from '@mediamanager/app-state/reading';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -64,7 +65,7 @@ async function prepare(file: File | DownloadBook, host: LibraryHost | undefined,
     };
   }
   const format = bookFormat(title);
-  if (!format || !file.size || !worker) throw Error('Unsupported file');
+  if (!format || !file.size || !worker) throw Error(localText('player:unsupportedFile'));
   const id = await fingerprint(file);
   const saved = await worker.call('localBookState', id, format).catch(() => ({}));
   return {

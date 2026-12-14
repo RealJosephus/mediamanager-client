@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanager/app-state/library';
@@ -16,7 +17,7 @@ export function DevicePlayback(props: Props) {
   const [opened, open] = useState(false);
   return <>
     <button className="secondary" type="button" disabled={props.disabled} aria-haspopup="dialog" onClick={() => open(true)}>
-      <Icon name="tv" />Play on another device
+      <Icon name="tv" />{localText('library:cast')}
     </button>
     {opened && <DevicePanel {...props} close={() => open(false)} />}
   </>;
@@ -59,20 +60,20 @@ function DevicePanel({ source, movie, server, resume, tracks, close }: Props & {
       if (typeof command === 'number') {
         await source.call('playOnDevice', target, { id: movie.id, versionId: movie.versionId, slotId: slot }, command, tracks);
       } else await source.call('controlDevice', target, command);
-      if (revision.current === generation) setNotice('Request sent to ' + device.name + '.');
+      if (revision.current === generation) setNotice(localText('library:requestSent', { name: device.name }));
     } catch {
-      if (revision.current === generation) setNotice('Could not send this request. Check the device and try again.');
+      if (revision.current === generation) setNotice(localText('library:castError'));
     } finally {
       sending.current = false;
       if (revision.current === generation) { setBusy(false); refresh(value => value + 1); }
     }
   }
 
-  return <Modal title="Play on another device" onCancel={close} className="playback-devices">
+  return <Modal title={localText('library:cast')} onCancel={close} className="playback-devices">
     <p><bdi>{movie.title}</bdi> · <bdi>{server}</bdi></p>
-    <p>On your TV, open Sources and choose Receive on this TV for the same account.</p>
-    <div role="status">{failed ? 'Could not refresh devices.' : !devices ? 'Looking for devices…' :
-      !devices.length ? 'No receivers available.' : notice}</div>
+    <p>{localText('library:castHelp')}</p>
+    <div role="status">{failed ? localText('library:deviceRefresh') : !devices ? localText('library:searchingDevices') :
+      !devices.length ? localText('library:noReceivers') : notice}</div>
     {devices?.map(device => {
       const current = device.playing;
       const title = current?.title;
@@ -82,30 +83,30 @@ function DevicePanel({ source, movie, server, resume, tracks, close }: Props & {
           {!!current.duration && <> / {formatPlaybackTime(current.duration)}</>}</p>}
         <div>
           {resume > 0 && <button className="primary" type="button" disabled={busy || failed} onClick={() => void send(device, resume)}>
-            Resume at {formatPlaybackTime(resume)}
+            {localText('library:resumeDevice', { time: formatPlaybackTime(resume) })}
           </button>}
           <button className={resume > 0 ? 'secondary' : 'primary'} type="button" disabled={busy || failed}
-            onClick={() => void send(device, 0)}>Play from beginning</button>
+            onClick={() => void send(device, 0)}>{localText('library:startOver')}</button>
         </div>
         {current && <div>
           <button className="secondary" type="button" disabled={busy || failed}
             onClick={() => void send(device, { type: current.paused ? 'resume' : 'pause' })}>
-            {current.paused ? 'Resume' : 'Pause'}
+            {current.paused ? localText('library:continueCast') : localText('common:pause')}
           </button>
           {current.canSeek && <>
             <button type="button" className="secondary" disabled={busy || failed}
-              onClick={() => void send(device, { type: 'seek', position: Math.max(0, current.position - 10) })}>Back 10 s</button>
+              onClick={() => void send(device, { type: 'seek', position: Math.max(0, current.position - 10) })}>{localText('player:backSeconds', { value: 10 })}</button>
             <button type="button" className="secondary" disabled={busy || failed}
-              onClick={() => void send(device, { type: 'seek', position: Math.min(current.duration!, current.position + 30) })}>Forward 30 s</button>
+              onClick={() => void send(device, { type: 'seek', position: Math.min(current.duration!, current.position + 30) })}>{localText('player:forwardThirty')}</button>
           </>}
           <button className="secondary" type="button" disabled={busy || failed}
-            onClick={() => void send(device, { type: 'stop' })}>Stop</button>
+            onClick={() => void send(device, { type: 'stop' })}>{localText('library:stopCast')}</button>
         </div>}
       </section>;
     })}
     <footer>
-      <button type="button" className="secondary" disabled={busy} onClick={() => refresh(value => value + 1)}>Refresh devices</button>
-      <button type="button" className="secondary" onClick={close}>Close</button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => refresh(value => value + 1)}>{localText('library:refreshDevices')}</button>
+      <button type="button" className="secondary" onClick={close}>{localText('common:close')}</button>
     </footer>
   </Modal>;
 }

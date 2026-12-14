@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import type { PagePresentation } from './viewport-media';
 import { useWindowAppearance } from './window-appearance';
@@ -17,8 +18,8 @@ import { WorkspaceToolbar, type Execute } from './workspace-chrome';
 
 function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run: Execute }) {
   return actions?.map((action, index) => <button key={action.id + '-' + index} type="button" disabled={action.disabled}
-    data-dismiss={action.id === 'panel' || undefined} aria-pressed={action.pressed} onClick={() => run(action)}>{action.copyAddress ? 'Copy address' : action.download
-      ? action.download.operation === 'play' ? 'Play in player' : action.download.operation === 'read' ? 'Open in reader' : 'Delete file' : action.label}</button>);
+    data-dismiss={action.id === 'panel' || undefined} aria-pressed={action.pressed} onClick={() => run(action)}>{action.copyAddress ? localText('workspace:copy') : action.download
+      ? action.download.operation === 'play' ? localText('workspace:playFile') : action.download.operation === 'read' ? localText('workspace:readFile') : localText('workspace:deleteFile') : action.label}</button>);
 }
 
 function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
@@ -82,23 +83,23 @@ export function WorkspaceMenu({ catalog, entries, disabled, open, onChange, onEr
       <button ref={index === 0 ? first : undefined} key={item.id} className="secondary workspace-entry" disabled={disabled}
         onClick={() => { showSpaces(false); open(item.id); }}>{item.name}</button>)}
     <button className="secondary workspace-entry" aria-haspopup="dialog" disabled={disabled}
-      onClick={() => setManage(true)}>Plugins</button>
+      onClick={() => setManage(true)}>{localText('library:managePlugins')}</button>
   </>;
   return <>
-    {expanded ? actions : <button ref={spaces ? undefined : first} className="mm-pill-btn workspace-entry" aria-label="Spaces" aria-haspopup="dialog"
-      onClick={() => showSpaces(true)} disabled={disabled}><Icon name="tabs" /><span>Spaces</span></button>}
-    {spaces && <Modal title="Spaces" onCancel={() => showSpaces(false)} className="workspace-dialog">
-      {actions}<button className="secondary" onClick={() => showSpaces(false)}>Close</button>
+    {expanded ? actions : <button ref={spaces ? undefined : first} className="mm-pill-btn workspace-entry" aria-label={localText('home:spaces')} aria-haspopup="dialog"
+      onClick={() => showSpaces(true)} disabled={disabled}><Icon name="tabs" /><span>{localText('home:spaces')}</span></button>}
+    {spaces && <Modal title={localText('home:spaces')} onCancel={() => showSpaces(false)} className="workspace-dialog">
+      {actions}<button className="secondary" onClick={() => showSpaces(false)}>{localText('common:close')}</button>
     </Modal>}
-    {manage && <Modal title="Workspace plugins" onCancel={() => setManage(false)} className="workspace-dialog">
+    {manage && <Modal title={localText('workspace:plugins')} onCancel={() => setManage(false)} className="workspace-dialog">
       {entries.map(item => <button type="button" role="switch" aria-checked={item.enabled} key={item.id}
         disabled={saving} onClick={async () => {
           setSaving(true);
           try { await catalog.enable(item.id, !item.enabled); onChange(catalog.list()); }
           catch (reason) { setManage(false); onError(String(reason)); }
           finally { setSaving(false); }
-        }}>{item.name}<span>{item.enabled ? 'On' : 'Off'}</span></button>)}
-      <button className="secondary" onClick={() => setManage(false)}>Done</button>
+        }}>{item.name}<span>{item.enabled ? localText('common:on') : localText('common:off')}</span></button>)}
+      <button className="secondary" onClick={() => setManage(false)}>{localText('common:done')}</button>
     </Modal>}
   </>;
 }
@@ -206,19 +207,19 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       try {
         const url = new URL(action.copyAddress);
         if (url.username || url.password || !['https:', 'http:'].includes(url.protocol) || url.href.length > 32768) {
-          throw Error('Invalid address');
+          throw Error(localText('workspace:invalidAddress'));
         }
-        setConfirm({ action: { id: action.id, label: 'Copy address', copyAddress: url.href,
-          confirmation: 'Copy this address to the clipboard? ' + url.href } });
-      } catch { setError('Invalid address'); }
+        setConfirm({ action: { id: action.id, label: localText('workspace:copy'), copyAddress: url.href,
+          confirmation: localText('workspace:copyQuestion') + ' ' + url.href } });
+      } catch { setError(localText('workspace:invalidAddress')); }
     } else if (action.pageDownload) {
       const transfer = action.pageDownload;
       if (transfer.tabId !== tabId || !owner.current?.downloadTarget) return;
-      setConfirm({ action: { ...action, confirmation: 'Download this file to your device? ' + transfer.url }, data });
+      setConfirm({ action: { ...action, confirmation: localText('workspace:downloadQuestion') + ' ' + transfer.url }, data });
     } else if (action.download) {
       const confirmation = action.download.operation === 'delete'
-        ? 'Permanently delete this downloaded file from the device?' : action.download.operation === 'read'
-          ? 'Pause this page and read the downloaded book?' : 'Pause this page and play the downloaded file?';
+        ? localText('workspace:deleteQuestion') : action.download.operation === 'read'
+          ? localText('workspace:readQuestion') : localText('workspace:playQuestion');
       opener.current = document.activeElement as HTMLElement | null;
       setConfirm({ action: { ...action, confirmation }, data });
     } else if (action.confirmation) setConfirm({ action, data });
@@ -231,12 +232,12 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     setConfirm(undefined);
     if (action.copyAddress) {
       try { await navigator.clipboard.writeText(action.copyAddress); setError(''); }
-      catch { setError('Could not write to the clipboard'); }
+      catch { setError(localText('workspace:copyFailed')); }
       return;
     }
     if (action.pageDownload) {
       if (!owner.current?.downloadTarget || action.pageDownload.tabId !== tabId) {
-        setError('Page changed. Choose the file again.'); return;
+        setError(localText('workspace:pageChanged')); return;
       }
       try { await owner.current.downloadTarget(tabId, action.pageDownload.url); }
       catch (reason) { setError(String(reason)); return; }
@@ -299,7 +300,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       openShader={() => openShaders(tabId)} /> :
       <>
         <header>
-          <button className="workspace-exit" disabled={leaving} onClick={() => void leave()}>Player</button>
+          <button className="workspace-exit" disabled={leaving} onClick={() => void leave()}>{localText('workspace:player')}</button>
           {ui && !question && <><Controls actions={ui.leading} run={run} />
             {ui.primary && <Fields key={ui.primary.key} form={ui.primary} run={run} />}</>}
         </header>
@@ -309,33 +310,33 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
           <div className="workspace-surface" aria-label={tab?.title || tab?.url} aria-busy={!!tab?.loading} ref={viewport} />}
       </>}
     {error && <p role="alert">{error}</p>}
-    {airspace.failed && <p role="alert">Could not restore the page. <button onClick={airspace.retry}>Retry</button></p>}
+    {airspace.failed && <p role="alert">{localText('workspace:restoreFailed')} <button onClick={airspace.retry}>{localText('common:retry')}</button></p>}
     {tabId && activePage?.blocked && !panel && <button onClick={() => {
       void owner.current?.pageState?.(tabId, true).then(value => { if (value) setPage(value); });
-    }}>Continue media</button>}
+    }}>{localText('workspace:continueMedia')}</button>}
     {question && !suspended && <Modal alert className="workspace-prompt" onCancel={() => question.answer(false)}
-      title={question.prompt.install ? 'Install a page script?' : 'Allow a script connection?'}>
+      title={question.prompt.install ? localText('workspace:installScript') : localText('workspace:connectScript')}>
       <p><bdi>{question.prompt.name}</bdi> · <bdi>{question.prompt.profile}</bdi></p>
       {question.prompt.install && <>
-        <p>This script can read and modify matching pages, including signed-in pages. Install only code you trust.</p>
-        <p>Pages · {question.prompt.install.matches.join(', ')}</p>
-        <p>Granted APIs · {question.prompt.install.grants.join(', ') || 'None'}</p>
-        <p>Network destinations · {question.prompt.install.connect.join(', ') || 'None'}</p>
-        {question.prompt.install.resources.map((url, index) => <p key={index}>Download · <bdi>{url}</bdi></p>)}
+        <p>{localText('workspace:scriptWarning')}</p>
+        <p>{localText('workspace:pages')} · {question.prompt.install.matches.join(', ')}</p>
+        <p>{localText('workspace:grants')} · {question.prompt.install.grants.join(', ') || localText('home:none')}</p>
+        <p>{localText('workspace:destinations')} · {question.prompt.install.connect.join(', ') || localText('home:none')}</p>
+        {question.prompt.install.resources.map((url, index) => <p key={index}>{localText('workspace:download')} · <bdi>{url}</bdi></p>)}
       </>}
       {question.prompt.connection && <>
-        <p>From <bdi>{question.prompt.connection.from}</bdi></p>
-        <p>{question.prompt.connection.method} to <bdi>{question.prompt.connection.to}</bdi></p>
-        <p>Allow this script to send requests between these origins in this profile for this session?</p>
+        <p>{localText('workspace:from', { origin: '\u2068' + question.prompt.connection.from + '\u2069' })}</p>
+        <p>{localText('workspace:target', { method: question.prompt.connection.method, origin: '\u2068' + question.prompt.connection.to + '\u2069' })}</p>
+        <p>{localText('workspace:scriptRequest')}</p>
       </>}
       <div className="workspace-actions">
-        <button autoFocus onClick={() => question.answer(false)}>Deny</button>
-        <button onClick={() => question.answer(true)}>{question.prompt.install ? 'Install' : 'Allow for session'}</button>
+        <button autoFocus onClick={() => question.answer(false)}>{localText('workspace:deny')}</button>
+        <button onClick={() => question.answer(true)}>{question.prompt.install ? localText('workspace:install') : localText('workspace:allowSession')}</button>
       </div>
     </Modal>}
     {confirm && !question && <Modal alert title={confirm.action.confirmation ?? confirm.action.label} onCancel={() => setConfirm(undefined)}>
-      <button onClick={() => setConfirm(undefined)} autoFocus>Cancel</button>
-      <button onClick={() => void accept()}>Confirm</button>
+      <button onClick={() => setConfirm(undefined)} autoFocus>{localText('common:cancel')}</button>
+      <button onClick={() => void accept()}>{localText('workspace:confirm')}</button>
     </Modal>}
     {owner.current?.shaderPreferences && chrome && tab && <WorkspaceVideoShaderControls owner={owner.current}
       key={tab.profileId} tab={tab} suspended={suspended || leaving} open={shaderDrawer === tabId}

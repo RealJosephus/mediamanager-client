@@ -1,4 +1,10 @@
 {
+  "noPage": "The server did not provide this page resource.",
+  "noRequest": "Request unavailable.",
+  "tooLarge": "Configuration is too large.",
+  "invalidConfig": "Invalid configuration.",
+  "closed": "Editor closed.",
+  "rejected": "Changes were not applied.",
   "title": "Server administration",
   "light": "Light appearance",
   "back": "Back to {name}",

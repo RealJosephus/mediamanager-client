@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { isIconName } from '@mediamanager/design-tokens';
 import { workspaceIconIds, type WorkspaceAction, type WorkspaceChrome, type WorkspaceForm,
@@ -81,11 +82,11 @@ export function Sheet({ title, children, close, full, suspended, error, guard, a
       const rect = event.currentTarget.getBoundingClientRect();
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
     }}>
-    <header data-handle><h2 id={id}>{title}</h2><button aria-label="Close" onClick={dismiss}><Icon name="close" /></button></header>
+    <header data-handle><h2 id={id}>{title}</h2><button aria-label={localText('common:close')} onClick={dismiss}><Icon name="close" /></button></header>
     {error && <p role="alert">{error}</p>}
     <div data-scroll>{children}</div>
-    {discard && <Modal alert title="Discard unsaved changes?" onCancel={() => ask(false)}>
-      <button autoFocus onClick={() => ask(false)}>Continue editing</button><button onClick={close}>Discard</button>
+    {discard && <Modal alert title={localText('workspace:discardQuestion')} onCancel={() => ask(false)}>
+      <button autoFocus onClick={() => ask(false)}>{localText('admin:stay')}</button><button onClick={close}>{localText('workspace:discard')}</button>
     </Modal>}
   </dialog>;
 }
@@ -103,7 +104,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
     (entry.title + ' ' + entry.url).toLocaleLowerCase().includes(query);
   const bookmarks = snapshot.bookmarks.filter(row => (!folder || folder === row.folder) && matches(row));
   const history = folder ? [] : snapshot.history.filter(matches);
-  const label = meta ? 'Search or enter an address' : field.label;
+  const label = meta ? localText('workspace:address') : field.label;
   useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, []);
   const replace = (text: string) => {
     if (input.current) input.current.value = text;
@@ -126,29 +127,29 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
         defaultValue={meta?.fullUrl ?? field.value ?? ''} aria-label={label} placeholder={label} disabled={busy} data-address={!!meta}
         autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} required
         onInput={event => { set(event.currentTarget.value); setFailed(false); }} />
-      <button type="button" aria-label="Clear" onClick={() => { replace(''); input.current?.focus(); }}><Icon name="close" /></button>
+      <button type="button" aria-label={localText('catalog:clear')} onClick={() => { replace(''); input.current?.focus(); }}><Icon name="close" /></button>
       <button className="workspace-submit" type="submit" disabled={busy}>{form.submit.label}</button>
     </form>
     <div className="address-suggestions">
     {error && <p role="alert">{error}</p>}
     <div className="address-options">
-      {meta && <p role="status">Search with <strong>{meta.searchEngine}</strong></p>}
+      {meta && <p role="status">{localText('workspace:searchWith', { engine: meta.searchEngine })}</p>}
       <button type="button" disabled={busy} onClick={async () => {
         try {
           const text = await navigator.clipboard.readText();
           replace(text); await submit(text);
         } catch { setFailed(true); }
-      }}>Paste and go</button>
+      }}>{localText('workspace:pasteGo')}</button>
     </div>
-    {failed && <p role="alert">Could not read the clipboard. Paste into the input to continue.</p>}
-    {meta && <div role="radiogroup" aria-label="Search engine" className="space-options">
+    {failed && <p role="alert">{localText('workspace:clipboard')}</p>}
+    {meta && <div role="radiogroup" aria-label={localText('workspace:engine')} className="space-options">
       {meta.engines.map(action => <Action key={action.label} item={action} text run={run} />)}
     </div>}
-    {folders.length > 0 && <div className="space-options" aria-label="Bookmark folders">
+    {folders.length > 0 && <div className="space-options" aria-label={localText('workspace:folders')}>
       {['', ...folders].map(name => <button key={name} aria-pressed={folder === name}
-        onClick={() => selectFolder(name)}>{name || 'All folders'}</button>)}
+        onClick={() => selectFolder(name)}>{name || localText('workspace:allFolders')}</button>)}
     </div>}
-    {([['Bookmarks', bookmarks, 'bookmark'], ['History', history, 'history']] as const).map(([title, items, icon]) =>
+    {([[localText('workspace:bookmarks'), bookmarks, 'bookmark'], [localText('workspace:history'), history, 'history']] as const).map(([title, items, icon]) =>
       items.length ? <div key={title} className="address-matches"><h3>{title}</h3>
         {items.map(row => <button key={row.id} type="button" onClick={() => { replace(row.url); void submit(row.url); }}>
           <Icon name={icon} /><span><bdi>{row.title}</bdi><small dir="ltr">{row.url}</small></span>
@@ -164,7 +165,8 @@ function FindBar({ chrome, form, run }: { chrome: WorkspaceChrome; form: Workspa
   const result = bar.result?.query === query ? bar.result : undefined;
   useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, []);
   const status = result?.total !== undefined ? result.current !== undefined ? result.current + ' / ' + result.total :
-    result.total + (result.total === 1 ? ' match' : ' matches') : result?.found === undefined ? '' : result.found ? 'Match found' : 'No matches';
+    localText('workspace:matchCount', { count: result.total }) : result?.found === undefined ? '' :
+      result.found ? localText('workspace:found') : localText('home:noResults');
   function find(previous: boolean) {
     if (query.trim()) void run(previous ? { ...bar.previous, disabled: false } : form.submit, { [field.name]: query });
   }
@@ -252,7 +254,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const secondary = desktop;
   const showCapsuleLabel = !mobile;
   const openHome = <button className={'space-home' + (showCapsuleLabel ? ' space-home--capsule' : '')} type="button"
-    aria-label="Return to media center" title="Return to media center" onClick={leave}>
+    aria-label={localText('workspace:returnHome')} title={localText('workspace:returnHome')} onClick={leave}>
     <FolioSymbol size={18} />
     {showCapsuleLabel && <span className="space-home-scope" aria-hidden="true"><bdi>{chrome.title}</bdi></span>}
   </button>;
@@ -291,7 +293,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   return <>
     {tabs && <div className="browser-tab-bar">
       {openHome}
-      <div className="browser-tabs" role="tablist" aria-label="Open tabs" ref={tabList}>
+      <div className="browser-tabs" role="tablist" aria-label={localText('workspace:openTabs')} ref={tabList}>
         {tabs.map((item, index) => <div key={item.tabId} data-state={item.status} data-selected={item.tabId === snapshot.activeTabId}
           onAuxClick={event => { if (event.button === 1) { event.preventDefault(); void action(item.close); } }}>
           <button title={item.label} role="tab" aria-selected={item.tabId === snapshot.activeTabId} tabIndex={item.tabId === snapshot.activeTabId ? 0 : -1}
@@ -318,15 +320,15 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
           <Action key={index} item={item.icon === 'back' && item.disabled && chrome.back ?
             { ...chrome.back, label: item.label, icon: 'back' } : item} run={action} />)}
       {inline && !start ? editor : ui.primary && <button ref={editButton} className="address-capsule" type="button" title={meta?.fullUrl || chrome.title}
-        aria-label={meta ? 'Edit address' : ui.primary.fields[0]?.label} onClick={address} disabled={!!manage}>
+        aria-label={meta ? localText('workspace:editAddress') : ui.primary.fields[0]?.label} onClick={address} disabled={!!manage}>
         <Icon size={16} name={meta?.security === 'https' ? 'lock' : meta?.security === 'http' ? 'warning' : 'search'} />
-        <bdi dir={meta ? 'ltr' : 'auto'}>{meta ? (desktop ? meta.fullUrl : meta.displayHost) || 'Search or enter an address' : chrome.title}</bdi>
+        <bdi dir={meta ? 'ltr' : 'auto'}>{meta ? (desktop ? meta.fullUrl : meta.displayHost) || localText('workspace:address') : chrome.title}</bdi>
       </button>}
       {secondary && chrome.bookmark && <Action item={chrome.bookmark} run={action} />}
       {secondary && chrome.siteActions?.map(item => <Action key={item.id} item={item} run={action} />)}
       {tabButton && !tabs && <Action item={tabButton} run={action} />}
       {chrome.mediaAccessory && (!isBrowser || secondary) && <Action item={chrome.mediaAccessory.action} run={action} />}
-      <button ref={more} type="button" aria-label="More" aria-haspopup="dialog" aria-expanded={overlay === 'more'} className="space-more" onClick={() => show('more')}>
+      <button ref={more} type="button" aria-label={localText('workspace:more')} aria-haspopup="dialog" aria-expanded={overlay === 'more'} className="space-more" onClick={() => show('more')}>
         <Icon name="more" />{!tabButton && !!snapshot.tabs.length && isBrowser && <span className="space-badge">{snapshot.tabs.length}</span>}
       </button>
     </div>
@@ -334,7 +336,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
     {start ? <div className="space-start"><h1>{ui.panel?.title}</h1>{editor}</div> :
       recovery ? <div className="space-start recovery"><h2>{ui.panel?.title}</h2>{panelBody}</div> :
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}
-    {overlay === 'address' && !start && <Sheet title={meta ? 'Address and search' : chrome.title} close={() => show(undefined)}
+    {overlay === 'address' && !start && <Sheet title={meta ? localText('workspace:addressSearch') : chrome.title} close={() => show(undefined)}
       suspended={suspended} error={error}>{editor}</Sheet>}
     {overlay === 'more' && <Sheet title={meta?.displayHost || chrome.title} anchor={more} close={() => show(undefined)} suspended={suspended}>
       {chrome.siteActions?.length ? <div className="space-options">
@@ -346,7 +348,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
         <div className="space-grid">{group.actions.map((item, index) => <Action key={index} item={item} text run={action} />)}</div>
       </section>)}
       <div className="space-options">
-        <button onClick={leave}><Icon name="home" />Return to media center</button>
+        <button onClick={leave}><Icon name="home" />{localText('workspace:returnHome')}</button>
       </div>
     </Sheet>}
     {manage && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error}

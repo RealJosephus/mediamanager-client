@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { useWindowAppearance } from './window-appearance';
 import { backStack, useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePreference } from '@mediamanager/app-state/preferences';
@@ -88,7 +89,7 @@ export default function BookReader({ book, source, release, back }: {
   useLayoutEffect(() => {
     mounted.current = true;
     release.current = async () => {
-      if (!await close()) throw Error('Save reading progress before leaving');
+      if (!await close()) throw Error(localText('reader:saveFirst'));
       return true;
     };
     surface.current?.focus({ preventScroll: true });
@@ -119,7 +120,7 @@ export default function BookReader({ book, source, release, back }: {
     const shutdown = () => closing ??= (async () => {
       controller.abort();
       resize.disconnect();
-      promptRef.current?.reject(new Error('Reader closed'));
+      promptRef.current?.reject(new Error(localText('reader:closed')));
       promptRef.current = undefined;
       await activeReader?.book.close();
     })();
@@ -137,7 +138,7 @@ export default function BookReader({ book, source, release, back }: {
         } else if (book.format === 'pdf') {
           const { openPdf } = await import('./pdf-reader');
           const pdf = await openPdf(book, signal, wrong => new Promise((resolve, reject) => {
-            if (signal.aborted) { reject(new Error('Reader closed')); return; }
+            if (signal.aborted) { reject(new Error(localText('reader:closed'))); return; }
             const next = { wrong, resolve, reject };
             promptRef.current = next;
             setPrompt(next);
@@ -149,7 +150,7 @@ export default function BookReader({ book, source, release, back }: {
         }
         if (signal.aborted) { await activeReader.book.close(); return; }
         if (activeReader.mode !== 'epub') {
-          if (!activeReader.book.count) throw new Error('No readable pages');
+          if (!activeReader.book.count) throw new Error(localText('reader:emptyBook'));
           setPage(Math.max(0, Math.min(Math.floor(book.position ?? 0), activeReader.book.count - 1)));
         }
         setReader(activeReader);

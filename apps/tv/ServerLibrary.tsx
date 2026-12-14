@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { openTvGroup } from './group-connection';
@@ -617,7 +618,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (!hub || !login) return;
     let inputs: SourcePluginFieldValues;
     try { inputs = pluginInputValues(login.uiSchema, values, !withCode); }
-    catch (error) { setError(error instanceof Error ? error.message : 'Check the form values.'); return; }
+    catch (error) { setError(error instanceof Error ? error.message : localText('library:formError')); return; }
     device.current ??= createLibraryDeviceId();
     const request = { pluginId: login.id, deviceId: device.current, values: inputs, reauthenticateSlotId: renewing?.slotId };
     void run(async () => {
@@ -725,15 +726,15 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   if (player) return withMusic(<VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
     insets={insets} close={() => stopPlayback()} network={player.network} />);
   if (receiver) return withMusic(<View style={insets} className="flex-1 bg-canvas justify-center items-center gap-6">
-    <Text className="text-ink text-3xl font-semibold">Receive on this TV</Text>
+    <Text className="text-ink text-3xl font-semibold">{localText('library:receive')}</Text>
     <Text className="text-secondary text-xl">{[receiver.serverName, receiver.username].filter(Boolean).join(' · ')}</Text>
     <Text className="text-ink text-xl" accessibilityLiveRegion="polite">{receiverState === 'listening'
-      ? 'Choose Play on another device from a video on the same account.'
-      : receiverState === 'connecting' ? 'Connecting…' : receiverState === 'disconnected' ? 'Waiting for the server…'
-      : receiverState === 'registration-failed' ? 'Could not register this TV.' : 'Could not play the requested video.'}</Text>
+      ? localText('library:castInstructions')
+      : receiverState === 'connecting' ? localText('library:connecting') : receiverState === 'disconnected' ? localText('admin:loading')
+      : receiverState === 'registration-failed' ? localText('library:registrationFailed') : localText('library:playbackFailed')}</Text>
     {!!error && <Text className="text-secondary text-lg">{error}</Text>}
-    {receiverState === 'registration-failed' && <Action label="Retry" press={() => remote.current?.enable(true)} />}
-    <Action preferred label="Stop receiving" press={leaveReceiver} />
+    {receiverState === 'registration-failed' && <Action label={localText('common:retry')} press={() => remote.current?.enable(true)} />}
+    <Action preferred label={localText('library:stopReceiver')} press={leaveReceiver} />
   </View>);
   if (liveOpen && hub && liveSlots.length) return withMusic(<LiveTv hub={hub} slots={liveSlots} insets={insets}
     target={targetCard?.card} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setLiveOpen(false); setTargetCard(undefined); }} />);
@@ -869,7 +870,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             {slot.playable && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
               press={() => changeScope(slot.slotId)} />}
             {slot.enabled && slot.capabilities.includes('devicePlayback') && !overview?.unavailable.includes(slot.slotId) &&
-              <Action label="Receive on this TV" icon="tv" disabled={busy || !!group}
+              <Action label={localText('library:receive')} icon="tv" disabled={busy || !!group}
                 press={() => { setError(''); showReceiver('connecting'); listen(slot); }} />}
             {slot.playable && <Action label={t('home:preferred')} checked={overview?.preferredSlotId === slot.slotId}
               disabled={overview?.unavailable.includes(slot.slotId)}

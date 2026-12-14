@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { useMemo, useRef, useState, useEffect } from 'react';
 import { Modal, ScrollView, Text, View, type PressableInstance } from 'react-native';
 import { nativeFilterTarget, type FilterTarget } from '@mediamanager/host-core/playback-filters';
@@ -16,7 +17,7 @@ export function PlaybackFilters({ revision, kinds, dispatch, interact, onOpen }:
   useEffect(() => () => { if (visible) onOpen(false); }, [onOpen, visible]);
   const close = () => { setVisible(false); onOpen(false); interact(); requestAnimationFrame(() => trigger.current?.requestTVFocus?.()); };
   return <>
-    <Action ref={trigger} overlay label="Playback filters" press={() => { interact(); setOpened(true); setVisible(true); onOpen(true); }} onFocus={interact} />
+    <Action ref={trigger} overlay label={localText('library:filterPlugin')} press={() => { interact(); setOpened(true); setVisible(true); onOpen(true); }} onFocus={interact} />
     {opened && <Settings target={target} visible={visible} close={close} />}
   </>;
 }
@@ -26,9 +27,9 @@ function Settings({ target, visible, close }: { target: FilterTarget; visible: b
   return <Modal visible={visible} transparent onRequestClose={close}>
     <View className="flex-1 justify-center items-center bg-black/70">
       <ScrollView className="bg-black p-6" contentContainerStyle={{ gap: 8 }}>
-        <Text accessibilityRole="header" className="text-osd text-xl">Playback filters</Text>
+        <Text accessibilityRole="header" className="text-osd text-xl">{localText('library:filterPlugin')}</Text>
         <Action preferred overlay label="Back" press={close} />
-        <Action overlay label="All filters off" checked={!s.provider} disabled={s.busy} press={() => s.changeProvider('')} />
+        <Action overlay label={localText('player:filtersOff')} checked={!s.provider} disabled={s.busy} press={() => s.changeProvider('')} />
         {s.providers.map(p => <Action key={p.id} overlay label={p.name} checked={s.provider === p.id}
           disabled={s.busy} press={() => s.changeProvider(p.id)} />)}
         {target.kinds.map(kind => {
@@ -41,7 +42,7 @@ function Settings({ target, visible, close }: { target: FilterTarget; visible: b
               disabled={s.busy} press={() => s.choose(kind, p.id)} />)}
           </View>;
         })}
-        {s.selected.resample && <Text className="text-osd">{s.mixing ? 'Mixing display frames' : 'Waiting for display-synced frame mixing'}</Text>}
+        {s.selected.resample && <Text className="text-osd">{s.mixing ? localText('player:mixing') : localText('player:waitingMix')}</Text>}
         {s.error && <Text accessibilityRole="alert" className="text-osd">{s.error}</Text>}
       </ScrollView>
     </View>

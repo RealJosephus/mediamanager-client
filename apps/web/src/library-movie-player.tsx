@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { PlayerPanels } from './player-panels';
 import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediamanager/app-state/rewind-subtitles';
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
@@ -332,7 +333,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
             async select(index) {
               if (signal.aborted) return;
               await menu.menu.select(index === -1 ? -1 : menu.byIndex.get(index)!);
-              if (!signal.aborted && captionMenu(player, stream)?.selected !== index) throw Error('Subtitle unavailable');
+              if (!signal.aborted && captionMenu(player, stream)?.selected !== index) throw Error(localText('player:subtitleUnavailable'));
               active.sample?.();
             },
           };

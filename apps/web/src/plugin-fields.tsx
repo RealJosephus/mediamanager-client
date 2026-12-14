@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
@@ -67,7 +68,7 @@ const controls: FieldControls = {
     try {
       const link = document.createElement('a');
       link.href = url; link.download = 'rules.' + (regex ? 'txt' : 'json'); link.click();
-      return 'Rules download requested.';
+      return localText('player:rulesDownload');
     } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
   },
 };

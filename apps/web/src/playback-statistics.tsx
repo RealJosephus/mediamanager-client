@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { createPortal } from 'react-dom';
 import { usePanelStage, usePlayerAction } from './player-panels';
 import { SettingSwitch } from './selection-controls';
@@ -54,21 +55,21 @@ export function StatisticsPanel({ read, source, stream }: { read: () => Playback
     return () => { active = false; clearTimeout(timer); };
   }, [open, read]);
   const rows: [string, string | number | undefined][] = stats ? [
-    ['Connection slot', stream?.slotId], ['Media source', stream?.mediaSourceId],
-    [t('library:quality'), stream?.quality], ['Active rendition', stream?.rendition],
+    [localText('player:slot'), stream?.slotId], [localText('player:mediaSource'), stream?.mediaSourceId],
+    [t('library:quality'), stream?.quality], [localText('player:rendition'), stream?.rendition],
     [t('player:source'), source ?? t('player:localFile')], [t('player:pipeline'), stats.pipeline], [t('player:fallbackReason'), stats.fallback], [t('player:mediaType'), stats.mediaType],
     [t('player:videoCodec'), stats.videoCodec], [t('player:gpuContext'), stats.context], [t('player:hardwareDecoder'), stats.hardwareDecoder],
     [t('player:headsetCompute'), stats.headsetCompute],
-    ['Audio codec', stats.audioCodec], ['Audio output', stats.audioOutput], ['Audio format', stats.audioFormat],
+    [localText('player:codec'), stats.audioCodec], [localText('player:audioOutput'), stats.audioOutput], [localText('player:audioFormat'), stats.audioFormat],
     [t('player:dimensions'), stats.width && stats.height ? `${stats.width} × ${stats.height}` : undefined],
     [t('player:renderedFrames'), stats.frames], [t('player:droppedFrames'), stats.dropped], [t('player:audioTrack'), stats.audioTrack],
     [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + stats.syncErrorMs.toFixed(2) })],
-    ['Stream delivery', stats.streamStripStats?.deliveryMode],
-    ['Stream fallback', stats.streamStripStats?.fallbackReason],
-    ['Bytes saved by track stripping', stats.streamStripStats?.strippedBytes],
-    ['Media bytes received', stats.streamStripStats?.retainedBytes],
-    ['Tracks stripped', stats.streamStripStats?.strippedTracks],
-    ['Media bandwidth saved', stats.streamStripStats?.retainedBytes && stats.streamStripStats.strippedBytes !== undefined
+    [localText('player:delivery'), stats.streamStripStats?.deliveryMode],
+    [localText('player:fallback'), stats.streamStripStats?.fallbackReason],
+    [localText('player:strippedBytes'), stats.streamStripStats?.strippedBytes],
+    [localText('player:receivedBytes'), stats.streamStripStats?.retainedBytes],
+    [localText('player:strippedTracks'), stats.streamStripStats?.strippedTracks],
+    [localText('player:savedBandwidth'), stats.streamStripStats?.retainedBytes && stats.streamStripStats.strippedBytes !== undefined
       ? (100 * stats.streamStripStats.strippedBytes / (stats.streamStripStats.retainedBytes + stats.streamStripStats.strippedBytes)).toFixed(1) + '%' : undefined],
   ] : [];
   return <>

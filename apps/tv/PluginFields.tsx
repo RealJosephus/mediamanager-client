@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { RuleFileError, SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { requireOptionalNativeModule } from 'expo';
@@ -37,7 +38,7 @@ export const canExportRules = !!transferModule || (Platform.OS === 'android' && 
 async function transferOnTV(field: UiSchemaField, text: string | null, recover: boolean, signal?: AbortSignal) {
   if (signal?.aborted) return;
   const native = transferModule;
-  if (!native) throw new RuleFileError('Could not open the rules file transfer.');
+  if (!native) throw new RuleFileError(localText('player:rulesTransfer'));
   const id = randomUUID();
   const cancel = () => native.cancel(id);
   signal?.addEventListener('abort', cancel);
@@ -47,7 +48,7 @@ async function transferOnTV(field: UiSchemaField, text: string | null, recover: 
     if (result.status === 'failed') throw new RuleFileError(result.message);
     return result;
   } catch (error) {
-    if (!signal?.aborted) throw error instanceof RuleFileError ? error : new RuleFileError('Could not open the rules file transfer.');
+    if (!signal?.aborted) throw error instanceof RuleFileError ? error : new RuleFileError(localText('player:rulesTransfer'));
   } finally { signal?.removeEventListener('abort', cancel); }
 }
 
@@ -200,7 +201,7 @@ const controls: FieldControls = {
     if (text.length > ruleFileLimit || new TextEncoder().encode(text).length > ruleFileLimit) throw new Error('size');
     if (appleTV) {
       const result = await transferOnTV(field, text, false, signal);
-      if (result?.status === 'downloaded') return 'Rules exported.';
+      if (result?.status === 'downloaded') return localText('player:rulesExported');
       return;
     }
     let dir: Directory;
@@ -213,7 +214,7 @@ const controls: FieldControls = {
     const regex = field.ruleFormat === 'regex';
     const file = dir.createFile('rules-' + Date.now() + (regex ? '.txt' : '.json'), regex ? 'text/plain' : 'application/json');
     await file.write(text);
-    return 'Rules exported.';
+    return localText('player:rulesExported');
   },
 };
 

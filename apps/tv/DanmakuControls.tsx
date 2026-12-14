@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { commentDefaults, commentOptions, commentPreferenceKey, commentWrites, danmakuError, delayLimit, initialDanmakuSettings,
   InvalidRule, InvalidRuleFile, kinds, layoutKeys, layoutLabel, modes, previewRules, readSettings, restoreComments, ruleFile, stepOffset, validOffset,
   type CommentLayout, type DanmakuSettings } from '@mediamanager/app-state/danmaku';
@@ -18,7 +19,7 @@ import { localFingerprint, openComments, providers as installed, type CommentSes
 type Panel = 'main' | 'xml' | 'online' | 'connection' | 'filters' | 'appearance';
 type CommentSource = { kind: 'xml'; file: File | string } | { kind: 'server' }
   | { kind: 'online'; match: DanmakuMatch; values: SourcePluginFieldValues };
-const settingsFile = { id: 'filters', kind: 'rule-io', label: 'Comment filters', ruleFormat: 'json' } as const;
+const settingsFile = { id: 'filters', kind: 'rule-io', label: localText('danmaku:filter'), ruleFormat: 'json' } as const;
 function Input({ label, value, change, disabled, numeric = false, url = false, onFocus, onBlur }: {
   label: string; value: string; change(value: string): void; disabled: boolean; numeric?: boolean; url?: boolean; onFocus?: () => void; onBlur?: () => void;
 }) {

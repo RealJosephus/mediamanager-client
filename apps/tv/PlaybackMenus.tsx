@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import { delayLimitMs, useTrackDelay, type TrackDelays } from '@mediamanager/app-state/track-delay';
 import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
@@ -200,7 +201,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
   if (!showTracks && !showChapters && !selectedQuality && !showLevels && !sleep && !open) return null;
   const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
   const active = (next < 0 ? chapters.length : next) - 1;
-  const menuTitle = open === 'sleep' ? 'Sleep timer' : t(open === 'levels' ? 'player:playbackSettings' : open === 'chapters' ? 'player:chapters' : open === 'quality' ? 'library:quality' : 'player:audioAndSubtitles');
+  const menuTitle = open === 'sleep' ? localText('library:sleepTimer') : t(open === 'levels' ? 'player:playbackSettings' : open === 'chapters' ? 'player:chapters' : open === 'quality' ? 'library:quality' : 'player:audioAndSubtitles');
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
     label={temporary && track.kind === 'subtitle' && track.selected ? t('player:rewoundSubtitle', { track: track.label }) : track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
   const rewindTrack = temporary && current && subtitles.find(track => track.selected);
@@ -220,7 +221,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
       onInteract?.(); returnFocus.current = levelButton.current; setOpen('levels');
     }} />}
     {sleep && <Action ref={sleepButton} overlay onFocus={onInteract}
-      label={'Sleep timer' + (sleep.selected ? ' · ' + sleepLabel(sleep.selected) : '')} press={() => {
+      label={localText('library:sleepTimer') + (sleep.selected ? ' · ' + sleepLabel(sleep.selected) : '')} press={() => {
         onInteract?.(); returnFocus.current = sleepButton.current; setOpen('sleep');
       }} />}
     {rewindTrack && <Text numberOfLines={1} className="self-center text-osd text-lg px-3 py-1 rounded-xl" style={styles.panel}>

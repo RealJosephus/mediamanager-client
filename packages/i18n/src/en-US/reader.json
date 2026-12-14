@@ -1,4 +1,7 @@
 {
+  "saveFirst": "Save reading progress before leaving",
+  "closed": "Reader closed",
+  "emptyBook": "No readable pages",
   "paper": "Paper",
   "white": "White",
   "sepia": "Sepia",

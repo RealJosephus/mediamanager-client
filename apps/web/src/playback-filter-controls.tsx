@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import { useCallback, useEffect, useState } from 'react';
 import type { LibraryHost } from './library-host-port';
 import type { FilterTarget } from '@mediamanager/host-core/playback-filters';
@@ -26,16 +27,16 @@ export function PlaybackFilterControls({ target, host }: { target?: FilterTarget
   }, [target]);
   if (!target?.kinds.length || target === blocked || target.lifetime?.aborted) return null;
   return <details className="audio-options" onToggle={e => { if (e.currentTarget.open) setOpened(true); }}>
-    <summary>Playback filters</summary>
+    <summary>{localText('library:filterPlugin')}</summary>
     {opened && <FilterSettings key={generation + ':' + plugins} target={target} host={host} />}
   </details>;
 }
 
 function FilterSettings({ target, host }: { target: FilterTarget; host?: LibraryHost }) {
   const settings = usePlaybackFilters(target, useCallback(() => openCatalog(host), [host]));
-  const off = { value: '', label: 'Off' };
+  const off = { value: '', label: localText('common:off') };
   return <>
-    <ChoiceMenu label="Filter provider" value={settings.provider} disabled={settings.busy}
+    <ChoiceMenu label={localText('player:filterProvider')} value={settings.provider} disabled={settings.busy}
       choices={[off, ...settings.providers.map(p => ({ value: p.id, label: p.name }))]} onChange={settings.changeProvider} />
     {target.kinds.map(kind => {
       const plans = settings.plans.filter(p => p.operation.kind === kind);
@@ -44,7 +45,7 @@ function FilterSettings({ target, host }: { target: FilterTarget; host?: Library
       return <ChoiceMenu key={kind} label={plans[0].group} value={settings.selected[kind]?.id ?? ''}
         choices={[off, ...choices]} disabled={settings.busy} onChange={id => settings.choose(kind, id)} />;
     })}
-    {settings.selected.resample && <p role="status">{settings.mixing ? 'Mixing display frames' : 'Waiting for display-synced frame mixing'}</p>}
+    {settings.selected.resample && <p role="status">{settings.mixing ? localText('player:mixing') : localText('player:waitingMix')}</p>}
     {settings.error && <p role="status">{settings.error}</p>}
   </>;
 }

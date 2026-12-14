@@ -1,3 +1,4 @@
+import { message as localText } from '@mediamanager/i18n';
 import type { ShaderPlan, ShaderTier } from '@mediamanager/host-core/video-shaders';
 import { tvShaderCatalog } from './shader-runtime';
 import { tvPluginHost } from './plugin-native';
@@ -65,15 +66,15 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
   }
   if (!catalog?.providers.length) return null;
   return <>
-    <Action ref={trigger} overlay label={'Video shaders · ' + (selected?.name ?? 'Off')} onFocus={interact} press={() => {
+    <Action ref={trigger} overlay label={localText('library:shaderPlugin') + ' · ' + (selected?.name ?? localText('common:off'))} onFocus={interact} press={() => {
       interact(); menuOpen.current = true; setOpen(true); onOpen(true);
     }} />
     <Modal visible={open} transparent onRequestClose={close}>
       <View className="flex-1 justify-center items-center bg-black/70">
         <ScrollView className="bg-black p-6" contentContainerStyle={{ gap: 8 }}>
-          <Text accessibilityRole="header" className="text-osd text-xl">Video shaders</Text>
+          <Text accessibilityRole="header" className="text-osd text-xl">{localText('library:shaderPlugin')}</Text>
           <Action label="Back" preferred overlay press={close} />
-          <Action label="Off" overlay checked={!selected} disabled={busy} press={() => choose()} />
+          <Action label={localText('common:off')} overlay checked={!selected} disabled={busy} press={() => choose()} />
           {catalog.providers.map(p => <Action key={p.id} label={p.name} overlay checked={provider === p.id} disabled={busy} press={() => {
             interact();
             if (provider === p.id) return;
@@ -82,11 +83,11 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
           }} />)}
           {schema && <PluginFields key={provider} schema={schema} scope={JSON.stringify([provider, scope])} locale={i18n.resolvedLanguage ?? 'en-US'}
             values={values} busy={busy} change={(id, value) => setValues(prev => ({ ...prev, [id]: value }))} />}
-          {schema && values !== applied && <Action label="Apply shader settings" disabled={busy || !!schemaInputError(schema, values)}
+          {schema && values !== applied && <Action label={localText('player:applyShader')} disabled={busy || !!schemaInputError(schema, values)}
             press={() => { interact(); setPlans([]); saveValues(values); }} />}
           {plans.map(p => <Action key={p.id} label={p.name} overlay disabled={busy}
             checked={p.id === selected?.id && p.pluginId === selected.pluginId} press={() => choose(p)} />)}
-          {error && <Text accessibilityRole="alert" className="text-osd">Video shader unavailable.</Text>}
+          {error && <Text accessibilityRole="alert" className="text-osd">{localText('player:shaderFailure')}</Text>}
         </ScrollView>
       </View>
     </Modal>
