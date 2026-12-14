@@ -3,6 +3,7 @@ import type { LibraryBook } from '@mediamanager/app-state/library';
 import { Uint8ArrayWriter } from '@zip.js/zip.js';
 import { requireNativeModule } from 'expo';
 import { Directory, File } from 'expo-file-system';
+import { comicFiles } from './comic-files';
 import { comicPageType, comparePageNames, fetchBook, maxPageBytes, openBookZip } from '../../web/src/book-reader-io';
 import { epubRuns, epubPublication, resumeSection, sectionPage, type EpubRun, type PublicationChapter, type SpineItem } from './epub';
 import { epubPagePosition, type Location, type ReaderEvent, type ReaderDisplay, type ReaderGo } from './session';
@@ -52,7 +53,8 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
   const controller = new AbortController(), { signal } = controller;
   let zip: Zip | undefined, spine: SpineItem[] = [], chapter = -1;
   let comic: { name: string; file?: string }[] = [], count = 0, page = 0, sequence = 0;
-  let chapterAssets: File[] = [], warmed: { index: number; file: Promise<File> } | undefined;
+  let chapterAssets: File[] = [];
+  const originals = comicFiles(index => extract(comic[index]!.name), file => { if (file.exists) file.delete(); });
   let options = initialDisplay, publication: ReadingDirection | undefined;
   let publicationLanguage: string | undefined;
   let chapters: PublicationChapter[] = [], toc: Chapter[] = [];
@@ -109,28 +111,18 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
   }
 
   async function render(index: number, align: number) {
-    let image = comic[index]?.file;
-    let raw: File | undefined;
-    if (book.format === 'cbz') {
-      // Discard a speculative page on direction changes. Never retain the whole ZIP.
-      if (warmed && warmed.index !== index) {
-        const old = await warmed.file.catch(() => undefined);
-        if (old?.exists) old.delete();
-        warmed = undefined;
-      }
-      raw = await (warmed?.file ?? extract(comic[index]!.name));
-      warmed = undefined; image = raw.name;
-    }
-    let frame: Frame;
+    const image = book.format === 'cbz' ? (await originals.read(index)).name : comic[index]?.file;
     const colors = options.paper === 'light' ? undefined : readingColors(options.paper);
-    try { signal.throwIfAborted(); frame = await doc.render(index, image ?? null, colors?.paper ?? null, colors?.ink ?? null, align); }
-    finally { if (raw?.exists) raw.delete(); }
+    signal.throwIfAborted();
+    const frame = await doc.render(index, image ?? null, colors?.paper ?? null, colors?.ink ?? null, align);
     signal.throwIfAborted();
     return frame;
   }
   async function show(index: number, step = 1) {
     report({ stage: 'rendering' });
     const spread = pageSpread(index, count, options.paired);
+    const neighbor = step > 0 ? spread.next : spread.previous;
+    originals.retain(spread.pages, neighbor);
     const frames: Frame[] = [];
     const direction = options.direction ?? publication ?? 'ltr';
     const paired = spread.pages.length === 2;
@@ -146,12 +138,9 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
       next: chapter + 1 < spine.length || spread.next !== undefined,
     };
     display({ frames, location, direction, paired: chapter < 0 ? paired : options.paired });
-    const neighbor = step > 0 ? spread.next : spread.previous;
     if (book.format === 'cbz' && neighbor !== undefined && comic[neighbor]) {
-      const file = extract(comic[neighbor]!.name);
       // A speculative failure does not invalidate the visible page.
-      warmed = { index: neighbor, file };
-      void file.catch(() => { if (warmed?.file === file) warmed = undefined; });
+      void originals.read(neighbor).catch(() => undefined);
     }
   }
   const resume = () => show(Math.max(0, Math.min(count - 1, Math.floor(book.position ?? 0))));
@@ -260,7 +249,7 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
     },
     async close() {
       controller.abort(); doc.cancel();
-      try { await running; await warmed?.file.catch(() => undefined); await zip?.close(); }
+      try { await running; await originals.close(); await zip?.close(); }
       finally { doc.release(); }
     },
   };

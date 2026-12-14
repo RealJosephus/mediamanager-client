@@ -5,6 +5,36 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { comicFiles } from '../../../apps/tv/reader/comic-files.ts';
+
+test('Apple TV reuses both CBZ originals across layout changes and never waits on an abandoned page', async () => {
+  const reads: number[] = [], discarded: number[] = [];
+  const slow = Promise.withResolvers<number>();
+  const files = comicFiles(async index => {
+    reads.push(index);
+    if (index === 2) return slow.promise;
+    if (index === 3 && !reads.slice(0, -1).includes(index)) throw Error('offline');
+    return index;
+  }, index => discarded.push(index));
+  files.retain([0], 1);
+  assert.equal(await files.read(0), 0);
+  const next = files.read(1);
+  files.retain([0, 1], 2);
+  assert.equal(await files.read(0), 0);
+  assert.equal(files.read(1), next);
+  assert.equal(await next, 1);
+  const abandoned = files.read(2);
+  files.retain([0], 1);
+  assert.equal(await files.read(0), 0);
+  assert.deepEqual(reads, [0, 1, 2]);
+  slow.resolve(2);
+  await abandoned;
+  files.retain([3]);
+  await assert.rejects(files.read(3), /offline/);
+  assert.equal(await files.read(3), 3);
+  await files.close();
+  assert.deepEqual(discarded.sort(), [0, 1, 2, 3]);
+});
 
 test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs and rejects non-range responses', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tv-book-zip-'));
