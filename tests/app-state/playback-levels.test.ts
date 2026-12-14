@@ -36,8 +36,8 @@ test('volume drags, muting and a held speed restore through one asynchronous dec
 });
 
 test('unsupported channels stay absent and rejected levels roll back to acknowledged values', async () => {
-  assert.deepEqual(rateSteps(2), [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
-  assert.equal(rateSteps(5).at(-1), 4);
+  assert.deepEqual(rateSteps(2), [0.5, 1, 1.5, 2]);
+  assert.deepEqual(rateSteps(5), [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4]);
   const control = playbackLevels({ muted: false, volume: NaN }, 2, () => { throw Error('replaced'); });
   assert.equal(control.hold(), undefined);
   await control.update({ rate: 2, volume: 30 });

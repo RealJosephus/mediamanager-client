@@ -14,21 +14,48 @@ export function useIdleControls(playingTitle: string | null | undefined) {
   const { inactive, wake } = useIdleOverlay(holding ? null : playingTitle);
   const [hidden, setHidden] = useState(false);
   const show = useCallback(() => { setHidden(false); wake(); }, [wake]);
-  const hide = useCallback(() => {
+  const clearControlFocus = useCallback(() => {
     const current = document.activeElement;
-    if (current instanceof HTMLElement && stage.current?.contains(current)) current.blur();
-    setHidden(true);
+    if (current instanceof HTMLElement && stage.current?.contains(current) &&
+      current.closest('.player-strip, .controls, .center-transport') && !current.closest('dialog[open]')) current.blur();
   }, []);
+  const hide = useCallback(() => {
+    clearControlFocus();
+    setHidden(true);
+  }, [clearControlFocus]);
+  useLayoutEffect(() => { if (inactive) clearControlFocus(); }, [inactive, clearControlFocus]);
   useLayoutEffect(() => { setHidden(false); }, [playingTitle]);
   useEffect(() => {
     const node = stage.current;
     if (!node || !playingTitle && !hidden) return;
     node.style.setProperty('--overlay-fade', overlayFadeMs + 'ms');
     // Keep the tap's original hit target until the browser has dispatched its click.
-    const pointer = (event: PointerEvent) => { if (event.pointerType !== 'touch') show(); };
-    const update = () => setHolding(!!node.querySelector(
-      '[data-player-drawer="open"], dialog[open], [data-dragging=true], .controls :focus-visible, ' +
-      '.player-strip :focus-visible, .center-transport :focus-visible, .skip-media-segment :focus-visible, :scope > [role=alert]'));
+    // :focus-visible also matches a restored menu trigger and a previously clicked
+    // slider after a shortcut. Only an actual Tab journey should pin keyboard focus.
+    let tabbing = false, pressed: number | undefined;
+    const update = () => setHolding(pressed !== undefined ||
+      !!node.querySelector('[data-player-drawer="open"], dialog[open], [data-dragging=true], :scope > [role=alert]') ||
+      tabbing && !!node.querySelector('.controls :focus, .player-strip :focus, .center-transport :focus, .skip-media-segment :focus'));
+    const key = (event: KeyboardEvent) => {
+      if (tabbing || event.key === 'Tab') {
+        tabbing = event.key === 'Tab';
+        update();
+      }
+    };
+    const pointer = (event: PointerEvent) => {
+      if (tabbing) { tabbing = false; update(); }
+      if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('.controls,.player-strip,.center-transport')) {
+        pressed = event.pointerId;
+        update();
+      }
+      if (event.pointerType !== 'touch') show();
+    };
+    const release = (event: Event) => {
+      if (pressed === undefined || event instanceof PointerEvent && event.pointerId !== pressed) return;
+      pressed = undefined;
+      update();
+      show();
+    };
     const observer = new MutationObserver(changes => {
       if (changes.some(change => change.type === 'attributes' || change.target === node)) update();
     });
@@ -40,6 +67,10 @@ export function useIdleControls(playingTitle: string | null | undefined) {
     const events = ['click', 'keydown', 'focusin', 'wheel', 'input', 'gamepad-wake'];
     node.addEventListener('pointermove', pointer);
     node.addEventListener('pointerdown', pointer);
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    window.addEventListener('blur', release);
     for (const event of events) node.addEventListener(event, show);
     return () => {
       observer.disconnect();
@@ -47,7 +78,12 @@ export function useIdleControls(playingTitle: string | null | undefined) {
       node.removeEventListener('focusout', update);
       node.removeEventListener('pointermove', pointer);
       node.removeEventListener('pointerdown', pointer);
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+      window.removeEventListener('blur', release);
       for (const event of events) node.removeEventListener(event, show);
+      setHolding(false);
     };
   }, [playingTitle, hidden, show]);
   return { stage, inactive: hidden || inactive, wake: show, hide };
@@ -169,7 +205,7 @@ function useTransportKeys({ state, settings, levels, mediaId, video, chapters, o
       case ']':
         if (levels?.read().rate === undefined) return;
         consume();
-        void levels.stepRate(key === '[' ? -0.25 : 0.25);
+        void levels.stepRate(key === '[' ? -0.5 : 0.5);
         return;
       case ' ':
         consume();
@@ -240,8 +276,8 @@ function LevelControls({ controller }: { controller?: LevelController }) {
       </span>}
     </span>}
     <span className="transport-spacer" />
-    {controller && rate !== undefined && <ChoiceMenu<number> hideLabel label={t('player:playbackSpeed')} value={rate}
-      choices={rateSteps(controller.maximum).map(value => ({ value, label: rateLabel(value) }))}
+    {controller && rate !== undefined && <ChoiceMenu<number> hideLabel label={t('player:playbackSpeed')} value={rate} placeholder={rateLabel(rate)}
+      choices={rateSteps(controller.maximum).reverse().map(value => ({ value, label: rateLabel(value) }))}
       onChange={rate => void controller.update({ rate })} />}
     {failed && <span className="level-error" role="alert">{t('player:levelFailed')}</span>}
   </>;

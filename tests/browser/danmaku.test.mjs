@@ -55,7 +55,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   const origin = 'http://127.0.0.1:' + app.httpServer.address().port;
   const browser = await chromium.launch({ args: ['--no-proxy-server'] });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1100, height: 800 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin);
@@ -265,7 +265,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
     const client = await chromium.launch({ args: ['--no-proxy-server', '--host-resolver-rules=MAP mediamanager-lan.test 127.0.0.1,'
       + 'MAP api.dandanplay.net ' + loopback + ',MAP delivery.test ' + loopback] });
     t.after(() => client.close());
-    const context = await client.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: true });
+    const context = await client.newContext({ locale: 'en-US', serviceWorkers: 'block', ignoreHTTPSErrors: true });
     const lan = await context.newPage();
     try {
       await lan.goto(origin.replace('127.0.0.1', 'mediamanager-lan.test'));

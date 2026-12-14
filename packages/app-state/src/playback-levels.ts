@@ -8,7 +8,7 @@ type Snapshot = PlaybackLevels & { failed?: LevelChannel; boosting?: boolean };
 export const maximumPlaybackRate = 4;
 
 export function rateSteps(maximum: number) {
-  return Array.from({ length: Math.floor((Math.min(maximum, maximumPlaybackRate) - 0.5) * 4) + 1 }, (_, i) => 0.5 + i / 4);
+  return Array.from({ length: Math.floor(Math.min(maximum, maximumPlaybackRate) * 2) }, (_, i) => (i + 1) / 2);
 }
 
 const channels = ['rate', 'volume', 'muted'] as const;

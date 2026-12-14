@@ -58,7 +58,11 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
       const size = panel.clientWidth + 'x' + panel.clientHeight;
       if (lastSize !== size) {
         lastSize = size;
-        panel.querySelector('[role=option][tabindex="0"]')?.scrollIntoView({ block: 'nearest' });
+        const row = panel.querySelector<HTMLElement>('[role=option][tabindex="0"]');
+        const list = row?.closest<HTMLElement>('[role=listbox]');
+        if (row && list && panel.dataset.player === 'speed') {
+          list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - row.offsetHeight) / 2;
+        } else row?.scrollIntoView({ block: 'nearest' });
       }
     }
   }

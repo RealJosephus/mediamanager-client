@@ -118,7 +118,7 @@ final class FocusTests: XCTestCase {
         selectButton("Playback settings")
         XCTAssertTrue(app.staticTexts["95%"].waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Unmute")
-        selectButton("1×", type: .any)
+        selectButton("1.0×", type: .any)
         remote.press(.menu)
         XCTAssertTrue(focused("Playback settings").waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Audio and subtitles")

@@ -104,6 +104,7 @@ export function mountControls(player, video, site, theater, original) {
   let locked = false, idle, message, dismissTimer, seekId, preview, lastSeek, focus, pending, sequence = 0;
   let section = '', restoreStyle;
   const visible = () => !stage.hasAttribute('data-idle');
+  let tabbing = false;
   const seekable = () => Number.isFinite(video.duration) && video.duration > 0 && !!video.seekable?.length && !site.live?.(player);
   const full = () => document.fullscreenElement ?? document.webkitFullscreenElement;
   const fullPlayer = () => !!full() && (full() === player || full().contains(player));
@@ -125,7 +126,7 @@ export function mountControls(player, video, site, theater, original) {
     overlay.inert = !!section;
     updateLayer();
     if (!section && (locked || !video.paused)) idle = setTimeout(() => {
-      if (shadow.activeElement?.matches(':focus-visible') || seekId !== undefined) return;
+      if (tabbing && shadow.activeElement || seekId !== undefined || volume.matches(':active')) return;
       hide();
     }, 3000);
   }
@@ -504,7 +505,7 @@ export function mountControls(player, video, site, theater, original) {
       option(video.muted ? tr('Unmute') : tr('Mute'), () => { video.muted = !video.muted; close(true); });
     } else if (next === 'quality') void quality(request);
     else if (next === 'speed') {
-      for (let speed = .5; speed <= 4; speed += .25) option(rateLabel(speed), () => {
+      for (let speed = 4; speed >= .5; speed -= .5) option(rateLabel(speed), () => {
         try {
           video.playbackRate = speed;
           if (video.playbackRate !== speed) throw Error();
@@ -539,9 +540,14 @@ export function mountControls(player, video, site, theater, original) {
   for (const type of ['pointerdown', 'pointerup', 'click', 'dblclick', 'keydown', 'keyup', 'touchstart', 'touchend']) {
     listen(stage, type, event => event.stopPropagation());
   }
-  listen(stage, 'pointermove', event => { if (event.pointerType === 'mouse') wake(); });
+  listen(stage, 'keydown', event => { tabbing = event.key === 'Tab'; wake(); }, { capture: true });
+  listen(stage, 'pointerdown', () => { tabbing = false; });
+  listen(stage, 'pointermove', event => { if (event.pointerType === 'mouse') { tabbing = false; wake(); } });
+  listen(volume, 'input', wake);
+  listen(volume, 'pointerup', wake);
+  listen(volume, 'pointercancel', wake);
   listen(stage, 'focusin', wake);
-  listen(stage, 'focusout', wake);
+  listen(stage, 'focusout', () => { if (tabbing) wake(); });
   listen(window, 'mm-control-back', back);
   for (const type of ['play', 'pause', 'ended']) listen(video, type, event => { confirmAction(event); state(); wake(); });
   listen(video, 'ratechange', state);

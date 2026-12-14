@@ -294,7 +294,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
             {values.rate !== undefined && <>
               <Text className="text-lg text-osd">{t('player:playbackSpeed')}</Text>
               <View className="flex-row flex-wrap gap-3">
-                {rateSteps(levels.maximum).map(rate => <Action key={rate} overlay label={rate + '×'}
+                {rateSteps(levels.maximum).reverse().map(rate => <Action key={rate} overlay label={rate.toFixed(1) + '×'}
                   checked={values.rate === rate} press={() => { void levels.update({ rate }); }} />)}
               </View>
             </>}

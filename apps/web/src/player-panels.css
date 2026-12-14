@@ -64,6 +64,7 @@
 .choice-panel[open][data-player] .choice-list {
   padding: 8px 10px 10px; scrollbar-width: thin; scrollbar-color: #ffffff40 transparent;
 }
+.choice-panel[open][data-player=speed] .choice-list { padding-block: 7px; }
 .choice-panel[open][data-player] .choice-list button {
   min-height: var(--control-height); font-size: 14px; line-height: 1.35;
   padding: 6px 10px; border-radius: 8px; font-variant-numeric: tabular-nums;
@@ -118,7 +119,7 @@
 .player-drawer [data-group=queue] :is(ul,ol) { list-style: none; padding: 0; margin: 0; }
 .stage:has(.player-drawer[data-player-drawer=open]) { z-index: 10; }
 :is(.stage,.native-stage):has(.player-drawer[data-player-drawer=open]) .controls { opacity: 1; pointer-events: auto; }
-:is(.stage,.native-stage).inactive:not(:has(.player-drawer[data-player-drawer=open], :focus-visible)) .player-strip {
+:is(.stage,.native-stage).inactive:not(:has(.player-drawer[data-player-drawer=open],dialog[open])) .player-strip {
   opacity: 0; pointer-events: none;
 }
 .stage > .player-diagnostics, .native-stage > .player-diagnostics {

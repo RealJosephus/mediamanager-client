@@ -60,12 +60,12 @@ button svg { width: 23px; height: 23px; flex: none; }
 .heatmap path { fill: #ffffff3d; stroke: white; stroke-width: 1.15; vector-effect: non-scaling-stroke; }
 .playback-flash { position: absolute; inset: 0; margin: auto; width: clamp(44px, 11cqw, 100px); height: clamp(44px, 11cqw, 100px);
   display: grid; place-items: center; border-radius: 50%; pointer-events: none; color: white; background: #0009;
-  animation: flash 480ms ease-out both; }
+  animation: flash 800ms ease-in-out both; }
 .playback-flash svg { width: 65%; height: 65%; }
-@keyframes flash { 0%,28% { opacity: 1; } to { opacity: 0; } }
+@keyframes flash { 0%,38% { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion:no-preference) {
   .playback-flash { animation-name: flash, grow; }
-  @keyframes grow { from { transform: scale(.82); } to { transform: scale(1.16); } }
+  @keyframes grow { from { transform: scale(.88); } 38% { transform: scale(1); } to { transform: scale(1.12); } }
 }
 .track { position: absolute; inset: 20px 0; border-radius: 4px; background: #ffffff47; }
 .filled, .cached { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: inherit; background: #ffffff4d; }

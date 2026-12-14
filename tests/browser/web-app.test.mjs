@@ -71,7 +71,7 @@ test('gamepad wakes before activation, previews mirrored seeks, and keeps focus 
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   await page.addInitScript(attachController);
   await page.addInitScript(() => {
     const state = { title: 'Focus.mp4', time: 12, duration: 96, paused: false, ended: false };
@@ -254,7 +254,7 @@ test('local file controls stay on one row with distinct touch targets in both di
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   await page.goto('http://127.0.0.1:' + server.address().port);
   await page.locator('.mm-start-hub').waitFor();
   await page.getByLabel('Media files').setInputFiles({ name: 'Local.mp4', mimeType: 'video/mp4', buffer: Buffer.from('local') });
@@ -290,7 +290,7 @@ test('walks dropped directories across batches and preserves the queue after rej
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   await page.goto('http://127.0.0.1:' + server.address().port);
   await page.locator('.mm-start-hub').waitFor();
   await page.evaluate(() => {
@@ -345,7 +345,7 @@ test('opens local albums, releases object URLs and finds individual photos witho
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 360, height: 720 } });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 720 } });
   await page.addInitScript(attachController);
   await page.addInitScript(() => {
     const active = window.photoUrls = new Set();
@@ -476,7 +476,7 @@ test('plays an extensionless stream from the start hub while keeping its query o
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ serviceWorkers: 'block' });
+  const page = await browser.newPage({ locale: 'en-US', serviceWorkers: 'block' });
   const media = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x90:r=8:d=16',
     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=16', '-c:v', 'libvpx', '-threads', '1', '-c:a', 'libopus', '-f', 'webm', '-']);
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -525,7 +525,7 @@ test('previews played video frames without seeking or opening another media sour
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   const requests = [];
   page.on('request', r => {
     if (r.resourceType() === 'media' || new URL(r.url()).pathname.startsWith('/engine/')) requests.push(r.url());
@@ -645,7 +645,7 @@ test('native direct playback switches only confirmed manifest tracks and retains
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   await page.addInitScript(() => {
     let selectedIndex = 0;
     window.commands = [];
@@ -684,7 +684,7 @@ test('navigates chapters and unchaptered recordings from the native seek bar', a
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ hasTouch: true });
+  const page = await browser.newPage({ locale: 'en-US', hasTouch: true });
   await page.addInitScript(() => {
     window.clockState = { time: 12, duration: 96, trackRevision: 1 };
     window.seeks = [];
@@ -782,7 +782,7 @@ test('desktop transport keys respect editing, focus, delayed clocks, live media 
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   await page.addInitScript(() => {
     window.transport = { title: 'Steps.mp4', time: 12, duration: 96, paused: true, ended: false, trackRevision: 7 };
     window.keys = [];
@@ -857,7 +857,7 @@ test('touching hidden web and native controls reveals them before a second tap p
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 402, height: 874 }, hasTouch: true });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 402, height: 874 }, hasTouch: true });
   await page.addInitScript(() => {
     let paused = false;
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
@@ -900,6 +900,19 @@ test('touching hidden web and native controls reveals them before a second tap p
       }), true);
       await page.evaluate(() => { window.keepControlsVisible = false; });
       await page.locator(stage + '.inactive').waitFor();
+      await page.touchscreen.tap(200, 320);
+      const settings = page.locator('[data-panel=settings]');
+      await settings.tap();
+      await page.locator('[data-player-drawer=open]').waitFor();
+      await page.clock.fastForward(4800);
+      assert.equal(await page.locator(stage + '.inactive').count(), 0);
+      await page.keyboard.press('Escape');
+      await page.locator('[data-player-drawer=open]').waitFor({ state: 'detached' });
+      assert.ok(await settings.evaluate(node => document.activeElement === node));
+      await page.clock.fastForward(3200);
+      await page.locator(stage + '.inactive').waitFor({ timeout: 2500 });
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.controls')).opacity === '0' &&
+        getComputedStyle(document.querySelector('.player-strip')).opacity === '0', null, { timeout: 2500 });
     }
   }
 });
@@ -907,7 +920,7 @@ test('touching hidden web and native controls reveals them before a second tap p
 test('native web video orientation follows the active video even before a DOM fullscreen event', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 354, height: 780 } });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 354, height: 780 } });
   const media = viewportMedia((tab, script) => page.evaluate(script));
   await page.addScriptTag({ content: media.initialization });
   await page.setContent('<video></video><video></video>');
@@ -1006,11 +1019,14 @@ test('a paused software picture follows rotation and keeps plain captions above 
     const speeds = page.getByRole('listbox', { name: 'Playback speed' });
     const speedBox = await speeds.locator('..').boundingBox();
     assert.ok(speedBox.width === 172 && speedBox.height <= 368 && speedBox.x >= 14 && speedBox.x + speedBox.width <= width - 14);
+    assert.equal(await speeds.getByRole('option').count(), 8);
     assert.equal(await speeds.getByRole('option', { selected: true }).textContent(), '1.0x');
     await page.keyboard.press('End');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), '0.5x');
+    await page.keyboard.press('Home');
     assert.equal(await page.evaluate(() => document.activeElement.textContent), '4.0x');
-    await page.keyboard.press('ArrowUp');
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), '3.75x');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), '3.5x');
     await page.keyboard.press('Escape');
     await speeds.waitFor({ state: 'detached' });
   }
@@ -1057,7 +1073,7 @@ test('disambiguates touch playback, lock, immersion and window gestures on a pho
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 400, height: 800 }, hasTouch: true });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 400, height: 800 }, hasTouch: true });
   await page.addInitScript(() => {
     window.movie = { title: 'Panorama.mkv', trackRevision: 1, duration: 900, time: 120, paused: false, ended: false,
       displayAspect: 1.7778, levels: { rate: 1.25, volume: 20, muted: false } };
@@ -1183,7 +1199,7 @@ test('switches native tracks by kind and discards late results after reopening t
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 720 } });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 720 } });
   await page.addInitScript(() => {
     window.trackRevision = 1;
     window.trackRequests = [];
@@ -1477,7 +1493,7 @@ test('offers system Picture in Picture only when the current native movie suppor
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   await page.addInitScript(() => {
     window.pipAvailable = false;
     window.pipStarts = 0;
@@ -1507,7 +1523,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true, deviceScaleFactor: 2 });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 720 }, hasTouch: true, deviceScaleFactor: 2 });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 54, left: 8, right: 12, bottom: 30 } });
   await page.addInitScript(attachController);
@@ -1754,7 +1770,7 @@ test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through th
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const fixtures = [
@@ -1820,7 +1836,7 @@ test('positions bitmap and styled subtitles inside an anamorphic software pictur
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   await page.goto('http://127.0.0.1:' + server.address().port);
   await page.getByLabel('Media folder').setInputFiles(directory);
   await page.getByRole('button', { name: 'Start playback' }).click();
@@ -1867,7 +1883,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const context = await browser.newContext(), page = await context.newPage();
+  const context = await browser.newContext({ locale: 'en-US' }), page = await context.newPage();
   const errors = [], fetched = new Set();
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', message => { if (['error', 'warning'].includes(message.type())) t.diagnostic(message.text()); });
@@ -2198,7 +2214,7 @@ test('preserves direct playback while opening companion audio and unlisted track
   execFileSync('ffmpeg', ['-loglevel', 'error', '-i', movie, '-map', '0:a:1', '-c:a', 'flac', join(work, 'Languages.ja.flac')]);
   execFileSync('ffmpeg', ['-loglevel', 'error', '-i', movie, '-map', '0:v:0', '-c', 'copy', '-f', 'matroska', join(work, 'Languages.silent.mka')]);
   const browser = await chromium.launch(); t.after(() => browser.close());
-  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
   const page = await context.newPage();
   await page.addInitScript(() => {
     // Exercise browsers that can play the container but do not expose its audio track list.
@@ -2303,7 +2319,7 @@ test('opens local media online and offline and loads the pinned engine only for 
     '-t', '6', '-c:v', 'libvpx', '-threads', '1', '-g', '12', '-c:a', 'libopus', '-flags:v', '+bitexact', '-fflags', '+bitexact', direct]);
   execFileSync('ffmpeg', ['-loglevel', 'error', '-i', direct, '-map', '0:v', '-an', '-c', 'copy', '-fflags', '+bitexact', remux]);
   const browser = await chromium.launch(); t.after(() => browser.close());
-  const context = await browser.newContext(), page = await context.newPage();
+  const context = await browser.newContext({ locale: 'en-US' }), page = await context.newPage();
   const errors = [], engineAssets = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
@@ -2355,11 +2371,11 @@ test('opens local media online and offline and loads the pinned engine only for 
     await checkStats('Tier 1 · Browser media element');
     await page.evaluate(() => document.activeElement.blur());
     await page.keyboard.press(']');
-    await page.waitForFunction(() => document.querySelector('video').playbackRate === 1.25);
+    await page.waitForFunction(() => document.querySelector('video').playbackRate === 1.5);
     await page.keyboard.down('Space');
-    await page.waitForFunction(() => document.querySelector('video').playbackRate === 2.5);
+    await page.waitForFunction(() => document.querySelector('video').playbackRate === 3);
     await page.keyboard.up('Space');
-    await page.waitForFunction(() => document.querySelector('video').playbackRate === 1.25 && !document.querySelector('video').paused);
+    await page.waitForFunction(() => document.querySelector('video').playbackRate === 1.5 && !document.querySelector('video').paused);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('m');
     await page.waitForFunction(() => document.querySelector('video').muted && document.querySelector('video').volume === 0.95);
@@ -2536,8 +2552,8 @@ test('opens local media online and offline and loads the pinned engine only for 
   await page.getByRole('option', { name: '4.0x', exact: true }).click();
   await page.waitForFunction(() => AVPlayer.Instances.length === 2 && AVPlayer.Instances.every(player => player.getPlaybackRate() === 4));
   await hybridSpeed.click();
-  await page.getByRole('option', { name: '1.25x', exact: true }).click();
-  await page.waitForFunction(() => AVPlayer.Instances.length === 2 && AVPlayer.Instances.every(player => player.getPlaybackRate() === 1.25));
+  await page.getByRole('option', { name: '1.5x', exact: true }).click();
+  await page.waitForFunction(() => AVPlayer.Instances.length === 2 && AVPlayer.Instances.every(player => player.getPlaybackRate() === 1.5));
   await page.getByRole('button', { name: 'Mute', exact: true }).hover();
   await page.getByRole('slider', { name: 'Player volume' }).press('ArrowDown');
   await page.waitForFunction(() => AVPlayer.Instances.find(p => p.getAudioOutputNode()).getVolume() === 0.95);
@@ -2971,7 +2987,7 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, isMobile: true });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, isMobile: true });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
@@ -3153,7 +3169,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     ['source-youtube', 'https://www.youtube.com/watch?v=XYZ01234567', 'movie_player'],
     ['source-youtube', 'https://m.youtube.com/shorts/XYZ01234567', 'player-container-id'],
   ]) {
-    const page = await browser.newPage({ viewport: { width: 720, height: 480 }, hasTouch: true });
+    const page = await browser.newPage({ locale: 'en-US', viewport: { width: 720, height: 480 }, hasTouch: true });
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(4500);
@@ -3244,6 +3260,9 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await level.press('ArrowDown');
     assert.equal(await page.evaluate(() => movie.volume), .99);
     await button('Playback speed').click();
+    assert.equal(await layer.locator('.items button').count(), 8);
+    assert.equal(await layer.locator('.items button').first().textContent(), '4.0x');
+    assert.equal(await layer.locator('.items button').last().textContent(), '0.5x');
     await button('1.5x').click();
     await button('Play').click();
     await layer.locator('.playback-flash').waitFor();
