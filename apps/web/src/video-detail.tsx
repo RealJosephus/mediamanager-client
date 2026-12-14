@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
-import { formatPlaybackTime } from '@mediamanager/i18n';
+import { diagnosticValue, formatPlaybackTime } from '@mediamanager/i18n';
 import { displayTrack, editionFor, finishTime, mediaBadges, resolveVideoStep, resumeAt, useExtra,
   useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import type { SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
@@ -217,7 +217,7 @@ export function TechnicalInfo({ movie, source }: { movie: LibraryMovie; source: 
   const edition = editionFor(movie);
   if (!edition) return null;
   const info = [edition.container?.toUpperCase(), edition.videoCodec?.toUpperCase(),
-    edition.width && edition.height && edition.width + ' × ' + edition.height, edition.dynamicRange,
+    edition.width && edition.height && edition.width + ' × ' + edition.height, diagnosticValue('color', edition.dynamicRange),
     edition.bitrate && (edition.bitrate / 1000000).toFixed(1) + ' Mbps'].filter(Boolean).join(' · ');
   if (!info && !edition.tracks?.length) return null;
   const content = <div className="media-info">

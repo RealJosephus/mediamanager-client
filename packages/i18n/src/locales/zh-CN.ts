@@ -4,6 +4,7 @@ import catalog from '../zh-CN/catalog.json' with { type: 'json' };
 import common from '../zh-CN/common.json' with { type: 'json' };
 import contracts from '../zh-CN/contracts.json' with { type: 'json' };
 import danmaku from '../zh-CN/danmaku.json' with { type: 'json' };
+import diagnostics from '../zh-CN/diagnostics.json' with { type: 'json' };
 import errors from '../zh-CN/errors.json' with { type: 'json' };
 import extensions from '../zh-CN/extensions.json' with { type: 'json' };
 import fields from '../zh-CN/fields.json' with { type: 'json' };
@@ -14,4 +15,4 @@ import reader from '../zh-CN/reader.json' with { type: 'json' };
 import vr from '../zh-CN/vr.json' with { type: 'json' };
 import workspace from '../zh-CN/workspace.json' with { type: 'json' };
 
-export default { admin, catalog, common, contracts, danmaku, errors, extensions, fields, home, library, player, reader, vr, workspace } satisfies typeof english;
+export default { admin, catalog, common, contracts, danmaku, diagnostics, errors, extensions, fields, home, library, player, reader, vr, workspace } satisfies typeof english;

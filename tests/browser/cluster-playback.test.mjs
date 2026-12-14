@@ -259,7 +259,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await metric.waitFor();
   assert.ok(Number(await metric.textContent()) > 0);
   if (external) {
-    assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream delivery' }).locator('+ dd').textContent(), 'client-proxy');
+    assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream delivery' }).locator('+ dd').textContent(), 'External proxy · client-proxy');
     assert.equal(tickets.size, 2);
     assert.equal(profileChecks.length, 2);
   }
@@ -274,7 +274,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     await outputTone(page, 480);
     await toggleStats(page);
     assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream fallback' }).locator('+ dd').textContent(), 'External proxy authorization unavailable');
-    assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream delivery' }).locator('+ dd').textContent(), 'server');
+    assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream delivery' }).locator('+ dd').textContent(), 'Stream through server · server');
     assert.equal(issuerRequests, 3);
     assert.equal(streamRequests, previousReads);
     await page.getByRole('button', { name: 'Stop playback', exact: true }).click();

@@ -166,10 +166,9 @@ pub struct PlaybackStatistics {
     pub transfer: Option<String>,
     #[cfg(target_os = "android")]
     pub rotation: Option<i32>,
-    #[cfg(target_os = "android")]
     pub color_matrix: Option<String>,
-    #[cfg(target_os = "android")]
     pub color_levels: Option<String>,
+    pub color_primaries: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub display_aspect: Option<f64>,
@@ -916,10 +915,9 @@ impl<S> NativePlayer<S> {
             rotation: self
                 .property(c"video-params/rotate")
                 .and_then(|v| v.parse().ok()),
-            #[cfg(target_os = "android")]
             color_matrix: self.property(c"video-params/colormatrix"),
-            #[cfg(target_os = "android")]
             color_levels: self.property(c"video-params/colorlevels"),
+            color_primaries: self.property(c"video-params/primaries"),
             width: self.property(c"width").and_then(|v| v.parse().ok()),
             height: self.property(c"height").and_then(|v| v.parse().ok()),
             display_aspect: self

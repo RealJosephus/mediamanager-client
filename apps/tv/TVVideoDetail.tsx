@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Image, Linking, Modal, Pressable, type PressableInstance, ScrollView, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';
-import { formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
+import { diagnosticValue, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { displayTrack, editionFor, finishTime, mediaBadges, resumeAt, useExtra, useVideoPreferences,
   useWatchHistory, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
@@ -195,7 +195,7 @@ function Sources({ item, props }: { item: Item; props: Common }) {
 function Controls({ props, inline }: { props: Common & MovieProps; inline: boolean }) {
   const { movie, busy } = props, t = useMessages();
   const version = editionFor(movie), info = [version?.container?.toUpperCase(), version?.videoCodec?.toUpperCase(),
-    version?.width && version.height && version.width + ' × ' + version.height, version?.dynamicRange,
+    version?.width && version.height && version.width + ' × ' + version.height, diagnosticValue('color', version?.dynamicRange),
     version?.bitrate && (version.bitrate / 1000000).toFixed(1) + ' Mbps'].filter(Boolean).join(' · ');
   const [manual, choose] = useState<Preselection>({}), [technical, explain] = useState(false);
   const values = { ...preferredTracks(version?.tracks, props.trackPreferences, manual.audio), ...manual };

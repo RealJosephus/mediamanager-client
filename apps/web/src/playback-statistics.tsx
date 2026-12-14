@@ -1,4 +1,4 @@
-import { message as localText } from '@mediamanager/i18n';
+import { diagnosticValue, message as localText } from '@mediamanager/i18n';
 import { createPortal } from 'react-dom';
 import { usePanelStage, usePlayerAction } from './player-panels';
 import { SettingSwitch } from './selection-controls';
@@ -14,6 +14,10 @@ export interface PlaybackStatistics {
   context?: string;
   headsetCompute?: string;
   hardwareDecoder?: string;
+  transfer?: string;
+  colorMatrix?: string;
+  colorLevels?: string;
+  colorPrimaries?: string;
   width?: number;
   height?: number;
   frames?: number;
@@ -57,15 +61,21 @@ export function StatisticsPanel({ read, source, stream }: { read: () => Playback
   const rows: [string, string | number | undefined][] = stats ? [
     [localText('player:slot'), stream?.slotId], [localText('player:mediaSource'), stream?.mediaSourceId],
     [t('library:quality'), stream?.quality], [localText('player:rendition'), stream?.rendition],
-    [t('player:source'), source ?? t('player:localFile')], [t('player:pipeline'), stats.pipeline], [t('player:fallbackReason'), stats.fallback], [t('player:mediaType'), stats.mediaType],
-    [t('player:videoCodec'), stats.videoCodec], [t('player:gpuContext'), stats.context], [t('player:hardwareDecoder'), stats.hardwareDecoder],
+    [t('player:source'), source ?? t('player:localFile')], [t('player:pipeline'), stats.pipeline],
+    [t('player:fallbackReason'), diagnosticValue('fallback', stats.fallback)], [t('player:mediaType'), stats.mediaType],
+    [t('player:videoCodec'), stats.videoCodec], [t('player:gpuContext'), stats.context],
+    [t('player:hardwareDecoder'), diagnosticValue('decoder', stats.hardwareDecoder)],
+    [t('diagnostics:outputTransfer'), diagnosticValue('color', stats.transfer)],
+    [t('diagnostics:space'), diagnosticValue('color', stats.colorMatrix)],
+    [t('diagnostics:range'), diagnosticValue('color', stats.colorLevels)],
+    [t('diagnostics:primaries'), diagnosticValue('color', stats.colorPrimaries)],
     [t('player:headsetCompute'), stats.headsetCompute],
     [localText('player:codec'), stats.audioCodec], [localText('player:audioOutput'), stats.audioOutput], [localText('player:audioFormat'), stats.audioFormat],
     [t('player:dimensions'), stats.width && stats.height ? `${stats.width} × ${stats.height}` : undefined],
     [t('player:renderedFrames'), stats.frames], [t('player:droppedFrames'), stats.dropped], [t('player:audioTrack'), stats.audioTrack],
     [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + stats.syncErrorMs.toFixed(2) })],
-    [localText('player:delivery'), stats.streamStripStats?.deliveryMode],
-    [localText('player:fallback'), stats.streamStripStats?.fallbackReason],
+    [localText('player:delivery'), diagnosticValue('delivery', stats.streamStripStats?.deliveryMode)],
+    [localText('player:fallback'), diagnosticValue('fallback', stats.streamStripStats?.fallbackReason)],
     [localText('player:strippedBytes'), stats.streamStripStats?.strippedBytes],
     [localText('player:receivedBytes'), stats.streamStripStats?.retainedBytes],
     [localText('player:strippedTracks'), stats.streamStripStats?.strippedTracks],

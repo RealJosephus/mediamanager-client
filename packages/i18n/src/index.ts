@@ -449,6 +449,7 @@ const serverContractMap: Readonly<Record<MappedContract, Readonly<Record<string,
     'read-only': 'admin:contract_vfsReadOnly',
   },
   deliveryMode: {
+    'client-proxy': 'diagnostics:clientProxy',
     server: 'admin:contract_deliveryServer',
     'proxy-via-server': 'admin:contract_deliveryProxyViaServer',
     'redirect-proxy': 'admin:contract_deliveryRedirectProxy',
@@ -536,6 +537,32 @@ export function serverSchemaText(key: string, fallback: string, args?: Readonly<
     return term.startsWith('json/') ? name + ' (JSON)' : message('contracts:readOnly', { name });
   }
   return contractText(term, fallback);
+}
+
+const diagnosticTerms = {
+  decoder: { no: 'software', software: 'software', hardware: 'hardware', unavailable: 'noHardware' },
+  color: { tv: 'limited', limited: 'limited', pc: 'full', full: 'full', unknown: 'unknown', linear: 'linear',
+    SDR: 'standard', HDR: 'high', sdr: 'standard', hdr: 'high' },
+  fallback: {
+    'External proxy authorization unavailable': 'missingProxy',
+    'External proxy unavailable during a range read': 'proxyRead',
+    'Preferred stream route unavailable during a range read': 'routeRead',
+    'Matroska windows unavailable': 'missingWindows',
+    'Matroska decoder fallback': 'decoderFallback',
+    'decoder error': 'decoderError',
+    'unsupported codec': 'support',
+  },
+} as const satisfies Record<string, Record<string, Exclude<keyof typeof english.diagnostics, 'channels'>>>;
+
+export function diagnosticValue(kind: keyof typeof diagnosticTerms | 'delivery', raw: string | null | undefined) {
+  if (!raw) return;
+  if (kind === 'delivery') {
+    const text = translateServerContractTerm('deliveryMode', raw);
+    return text === raw ? raw : text + ' · ' + raw;
+  }
+  const table: Readonly<Record<string, Exclude<keyof typeof english.diagnostics, 'channels'>>> = diagnosticTerms[kind];
+  if (!Object.hasOwn(table, raw)) return raw;
+  return message(`diagnostics:${table[raw]!}`);
 }
 
 export function adminActionMessage(result: { message: string; messageCode?: string }): string {

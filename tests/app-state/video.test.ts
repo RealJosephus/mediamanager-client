@@ -1,7 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import { displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryMovie } from '../../packages/app-state/src/library.ts';
+
+test('technical details localize ISO languages while keeping track names and transport identifiers intact', async t => {
+  const original = i18n.language;
+  t.after(async () => { await i18n.changeLanguage(original); });
+  await applyLocaleEnvironment({ uiLocale: 'de-DE' });
+  assert.equal(displayTrack({ kind: 'audio', index: 2, language: 'fre', codec: 'aac', channels: 6 }), 'Französisch · AAC · 6 Kanäle');
+  assert.equal(displayTrack({ kind: 'subtitle', index: 4, title: 'Editorial {cut}', language: 'ja' }), 'Editorial {cut} · Japanisch');
+  assert.equal(diagnosticValue('decoder', 'no'), 'Softwaredekodierung');
+  assert.equal(diagnosticValue('color', 'limited'), 'Begrenzt');
+  assert.equal(diagnosticValue('color', 'bt.2020'), 'bt.2020');
+  assert.equal(diagnosticValue('delivery', 'client-proxy'), 'Externer Proxy · client-proxy');
+});
 
 const feature: LibraryMovie = { id: 'film', slotId: 'owner', versionId: 'edition', type: 'movie', title: 'Feature',
   overview: '', position: 0, duration: 300, chapters: [], versions: [{ id: 'edition', name: 'Festival', position: 0, duration: 300,

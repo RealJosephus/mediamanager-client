@@ -10,7 +10,7 @@ import { nativeRenditions, qualityMenu, retainVideoQuality, separateVideoRenditi
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
-import { formatPlaybackTime } from '@mediamanager/i18n';
+import { diagnosticValue, formatPlaybackTime } from '@mediamanager/i18n';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
@@ -76,6 +76,7 @@ export interface PlaybackState {
   outputNotice?: string;
   statistics?: { output?: string; hardwareDecoder?: string; videoCodec?: string; context?: string; mediaType?: string;
     audioCodec?: string; audioOutput?: string; audioFormat?: string;
+    colorMatrix?: string; colorLevels?: string; colorPrimaries?: string;
     width?: number; height?: number; sourceFps?: number; dropped?: number; transfer?: string };
 }
 export interface NetworkPlayback {
@@ -720,15 +721,18 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text>
         </View> : null}
         {statistics && state?.statistics ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
-          {[state.statistics.output, state.statistics.context, state.statistics.hardwareDecoder, state.statistics.mediaType,
-            state.statistics.videoCodec, state.statistics.transfer, state.statistics.audioCodec, state.statistics.audioOutput, state.statistics.audioFormat,
+          {[state.statistics.output, state.statistics.context, diagnosticValue('decoder', state.statistics.hardwareDecoder), state.statistics.mediaType,
+            state.statistics.videoCodec, diagnosticValue('color', state.statistics.transfer), state.statistics.colorMatrix,
+            diagnosticValue('color', state.statistics.colorLevels), state.statistics.colorPrimaries,
+            state.statistics.audioCodec, state.statistics.audioOutput, state.statistics.audioFormat,
             state.statistics.width && state.statistics.height ? state.statistics.width + ' × ' + state.statistics.height : undefined,
             state.statistics.sourceFps ? Number(state.statistics.sourceFps.toFixed(3)) + ' fps' : undefined,
             state.statistics.dropped != null ? t('player:droppedFrames') + ' ' + state.statistics.dropped : undefined].filter(Boolean).join(" · ")}
         </Text> : null}
         {statistics && network && <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
           {[network.stream.slotId, network.stream.mediaSourceId, network.stream.selectedQualityId, renditions?.current().label,
-            network.stream.streamStripStats?.deliveryMode, network.stream.streamStripStats?.fallbackReason].filter(Boolean).join(" · ")}
+            diagnosticValue('delivery', network.stream.streamStripStats?.deliveryMode),
+            diagnosticValue('fallback', network.stream.streamStripStats?.fallbackReason)].filter(Boolean).join(" · ")}
         </Text>}
         {statistics && formattedNotice ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">{formattedNotice}</Text> : null}
         {filterControls}

@@ -1,5 +1,6 @@
 import type { SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
+import { mediaLanguageName, message } from '@mediamanager/i18n';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedSourceRef } from './library.ts';
 import { usePreference, type PreferenceStore } from './preferences.ts';
 
@@ -36,8 +37,13 @@ export function editionFor(movie: LibraryMovie) {
   return movie.versions.find(version => version.id === movie.versionId);
 }
 export function displayTrack(track: SourceTrackSummary) {
-  return track.title || [track.language, track.codec?.toUpperCase(), track.channels && track.channels + 'ch'].filter(Boolean).join(' · ')
-    || '#' + String(track.index);
+  const language = mediaLanguageName(track.language);
+  const title = track.title?.trim();
+  if (title && title.toLowerCase() !== track.language?.trim().toLowerCase()) {
+    return !language || title.toLowerCase().includes(language.toLowerCase()) ? title : title + ' · ' + language;
+  }
+  return [language, track.codec?.toUpperCase(), track.channels && message('diagnostics:channels', { count: track.channels })]
+    .filter(Boolean).join(' · ') || message('player:numberedTrack', { number: track.index });
 }
 export function mediaBadges(edition?: SourceMediaVersion) {
   if (!edition) return [];
