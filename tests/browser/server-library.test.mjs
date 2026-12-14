@@ -970,6 +970,25 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+
+  // The same manifest can be opened without any library session. Select the
+  // second rendition through the direct URL flow and check decoded audio and video.
+  await page.goto(player);
+  await page.locator('.mm-start-hub').getByRole('button', { name: 'Open stream URL' }).click();
+  await page.getByLabel('HTTP or HTTPS stream URL').fill(api + '/media/videos/' + itemId + '/master.' +
+    (dash ? 'mpd' : 'm3u8') + '?ApiKey=' + token);
+  await page.getByRole('button', { name: 'Play stream' }).click();
+  await pause.waitFor();
+  await waitWidth(dash ? 96 : 128);
+  await openPanel(page, 'quality');
+  await chooseTrack(quality, target);
+  await quality.getByRole('button', { name: target }).waitFor();
+  await waitWidth(dash ? 128 : 96);
+  await outputTone(page, 960);
+  assert.equal(await page.evaluate(() => window.AVPlayer.Instances.length), 1);
+  assert.equal(negotiations, 2);
+  await closePanel(page);
+  await page.getByRole('button', { name: 'Stop playback' }).click();
 });
 
 test('loads external SRT and ASS server subtitles lazily and reports their stream index', { timeout: 90000 }, async t => {

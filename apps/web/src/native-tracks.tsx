@@ -1,10 +1,53 @@
 import { mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
+import { nativeRenditions, type NativeManifest } from '@mediamanager/app-state/renditions';
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
 import { ChoiceMenu } from './selection-controls';
 import { TrackDelayField } from './playback-tracks';
+import { DirectQuality } from './playback-quality';
+
+/** Reuse the open decoder and its track IDs. A clock refresh or an audio-track
+ * change must not reset a manually selected video rendition to automatic. */
+export function NativeDirectQuality({ revision, manifest, clock }: {
+  revision: number; manifest: NativeManifest;
+  clock: { paused: boolean; ended: boolean; duration: number; time: number };
+}) {
+  const current = useRef(clock);
+  const [controller, setController] = useState<ReturnType<typeof nativeRenditions>>();
+  useEffect(() => { current.current = clock; }, [clock]);
+  useEffect(() => {
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
+    async function read() {
+      const list = await invoke<PlaybackTracks>('playback_tracks');
+      return !signal.aborted && list.revision === revision ? list.manifest : undefined;
+    }
+    const adaptive = nativeRenditions(manifest, revision, signal, async (version, id) => {
+      await invoke('select_rendition', { revision: version, id });
+      return read();
+    });
+    setController(adaptive);
+    if (!adaptive) return;
+    let timer: ReturnType<typeof setTimeout>;
+    async function sample() {
+      try {
+        if (current.current.paused || current.current.ended || adaptive!.controls.selected() !== 'abr') return;
+        const observation = await read(), state = current.current;
+        if (!observation || state.paused || state.ended || adaptive!.controls.selected() !== 'abr') return;
+        if (!(state.duration > 0) || state.duration - state.time > observation.bufferedSeconds + 0.5) {
+          await adaptive!.sample(observation);
+        }
+      } catch {
+        // A missing decoder sample leaves the last confirmed track playing.
+      } finally { if (!signal.aborted) timer = setTimeout(sample, 1000); }
+    }
+    timer = setTimeout(sample, 1000);
+    return () => { lifetime.abort(); clearTimeout(timer); };
+  }, [revision]);
+  return controller ? <DirectQuality renditions={controller.controls} /> : null;
+}
 
 export function NativeTrackMenus({ revision, media, onRead }: {
   revision: number; media?: PlaybackTracks; onRead(list: PlaybackTracks): void;

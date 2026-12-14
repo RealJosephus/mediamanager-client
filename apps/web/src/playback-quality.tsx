@@ -1,6 +1,7 @@
 import type { QualityOption } from '@mediamanager/plugin-sdk';
 import { qualityMenu, type Renditions } from '@mediamanager/app-state/renditions';
 import { useMessages } from '@mediamanager/i18n/react';
+import { useEffect, useRef, useState } from 'react';
 import { ChoiceMenu } from './selection-controls';
 
 export function qualityLabel(entry: QualityOption, t: ReturnType<typeof useMessages>) {
@@ -13,7 +14,7 @@ export function PlaybackQuality({ options, selected, renditions, disabled, selec
   selected: string;
   renditions?: Renditions;
   disabled?: boolean;
-  select(entry: QualityOption): void;
+  select?(entry: QualityOption): void;
   selectLocal?(id: string): void;
 }) {
   const t = useMessages();
@@ -31,7 +32,30 @@ export function PlaybackQuality({ options, selected, renditions, disabled, selec
             return;
           }
           const chosen = options.find(entry => 'source:' + entry.id === id);
-          if (chosen) select(chosen);
+          if (chosen) select?.(chosen);
         }} />}
   </fieldset>;
+}
+
+export function DirectQuality({ renditions }: { renditions: Renditions }) {
+  const t = useMessages();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const active = useRef<Renditions | undefined>(renditions);
+  useEffect(() => {
+    active.current = renditions;
+    setBusy(false); setError(false);
+    return () => { active.current = undefined; };
+  }, [renditions]);
+  async function select(id: string) {
+    if (busy) return;
+    setBusy(true); setError(false);
+    try { await renditions.select(id); }
+    catch { if (active.current === renditions) setError(true); }
+    finally { if (active.current === renditions) setBusy(false); }
+  }
+  return <>
+    <PlaybackQuality options={[]} selected="" renditions={renditions} selectLocal={select} disabled={busy} />
+    {error && <p role="alert">{t('library:trackError')}</p>}
+  </>;
 }

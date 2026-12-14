@@ -17,6 +17,7 @@ import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
+import { DirectQuality } from './playback-quality';
 import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
@@ -371,6 +372,7 @@ function PlayerApp() {
         <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
           <div className="surface" ref={surface} />
           <PlayerPanels stage={stage} wake={wake} title={activeMediaName ?? ''} chapters={session.current?.chapters}
+            quality={phase === 'playing' && session.current?.renditions && <DirectQuality renditions={session.current.renditions} />}
             time={state.time} seek={phase === 'playing' && state.duration > 0 ? seconds => {
               void session.current?.seek(seconds).catch(reason => setError(String(reason)));
             } : undefined}

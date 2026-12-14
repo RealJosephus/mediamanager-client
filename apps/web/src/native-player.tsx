@@ -22,7 +22,7 @@ import { useLocalPhotos } from './local-photos';
 import { ServerLibrary } from './server-library';
 import { BrandScopeCapsule, FileActions, NetworkStreamModal, ShellActionsProvider } from './shell-bar';
 import { HeadsetOptions } from './headset-options';
-import { NativeTrackMenus } from './native-tracks';
+import { NativeDirectQuality, NativeTrackMenus } from './native-tracks';
 import { nativeWorkspaces, type WorkspaceCatalog } from './native-workspace';
 import { WorkspaceMenu, WorkspaceStage } from './workspace-stage';
 import type { PlaybackTracks } from '../../tauri/playback/tracks';
@@ -246,6 +246,7 @@ export function NativePlayerApp() {
   {!reading && (download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} files={files} chapters={media?.chapters}
+      quality={media?.manifest && <NativeDirectQuality key={media.revision} manifest={media.manifest} revision={media.revision} clock={state} />}
       time={state.time} seek={state.seekable !== false && state.duration > 0 ? seconds => void command('seek', { seconds }) : undefined}
       tracks={state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
         media={media} onRead={setTrackList} /> : null}

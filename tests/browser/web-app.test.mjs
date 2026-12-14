@@ -427,6 +427,45 @@ test('previews played video frames without seeking or opening another media sour
   }
 });
 
+test('native direct playback switches only confirmed manifest tracks and retains a manual choice across polls', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    let selectedIndex = 0;
+    window.commands = [];
+    const variants = [{ id: 21, height: 720, bandwidth: 2400000 }, { id: 43, height: 360, bandwidth: 500000 }];
+    window.__TAURI_INTERNALS__ = { invoke: async (name, args) => {
+      if (name === 'playback_status') return { title: 'Direct', time: 12, duration: 96, trackRevision: 75, paused: true, ended: false };
+      if (name === 'playback_tracks') return { revision: 75, tracks: [], chapters: [],
+        manifest: { variants, selectedIndex, bitsPerSecond: 10000000, bufferedSeconds: 30, stalled: false } };
+      if (name === 'select_rendition') {
+        window.commands.push(args);
+        if (window.commands.length > 1) selectedIndex = variants.findIndex(variant => variant.id === args.id);
+        return;
+      }
+      throw Error('Unexpected native command ' + name);
+    } };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  await openPanel(page, 'quality');
+  const group = page.getByRole('group', { name: 'Quality' });
+  await chooseTrack(group, '360p · 500 kbps');
+  await page.getByRole('alert').filter({ hasText: 'The selected track could not be updated.' }).waitFor();
+  await group.getByRole('button', { name: /Auto \(ABR\)/ }).waitFor();
+  await chooseTrack(group, '360p · 500 kbps');
+  await group.getByRole('button', { name: /360p/ }).waitFor();
+  await closePanel(page);
+  await openPanel(page, 'quality');
+  await group.getByRole('button', { name: /360p/ }).waitFor();
+  await chooseTrack(group, 'Auto (ABR)');
+  await group.getByRole('button', { name: /Auto \(ABR\)/ }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.commands), [{ revision: 75, id: 43 }, { revision: 75, id: 43 }]);
+});
+
 test('navigates chapters and unchaptered recordings from the native seek bar', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
