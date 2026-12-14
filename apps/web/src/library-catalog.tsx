@@ -22,8 +22,9 @@ const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 const sizes = ['large', 'medium', 'small'] as const;
 const localIcons = { videos: 'film', songs: 'music', books: 'book-open', photos: 'photo' } as const;
 
-export function CatalogScreen({ route, home, actions, pinned, back, foreground }: {
+export function CatalogScreen({ route, home, actions, pinned, back, foreground, visitFolder }: {
   foreground: boolean;
+  visitFolder?(next: import('@mediamanager/app-state/catalog').LibraryRoute): void;
   route: CatalogRoute; home: LibraryHome; actions: CatalogActions; pinned: boolean; back(): void;
 }) {
   const t = useMessages(), search = route.type === 'search';
@@ -61,7 +62,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground }
   }
   const activeGroup = group && groups.includes(group) ? group : undefined;
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
-    text: link ? undefined : term, limit: 48, letter, sourceIds: link ? [] : search ? scope.selected : undefined }, foreground);
+    text: link ? undefined : term, limit: 48, letter, sourceIds: link ? [] : search ? scope.selected : undefined }, foreground, visitFolder);
   const offlineKey = JSON.stringify(local && foreground ? actions.offline?.slots ?? [] : []);
   const [stored, setStored] = useState<{ key: string; items: DownloadItem[]; failed: string[] }>();
   const [attempt, retryLocal] = useState(0);
@@ -161,6 +162,12 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground }
     <div className="catalog-heading">
       <button onClick={back} aria-label={t('library:musicBack')}><Icon name="back" /></button><h1 dir="auto">{title}</h1>
     </div>
+    {!!pages.parents.length && visitFolder && <nav aria-label={t('catalog:folderPath')} className="folder-path">
+      {pages.parents.map((parent, i) => <span key={i}>
+        <button onClick={() => visitFolder(parent)} dir="auto">{parent.title}</button><Icon name="chevron-right" size={14} />
+      </span>)}
+      <bdi aria-current="page">{title}</bdi>
+    </nav>}
     {search ? <>
       <form className="catalog-search" role="search" onSubmit={event => {
         event.preventDefault(); if (!composing.current) submit(draft);

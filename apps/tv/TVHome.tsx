@@ -1,7 +1,7 @@
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { canAddToList, type useListNavigation } from '@mediamanager/app-state/playlists';
-import { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { catalogTarget, folderPath, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, useSearchLibrary, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { styles, televisionGrid, TVCard, type TVCardActions } from './TVCard';
@@ -221,7 +221,8 @@ export function TVHome(props: Props) {
             <Action label={t('library:continueWatching')} press={() => props.shelf('resume')} />
             <Action label={t('library:nextUp')} press={() => props.shelf('next')} />
           </View>
-        </ScrollView> : page ? <TVCatalog key={JSON.stringify(page)} route={page} home={catalog} hub={hub} plugins={props.plugins} actions={actions} insets={insets} />
+        </ScrollView> : page ? <TVCatalog key={JSON.stringify(page)} route={page} home={catalog} hub={hub} plugins={props.plugins} actions={actions} insets={insets}
+          visitFolder={next => navigate({ path: folderPath(location.path, next) })} />
         : <ScrollView contentContainerStyle={{ gap: 12, paddingVertical: 8 }}>
           {!!candidates.length && <Spotlight items={candidates} preview={preview} actions={actions} />}
           <View className="flex-row flex-wrap gap-3 items-center px-2">

@@ -20,7 +20,8 @@ type Filters = NonNullable<SourceLibraryRequest['filters']>;
 const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 const sizes = ['large', 'medium', 'small'] as const;
 
-export function TVCatalog({ route, home, hub, plugins, actions, insets }: { route: CatalogRoute; home: LibraryHome; hub: HomeClient & SearchGroupStore; actions: TVCardActions;
+export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFolder }: { route: CatalogRoute; home: LibraryHome; hub: HomeClient & SearchGroupStore; actions: TVCardActions;
+  visitFolder(next: import('@mediamanager/app-state/catalog').LibraryRoute): void;
   plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
   insets: { paddingHorizontal: number; paddingVertical: number } }) {
   const t = useMessages(), search = route.type === 'search', views = routeViews(route, home), tabs = libraryTabs(views);
@@ -58,7 +59,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets }: { rout
     item.name.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
   const pages = useCatalogPages(hub, home, route, { tab, sort, descending, filters, group: identifiers ? 'videos' : currentGroup,
     text: identifiers ? undefined : term, identifiers, limit: 48, letter,
-    sourceIds: search ? scope.selected : undefined });
+    sourceIds: search ? scope.selected : undefined }, true, visitFolder);
   const singular = pages.single;
   const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && !!singular?.alphabet &&
     ((singular.total ?? 0) > 30 || !!letter);
@@ -102,6 +103,10 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets }: { rout
   }} />;
   return <View className="flex-1 gap-3">
     <Text accessibilityRole="header" numberOfLines={1} className="text-ink text-4xl font-semibold">{title}</Text>
+    {!!pages.parents.length && <ScrollView horizontal accessibilityLabel={t('catalog:folderPath')} style={{ maxHeight: 76 }}
+      contentContainerStyle={{ gap: 12, padding: 8 }}>
+      {pages.parents.map((parent, i) => <Action key={i} label={parent.title!} press={() => visitFolder(parent)} />)}
+    </ScrollView>}
     {search ? <>
       <TextInput autoFocus accessibilityLabel={t('catalog:query')} value={query} placeholder={t('catalog:query')}
         className="bg-stage text-ink border-2 border-transparent focus:border-white rounded-lg p-3 text-xl"

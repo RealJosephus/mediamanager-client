@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { CardButton, artwork, shapeOf, type CatalogActions } from './catalog-card';
 import { CatalogRail } from './catalog-rail';
 import { CatalogScreen, catalogTarget, type CatalogRoute } from './library-catalog';
+import { folderPath } from '@mediamanager/app-state/catalog';
 import { HomeSettings } from './home-settings';
 import { Icon } from './icon';
 import { Modal } from './modal';
@@ -261,7 +262,8 @@ export function LibraryHomeScreen(props: Props) {
           open={libraryButton} manage={props.manage} />
       </RetainedPage>
       {path.map((route, i) => <RetainedPage key={JSON.stringify([i, route])} active={foreground && i === path.length - 1}>
-        <CatalogScreen route={route} home={catalog} actions={actions} pinned={docked} foreground={foreground && i === path.length - 1} back={pop} />
+        <CatalogScreen route={route} home={catalog} actions={actions} pinned={docked} foreground={foreground && i === path.length - 1} back={pop}
+          visitFolder={next => setPath(previous => previous.at(-1) === route ? folderPath(previous, next) : previous)} />
       </RetainedPage>)}
       {settings && home.template && <HomeSettings hero={hero} home={home} source={source} close={() => edit(false)} />}
     </div>

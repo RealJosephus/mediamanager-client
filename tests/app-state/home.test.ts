@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appendCards, homeRows, homeSlots, populateRows, type AccountHome, type HomePage } from '../../packages/app-state/src/home.ts';
+import { appendCards, homeRows, homeSlots, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogIdentifiers, libraryTargets } from '../../packages/app-state/src/catalog.ts';
+import { catalogIdentifiers, catalogTarget, folderAncestors, folderPath, libraryTargets, singleFolderDestination,
+  type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
 
@@ -79,6 +80,43 @@ function account(id: string, ...kinds: SourceHomeKind[]): AccountHome {
 function card(id: string, versionId = '', activityAt?: string): SourceMediaCard {
   return { kind: 'episode', id, versionId, title: id, playable: true, duration: 123, position: 11, overview: '', activityAt };
 }
+
+test('single-folder navigation skips back entries and preserves explicit breadcrumb choices', () => {
+  const source: CatalogView = { ...account('one'), view: { id: 'view', name: 'Archive', kind: 'folders',
+    tabs: ['folders'], defaultLandingTab: 'folders', defaultSort: 'title', defaultViewShape: 'landscape',
+    collectionGrouping: 'none', excludeFromHome: false } };
+  const root: LibraryRoute = { type: 'library', viewId: 'view', slotId: 'one' };
+  const path: CatalogRoute[] = [{ type: 'search' }, root];
+  const cursor = (id: string) => ({ entries: [{ ...card(id), kind: 'folder' as const }], next: null, total: 1 });
+  const options = { tab: 'folders' as const, limit: 48 };
+  const page = cursor('A');
+  assert.equal(singleFolderDestination(root, source, page, options), undefined);
+  source.model.library.autoJumpSingleFolder = true;
+  for (const change of [{ total: 2 }, { total: undefined }, { next: 1 }, { start: 5 }, { loading: true },
+    { failed: 'offline' }, { entries: [{ ...card('A'), kind: 'photo-album' as const }] }]) {
+    assert.equal(singleFolderDestination(root, source, { ...page, ...change }, options), undefined);
+  }
+  for (const change of [{ letter: 'A' }, { filters: { played: false } }, { tab: 'movies' as const }]) {
+    assert.equal(singleFolderDestination(root, source, page, { ...options, ...change }), undefined);
+  }
+  assert.equal(singleFolderDestination({ ...root, slotId: 'two' }, source, page, options), undefined);
+  const first = singleFolderDestination(root, source, page, options);
+  assert.ok(first);
+  const second = singleFolderDestination(first, source, cursor('B'), options);
+  assert.ok(second);
+  for (const id of ['view', 'A', 'B']) assert.equal(singleFolderDestination(second, source, cursor(id), options), undefined);
+  const skipped = folderPath(folderPath(path, first), second);
+  assert.deepEqual(skipped, [path[0], second]);
+  const child = catalogTarget({ card: cursor('C').entries[0]!, slot: source.slot }, [source], second);
+  assert.ok(child?.type === 'library');
+  const parents = folderAncestors(child, source.view);
+  assert.deepEqual(parents.map(parent => parent.title), ['Archive', 'A', 'B']);
+  const restored = folderPath([...skipped, child], parents[1]!);
+  assert.deepEqual(restored, [path[0], parents[1]]);
+  assert.equal(singleFolderDestination(parents[1]!, source, cursor('B'), options), undefined);
+  assert.deepEqual(folderPath(['libraries', root, first, second, child], parents[2]!), ['libraries', root, first, parents[2]]);
+  assert.deepEqual(folderPath(restored, parents[0]!), [path[0], parents[0]]);
+});
 
 test('the selected scope never borrows a different identity when offline', () => {
   const { slot } = account('a');

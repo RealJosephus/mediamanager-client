@@ -52,6 +52,25 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   return { session, calls, prefs, config };
 }
 
+test('folder navigation uses the account preference and requests only direct children', async () => {
+  for (const [connect, pref, jump] of [[emby, undefined, true], [emby, false, false], [emby, 'false', false],
+    [jellyfin, 'true', false], [mediaManager, 'true', false]] as const) {
+    const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Archive', CollectionType: 'folders' }],
+      prefs: { enableAutoFolderJumpThrough: pref },
+      pager(_path, query) {
+        assert.equal(query.get('ParentId'), a);
+        assert.equal(query.has('Recursive'), false);
+        return Response.json({ Items: [{ Id: b, Name: 'Cameras', IsFolder: true, Type: 'Folder' }], TotalRecordCount: 1 });
+      } });
+    const model = await session.presentation!({ television: false });
+    assert.equal(model.library.autoJumpSingleFolder, jump);
+    const page = await session.libraryPage!(model.revision, { viewId: set, parentId: a, tab: 'folders', offset: 0, limit: 48 });
+    assert.deepEqual(page.entries.map(item => [item.kind, item.id]), [['folder', b]]);
+    assert.equal(page.total, 1);
+    assert.equal(page.next, null);
+  }
+});
+
 for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin]] as const) {
   test(name + ' separates ordered navigation, incomplete items, next up and explicit latest parents', async () => {
     const { session, calls } = await fixture(connect);

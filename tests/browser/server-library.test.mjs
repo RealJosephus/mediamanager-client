@@ -1567,6 +1567,61 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
+test('a folder breadcrumb returns to the selected ancestor and removes deeper pages from Back', { timeout: 60000 }, async t => {
+  const player = await listen(t, await createPlayerServer());
+  const [user, root, year, trip, film] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
+  const requests = [];
+  const children = new Map([
+    [root, { Id: year, Name: '2025', Type: 'Folder', IsFolder: true }],
+    [year, { Id: trip, Name: 'Trip', Type: 'Folder', IsFolder: true }],
+    [trip, { Id: film, Name: 'Waterfall', Type: 'Video' }],
+  ]);
+  const api = await listen(t, createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/Users/AuthenticateByName') return json({
+      User: { Id: user, Name: 'Ava' }, ServerId: 'film-server', AccessToken: 'login',
+    });
+    if (path === '/Users/' + user) return json({ Id: user, Configuration: {} });
+    if (path === '/UserViews') return json({ Items: [{ Id: root, Name: 'Archive', CollectionType: 'homevideos' }] });
+    if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(Array.from({ length: 10 },
+      (_, i) => ['homesection' + i, i ? 'none' : 'smalllibrarytiles'])) });
+    if (path.endsWith('/Items')) {
+      const id = url.searchParams.get('ParentId');
+      requests.push([id, url.searchParams.has('Recursive')]);
+      return json({ Items: [children.get(id)], TotalRecordCount: 1 });
+    }
+    return res.writeHead(404).end();
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const entry = name => page.locator('.catalog-grid .card-link:visible').filter({ hasText: name });
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByLabel('Username').fill('Ava');
+  await button('Sign in').click();
+  await button('Archive').click();
+  await entry('2025').click();
+  await entry('Trip').click();
+  await entry('Waterfall').waitFor();
+  assert.deepEqual(requests, [[root, false], [year, false], [trip, false]]);
+  const path = page.getByRole('navigation', { name: 'Folder path' });
+  assert.deepEqual(await path.getByRole('button').allTextContents(), ['Archive', '2025']);
+  await path.getByRole('button', { name: 'Archive' }).click();
+  await entry('2025').waitFor();
+  assert.equal(await path.count(), 0);
+  await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
+  await button('Archive').waitFor();
+  assert.equal(await entry('2025').count(), 0);
+});
+
 test('restores a filtered home, browses the selected library and renews an expired identity without deleting it', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const user = '1'.repeat(32), movie = '2'.repeat(32), library = '3'.repeat(32), hidden = '4'.repeat(32);

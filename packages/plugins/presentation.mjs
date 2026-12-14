@@ -108,7 +108,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       home: { format: server ? 'dynamic' : 'fixed', sections: plan.sections, allDisabled: plan.allDisabled },
       library: { views, inlineSpecials: config.DisplaySpecialsWithinSeasons === true,
         spoilerPolicy: settings.hideSpoilers ? 'hide-unplayed-media-and-overview' : 'none',
-        autoJumpSingleFolder: variant && prefs.enableAutoFolderJumpThrough !== 'false',
+        autoJumpSingleFolder: variant && String(prefs.enableAutoFolderJumpThrough).toLowerCase() !== 'false',
         seriesDisplay: settings.seriesDisplay ?? 'seasons', hideMissingEpisodes: config.DisplayMissingEpisodes !== true },
       settings,
     };

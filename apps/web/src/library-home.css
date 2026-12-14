@@ -211,6 +211,12 @@ dialog.modal.profile-modal, dialog.modal.home-settings { width: min(780px, 96vw)
 .home-editor .secondary { min-height: 44px; padding: 8px 14px; }
 .home-editor > .primary, .home-editor fieldset > .primary { position: sticky; bottom: 0; justify-self: end; }
 .catalog-heading { justify-content: start; margin-block: 18px; }
+.catalog-heading h1 { min-width: 0; overflow-wrap: anywhere; }
+.folder-path, .folder-path span { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.folder-path { margin-block: -10px 12px; flex-wrap: wrap; font-size: .875rem; }
+.folder-path :is(bdi, button) { overflow-wrap: anywhere; text-align: start; }
+.folder-path button { min-height: 44px; padding-inline: 8px; color: var(--color-secondary-ink); border-radius: 8px; }
+.folder-path button:hover { color: inherit; background: var(--mm-surface-2); }
 .catalog-tabs { display: flex; gap: 6px; overflow: auto; scrollbar-width: none; white-space: nowrap; padding: 6px; margin: 8px -6px; }
 .catalog-tabs button { border-radius: 999px; background: #1d1d1f; padding: 0 18px; min-height: var(--tap-target); font-size: 14px; font-weight: 550; }
 .catalog-tabs [aria-pressed=true] { background: #fff; color: #0a0a0a; }

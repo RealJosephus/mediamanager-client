@@ -2,8 +2,12 @@ import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { appendCards, cardKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
 
-export type CatalogRoute = { type: 'search' } | { type: 'category'; kind: SourceLibraryKind }
-  | { type: 'library'; slotId: string; viewId: string; parentId?: string; title?: string; tab?: SourceLibraryTab; filters?: SourceLibraryRequest['filters'] };
+type Folder = { id: string; title: string };
+export type LibraryRoute = {
+  type: 'library'; slotId: string; viewId: string; parentId?: string; title?: string; tab?: SourceLibraryTab;
+  filters?: SourceLibraryRequest['filters']; ancestors?: readonly Folder[]; stay?: boolean;
+};
+export type CatalogRoute = { type: 'search' } | { type: 'category'; kind: SourceLibraryKind } | LibraryRoute;
 export type CatalogConditions = {
   tab?: SourceLibraryTab; sort?: SourceLibraryRequest['sort']; descending?: boolean; filters?: SourceLibraryRequest['filters'];
   text?: string; group?: SourceSearchGroup; sourceIds?: readonly string[]; letter?: string; limit: number;
@@ -27,16 +31,54 @@ export function catalogTarget({ card, slot }: CatalogCard, views: readonly Catal
   const nested = ['folder', 'photo-album'].includes(card.kind);
   if (!nested && !Object.hasOwn(filter, card.kind)) return;
   const target = local ?? available.find(item => item.view.id === card.parentId) ??
+    (card.kind === 'photo-album' ? available.find(item => item.view.kind === 'photos' || item.view.kind === 'home-videos') : undefined) ??
     available.find(item => item.view.kind === (card.kind === 'photo-album' ? 'photos' : card.kind === 'author' ? 'books'
       : 'movies')) ?? available[0];
   if (!target) return;
   const view = target.view;
   const tabs: SourceLibraryTab[] = ['movies', 'series', 'albums', 'videos', 'books', 'audiobooks', 'mixed', 'photos', 'folders'];
   const tab = tabs.find(tab => view.tabs.includes(tab)) ?? view.tabs[0];
+  const ancestors = nested && local && from?.type === 'library' && from.parentId
+    ? [...from.ancestors ?? [], { id: from.parentId, title: from.title ?? from.parentId }] : undefined;
   return { type: 'library', viewId: view.id, slotId: slot.slotId, title: card.title,
     tab: nested && view.tabs.includes('folders') ? 'folders' : tab,
+    ...(ancestors && { ancestors }),
     parentId: nested ? card.id : undefined,
     filters: nested ? undefined : { [filter[card.kind as keyof typeof filter]]: card.id } };
+}
+
+export function folderAncestors(route: CatalogRoute, view?: CatalogView['view']): LibraryRoute[] {
+  if (route.type !== 'library' || !route.parentId || !view || view.id !== route.viewId || !view.tabs.includes('folders')) return [];
+  const root: LibraryRoute = { type: 'library', tab: 'folders', slotId: route.slotId, viewId: view.id, title: view.name, stay: true };
+  return [root, ...(route.ancestors ?? []).map(({ id, title }, index) =>
+    ({ ...root, parentId: id, title, ancestors: route.ancestors?.slice(0, index) }))];
+}
+
+/** Automatic jumps replace the current page. Choosing a breadcrumb also
+ * removes the descendants, including any skipped intermediate directories. */
+export function folderPath<T extends CatalogRoute | string>(path: readonly T[], next: LibraryRoute): (T | LibraryRoute)[] {
+  const result = path.slice(0, -1);
+  if (next.stay) {
+    while (result.length) {
+      const last = result.at(-1);
+      if (!last || typeof last === 'string' || last.type !== 'library' || last.slotId !== next.slotId || last.viewId !== next.viewId
+        || last.filters || next.parentId && (!last.parentId || (last.ancestors?.length ?? 0) < (next.ancestors?.length ?? 0))) break;
+      result.pop();
+    }
+  }
+  return [...result, next];
+}
+
+export function singleFolderDestination(route: CatalogRoute, source: CatalogView, page: Cursor, options: CatalogConditions): LibraryRoute | undefined {
+  if (route.type !== 'library' || route.stay || options.tab !== 'folders' || route.filters || options.letter
+    || route.viewId !== source.view.id || route.slotId !== source.slot.slotId || !source.model.library.autoJumpSingleFolder
+    || Object.values(options.filters ?? {}).some(value => value !== undefined)
+    || page.loading || page.failed || page.start || page.previous || page.next !== null || page.total !== 1 || page.entries.length !== 1) return;
+  const child = page.entries[0]!;
+  if (child.kind !== 'folder' || child.id === route.viewId || child.id === route.parentId
+    || route.ancestors?.some(parent => parent.id === child.id) || (route.ancestors?.length ?? 0) >= 64) return;
+  const target = catalogTarget({ slot: source.slot, card: child }, [source], route);
+  if (target?.type === 'library' && target.tab === 'folders') return target;
 }
 
 export function routeViews(route: CatalogRoute, home: Pick<LibraryHome, 'views'>) {
@@ -99,7 +141,8 @@ function shuffled(values: readonly CatalogCard[]) {
   return entries;
 }
 
-export function useCatalogPages(client: HomeClient, home: LibraryHome, route: CatalogRoute, options: CatalogConditions, foreground = true) {
+export function useCatalogPages(client: HomeClient, home: LibraryHome, route: CatalogRoute, options: CatalogConditions, foreground = true,
+  visitFolder?: (route: LibraryRoute) => void) {
   const targets = libraryTargets(route, home, options);
   const [revision, retry] = useState(0);
   const key = JSON.stringify([route, options, revision, home.key]);
@@ -165,7 +208,14 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const [random, shuffle] = useState<{ key: string; entries: CatalogCard[] }>();
   const only = targets.length === 1 ? pages.get(targets[0]!.id) : undefined;
   const mixed = random?.key === key && random.entries.length === result.entries.length;
-  return { ...result, key, targets, mixed, single: only, entries: mixed ? random.entries : result.entries,
+  const first = targets[0];
+  const parents = folderAncestors(route, first?.view);
+  useEffect(() => {
+    if (!foreground || !visitFolder || !only || mixed || !first?.view) return;
+    const target = singleFolderDestination(route, { ...first, view: first.view }, only, options);
+    if (target) visitFolder(target);
+  }, [foreground, key, only, mixed, sources, visitFolder]);
+  return { ...result, key, targets, mixed, single: only, parents, entries: mixed ? random.entries : result.entries,
     shuffle: () => shuffle(mixed ? undefined : { key, entries: shuffled(result.entries) }),
     retry(target: Target) { request(target, pages.get(target.id)?.retryPrevious); },
     loadMore() { if (!mixed) result.more.forEach(item => request(item)); },
