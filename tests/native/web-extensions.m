@@ -79,6 +79,7 @@ int main(int argc, const char *argv[]) {
         NSURL *fixture = [fm.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
         NSCAssert([fm createDirectoryAtURL:fixture withIntermediateDirectories:YES attributes:nil error:nil], @"Cannot create fixture");
         NSDictionary *manifest = @{@"manifest_version": @3, @"name": @"Page marker", @"version": @"1.0",
+            @"description": @"Mark test pages on the local server and present an action popup.",
             @"permissions": @[@"storage"], @"host_permissions": @[@"http://127.0.0.1/*"],
             @"content_scripts": @[@{@"matches": @[@"http://127.0.0.1/*"], @"js": @[@"marker.js"], @"run_at": @"document_end"}],
             @"action": @{@"default_popup": @"popup.html"}};
