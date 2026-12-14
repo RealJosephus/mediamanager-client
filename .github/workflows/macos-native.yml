@@ -57,7 +57,8 @@ jobs:
         run: |
           mkdir -p .test-output
           clang -fobjc-arc tests/native/metal-surface.m apps/tauri/desktop/src/metal_surface.m \
-            -framework AppKit -framework Metal -framework QuartzCore -framework WebKit -o .test-output/metal-surface
+            -framework AppKit -framework Metal -framework QuartzCore -framework WebKit \
+            -framework UniformTypeIdentifiers -o .test-output/metal-surface
           .test-output/metal-surface
       - name: Compile the desktop pixel and input test
         run: swiftc tests/native/macos-desktop.swift -o .test-output/macos-desktop-test
