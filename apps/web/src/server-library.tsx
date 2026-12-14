@@ -1069,7 +1069,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   return withMusic(<section className={'server-library' + (connected && !detail && !covered ? ' catalog-shell' : !connected && !showForm ? ' start-shell' : '')} aria-busy={busy}>
     {!connected && standaloneSearch && source.current ?
       <CatalogScreen route={{ type: 'search' }} home={home} pinned={false} foreground={foreground}
-        back={() => setStandaloneSearch(false)} actions={{ localItems, source: source.current, openCard, busy, merged: false, refresh: home.refresh }} />
+        back={() => setStandaloneSearch(false)} actions={{ localItems, source: source.current, openCard, busy,
+          merged: false, refresh: home.refresh, sourceName: home.sourceName }} />
     : !connected && !showForm ? <>
       <StartHubView
         connected={false}
