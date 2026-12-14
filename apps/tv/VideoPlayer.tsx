@@ -17,7 +17,7 @@ import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useTvOverlay } from "./useTvOverlay";
 import { Text } from './LocalizedText';
-import { Animated, AppState, findNodeHandle, Pressable, type PressableInstance, StyleSheet, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
+import { Animated, AppState, findNodeHandle, Platform, Pressable, type PressableInstance, StyleSheet, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action, TVControlsActive } from "./Action";
 import { TVTimeline } from "./TVTimeline";
 import { nativeLibraryAudio } from '../tauri/playback/library-audio';
@@ -234,6 +234,9 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   const [preferTransport, setPreferTransport] = useState(true);
   const [previewTime, setPreviewTime] = useState<number>();
   const [scrubbing, setScrubbing] = useState(false);
+  // UIKit scores exits from the middle of the full-width seek bar. Keep
+  // only the two row entry points eligible until the bar loses focus.
+  const leavingTimeline = Platform.OS === 'ios' && scrubbing;
   const [localChapters, setLocalChapters] = useState<readonly SourceChapter[]>();
   const [optionsAnchor, setOptionsAnchor] = useState<number>();
   const playButton = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
@@ -748,7 +751,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
           temporary={temporary !== undefined} manualSubtitle={rewind?.cancel}
           expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
-          quality={quality} delays={delays} onAnchor={setOptionsAnchor} timeline={canSeek ? timelineAnchor : undefined} onChapters={setLocalChapters}
+          quality={quality} delays={delays} onAnchor={setOptionsAnchor} enteringFromTimeline={leavingTimeline}
+          timeline={canSeek ? timelineAnchor : undefined} onChapters={setLocalChapters}
           bookChapters={network?.chapters} hideChapters={network?.hideChapters}
           libraryAudio={audioControls} external={network?.stream.externalSubtitles}
           attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined} />
@@ -761,12 +765,12 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
             onFocus={() => { playFocused.current = true; setPreferTransport(false); wakeOsd(); }}
             onBlur={() => { playFocused.current = false; }} press={() => setPaused(null)} />
           {canSeek && <>
-            <Action overlay onFocus={() => peek(-back)} onBlur={() => setPreviewTime(undefined)} label={t('player:backSeconds', { value: back })}
+            <Action overlay focusable={!leavingTimeline} onFocus={() => peek(-back)} onBlur={() => setPreviewTime(undefined)} label={t('player:backSeconds', { value: back })}
               press={() => { peek(-back); seekBy(-back); }} />
-            <Action overlay onFocus={() => peek(forward)} onBlur={() => setPreviewTime(undefined)} label={t('player:forwardSeconds', { value: forward })}
+            <Action overlay focusable={!leavingTimeline} onFocus={() => peek(forward)} onBlur={() => setPreviewTime(undefined)} label={t('player:forwardSeconds', { value: forward })}
               press={() => { peek(forward); seekBy(forward); }} />
           </>}
-          <Action overlay onFocus={wakeOsd} label={t('common:statistics')} press={() => { wakeOsd(); setStatistics(value => !value); }} />
+          <Action overlay focusable={!leavingTimeline} onFocus={wakeOsd} label={t('common:statistics')} press={() => { wakeOsd(); setStatistics(value => !value); }} />
           <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>
         </View>
         {statistics && output ? <Action overlay onFocus={wakeOsd} label={t('player:outputMode', { mode: t(outputs[output]) })} press={() =>

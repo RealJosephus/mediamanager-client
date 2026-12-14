@@ -6,7 +6,7 @@ import { Text } from './LocalizedText';
 import { Image, Pressable, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { Action } from './Action';
+import { Action, ConfirmationActions } from './Action';
 import { styles } from './TVCard';
 
 export function TVPlaylists(props: ListProps) {
@@ -33,8 +33,7 @@ export function TVPlaylists(props: ListProps) {
           <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{removing.card.title}</Text>
           <Text className="text-ink text-xl">{t(removalMessage(removing))}</Text>
           <View className="flex-row gap-4">
-            <Action label={t('common:cancel')} preferred press={state.back} />
-            <Action label={t('catalog:playlistRemove')} press={state.remove} />
+            <ConfirmationActions label={t('catalog:playlistRemove')} cancel={state.back} confirm={state.remove} />
           </View>
         </View> : <>
           <View className="flex-row gap-4 items-center">

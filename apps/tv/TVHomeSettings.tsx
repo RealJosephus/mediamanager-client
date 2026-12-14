@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import { Text } from './LocalizedText';
 import { BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action } from './Action';
+import { Action, ConfirmationActions } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVLocaleSettings } from './TVLocaleSettings';
 
@@ -77,8 +77,8 @@ export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
         <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
           style={{ width: '50%', padding: 28, gap: 16, backgroundColor: '#141416', borderRadius: 24 }}>
           <Text className="text-ink text-xl">{confirmation.text}</Text>
-          <Action label={t('common:cancel')} preferred press={() => ask(undefined)} />
-          <Action label={confirmation.label} press={() => { ask(undefined); confirmation.confirm(); }} />
+          <ConfirmationActions label={confirmation.label} cancel={() => ask(undefined)}
+            confirm={() => { ask(undefined); confirmation.confirm(); }} />
         </TVFocusGuideView>
       </View>
     </Modal>}

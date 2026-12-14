@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { AccessibilityInfo, Animated, Image, Pressable, ScrollView, StyleSheet, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action } from './Action';
+import { Action, ConfirmationActions } from './Action';
 import { TVFolioSymbol } from './Brand';
 import { Icon } from './Icon';
 import { TVCatalog } from './TVCatalog';
@@ -113,8 +113,7 @@ function TVCardMenu({ entry, actions, hub, home, lists, close }: {
         <Text accessibilityRole="header" className="text-ink text-2xl">{card.title}</Text>
         {confirm ? <>
           <Text className="text-ink text-lg">{t('home:removeWarning')}</Text>
-          <Action label={t('common:cancel')} preferred disabled={busy} press={close} />
-          <Action label={t('home:removeResume')} disabled={busy} press={() => void save(true)} />
+          <ConfirmationActions label={t('home:removeResume')} busy={busy} cancel={close} confirm={() => void save(true)} />
         </> : <>
           {card.playable && <Action label={t('common:play')} preferred press={() => { close(); actions.select(entry, 'play'); }} />}
           <Action label={t('home:details')} preferred={!card.playable} press={() => { close(); actions.select(entry, 'open'); }} />

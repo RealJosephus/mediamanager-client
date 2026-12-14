@@ -66,7 +66,7 @@ function TrackDelay({ kind, revision, surface, delays }: {
 
 type Menu = 'tracks' | 'chapters' | 'quality' | 'sleep' | 'levels';
 
-export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, onAnchor, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
+export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, onAnchor, timeline, enteringFromTimeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
   sleep?: SleepMenu;
   levels?: LevelController;
   expectTracks?: boolean;
@@ -77,6 +77,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
   onChapters?: (chapters: readonly SourceChapter[] | undefined) => void;
   onAnchor?: (tag: number | undefined) => void;
   timeline?: number;
+  enteringFromTimeline?: boolean;
   hideChapters?: boolean;
   quality?: { options: readonly QualityOption[]; selected: string; select(id: string): void };
   libraryAudio?: LibraryAudioControls;
@@ -215,6 +216,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
   function trigger(key: Menu) {
     return {
       ref: buttons[key],
+      focusable: !enteringFromTimeline || key === first,
       nextFocusDown: (rows[key] ?? 0) === last ? timeline : undefined,
       onLayout: timeline === undefined ? undefined : (event: LayoutChangeEvent) => {
         const { y } = event.nativeEvent.layout;

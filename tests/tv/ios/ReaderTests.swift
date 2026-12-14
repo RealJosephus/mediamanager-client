@@ -64,7 +64,8 @@ extension FocusTests {
                 try verify(second: true)
             }
             if title == "PDF pages" {
-                for (paper, expected) in [("White", [236, 27, 26]), ("Sepia", [10, 245, 247]), ("Dark", [255, 0, 0])] {
+                // The red PDF page takes red from sepia paper (#F6F4EE) and green and blue from ink (#1C1B1A).
+                for (paper, expected) in [("White", [246, 27, 26]), ("Sepia", [10, 245, 247]), ("Dark", [255, 0, 0])] {
                     selectButton("Paper · " + paper)
                     _ = try pixel(expected, name: "Repaint PDF from " + paper)
                     XCTAssertTrue(app.staticTexts["Page 2 of 2"].waitForExistence(timeout: 5))

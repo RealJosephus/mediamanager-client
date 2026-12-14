@@ -10,7 +10,7 @@ import { Text } from './LocalizedText';
 import { AppState, BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { ProgramGrid } from './ProgramGrid';
-import { Action } from './Action';
+import { Action, ConfirmationActions } from './Action';
 import type { openLibrary } from './library';
 import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 
@@ -107,8 +107,8 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
             style={{ flex: 1, backgroundColor: '#0A0A0AF5', gap: 20, justifyContent: 'center', alignItems: 'center' }}>
             <Text className="text-ink text-3xl">{timer.title}</Text>
             <Text className="text-ink text-xl">{t(timer.series ? 'library:cancelSeriesNotice' : 'library:cancelOneNotice')}</Text>
-            <Action preferred label={t('common:cancel')} press={() => setConfirm(false)} />
-            <Action label={t('library:confirmCancelTimer')} press={() => { setConfirm(false); void guide.cancel(); }} />
+            <ConfirmationActions label={t('library:confirmCancelTimer')} cancel={() => setConfirm(false)}
+              confirm={() => { setConfirm(false); void guide.cancel(); }} />
           </TVFocusGuideView>
         </Modal>}
       </>}

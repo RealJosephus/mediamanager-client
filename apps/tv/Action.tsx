@@ -1,10 +1,24 @@
 import { colors, tvDesignTokens as tv, type IconName } from "@mediamanager/design-tokens";
 import { Icon } from "./Icon";
-import { createContext, useContext, type Ref } from "react";
+import { createContext, useContext, useState, type Ref } from "react";
+import { useMessages } from '@mediamanager/i18n/react';
 import { Text } from './LocalizedText';
 import { Pressable, StyleSheet, View, type LayoutChangeEvent, type PressableInstance } from "react-native";
 
 export const TVControlsActive = createContext(true);
+
+// A modal has its own focus environment. Its initial focus can be chosen by
+// geometry before preferred focus reaches it, including on a second opening.
+export function ConfirmationActions({ label, cancel, confirm, busy }: {
+  label: string; cancel(): void; confirm(): void; busy?: boolean;
+}) {
+  const t = useMessages();
+  const [entered, setEntered] = useState(false);
+  return <>
+    <Action label={t('common:cancel')} preferred={!entered} disabled={busy} onFocus={() => setEntered(true)} press={cancel} />
+    <Action label={label} focusable={entered} disabled={busy} press={confirm} />
+  </>;
+}
 
 const styles = StyleSheet.create({
   label: { fontSize: tv.typography.buttonLabel.fontSizePx, lineHeight: Math.ceil(tv.typography.buttonLabel.lineHeight * tv.typography.buttonLabel.fontSizePx), flexShrink: 1 },
