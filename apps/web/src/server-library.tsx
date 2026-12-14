@@ -1389,7 +1389,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         {!playing && <TrackPicker movie={movie} value={tracks} change={patch => chooseTrack({ key: editionKey, selected: { ...manual, ...patch } })} disabled={busy} />}
         </Preplay>
         {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
-          <DevicePlayback key={editionKey} source={source.current} movie={movie} tracks={tracks}
+          <DevicePlayback key={'device:' + editionKey} source={source.current} movie={movie} tracks={tracks}
             resume={resumeAt(movie, display)} server={detailSlot.serverName} disabled={busy} />}
         {download && <button className="secondary" type="button" disabled={busy} onClick={() => {
           const worker = source.current!;
