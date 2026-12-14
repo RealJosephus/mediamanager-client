@@ -704,7 +704,8 @@ test('switches between movie versions with independent resume positions and chap
   assert.equal(await page.locator('select').count(), 0);
   const versionGroup = page.getByRole('group', { name: 'Version' });
   await versionGroup.getByRole('button', { name: 'Version Extended Cut · 0:15' }).waitFor();
-  assert.deepEqual(await page.locator('.library-detail dd').allTextContents(), ['0:35', '0:15']);
+  assert.match(await page.locator('.detail-title').innerText(), /0:35 · 0:20 remaining/);
+  assert.equal(await page.locator('.detail-start .start').innerText(), 'Resume at 0:15');
 
   await page.getByRole('button', { name: 'Play on another device' }).click();
   const receiver = page.getByRole('dialog', { name: 'Play on another device' });
@@ -759,7 +760,9 @@ test('switches between movie versions with independent resume positions and chap
 
   await chooseTrack(versionGroup, 'Theatrical');
   await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
-  assert.deepEqual(await page.locator('.library-detail dd').allTextContents(), ['0:25']);
+  assert.match(await page.locator('.detail-title').innerText(), /0:25/);
+  assert.doesNotMatch(await page.locator('.detail-title').innerText(), /remaining/);
+  assert.equal(await page.locator('.detail-start .start').innerText(), 'Start playback');
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   await pause.waitFor();
   assert.equal(await page.getByRole('button', { name: 'Skip intro' }).count(), 0);
@@ -1534,7 +1537,8 @@ async function playFromLibrary(t, engine, format) {
   await last.click();
   await page.getByText('The final film in the library.').waitFor();
   assert.equal(requests.filter(r => r.url.pathname.endsWith('/Items'))[1].url.searchParams.get('StartIndex'), '40');
-  assert.deepEqual(await page.locator('.library-detail dd').allTextContents(), ['0:30', '0:12']);
+  assert.match(await page.locator('.detail-title').innerText(), /0:30 · 0:18 remaining/);
+  assert.equal(await page.locator('.detail-start .start').innerText(), 'Resume at 0:12');
   assert.equal(negotiations, 0);
   assert.equal(await page.evaluate(() => typeof window.AVPlayer), 'undefined');
   const resume = page.getByRole('button', { name: 'Resume playback' });

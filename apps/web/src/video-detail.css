@@ -127,7 +127,8 @@
   .detail-sheet .library-detail-actions { gap: 6px; }
   .detail-controls { justify-content: center; gap: var(--mm-space-xs) var(--mm-space-sm); }
   .detail-start { flex-basis: 100%; }
-  .detail-start > button { flex: 1 1 0; min-width: 0; padding: var(--mm-space-sm); overflow-wrap: anywhere; }
+  .detail-start > button { flex: 1 1 0; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
+  .detail-start > .primary { flex-grow: 1.3; }
   .detail-synopsis { font-size: 14px; }
   .detail-episode { align-items: stretch; flex-direction: column; }
   .episode-body { font-size: 14px; }

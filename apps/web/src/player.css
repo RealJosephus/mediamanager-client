@@ -173,9 +173,12 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 :is(.stage, .native-stage):not(.inactive):has(> .controls) .text-subtitle-overlay { inset-block-end: max(10%, calc(var(--safe-bottom, 0px) + 114px)); }
 :is(.stage, .native-stage):not(.inactive):has(> .skip-media-segment) .text-subtitle-overlay { inset-block-end: max(10%, calc(var(--safe-bottom, 0px) + 162px)); }
 .engine-surface > svg { position: absolute; inset: 0; pointer-events: none; }
-.start, .transport-row > button { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
-.start { position: absolute; inset: 0; margin: auto; width: 64px; height: 64px; background: #242426; }
-.start svg { width: 32px; height: 32px; }
+.transport-row > button { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
+:is(.stage, .native-stage) > .start {
+  position: absolute; inset: 0; margin: auto; display: grid; place-items: center;
+  width: 64px; height: 64px; border-radius: 50%; background: #242426;
+}
+:is(.stage, .native-stage) > .start svg { width: 32px; height: 32px; }
 .controls { --edge-gap: 12px; position: absolute; z-index: 1; bottom: max(var(--edge-gap), var(--safe-bottom)); left: max(var(--edge-gap), var(--safe-left)); right: max(var(--edge-gap), var(--safe-right)); container: transport / inline-size; border-radius: 16px; padding: 3px 6px; background: #0a0a0ad9; }
 :is(.stage,.native-stage):has(> .controls) { touch-action: none; -webkit-touch-callout: none; }
 [data-controls-locked] > :is(.controls,.native-header,.native-error,.rewind-caption,.player-drawer,.playback-stats,.center-transport,.skip-media-segment) { display: none !important; }

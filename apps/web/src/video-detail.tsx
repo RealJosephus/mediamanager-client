@@ -51,7 +51,7 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
   const movie = 'versions' in item ? item : undefined;
   const duration = movie && movie.duration > 0 ? formatPlaybackTime(movie.duration) : undefined;
   const remaining = movie && movie.position > 0 && movie.duration > movie.position
-    ? t('library:remaining', { time: formatPlaybackTime(movie.duration - movie.position) }) : undefined;
+    ? t('library:remaining', { time: formatPlaybackTime(Math.floor(movie.duration) - Math.floor(movie.position)) }) : undefined;
   const ends = movie && prefs.showFinish.value === 'true' ? finishTime(movie.duration, movie.position, locale, now, hourCycle) : undefined;
   const info = [item.year, 'seasons' in item && item.seasons.length ? t('library:seasonCount') + ' ' + item.seasons.length : undefined,
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount') + ' ' + item.episodeCount : undefined, duration,
@@ -306,7 +306,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   }
   return <>
     <div className="detail-start">
-      <button className="primary" type="button" disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(position)}
+      <button className="start primary" type="button" disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(position)}
         aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}
         aria-description={movie.position > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(movie.position) }) : undefined}>
         <Icon name="play" /><span>{movie.position > 0
