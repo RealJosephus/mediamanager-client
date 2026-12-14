@@ -17,12 +17,19 @@ pub use levels::PlaybackLevels;
 pub use playback_filters::FilterKind;
 pub use renditions::Manifest;
 
+#[derive(Clone, Copy)]
+struct PausedPicture {
+    target: f64,
+    // The settled clock before a direct-output subtitle change. Consume once.
+    verify_after_restart: Option<f64>,
+}
+
 /// Owns the mpv core and its video child for the lifetime of the host surface.
 pub struct NativePlayer<S> {
     core: NonNull<mpv::mpv_handle>,
     track_revision: Cell<u64>,
     paused_audio_seek: Cell<Option<f64>>,
-    paused_picture: Cell<Option<f64>>,
+    paused_picture: Cell<Option<PausedPicture>>,
     playlist_entry: Cell<i64>,
     music_mode: Cell<bool>,
     #[cfg(target_os = "android")]
@@ -661,7 +668,10 @@ impl<S> NativePlayer<S> {
         self.command(&["seek", &seconds.to_string(), "absolute+exact"])?;
         self.paused_audio_seek.set(paused_audio.then_some(seconds));
         self.paused_picture
-            .set((paused && !paused_audio).then_some(seconds));
+            .set((paused && !paused_audio).then_some(PausedPicture {
+                target: seconds,
+                verify_after_restart: None,
+            }));
         Ok(())
     }
 
@@ -786,34 +796,84 @@ impl<S> NativePlayer<S> {
             TrackKind::Audio => "aid",
             TrackKind::Subtitle => "sid",
         };
+        let value = if off { "no".to_owned() } else { id.to_string() };
+        let args = ["set", property, &value];
+        if kind == TrackKind::Subtitle && !selected {
+            self.change_subtitle(&args)
+        } else {
+            self.command(&args)
+        }
+    }
+
+    fn picture_time(&self, name: &CStr) -> Option<f64> {
+        self.property(name)?
+            .parse::<f64>()
+            .ok()
+            .filter(|time| time.is_finite() && *time >= 0.0)
+    }
+
+    fn change_subtitle(&self, args: &[&str]) -> Result<(), String> {
         // Both deselecting and selecting sid can move the paused demuxer.
         // Anchor each transition to the picture, including the first frame.
-        let anchor = if kind == TrackKind::Subtitle
-            && !selected
-            && self.property(c"pause").as_deref() == Some("yes")
+        let anchor = if self.property(c"pause").as_deref() == Some("yes")
             && self.seekable() == Some(true)
             && self.property(c"eof-reached").as_deref() != Some("yes")
         {
             // MediaCodec can queue a later picture during a subtitle refresh.
             // Never use that transient PTS as the next switch's seek target.
-            self.paused_picture.get().or_else(|| {
-                [c"video-pts", c"time-pos"].iter().find_map(|key| {
-                    self.property(key)
-                        .and_then(|value| value.parse::<f64>().ok())
-                        .filter(|time| time.is_finite() && *time >= 0.0)
-                })
-            })
+            self.paused_picture
+                .get()
+                .map(|p| p.target)
+                .or_else(|| self.picture_time(c"video-pts"))
+                .or_else(|| self.picture_time(c"time-pos"))
         } else {
             None
         };
-        let value = if off { "no".to_owned() } else { id.to_string() };
-        self.command(&["set", property, &value])?;
-        if let Some(time) = anchor {
+        let verify_after_restart = if cfg!(target_os = "android")
+            && anchor.is_some()
+            && self.property(c"current-vo").as_deref() == Some("mediacodec_embed")
+            && self.property(c"seeking").as_deref() == Some("no")
+        {
+            self.picture_time(c"time-pos")
+        } else {
+            None
+        };
+        self.command(args)?;
+        if let Some(target) = anchor {
             // Keep the selection even if the source stops accepting seeks.
-            let restored = self.command(&["seek", &time.to_string(), "absolute+exact"]);
-            self.paused_picture.set(restored.ok().map(|()| time));
+            let restored = self.command(&["seek", &target.to_string(), "absolute+exact"]);
+            self.paused_picture
+                .set(restored.ok().map(|()| PausedPicture {
+                    target,
+                    verify_after_restart,
+                }));
         }
         Ok(())
+    }
+
+    fn verify_paused_picture(&self) {
+        let Some(mut picture) = self.paused_picture.get() else {
+            return;
+        };
+        let Some(before) = picture.verify_after_restart.take() else {
+            return;
+        };
+        if self.property(c"seeking").as_deref() == Some("yes") {
+            return; // A newer seek has not restarted yet.
+        }
+        self.paused_picture.set(Some(picture));
+        // The direct decoder can settle on the following keyframe after a
+        // track flush. Compare with the prior decoded clock, not the requested
+        // time (which may lie between frames). Never substitute a reported PTS.
+        if self.property(c"pause").as_deref() == Some("yes")
+            && self.property(c"eof-reached").as_deref() != Some("yes")
+            && self.property(c"current-vo").as_deref() == Some("mediacodec_embed")
+            && self
+                .picture_time(c"time-pos")
+                .is_some_and(|now| (now - before).abs() > 0.001)
+        {
+            let _ = self.command(&["seek", &picture.target.to_string(), "absolute+exact"]);
+        }
     }
 
     pub fn set_track_delay(
@@ -845,7 +905,7 @@ impl<S> NativePlayer<S> {
         if revision == 0 || self.track_revision.get() != revision {
             return Err("The selected media has changed".into());
         }
-        self.command(&["sub-add", url, "cached", title, language])?;
+        self.change_subtitle(&["sub-add", url, "cached", title, language])?;
         self.property(c"current-tracks/sub/id")
             .and_then(|id| id.parse().ok())
             .ok_or_else(|| "The requested subtitle could not be selected".into())
@@ -981,6 +1041,7 @@ impl<S> NativePlayer<S> {
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_PLAYBACK_RESTART {
                 // FILE_LOADED can precede the new VO frame and its color parameters.
                 self.shader_frame_ready.set(self.track_revision.get() != 0);
+                self.verify_paused_picture();
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_END_FILE {
                 self.set_track_revision(0);

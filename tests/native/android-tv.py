@@ -139,10 +139,11 @@ def check_mask_playback():
         adb("shell", "am", "force-stop", package)
 
 
-def observe(name, predicate, expected, caption=None, tolerance=30):
+def observe(name, predicate, expected, caption=None, tolerance=30, check_marker=False):
     deadline = time.monotonic() + 35
     last = None
     pixel = None
+    marker = None
     counts = None
     data = None
     while time.monotonic() < deadline:
@@ -152,6 +153,7 @@ def observe(name, predicate, expected, caption=None, tolerance=30):
         if last and predicate(last):
             data, image = capture_frame()
             pixel = image.getpixel((image.width // 2, image.height // 2))
+            marker = image.getpixel((image.width * 7 // 8, image.height // 2))
             region = image.crop((image.width // 10, image.height // 10, image.width // 2, image.height // 2))
             colors = list(region.resize((80, 45)).getdata())
             counts = {"yellow": sum(r > 160 and g > 160 and b < 80 for r, g, b in colors),
@@ -159,7 +161,7 @@ def observe(name, predicate, expected, caption=None, tolerance=30):
             subtitles_match = caption is None or (max(counts.values()) == 0 if caption == "clear"
                                                   else counts[caption] >= 40 and min(counts.values()) == 0)
             target = expected(last) if callable(expected) else expected
-            if subtitles_match and all(abs(a - b) < tolerance for a, b in zip(pixel, target)):
+            if subtitles_match and (not check_marker or min(marker) > 225) and all(abs(a - b) < tolerance for a, b in zip(pixel, target)):
                 (out / (name + ".png")).write_bytes(data)
                 print(name, image.size, pixel, counts, last, flush=True)
                 return last
@@ -168,7 +170,7 @@ def observe(name, predicate, expected, caption=None, tolerance=30):
         (out / (name + "-mismatch.png")).write_bytes(data)
     (out / (name + "-layers.txt")).write_bytes(adb("shell", "dumpsys", "SurfaceFlinger"))
     (out / (name + "-codecs.txt")).write_bytes(adb("shell", "dumpsys", "media.codec"))
-    raise AssertionError(f"{name}: last state {last}, center pixel {pixel}, subtitle pixels {counts}")
+    raise AssertionError(f"{name}: last state {last}, center pixel {pixel}, marker {marker}, subtitle pixels {counts}")
 
 
 try:
@@ -209,7 +211,7 @@ try:
                 observe(f"direct-{position}-{cycle}-{caption}",
                         lambda s: s["paused"] and not s["buffering"] and abs(s["time"] - position) < 0.1
                         and s["statistics"].get("output") == "mediacodec_embed"
-                        and s["statistics"].get("subtitleTrack") == track, color, caption)
+                        and s["statistics"].get("subtitleTrack") == track, color, caption, check_marker=True)
     toggle_subtitles(40, (255, 0, 255), "cyan")
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_LEFT")
     observe("direct-start", lambda s: s["paused"] and not s["buffering"] and abs(s["time"]) < 0.1
