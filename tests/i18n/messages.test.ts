@@ -160,6 +160,8 @@ test('names media languages in the resolved UI language and preserves unfamiliar
     assert.equal(mediaLanguageName('ger'), 'German');
     assert.equal(mediaLanguageName('deu'), 'German');
     assert.equal(mediaLanguageName('zh-Hant'), 'Traditional Chinese');
+    assert.equal(mediaLanguageName('CHT'), 'Traditional Chinese');
+    assert.equal(mediaLanguageName('chs'), 'Simplified Chinese');
     assert.equal(mediaLanguageName('qaa'), 'qaa');
     assert.equal(mediaLanguageName('custom_tag'), 'custom_tag');
     assert.equal(mediaLanguageName(' UND '), undefined);
@@ -206,6 +208,8 @@ test('decouples all 5 language dimensions, RTL DOM mirroring, CJK glyph routing,
     assert.equal(languageMatchesPreference('jpn', 'follow-ui', 'ja-JP'), true);
     assert.equal(languageMatchesPreference('zh-Hant', 'zh-TW', 'en-US'), true);
     assert.equal(languageMatchesPreference('zh-Hans', 'zh-TW', 'en-US'), false);
+    assert.equal(languageMatchesPreference('cht', 'zh-TW', 'en-US'), true);
+    assert.equal(languageMatchesPreference('chs', 'zh-TW', 'en-US'), false);
     assert.equal(languageMatchesPreference('eng', 'original', 'en-US'), false);
     assert.equal(languageMatchesPreference('eng', 'off', 'en-US'), false);
 

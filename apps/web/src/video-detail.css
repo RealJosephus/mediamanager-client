@@ -144,6 +144,13 @@
   }
   .detail-sheet .library-detail-actions { padding-inline-end: calc(var(--side) + 58px); }
   .detail-poster { display: none; }
+  .detail-summary:has(.detail-poster):not(:has(.detail-backdrop, .detail-playing)) {
+    display: grid; grid-template-columns: minmax(84px, 30%) minmax(0, 1fr);
+    gap: var(--panel-gap); align-items: center;
+  }
+  .detail-summary:not(:has(.detail-backdrop, .detail-playing)) .detail-poster { display: block; width: 100%; }
+  .detail-summary:has(.detail-poster):not(:has(.detail-backdrop, .detail-playing)) .detail-body { display: contents; }
+  .detail-summary:has(.detail-poster):not(:has(.detail-backdrop, .detail-playing)) .detail-body > :not(.detail-title) { grid-column: 1 / -1; }
   .detail-summary { --art-height: min(76vw, 39dvh); padding-block-start: calc(68px + var(--top)); }
   .detail-summary:has(.detail-backdrop):not(:has(.detail-playing)) {
     padding-block-start: max(calc(74px + var(--top)), calc(var(--art-height) - 72px));
@@ -186,6 +193,7 @@
 .detail-options > .library-version { flex: 0 1 auto; }
 .detail-options .choice-menu { max-width: 100%; min-width: 0; }
 .detail-options .choice-trigger { width: 100%; min-width: 0; }
+.detail-options .library-version .choice-menu { width: 100%; }
 .detail-tracks { display: flex; align-items: center; gap: var(--mm-space-sm); min-width: 0; max-width: 100%; }
 .detail-tracks .choice-menu { flex: 1 1 auto; }
 .detail-tracks .edition-label { display: flex; align-items: center; gap: 8px; padding-inline: var(--mm-space-xs); min-width: 0; }

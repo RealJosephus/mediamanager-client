@@ -71,7 +71,8 @@ export function message<K extends MessageKey>(key: K, ...args: Arguments<K>): st
   return i18n.t(key, key, args[0] ?? {});
 }
 
-const bibliographicIso639Map: Readonly<Record<string, string>> = {
+const mediaLanguageAliases: Readonly<Record<string, string>> = {
+  chs: 'zh-Hans', cht: 'zh-Hant',
   alb: 'sq', arm: 'hy', baq: 'eu', bur: 'my', chi: 'zh', cze: 'cs',
   dut: 'nl', fre: 'fr', geo: 'ka', ger: 'de', gre: 'el', ice: 'is',
   mac: 'mk', mao: 'mi', may: 'ms', per: 'fa', rum: 'ro', slo: 'sk',
@@ -85,7 +86,7 @@ export function mediaLanguageName(value: unknown): string | undefined {
   if (!tag || tag.toLowerCase() === 'und') return;
   if (typeof Intl.DisplayNames !== 'function') return tag;
   const locale = i18n.resolvedLanguage ?? i18n.language;
-  const lookup = bibliographicIso639Map[tag.toLowerCase()] ?? tag;
+  const lookup = mediaLanguageAliases[tag.toLowerCase()] ?? tag;
   try {
     if (!languageNames || languageNames.locale !== locale) {
       languageNames = { locale, formatter: new Intl.DisplayNames(locale, { type: 'language', fallback: 'none' }) };
@@ -342,7 +343,7 @@ function parseMediaLanguage(raw: string): { language: string; script?: string } 
   const trimmed = raw.trim();
   if (!trimmed || trimmed.toLowerCase() === 'und') return undefined;
   const lower = trimmed.toLowerCase();
-  const mapped = bibliographicIso639Map[lower] ?? trimmed;
+  const mapped = mediaLanguageAliases[lower] ?? trimmed;
   try {
     const parsed = new Intl.Locale(mapped);
     const hasExplicitVariant = Boolean(parsed.script || parsed.region);

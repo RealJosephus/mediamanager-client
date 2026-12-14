@@ -819,8 +819,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     const menu = playbackSourceChoices(activeMergedEntry.playableSources, item, locales.formatLocale);
     return <fieldset className="audio-options library-version" disabled={busy}>
       <legend>{t('library:playableSource')}</legend>
-      <ChoiceMenu<string> label={t('library:playableSource')} hideLabel value={menu.selected} disabled={busy}
-        choices={menu.choices} onChange={value => {
+      <ChoiceMenu<string> label={t('library:playableSource')} hideLabel triggerIcon="layers" value={menu.selected} disabled={busy}
+        choices={menu.choices.map(option => {
+          const slot = slots.find(row => row.slotId === option.source.slotId);
+          const triggerLabel = slot && option.label === slot.serverName ? home.sourceName(slot, 'badge') : undefined;
+          return { ...option, triggerLabel };
+        })} onChange={value => {
           const target = menu.target(value);
           if (!target) return;
           if (!movie) { openSeries(target.itemId, target.slotId); return; }
