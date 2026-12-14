@@ -288,6 +288,16 @@ export async function connectEmby({ address, username, password, deviceId, clien
   const serverId = [login.ServerId, login.User.ServerId, login.SessionInfo?.ServerId].find(id => typeof id === 'string' && id.trim()) ?? '';
   const itemsPath = 'Users/' + encodeURIComponent(userId) + '/Items';
 
+  // Stream URLs are consumed without the API headers. Some Emby gateways
+  // accept X-Emby-Token as a header but only api_key in the query string.
+  /** @param {'Videos' | 'Audio'} kind @param {string} itemId @param {string} sourceId @param {string} sessionId */
+  function directStreamUrl(kind, itemId, sourceId, sessionId) {
+    const url = new URL(kind + '/' + encodeURIComponent(itemId) + '/stream', root);
+    url.search = new URLSearchParams({ Static: 'true', MediaSourceId: sourceId, DeviceId: deviceId,
+      PlaySessionId: sessionId, api_key: token }).toString();
+    return url;
+  }
+
   /** @param {string} itemId @param {Record<string, string | number | boolean | undefined>} options
    * @param {Record<string, unknown>} deviceProfile */
   async function playbackInfo(itemId, options, deviceProfile) {
@@ -635,9 +645,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
         const direct = plan.EnableDirectPlay && source.SupportsDirectPlay === true ? compatible : undefined;
         let url;
         if (direct) {
-          url = new URL('Audio/' + encodeURIComponent(itemId) + '/stream', root);
-          url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId,
-            PlaySessionId: info.PlaySessionId, 'X-Emby-Token': token }).toString();
+          url = directStreamUrl('Audio', itemId, source.Id, info.PlaySessionId);
         } else if (options.qualityId !== 'original' && canTranscodeAudio && source.SupportsTranscoding && typeof source.TranscodingUrl === 'string' && source.TranscodingUrl) {
           url = resolveEmbyUrl(source.TranscodingUrl, root);
           if (url.username || url.password || url.hash) throw new Error('response');
@@ -645,7 +653,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
           if (!/^audio\//i.test(resource) || /\.m3u8$/i.test(resource)
             || (source.TranscodingContainer && String(source.TranscodingContainer).toLowerCase() !== 'mp3')) continue;
           if (![...url.searchParams.keys()].some(key => ['apikey', 'api_key', 'x-emby-token'].includes(key.toLowerCase()))) {
-            url.searchParams.set('X-Emby-Token', token);
+            url.searchParams.set('api_key', token);
           }
         } else continue;
         const audioIndices = audioStreams.flatMap(stream => typeof stream.Index === 'number' && Number.isSafeInteger(stream.Index) && stream.Index >= 0 ? [stream.Index] : []);
@@ -959,8 +967,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
           const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
           const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls && videoTranscoding), undefined, videoStream);
           playback = { id: result.PlaySessionId, itemId, sourceId: source.Id, playMethod: 'DirectPlay', activeEncoding: false, started: false, position, paused: false };
-          const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream', root);
-          url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId, PlaySessionId: playback.id, 'X-Emby-Token': token }).toString();
+          const url = directStreamUrl('Videos', itemId, source.Id, playback.id);
           return {
             ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
             ...(options.supportsMatroskaWindows === true && matchedDecoder?.extension === 'mkv' && !matchedFormat

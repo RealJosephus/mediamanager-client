@@ -159,20 +159,34 @@ test('source-jellyfin identifies MediaManager and reports playback to its server
   assert.ok(seen.some(req => req.method === 'DELETE' && req.url.startsWith('/Videos/ActiveEncodings?')));
 });
 
-test('source-emby normalizes /emby/ base paths and identifies MediaManager', async t => {
+test('source-emby authenticates API calls with headers and redirected direct play with api_key', async t => {
   const token = 'embytoken123';
   const userId = 'u-1';
   const movieId = 'item-77';
   const seen: { method: string; url: string; auth: string; tokenHeader: string }[] = [];
+  const reads: { url: URL; range?: string; tokenHeader?: string }[] = [];
 
   const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === '/emby/Videos/item-77/stream' || url.pathname === '/delivery') {
+      reads.push({ url, range: req.headers.range, tokenHeader: req.headers['x-emby-token']?.toString() });
+      if (url.pathname === '/delivery') {
+        res.writeHead(206, { 'Content-Type': 'video/x-matroska', 'Content-Range': 'bytes 0-3/17' })
+          .end(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+      } else if (url.searchParams.get('api_key') === token) {
+        res.writeHead(302, { Location: '/delivery' }).end();
+      } else {
+        // A successful HTTP status can conceal an authentication error from the demuxer.
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 500, error: 'Invalid api' }));
+      }
+      return;
+    }
     seen.push({
       method: req.method ?? 'GET',
       url: req.url ?? '/',
       auth: String(req.headers['x-emby-authorization'] ?? ''),
       tokenHeader: String(req.headers['x-emby-token'] ?? ''),
     });
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     await readJson(req);
     const json = (status: number, value: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     if (url.pathname === '/emby/Users/AuthenticateByName') {
@@ -210,7 +224,16 @@ test('source-emby normalizes /emby/ base paths and identifies MediaManager', asy
     const page = await emby.browse('Movie', '', 0);
     assert.equal(page.entries[0]?.title, 'Emby Cut');
     const stream = await emby.prepare(movieId, 0, embyTypes, false);
-    assert.ok(stream.url.includes('/emby/Videos/item-77/stream?'));
+    const response = await fetch(stream.url, { headers: { Range: 'bytes=0-3' } });
+    assert.equal(response.status, 206);
+    assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [0x1a, 0x45, 0xdf, 0xa3]);
+    assert.deepEqual(reads.map(read => [read.url.pathname, read.range, read.tokenHeader]),
+      [['/emby/Videos/item-77/stream', 'bytes=0-3', undefined], ['/delivery', 'bytes=0-3', undefined]]);
+    assert.deepEqual(Object.fromEntries(reads[0]!.url.searchParams), {
+      Static: 'true', MediaSourceId: 'src-1', DeviceId: 'dev-emby', PlaySessionId: 'sess-emby-1', api_key: token,
+    });
+    assert.deepEqual(reads[0]!.url.searchParams.getAll('api_key'), [token]);
+    assert.equal(reads[1]!.url.search, '');
     assert.deepEqual(stream.rewindSubtitles, { fullIndex: 4, forcedIndices: [3] });
     await emby.update(stream.id, 'start', 0, false);
     await emby.update(stream.id, 'stop', 5, true);

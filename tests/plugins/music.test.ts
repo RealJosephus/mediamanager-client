@@ -208,12 +208,15 @@ for (const { name, connect } of sources) {
     assert.equal(url.pathname, root + 'Audio/' + song + '/stream');
     assert.deepEqual([url.searchParams.get('Static'), url.searchParams.get('MediaSourceId'), url.searchParams.get('PlaySessionId')],
       ['true', alternate, sessionId]);
-    assert.ok([...url.searchParams.values()].includes(token));
+    const key = name === 'Emby' ? 'api_key' : 'ApiKey';
+    assert.deepEqual(url.searchParams.getAll(key), [token]);
+    assert.equal(url.searchParams.has('X-Emby-Token'), false);
     await client.update!(stream.id, 'start', 0, false);
     await assert.rejects(client.prepareNextTrack!(song, musicProfiles), /response/);
     playbackId = second;
     const queued = await client.prepareNextTrack!(song, musicProfiles);
     assert.equal(queued.id, second);
+    assert.deepEqual(new URL(queued.url).searchParams.getAll(key), [token]);
     await assert.rejects(client.prepareNextTrack!(song, musicProfiles), /request/);
     await client.update!(stream.id, 'progress', 2, true);
     await client.update!(stream.id, 'stop', 4.25, true);
@@ -236,6 +239,7 @@ for (const { name, connect } of sources) {
     const transcode = await client.prepareTrack!(song, musicProfiles);
     assert.equal(transcode.playMethod, 'Transcode');
     assert.equal(new URL(transcode.url).pathname, root + 'Audio/' + song + '/stream.mp3');
+    assert.deepEqual(new URL(transcode.url).searchParams.getAll(key), [token]);
     await client.update!(transcode.id, 'stop', 0, true);
     assert.equal(reports.at(-1)?.path, 'Videos/ActiveEncodings');
     const selection = { itemId: song, audioProfiles: musicProfiles, useDecoder: false, supported: ['audio/mpeg'],

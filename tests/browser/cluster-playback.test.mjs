@@ -66,7 +66,8 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     if (path === '/media/Users/AuthenticateByName') return json(200, { User: { Id: user, Name: 'Viewer' }, AccessToken: token });
     const tokenHeader = request.headers['x-emby-token'] === token;
     if (path === '/media/Users/Me' && tokenHeader) return json(200, { Id: user, Policy: { EnableMediaPlayback: true } });
-    if (path === '/media/Videos/' + id + '/stream' && (tokenHeader || url.searchParams.get('ApiKey') === token || url.searchParams.get('X-Emby-Token') === token)) {
+    const streamKey = provider === 'Emby' ? 'api_key' : 'ApiKey';
+    if (path === '/media/Videos/' + id + '/stream' && (tokenHeader || url.searchParams.get(streamKey) === token)) {
       const filtered = /^(\d+)-(\d+)$/u.exec(url.searchParams.get('mkvWindow') ?? '');
       const range = /^bytes=(\d+)-(\d*)$/u.exec(request.headers.range ?? '');
       const start = Number(filtered?.[1] ?? range?.[1] ?? 0);
