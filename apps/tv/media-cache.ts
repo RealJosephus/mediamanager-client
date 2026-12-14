@@ -1,6 +1,6 @@
 import { message as t } from '@mediamanager/i18n';
 import { Directory, File, Paths } from "expo-file-system";
-import { mediaAddress, mediaLibrary, type MediaKind } from "./media-files";
+import { mediaAddress, mediaLibrary, mediaName, sameCachedFile, type CachedVersion, type MediaKind } from "./media-files";
 
 export class CachedFileExists extends Error {
   readonly uri: string;
@@ -33,6 +33,28 @@ export function listMedia(kind: MediaKind) {
   const entries = dir.list();
   cleanupOrphanDownloads(dir, entries, kind);
   return mediaLibrary(entries.map(entry => ({ uri: entry.uri, isDirectory: entry instanceof Directory })), kind);
+}
+
+function findCachedFile(kind: MediaKind, uri: string) {
+  // Only a completed child of this kind's device cache can be removed. Never
+  // construct a File directly from a route, a server URL or a picker result.
+  const entry = directory(kind).list().find(file => file.uri === uri);
+  const name = mediaName(uri, kind);
+  if (!name || !(entry instanceof File) || !entry.exists || activeDownloads.has(uri)) return;
+  const modified = entry.modificationTime;
+  if (modified == null) return;
+  return { entry, version: { kind, uri, name, size: entry.size, modified } };
+}
+
+export function cacheVersion(kind: MediaKind, uri: string): CachedVersion | undefined {
+  return findCachedFile(kind, uri)?.version;
+}
+
+export function removeCachedMedia(version: CachedVersion) {
+  const current = findCachedFile(version.kind, version.uri);
+  if (!current || !sameCachedFile(version, current.version)) return false;
+  current.entry.delete();
+  return true;
 }
 
 export async function cacheMedia(address: string, kind: MediaKind, signal: AbortSignal) {

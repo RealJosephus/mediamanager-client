@@ -37,6 +37,19 @@ export function mediaAddress(address: string, kind: MediaKind): { url: string; n
 }
 
 export type CachedMedia = Readonly<{ uri: string; name: string }>;
+export type CachedVersion = CachedMedia & Readonly<{ size: number; modified: number; kind: MediaKind }>;
+
+/** Revalidate the exact entry selected before showing a destructive confirmation. */
+export function sameCachedFile(before: CachedVersion, after: CachedVersion) {
+  return before.kind === after.kind && before.name === after.name && before.uri === after.uri &&
+    mediaName(after.uri, after.kind) === after.name && before.size === after.size && Number.isSafeInteger(after.size) &&
+    after.size >= 0 && before.modified === after.modified && Number.isFinite(after.modified);
+}
+
+export function adjacentMedia(items: readonly CachedMedia[], removed: string) {
+  const index = items.findIndex(item => item.uri === removed);
+  return index < 0 ? items[0]?.uri : items[index + 1]?.uri ?? items[index - 1]?.uri;
+}
 
 export function mediaLibrary(files: readonly { uri: string; isDirectory: boolean }[], kind: MediaKind): CachedMedia[] {
   const items: CachedMedia[] = [];

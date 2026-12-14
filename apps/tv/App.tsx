@@ -1,4 +1,6 @@
 import { useMessages } from '@mediamanager/i18n/react';
+import { formatNumber } from '@mediamanager/i18n';
+import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import "./global.css";
 import { FlashList, type ListRenderItemInfo } from "@shopify/flash-list";
 import { requireNativeView, requireOptionalNativeModule } from "expo";
@@ -10,17 +12,19 @@ import { TVPhotoLightbox } from "./TVPhotoLightbox";
 import { Action } from "./Action";
 import { VideoPlayer, supportsVideo } from "./VideoPlayer";
 import { ServerLibrary } from "./ServerLibrary";
-import { CachedFileExists, cacheMedia, listMedia } from "./media-cache";
-import type { CachedMedia, MediaKind } from "./media-files";
+import { CachedFileExists, cacheMedia, cacheVersion, listMedia, removeCachedMedia } from "./media-cache";
+import { adjacentMedia, type CachedMedia, type CachedVersion, type MediaKind } from "./media-files";
 
-type Screen = { kind: "library" } | { kind: "server-library" } | { kind: "add" } | { kind: "detail"; item: CachedMedia } | { kind: "stream"; item: CachedMedia } | { kind: "notices"; text: string };
+type Screen = { kind: "library" } | { kind: "server-library" } | { kind: "add" } | { kind: "detail"; item: CachedMedia }
+  | { kind: "manage" } | { kind: "confirm"; version: CachedVersion; from: 'manage' | 'library' }
+  | { kind: "stream"; item: CachedMedia } | { kind: "notices"; text: string };
 const keyForItem = (item: CachedMedia) => item.uri;
 const AndroidThumbnail = Platform.OS === "android" ? requireNativeView<ViewProps & { source?: string }>("TVThumbnail") : null;
 const nativeNotices = requireOptionalNativeModule<{ thirdPartyNotices?(): string }>("TVPlayback");
 const styles = StyleSheet.create({
   libraryHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingBottom: 16 },
-  tile: { margin: 6, padding: 6 },
-  focusedTile: { outlineColor: "#ffffff", outlineWidth: 2, outlineOffset: -2, borderRadius: 12, transform: [{ scale: 1.035 }] },
+  tile: { margin: 12, padding: 6 },
+  focusedTile: { outlineColor: tv.focusRingColor, outlineWidth: tv.focusRingWidth, outlineOffset: 4, borderRadius: 12, transform: [{ scale: 1.035 }] },
   posterSize: { width: "100%", aspectRatio: 16 / 9 },
   posterSurface: { backgroundColor: "#121212", borderRadius: 12 },
   errorText: { color: "#ffd2cf", backgroundColor: "#3a1212", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
@@ -31,8 +35,9 @@ function Thumbnail({ uri }: { uri?: string }) {
   return <Image source={uri ? { uri } : undefined} resizeMode="cover" fadeDuration={0} style={[styles.posterSize, styles.posterSurface]} />;
 }
 
-function MediaGrid({ items, kind, returnTo, open }: {
+function MediaGrid({ items, kind, returnTo, open, manage }: {
   items: CachedMedia[]; kind: MediaKind; returnTo: string | null; open: (item: CachedMedia) => void;
+  manage: (item: CachedMedia) => void;
 }) {
   const index = Math.max(0, items.findIndex(item => item.uri === returnTo));
   const preferred = items[index]?.uri;
@@ -41,6 +46,7 @@ function MediaGrid({ items, kind, returnTo, open }: {
     return <Pressable accessibilityRole="imagebutton" accessibilityLabel={item.name} focusable={cell}
       scrollSnapAlign={Platform.OS === "android" && cell ? "center" : undefined}
       hasTVPreferredFocus={cell && item.uri === preferred} onPress={() => open(item)}
+      onLongPress={() => manage(item)}
       style={({ focused }) => [styles.tile, focused && styles.focusedTile]}>
       {kind === "photo" ? <Thumbnail uri={cell ? item.uri : undefined} />
         : <View style={[styles.posterSize, styles.posterSurface]} className="justify-end p-3">
@@ -48,7 +54,7 @@ function MediaGrid({ items, kind, returnTo, open }: {
         </View>}
       <Text numberOfLines={1} className="pt-2 text-ink text-lg font-medium">{item.name}</Text>
     </Pressable>;
-  }, [kind, open, preferred]);
+  }, [kind, open, preferred, manage]);
   return <FlashList data={items} renderItem={tile} keyExtractor={keyForItem}
     snapToAlignment={Platform.OS === "android" ? "item" : undefined}
     scrollAnimationDuration={Platform.OS === "android" ? 180 : undefined}
@@ -97,8 +103,8 @@ export function App() {
     setSaving(false);
     showDuplicate(undefined);
     setError("");
-    setScreen({ kind: screen.kind === 'notices' ? noticesFrom.current : 'library' });
-  }, [screen.kind]);
+    setScreen({ kind: screen.kind === 'notices' ? noticesFrom.current : screen.kind === 'confirm' ? screen.from : 'library' });
+  }, [screen]);
   useEffect(() => {
     if (screen.kind === "server-library") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -118,6 +124,28 @@ export function App() {
     setError("");
     setScreen({ kind: "detail", item });
   }, [kind]);
+  const manage = useCallback((item: CachedMedia) => {
+    returning.current[kind] = item.uri;
+    try {
+      const version = cacheVersion(kind, item.uri);
+      if (!version) { refresh(); setError(t('player:cacheChanged')); return; }
+      setError("");
+      setScreen({ kind: 'confirm', version, from: screen.kind === 'manage' ? 'manage' : 'library' });
+    } catch { setError(t('player:cacheUnavailable')); }
+  }, [kind, refresh, screen.kind, t]);
+  function remove(version: CachedVersion) {
+    try {
+      if (!removeCachedMedia(version)) {
+        back(); refresh();
+        setError(t('player:cacheChanged'));
+        return;
+      }
+      returning.current[kind] = adjacentMedia(items, version.uri) ?? null;
+      back();
+      refresh();
+      if (!returning.current[kind]) setScreen({ kind: 'library' });
+    } catch { setError(t('player:cacheDeleteFailed')); }
+  }
   const save = async () => {
     if (download.current) return;
     const transfer = new AbortController();
@@ -157,6 +185,16 @@ export function App() {
   };
 
   if (screen.kind === "server-library") return <ServerLibrary insets={insets} close={back} notices={() => notices('server-library')} />;
+  if (screen.kind === "confirm") return <View style={insets} className="flex-1 bg-canvas justify-center gap-5">
+    <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t('player:cacheConfirm')}</Text>
+    <Text numberOfLines={3} className="text-ink text-2xl">{screen.version.name}</Text>
+    <Text className="text-secondary text-lg">{t('player:cacheSize', { size: formatNumber(screen.version.size) })}</Text>
+    {error ? <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text> : null}
+    <View className="flex-row gap-4">
+      <Action label={t('common:cancel')} preferred press={back} />
+      <Action label={t('common:delete')} press={() => remove(screen.version)} />
+    </View>
+  </View>;
   if (screen.kind === "stream") return <VideoPlayer key={screen.item.uri} item={screen.item} close={() => setScreen({ kind: "add" })} insets={insets} />;
   if (screen.kind === "detail" && kind === "video") return <VideoPlayer key={screen.item.uri} item={screen.item} close={back} insets={insets} />;
   if (screen.kind === "detail") {
@@ -191,20 +229,24 @@ export function App() {
       <Action label={t('common:cancel')} preferred={saving} press={back} />
     </View>
   </View>;
+  const managing = screen.kind === 'manage';
   return <View className="flex-1 bg-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={styles.libraryHeader}>
       <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{kind === "photo" ? t('player:photos') : t('player:videos')}</Text>
-      <View className="flex-row gap-3">
+      {managing ? <Action label={t('common:done')} press={back} preferred={!items.length} /> :
+      <View className="flex-row flex-wrap justify-end gap-3" style={{ flexShrink: 1 }}>
         {supportsVideo ? <Action label={kind === "photo" ? t('player:videos') : t('player:photos')} press={() => {
           setItems([]); setAddress(""); setError(""); setKind(kind === "photo" ? "video" : "photo");
         }} /> : null}
         <Action label={t(kind === 'photo' ? 'player:addPhoto' : 'player:addVideo')} preferred={!items.length} press={() => { setError(""); showDuplicate(undefined); setScreen({ kind: "add" }); }} />
         <Action label={t('player:thirdPartyNotices')} press={() => notices('library')} />
         <Action label={t('library:library')} press={() => setScreen({ kind: "server-library" })} />
-      </View>
+        {!!items.length && <Action label={t('player:manageCache')} press={() => { setError(""); setScreen({ kind: "manage" }); }} />}
+      </View>}
     </TVFocusGuideView>
     {error ? <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text> : null}
-    <Text className="text-secondary text-lg">{t('player:cacheEviction')}</Text>
-    {!!items.length && <MediaGrid key={kind} items={items} kind={kind} returnTo={returning.current[kind]} open={open} />}
+    <Text className="text-secondary text-lg">{t(managing ? 'player:cacheSelect' : 'player:cacheEviction')}</Text>
+    {!!items.length && <MediaGrid key={kind + screen.kind} items={items} kind={kind} returnTo={returning.current[kind]}
+      open={managing ? manage : open} manage={manage} />}
   </View>;
 }

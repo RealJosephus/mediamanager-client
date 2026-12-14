@@ -62,6 +62,7 @@ export const messageFields = {
   'library:versionResume': ["name", "position"],
   'library:watchSyncOrigin': ["name"],
   'player:rewoundSubtitle': ["track"],
+  'player:cacheSize': ["size"],
   'player:seekPosition': ["duration", "position"],
   'player:seekChapterPosition': ["chapter", "duration", "position"],
   'player:numberedTrack': ["number"],

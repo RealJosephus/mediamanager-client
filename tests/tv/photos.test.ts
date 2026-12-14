@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mediaAddress, mediaLibrary, mediaName } from "../../apps/tv/media-files.ts";
+import { adjacentMedia, mediaAddress, mediaLibrary, mediaName, sameCachedFile } from "../../apps/tv/media-files.ts";
+
+test("device cache removal checks the confirmed file and restores the nearest surviving tile", () => {
+  const file = { uri: "file:///photos/Trees.png", name: "Trees.png", kind: "photo" as const, size: 23, modified: 108 };
+  assert.equal(sameCachedFile(file, { ...file }), true);
+  for (const change of [{ kind: "video" as const }, { modified: 110 }, { size: 24 },
+    { uri: "file:///other/Trees.png" }, { name: "Pond.png" }]) {
+    assert.equal(sameCachedFile(file, { ...file, ...change }), false);
+  }
+  const temporary = { ...file, name: ".download-Trees.png", uri: "file:///photos/.download-Trees.png" };
+  assert.equal(sameCachedFile(temporary, temporary), false);
+  const files = mediaLibrary(["1", "2", "3"].map(n => ({ uri: "file:///photos/" + n + ".png", isDirectory: false })), "photo");
+  assert.equal(adjacentMedia(files, files[1]!.uri), files[2]!.uri);
+  assert.equal(adjacentMedia(files, files[2]!.uri), files[1]!.uri);
+  assert.equal(adjacentMedia([file], file.uri), undefined);
+});
 
 test("the TV cache accepts named photos and preserves signed query strings", () => {
   const url = "https://media.example/Day%201.JPG?signature=test";
