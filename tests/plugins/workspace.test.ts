@@ -447,8 +447,11 @@ test('only persistent unrestricted workspaces can manage extensions and run acti
   const initial = await session.executeAction('go', { address: 'example.org' });
   const profileId = initial.activeProfileId;
   const panel = await session.executeAction('panel', { name: 'extensions' });
-  assert.equal(panel.controls?.panel?.actions?.[0]?.label, 'Install unpacked extension');
-  const installed = await session.executeAction('extension', { kind: 'install', profileId });
+  const actions = panel.controls!.panel!.actions!;
+  assert.deepEqual(actions.map(action => action.label), ['Return to page', 'Install unpacked extension']);
+  const install = actions[1]!;
+  assert.deepEqual(install.payload, { profileId, kind: 'install' });
+  const installed = await session.executeAction(install.id, install.payload);
   assert.equal(installed.controls?.panel?.rows[0]?.title, 'Page inspector · 1');
   assert.equal(pages.has(initial.activeTabId!), false);
   assert.equal(pages.size, 1);

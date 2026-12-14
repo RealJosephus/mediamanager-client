@@ -215,7 +215,9 @@
   .file-actions .mm-pill-btn { width: 34px; padding: 0; }
   .file-actions span { display: none; }
 }
-.file-actions .mm-pill-btn::after, .mm-topbar-end .mm-pill-btn::after { inset-inline: -5px; }
+/* The positioning box excludes the pill's one-pixel border on each side.
+   Expand 32px to 44px without crossing the adjacent button's hit area. */
+.file-actions .mm-pill-btn::after, .mm-topbar-end .mm-pill-btn::after { inset: -6px; }
 
 /* Scope Switcher Anchored Popover Menu */
 .mm-scope-menu {
