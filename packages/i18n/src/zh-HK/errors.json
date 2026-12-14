@@ -1,0 +1,11 @@
+{
+  "adminForbidden": "此連接沒有管理員權限。",
+  "adminUnauthorized": "伺服器不再接受此連接。",
+  "adminConflict": "伺服器設定已變更。請檢查重新整理後的設定再儲存。",
+  "adminRefresh": "無法重新整理伺服器設定。你的編輯內容仍在。",
+  "pathRule": "請為每條規則填寫唯一的絕對路徑前綴。",
+  "lyricsPermission": "儲存權限前，請選擇是否允許此帳戶管理歌詞。",
+  "invalidSetting": "請檢查所改設定的值和格式。",
+  "directory": "所選目錄已不可用。請重新瀏覽並選擇目錄。",
+  "request": "伺服器無法完成此請求。"
+}

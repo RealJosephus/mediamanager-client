@@ -40,6 +40,7 @@ async fn host_navigation(
     light: bool,
     hidden: bool,
     rtl: bool,
+    locale: Option<String>,
     edge_locked: Option<bool>,
     orientation: Option<String>,
     brightness: Option<u8>,
@@ -50,7 +51,7 @@ async fn host_navigation(
     call(
         webview,
         "hostNavigation",
-        json!({ "enabled": enabled, "light": light, "hidden": hidden, "rtl": rtl,
+        json!({ "enabled": enabled, "light": light, "hidden": hidden, "rtl": rtl, "locale": locale,
             "edgeLocked": edge_locked.unwrap_or(false), "orientation": orientation, "brightness": brightness.filter(|v| *v <= 100) }),
     )
     .await

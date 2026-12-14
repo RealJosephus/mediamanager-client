@@ -1,6 +1,7 @@
 import { createInstance } from 'i18next';
 import ICU from 'i18next-icu';
 import { english, messageFields, type MessageKey } from './en.ts';
+import { localeLoaders, type ResourceLocale } from './locales.ts';
 export type { MessageKey } from './en.ts';
 
 type Arguments<K extends MessageKey> = K extends keyof typeof messageFields
@@ -19,6 +20,8 @@ export function textDirection(tag: string): 'rtl' | 'ltr' {
   } catch { return 'ltr'; }
 }
 
+const regions = new Map(Object.keys(localeLoaders).map(tag => [tag.split('-')[0]!, tag]));
+
 function fallbackLanguages(tag: string) {
   const language = localeTag(tag);
   const chain: string[] = [];
@@ -29,12 +32,18 @@ function fallbackLanguages(tag: string) {
     const parsed = new Intl.Locale(language);
     if (parsed.language === 'zh') {
       const traditional = parsed.maximize().script === 'Hant';
+      if (traditional && (parsed.region === 'MO' || parsed.region === 'HK')) push('zh-HK');
       for (const item of traditional ? ['zh-Hant', 'zh-TW', 'zh-HK', 'zh-Hans', 'zh-CN', 'zh'] : ['zh-Hans', 'zh-CN', 'zh-Hant', 'zh-TW', 'zh']) {
         push(item);
       }
     } else {
       if (parsed.script) push(`${parsed.language}-${parsed.script}`);
       if (parsed.region || parsed.script) push(parsed.language);
+      if (parsed.language === 'en') {
+        if (['GB', 'AU', 'IE', 'NZ'].includes(parsed.region ?? '')) push('en-GB');
+      } else {
+        push(regions.get(parsed.language));
+      }
     }
   } catch {
     // Fall back to en-US below.
@@ -46,7 +55,7 @@ function fallbackLanguages(tag: string) {
 export const i18n = createInstance();
 void i18n.use(ICU).init({
   resources: { 'en-US': english },
-  lng: localeTag(Intl.DateTimeFormat().resolvedOptions().locale),
+  lng: 'en-US',
   fallbackLng: fallbackLanguages,
   ns: Object.keys(english),
   defaultNS: 'common',
@@ -192,14 +201,38 @@ export function resolveCjkGlyphVariant(
   return inferCjkFromTag(uiLocale) ?? 'zh-CN';
 }
 
+let changeId = 0;
+const imports = new Map<string, Promise<void>>();
+
+async function loadMessages(language: string) {
+  for (const tag of [language, ...fallbackLanguages(language)]) {
+    if (tag === 'en-US') return;
+    if (!Object.hasOwn(localeLoaders, tag)) continue;
+    let pending = imports.get(tag);
+    if (!pending) {
+      pending = localeLoaders[tag as keyof typeof localeLoaders]().then(({ default: resources }) => {
+        for (const [ns, data] of Object.entries(resources)) i18n.addResourceBundle(tag, ns, data);
+      });
+      imports.set(tag, pending);
+    }
+    try { await pending; return; }
+    catch {
+      // Move down the regional fallback chain. A later selection can retry this download.
+      if (imports.get(tag) === pending) imports.delete(tag);
+    }
+  }
+}
+
 export async function applyLocaleEnvironment(options: {
   uiLocale?: string | null;
   collatorLocale?: string | null;
   cjkGlyphVariant?: string | null;
   rootElement?: { lang: string; dir: string; dataset: Record<string, string | undefined> } | null;
 }): Promise<{ uiLocale: string; direction: 'ltr' | 'rtl'; cjk: CjkGlyphVariant }> {
+  const generation = ++changeId;
   const requested = resolveUiLocale(options.uiLocale);
-  if ((i18n.language ?? '') !== requested) {
+  await loadMessages(requested);
+  if (generation === changeId && (i18n.language !== requested || i18n.resolvedLanguage !== requested)) {
     await i18n.changeLanguage(requested);
   }
   const explicit = Boolean(options.uiLocale && options.uiLocale !== 'system');
@@ -207,7 +240,7 @@ export async function applyLocaleEnvironment(options: {
   const direction = textDirection(uiLocale);
   const cjk = resolveCjkGlyphVariant(options.cjkGlyphVariant, options.collatorLocale, requested);
   const root = options.rootElement ?? (typeof document === 'object' ? document.documentElement : null);
-  if (root) {
+  if (root && generation === changeId) {
     if (root.lang !== uiLocale) root.lang = uiLocale;
     if (root.dir !== direction) root.dir = direction;
     if (root.dataset.cjk !== cjk) root.dataset.cjk = cjk;
@@ -463,7 +496,7 @@ export const supportedLocaleCatalog = [
   { value: 'es-ES', label: localeOptionLabel('es-ES', 'Spanish') },
   { value: 'ar-EG', label: localeOptionLabel('ar-EG', 'Arabic', ' · RTL') },
   { value: 'he-IL', label: localeOptionLabel('he-IL', 'Hebrew', ' · RTL') },
-] as const;
+] as const satisfies readonly { value: ResourceLocale; label: string }[];
 
 export const supportedTrackLanguageCatalog = [
   { value: 'eng', label: 'English (eng)' },

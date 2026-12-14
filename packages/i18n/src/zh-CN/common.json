@@ -1,0 +1,22 @@
+{
+  "play": "播放",
+  "pause": "暂停",
+  "replay": "重新播放",
+  "off": "关闭",
+  "choose": "选择",
+  "retry": "重试",
+  "preferenceError": "无法读取设备偏好设置。离开此页后，更改可能会丢失。",
+  "apply": "应用",
+  "cancel": "取消",
+  "close": "关闭",
+  "automatic": "自动",
+  "statistics": "统计信息",
+  "done": "完成",
+  "on": "开启",
+  "edit": "编辑",
+  "delete": "删除",
+  "copy": "复制",
+  "copied": "已复制",
+  "system": "跟随系统",
+  "followUi": "跟随界面语言"
+}

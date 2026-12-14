@@ -1,0 +1,11 @@
+{
+  "adminForbidden": "Diese Verbindung hat keine Administratorrechte.",
+  "adminUnauthorized": "Der Server akzeptiert diese Verbindung nicht mehr.",
+  "adminConflict": "Die Serverkonfiguration wurde geändert. Prüfe vor dem erneuten Speichern die aktualisierten Einstellungen.",
+  "adminRefresh": "Die Servereinstellungen konnten nicht aktualisiert werden. Deine Änderungen bleiben erhalten.",
+  "pathRule": "Gib für jede Regel ein eindeutiges absolutes Pfadpräfix ein.",
+  "lyricsPermission": "Wähle vor dem Speichern der Rechte aus, ob dieses Konto Liedtexte verwalten darf.",
+  "invalidSetting": "Prüfe Wert und Format der geänderten Einstellung.",
+  "directory": "Der gewählte Ordner ist nicht mehr verfügbar. Wähle einen anderen Ordner aus.",
+  "request": "Der Server konnte die Anfrage nicht abschließen."
+}

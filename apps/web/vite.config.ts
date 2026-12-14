@@ -111,7 +111,13 @@ export default defineConfig({
         for (const asset of entry.viteMetadata?.importedAssets ?? []) shell.add(asset);
         for (const imported of entry.imports) include(imported);
       }
-      for (const entry of Object.values(bundle)) if (entry.type === 'chunk' && entry.isEntry) include(entry.fileName);
+      // Keep language changes available offline without evaluating unused dictionaries at startup.
+      for (const entry of Object.values(bundle)) {
+        if (entry.type === 'chunk' && (entry.isEntry ||
+          entry.moduleIds.some(id => /[/\\]packages[/\\]i18n[/\\]src[/\\]locales[/\\]/.test(id)))) {
+          include(entry.fileName);
+        }
+      }
       const assets = [...shell].sort();
       const reader = await localAssets();
       const pluginFiles = [...reader.keys()].filter(path => path.startsWith('plugins/')).sort();

@@ -9,9 +9,38 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import enginePin from '../../packages/libmedia-custom/engine.json' with { type: 'json' };
+import chinese from '../../packages/i18n/src/zh-CN/home.json' with { type: 'json' };
+import arabic from '../../packages/i18n/src/ar-EG/home.json' with { type: 'json' };
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
 import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
+
+test('changes interface language offline, mirrors the live settings panel and restores the selection', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US' });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  await page.getByRole('button', { name: 'Switch source or workspace' }).click();
+  await page.locator('.mm-scope-menu').getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('.mm-settings-tab').filter({ hasText: 'Language and region' }).click();
+  const picker = page.locator('.mm-i18n-dimension .choice-trigger').first();
+  await picker.waitFor();
+  await page.context().setOffline(true);
+  for (const [tag, dir, labels] of [['zh-CN', 'ltr', chinese], ['ar-EG', 'rtl', arabic]]) {
+    await picker.click();
+    await page.getByRole('option').filter({ hasText: tag }).click();
+    await page.locator('html[lang="' + tag + '"][dir="' + dir + '"]').waitFor();
+    await page.locator('.mm-settings-tab').filter({ hasText: labels.languageAndRegion }).waitFor();
+    assert.equal(await picker.evaluate(node => getComputedStyle(node).direction), dir);
+    assert.equal(await page.locator('html').getAttribute('data-cjk'), 'zh-CN');
+  }
+  await page.reload();
+  await page.locator('html[lang="ar-EG"][dir="rtl"] .mm-start-hub h1').filter({ hasText: arabic.welcome }).waitFor();
+});
 
 function attachController() {
   const pad = { mapping: 'standard', index: 0, connected: true, axes: [0, 0],
@@ -912,7 +941,9 @@ test('keeps native controls reachable with a long title and a track list on a na
   }, title);
   await page.goto(`http://127.0.0.1:${server.address().port}/?native&mobile`);
   await page.waitForFunction(() => window.navigationState?.enabled);
-  assert.deepEqual(await page.evaluate(() => window.navigationState), { enabled: true, light: false, hidden: false, rtl: false });
+  assert.deepEqual(await page.evaluate(() => window.navigationState), {
+    enabled: true, light: false, hidden: false, rtl: false, locale: await page.locator('html').getAttribute('lang'),
+  });
   await page.evaluate(() => {
     window.dispatchEvent(new CustomEvent('host-insets-changed', {
       detail: { top: 63, right: 0, bottom: 42, left: 21, keyboard: 0 },

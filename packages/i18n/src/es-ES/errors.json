@@ -1,0 +1,11 @@
+{
+  "adminForbidden": "Esta conexión no tiene permisos de administrador.",
+  "adminUnauthorized": "El servidor ya no acepta esta conexión.",
+  "adminConflict": "La configuración del servidor ha cambiado. Revisa los ajustes actualizados antes de volver a guardar.",
+  "adminRefresh": "No se pudieron actualizar los ajustes del servidor. Se conservan tus cambios.",
+  "pathRule": "Introduce un prefijo de ruta absoluta único para cada regla.",
+  "lyricsPermission": "Antes de guardar los permisos, elige si esta cuenta puede gestionar letras.",
+  "invalidSetting": "Comprueba el valor y el formato del ajuste modificado.",
+  "directory": "La carpeta seleccionada ya no está disponible. Vuelve a buscar y elige una carpeta.",
+  "request": "El servidor no pudo completar la solicitud."
+}

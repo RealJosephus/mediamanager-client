@@ -17,7 +17,7 @@ const colors = {
 type Surface = keyof typeof colors;
 type PresentationOptions = { edgeLocked?: boolean; orientation?: 'portrait' | 'landscape' };
 type Appearance = { surface: Surface; hidden: boolean } & PresentationOptions;
-type WindowState = PresentationOptions & { brightness?: number; enabled: boolean; light: boolean; hidden: boolean; rtl: boolean };
+type WindowState = PresentationOptions & { brightness?: number; enabled: boolean; light: boolean; hidden: boolean; rtl: boolean; locale: string };
 const surfaces = new Set<Appearance>();
 let schedule: (() => void) | undefined;
 
@@ -98,7 +98,7 @@ export function connectWindowAppearance(apply?: (state: WindowState) => Promise<
     if (meta && meta.content !== colors[surface]) meta.content = colors[surface];
     if (!apply) return;
     const light = surface === 'light' || surface === 'sepia' || surface === 'administration';
-    const state: WindowState = { enabled: !composing && !!backStack.top, light, hidden, rtl: root.dir === 'rtl' };
+    const state: WindowState = { enabled: !composing && !!backStack.top, light, hidden, rtl: root.dir === 'rtl', locale: root.lang };
     if (surface === 'video' && override) state.brightness = override.percent;
     if (orientation && hidden) state.orientation = orientation;
     if (edgeLocked) state.edgeLocked = true;
@@ -123,7 +123,7 @@ export function connectWindowAppearance(apply?: (state: WindowState) => Promise<
   const end = () => { composing = false; enqueue(); };
   const resume = () => { if (!document.hidden) { refreshInsets(); sent = ''; end(); } };
   const direction = new MutationObserver(enqueue);
-  direction.observe(root, { attributes: true, attributeFilter: ['dir'] });
+  direction.observe(root, { attributes: true, attributeFilter: ['dir', 'lang'] });
   const unsubscribe = backStack.subscribe(enqueue);
   window.addEventListener('host-insets-changed', insetsChanged);
   window.addEventListener('resize', refreshInsets);

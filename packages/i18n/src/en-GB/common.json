@@ -1,0 +1,22 @@
+{
+  "play": "Play",
+  "pause": "Pause",
+  "replay": "Replay",
+  "off": "Off",
+  "choose": "Choose",
+  "retry": "Retry",
+  "preferenceError": "Device preferences are unavailable. Your changes may only last until you leave this page.",
+  "apply": "Apply",
+  "cancel": "Cancel",
+  "close": "Close",
+  "automatic": "Automatic",
+  "statistics": "Statistics",
+  "done": "Done",
+  "on": "On",
+  "edit": "Edit",
+  "delete": "Delete",
+  "copy": "Copy",
+  "copied": "Copied",
+  "system": "Follow system",
+  "followUi": "Follow interface language"
+}

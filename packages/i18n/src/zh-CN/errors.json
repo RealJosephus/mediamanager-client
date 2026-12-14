@@ -1,0 +1,11 @@
+{
+  "adminForbidden": "此连接没有管理员权限。",
+  "adminUnauthorized": "服务器不再接受此连接。",
+  "adminConflict": "服务器配置已变更。请检查刷新后的设置再保存。",
+  "adminRefresh": "无法刷新服务器设置。你的编辑内容仍在。",
+  "pathRule": "请为每条规则填写唯一的绝对路径前缀。",
+  "lyricsPermission": "保存权限前，请选择是否允许此账号管理歌词。",
+  "invalidSetting": "请检查所改设置的值和格式。",
+  "directory": "所选目录已不可用。请重新浏览并选择目录。",
+  "request": "服务器无法完成此请求。"
+}

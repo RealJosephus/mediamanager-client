@@ -1,0 +1,14 @@
+import type { english } from '../en.ts';
+import admin from '../es-ES/admin.json' with { type: 'json' };
+import catalog from '../es-ES/catalog.json' with { type: 'json' };
+import common from '../es-ES/common.json' with { type: 'json' };
+import danmaku from '../es-ES/danmaku.json' with { type: 'json' };
+import errors from '../es-ES/errors.json' with { type: 'json' };
+import home from '../es-ES/home.json' with { type: 'json' };
+import library from '../es-ES/library.json' with { type: 'json' };
+import player from '../es-ES/player.json' with { type: 'json' };
+import reader from '../es-ES/reader.json' with { type: 'json' };
+import vr from '../es-ES/vr.json' with { type: 'json' };
+import workspace from '../es-ES/workspace.json' with { type: 'json' };
+
+export default { admin, catalog, common, danmaku, errors, home, library, player, reader, vr, workspace } satisfies typeof english;

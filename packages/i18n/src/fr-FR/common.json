@@ -1,0 +1,22 @@
+{
+  "play": "Lire",
+  "pause": "Pause",
+  "replay": "Relire",
+  "off": "Désactivé",
+  "choose": "Choisir",
+  "retry": "Réessayer",
+  "preferenceError": "Les préférences de l’appareil sont indisponibles. Vos modifications risquent d’être perdues en quittant cette page.",
+  "apply": "Appliquer",
+  "cancel": "Annuler",
+  "close": "Fermer",
+  "automatic": "Automatique",
+  "statistics": "Statistiques",
+  "done": "Terminé",
+  "on": "Activé",
+  "edit": "Modifier",
+  "delete": "Supprimer",
+  "copy": "Copier",
+  "copied": "Copié",
+  "system": "Suivre le système",
+  "followUi": "Suivre la langue de l’interface"
+}

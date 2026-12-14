@@ -5,15 +5,18 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.WebView
+import java.util.Locale
 
 object PlaybackRenderer {
     private var lastRestart = -1L
+    var language: String? = null
 
     private fun findActivity(context: Context?): Activity? {
         var current = context
@@ -39,12 +42,21 @@ object PlaybackRenderer {
                 activity.recreate()
             }
             if (last < 0 || now - last !in 0L..15_000L) reopen()
-            else AlertDialog.Builder(activity)
-                .setMessage(R.string.playback_controls_closed)
-                .setPositiveButton(R.string.playback_reopen) { _, _ -> reopen() }
-                .setNegativeButton(R.string.playback_close) { _, _ -> activity.finish() }
-                .setCancelable(false)
-                .show()
+            else {
+                val resources = language?.let { tag ->
+                    val config = Configuration(activity.resources.configuration)
+                    config.setLocale(Locale.forLanguageTag(tag))
+                    activity.createConfigurationContext(config).resources
+                } ?: activity.resources
+                val dialog = AlertDialog.Builder(activity)
+                    .setMessage(resources.getString(R.string.playback_controls_closed))
+                    .setPositiveButton(resources.getString(R.string.playback_reopen)) { _, _ -> reopen() }
+                    .setNegativeButton(resources.getString(R.string.playback_close)) { _, _ -> activity.finish() }
+                    .setCancelable(false)
+                    .create()
+                dialog.window?.decorView?.layoutDirection = resources.configuration.layoutDirection
+                dialog.show()
+            }
         }
         return true
     }

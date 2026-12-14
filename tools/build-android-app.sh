@@ -36,7 +36,7 @@ main=gen/android/app/src/main
 python3 -B "$root/apps/tauri/playback/mask/catalog.py" "$root/packages/plugins" "$main/assets/VideoMasks"
 java="$main/java/dev/mediamanager/playback"
 mkdir -p "$main/res/values"
-node "$root/tools/android-playback-strings.mjs" > "$main/res/values/playback-strings.xml"
+node "$root/tools/android-playback-strings.mjs" "$main/res"
 mkdir -p "$java" "$main/jniLibs/$abi" "$main/assets/licenses"
 cp android/PlaybackPlugin.kt android/PlaybackRenderer.kt android/WebStage.kt android/WebTransfers.kt android/WebIdentity.java ../android/java/dev/mediamanager/playback/*.java "$java/"
 quest_build="$root/.test-input/quest"

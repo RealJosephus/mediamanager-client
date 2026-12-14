@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { english, messageFields } from '../../packages/i18n/src/en.ts';
+import { localeLoaders } from '../../packages/i18n/src/locales.ts';
 import {
   accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatWallClockTime, i18n, languageMatchesPreference,
-  preferredTracks, type TrackPreferences,
+  preferredTracks, supportedLocaleCatalog, type TrackPreferences,
   localeTag, mediaLanguageName, message, metadataFallbackChain, resolveCjkGlyphVariant,
   resolveFormatLocale, resolveMetadataLocale, textDirection, translateServerContractTerm,
 } from '../../packages/i18n/src/index.ts';
@@ -45,16 +46,62 @@ test('determines direction from the language and script of a BCP 47 tag', () => 
 test('resolves regional resources, interpolates ICU fields and falls back to English', async () => {
   const original = i18n.language;
   try {
-    i18n.addResourceBundle('zh-TW', 'player', { numberedTrack: 'Test track {number}' });
-    await i18n.changeLanguage('zh-HK');
-    assert.equal(message('player:numberedTrack', { number: 2 }), 'Test track 2');
+    await applyLocaleEnvironment({ uiLocale: 'zh-MO' });
+    const hk = (await localeLoaders['zh-HK']()).default;
+    assert.equal(i18n.resolvedLanguage, 'zh-HK');
+    assert.equal(message('player:numberedTrack', { number: 2 }), hk.player.numberedTrack.replace('{number}', '2'));
+    await applyLocaleEnvironment({ uiLocale: 'zh-Hant' });
+    assert.equal(i18n.resolvedLanguage, 'zh-TW');
+    await applyLocaleEnvironment({ uiLocale: 'es-AR' });
+    assert.equal(message('player:numberedTrack', { number: 2 }), 'Pista 2');
+    await applyLocaleEnvironment({ uiLocale: 'en-AU' });
+    assert.equal(message('catalog:favorites'), 'Favourites');
+    await applyLocaleEnvironment({ uiLocale: 'is-IS' });
     assert.equal(message('common:play'), 'Play');
-    await i18n.changeLanguage('es-AR');
-    assert.equal(message('player:numberedTrack', { number: 2 }), 'Track 2');
   } finally {
-    i18n.removeResourceBundle('zh-TW', 'player');
     await i18n.changeLanguage(original);
   }
+});
+
+test('only the latest request may update the interface or the root after a lazy import', async () => {
+  const rootElement = { lang: '', dir: '', dataset: {} };
+  await Promise.all(['ar-EG', 'ja-JP', 'he-IL', 'en-US'].map(uiLocale =>
+    applyLocaleEnvironment({ uiLocale, rootElement })));
+  assert.equal(i18n.resolvedLanguage, 'en-US');
+  assert.deepEqual(rootElement, { lang: 'en-US', dir: 'ltr', dataset: { cjk: 'zh-CN' } });
+});
+
+test('every selectable language has complete namespaces, matching ICU fields and renderable messages', async () => {
+  const original = i18n.language;
+  assert.deepEqual(supportedLocaleCatalog.map(item => item.value).sort(), ['en-US', ...Object.keys(localeLoaders)].sort());
+  const fields: Record<string, readonly string[]> = messageFields;
+  try {
+    for (const { value } of supportedLocaleCatalog) {
+      await applyLocaleEnvironment({ uiLocale: value });
+      assert.equal(i18n.resolvedLanguage, value);
+      const pack = value === 'en-US' ? english : (await localeLoaders[value]()).default;
+      assert.deepEqual(Object.keys(pack).sort(), Object.keys(english).sort());
+      let changed = 0, total = 0;
+      for (const ns of Object.keys(english) as Array<keyof typeof english>) {
+        const base: Record<string, string> = english[ns];
+        assert.deepEqual(Object.keys(pack[ns]).sort(), Object.keys(base).sort(), value + ' ' + ns);
+        assert.ok(i18n.hasResourceBundle(value, ns));
+        for (const [key, text] of Object.entries(pack[ns])) {
+          const id = ns + ':' + key, context = value + ' ' + id;
+          if (text !== base[key]) changed++;
+          total++;
+          const names = [...text.matchAll(/\{([A-Za-z]\w*)\s*(?=[,}])/g)].map(match => match[1]!);
+          assert.deepEqual([...new Set(names)].sort(), [...(fields[id] ?? [])].sort(), context);
+          for (const number of names.includes('count') ? [0, 1, 2, 5, 23] : [2]) {
+            const result = i18n.t(id, Object.fromEntries(names.map(name => [name, number])));
+            assert.ok(result.trim() && result !== id, context);
+            assert.doesNotMatch(result, /[{}]/, context);
+          }
+        }
+      }
+      if (value !== 'en-US') assert.ok(changed > (value === 'en-GB' ? 10 : total * 0.8), value);
+    }
+  } finally { await i18n.changeLanguage(original); }
 });
 
 test('declares the interpolation fields used by the English resources', () => {
@@ -80,13 +127,11 @@ test('names media languages in the resolved UI language and preserves unfamiliar
     assert.equal(mediaLanguageName('custom_tag'), 'custom_tag');
     assert.equal(mediaLanguageName(' UND '), undefined);
     assert.equal(mediaLanguageName(undefined), undefined);
-    i18n.addResourceBundle('de', 'common', { play: 'Play' });
-    await i18n.changeLanguage('de');
+    await applyLocaleEnvironment({ uiLocale: 'de' });
     assert.equal(mediaLanguageName('jpn'), 'Japanisch');
     await i18n.changeLanguage('es-AR');
-    assert.equal(mediaLanguageName('jpn'), 'Japanese');
+    assert.equal(mediaLanguageName('jpn'), new Intl.DisplayNames('es-ES', { type: 'language' }).of('ja'));
   } finally {
-    i18n.removeResourceBundle('de', 'common');
     await i18n.changeLanguage(original);
   }
 });

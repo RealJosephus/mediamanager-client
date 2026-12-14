@@ -1,0 +1,22 @@
+{
+  "play": "Wiedergabe",
+  "pause": "Pause",
+  "replay": "Erneut abspielen",
+  "off": "Aus",
+  "choose": "Auswählen",
+  "retry": "Erneut versuchen",
+  "preferenceError": "Geräteeinstellungen sind nicht verfügbar. Änderungen gehen beim Verlassen dieser Seite möglicherweise verloren.",
+  "apply": "Anwenden",
+  "cancel": "Abbrechen",
+  "close": "Schließen",
+  "automatic": "Automatisch",
+  "statistics": "Statistik",
+  "done": "Fertig",
+  "on": "Ein",
+  "edit": "Bearbeiten",
+  "delete": "Löschen",
+  "copy": "Kopieren",
+  "copied": "Kopiert",
+  "system": "Systemeinstellung verwenden",
+  "followUi": "Sprache der Oberfläche verwenden"
+}

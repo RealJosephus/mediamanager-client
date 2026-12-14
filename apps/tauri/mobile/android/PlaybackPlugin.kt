@@ -161,6 +161,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     (host as AppCompatActivity).onBackPressedDispatcher.addCallback(host, navigationBack)
                 }
                 navigationBack.isEnabled = enabled
+                PlaybackRenderer.language = args.optString("locale").takeIf { it.isNotBlank() && it.length <= 64 && it != "null" }
                 lightSurface = args.getBoolean("light")
                 barsHidden = args.getBoolean("hidden")
                 videoOrientation(if (barsHidden) args.optString("orientation") else null)

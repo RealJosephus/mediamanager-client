@@ -1,0 +1,22 @@
+{
+  "play": "再生",
+  "pause": "一時停止",
+  "replay": "もう一度再生",
+  "off": "オフ",
+  "choose": "選択",
+  "retry": "再試行",
+  "preferenceError": "端末の設定を利用できません。このページを離れると変更が失われる場合があります。",
+  "apply": "適用",
+  "cancel": "キャンセル",
+  "close": "閉じる",
+  "automatic": "自動",
+  "statistics": "統計情報",
+  "done": "完了",
+  "on": "オン",
+  "edit": "編集",
+  "delete": "削除",
+  "copy": "コピー",
+  "copied": "コピーしました",
+  "system": "システムに合わせる",
+  "followUi": "表示言語に合わせる"
+}

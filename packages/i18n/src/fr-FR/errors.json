@@ -1,0 +1,11 @@
+{
+  "adminForbidden": "Cette connexion n’a pas les droits d’administration.",
+  "adminUnauthorized": "Le serveur n’accepte plus cette connexion.",
+  "adminConflict": "La configuration du serveur a changé. Vérifiez les paramètres actualisés avant de réenregistrer.",
+  "adminRefresh": "Impossible d’actualiser les paramètres du serveur. Vos modifications sont conservées.",
+  "pathRule": "Saisissez un préfixe de chemin absolu unique pour chaque règle.",
+  "lyricsPermission": "Avant d’enregistrer les autorisations, indiquez si ce compte peut gérer les paroles.",
+  "invalidSetting": "Vérifiez la valeur et le format du paramètre modifié.",
+  "directory": "Le dossier choisi n’est plus disponible. Parcourez les dossiers pour en choisir un autre.",
+  "request": "Le serveur n’a pas pu traiter la demande."
+}

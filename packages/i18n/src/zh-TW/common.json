@@ -1,0 +1,22 @@
+{
+  "play": "播放",
+  "pause": "暫停",
+  "replay": "重新播放",
+  "off": "關閉",
+  "choose": "選擇",
+  "retry": "重試",
+  "preferenceError": "無法讀取裝置偏好設定。離開此頁後，更改可能會遺失。",
+  "apply": "套用",
+  "cancel": "取消",
+  "close": "關閉",
+  "automatic": "自動",
+  "statistics": "統計資訊",
+  "done": "完成",
+  "on": "開啟",
+  "edit": "編輯",
+  "delete": "刪除",
+  "copy": "複製",
+  "copied": "已複製",
+  "system": "跟隨系統",
+  "followUi": "跟隨介面語言"
+}
