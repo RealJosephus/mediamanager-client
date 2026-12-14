@@ -168,7 +168,7 @@ class Page(BaseHTTPRequestHandler):
                 document.body.appendChild(picture);
                 const full = document.createElement('button');
                 full.textContent = 'Fullscreen';
-                full.style.cssText = 'position:fixed;bottom:0;left:0;width:120px;height:60px';
+                full.style.cssText = 'position:fixed;bottom:0;left:0;width:120px;height:60px;background:#1428f0;color:white';
                 full.onclick = () => {
                     if (document.fullscreenElement || document.webkitFullscreenElement)
                         (document.exitFullscreen || document.webkitExitFullscreen).call(document);
@@ -217,6 +217,13 @@ def exercise_workspace():
             command("xdotool", "windowsize", "--sync", window, "860", "510")
             wait_for("Child view did not resize with the workspace", lambda: geometry()[2:] == (860, 510) and green_pixel())
             def toggle_page():
+                # The host can report its new geometry while WebKit is still displaying
+                # the previous frame. Wait for the button at the resized bottom edge.
+                def at_bottom():
+                    x, y, _, h = geometry()
+                    r, g, b = ImageGrab.grab().getpixel((x + 12, y + h - 12))[:3]
+                    return r < 50 and g < 75 and b > 200
+                wait_for("Page fullscreen button did not follow the host size", at_bottom)
                 x, y, _, h = geometry()
                 command("xdotool", "mousemove", str(x + 76), str(y + h - 26), "click", "1")
 
