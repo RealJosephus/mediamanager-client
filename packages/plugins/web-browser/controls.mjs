@@ -73,6 +73,7 @@ export function controls(state, ui) {
       { label: 'Manage', actions: [
         ui.filters && { ...section('filters', 'Filters'), icon: 'shield' },
         ui.scripts && { ...section('scripts', 'Scripts'), icon: 'script' },
+        ui.extensions && { ...section('extensions', 'Extensions'), icon: 'external' },
         { ...section('permissions', 'Site permissions'), icon: 'lock' },
         { ...section('privacy', 'Clear browsing data'), icon: 'trash' }, profileAction,
         ui.privateProfiles && button('createProfile', 'New private profile', { ephemeral: true }, { icon: 'incognito' }),
@@ -113,6 +114,7 @@ export function controls(state, ui) {
       ...(tab && !panel ? [section('context', 'Page')] : []),
       ...(ui.filters ? [section('filters', 'Filters')] : []),
       ...(ui.scripts ? [section('scripts', 'Scripts')] : []),
+      ...(ui.extensions ? [section('extensions', 'Extensions')] : []),
       section('profiles', (profile.ephemeral ? 'Private · ' : 'Profile · ') + profile.label),
     ],
   };
@@ -245,6 +247,25 @@ export function controls(state, ui) {
       title = panel.title;
       actions.push(...panel.actions);
       rows.push(...panel.rows);
+      break;
+    }
+    case 'extensions': {
+      title = 'Extensions · ' + profile.label;
+      const profileId = activeProfileId;
+      actions.push(button('extension', 'Install unpacked extension', { profileId, kind: 'install' }));
+      empty = 'Choose a local folder containing a Manifest V3 extension. Review its access before installing it.';
+      for (const item of ui.extensions) {
+        const { id, enabled, name, version } = item;
+        rows.push({ key: id, title: version ? name + ' · ' + version : name,
+          detail: item.error || (enabled ? 'Enabled' : 'Disabled'),
+          actions: [
+            ...(enabled && item.hasAction && tab && !tab.crashed && !tab.sleeping && tab.url !== 'about:blank'
+              ? [button('extension', 'Run on this tab', { profileId, kind: 'perform', id, tabId: tab.tabId })] : []),
+            button('extension', enabled ? 'Disable' : 'Enable', { profileId, id, kind: enabled ? 'disable' : 'enable' }, { pressed: enabled }),
+            button('extension', 'Remove', { profileId, id, kind: 'remove' },
+              { confirmation: 'Remove ' + name + ' and its saved data from ' + profile.label + '?' }),
+          ] });
+      }
       break;
     }
     case 'scripts': {

@@ -71,6 +71,8 @@ test('a site runs without a browser plugin and cannot leave the declared origins
   await registry.setPluginEnabled(id, true);
   await assert.rejects(registry.readPluginTextAsset(id, 'site.mjs'), /forbidden/);
   transport.viewportPolicy = await compileViewportPolicy(manifest.webMatches!, path => registry.readPluginTextAsset(id, path));
+  transport.webExtensions = true;
+  assert.equal((await createWebEngine(transport)).controller.webExtensions, undefined);
   controller = (await createWebEngine(transport)).controller;
   for (const url of ['https://notbilibili.com/', 'https://b23.tv.example.org/', 'https://www.bilibili.com:8443/',
     'https://a.b23.tv/', 'http://www.bilibili.com/', 'https://name@www.bilibili.com/']) {
@@ -421,6 +423,56 @@ test('a backend without memory-only partitions never advertises private browsing
   await assert.rejects(session.executeAction('createProfile', { ephemeral: true }), /In-memory/);
   assert.deepEqual(await backend.keys(''), []);
   await session.dispose();
+});
+
+test('only persistent unrestricted workspaces can manage extensions and run actions on their own live tab', async () => {
+  const { transport, pages, commands } = environment();
+  const id = '1'.repeat(32);
+  const { controller: legacy } = await createWebEngine(transport);
+  assert.equal(legacy.webExtensions, undefined);
+  transport.webExtensions = true;
+  const request = transport.request;
+  let present = false, enabled = false;
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    const response = await request<T>(command);
+    if (command.operation !== 'extensions') return response;
+    assert.deepEqual(command.profile, { id: 'default', ephemeral: false });
+    if (command.kind === 'install') { present = true; enabled = true; }
+    if (command.kind === 'disable') enabled = false;
+    if (command.kind === 'enable') enabled = true;
+    if (command.kind === 'remove') present = false;
+    return { items: present ? [{ id, enabled, name: 'Page inspector', version: '1', hasAction: true }] : [] } as T;
+  };
+  const { session } = await packaged(transport);
+  const initial = await session.executeAction('go', { address: 'example.org' });
+  const profileId = initial.activeProfileId;
+  const panel = await session.executeAction('panel', { name: 'extensions' });
+  assert.equal(panel.controls?.panel?.actions?.[0]?.label, 'Install unpacked extension');
+  const installed = await session.executeAction('extension', { kind: 'install', profileId });
+  assert.equal(installed.controls?.panel?.rows[0]?.title, 'Page inspector · 1');
+  assert.equal(pages.has(initial.activeTabId!), false);
+  assert.equal(pages.size, 1);
+  const run = installed.controls!.panel!.rows[0]!.actions[0]!;
+  assert.equal(run.label, 'Run on this tab');
+  await assert.rejects(session.executeAction('extension', { ...run.payload, tabId: initial.activeTabId }), /tab changed/);
+  await session.executeAction(run.id, run.payload);
+  assert.equal(commands.find(c => c.kind === 'perform')!.tabId, installed.activeTabId);
+  await session.executeAction('panel', { name: 'extensions' });
+  const disabled = await session.executeAction('extension', { kind: 'disable', id, profileId });
+  assert.equal(pages.has(installed.activeTabId!), false);
+  assert.deepEqual(disabled.controls!.panel!.rows[0]!.actions.map(item => item.label), ['Enable', 'Remove']);
+  await session.executeAction('extension', { kind: 'enable', id, profileId });
+  assert.equal((await session.executeAction('extension', { kind: 'remove', id, profileId })).controls?.panel?.rows.length, 0);
+  await session.executeAction('createProfile', { ephemeral: true });
+  await assert.rejects(session.executeAction('panel', { name: 'extensions' }), /unavailable/);
+  await session.dispose();
+  const { controller } = await createWebEngine(transport);
+  const other = '2'.repeat(32);
+  await controller.ensureProfile(other, { label: 'Second' });
+  const tab = await controller.openTab({ profileId: other, url: 'https://other.example/' });
+  await assert.rejects(controller.webExtensions!('default', { kind: 'perform', id, tabId: tab.tabId }), /Unavailable/);
+  await assert.rejects(controller.webExtensions!(other, { kind: 'remove', id: '../private' }), /identifier/);
+  await controller.closeTab(tab.tabId);
 });
 
 test('the packaged workspace installs, pauses and revokes scripts within one profile and restores them on reopen', async () => {

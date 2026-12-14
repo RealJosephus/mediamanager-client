@@ -1,6 +1,7 @@
 import CryptoKit
 import UIKit
 import WebKit
+import WebExtensions
 
 struct WebStageRequest: Decodable {
     struct Profile: Decodable { let id: String; let ephemeral: Bool }
@@ -64,12 +65,11 @@ private func siteOrigin(_ url: URL?) -> String? {
         if ephemeral { store = .nonPersistent() }
         else if #available(iOS 17.0, *) { store = WKWebsiteDataStore(forIdentifier: id) }
         else { store = .default() }
-        if #available(iOS 18.4, *) {
-            let config = ephemeral ? WKWebExtensionController.Configuration.nonPersistent()
-                : WKWebExtensionController.Configuration(identifier: id)
-            config.defaultWebsiteDataStore = store
-            extensions = WKWebExtensionController(configuration: config)
-        }
+    }
+
+    func invalidate() {
+        if #available(iOS 18.4, *) { (extensions as? MMWebExtensions)?.invalidate() }
+        extensions = nil
     }
 
     func configuration() -> WKWebViewConfiguration {
@@ -81,7 +81,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         config.allowsPictureInPictureMediaPlayback = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         if #available(iOS 15.4, *) { config.preferences.isElementFullscreenEnabled = true }
-        if #available(iOS 18.4, *) { config.webExtensionController = extensions as? WKWebExtensionController }
+        if #available(iOS 18.4, *) { (extensions as? MMWebExtensions)?.configure(config) }
         return config
     }
 
@@ -404,7 +404,9 @@ private func siteOrigin(_ url: URL?) -> String? {
     static var capabilities: [String: Any] {
         if !supportsStores { return ["namedProfiles": false, "privateProfiles": true, "documentScripts": true, "downloadTargets": "http"] }
         let kinds = ["all", "cookies", "storage", "cache"]
-        return ["namedProfiles": supportsStores, "privateProfiles": true, "documentScripts": true, "downloadTargets": "http",
+        let extensions: Bool
+        if #available(iOS 18.4, *) { extensions = true } else { extensions = false }
+        return ["namedProfiles": supportsStores, "privateProfiles": true, "documentScripts": true, "webExtensions": extensions, "downloadTargets": "http",
                 "dataRemoval": ["kinds": kinds, "recent": kinds, "bySite": kinds, "siteScope": "record"] as [String: Any]]
     }
     static var supportsStores: Bool {
@@ -473,6 +475,7 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
 
     func shutdown() {
+        for partition in partitions.values { partition.invalidate() }
         for tab in tabs.values { tab.close() }
         for item in transfers.values where item.status == "downloading" { item.download.cancel { _ in } }
         transfers.removeAll()
@@ -513,6 +516,10 @@ private func siteOrigin(_ url: URL?) -> String? {
     private func present(_ key: String, bounds: WebStageRequest.Bounds?, occluded: Bool = false) throws {
         if let old = visible, old != key { tabs[old]?.hide(); visible = nil }
         if key.isEmpty { return }
+        if #available(iOS 18.4, *) {
+            let active = try tab(key)
+            (partitions[active.profile]?.extensions as? MMWebExtensions)?.activate(active.view)
+        }
         if occluded {
             lastBounds = nil
             try tab(key).cover()
@@ -541,6 +548,24 @@ private func siteOrigin(_ url: URL?) -> String? {
         guard profile == "default" || validKey(profile) else { throw NativePlaybackError("Invalid profile") }
         let id = request.id ?? ""
         switch request.operation {
+        case "extensions":
+            guard #available(iOS 18.4, *), let info = request.profile, info.id == profile, !info.ephemeral,
+                  let kind = request.kind else { throw NativePlaybackError("Extensions unavailable") }
+            let partition = partitions[profile] ?? Partition(id: identifier(profile), ephemeral: false)
+            guard !partition.ephemeral else { throw NativePlaybackError("Profile mode mismatch") }
+            partitions[profile] = partition
+            let manager = partition.extensions as? MMWebExtensions ??
+                MMWebExtensions(identifier: identifier(profile), store: partition.store)
+            partition.extensions = manager
+            let target = tabs[key]
+            if kind == "perform" && (target?.profile != profile || target?.sites != nil || target?.crashed != false) {
+                throw NativePlaybackError("Extension tab changed")
+            }
+            manager.request(kind, identifier: request.id, view: target?.view, presenter: panel?.window?.rootViewController) { result, failure in
+                if let result { completion(.success(result)) }
+                else { completion(.failure(NativePlaybackError(failure ?? "Extension request failed"))) }
+            }
+            return
         case "setFilterExceptions":
             guard let hosts = request.hosts else { throw NativePlaybackError("Missing filter domains") }
             filterExceptions[profile] = Set(hosts)
@@ -600,6 +625,7 @@ private func siteOrigin(_ url: URL?) -> String? {
             partitions[profile] = partition
             let item = try WebTab(profile: profile, partition: partition, stage: self, url: url, initialization: request.initialization,
                                   sites: request.siteHosts, contentMode: request.contentMode, probe: request.authProbe)
+            if #available(iOS 18.4, *) { (partition.extensions as? MMWebExtensions)?.attach(item.view) }
             tabs[key] = item
             item.hide()
             applyFilter(item, url: url)
@@ -652,6 +678,9 @@ private func siteOrigin(_ url: URL?) -> String? {
         case "clearMatches": try tab(key).clearMatches()
         case "stop": try tab(key).view.stopLoading()
         case "close":
+            if #available(iOS 18.4, *), let item = tabs[key] {
+                (partitions[item.profile]?.extensions as? MMWebExtensions)?.detach(item.view)
+            }
             tabs.removeValue(forKey: key)?.close()
             if key == visible { visible = nil }
         case "hibernate", "deleteProfile":
@@ -669,14 +698,28 @@ private func siteOrigin(_ url: URL?) -> String? {
                     if item.status == "downloading" { item.download.cancel { _ in } }
                     transfers.removeValue(forKey: id)
                 }
-                let persistent = partitions.removeValue(forKey: profile)?.ephemeral != true
+                let removed = partitions.removeValue(forKey: profile)
+                removed?.invalidate()
+                let persistent = removed?.ephemeral != true
                 if #available(iOS 17.0, *), persistent {
-                    WKWebsiteDataStore.remove(forIdentifier: identifier(profile)) { error in
-                        if let error { completion(.failure(error)) } else { completion(.success([:])) }
+                    let uuid = identifier(profile)
+                    let removeStore = {
+                        WKWebsiteDataStore.remove(forIdentifier: uuid) { error in
+                            if let error { completion(.failure(error)) } else { completion(.success([:])) }
+                        }
+                    }
+                    if #available(iOS 18.4, *) {
+                        MMWebExtensions.erase(uuid) { ok in
+                            if ok { removeStore() }
+                            else { completion(.failure(NativePlaybackError("Extension removal failed"))) }
+                        }
+                    } else {
+                        removeStore()
                     }
                     return
                 }
             } else {
+                for (id, partition) in partitions where id != profile && !partition.ephemeral { partition.invalidate() }
                 partitions = partitions.filter { $0.key == profile || $0.value.ephemeral }
             }
         case "downloadTarget":

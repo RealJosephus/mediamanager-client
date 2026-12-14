@@ -2,6 +2,8 @@
 //! IPC handler, player scripts or access to the player's WebContext.
 mod data;
 mod downloads;
+#[cfg(target_os = "macos")]
+mod extensions;
 mod filters;
 mod find;
 mod fullscreen;
@@ -80,6 +82,13 @@ pub(super) struct Bounds {
 )]
 pub(super) enum Request {
     Capabilities,
+    #[cfg(target_os = "macos")]
+    Extensions {
+        profile: Profile,
+        kind: String,
+        id: Option<String>,
+        tab_id: Option<String>,
+    },
     Begin {
         scope: String,
     },
@@ -396,6 +405,8 @@ struct Partition {
 #[derive(Default)]
 struct SystemWebViewBackend {
     tabs: HashMap<String, Tab>,
+    #[cfg(target_os = "macos")]
+    extensions: HashMap<String, extensions::Manager>,
     rules: HashMap<String, SiteRules>,
     filters: filters::Bank,
     maintenance: Option<Tab>,
@@ -453,6 +464,8 @@ impl SystemWebViewBackend {
 
     fn reset(&mut self) {
         self.detach_viewport();
+        #[cfg(target_os = "macos")]
+        self.extensions.clear();
         self.tabs.clear();
         self.rules.clear();
         self.filters = filters::Bank::default();
@@ -657,6 +670,9 @@ impl SystemWebViewBackend {
                     config.setWebsiteDataStore(&WKWebsiteDataStore::dataStoreForIdentifier(
                         &id, thread,
                     ));
+                    if let Some(manager) = self.extensions.get(&profile.id) {
+                        manager.configure(&config);
+                    }
                 }
                 config
             };
@@ -806,6 +822,10 @@ impl SystemWebViewBackend {
             self.detach_viewport();
         }
         if let Some(id) = id {
+            #[cfg(target_os = "macos")]
+            if let Some(manager) = self.extensions.get(&self.tab(&id)?.profile) {
+                manager.view(&self.tab(&id)?.view, extensions::ViewChange::Activate);
+            }
             if occluded {
                 self.tab(&id)?.hide(false)?;
                 self.detach_viewport();
@@ -906,6 +926,8 @@ impl SystemWebViewBackend {
     }
 
     fn discard(&mut self, id: &str) {
+        #[cfg(target_os = "macos")]
+        self.extensions.remove(id);
         self.rules.remove(id);
         self.filters.forget(id);
         if self
@@ -942,9 +964,47 @@ impl SystemWebViewBackend {
                 );
             }
             Capabilities => {
+                #[cfg(target_os = "macos")]
+                let extensions = extensions::available();
+                #[cfg(not(target_os = "macos"))]
+                let extensions = false;
                 return Ok(
-                    json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": data::capabilities()}),
+                    json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": data::capabilities(), "webExtensions": extensions}),
                 );
+            }
+            #[cfg(target_os = "macos")]
+            Extensions {
+                profile,
+                kind,
+                id,
+                tab_id,
+            } => {
+                let key = self.key(&profile.id)?;
+                if profile.ephemeral
+                    || self
+                        .partitions
+                        .get(&profile.id)
+                        .is_some_and(|p| p.ephemeral)
+                {
+                    return Err("Private extensions unavailable".into());
+                }
+                if !self.extensions.contains_key(&profile.id) {
+                    self.extensions
+                        .insert(profile.id.clone(), extensions::Manager::new(&key)?);
+                }
+                let tab = if kind == "perform" {
+                    let tab = self.tab(tab_id.as_deref().ok_or("Missing extension tab")?)?;
+                    if tab.profile != profile.id
+                        || tab.site_hosts.is_some()
+                        || tab.events.borrow().crashed
+                    {
+                        return Err("Extension tab changed".into());
+                    }
+                    Some(tab.view.as_ref())
+                } else {
+                    None
+                };
+                self.extensions[&profile.id].request(window, tab, kind, id, tx)?;
             }
             WebDataSites { profile } => self.manage_data(window, profile, None, tx)?,
             SetFilterRules { .. } => {
@@ -1012,6 +1072,10 @@ impl SystemWebViewBackend {
                 tab.events.borrow_mut().requested_url = url.clone();
                 tab.events.borrow_mut().loading = true;
                 tab.view.load_url(&url).map_err(error)?;
+                #[cfg(target_os = "macos")]
+                if let Some(manager) = self.extensions.get(&profile.id) {
+                    manager.view(&tab.view, extensions::ViewChange::Attach);
+                }
                 self.tabs.insert(tab_id, tab);
             }
             Present {
@@ -1076,12 +1140,20 @@ impl SystemWebViewBackend {
                 tab.search.clear(&tab.view)?;
             }
             Close { tab_id } => {
+                #[cfg(target_os = "macos")]
+                if let Some(tab) = self.tabs.get(&tab_id)
+                    && let Some(manager) = self.extensions.get(&tab.profile)
+                {
+                    manager.view(&tab.view, extensions::ViewChange::Detach);
+                }
                 self.tabs.remove(&tab_id);
                 if self.visible.as_ref() == Some(&tab_id) {
                     self.detach_viewport();
                 }
             }
             Hibernate { profile_id } => {
+                #[cfg(target_os = "macos")]
+                self.extensions.retain(|id, _| id == &profile_id);
                 self.maintenance = None;
                 self.tabs.retain(|_, tab| tab.profile == profile_id);
                 self.partitions
@@ -1268,6 +1340,8 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
                         | Request::ClearWebData { .. }
                         | Request::SetFilterRules { .. }
                 );
+                #[cfg(target_os = "macos")]
+                let deferred = deferred || matches!(&request, Request::Extensions { .. });
                 let reply = backend.perform(&parent, request, tx.clone(), prepared);
                 if deferred && reply.is_ok() {
                     return;
@@ -1276,10 +1350,7 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
                 if reply.is_ok()
                     && let Some(uuid) = removing
                 {
-                    use wry::WebViewExtDarwin;
-                    WebView::remove_data_store(&uuid, move |result| {
-                        let _ = tx.try_send(result.map(|_| Value::Null).map_err(error));
-                    });
+                    extensions::erase(uuid, tx);
                     return;
                 }
                 let _ = tx.try_send(reply);

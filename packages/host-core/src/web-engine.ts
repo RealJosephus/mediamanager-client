@@ -10,6 +10,7 @@ export interface WebEngineTransport {
   clear(slotId: string): Promise<void>;
   namedProfiles: boolean;
   privateProfiles?: boolean;
+  webExtensions?: boolean;
   defaultContentMode?: 'mobile' | 'desktop';
   downloadTargets?: WebEngineController['downloadTargets'];
   dataRemoval?: WebDataRemoval;
@@ -112,6 +113,7 @@ export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
   if (engine.downloadFiles) granted.downloadFiles = (...args) => grant(() => engine.downloadFiles!(...args));
   if (engine.setDomainShields) granted.setDomainShields = (...args) => grant(() => engine.setDomainShields!(...args));
   if (engine.setFilterRules) granted.setFilterRules = text => grant(() => engine.setFilterRules!(text));
+  if (engine.webExtensions) granted.webExtensions = (...args) => grant(() => engine.webExtensions!(...args));
   if (engine.listUserscripts) granted.listUserscripts = id => grant(() => engine.listUserscripts!(id));
   if (engine.registerUserscript) granted.registerUserscript = (...args) => grant(() => engine.registerUserscript!(...args));
   if (engine.removeUserscript) granted.removeUserscript = (...args) => grant(() => engine.removeUserscript!(...args));
@@ -513,6 +515,22 @@ export async function createWebEngine(transport: WebEngineTransport) {
       }
     },
   };
+  if (transport.webExtensions && !policy) {
+    controller.webExtensions = async (profileId, command) => {
+      const profile = partition(profileId);
+      if (profile.ephemeral) throw Error('Extensions are not available in private profiles');
+      const kind = command?.kind;
+      if (!['list', 'install', 'enable', 'disable', 'remove', 'perform'].includes(kind)) throw Error('Invalid extension operation');
+      const id = 'id' in command ? command.id : undefined;
+      if (kind !== 'list' && kind !== 'install' && (!id || !validId(id))) throw Error('Invalid extension identifier');
+      const tabId = kind === 'perform' ? command.tabId : undefined;
+      if (kind === 'perform' && (!tabId || tab(tabId).profileId !== profileId || tab(tabId).crashed)) throw Error('Unavailable extension tab');
+      const result = await transport.request<{ items: import('@mediamanager/plugin-sdk').WebExtensionItem[] }>({
+        operation: 'extensions', profile, kind, id, tabId,
+      });
+      return result.items;
+    };
+  }
   if (transport.downloadTargets) {
     controller.downloadFiles = async (profileId, ids) => {
       if (!profiles.has(profileId) || !Array.isArray(ids) || ids.length > 128 || ids.some(id => !validId(id))) {

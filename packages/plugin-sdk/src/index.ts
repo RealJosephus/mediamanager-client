@@ -1035,6 +1035,20 @@ export interface WebDataRemoval {
   readonly siteScope: 'record' | 'origin' | 'domain' | 'none';
 }
 
+/** Only display metadata crosses the workspace boundary. The platform owns
+ * selection, copying the unpacked resources and confirming requested access. */
+export interface WebExtensionItem {
+  id: string;
+  name: string;
+  version: string;
+  enabled: boolean;
+  hasAction: boolean;
+  error?: string;
+}
+export type WebExtensionCommand = { kind: 'list' | 'install' }
+  | { kind: 'enable' | 'disable' | 'remove'; id: string }
+  | { kind: 'perform'; id: string; tabId: string };
+
 export interface WebEngineController {
   readonly defaultContentMode?: 'mobile' | 'desktop';
   readonly backend: WebEngineBackendKind;
@@ -1062,6 +1076,7 @@ export interface WebEngineController {
   hibernateInactiveProfiles(activeProfileId: string): Promise<void>;
   setDomainShields?(tabId: string, shields: { adblockPaused?: boolean; scriptsPaused?: boolean }): Promise<WebEngineTabViewport>;
   setFilterRules?(rulesText: string): Promise<{ ruleCount: number }>;
+  webExtensions?(profileId: string, command: WebExtensionCommand): Promise<readonly WebExtensionItem[]>;
   listUserscripts?(profileId: string): Promise<readonly WebEngineUserscript[]>;
   registerUserscript?(profileId: string, script: WebEngineUserscriptRegistration): Promise<WebEngineUserscript>;
   setUserscriptEnabled?(profileId: string, id: string, enabled: boolean): Promise<void>;
@@ -1153,7 +1168,7 @@ export interface WorkspaceChrome {
   };
   primaryActions: readonly (WorkspaceAction & { icon: WorkspaceIconId })[];
   overflowSections: readonly { label: string; actions: readonly WorkspaceAction[] }[];
-  activeSheet?: 'tabs' | 'bookmarks' | 'history' | 'downloads' | 'shields' | 'scripts' | 'script-editor'
+  activeSheet?: 'tabs' | 'bookmarks' | 'history' | 'downloads' | 'shields' | 'scripts' | 'script-editor' | 'extensions'
     | 'permissions' | 'privacy' | 'profiles' | 'context-menu' | 'shaders' | 'new' | 'bookmark-editor' | 'recovery';
   findBar?: { open: boolean; query: string; result?: PageMatch; previous: WorkspaceAction; close: WorkspaceAction };
   mediaAccessory?: { status: 'available' | 'protected' | 'unavailable'; shaderActive: boolean; spatialCaptureAvailable: boolean; action: WorkspaceAction };

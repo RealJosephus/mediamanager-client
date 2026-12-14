@@ -38,7 +38,7 @@ export async function openWorkspace(_values, context) {
   let permissions = [];
   let layout = new Map();
   const contentMode = url => layout.get(new URL(url).hostname) ?? engine.defaultContentMode ?? 'desktop';
-  let scripts;
+  let scripts, extensions;
   let disposed = false;
   const live = new Set();
   const current = () => tabs.find(t => t.tabId === activeTabId);
@@ -91,6 +91,7 @@ export async function openWorkspace(_values, context) {
     ]);
     if (remembered.length) await engine.setSitePermissions(profileId, remembered);
     const installed = await engine.listUserscripts?.(profileId);
+    const packages = profile.ephemeral ? undefined : await engine.webExtensions?.(profileId, { kind: 'list' });
     if (activeProfileId !== profileId) {
       await engine.hibernateInactiveProfiles(profileId);
       live.clear();
@@ -99,6 +100,7 @@ export async function openWorkspace(_values, context) {
     permissions = remembered;
     layout = new Map(modes.filter(([, mode]) => mode === 'mobile' || mode === 'desktop'));
     scripts = installed;
+    extensions = packages;
     search = Object.hasOwn(engines, session.search) ? session.search : 'DuckDuckGo';
     bookmarks = items;
     history = visits;
@@ -149,8 +151,7 @@ export async function openWorkspace(_values, context) {
   // Document-start registrations belong to a renderer, including every
   // future navigation in that renderer. Retire background views as well
   // and restore their stacks lazily with the new profile configuration.
-  async function reloadScripts() {
-    scripts = await engine.listUserscripts(activeProfileId);
+  async function restartRenderers() {
     const selected = current();
     for (const id of live) {
       await engine.closeTab(id);
@@ -310,6 +311,7 @@ export async function openWorkspace(_values, context) {
       }
       case 'panel':
         if (data.name === 'new') return newTab();
+        if (data.name === 'extensions' && !extensions) throw Error('Extensions unavailable');
         if (data.name === 'context' && !tab) throw Error('This tab has closed');
         if (data.name === 'downloads') await transfers(true);
         show(data.name);
@@ -344,6 +346,22 @@ export async function openWorkspace(_values, context) {
         if (!filters || panel !== 'filters') throw Error('Filter settings are closed');
         await filters.update(data.id, data.remove === true);
         break;
+      case 'extension': {
+        if (!extensions || panel !== 'extensions' || data.profileId !== activeProfileId) throw Error('Extension profile changed');
+        const { kind, id, tabId } = data;
+        const item = extensions.find(entry => entry.id === id);
+        if (kind !== 'install' && !item) throw Error('Extension no longer installed');
+        if (kind === 'perform' && (!item.hasAction || !item.enabled || tab?.tabId !== tabId || !live.has(tabId))) {
+          throw Error('Extension tab changed');
+        }
+        const previous = extensions.filter(pkg => pkg.enabled).map(pkg => pkg.id);
+        extensions = await engine.webExtensions(activeProfileId, { kind, id, tabId });
+        if (kind === 'perform') show();
+        else if (JSON.stringify(previous) !== JSON.stringify(extensions.filter(pkg => pkg.enabled).map(pkg => pkg.id))) {
+          await restartRenderers();
+        }
+        break;
+      }
       case 'editScript':
         if (!scripts || panel !== 'scripts' || data.profileId !== activeProfileId) throw Error('Script settings changed');
         show('scriptEditor');
@@ -361,13 +379,15 @@ export async function openWorkspace(_values, context) {
           if (action === 'enableScript') await engine.setUserscriptEnabled(activeProfileId, data.id, data.enabled);
           else await engine.removeUserscript(activeProfileId, data.id);
         }
-        await reloadScripts();
+        scripts = await engine.listUserscripts(activeProfileId);
+        await restartRenderers();
         show('scripts');
         break;
       case 'toggleScripts':
         if (!scripts || !tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname) throw Error('Site changed');
         Object.assign(tab, await engine.setDomainShields(tab.tabId, { scriptsPaused: !tab.scriptsPaused }));
-        await reloadScripts();
+        scripts = await engine.listUserscripts(activeProfileId);
+        await restartRenderers();
         break;
       case 'toggleFilter':
         if (!tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname) throw Error('Site changed');
@@ -535,7 +555,7 @@ export async function openWorkspace(_values, context) {
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search, canReopen: closedTabs.length > 0,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-      downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, filters: filters?.snapshot(), locale: context.locale }) };
+      downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, extensions, filters: filters?.snapshot(), locale: context.locale }) };
   }
 
   await switchProfile('default');

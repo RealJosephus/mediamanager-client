@@ -10,8 +10,9 @@ let package = Package(
     dependencies: [.package(name: "Tauri", path: tauri)],
     targets: [
         .systemLibrary(name: "PlaybackBridge", path: "Bridge"),
-        .target(name: "MediaManagerPlayback", dependencies: ["Tauri", "PlaybackBridge"], path: ".",
-                exclude: ["AppIcon.appiconset", "Bridge", "VideoToolboxSample.c", "VideoToolboxSample.h"],
+        .target(name: "WebExtensions", path: "WebExtensions", publicHeadersPath: "include"),
+        .target(name: "MediaManagerPlayback", dependencies: ["Tauri", "PlaybackBridge", "WebExtensions"], path: ".",
+                exclude: ["AppIcon.appiconset", "Bridge", "WebExtensions", "VideoToolboxSample.c", "VideoToolboxSample.h"],
                 sources: ["PlaybackPlugin.swift", "NativePlaybackSession.swift", "PlaybackVideoSurface.swift", "WebStage.swift"]),
     ]
 )

@@ -94,7 +94,7 @@ function scopedStorage(host: LibraryHost, pluginId: string, slotId: string): Sco
 export async function nativeWorkspaces(host: LibraryHost) {
   const entries = discoverWorkspaces(load);
   if (!entries.length) return;
-  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
+  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean; webExtensions?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
     fetchSource: (base: string, pluginId: string): SourceFetch => async input => {
@@ -158,6 +158,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           defaultContentMode: Math.min(screen.width, screen.height) < 600 ? 'mobile' : 'desktop',
           request: stage.request,
           namedProfiles: capabilities.namedProfiles,
+          webExtensions: capabilities.webExtensions,
           privateProfiles: capabilities.privateProfiles,
           downloadTargets: capabilities.downloadTargets,
           dataRemoval: capabilities.dataRemoval,
