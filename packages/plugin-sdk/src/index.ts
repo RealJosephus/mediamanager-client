@@ -75,6 +75,9 @@ export interface SourcePluginConnectContext {
   /** The installed host will supply this package's declared native API identity. */
   nativeApi?: boolean;
   locale: string;
+  /** Optional device display conventions, independent of the interface language. */
+  formatLocale?: string;
+  hourCycle?: 'auto' | 'h12' | 'h23';
   storage: ScopedStorage;
   /** Optional SHA-256 service for workers without native SubtleCrypto. */
   sha256?(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array>;

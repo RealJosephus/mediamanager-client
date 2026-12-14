@@ -142,7 +142,7 @@ export async function siteWorkspace(site, context) {
       },
     };
     if (panel === 'profiles') controls.panel = profilePanel();
-    else if (panel === 'filters' && rules) controls.panel = subscriptionPanel(rules, context.locale);
+    else if (panel === 'filters' && rules) controls.panel = subscriptionPanel(rules, context);
     else if (unavailable) controls.panel = { title: tr('Page stopped responding'), actions: [reload, profileAction], rows: [] };
     return { controls, activeProfileId: profileId, profiles, tabs: tab ? [tab] : [], activeTabId: tab?.tabId,
       bookmarks: [], history: [], downloads: [] };

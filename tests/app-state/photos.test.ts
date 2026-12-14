@@ -23,6 +23,13 @@ test('photo information distinguishes creation and exposure and reports only act
   assert.equal(details.get('player:photoShutter'), '-2');
   assert.ok(details.has('player:photoCreated'));
   assert.ok(!details.has('player:photoTaken'));
+  const german = new Map(photoFacts({ ...item, apertureValue: 2.8, iso: 3200,
+    takenAt: '2021-08-05T17:03:00', createdAt: '2021-08-06' }, 'de-DE', 'h23'));
+  assert.equal(german.get('player:photoAperture'), '2,8');
+  assert.equal(german.get('player:photoIso'), '3200');
+  assert.match(german.get('player:photoTaken')!, /17:03$/);
+  assert.ok(!german.has('player:photoCreated'));
+  assert.ok(!new Map(photoFacts({ ...item, takenAt: 'invalid' })).has('player:photoTaken'));
 });
 
 test('a removed slide falls back to the same position, then the previous last item', () => {

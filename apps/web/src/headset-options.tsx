@@ -1,5 +1,5 @@
-import { pluginLabel } from '@mediamanager/i18n';
-import { useMessages } from '@mediamanager/i18n/react';
+import { formatMeasurement, pluginLabel } from '@mediamanager/i18n';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { headsetControlLabels, i18n } from '@mediamanager/i18n';
 import { pluginInputValues, type SourceSpatialVideo } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
@@ -18,6 +18,8 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
   save?(layout: SavedHeadsetLayout | null): Promise<boolean>; enter(options: Record<string, unknown>): Promise<boolean>;
 }) {
   const t = useMessages();
+  const { formatLocale } = useDeviceFormats();
+  const measure = (value: number) => formatMeasurement(value, formatLocale, 1);
   const screens = screenOptions.filter(item => !viewport || item.value === 'flat' || item.value === 'cylinder')
     .map(item => ({ ...item, label: t(item.label) }));
   const packings = packingOptions.map(item => ({ ...item, label: t(item.label) }));
@@ -108,16 +110,16 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
     {((packing && packing !== 'mono') || depth) && <>
       <SettingSwitch label={t('vr:swapEyes')} checked={depth ? !!eyeChoice : swapEyes} onChange={setEyeChoice} />
       <label>{t('vr:stereoConvergence')} <input type="range" min="-2" max="2" step="0.1" value={convergenceDegrees}
-        aria-valuetext={t('vr:degrees', { value: convergenceDegrees.toFixed(1) })} onChange={e => setConvergenceDegrees(e.target.valueAsNumber)} />
-        <output>{t('vr:shortDegrees', { value: convergenceDegrees.toFixed(1) })}</output></label>
+        aria-valuetext={t('vr:degrees', { value: measure(convergenceDegrees) })} onChange={e => setConvergenceDegrees(e.target.valueAsNumber)} />
+        <output>{t('vr:shortDegrees', { value: measure(convergenceDegrees) })}</output></label>
     </>}
     {(projection === 'flat' || projection === 'cylinder') && <>
       <label>{t('vr:screenWidth')} <input type="range" min="0.6" max="6" step="0.1" value={widthMetres}
-        aria-valuetext={t('vr:metres', { value: widthMetres.toFixed(1) })} onChange={e => setWidthMetres(e.target.valueAsNumber)} />
-        <output>{t('vr:shortMetres', { value: widthMetres.toFixed(1) })}</output></label>
+        aria-valuetext={t('vr:metres', { value: measure(widthMetres) })} onChange={e => setWidthMetres(e.target.valueAsNumber)} />
+        <output>{t('vr:shortMetres', { value: measure(widthMetres) })}</output></label>
       <label>{t('vr:viewingDistance')} <input type="range" min="0.5" max="6" step="0.1" value={distanceMetres}
-        aria-valuetext={t('vr:metres', { value: distanceMetres.toFixed(1) })} onChange={e => setDistanceMetres(e.target.valueAsNumber)} />
-        <output>{t('vr:shortMetres', { value: distanceMetres.toFixed(1) })}</output></label>
+        aria-valuetext={t('vr:metres', { value: measure(distanceMetres) })} onChange={e => setDistanceMetres(e.target.valueAsNumber)} />
+        <output>{t('vr:shortMetres', { value: measure(distanceMetres) })}</output></label>
     </>}
     {projection === 'cylinder' && <label>{t('vr:screenArc')} <input type="range" min="20" max="160" step="1" value={arcDegrees}
       aria-valuetext={t('vr:degrees', { value: arcDegrees })} onChange={e => setArcDegrees(e.target.valueAsNumber)} />
@@ -134,8 +136,8 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
       <SettingSwitch label={t('vr:showSubtitles')} checked={subtitles} onChange={setSubtitles} />
       <p>{t('vr:spatialSubtitlesHint')}</p>
       {subtitles && <label>{t('vr:subtitleDistance')} <input type="range" min="0.5" max="6" step="0.1" value={subtitleDistance}
-        aria-valuetext={t('vr:metres', { value: subtitleDistance.toFixed(1) })} onChange={e => setSubtitleDistance(e.target.valueAsNumber)} />
-        <output>{t('vr:shortMetres', { value: subtitleDistance.toFixed(1) })}</output></label>}
+        aria-valuetext={t('vr:metres', { value: measure(subtitleDistance) })} onChange={e => setSubtitleDistance(e.target.valueAsNumber)} />
+        <output>{t('vr:shortMetres', { value: measure(subtitleDistance) })}</output></label>}
     </>}
     <SettingSwitch label={t('vr:showSurroundings')} checked={surroundings} onChange={setSurroundings} />
     {save && layout && <section className="headset-review" id={review}>
@@ -144,7 +146,7 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
         <dt>{t('vr:screen')}</dt><dd>{screens.find(entry => entry.value === layout.projection)?.label}</dd>
         <dt>{t('vr:stereoLayout')}</dt><dd>{packingChoices.find(entry => entry.value === layout.packing)?.label}</dd>
         <dt>{t('vr:eyeOrder')}</dt><dd>{t(layout.swapEyes ? 'vr:reversedEyes' : 'vr:standardEyes')}</dd>
-        <dt>{t('vr:stereoConvergence')}</dt><dd>{t('vr:shortDegrees', { value: layout.convergenceDegrees.toFixed(1) })}</dd>
+        <dt>{t('vr:stereoConvergence')}</dt><dd>{t('vr:shortDegrees', { value: measure(layout.convergenceDegrees) })}</dd>
         {layout.lensDegrees !== undefined && <>
           <dt>{t('vr:lensModel')}</dt><dd>{lenses.find(lens => lens.value === layout.lensModel)?.label}</dd>
           <dt>{t('vr:lensField')}</dt><dd>{t('vr:shortDegrees', { value: layout.lensDegrees })}</dd>

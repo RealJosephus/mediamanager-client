@@ -558,7 +558,8 @@ export async function openWorkspace(_values, context) {
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search, canReopen: closedTabs.length > 0,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-      downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, extensions, filters: filters?.snapshot(), locale: context.locale }) };
+      downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, extensions,
+      filters: filters?.snapshot(), locale: context.locale, formatLocale: context.formatLocale, hourCycle: context.hourCycle }) };
   }
 
   await switchProfile('default');

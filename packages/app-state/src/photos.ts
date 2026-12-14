@@ -1,4 +1,6 @@
 import type { SourceListMember, SourcePhotoAlbumEntry, SourcePhotoEntry, SourcePhotoPage } from '@mediamanager/plugin-sdk';
+import { formatDateShort, formatMeasurement, formatWallClockTime, type HourCyclePreference } from '@mediamanager/i18n';
+import { useDeviceFormats } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cardKey, type CatalogCard, type HomeClient, type LibraryHome } from './home.ts';
 import type { useCatalogPages } from './catalog.ts';
@@ -89,29 +91,37 @@ export function slideLocation(slides: Slide[], key: string, prior: number) {
   return match < 0 ? Math.min(prior, slides.length - 1) : match;
 }
 
-export function photoFacts(photo?: SourcePhotoEntry) {
+export function photoFacts(photo?: SourcePhotoEntry, locale?: string, hourCycle: HourCyclePreference = 'auto') {
   const result: [`player:photo${'Camera' | 'Software' | 'Dimensions' | 'Taken' | 'Created' | 'Exposure' | 'Focal' | 'Aperture' | 'Shutter' | 'Iso'}`, string][] = [];
   if (!photo) return result;
   const { cameraMake, cameraModel, software, width, height, takenAt, createdAt, exposureSeconds, apertureValue, shutterSpeedValue, focalLengthMm, iso } = photo;
   const camera = [cameraMake && !cameraModel?.startsWith(cameraMake) ? cameraMake : undefined, cameraModel].filter(Boolean).join(' ');
   if (camera) result.push(['player:photoCamera', camera]);
-  if (takenAt) result.push(['player:photoTaken', new Date(takenAt).toLocaleString()]);
-  else if (createdAt) result.push(['player:photoCreated', new Date(createdAt).toLocaleString()]);
-  if (width && height) result.push(['player:photoDimensions', width + ' × ' + height]);
-  if (focalLengthMm) result.push(['player:photoFocal', focalLengthMm + ' mm']);
+  const metric = (value: number) => formatMeasurement(value, locale);
+  const stamp = takenAt || createdAt;
+  if (stamp) {
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(stamp);
+    const date = new Date(dateOnly ? stamp + 'T12:00:00' : stamp);
+    if (Number.isFinite(date.getTime())) result.push([takenAt ? 'player:photoTaken' : 'player:photoCreated',
+      [formatDateShort(date, locale), !dateOnly && formatWallClockTime(date, locale, hourCycle)].filter(Boolean).join(' · ')]);
+  }
+  if (width && height) result.push(['player:photoDimensions', metric(width) + ' × ' + metric(height)]);
+  if (focalLengthMm) result.push(['player:photoFocal', metric(focalLengthMm) + ' mm']);
   if (exposureSeconds) {
     const reciprocal = 1 / exposureSeconds;
-    result.push(['player:photoExposure', (reciprocal > 1 && Number.isInteger(reciprocal) ? '1/' + reciprocal : exposureSeconds) + ' s']);
+    result.push(['player:photoExposure', (reciprocal > 1 && Number.isInteger(reciprocal)
+      ? metric(1) + '/' + metric(reciprocal) : metric(exposureSeconds)) + ' s']);
   }
-  if (apertureValue !== undefined) result.push(['player:photoAperture', String(apertureValue)]);
-  if (shutterSpeedValue !== undefined) result.push(['player:photoShutter', String(shutterSpeedValue)]);
-  if (iso) result.push(['player:photoIso', String(iso)]);
+  if (apertureValue !== undefined) result.push(['player:photoAperture', metric(apertureValue)]);
+  if (shutterSpeedValue !== undefined) result.push(['player:photoShutter', metric(shutterSpeedValue)]);
+  if (iso) result.push(['player:photoIso', metric(iso)]);
   if (software) result.push(['player:photoSoftware', software]);
   return result;
 }
 
 // A pending advance belongs to a particular slide. A prefetch alone never changes the selection.
 export function usePhotoViewer(feed: PhotoFeed, first: string) {
+  const { formatLocale, hourCycle } = useDeviceFormats();
   const { slides, client, acquire, loading, more, retry, wrap } = feed;
   const [selection, select] = useState({ key: first, index: 0 });
   const index = slideLocation(slides, selection.key, selection.index);
@@ -177,7 +187,7 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
   }
   return { slide, index, photo, broken, mark, chrome, details, playing, pause, waiting, failed,
     previous: !!(previous || loop), next: !failed && hasNext, facts: photoFacts(photo && settled && !photo.width && !photo.height
-      ? { ...photo, width: loaded?.width, height: loaded?.height } : photo),
+      ? { ...photo, width: loaded?.width, height: loaded?.height } : photo, formatLocale, hourCycle),
     step(direction: -1 | 1) { pause(); advance(direction); },
     toggleChrome() { pause(); info(false); show(value => !value); },
     toggleDetails() { pause(); info(value => !value); show(true); },

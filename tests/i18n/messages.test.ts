@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { english, messageFields } from '../../packages/i18n/src/en.ts';
 import { localeLoaders } from '../../packages/i18n/src/locales.ts';
 import {
-  accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatWallClockTime, i18n, languageMatchesPreference,
+  accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatMeasurement, formatWallClockTime, i18n, languageMatchesPreference,
   extensionLabels, ruleTransferLabels, preferredTracks, supportedLocaleCatalog, type TrackPreferences,
   inlineStep, localeTag, mediaLanguageName, message, metadataFallbackChain, resolveCjkGlyphVariant,
   resolveFormatLocale, resolveMetadataLocale, textDirection, translateServerContractTerm,
@@ -32,6 +32,15 @@ test('track choices respect manual audio, forced captions, script and unconfigur
   assert.deepEqual(accountTrackSettings({ ...user, audioLanguage: 'original', subtitleLanguage: 'off' }),
     { audioLanguage: '', subtitleLanguage: '', playDefaultAudio: true, subtitleMode: 'None' });
   assert.equal(accountTrackSettings({ ...user, audioLanguage: 'follow-ui', uiLocale: 'de-DE' }).audioLanguage, 'deu');
+});
+
+test('measurement precision follows the selected region without grouping pixel or frame counts', () => {
+  assert.equal(formatMeasurement(3840, 'en-US'), '3840');
+  assert.equal(formatMeasurement(1, 'de-DE', 1), '1,0');
+  assert.equal(formatMeasurement(0.125, 'en-US', 1, 'percent'), '12.5%');
+  assert.equal(formatMeasurement(0.125, 'de-DE', 1, 'percent'), new Intl.NumberFormat('de-DE', {
+    style: 'percent', maximumFractionDigits: 1,
+  }).format(0.125));
 });
 
 test('determines direction from the language and script of a BCP 47 tag', () => {

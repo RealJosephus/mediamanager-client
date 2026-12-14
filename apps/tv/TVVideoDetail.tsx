@@ -3,7 +3,7 @@ import { Image, Linking, Pressable, type PressableInstance, ScrollView, StyleShe
 import { Modal } from './LocalizedModal';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';
-import { diagnosticValue, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
+import { diagnosticValue, formatMeasurement, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { displayTrack, editionFor, finishTime, mediaBadges, resumeAt, useExtra, useVideoPreferences,
   useWatchHistory, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
@@ -79,7 +79,7 @@ function Summary({ item, context, poster, end, formatLocale, hourCycle = 'auto' 
   const finish = movie && end ? finishTime(movie.duration, movie.position, formatLocale ?? i18n.resolvedLanguage ?? 'en-US', now, hourCycle) : undefined;
   const parts = [item.year, 'seasons' in item && item.seasons.length ? t('library:seasonCount') + ' ' + item.seasons.length : '',
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount') + ' ' + item.episodeCount : '',
-    item.contentRating, item.communityRating ? '★ ' + item.communityRating.toFixed(1) : '', ...(item.genres ?? []).slice(0, 3),
+    item.contentRating, item.communityRating ? '★ ' + formatMeasurement(item.communityRating, formatLocale, 1) : '', ...(item.genres ?? []).slice(0, 3),
     movie && movie.duration > 0 && formatPlaybackTime(movie.duration), finish && t('library:endsAt', { time: finish })];
   const badges = movie ? mediaBadges(editionFor(movie)) : [];
   return <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 28 }}>
@@ -194,10 +194,10 @@ function Sources({ item, props }: { item: Item; props: Common }) {
 }
 
 function Controls({ props, inline }: { props: Common & MovieProps; inline: boolean }) {
-  const { movie, busy } = props, t = useMessages();
+  const { movie, busy, formatLocale } = props, t = useMessages();
   const version = editionFor(movie), info = [version?.container?.toUpperCase(), version?.videoCodec?.toUpperCase(),
-    version?.width && version.height && version.width + ' × ' + version.height, diagnosticValue('color', version?.dynamicRange),
-    version?.bitrate && (version.bitrate / 1000000).toFixed(1) + ' Mbps'].filter(Boolean).join(' · ');
+    version?.width && version.height && formatMeasurement(version.width, formatLocale) + ' × ' + formatMeasurement(version.height, formatLocale), diagnosticValue('color', version?.dynamicRange),
+    version?.bitrate && formatMeasurement(version.bitrate / 1000000, formatLocale, 1) + ' Mbps'].filter(Boolean).join(' · ');
   const [manual, choose] = useState<Preselection>({}), [technical, explain] = useState(false);
   const values = { ...preferredTracks(version?.tracks, props.trackPreferences, manual.audio), ...manual };
   const play = (position: number) => props.play(position, values);

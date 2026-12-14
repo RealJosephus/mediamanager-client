@@ -1,4 +1,4 @@
-import type { SourceFetch, SourcePluginFieldValues, WebDataRemoval, WorkspaceSession } from '@mediamanager/plugin-sdk';
+import type { SourceFetch, SourcePluginConnectContext, SourcePluginFieldValues, WebDataRemoval, WorkspaceSession } from '@mediamanager/plugin-sdk';
 import { providerChannel } from './provider-channel';
 import { providerStorage, restrictProvider } from './provider-environment';
 
@@ -6,7 +6,7 @@ export interface WorkspaceStart {
   port: MessagePort;
   program: string;
   canFetch: boolean;
-  metadata: { deviceId: string; locale: string; appVersion: string };
+  metadata: Pick<SourcePluginConnectContext, 'deviceId' | 'locale' | 'appVersion' | 'formatLocale' | 'hourCycle'>;
   engine?: { backend: string; defaultContentMode?: 'mobile' | 'desktop'; namedProfiles: boolean; privateProfiles: boolean; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; methods: string[] };
   values: SourcePluginFieldValues;
 }

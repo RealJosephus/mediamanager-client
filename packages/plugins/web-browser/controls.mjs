@@ -1,4 +1,4 @@
-import { localize } from '../localize.mjs';
+import { localize, localTimestamp } from '../localize.mjs';
 import messages from './labels.mjs';
 import { subscriptionPanel } from '../web-subscriptions.mjs';
 
@@ -32,7 +32,7 @@ export function controls(state, ui) {
     tab && !tab.crashed ? section(undefined, tr('Return to page')) : panel !== 'new' && panel !== 'recovery' ?
       section(tab?.crashed ? 'recovery' : undefined, tr('Back')) : blank && selected ? close : undefined) :
     ui.finding ? button('find', tr('Close find bar')) : tab?.canGoBack ? back : tab?.parentTabId ? close : undefined;
-  const tabsAction = { ...section('tabs', tr('Tabs ({count})', { count: tabs.length.toLocaleString(ui.locale) })), icon: 'tabs', badge: tabs.length };
+  const tabsAction = { ...section('tabs', tr('Tabs ({count})', { count: tabs.length.toLocaleString(ui.formatLocale ?? ui.locale) })), icon: 'tabs', badge: tabs.length };
   const bookmark = tab && button('edit', saved ? tr('Edit bookmark') : tr('Save page'), { id: saved?.id },
     { icon: saved ? 'bookmark-filled' : 'bookmark', pressed: !!saved });
   const scriptCount = tab?.activeScriptCount ?? 0;
@@ -72,7 +72,7 @@ export function controls(state, ui) {
       { label: tr('Page'), actions: [bookmark, find, shader, ...layouts, tab && { ...section('context', tr('Page actions')), icon: 'external' }].filter(Boolean) },
       { label: tr('Browse'), actions: [newTab, reopenTab, { ...section('bookmarks', tr('Bookmarks')), icon: 'bookmark' },
         { ...section('history', tr('History')), icon: 'history' },
-        { ...section('downloads', downloads.length ? tr('Downloads') + ' (' + downloads.length.toLocaleString(ui.locale) + ')' : tr('Downloads')),
+        { ...section('downloads', downloads.length ? tr('Downloads') + ' (' + downloads.length.toLocaleString(ui.formatLocale ?? ui.locale) + ')' : tr('Downloads')),
           icon: 'download', badge: downloads.filter(item => item.status === 'downloading').length || undefined }] },
       { label: tr('Manage'), actions: [
         ui.filters && { ...section('filters', tr('Filters')), icon: 'shield' },
@@ -110,10 +110,10 @@ export function controls(state, ui) {
     actions: [
       ...(tab?.video && !panel ? [button('videoShaders', tab.video.status === 'protected' ? tr('Protected video') : tab.video.spatial ? tr('Video shaders and headset') : tr('Video shaders'),
         { tabId: tab.tabId }, { disabled: tab.video.status !== 'available' && !tab.video.spatial, pressed: !!tab.video.target })] : []),
-      section('new', tr('New tab')), section('tabs', tr('Tabs ({count})', { count: tabs.length.toLocaleString(ui.locale) })),
+      section('new', tr('New tab')), section('tabs', tr('Tabs ({count})', { count: tabs.length.toLocaleString(ui.formatLocale ?? ui.locale) })),
       ...(tab ? [button('edit', saved ? tr('Edit bookmark') : tr('Save page'), { id: saved?.id })] : []),
       section('bookmarks', tr('Bookmarks')), section('history', tr('History')),
-      section('downloads', downloads.length ? tr('Downloads') + ' (' + downloads.length.toLocaleString(ui.locale) + ')' : tr('Downloads')),
+      section('downloads', downloads.length ? tr('Downloads') + ' (' + downloads.length.toLocaleString(ui.formatLocale ?? ui.locale) + ')' : tr('Downloads')),
       ...(tab && !panel ? [button('find', tr('Find'), {}, { pressed: ui.finding })] : []),
       ...(tab && !panel ? [section('context', tr('Page'))] : []),
       ...(ui.filters ? [section('filters', tr('Filters'))] : []),
@@ -234,7 +234,7 @@ export function controls(state, ui) {
       for (const item of downloads) {
         const { id, profileId, fileName, receivedBytes, totalBytes, status } = item;
         const size = tr(totalBytes > 0 ? '{size} of {total} bytes' : '{size} bytes',
-          { size: receivedBytes.toLocaleString(ui.locale), total: totalBytes?.toLocaleString(ui.locale) });
+          { size: receivedBytes.toLocaleString(ui.formatLocale ?? ui.locale), total: totalBytes?.toLocaleString(ui.formatLocale ?? ui.locale) });
         const progress = { downloading: tr('Downloading'), completed: tr('Completed'), cancelled: tr('Cancelled'), failed: tr('Failed'), missing: tr('File missing') };
         const options = [];
         if (status === 'completed' && item.playableInClient) options.push(button('play', tr('Play'), {},
@@ -249,7 +249,7 @@ export function controls(state, ui) {
       }
       break;
     case 'filters': {
-      const panel = subscriptionPanel(ui.filters, ui.locale);
+      const panel = subscriptionPanel(ui.filters, ui);
       title = panel.title;
       actions.push(...panel.actions);
       rows.push(...panel.rows);
@@ -359,7 +359,7 @@ export function controls(state, ui) {
         actions.push(button('clearVisits', tr('Clear') + ' · ' + label, payload, { confirmation: tr('Clear browsing history for {range}?', { range: label }) }));
       }
       for (const row of history) if (match(row, ui.query)) {
-        rows.push({ key: row.id, title: row.title, detail: new Date(row.visitedAt).toLocaleString(ui.locale) + ' · ' + row.url,
+        rows.push({ key: row.id, title: row.title, detail: localTimestamp(row.visitedAt, ui) + ' · ' + row.url,
           actions: [open(row.url), button('removeVisit', tr('Remove'), { id: row.id })] });
       }
       empty = history.length ? tr('No matching visits.') : tr('No browsing history in this profile.');

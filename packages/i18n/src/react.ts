@@ -34,14 +34,13 @@ export interface LocalePreferenceInputs extends TrackPreferences {
 }
 
 const observers = new Set<() => void>();
-let device = { formatLocale: resolveFormatLocale(), collator: createMediaCollator() };
+let device = { formatLocale: resolveFormatLocale(), hourCycle: 'auto' as HourCyclePreference, collator: createMediaCollator() };
 function observeDevice(update: () => void) {
   observers.add(update);
   return () => { observers.delete(update); };
 }
-export function useDeviceFormats() {
-  return useSyncExternalStore(observeDevice, () => device);
-}
+export function deviceFormats() { return device; }
+export function useDeviceFormats() { return useSyncExternalStore(observeDevice, deviceFormats); }
 export function mediaOrder() { return device.collator; }
 let trackDefaults: TrackPreferences | undefined;
 export function deviceTrackPreferences() { return trackDefaults; }
@@ -69,8 +68,9 @@ export function useAppliedLocales(preferences: LocalePreferenceInputs) {
     if (preferences.ready === false) return;
     const formatLocale = resolveFormatLocale(preferences.formatLocale, activeUi);
     const collator = createMediaCollator(preferences.collatorLocale, activeUi);
-    if (device.formatLocale !== formatLocale || device.collator.resolvedOptions().locale !== collator.resolvedOptions().locale) {
-      device = { formatLocale, collator };
+    if (device.formatLocale !== formatLocale || device.hourCycle !== preferences.hourCycle ||
+        device.collator.resolvedOptions().locale !== collator.resolvedOptions().locale) {
+      device = { formatLocale, hourCycle: preferences.hourCycle, collator };
       for (const update of observers) update();
     }
     void applyLocaleEnvironment({
@@ -78,7 +78,7 @@ export function useAppliedLocales(preferences: LocalePreferenceInputs) {
       collatorLocale: preferences.collatorLocale,
       cjkGlyphVariant: preferences.cjkGlyphVariant,
     });
-  }, [activeUi, preferences.ready, preferences.uiLocale, preferences.formatLocale, preferences.collatorLocale, preferences.cjkGlyphVariant]);
+  }, [activeUi, preferences.ready, preferences.uiLocale, preferences.formatLocale, preferences.hourCycle, preferences.collatorLocale, preferences.cjkGlyphVariant]);
 
   const resolvedLanguage = instance.resolvedLanguage ?? activeUi;
   return useMemo(() => {

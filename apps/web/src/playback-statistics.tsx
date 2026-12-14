@@ -1,8 +1,8 @@
-import { diagnosticValue, message as localText } from '@mediamanager/i18n';
+import { diagnosticValue, formatMeasurement, message as localText } from '@mediamanager/i18n';
 import { createPortal } from 'react-dom';
 import { usePanelStage, usePlayerAction } from './player-panels';
 import { SettingSwitch } from './selection-controls';
-import { useMessages } from '@mediamanager/i18n/react';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useState } from 'react';
 import type { SourceStreamStripStats } from '@mediamanager/plugin-sdk';
 
@@ -39,6 +39,8 @@ interface StreamSummary {
 
 export function StatisticsPanel({ read, source, stream }: { read: () => PlaybackStatistics | Promise<PlaybackStatistics>; source?: string; stream?: StreamSummary }) {
   const t = useMessages();
+  const { formatLocale } = useDeviceFormats();
+  const metric = (value: number, precision?: number) => formatMeasurement(value, formatLocale, precision);
   const [open, setOpen] = useState(false);
   const stage = usePanelStage();
   usePlayerAction('i', () => setOpen(value => !value));
@@ -71,22 +73,22 @@ export function StatisticsPanel({ read, source, stream }: { read: () => Playback
     [t('diagnostics:primaries'), diagnosticValue('color', stats.colorPrimaries)],
     [t('player:headsetCompute'), stats.headsetCompute],
     [localText('player:codec'), stats.audioCodec], [localText('player:audioOutput'), stats.audioOutput], [localText('player:audioFormat'), stats.audioFormat],
-    [t('player:dimensions'), stats.width && stats.height ? `${stats.width} × ${stats.height}` : undefined],
+    [t('player:dimensions'), stats.width && stats.height ? `${metric(stats.width)} × ${metric(stats.height)}` : undefined],
     [t('player:renderedFrames'), stats.frames], [t('player:droppedFrames'), stats.dropped], [t('player:audioTrack'), stats.audioTrack],
-    [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + stats.syncErrorMs.toFixed(2) })],
+    [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + metric(stats.syncErrorMs, 2) })],
     [localText('player:delivery'), diagnosticValue('delivery', stats.streamStripStats?.deliveryMode)],
     [localText('player:fallback'), diagnosticValue('fallback', stats.streamStripStats?.fallbackReason)],
     [localText('player:strippedBytes'), stats.streamStripStats?.strippedBytes],
     [localText('player:receivedBytes'), stats.streamStripStats?.retainedBytes],
     [localText('player:strippedTracks'), stats.streamStripStats?.strippedTracks],
     [localText('player:savedBandwidth'), stats.streamStripStats?.retainedBytes && stats.streamStripStats.strippedBytes !== undefined
-      ? (100 * stats.streamStripStats.strippedBytes / (stats.streamStripStats.retainedBytes + stats.streamStripStats.strippedBytes)).toFixed(1) + '%' : undefined],
+      ? formatMeasurement(stats.streamStripStats.strippedBytes / (stats.streamStripStats.retainedBytes + stats.streamStripStats.strippedBytes), formatLocale, 1, 'percent') : undefined],
   ] : [];
   return <>
     <SettingSwitch label={t('player:statistics')} checked={open} onChange={setOpen} />
     {open && stage?.current && createPortal(<div className="player-diagnostics playback-stats" aria-label={t('player:statistics')}>
       {error ? <p role="status">{t('player:stateUnavailable')}</p> : <dl>{rows.filter(([, value]) => value != null && value !== '').map(([name, value]) =>
-        <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
+        <div key={name}><dt>{name}</dt><dd>{typeof value === 'number' ? metric(value) : value}</dd></div>)}</dl>}
     </div>, stage.current)}
   </>;
 }

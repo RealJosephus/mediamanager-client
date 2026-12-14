@@ -37,7 +37,8 @@ function environment(owner = 'web-browser') {
   return { backend, pages, commands, transport, storage };
 }
 
-async function packaged(transport: WebEngineTransport, fetch?: SourceFetch, locale = 'en-US') {
+async function packaged(transport: WebEngineTransport, fetch?: SourceFetch, locale = 'en-US',
+  formats: { formatLocale?: string; hourCycle?: 'h12' | 'h23' } = {}) {
   const program = await portablePlugin('packages/plugins/web-browser/manifest.json');
   assert.deepEqual(program.exports, ['openWorkspace']);
   const module: WorkspacePlugin = await import('data:text/javascript;base64,' + Buffer.from(program.code).toString('base64'));
@@ -47,7 +48,7 @@ async function packaged(transport: WebEngineTransport, fetch?: SourceFetch, loca
   assert.equal(unavailable.listPlugins('workspace')[0]?.eligible, false);
   await assert.rejects(unavailable.openWorkspace(id), /unsupported/);
   const { controller } = await createWebEngine(transport);
-  const registry = createPluginRuntimeRegistry([entry], { scopedWebEngine: () => controller, locale,
+  const registry = createPluginRuntimeRegistry([entry], { scopedWebEngine: () => controller, locale, ...formats,
     scopedStorage: (_plugin, slot) => transport.storage(slot), fetchSource: fetch && (() => fetch),
     availableHostCapabilities: new Set(['webEngine']) });
   assert.equal(registry.listPlugins('workspace')[0]?.enabled, true);
@@ -69,6 +70,20 @@ test('the packaged workspace localizes its own actions without translating profi
     const remove = profile?.actions.find(item => item.id === 'deleteProfile');
     assert.equal(remove?.label, 'Eliminar');
     assert.ok(remove?.confirmation?.includes(title));
+  } finally { await registry.disposeAll(); }
+});
+
+test('a packaged workspace uses separate interface, date and clock preferences for its history', async () => {
+  const { transport } = environment();
+  const { session, registry } = await packaged(transport, undefined, 'en-US', { formatLocale: 'de-DE', hourCycle: 'h12' });
+  try {
+    await session.executeAction('go', { address: 'example.org/dates' });
+    await session.getSnapshot();
+    const snapshot = await session.executeAction('panel', { name: 'history' });
+    assert.equal(snapshot.controls?.panel?.title, 'History');
+    const visit = snapshot.history[0]!;
+    const stamp = new Date(visit.visitedAt).toLocaleString('de-DE', { hourCycle: 'h12' });
+    assert.equal(snapshot.controls?.panel?.rows[0]?.detail, stamp + ' · ' + visit.url);
   } finally { await registry.disposeAll(); }
 });
 

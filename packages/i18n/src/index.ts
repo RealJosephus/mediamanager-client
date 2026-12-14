@@ -329,6 +329,14 @@ export function formatNumber(
   }
 }
 
+/** Keep pixel dimensions, counter readings and other technical values ungrouped. */
+export function formatMeasurement(value: number, locale = resolvedUiLocale(), digits?: number, style: 'decimal' | 'percent' = 'decimal') {
+  if (!Number.isFinite(value)) return '';
+  return new Intl.NumberFormat(localeTag(locale), {
+    useGrouping: false, style, minimumFractionDigits: digits ?? 0, maximumFractionDigits: digits ?? 12,
+  }).format(value);
+}
+
 function parseMediaLanguage(raw: string): { language: string; script?: string } | undefined {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.toLowerCase() === 'und') return undefined;

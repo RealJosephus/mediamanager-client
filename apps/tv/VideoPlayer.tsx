@@ -10,9 +10,9 @@ import { nativeRenditions, qualityMenu, retainVideoQuality, separateVideoRenditi
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
-import { diagnosticValue, formatPlaybackTime } from '@mediamanager/i18n';
+import { diagnosticValue, formatMeasurement, formatPlaybackTime } from '@mediamanager/i18n';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
-import { useMessages } from '@mediamanager/i18n/react';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useTvOverlay } from "./useTvOverlay";
@@ -177,6 +177,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; levels?: LevelController; delays: TrackDelays; qualityId?: string } | undefined };
 }) {
   const t = useMessages();
+  const { formatLocale } = useDeviceFormats();
+  const metric = (value: number) => formatMeasurement(value, formatLocale);
   const surface = useRef<PlaybackHandle>(null);
   const device = useMemo(() => network ? undefined : deviceVideoInput(item), [network, item.uri, item.name]);
   const [surfaceAttached, setSurfaceAttached] = useState(false);
@@ -722,12 +724,12 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         </View> : null}
         {statistics && state?.statistics ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
           {[state.statistics.output, state.statistics.context, diagnosticValue('decoder', state.statistics.hardwareDecoder), state.statistics.mediaType,
-            state.statistics.videoCodec, diagnosticValue('color', state.statistics.transfer), state.statistics.colorMatrix,
-            diagnosticValue('color', state.statistics.colorLevels), state.statistics.colorPrimaries,
+            state.statistics.videoCodec, diagnosticValue('color', state.statistics.transfer), diagnosticValue('color', state.statistics.colorMatrix),
+            diagnosticValue('color', state.statistics.colorLevels), diagnosticValue('color', state.statistics.colorPrimaries),
             state.statistics.audioCodec, state.statistics.audioOutput, state.statistics.audioFormat,
-            state.statistics.width && state.statistics.height ? state.statistics.width + ' × ' + state.statistics.height : undefined,
-            state.statistics.sourceFps ? Number(state.statistics.sourceFps.toFixed(3)) + ' fps' : undefined,
-            state.statistics.dropped != null ? t('player:droppedFrames') + ' ' + state.statistics.dropped : undefined].filter(Boolean).join(" · ")}
+            state.statistics.width && state.statistics.height ? metric(state.statistics.width) + ' × ' + metric(state.statistics.height) : undefined,
+            state.statistics.sourceFps ? metric(Number(state.statistics.sourceFps.toFixed(3))) + ' fps' : undefined,
+            state.statistics.dropped != null ? t('player:droppedFrames') + ' ' + metric(state.statistics.dropped) : undefined].filter(Boolean).join(" · ")}
         </Text> : null}
         {statistics && network && <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
           {[network.stream.slotId, network.stream.mediaSourceId, network.stream.selectedQualityId, renditions?.current().label,

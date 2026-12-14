@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { useMessages } from '@mediamanager/i18n/react';
-import { diagnosticValue, formatPlaybackTime } from '@mediamanager/i18n';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
+import { diagnosticValue, formatMeasurement, formatPlaybackTime } from '@mediamanager/i18n';
 import { displayTrack, editionFor, finishTime, mediaBadges, resolveVideoStep, resumeAt, useExtra,
   useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import type { SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
@@ -52,7 +52,7 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
   const ends = movie && prefs.showFinish.value === 'true' ? finishTime(movie.duration, movie.position, locale, now, hourCycle) : undefined;
   const info = [item.year, 'seasons' in item && item.seasons.length ? t('library:seasonCount') + ' ' + item.seasons.length : undefined,
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount') + ' ' + item.episodeCount : undefined,
-    item.contentRating, item.communityRating ? '★ ' + item.communityRating.toFixed(1) : undefined, ...(item.genres ?? []).slice(0, 3),
+    item.contentRating, item.communityRating ? '★ ' + formatMeasurement(item.communityRating, locale, 1) : undefined, ...(item.genres ?? []).slice(0, 3),
     ends && t('library:endsAt', { time: ends })].filter(Boolean).join(' · ');
   return <header className="detail-summary">
     <Artwork url={item.backdropUrl ?? item.thumbUrl} className="detail-backdrop" />
@@ -213,12 +213,13 @@ export function Related({ source, item, open, enabled }: { source: Source; item:
 
 export function TechnicalInfo({ movie, source }: { movie: LibraryMovie; source: Source }) {
   const t = useMessages(), [dialog, show] = useState(false);
+  const { formatLocale } = useDeviceFormats();
   const preference = useVideoPreferences(source, false).showMedia;
   const edition = editionFor(movie);
   if (!edition) return null;
   const info = [edition.container?.toUpperCase(), edition.videoCodec?.toUpperCase(),
-    edition.width && edition.height && edition.width + ' × ' + edition.height, diagnosticValue('color', edition.dynamicRange),
-    edition.bitrate && (edition.bitrate / 1000000).toFixed(1) + ' Mbps'].filter(Boolean).join(' · ');
+    edition.width && edition.height && formatMeasurement(edition.width, formatLocale) + ' × ' + formatMeasurement(edition.height, formatLocale), diagnosticValue('color', edition.dynamicRange),
+    edition.bitrate && formatMeasurement(edition.bitrate / 1000000, formatLocale, 1) + ' Mbps'].filter(Boolean).join(' · ');
   if (!info && !edition.tracks?.length) return null;
   const content = <div className="media-info">
     <p>{info}</p>

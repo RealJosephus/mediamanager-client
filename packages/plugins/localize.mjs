@@ -2,6 +2,13 @@
 // a message so names, URLs and downloaded text are never interpreted as labels.
 const languages = ['en-GB', 'zh-CN', 'zh-TW', 'zh-HK', 'ja-JP', 'ko-KR', 'de-DE', 'fr-FR', 'es-ES', 'ar-EG', 'he-IL'];
 
+/** @param {number|string} value @param {{ locale: string, formatLocale?: string, hourCycle?: string }} preferences */
+export function localTimestamp(value, preferences) {
+  const { locale, formatLocale, hourCycle } = preferences;
+  return new Date(value).toLocaleString(formatLocale ?? locale,
+    hourCycle === 'h12' || hourCycle === 'h23' ? { hourCycle } : undefined);
+}
+
 /** @param {Record<string, readonly string[]>} table @param {string} locale
  * @returns {(key: string, values?: Record<string, string | number>) => string} */
 export function localize(table, locale) {

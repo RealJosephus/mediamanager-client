@@ -595,6 +595,8 @@ export interface PluginRuntimeRegistryOptions {
   deviceId?: string;
   appVersion?: string;
   locale?: string;
+  formatLocale?: string;
+  hourCycle?: SourcePluginConnectContext['hourCycle'];
   scopedWebEngine?: (pluginId: string, instanceSlotId: string) => WebEngineController | undefined;
 }
 
@@ -672,6 +674,8 @@ export function createPluginRuntimeRegistry(
       deviceId,
       appVersion,
       locale,
+      formatLocale: options.formatLocale,
+      hourCycle: options.hourCycle,
       signal,
       storage: {
         get: key => granted(() => storage.get(key)),

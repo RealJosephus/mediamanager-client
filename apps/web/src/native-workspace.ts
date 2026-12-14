@@ -1,4 +1,5 @@
 import { resolvedUiLocale } from '@mediamanager/i18n';
+import { deviceFormats } from '@mediamanager/i18n/react';
 import { bookFormat, bookPreferences } from '@mediamanager/app-state/reading';
 import { invoke } from '@tauri-apps/api/core';
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
@@ -60,9 +61,9 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
     }
     worker.onerror = worker.onmessageerror = close;
     context.signal?.addEventListener('abort', close, { once: true });
-    const { deviceId, locale, appVersion } = context;
+    const { deviceId, locale, appVersion, formatLocale, hourCycle } = context;
     try {
-      worker.postMessage({ port: port2, program: new URL(file, document.baseURI).href, metadata: { deviceId, locale, appVersion }, values,
+      worker.postMessage({ port: port2, program: new URL(file, document.baseURI).href, metadata: { deviceId, locale, appVersion, formatLocale, hourCycle }, values,
         canFetch: !!context.fetch,
         engine: engine && { backend: engine.backend, defaultContentMode: engine.defaultContentMode, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
           dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
@@ -173,7 +174,8 @@ export async function nativeWorkspaces(host: LibraryHost) {
           async clear(slotId) { await host.storage({ operation: 'clearScope', pluginId, slotId }); },
         });
         signal.throwIfAborted();
-        activation = createPluginRuntimeRegistry([entry], { ...options, locale,
+        const { formatLocale, hourCycle } = deviceFormats();
+        activation = createPluginRuntimeRegistry([entry], { ...options, locale, formatLocale, hourCycle,
           scopedWebEngine: (owner, slot) => owner === pluginId && slot === 'default' ? engine?.controller : undefined,
         });
         await activation.setPluginEnabled(pluginId, true);
