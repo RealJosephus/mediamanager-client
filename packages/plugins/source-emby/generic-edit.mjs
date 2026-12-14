@@ -4,6 +4,7 @@
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaOption} UiSchemaOption */
 import { fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, matchesUiCondition } from '../../plugin-sdk/src/ui-values.ts';
 
+/** @typedef {(key: string, values?: Record<string, string | number>) => string} Translate */
 /** @typedef {Record<string, unknown>} WireObject */
 /** @param {unknown} value @returns {value is WireObject} */
 export function record(value) {
@@ -98,8 +99,8 @@ function condition(rule) {
   }
 }
 
-/** @param {WireObject} item @param {WireObject} object @returns {UiSchemaOption[]} */
-function choices(item, object) {
+/** @param {WireObject} item @param {WireObject} object @param {Translate} tr @returns {UiSchemaOption[]} */
+function choices(item, object, tr) {
   const dynamic = typeof item.ItemsSourceId === 'string' ? lookup(object, item.ItemsSourceId) : undefined;
   const source = dynamic ?? item.SelectOptions ?? [];
   const filter = typeof item.StaticItemsSourceId === 'string' ? lookup(object, item.StaticItemsSourceId) : undefined;
@@ -108,7 +109,7 @@ function choices(item, object) {
     if (typeof row.Value !== 'string' || row.Value.length > 2048 || credentialUrl.test(row.Value)) continue;
     if (row.Value && filter !== undefined && (!Array.isArray(filter) || !filter.includes(row.Value))) continue;
     if (!row.Value && (item.EditorType !== 'SelectSingle' || item.AllowEmpty !== true)) continue;
-    const option = { value: row.Value, label: display(row.Name, row.Value || display(item.EmptyItemTitle, 'Default')),
+    const option = { value: row.Value, label: display(row.Name, row.Value || display(item.EmptyItemTitle, tr('Default'))),
       ...(row.IsEnabled === false ? { disabled: true } : {}) };
     const previous = result.find(o => o.value === option.value);
     if (!previous) result.push(option);
@@ -118,8 +119,8 @@ function choices(item, object) {
   return result;
 }
 
-/** @param {WireObject} item @param {UiSchemaField} field @param {WireObject} object @returns {UiSchemaField | undefined} */
-function input(item, field, object) {
+/** @param {WireObject} item @param {UiSchemaField} field @param {WireObject} object @param {Translate} tr @returns {UiSchemaField | undefined} */
+function input(item, field, object, tr) {
   const required = item.AllowEmpty === false;
   switch (item.EditorType) {
     case 'Boolean': return { ...field, kind: 'switch' };
@@ -134,7 +135,7 @@ function input(item, field, object) {
         step: typeof places === 'number' ? 10 ** -places : undefined };
     }
     case 'SelectSingle': case 'SelectMultiple': case 'RadioGroup': {
-      const options = choices(item, object);
+      const options = choices(item, object, tr);
       if (!options.length || item.EditorType === 'SelectMultiple' && options.some(o => o.value.includes(','))) return;
       return { ...field, kind: item.EditorType === 'SelectMultiple' ? 'multiselect' : 'select', required, options };
     }
@@ -155,19 +156,19 @@ function formValue(field, value) {
  *   commands: Map<string, { id: string; itemId: string | null }>
  * }} EditForm */
 
-/** @param {WireObject} item @param {unknown} raw @returns {string} */
-function notice(item, raw) {
+/** @param {WireObject} item @param {unknown} raw @param {Translate} tr @returns {string} */
+function notice(item, raw, tr) {
   if (record(raw)) {
     switch (item.EditorType) {
       case 'CaptionItem': return display(raw.Caption);
       case 'LabelItem': return display(raw.Text);
       case 'StatusItem': return display(raw.StatusText, display(raw.Status));
       case 'ProgressItem': return display(raw.ProgressText);
-      case 'ButtonItem': return 'This server command is unavailable here.';
+      case 'ButtonItem': return tr('This server command is unavailable here.');
     }
   }
-  if (item.EditorType === 'ItemList' && Array.isArray(raw)) return raw.length + ' items';
-  return 'This server control is unavailable here.';
+  if (item.EditorType === 'ItemList' && Array.isArray(raw)) return tr('Items: {count}', { count: raw.length });
+  return tr('This server control is unavailable here.');
 }
 
 /** @param {WireObject} container @returns {boolean} */
@@ -183,8 +184,8 @@ export function needsPremiere(container) {
 
 // The original object never crosses the provider boundary. Render only declared controls;
 // full-object saves must retain unknown siblings, missing optional properties and wire types.
-/** @param {WireObject} container @param {boolean} canSave @param {boolean} premiere @param {boolean} allowCommands @returns {EditForm} */
-export function translateEditor(container, canSave, premiere, allowCommands) {
+/** @param {WireObject} container @param {boolean} canSave @param {boolean} premiere @param {boolean} allowCommands @param {Translate} [tr] @returns {EditForm} */
+export function translateEditor(container, canSave, premiere, allowCommands, tr = (key, values) => key.replace('{count}', String(values?.count))) {
   if (!record(container.Object) || !record(container.EditorRoot) || container.EditorRoot.EditorType !== 'Group') throw new Error('response');
   const object = container.Object;
   const { editors, conditions, postbacks } = collect(container.EditorRoot);
@@ -197,9 +198,9 @@ export function translateEditor(container, canSave, premiere, allowCommands) {
     const raw = lookup(object, id);
     const protectedValue = item.IsPassword === true || sensitive.test(id) || (typeof raw === 'string' && credentialUrl.test(raw));
     const label = display(item.DisplayName, id);
-    const description = [item.IsAdvanced ? 'Advanced setting.' : '', display(item.Description)].filter(Boolean).join(' ');
+    const description = [item.IsAdvanced ? tr('Advanced setting.') : '', display(item.Description)].filter(Boolean).join(' ');
     const base = /** @type {UiSchemaField} */ ({ id, kind: 'status-card', label, ...(description ? { description } : {}) });
-    const field = protectedValue ? { ...base, kind: /** @type {const} */ ('secret') } : input(item, base, object);
+    const field = protectedValue ? { ...base, kind: /** @type {const} */ ('secret') } : input(item, base, object, tr);
     const premium = item.FeatureRequiresPremiere === true || (record(raw) && raw.FeatureRequiresPremiere === true)
       || item === container.EditorRoot && object.FeatureRequiresPremiere === true;
     if (protectedValue || item.IsReadOnly === true || item.IsEnabled === false || premium && !premiere ||
@@ -245,7 +246,7 @@ export function translateEditor(container, canSave, premiere, allowCommands) {
         const value = formValue(field, raw);
         // Unknown/changed representations belong to the server. Never project a raw object.
         if (typeof value === 'object' && !(field.kind === 'multiselect' && Array.isArray(value) && value.every(v => typeof v === 'string'))) {
-          fields.push({ ...base, conditions: result.conditions }); values[id] = 'Unsupported value.'; continue;
+          fields.push({ ...base, conditions: result.conditions }); values[id] = tr('Unsupported value.'); continue;
         }
         values[id] = value;
         if (record(container.DefaultObject)) {
@@ -267,9 +268,9 @@ export function translateEditor(container, canSave, premiere, allowCommands) {
       allowCommands && enabled) {
       result.kind = 'danger-action';
       result.label = display(raw.Caption, base.label);
-      result.confirmMessage = display(raw.ConfirmationPrompt, 'Open these server settings?');
+      result.confirmMessage = display(raw.ConfirmationPrompt, tr('Open these server settings?'));
       commands.set(id, { id: 'Settings', itemId: null });
-    } else values[id] = notice(item, raw);
+    } else values[id] = notice(item, raw, tr);
     fields.push(result);
   }
   // Conditions may reference a control from a statically hidden group. Fold its server

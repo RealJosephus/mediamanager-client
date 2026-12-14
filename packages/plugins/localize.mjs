@@ -2,6 +2,8 @@
 // a message so names, URLs and downloaded text are never interpreted as labels.
 const languages = ['en-GB', 'zh-CN', 'zh-TW', 'zh-HK', 'ja-JP', 'ko-KR', 'de-DE', 'fr-FR', 'es-ES', 'ar-EG', 'he-IL'];
 
+/** @param {Record<string, readonly string[]>} table @param {string} locale
+ * @returns {(key: string, values?: Record<string, string | number>) => string} */
 export function localize(table, locale) {
   let index = languages.indexOf(locale);
   if (index < 0 && locale) {

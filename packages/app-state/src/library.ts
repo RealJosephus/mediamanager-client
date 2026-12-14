@@ -1138,7 +1138,7 @@ export function createLibraryHub(
 
     async loadAdminView(slotId: string, page?: string, presentation?: 'form'): Promise<AdminView> {
       const session = requireAdmin(slotId);
-      const state = await session.loadAdminState!(page, presentation);
+      const state = await session.loadAdminState!(page, presentation, locale);
       return publishAdminView(slotId, state, session, presentation);
     },
 

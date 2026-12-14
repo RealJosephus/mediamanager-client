@@ -3,6 +3,8 @@
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceSession} SourceSession */
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaOption} UiSchemaOption */
 import { isUiFieldEnabled, isUiFieldVisible } from '../../plugin-sdk/src/ui-values.ts';
+import { localize } from '../localize.mjs';
+import adminLabels from './admin-labels.mjs';
 import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
 /** @typedef {import('./generic-edit.mjs').EditForm} EditForm */
 /** @typedef {import('./generic-edit.mjs').WireObject} WireObject */
@@ -11,7 +13,7 @@ import { applyEdits, display, needsPremiere, record, rows, translateEditor } fro
 /** @typedef {{ key: string; label: string } & ( { kind: 'tone' } | { kind: 'codec'; id: string } | { kind: 'plugin'; id: string; owner: string; parent: string } )} Page */
 /** @typedef {Extract<Page, { kind: 'plugin' }>} PluginPage */
 /** @typedef {{ page: Page; form: EditForm; type: string; stage?: WireObject; save?: string; etag?: string; state: SourceAdminState }} Editor */
-const tone = /** @type {Page} */ ({ key: 'tone-mapping', kind: 'tone', label: 'Tone mapping' });
+
 const tonePath = 'Encoding/FullToneMapOptions';
 const codecList = 'Encoding/CodecInformation/Video';
 const pageIdPattern = /^[a-z\d][a-z\d_.: -]{0,191}$/i;
@@ -96,7 +98,8 @@ function options(pages) {
 /** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory'>>} Admin */
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale) {
-  const clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
+  let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
+  let tr = localize(adminLabels, clientLocale);
   const pages = /** @type {Map<string, Page>} */ (new Map());
   const directoryGrants = /** @type {Map<string, Set<string>>} */ (new Map());
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
@@ -127,16 +130,17 @@ export function embyAdmin(request, userId, serverId, locale) {
     return list;
   }
   async function index() {
+    const tone = /** @type {Page} */ ({ key: 'tone-mapping', kind: 'tone', label: tr('Tone mapping') });
     const available = /** @type {Map<string, Page>} */ (new Map());
     const messages = /** @type {string[]} */ ([]);
     for (const kind of /** @type {const} */ (['plugin', 'codec'])) {
       try {
         const list = await advertised(kind);
         for (const [k, p] of list) available.set(k, p);
-        if (!list.size) messages.push(kind === 'plugin' ? 'No declarative plugin pages advertised.' : 'No configurable video codecs advertised.');
+        if (!list.size) messages.push(kind === 'plugin' ? tr('No declarative plugin pages advertised.') : tr('No configurable video codecs advertised.'));
       } catch (e) {
         if (!unavailable(e)) throw e;
-        messages.push(kind === 'plugin' ? 'Plugin page discovery is unavailable.' : 'Codec discovery is unavailable.');
+        messages.push(kind === 'plugin' ? tr('Plugin page discovery is unavailable.') : tr('Codec discovery is unavailable.'));
       }
     }
     try {
@@ -145,11 +149,11 @@ export function embyAdmin(request, userId, serverId, locale) {
     } catch (e) {
       if (!unavailable(e)) throw e;
       if (status(e) === 500 || status(e) === 503) available.set(tone.key, tone);
-      messages.push('Tone mapping is unavailable on this server at present.');
+      messages.push(tr('Tone mapping is unavailable on this server at present.'));
     }
     pages.clear();
     for (const [key, page] of available) pages.set(key, page);
-    return notice('Server settings', messages.join(' ') || 'Choose a settings page.', options(available.values()));
+    return notice(tr('Server settings'), messages.join(' ') || tr('Choose a settings page.'), options(available.values()));
   }
   /** @param {string} id */
   async function view(id) {
@@ -202,23 +206,23 @@ export function embyAdmin(request, userId, serverId, locale) {
     }
     const save = !stage ? 'encoding' : stage.ViewType === 'RegularPage' && hasCommand(stage, 'PageSave') ? 'PageSave' :
       stage.ViewType === 'Dialog' && hasCommand(stage, 'DialogOk') ? 'DialogOk' : undefined;
-    const form = translateEditor(container, !!save, premiere, stage?.ViewType === 'RegularPage');
+    const form = translateEditor(container, !!save, premiere, stage?.ViewType === 'RegularPage', tr);
     const actions = form.fields.filter(f => form.commands.has(f.id));
     if (stage?.ViewType === 'Dialog' && hasCommand(stage, 'DialogCancel')) {
-      actions.push({ id: '@cancel', kind: 'danger-action', label: 'Close server dialog', confirmMessage: 'Close this dialog without saving?' });
+      actions.push({ id: '@cancel', kind: 'danger-action', label: tr('Close server dialog'), confirmMessage: tr('Close this dialog without saving?') });
       form.commands.set('@cancel', { id: 'DialogCancel', itemId: null });
     }
     const fields = form.fields.filter(f => !form.commands.has(f.id));
     const root = /** @type {WireObject} */ (container.EditorRoot);
     if (paid && !premiere) fields.unshift({ id: '@premiere', kind: 'status-card', label: 'Emby Premiere',
-      description: 'Settings marked by the server require an active Premiere subscription.' });
-    if (!fields.length && !actions.length) fields.push({ id: '@empty', kind: 'status-card', label: page.label, description: 'No editable controls are available.' });
+      description: tr('Settings marked by the server require an active Premiere subscription.') });
+    if (!fields.length && !actions.length) fields.push({ id: '@empty', kind: 'status-card', label: page.label, description: tr('No editable controls are available.') });
     const children = stage && page.kind === 'plugin' ? tabs(stage, page) : [];
     for (const child of children) if (!pages.has(child.key)) pages.set(child.key, child);
     const title = display(stage?.Caption, display(root.DisplayName, page.label));
     const state = /** @type {SourceAdminState} */ ({ schema: { version: 1, sections: [
       ...(fields.length ? [{ id: 'settings', title, fields }] : []),
-      ...(actions.length ? [{ id: 'commands', title: 'Server commands', fields: actions }] : []),
+      ...(actions.length ? [{ id: 'commands', title: tr('Server commands'), fields: actions }] : []),
     ] }, pages: options(children), values: form.values, editableFields: [...form.editable], baselineSnapshot: {} });
     return { page, form, type: String(container.TypeName ?? ''), save, stage, etag, state };
   }
@@ -254,8 +258,12 @@ export function embyAdmin(request, userId, serverId, locale) {
     return reply;
   }
   return {
-    loadAdminState: page => serialized(async () => {
+    loadAdminState: (page, _presentation, uiLocale) => serialized(async () => {
       await authorize();
+      if (uiLocale && clientLocale !== uiLocale && /^[a-z\d-]{1,48}$/i.test(uiLocale)) {
+        clientLocale = uiLocale;
+        tr = localize(adminLabels, clientLocale);
+      }
       if (page === undefined) return publish(await index());
       const target = pages.get(page);
       if (!target) throw new Error('forbidden');
@@ -264,7 +272,7 @@ export function embyAdmin(request, userId, serverId, locale) {
         return publish(editor.state, editor);
       } catch (error) {
         if (!unavailable(error) && !(error instanceof Error && error.message === 'unsupported')) throw error;
-        return publish(notice(target.label, 'This editor is unavailable on the current server.'));
+        return publish(notice(target.label, tr('This editor is unavailable on the current server.')));
       }
     }),
     saveAdminState: (changes, snapshot) => serialized(async () => {
@@ -304,7 +312,7 @@ export function embyAdmin(request, userId, serverId, locale) {
       if (!action || !allowed(prior) || !allowed(editor)) throw new Error('forbidden');
       current = undefined;
       await command(editor, action.id, action.itemId);
-      return { outcome: 'completed', message: action.id === 'DialogCancel' ? 'Dialog closed.' : 'Settings opened.' };
+      return { outcome: 'completed', message: action.id === 'DialogCancel' ? tr('Dialog closed.') : tr('Settings opened.') };
     }),
     browseAdminDirectory: (snapshot, id, parent) => serialized(async () => {
       const prior = baseline(snapshot);

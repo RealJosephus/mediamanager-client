@@ -809,7 +809,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   sendSyncAction?(action: SyncAction): Promise<void>;
   decodeSyncEvent?(message: unknown): SyncEvent | undefined | Promise<SyncEvent | undefined>;
   /** Native forms use the same provider-owned configuration grant without loading page HTML. */
-  loadAdminState?(page?: string, presentation?: 'form'): Promise<SourceAdminState>;
+  loadAdminState?(page?: string, presentation?: 'form', uiLocale?: string): Promise<SourceAdminState>;
   /** List roots, or children of a directory previously offered for this field and slot. Values are opaque to the renderer. */
   browseAdminDirectory?(baseline: Readonly<Record<string, unknown>>, fieldId: string, parent?: string): Promise<readonly UiSchemaOption[]>;
   readAdminResource?(baseline: Readonly<Record<string, unknown>>, reference: string, kind: 'script' | 'style'): Promise<string>;

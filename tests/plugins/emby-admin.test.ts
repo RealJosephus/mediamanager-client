@@ -110,8 +110,11 @@ test('Emby scopes confirmed commands and editor revisions to the issuing adminis
   const a = embyAdmin(request, 'user', 'server', 'en-US'), b = embyAdmin(request, 'user', 'server', 'en-US');
   const index = await a.loadAdminState();
   assert.equal(index.pages?.length, 1);
+  const translated = await b.loadAdminState(undefined, 'form', 'de-DE');
+  assert.equal(translated.schema.sections[0]!.title, 'Servereinstellungen');
+  assert.deepEqual(translated.pages, index.pages);
   const key = index.pages![0]!.value;
-  await b.loadAdminState();
+  await b.loadAdminState(undefined, 'form', 'en-US');
   const second = await b.loadAdminState(key), first = await a.loadAdminState(key);
   const baseline = first.baselineSnapshot;
   assert.deepEqual(Object.keys(baseline), ['revision']);
