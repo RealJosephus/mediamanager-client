@@ -476,8 +476,11 @@ export function StartHubView({
               <p>{t(shell.isNative ? 'home:local' : 'player:dropMedia')}</p>
             </div>
           </div>
-          {hasShellQuickOpen && (
+          {(hasShellQuickOpen || (!connected && onOpenSettings)) && (
             <div className="mm-start-actions">
+              {!connected && onOpenSettings && <button type="button" className="secondary" disabled={busy} onClick={onOpenSettings}>
+                <Icon name="sliders" size={16} />{t('home:settings')}
+              </button>}
               {onSearch && <button type="button" className="secondary" onClick={onSearch}>
                 <Icon name="search" size={16} />{t('library:search')}
               </button>}

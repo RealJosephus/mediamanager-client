@@ -24,8 +24,7 @@ test('changes interface language offline, mirrors the live settings panel and re
   const page = await browser.newPage({ locale: 'en-US' });
   await page.goto('http://127.0.0.1:' + server.address().port);
   await page.waitForFunction(() => navigator.serviceWorker.controller);
-  await page.getByRole('button', { name: 'Switch source or workspace' }).click();
-  await page.locator('.mm-scope-menu').getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('.mm-start-hub').getByRole('button', { name: 'Settings', exact: true }).click();
   await page.locator('.mm-settings-tab').filter({ hasText: 'Language and region' }).click();
   const picker = page.locator('.mm-i18n-dimension .choice-trigger').first();
   await picker.waitFor();

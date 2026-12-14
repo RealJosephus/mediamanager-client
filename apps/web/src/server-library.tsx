@@ -1030,6 +1030,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         fallbackQuickStart={quickStart}
         pluginsPanel={pluginsPanelOpen ? pluginTogglePanel : undefined}
         onConnect={() => setShowForm(true)}
+        onOpenSettings={source.current ? () => setSourcesOpen(true) : undefined}
         onSearch={canSearchHere ? () => setStandaloneSearch(true) : undefined}
         onTogglePlugins={() => setPluginsPanelOpen(open => !open)}
         onSelectScope={selectCapsuleScope}
@@ -1076,39 +1077,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         )}
       </div>}
       {notice && <p role="status">{notice}</p>}
-      {!covered && sourcesOpen && source.current && (
-        <ClientSettingsModal
-          source={source.current}
-          home={home}
-          localePrefs={localePrefs}
-          slots={slots}
-          plugins={plugins}
-          watchDestinations={watchDestinations}
-          activeSlotId={activeSlotId}
-          preferredSlotId={preferredSlotId}
-          mergedMode={mergedMode}
-          unavailable={unavailable}
-          profile={profile}
-          groupSlots={groupSlots}
-          busy={busy}
-          error={error}
-          addingSource={addingSource}
-          connectForm={connectForm}
-          playback={playback}
-          onClose={() => { setSourcesOpen(false); setAddingSource(false); resetForm(); }}
-          onStartAddSource={() => { resetForm(); setAddingSource(true); }}
-          onSignOut={() => void run(async active => { await release.current?.(); await active.call('signOut'); }, reset)}
-          onChangeScope={changeScope}
-          onOpenSyncPlay={slotId => { setSourcesOpen(false); sync.open(slotId); }}
-          onPreferSlot={prefer}
-          onReauthenticate={reauthenticate}
-          onSetWatchDestinations={setWatchDestinations}
-          onReorderSlot={reorderSlot}
-          onManageServer={slotId => setAdminSlotId(slotId)}
-          onRemoveSlot={disconnectSingleSlot}
-          onTogglePlugin={togglePlugin}
-        />
-      )}
       {!covered && disablePlugin && <Modal alert title={t('library:disableSourceTitle')} onCancel={() => setDisablePlugin(undefined)}>
         <p>{disablePlugin.name}</p>
         <p>{t('library:disableSourceHint')}</p>
@@ -1452,6 +1420,43 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {error && !sourcesOpen && <p role="alert" className="error">{t(error)}</p>}
       </DetailSheet>}
     </>}
+    {!covered && sourcesOpen && source.current && (
+      <ClientSettingsModal
+        source={source.current}
+        home={home}
+        localePrefs={localePrefs}
+        slots={slots}
+        plugins={plugins}
+        watchDestinations={watchDestinations}
+        activeSlotId={activeSlotId}
+        preferredSlotId={preferredSlotId}
+        mergedMode={mergedMode}
+        unavailable={unavailable}
+        profile={profile}
+        groupSlots={groupSlots}
+        busy={busy}
+        error={error}
+        addingSource={addingSource}
+        connectForm={connectForm}
+        playback={playback}
+        onClose={() => { setSourcesOpen(false); setAddingSource(false); resetForm(); }}
+        onStartAddSource={() => {
+          resetForm();
+          if (connected) setAddingSource(true);
+          else { setSourcesOpen(false); setShowForm(true); }
+        }}
+        onSignOut={() => void run(async active => { await release.current?.(); await active.call('signOut'); }, reset)}
+        onChangeScope={changeScope}
+        onOpenSyncPlay={slotId => { setSourcesOpen(false); sync.open(slotId); }}
+        onPreferSlot={prefer}
+        onReauthenticate={reauthenticate}
+        onSetWatchDestinations={setWatchDestinations}
+        onReorderSlot={reorderSlot}
+        onManageServer={slotId => setAdminSlotId(slotId)}
+        onRemoveSlot={disconnectSingleSlot}
+        onTogglePlugin={togglePlugin}
+      />
+    )}
     {busy && !detail && <p role="status">{t('library:loading')}</p>}
     {error && !detail && !sourcesOpen && <p role="alert" className="error">{t(error)}</p>}
   </section>);
