@@ -113,6 +113,8 @@ export interface MergedSourceRef {
   slotId: string;
   pluginId: string;
   serverName: string;
+  username?: string;
+  title?: string;
   itemId: string;
   playable: boolean;
 }
@@ -1898,6 +1900,8 @@ export function createLibraryHub(
             slotId: source.slotId,
             pluginId: rt?.slot.pluginId ?? '',
             serverName: rt?.slot.serverName ?? source.slotId,
+            username: rt?.slot.username,
+            title: source.title,
             itemId: source.itemId,
             playable: source.playable,
           };
@@ -2012,6 +2016,8 @@ export function createLibraryHub(
           slotId: source.slotId,
           pluginId: rt?.slot.pluginId ?? '',
           serverName: rt?.slot.serverName ?? source.slotId,
+          username: rt?.slot.username,
+          title: source.title,
           itemId: source.itemId,
           playable: true,
         };

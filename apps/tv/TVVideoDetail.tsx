@@ -6,7 +6,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { displayTrack, editionFor, finishTime, mediaBadges, resumeAt, useExtra, useVideoPreferences,
+import { displayTrack, editionFor, finishTime, mediaBadges, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
   useWatchHistory, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
@@ -186,11 +186,11 @@ function Related({ hub, item, open, enabled }: { hub: Hub; item: Item; open: Ope
 function Sources({ item, props }: { item: Item; props: Common }) {
   const t = useMessages(), { alternatives, busy, name } = props;
   if (!alternatives || alternatives.length < 2) return name ? <Text className="text-secondary text-lg">{name}</Text> : null;
-  return <TVChoices label={t('library:playableSource')} selected={[item.slotId ?? '']} disabled={busy}
-    choices={alternatives.map(source => ({ label: source.serverName, value: source.slotId }))}
-    choose={id => {
-      const target = alternatives.find(source => source.slotId === id);
-      if (target && id !== item.slotId) props.switchSource(target);
+  const menu = playbackSourceChoices(alternatives, item, props.formatLocale);
+  return <TVChoices label={t('library:playableSource')} selected={menu.selected ? [menu.selected] : []} disabled={busy}
+    choices={menu.choices} choose={id => {
+      const target = menu.target(id);
+      if (target) props.switchSource(target);
     }} />;
 }
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import { displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryMovie } from '../../packages/app-state/src/library.ts';
 
@@ -50,6 +50,23 @@ test('missing parts require a decision and a fallback plays exactly the selected
   const show = { id: 'show', title: 'A', overview: '', seasons: [{ id: 'specials', name: 'Extras', number: 0 }, { id: 'first', name: 'One', number: 1 }] };
   assert.equal(firstSeasonId(show), 'first');
   assert.equal(firstSeasonId({ ...show, display: 'episodes' }), undefined);
+});
+
+test('playback source choices distinguish accounts, separate records and the parent of an episode', () => {
+  const first = { slotId: 'owner', pluginId: 'test', serverName: 'Home', username: 'Ava', title: 'Original', itemId: 'series', playable: true };
+  const alternate = { ...first, itemId: 'other', title: 'Broadcast' };
+  const second = { ...first, slotId: 'guest', username: 'Bob' };
+  const menu = playbackSourceChoices([first, alternate, second], { ...feature, type: 'episode', seriesId: alternate.itemId });
+  assert.deepEqual(menu.choices.map(option => option.label), ['Home · Ava · Original', 'Home · Ava · Broadcast', 'Home · Bob']);
+  assert.equal(menu.selected, menu.choices[1]!.value);
+  assert.equal(menu.target(menu.selected!), undefined);
+  assert.equal(menu.target(menu.choices[0]!.value), first);
+  assert.equal(menu.target(menu.choices[2]!.value), second);
+  const duplicates = playbackSourceChoices([first, { ...alternate, title: first.title }], {
+    slotId: 'owner', id: 'series', title: 'Series', overview: '', seasons: [],
+  }, 'en-US');
+  assert.deepEqual(duplicates.choices.map(option => option.label), ['Home · Ava · Original · 1', 'Home · Ava · Original · 2']);
+  assert.equal(duplicates.selected, duplicates.choices[0]!.value);
 });
 
 test('episode transitions skip unavailable files and resolve the target season before changing provider', async () => {

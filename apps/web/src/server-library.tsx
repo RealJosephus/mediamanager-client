@@ -31,7 +31,7 @@ import { downloadableEdition, LibraryDownloads } from './library-downloads';
 import { OfflinePlayback } from './offline-playback';
 import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import { firstSeasonId, editionFor, hasWatchHistory, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type Preselection } from '@mediamanager/app-state/video';
+import { firstSeasonId, editionFor, hasWatchHistory, playbackSourceChoices, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type Preselection } from '@mediamanager/app-state/video';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
@@ -445,7 +445,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       else seriesTitle.current?.focus();
     } else if (selectedSeries.current) (selectedSeries.current.isConnected ? selectedSeries.current : listHeading.current)?.focus();
     else if (selected.current) (selected.current.isConnected ? selected.current : listHeading.current)?.focus();
-  }, [movie?.id, movie?.slotId, metadataOnlyItem, showId, book]);
+  }, [movie?.id, movie?.slotId, metadataOnlyItem, showId, series?.slotId, book]);
 
   function selectPlugin(nextId: string) {
     setFieldError(undefined);
@@ -812,6 +812,35 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const followingEpisode = currentEpisodeIndex >= 0 && episodes
     ? episodes.slice(currentEpisodeIndex + 1).find(entry => !entry.missing) : undefined;
   const detailSlot = slots.find(slot => slot.slotId === (movie?.slotId ?? series?.slotId));
+  function playbackSource(item: LibraryMovie | LibrarySeries) {
+    if (!activeMergedEntry || activeMergedEntry.playableSources.length < 2) {
+      return detailSlot && <bdi className="edition-label">{detailSlot.serverName}</bdi>;
+    }
+    const menu = playbackSourceChoices(activeMergedEntry.playableSources, item, locales.formatLocale);
+    return <fieldset className="audio-options library-version" disabled={busy}>
+      <legend>{t('library:playableSource')}</legend>
+      <ChoiceMenu<string> label={t('library:playableSource')} hideLabel value={menu.selected} disabled={busy}
+        choices={menu.choices} onChange={value => {
+          const target = menu.target(value);
+          if (!target) return;
+          if (!movie) { openSeries(target.itemId, target.slotId); return; }
+          if (movie.type === 'episode' && activeMergedEntry.domain === 'series') {
+            void run(async active => {
+              await release.current?.();
+              return resolveEpisodeSource(active.episodes, movie, target);
+            }, result => {
+              setSeries(result.detail); setSeasonId(result.seasonId); setEpisodes(result.episodes);
+              setAutoplay(false); setMovie(result.movie);
+            });
+            return;
+          }
+          void run(async active => {
+            await release.current?.();
+            return active.call('details', target.itemId, undefined, target.slotId);
+          }, value => { setAutoplay(false); setMovie(value); });
+        }} />
+    </fieldset>;
+  }
   const display = home.accounts.find(item => item.slot.slotId === detailSlot?.slotId)?.model.settings;
   const editionKey = JSON.stringify([movie?.slotId, movie?.id, movie?.versionId]);
   const manual = preselection?.key === editionKey ? preselection.selected : undefined;
@@ -1257,7 +1286,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <p className="metadata-only-notice">{t('library:metadataOnlyNotice')}</p>
         {metadataOnlyItem.overview && <p lang={metadataOnlyItem.overviewLanguage} dir="auto">{metadataOnlyItem.overview}</p>}
       </article>}
-      {series && !movie && source.current && <article className="library-detail" key={series.id}>
+      {series && !movie && source.current && <article className="library-detail" key={JSON.stringify([series.slotId, series.id])}>
         <div className="library-detail-actions">
           <button className="secondary detail-back" disabled={busy} onClick={() => {
             if (popRelated()) return;
@@ -1266,6 +1295,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </div>
         <Summary item={series} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={seriesTitle} settings={display} />
         <Synopsis text={series.overview} />
+        {playbackSource(series)}
         {series.display !== 'episodes' && series.seasons.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
           <legend>{t('library:season')}</legend>
           <ChoiceMenu<string> label={t('library:season')} hideLabel value={seasonId} disabled={busy}
@@ -1339,34 +1369,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           : <button className="secondary" disabled={busy}
             onClick={() => void run(async () => { await release.current?.(); return movie.slotId!; }, sync.open)}>{t('library:syncPlay')}</button>)}
         <Preplay movie={movie} sourceLabel={detailSlot?.serverName} selection={tracks}>
-        {detailSlot && !(activeMergedEntry && activeMergedEntry.playableSources.length > 1) &&
-          <bdi className="edition-label">{detailSlot.serverName}</bdi>}
-        {activeMergedEntry && activeMergedEntry.playableSources.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
-          <legend>{t('library:playableSource')}</legend>
-          <ChoiceMenu<string> label={t('library:playableSource')} hideLabel value={movie.slotId} disabled={busy}
-            choices={activeMergedEntry.playableSources.map(src => ({ value: src.slotId, label: src.serverName }))}
-            onChange={nextSlotId => {
-              if (nextSlotId === movie.slotId) return;
-              const target = activeMergedEntry.playableSources.find(src => src.slotId === nextSlotId);
-              if (!target) return;
-              // H-35: When viewing an episode from a merged series, resolve the matching episode ID on the target server
-              // instead of requesting video details with the target server's series ID.
-              if (movie.type === 'episode' && activeMergedEntry.domain === 'series') {
-                void run(async active => {
-                  await release.current?.();
-                  return resolveEpisodeSource(active.episodes, movie, target);
-                }, result => {
-                  setSeries(result.detail); setSeasonId(result.seasonId); setEpisodes(result.episodes);
-                  setAutoplay(false); setMovie(result.movie);
-                });
-                return;
-              }
-              void run(async active => {
-                await release.current?.();
-                return active.call('details', target.itemId, undefined, target.slotId);
-              }, setMovie);
-            }} />
-        </fieldset>}
+        {playbackSource(movie)}
         {movie.versions.length === 1 && editionFor(movie)?.name !== movie.title && <bdi className="edition-label">{editionFor(movie)?.name}</bdi>}
         {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
           <legend>{t('library:version')}</legend>

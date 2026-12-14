@@ -336,7 +336,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }, result => {
       if (result.discovery) setDiscovery(result.discovery);
       if (result.movie) { setMovie(result.movie); setAlternatives(result.alternatives); }
-      if (result.series) setSeries(result.series);
+      if (result.series) { setSeries(result.series); selectEpisode(undefined); }
     });
   }
 

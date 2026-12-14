@@ -1696,6 +1696,78 @@ test('a folder breadcrumb returns to the selected ancestor and removes deeper pa
   assert.equal(await entry('2025').count(), 0);
 });
 
+test('changes the server for a merged series before selecting an episode', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const series = '1'.repeat(32);
+  const accounts = [
+    { user: 'a'.repeat(32), name: 'Archive', season: '3'.repeat(32), number: 1, title: 'Festival cut', end: 2 },
+    { user: 'b'.repeat(32), name: 'Broadcast', season: '4'.repeat(32), number: 5, title: 'Daily edition', end: undefined },
+  ];
+  const reads = [];
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const url = new URL(req.url, 'http://localhost');
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === '/Users/AuthenticateByName') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const account = accounts.find(row => row.name === JSON.parse(body).Username);
+      if (!account) return res.writeHead(401).end();
+      return json({ User: { Id: account.user, Name: account.name }, AccessToken: account.user, ServerId: 'studio' });
+    }
+    const account = accounts.find(row => req.headers.authorization?.includes('Token="' + row.user + '"'));
+    if (!account) return res.writeHead(401).end();
+    const { user, name, season, number, title, end } = account;
+    const items = '/Users/' + user + '/Items';
+    const show = { Id: series, Name: 'Studio ' + name, Type: 'Series', Overview: name + ' schedule.', ProviderIds: { Tvdb: '123' } };
+    if (url.pathname === items && url.searchParams.get('IncludeItemTypes') === 'Series') return json({ Items: [show], TotalRecordCount: 1 });
+    if (url.pathname === items + '/' + series) return json(show);
+    if (url.pathname === '/Shows/' + series + '/Seasons') return json({ Items: [
+      { Id: season, Name: 'Season ' + number, IndexNumber: number, Type: 'Season' },
+    ] });
+    if (url.pathname === '/Shows/' + series + '/Episodes') {
+      reads.push([name, url.searchParams.get('UserId'), url.searchParams.get('SeasonId')]);
+      return json({ Items: [{ Id: '7'.repeat(32), Type: 'Episode', Name: title, SeriesId: series, SeriesName: show.Name,
+        SeasonId: season, ParentIndexNumber: number, IndexNumber: 1, IndexNumberEnd: end, RunTimeTicks: 100000000 }] });
+    }
+    return res.writeHead(404).end();
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(player);
+  await button('Media library').click();
+  const login = page.locator('.server-login');
+  for (const [index, account] of accounts.entries()) {
+    if (index) {
+      await button('Sources (1)').click();
+      await button('Add source').click();
+    }
+    await login.getByLabel('Server URL').fill(api);
+    await login.getByLabel('Username').fill(account.name);
+    await login.getByRole('button', { name: index ? 'Add source' : 'Sign in', exact: true }).click();
+  }
+  await button('Library').click();
+  await button('TV shows').click();
+  const cards = page.locator('.mm-discovery-card');
+  await cards.filter({ hasText: 'Studio Archive' }).click();
+  assert.equal(await cards.count(), 1);
+  const source = page.getByRole('group', { name: 'Playback source', exact: true });
+  const label = name => 'MediaManager (' + new URL(api).host + ') · ' + name;
+  for (const [step, account] of [accounts[0], accounts[1], accounts[0]].entries()) {
+    if (step) await chooseTrack(source, label(account.name));
+    await page.getByText(account.name + ' schedule.', { exact: true }).waitFor();
+    await page.locator('.episode-list').getByRole('button', { name: new RegExp('^S' + account.number + 'E1' +
+      (account.end ? '–2' : '') + ' · ' + account.title) }).waitFor();
+    assert.equal(await page.locator('.episode-list button').filter({ hasText: account === accounts[0] ? accounts[1].title : accounts[0].title }).count(), 0);
+    assert.deepEqual(reads.at(-1), [account.name, account.user, account.season]);
+  }
+});
+
 test('protects a signed-in profile on return and recovers it with a password', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const user = '1'.repeat(32), other = '2'.repeat(32), library = '3'.repeat(32);

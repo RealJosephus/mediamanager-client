@@ -1,6 +1,6 @@
 import type { SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
-import { mediaLanguageName, message } from '@mediamanager/i18n';
+import { formatMeasurement, mediaLanguageName, message } from '@mediamanager/i18n';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedSourceRef } from './library.ts';
 import { usePreference, type PreferenceStore } from './preferences.ts';
 
@@ -55,6 +55,29 @@ export function mediaBadges(edition?: SourceMediaVersion) {
 }
 export function firstSeasonId(show: LibrarySeries) {
   return show.display === 'episodes' ? undefined : (show.seasons.find(season => season.number !== 0) ?? show.seasons[0])?.id;
+}
+
+// Separate item identity from the named media versions inside that item.
+// One account may have several records with the same external provider ID.
+export function playbackSourceChoices(sources: readonly MergedSourceRef[], item: LibraryMovie | LibrarySeries, locale?: string) {
+  const itemId = 'type' in item && item.type === 'episode' ? item.seriesId ?? item.id : item.id;
+  const labels = sources.map(source => {
+    const sameName = sources.filter(other => other.serverName === source.serverName);
+    if (sameName.length < 2) return source.serverName;
+    const repeated = sameName.filter(other => other.username === source.username).length > 1;
+    return [source.serverName, source.username, repeated && source.title].filter(Boolean).join(' · ');
+  });
+  const choices = sources.map((source, index) => {
+    const name = labels[index]!;
+    const label = labels.indexOf(name) === labels.lastIndexOf(name) ? name :
+      name + ' · ' + formatMeasurement(labels.slice(0, index + 1).filter(value => value === name).length, locale);
+    return { label, value: JSON.stringify([source.slotId, source.itemId]), source };
+  });
+  const active = choices.filter(choice => choice.source.slotId === item.slotId);
+  const selected = (active.find(choice => choice.source.itemId === itemId) ?? (active.length === 1 ? active[0] : undefined))?.value;
+  return { choices, selected, target(value: string) {
+    return value !== selected ? choices.find(choice => choice.value === value)?.source : undefined;
+  } };
 }
 export function resumeAt(movie: LibraryMovie, settings?: SourceDisplaySettings) {
   return Math.max(0, movie.position - (settings?.resumeRewindSeconds ?? 0));
