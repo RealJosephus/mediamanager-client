@@ -1,9 +1,85 @@
-import { tr } from './page-language.mjs';
-import { mountControls } from './site-controls.mjs';
+import { tr, pageDirection } from './page-language.mjs';
+import { mountControls } from '../plugin-sdk/osd/video.mjs';
 
 export const list = (root, selectors) => [...root.querySelectorAll(selectors)];
 export const text = node => (node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || '')
   .replace(/\s+/gu, ' ').trim().slice(0, 250);
+// Page selectors and references never enter the transport definition.
+function pageControls(site, player, theater, original) {
+  return {
+    tr, direction: pageDirection, theater, original,
+    title: () => site.title?.() || '',
+    live: () => !!site.live?.(player),
+    heatmap: pageHeatmap(site, player),
+    commentLabel: tr(site.commentLabel), commentIcon: site.commentLabel === 'Danmaku' ? 'comments' : 'captions',
+    captions: () => site.captions(player),
+    layers: () => list(player, site.commentLayers).filter(node => !node.parentElement?.closest(site.commentLayers)),
+    episodes: () => site.episodes(player),
+    quality: current => site.quality(player, current),
+    native: section => site.native?.(player, section),
+  };
+}
+
+function pageHeatmap(site, player) {
+  let previousPaths = [];
+  // Sites create or replace their graph asynchronously. Only transfer bounded
+  // geometry, never markup, links or event handlers from the underlying page.
+  return function updateHeatmap(heat, seekable) {
+    if (!site.heatmap) return;
+    const parts = [];
+    let size = 0;
+    if (seekable) for (const source of player.querySelectorAll(site.heatmap)) {
+      if (parts.length >= 100) break;
+      if (source instanceof HTMLCanvasElement && source.width && source.height) {
+        let canvas = heat.firstElementChild;
+        if (!(canvas instanceof HTMLCanvasElement)) {
+          canvas = document.createElement('canvas');
+          canvas.width = Math.min(1600, source.width);
+          canvas.height = Math.min(120, source.height);
+          heat.replaceChildren(canvas);
+          previousPaths = [];
+        }
+        const context = canvas.getContext('2d');
+        if (!context) continue;
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+        return;
+      }
+      const svg = source.ownerSVGElement, data = source.getAttribute('d');
+      if (!svg || !data || size + data.length > 100000 || !/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE.,+\s-]+$/.test(data)) continue;
+      const box = svg.viewBox.baseVal;
+      const width = box.width || svg.width.baseVal.value, height = box.height || svg.height.baseVal.value;
+      if (!(width > 0 && height > 0)) continue;
+      const viewBox = [box.x, box.y, width, height].join(' ');
+      const bounds = site.heatmapSection?.(source);
+      if (bounds === null) continue;
+      const left = Math.max(0, bounds?.left ?? 0);
+      const span = Math.min(1 - left, bounds?.width ?? 1);
+      if (span <= 0) continue;
+      parts.push({ data, viewBox, left, span });
+      size += data.length;
+      if (!bounds) break;
+    }
+    if (parts.length === previousPaths.length && heat.childElementCount === parts.length &&
+        parts.every(({ data, viewBox, left, span }, i) => {
+          const last = previousPaths[i];
+          return data === last.data && viewBox === last.viewBox && left === last.left && span === last.span;
+        })) return;
+    previousPaths = parts;
+    heat.replaceChildren(...parts.map(({ data, viewBox, left, span }) => {
+      const graph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      graph.setAttribute('viewBox', viewBox);
+      graph.setAttribute('preserveAspectRatio', 'none');
+      graph.style.left = (left * 100) + '%';
+      graph.style.width = (span * 100) + '%';
+      const path = document.createElementNS(graph.namespaceURI, 'path');
+      path.setAttribute('d', data);
+      graph.append(path);
+      return graph;
+    }));
+  };
+}
+
 export function displayed(node) {
   if (!node?.isConnected || !node.getClientRects().length || node.hidden || node.closest('[aria-hidden=true]')) return false;
   const style = getComputedStyle(node);
@@ -61,7 +137,7 @@ html [data-mm-theater-toggle] {
   padding: 8px 14px; min-height: 44px; min-width: 44px;
   font: 600 14px/1.3 system-ui, sans-serif;
 }
-html [data-mm-theater-toggle]:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+html [data-mm-theater-toggle]:focus-visible { outline: 2px solid transparent; outline-offset: -2px; background: white; color: #0a0a0a; }
 @media (hover:hover) {
   html [data-mm-theater-toggle]:not(:hover):not(:focus-visible) { opacity: .65; }
 }
@@ -186,7 +262,7 @@ export function installPlayer(site) {
       controls = undefined;
     }
     if (eligible && !controls) {
-      controls = mountControls(player, video, site, theater, originalPage);
+      controls = mountControls(player, video, pageControls(site, player, theater, originalPage));
     }
     controls?.updateHeatmap();
     if (blocked || eligible) toggle.remove();

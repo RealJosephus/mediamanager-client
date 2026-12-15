@@ -3,7 +3,7 @@ import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { TransportProps } from './transport';
 import { brightnessControl } from './window-appearance';
-import { skipSeconds, swipeSeconds } from '@mediamanager/plugin-sdk/player-osd';
+import { skipFeedback, skipSeconds, skipTarget, swipeSeconds } from '@mediamanager/plugin-sdk/player-osd';
 
 interface Touch {
   id: number;
@@ -91,13 +91,10 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       const current = latest.current;
       if (!valid(current) || !seconds) return;
       const { time, duration } = current.state, now = performance.now();
-      const previous = step && now < step.expires &&
-        (Math.abs(time - step.at) < 1 || Math.abs(time - step.target) < .1) ? step : undefined;
-      const base = previous?.target ?? time;
-      const target = clamp(base + seconds, duration);
-      const total = (previous && Math.sign(previous.total) === Math.sign(seconds) ? previous.total : 0) + target - base;
-      step = { at: time, target, total, expires: now + 1000 };
-      feedback((total < 0 ? '−' : '+') + formatPlaybackTime(Math.round(Math.abs(total))), 1000);
+      const next = skipTarget(step, time, duration, seconds, now);
+      const { base, target } = next;
+      step = next;
+      feedback(skipFeedback(next.total), 1000);
       if (target === base) return;
       current.onSeek(target);
       if (target < base) current.onSkipBack?.(base - target);

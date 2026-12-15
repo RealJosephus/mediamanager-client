@@ -3535,7 +3535,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     assert.equal(await level.getAttribute('aria-orientation'), 'vertical');
     await level.press('End');
     await level.press('ArrowDown');
-    assert.equal(await page.evaluate(() => movie.volume), .99);
+    assert.equal(await page.evaluate(() => movie.volume), .95);
     await button('Playback speed').click();
     assert.equal(await layer.locator('.items button').count(), 8);
     assert.equal(await layer.locator('.items button').first().textContent(), '4.0x');
@@ -3563,7 +3563,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
       await page.evaluate(() => { document.querySelector('.bpx-player-dm-tip').style.visibility = 'hidden'; });
       await button('Play').waitFor();
       await button('Video options').click();
-      assert.deepEqual(await layer.locator('.items button').allInnerTexts(), ['Quality']);
+      assert.deepEqual(await layer.locator('.items button').allInnerTexts(), ['Quality', 'Original controls']);
       await button('Quality').click();
       await button('720p').waitFor();
       await layer.getByRole('dialog').getByRole('button', { name: 'Back' }).click();
@@ -3588,10 +3588,23 @@ test('site controls keep the player, yield to an ad and perform a single seek on
         node.style.height = h + 'px';
       }
     }, [width, height]);
+    assert.equal(await button('Original controls').count(), 0);
+    assert.equal(await button('Back').count(), 0);
+    const elapsed = layer.locator('.timeline-row > .time');
+    assert.match(await elapsed.innerText(), /^0:3[45]$/);
+    await elapsed.tap();
+    assert.match(await elapsed.innerText(), /^0:3[45] \/ 1:00$/);
+    await button('Forward 5 s').tap();
+    await page.waitForFunction(() => movie.currentTime >= 39 && !movie.seeking);
+    await button('Back 5 s').tap();
+    await page.waitForFunction(() => movie.currentTime < 39 && !movie.seeking);
     await resizeVideo(320, 180);
-    const original = await button('Original controls').boundingBox();
+    await layer.locator('[data-low-picture]').waitFor();
     const lock = await button('Lock controls').boundingBox();
-    assert.ok(original.x + original.width <= lock.x && lock.x + lock.width <= 320);
+    const play = await button('Play').boundingBox();
+    assert.equal(lock.y, play.y);
+    assert.ok(play.x + play.width <= lock.x && lock.x + lock.width <= 320);
+    assert.equal(await button('Forward 5 s').count(), 0);
     await button('Video options').press('Enter');
     await button('Playback speed').press('Enter');
     await layer.getByRole('dialog', { name: 'Playback speed' }).waitFor();
@@ -3606,6 +3619,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     assert.equal(await button('Play').isVisible(), false);
     await page.keyboard.press('Escape');
     await button('Play').waitFor();
+    await button('Video options').click();
     await button('Original controls').click();
     await layer.waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => movie === document.querySelector('video') && Math.floor(movie.currentTime) >= 34), true);

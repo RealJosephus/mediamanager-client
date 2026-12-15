@@ -13,6 +13,8 @@ const parts = '#multi_page .list-box li a, .video-pod__list .video-pod__item, .v
   '.bpx-player-pagelist-item, .video-page-card-small .card-box a[href*="?p="]';
 
 installPlayer({
+  title: () => document.querySelector('h1.video-title, .video-info-title h1')?.textContent?.trim() ||
+    document.title.replace(/(?:_哔哩哔哩(?:_bilibili)?|\s*[-–]\s*bilibili)\s*$/i, '').trim(),
   route() {
     return (/^\/(?:zh-Han[st]\/)?(?:video\/|bangumi\/play\/|festival\/|list\/|medialist\/play\/)/i.test(location.pathname)
       || (location.hostname === 'live.bilibili.com' && /^\/\d+/.test(location.pathname)))

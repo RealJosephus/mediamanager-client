@@ -1,11 +1,10 @@
-import { tr } from './page-language.mjs';
-import { skipSeconds, swipeSeconds } from '../plugin-sdk/osd/controls.mjs';
+import { maximumPlaybackRate, skipSeconds, swipeSeconds } from './controls.mjs';
 const clamp = (n, max = 1) => Math.min(max, Math.max(0, n));
 
 // A pending gesture never changes the playback position. A single release
 // commits it, even when both pointer capture and a synthetic click are used.
 export function gestures(surface, video, controls, signal) {
-  const { toggle, step, seek, wake, hide, hint, clock, fullscreen, back } = controls;
+  const { toggle, step, seek, wake, hide, hint, clock, fullscreen, back, tr } = controls;
   let down, last, timer, hold, speed, keyHeld, brightness = 1;
   let touched = false;
   function cancelTap() { clearTimeout(timer); last = undefined; }
@@ -23,7 +22,7 @@ export function gestures(surface, video, controls, signal) {
       if (video.paused || controls.locked() || !controls.seekable()) return;
       const before = video.playbackRate;
       try {
-        const held = Math.min(before * 2, 4);
+        const held = Math.min(before * 2, maximumPlaybackRate);
         video.playbackRate = held;
         if (video.playbackRate === held) { speed = before; hint(''); controls.boost(true); }
       } catch {}

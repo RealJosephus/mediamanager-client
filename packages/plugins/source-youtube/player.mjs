@@ -12,6 +12,8 @@ const queue = 'ytd-playlist-panel-video-renderer a#wc-endpoint, ytm-playlist-pan
   'ytd-chapter-renderer a, ytm-chapter-renderer a, .ytp-chapters-container [data-time]';
 
 installPlayer({
+  title: () => document.querySelector('ytd-watch-metadata h1, ytm-slim-video-metadata-renderer h1')?.textContent?.trim() ||
+    document.title.replace(/\s*[-–]\s*YouTube\s*$/i, '').trim(),
   route() {
     if (!/^\/(?:watch\/?$|shorts\/|live\/|embed\/)/.test(location.pathname)) return '';
     return location.pathname + ':' + (new URLSearchParams(location.search).get('v') || '');

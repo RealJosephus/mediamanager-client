@@ -1,15 +1,12 @@
 import { useSyncExternalStore } from 'react';
+import { maximumPlaybackRate } from '@mediamanager/plugin-sdk/player-osd';
+export { maximumPlaybackRate, rateSteps } from '@mediamanager/plugin-sdk/player-osd';
 
 /** Missing channels are unsupported. Volume is the player's gain in percent. */
 export interface PlaybackLevels { rate?: number; volume?: number; muted?: boolean }
 export type LevelChannel = keyof PlaybackLevels;
 export type LevelWrite = (key: LevelChannel, value: number) => void | Promise<void>;
 type Snapshot = PlaybackLevels & { failed?: LevelChannel; boosting?: boolean };
-export const maximumPlaybackRate = 4;
-
-export function rateSteps(maximum: number) {
-  return Array.from({ length: Math.floor(Math.min(maximum, maximumPlaybackRate) * 2) }, (_, i) => (i + 1) / 2);
-}
 
 const channels = ['rate', 'volume', 'muted'] as const;
 function valid(key: LevelChannel, value: unknown, maximum: number) {

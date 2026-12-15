@@ -6,7 +6,7 @@ import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-cus
 import { watchMatroskaPreviews, type MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { SourcePlaybackSettings, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import { skipSeconds } from '@mediamanager/plugin-sdk/player-osd';
+import { durationDisplay, skipSeconds } from '@mediamanager/plugin-sdk/player-osd';
 import { watchPlayedFrames } from './played-frames';
 
 export interface TimelineProps {
@@ -234,9 +234,9 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
   return <>
     {duration > 0 ? <button type="button" className="time" aria-pressed={total === 'pinned'}
       aria-label={t('player:seekPosition', times)}
-      onPointerEnter={event => { if (event.pointerType === 'mouse') setTotal(value => value ?? 'hover'); }}
-      onPointerLeave={() => setTotal(value => value === 'hover' ? undefined : value)}
-      onClick={() => setTotal(value => value === 'pinned' ? undefined : 'pinned')}>
+      onPointerEnter={event => { if (event.pointerType === 'mouse') setTotal(value => durationDisplay(value, 'enter')); }}
+      onPointerLeave={() => setTotal(value => durationDisplay(value, 'leave'))}
+      onClick={() => setTotal(value => durationDisplay(value, 'toggle'))}>
       <bdi dir="ltr">{times.position}{total && <span className="time-duration"> / {times.duration}</span>}</bdi>
     </button> : <span className="time" dir="ltr">{formatPlaybackTime(state.time)}</span>}
     <span className="timeline-scrubber" data-dragging={swipeTime !== undefined || visible?.dragging || undefined} data-disabled={!canSeek || undefined}

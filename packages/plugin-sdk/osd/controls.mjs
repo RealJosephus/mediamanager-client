@@ -1,4 +1,62 @@
 export const skipSeconds = 5;
+export const maximumPlaybackRate = 4;
+
+/** @param {number} maximum */
+export function rateSteps(maximum) {
+  return Array.from({ length: Math.floor(Math.min(maximum, maximumPlaybackRate) * 2) }, (_, i) => (i + 1) / 2);
+}
+
+/** @returns {'wide' | 'medium' | 'phone'} */
+export function playerLayout(width) {
+  return width >= 640 ? 'wide' : width >= 452 ? 'medium' : 'phone';
+}
+
+export function panelAtBottom(layout, group) {
+  return group === 'queue' || group === 'quality' || layout !== 'phone' && group === 'episodes' ||
+    layout === 'wide' && (group === 'tracks' || group === 'settings');
+}
+
+export function sizePlayer(stage, header) {
+  header.toggleAttribute('data-compact', header.clientWidth < 540);
+  header.toggleAttribute('data-tight', header.clientWidth < 294);
+  const height = stage.getBoundingClientRect().height;
+  stage.toggleAttribute('data-short-picture', height < 270);
+  stage.toggleAttribute('data-low-picture', height < 206);
+  stage.toggleAttribute('data-minimal-picture', height < 166);
+}
+
+// A decoder can still report the old position when the next tap arrives.
+// Accumulate from the pending target and report only the distance actually travelled.
+export function skipTarget(previous, time, duration, seconds, now) {
+  const pending = previous && now < previous.expires &&
+    (Math.abs(time - previous.at) < 1 || Math.abs(time - previous.target) < .1) ? previous : undefined;
+  const base = pending?.target ?? time;
+  const target = Math.min(duration, Math.max(0, base + seconds));
+  const total = (pending && Math.sign(pending.total) === Math.sign(seconds) ? pending.total : 0) + target - base;
+  return { at: time, base, target, total, expires: now + 1000 };
+}
+
+/** @param {number} seconds */
+export function formatPlaybackTime(seconds) {
+  if (!Number.isFinite(seconds)) return '–:––';
+  const value = Math.max(0, Math.floor(seconds)), hours = Math.floor(value / 3600);
+  return (hours ? hours + ':' : '') + String(Math.floor(value / 60) % 60).padStart(hours ? 2 : 1, '0') + ':' + String(value % 60).padStart(2, '0');
+}
+
+export function skipFeedback(total) {
+  return (total < 0 ? '−' : '+') + formatPlaybackTime(Math.round(Math.abs(total)));
+}
+
+/**
+ * @param {'hover' | 'pinned' | undefined} state
+ * @param {'enter' | 'leave' | 'toggle'} action
+ * @returns {'hover' | 'pinned' | undefined}
+ */
+export function durationDisplay(state, action) {
+  if (action === 'toggle') return state === 'pinned' ? undefined : 'pinned';
+  if (action === 'enter') return state ?? 'hover';
+  return state === 'hover' ? undefined : state;
+}
 
 // Keep short drags linear. Allow 8% at each edge for the bezel and OS navigation.
 export function swipeSeconds(fraction, duration, fullscreen) {
@@ -42,4 +100,30 @@ export const osdPaths = {
 
 export function rateLabel(value) {
   return (Number.isInteger(value) ? value.toFixed(1) : String(value)) + 'x';
+}
+
+// The same transport tree is rendered by React in the app and by a small
+// DOM factory in a page without React or access to the host. Slots are nodes,
+// never HTML from a source. The decoder owns the current play and seek state.
+export function skipButton(h, forward, label, skip) {
+  return h('button', { type: 'button', className: 'transport-skip', 'data-direction': forward ? 'forward' : 'back',
+    'aria-label': label, title: label, onClick: () => skip(forward ? skipSeconds : -skipSeconds) },
+  h('svg', { viewBox: '0 0 32 32', width: 30, height: 30, fill: 'currentColor', 'aria-hidden': true },
+    h('path', { d: 'M17 1 9.5 6 17 11V7.5a9.5 9.5 0 1 1-9.17 5.57l-2.45-1.13A12.2 12.2 0 1 0 17 4.8Z' }),
+    h('text', { x: 16, y: 21.5, textAnchor: 'middle', fontSize: 12, fontWeight: 750 }, skipSeconds)));
+}
+
+export function transportView(h, slots) {
+  const { playLabel, canSeek, skip } = slots;
+  return h('div', { className: 'controls', ref: slots.ref },
+    slots.title,
+    h('div', { className: 'timeline-row' }, slots.time, slots.timeline),
+    h('div', { className: 'transport-row' },
+      canSeek && skipButton(h, false, slots.backLabel, skip),
+      h('button', { type: 'button', className: 'transport-play', title: playLabel, 'aria-label': playLabel,
+        'aria-keyshortcuts': 'Space K MediaPlayPause', onClick: slots.toggle }, slots.playIcon),
+      canSeek && skipButton(h, true, slots.forwardLabel, skip),
+      slots.next, slots.levels,
+      h('span', { className: 'transport-spacer' }),
+      slots.rate, h('span', { className: 'transport-menus' }), slots.lock, slots.pip, slots.theater, slots.fullscreen));
 }

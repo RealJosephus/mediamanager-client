@@ -8,13 +8,9 @@
 .stage > .player-strip { position: absolute; inset: var(--safe-top, 0px) var(--safe-right, 0px) auto var(--safe-left, 0px);
   padding: 6px; background: linear-gradient(180deg,#000a,transparent); }
 .native-stage > .player-strip { background: linear-gradient(180deg,#0008,transparent); }
-.player-tools { display: flex; flex: none; align-items: center; gap: 2px; }
 .player-strip[data-compact] .player-tools [data-panel=headset],
 .player-strip[data-tight] .player-tools [data-panel=comments],
 .player-strip[data-tight] .player-tools [data-panel=tracks] { display: none; }
-.player-strip.native-header[data-compact] { gap: 2px; }
-.player-strip[data-compact] .player-tools { gap: 0; }
-.player-strip[data-compact] .panel-button svg { width: 19px; height: 19px; }
 .player-strip .panel-button, .player-drawer .panel-button, .transport-menus .panel-button {
   display: grid; flex: none; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0;
   color: inherit; border-radius: 50%;
@@ -23,9 +19,6 @@
 .player-drawer .panel-button:is(:hover, [aria-expanded=true], :focus-visible) {
   background: radial-gradient(circle closest-side, var(--mm-surface-3) calc(100% - var(--icon-edge)), transparent calc(100% - var(--icon-edge) + 1px));
 }
-.transport-menus { display: flex; align-items: center; flex: none; gap: 4px; }
-@container transport (width < 820px) { .transport-menus { gap: 0; } }
-@container transport (width < 452px) { .transport-menus { display: none; } }
 .player-strip .osd-brand {
   position: relative;
   flex: 1;

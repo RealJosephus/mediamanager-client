@@ -1,5 +1,8 @@
 // Columns follow the language order in page-language.mjs.
 export default {
+  "Back {value} s": ["Back {value} s","快退 {value} 秒","快退 {value} 秒","快退 {value} 秒","{value} 秒戻る","{value}초 뒤로","{value} s zurück","Reculer de {value} s","Retroceder {value} s","رجوع {value} ث","{value} שניות אחורה"],
+  "Forward {value} s": ["Forward {value} s","快进 {value} 秒","快進 {value} 秒","快進 {value} 秒","{value} 秒進む","{value}초 앞으로","{value} s vor","Avancer de {value} s","Avanzar {value} s","تقديم {value} ث","{value} שניות קדימה"],
+  "{position} of {duration}": ["{position} of {duration}","{position}，共 {duration}","{position}，共 {duration}","{position}，共 {duration}","{position} / {duration}","{position} / {duration}","{position} von {duration}","{position} sur {duration}","{position} de {duration}","{position} من {duration}","{position} מתוך {duration}"],
   "Speed boost": ["Speed boost", "倍速播放中", "倍速播放中", "倍速播放中", "倍速再生中", "배속 재생 중", "Beschleunigte Wiedergabe", "Lecture accélérée", "Reproducción acelerada", "تشغيل سريع", "ניגון מואץ"],
   "Picture in picture": ["Picture in picture", "画中画", "畫中畫", "畫中畫", "ピクチャーインピクチャー", "화면 속 화면", "Bild im Bild", "Image dans l’image", "Imagen en imagen", "صورة داخل صورة", "תמונה בתוך תמונה"],
   "Video controls": ["Video controls", "视频控件", "影片控制項", "影片控制項", "動画の操作", "동영상 컨트롤", "Videosteuerung", "Commandes vidéo", "Controles de vídeo", "عناصر تحكم الفيديو", "פקדי וידאו"],

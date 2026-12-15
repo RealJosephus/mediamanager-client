@@ -160,11 +160,7 @@ export function headsetControlLabels() {
   };
 }
 
-export function formatPlaybackTime(seconds: number) {
-  if (!Number.isFinite(seconds)) return '–:––';
-  const value = Math.max(0, Math.floor(seconds)), hours = Math.floor(value / 3600);
-  return (hours ? hours + ':' : '') + String(Math.floor(value / 60) % 60).padStart(hours ? 2 : 1, '0') + ':' + String(value % 60).padStart(2, '0');
-}
+export { formatPlaybackTime } from '../../plugin-sdk/osd/controls.mjs';
 
 export type CjkGlyphVariant = 'zh-CN' | 'zh-TW' | 'zh-HK' | 'ja-JP' | 'ko-KR';
 export type HourCyclePreference = 'auto' | 'h23' | 'h12';

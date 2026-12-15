@@ -8,6 +8,6 @@ const locale = typeof pluginLocale === 'string' ? pluginLocale : 'en-US';
 const column = ['en-GB', 'zh-CN', 'zh-TW', 'zh-HK', 'ja-JP', 'ko-KR', 'de-DE', 'fr-FR', 'es-ES', 'ar-EG', 'he-IL'].indexOf(locale);
 export function tr(key, args) {
   const text = column >= 0 && Object.hasOwn(messages, key) ? messages[key][column] : key;
-  return args ? text.replace('{value}', () => args.value) : text;
+  return args ? text.replace(/\{(value|position|duration)\}/g, (token, key) => args[key] ?? token) : text;
 }
 export const pageDirection = ['ar', 'he'].includes(locale.split('-')[0]) ? 'rtl' : 'ltr';

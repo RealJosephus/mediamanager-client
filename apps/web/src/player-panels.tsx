@@ -1,4 +1,5 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { panelAtBottom, playerLayout, sizePlayer } from '@mediamanager/plugin-sdk/player-osd';
 import type { IconName } from '@mediamanager/design-tokens';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -132,13 +133,7 @@ export function PlayerPanels(props: Props) {
     refresh();
     const observer = new MutationObserver(refresh);
     for (const section of panel.querySelectorAll('[data-group]')) observer.observe(section, { childList: true });
-    const resize = () => {
-      const box = host.getBoundingClientRect();
-      const width = header.current!.clientWidth;
-      header.current!.toggleAttribute('data-compact', width < 540);
-      header.current!.toggleAttribute('data-tight', width < 294);
-      host.toggleAttribute('data-short-picture', box.height < 270);
-    };
+    const resize = () => sizePlayer(host, header.current!);
     const size = new ResizeObserver(resize);
     size.observe(host);
     size.observe(header.current!);
@@ -148,6 +143,8 @@ export function PlayerPanels(props: Props) {
       mounted.disconnect();
       size.disconnect();
       host.removeAttribute('data-short-picture');
+      host.removeAttribute('data-low-picture');
+      host.removeAttribute('data-minimal-picture');
     };
   }, [stage, hasCast, hasEpisodes]);
   useLayoutEffect(() => {
@@ -155,7 +152,7 @@ export function PlayerPanels(props: Props) {
     if (!bar) return;
     const observer = new ResizeObserver(([entry]) => {
       const width = entry!.contentRect.width;
-      setLayout(width >= 640 ? 'wide' : width >= 452 ? 'medium' : 'phone');
+      setLayout(playerLayout(width));
     });
     observer.observe(bar);
     return () => observer.disconnect();
@@ -252,8 +249,7 @@ export function PlayerPanels(props: Props) {
       title={labels[group]} data-panel={group} onClick={event => open(group, event.currentTarget)}>
       <Icon name={icons[group]} size={24} /></button>;
   }
-  const atBottom = (group: Group) => !!transport && (group === 'queue' || group === 'quality' ||
-    layout !== 'phone' && group === 'episodes' || layout === 'wide' && (group === 'tracks' || group === 'settings'));
+  const atBottom = (group: Group) => !!transport && panelAtBottom(layout, group);
   return <StageContext.Provider value={stage}>
     {/* Keep the strip identifiable in a newly attached WebView accessibility tree,
         including when the visible title is truncated on a phone. */}

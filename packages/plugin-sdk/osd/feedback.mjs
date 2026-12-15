@@ -1,5 +1,6 @@
-// Shared by the client and the isolated page controls.
-export const feedbackStyles = `
+import { transportStyles } from './transport-style.mjs';
+
+export const feedbackStyles = transportStyles + `
 .playback-boost {
   position: absolute; z-index: 4; left: 50%; top: max(calc(var(--safe-top, env(safe-area-inset-top)) + 12px), 10%);
   transform: translateX(-50%); pointer-events: none; padding: 9px 18px; border-radius: 22px;

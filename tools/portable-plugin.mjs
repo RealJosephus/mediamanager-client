@@ -62,7 +62,9 @@ async function dependencies(directory, entry) {
       ts.forEachChild(node, check);
     }
     check(source);
-    if (dirname(path) === osd && imports.length) throw Error('OSD helpers must be standalone: ' + path);
+    if (dirname(path) === osd && imports.some(id => dirname(id) !== osd)) {
+      throw Error('The player OSD must be self-contained: ' + path);
+    }
     for (const dependency of imports) await visit(dependency);
   }
   await visit(entry);

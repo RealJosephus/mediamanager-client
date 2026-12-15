@@ -1,11 +1,11 @@
-import { tr, pageDirection } from './page-language.mjs';
-import { gestures } from './site-gestures.mjs';
-import { skin } from './site-controls-style.mjs';
-import { boostCycle, osdPaths, rateLabel, skipSeconds } from '../plugin-sdk/osd/controls.mjs';
+import { gestures } from './gestures.mjs';
+import { skin } from './video-style.mjs';
+import { boostCycle, durationDisplay, formatPlaybackTime as clock, maximumPlaybackRate, osdPaths, panelAtBottom,
+  playerLayout, rateLabel, rateSteps, sizePlayer, skipFeedback, skipSeconds, skipTarget, transportView } from './controls.mjs';
 
 const paths = {
   ...osdPaths, sound: osdPaths.volume, muted: osdPaths.mute, captions: osdPaths.subtitles, queue: osdPaths['list-tree'],
-  more: osdPaths.settings, original: 'M4 3h16q2 0 2 2v14q0 2-2 2H4q-2 0-2-2V5q0-2 2-2ZM4 8v11h16V8ZM10 10l6 3.5-6 3.5Z',
+  more: osdPaths.settings,
   theater: 'M2 5h20v14H2ZM4.5 7.5v9h15v-9Z',
   check: 'M3 12l1.5-1.5 5 5 10-10L21 7 9.5 18.5Z', next: 'M8 5l1.6-1.5L18 12l-8.4 8.5L8 19l7-7Z',
 };
@@ -13,7 +13,7 @@ function element(tag, parent, cls = '', text) {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
   if (text) node.textContent = text;
-  parent.append(node);
+  parent?.append(node);
   return node;
 }
 function icon(name) {
@@ -42,13 +42,22 @@ function button(parent, text, click, glyph, cls = '', withText = false) {
   node.addEventListener('click', event => { event.stopPropagation(); click(); });
   return node;
 }
-function clock(time) {
-  const seconds = Math.max(0, Math.floor(time));
-  const pad = n => String(n).padStart(2, '0');
-  return (seconds >= 3600 ? Math.floor(seconds / 3600) + ':' : '') + pad(Math.floor(seconds / 60) % 60) + ':' + pad(seconds % 60);
+// Create only the fixed elements and attributes specified by transportView.
+function dom(tag, props, ...children) {
+  const node = ['svg', 'path', 'text'].includes(tag)
+    ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined) continue;
+    if (key === 'onClick') node.addEventListener('click', value);
+    else node.setAttribute(key === 'className' ? 'class' : key === 'viewBox' ? key :
+      key.replace(/[A-Z]/g, c => '-' + c.toLowerCase()), String(value));
+  }
+  for (const child of children) if (child != null && child !== false) node.append(child);
+  return node;
 }
 
-export function mountControls(player, video, site, theater, original) {
+export function mountControls(player, video, adapter) {
+  const { tr, direction, theater, original } = adapter;
   const life = new AbortController(), { signal } = life;
   const listen = (target, name, listener, options = {}) => target.addEventListener(name, listener, { ...options, signal });
   const root = document.documentElement;
@@ -59,13 +68,12 @@ export function mountControls(player, video, site, theater, original) {
   const stage = element('div', shadow, 'stage');
   const dimmer = element('div', stage, 'shade');
   const surface = element('div', stage, 'surface');
-  const overlay = element('div', stage, 'controls');
-  overlay.dir = pageDirection;
+  const overlay = element('div', stage, 'overlay');
+  overlay.dir = direction;
   overlay.setAttribute('role', 'group');
   overlay.setAttribute('aria-label', tr('Video controls'));
-  const top = element('div', overlay, 'top');
-  const bottom = element('div', overlay, 'bottom');
-  const hintBox = element('div', stage, 'hint');
+  const top = element('div', overlay, 'player-strip native-header');
+  const hintBox = element('div', stage, 'transport-feedback');
   hintBox.setAttribute('role', 'status');
   hintBox.hidden = true;
   const boostBox = element('div', stage, 'playback-boost');
@@ -97,7 +105,7 @@ export function mountControls(player, video, site, theater, original) {
   const curtain = element('div', stage, 'cover');
   curtain.hidden = true;
   const sheet = element('aside', curtain);
-  sheet.dir = pageDirection;
+  sheet.dir = direction;
   sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-modal', 'true');
   const heading = element('div', sheet, 'heading');
@@ -109,7 +117,7 @@ export function mountControls(player, video, site, theater, original) {
   let section = '', parentOption, restoreStyle;
   const visible = () => !stage.hasAttribute('data-idle');
   let tabbing = false;
-  const seekable = () => Number.isFinite(video.duration) && video.duration > 0 && !!video.seekable?.length && !site.live?.(player);
+  const seekable = () => Number.isFinite(video.duration) && video.duration > 0 && !!video.seekable?.length && !adapter.live();
   const full = () => document.fullscreenElement ?? document.webkitFullscreenElement;
   const fullPlayer = () => !!full() && (full() === player || full().contains(player));
   const updateLayer = () => {
@@ -153,7 +161,9 @@ export function mountControls(player, video, site, theater, original) {
   function lock(value) {
     locked = value;
     stage.toggleAttribute('data-locked', locked);
-    label(lockButton, locked ? tr('Unlock controls') : tr('Lock controls'), locked ? 'unlock' : 'lock', locked);
+    unlock.hidden = !locked;
+    const target = locked ? unlock.firstElementChild : lockButton;
+    if (tabbing) target.focus({ preventScroll: true });
     syncFullscreen();
     wake();
   }
@@ -176,23 +186,18 @@ export function mountControls(player, video, site, theater, original) {
   function seek(target) {
     if (!seekable()) return;
     const time = Math.max(0, Math.min(target, video.duration));
-    const previous = video.currentTime;
-    try {
-      video.currentTime = time;
-      lastSeek = { time, previous, at: performance.now() };
-    } catch { hint(tr('This position is unavailable'), 2000); }
+    lastSeek = undefined;
+    try { video.currentTime = time; }
+    catch { hint(tr('This position is unavailable'), 2000); return false; }
+    return true;
   }
-  let steps = 0, lastStep = -Infinity;
   function step(delta) {
     if (!seekable()) return;
-    const now = performance.now(), start = video.currentTime;
-    const continuing = lastSeek && now - lastSeek.at <= 1000 &&
-      (Math.abs(lastSeek.previous - start) < 1 || Math.abs(lastSeek.time - start) < .1);
-    const target = Math.min(video.duration, Math.max(0, (continuing ? lastSeek.time : start) + delta));
-    steps = (continuing && Math.sign(steps) === Math.sign(delta) && now - lastStep <= 1000 ? steps : 0) + delta;
-    lastStep = now;
-    seek(target);
-    hint(tr('{value} s', { value: (steps > 0 ? '+' : '') + steps }) + '  ·  ' + clock(target), 900);
+    const next = skipTarget(lastSeek, video.currentTime, video.duration, delta, performance.now());
+    if (next.target !== next.base && !seek(next.target)) return;
+    lastSeek = next;
+    hint(skipFeedback(next.total), 1000);
+    wake();
   }
   let action, flash;
   function toggle() {
@@ -226,7 +231,7 @@ export function mountControls(player, video, site, theater, original) {
   }
   function fullscreen() {
     if (pending || signal.aborted) return;
-    if (locked) { lock(false); if (!fullPlayer()) { original(); return; } }
+    if (locked) return;
     const attempt = pending = { enter: !fullPlayer() };
     expand.disabled = true;
     const failed = () => {
@@ -248,114 +253,108 @@ export function mountControls(player, video, site, theater, original) {
     } catch { failed(); }
   }
 
-  const returnButton = button(top, tr('Original controls'), () => {
+  const returnButton = button(top, tr('Back'), () => {
     if (fullPlayer()) fullscreen();
-    else if (theater.active()) theater.set(false);
-    else original();
-  }, 'original', 'original', true);
+    else theater.set(false);
+  }, 'back', 'panel-button');
   function updateReturn() {
-    const expanded = fullPlayer() || theater.active();
-    label(returnButton, expanded ? tr('Back') : tr('Original controls'), expanded ? 'back' : 'original', !expanded);
+    returnButton.hidden = !fullPlayer() && !theater.active();
   }
-  const lockButton = button(top, tr('Lock controls'), () => lock(!locked), 'lock', 'lock');
-  const rail = element('div', bottom, 'timeline-line');
-  const time = element('span', rail, 'clock');
-  const timeline = element('div', rail, 'timeline');
+  const tools = element('div', top, 'player-tools');
+  const lockButton = button(null, tr('Lock controls'), () => lock(true), 'lock', 'transport-lock');
+  lockButton.hidden = !navigator.maxTouchPoints;
+  const unlock = element('div', overlay, 'locked-actions');
+  button(unlock, tr('Unlock controls'), () => lock(false), 'unlock', '', true);
+  unlock.hidden = true;
+  const title = element('div', null, 'osd-title');
+  const headingText = element('h1', title);
+  headingText.dir = 'auto';
+  let total;
+  const time = element('button', null, 'time');
+  time.type = 'button';
+  const elapsed = element('bdi', time);
+  elapsed.dir = 'ltr';
+  function showDuration(action) {
+    total = durationDisplay(total, action);
+    state();
+  }
+  listen(time, 'pointerenter', event => { if (event.pointerType === 'mouse') showDuration('enter'); });
+  listen(time, 'pointerleave', () => showDuration('leave'));
+  listen(time, 'click', () => showDuration('toggle'));
+  listen(video, 'emptied', () => { total = lastSeek = undefined; });
+  const timeline = element('div', null, 'timeline-scrubber');
   timeline.setAttribute('role', 'slider');
   timeline.setAttribute('aria-label', tr('Playback position'));
   timeline.setAttribute('aria-valuemin', '0');
   timeline.tabIndex = 0;
-  const heat = element('div', timeline, 'heatmap');
+  const heat = element('div', timeline, 'timeline-heatmap heatmap');
   heat.setAttribute('aria-hidden', 'true');
-  let previousPaths = [];
-  // Sites create or replace their graph asynchronously. Only transfer bounded
-  // geometry, never markup, links or event handlers from the underlying page.
   function updateHeatmap() {
-    if (!site.heatmap || !visible()) return;
-    const parts = [];
-    let size = 0;
-    if (!timeline.hidden) for (const source of player.querySelectorAll(site.heatmap)) {
-      if (parts.length >= 100) break;
-      if (source instanceof HTMLCanvasElement && source.width && source.height) {
-        let canvas = heat.firstElementChild;
-        if (!(canvas instanceof HTMLCanvasElement)) {
-          canvas = document.createElement('canvas');
-          canvas.width = Math.min(1600, source.width);
-          canvas.height = Math.min(120, source.height);
-          heat.replaceChildren(canvas);
-          previousPaths = [];
-        }
-        const context = canvas.getContext('2d');
-        if (!context) continue;
-        context.clearRect(0, 0, canvas.width, canvas.height);
-        context.drawImage(source, 0, 0, canvas.width, canvas.height);
-        return;
-      }
-      const svg = source.ownerSVGElement, data = source.getAttribute('d');
-      if (!svg || !data || size + data.length > 100000 || !/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE.,+\s-]+$/.test(data)) continue;
-      const box = svg.viewBox.baseVal;
-      const width = box.width || svg.width.baseVal.value, height = box.height || svg.height.baseVal.value;
-      if (!(width > 0 && height > 0)) continue;
-      const viewBox = [box.x, box.y, width, height].join(' ');
-      const bounds = site.heatmapSection?.(source);
-      if (bounds === null) continue;
-      const left = Math.max(0, bounds?.left ?? 0);
-      const span = Math.min(1 - left, bounds?.width ?? 1);
-      if (span <= 0) continue;
-      parts.push({ data, viewBox, left, span });
-      size += data.length;
-      if (!bounds) break;
-    }
-    if (parts.length === previousPaths.length && heat.childElementCount === parts.length &&
-        parts.every(({ data, viewBox, left, span }, i) => {
-          const last = previousPaths[i];
-          return data === last.data && viewBox === last.viewBox && left === last.left && span === last.span;
-        })) return;
-    previousPaths = parts;
-    heat.replaceChildren(...parts.map(({ data, viewBox, left, span }) => {
-      const graph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      graph.setAttribute('viewBox', viewBox);
-      graph.setAttribute('preserveAspectRatio', 'none');
-      graph.style.left = (left * 100) + '%';
-      graph.style.width = (span * 100) + '%';
-      const path = document.createElementNS(graph.namespaceURI, 'path');
-      path.setAttribute('d', data);
-      graph.append(path);
-      return graph;
-    }));
+    if (visible()) adapter.heatmap(heat, !timeline.hidden);
   }
-  const track = element('div', timeline, 'track');
-  const cached = element('div', track, 'cached');
-  const filled = element('div', track, 'filled');
+  const band = element('span', timeline, 'timeline-band');
+  band.setAttribute('aria-hidden', 'true');
+  const track = element('span', band, 'timeline-rail');
+  element('span', band, 'timeline-handle');
   const tip = element('div', timeline, 'tip');
   tip.hidden = true;
-  const row = element('div', bottom, 'row');
-  const play = button(row, tr('Play'), toggle, 'play', 'play');
-  const sound = element('div', row, 'volume-group');
+  const sound = element('div', null, 'mm-vol-group');
   const mute = button(sound, tr('Mute'), () => { video.muted = !video.muted; }, 'sound', 'mute');
-  const column = element('div', sound, 'volume-column');
-  const percent = element('span', column);
-  const volume = element('input', column);
+  const column = element('div', sound, 'mm-vol-wrap');
+  const percent = element('span', column, 'mm-vol-pct');
+  const volume = element('input', column, 'level-volume');
   volume.type = 'range';
   volume.setAttribute('aria-label', tr('Volume'));
   volume.setAttribute('aria-orientation', 'vertical');
+  listen(volume, 'keydown', event => {
+    if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    volume.valueAsNumber += event.key === 'ArrowUp' ? 5 : -5;
+    volume.dispatchEvent(new Event('input'));
+  });
   listen(volume, 'input', () => {
     video.volume = volume.valueAsNumber / 100;
     video.muted = false;
     state();
   });
-  const speedButton = button(row, tr('Playback speed'), () => open('speed'), undefined, 'speed');
-  const wide = button(row, tr('Theater'), () => theater.set(!theater.active()), 'theater', 'theater');
-  const captions = button(row, tr(site.commentLabel), () => open('comments'), site.commentLabel === 'Danmaku' ? 'comments' : 'captions');
-  const queue = button(row, tr('Episodes and chapters'), () => open('queue'), 'queue');
-  const more = button(row, tr('Video options'), () => open('options'), 'more');
+  const speedButton = button(null, tr('Playback speed'), () => open('speed'), undefined, 'choice-trigger');
+  const wide = button(null, tr('Theater'), () => theater.set(!theater.active()), 'theater', 'theater');
+  const captions = button(tools, adapter.commentLabel, () => open('comments'), adapter.commentIcon, 'panel-button');
+  const queue = button(tools, tr('Episodes and chapters'), () => open('queue'), 'queue', 'panel-button');
+  const more = button(tools, tr('Video options'), () => open('options'), 'more', 'panel-button');
+  for (const trigger of [speedButton, captions, queue, more]) trigger.setAttribute('aria-haspopup', 'dialog');
   function pictureInPicture() {
     void video.requestPictureInPicture().catch(() => { pip.hidden = true; });
   }
-  const pip = button(row, tr('Picture in picture'), pictureInPicture, 'pip');
-  const expand = button(row, tr('Fullscreen'), fullscreen, 'expand', 'exit');
+  const pip = button(null, tr('Picture in picture'), pictureInPicture, 'pip', 'picture-in-picture');
+  const expand = button(null, tr('Fullscreen'), fullscreen, 'expand', 'exit');
+  const bottom = transportView(dom, {
+    title, time, timeline, canSeek: true, skip: step,
+    backLabel: tr('Back {value} s', { value: skipSeconds }), forwardLabel: tr('Forward {value} s', { value: skipSeconds }),
+    playLabel: tr('Play'), playIcon: icon('play'), toggle, levels: sound, rate: speedButton,
+    lock: lockButton, pip, theater: wide, fullscreen: expand,
+  });
+  overlay.append(bottom);
+  const play = bottom.querySelector('.transport-play');
+  const skips = bottom.querySelectorAll('.transport-skip');
+  const menus = bottom.querySelector('.transport-menus');
+  function layout(width) {
+    sizePlayer(stage, top);
+    const mode = playerLayout(width);
+    for (const [group, node] of [['episodes', queue], ['settings', more]]) {
+      const parent = panelAtBottom(mode, group) ? menus : tools;
+      if (parent !== node.parentElement) {
+        const focused = shadow.activeElement === node;
+        parent.insertBefore(node, node === queue && more.parentElement === parent ? more : null);
+        if (focused) node.focus({ preventScroll: true });
+      }
+    }
+  }
   function state() {
     updateReturn();
+    const text = adapter.title();
+    if (headingText.textContent !== text) headingText.textContent = text;
+    title.hidden = !text;
     pip.hidden = !document.pictureInPictureEnabled || !video.requestPictureInPicture || video.disablePictureInPicture || !video.videoWidth;
     if (!boostBox.hidden) boost(true);
     label(play, video.paused ? tr('Play') : tr('Pause'), video.paused ? 'play' : 'pause');
@@ -364,27 +363,34 @@ export function mountControls(player, video, site, theater, original) {
     if (level !== percent.textContent) {
       percent.textContent = volume.value = level;
       volume.setAttribute('aria-valuetext', level + '%');
+      volume.style.setProperty('--range-pct', level + '%');
     }
     label(mute, silenced ? tr('Unmute') : tr('Mute'), silenced ? 'muted' : 'sound');
     wide.setAttribute('aria-pressed', String(theater.active()));
     const canSeek = seekable();
     speedButton.hidden = !canSeek;
+    for (const node of skips) node.hidden = !canSeek;
     const speed = rateLabel(video.playbackRate);
     if (speedButton.textContent !== speed) speedButton.textContent = speed;
     timeline.hidden = !canSeek;
     const position = preview ?? video.currentTime;
-    time.textContent = Number.isFinite(video.duration) ? clock(position) : tr('Live');
-    if (!timeline.hidden) {
-      element('span', time, 'duration', ' / ' + clock(video.duration));
+    time.disabled = !canSeek;
+    const value = canSeek ? tr('{position} of {duration}', { position: clock(position), duration: clock(video.duration) }) : tr('Live');
+    time.setAttribute('aria-label', value);
+    time.setAttribute('aria-pressed', String(total === 'pinned'));
+    elapsed.textContent = canSeek ? clock(position) : value;
+    if (canSeek) {
+      if (total) element('span', elapsed, 'time-duration', ' / ' + clock(video.duration));
       const fraction = Math.min(position / video.duration, 1);
-      filled.style.width = fraction * 100 + '%';
+      timeline.style.setProperty('--ratio', fraction);
+      timeline.style.setProperty('--percent', fraction * 100 + '%');
       const ranges = video.buffered;
       let end = 0;
       for (let i = 0; i < ranges.length; i++) if (ranges.start(i) <= position && ranges.end(i) >= position) end = ranges.end(i);
-      cached.style.width = Math.min(end / video.duration, 1) * 100 + '%';
+      track.style.setProperty('--cached', Math.min(end / video.duration, 1) * 100 + '%');
       timeline.setAttribute('aria-valuemax', String(Math.floor(video.duration)));
       timeline.setAttribute('aria-valuenow', String(Math.floor(position)));
-      timeline.setAttribute('aria-valuetext', clock(position) + ' of ' + clock(video.duration));
+      timeline.setAttribute('aria-valuetext', value);
     }
   }
   function previewAt(event, drag) {
@@ -427,6 +433,7 @@ export function mountControls(player, video, site, theater, original) {
   listen(timeline, 'keydown', event => {
     if (event.key === 'Home') seek(0);
     else if (event.key === 'End') seek(video.duration);
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') step(event.key === 'ArrowUp' ? skipSeconds : -skipSeconds);
     else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       step((event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 30 : skipSeconds) * (getComputedStyle(timeline).direction === 'rtl' ? -1 : 1));
     } else return;
@@ -458,19 +465,18 @@ export function mountControls(player, video, site, theater, original) {
   }
   function showNative(text) {
     option(text, () => {
-      const source = site.native?.(player, section);
+      const source = adapter.native(section);
       original();
       if (source?.isConnected) source.click();
     });
   }
   function comments() {
-    const switcher = site.captions(player);
-    if (switcher) option(tr(site.commentLabel), () => {
+    const switcher = adapter.captions();
+    if (switcher) option(adapter.commentLabel, () => {
       switcher.target.click();
       close(true);
     }, switcher.selected);
-    const targets = Array.from(player.querySelectorAll(site.commentLayers))
-      .filter(node => !node.parentElement?.closest(site.commentLayers));
+    const targets = adapter.layers();
     if (targets.length) {
       const label = element('label', items, 'opacity');
       element('span', label, '', tr('Opacity'));
@@ -509,7 +515,7 @@ export function mountControls(player, video, site, theater, original) {
   async function quality(request, keyboard) {
     const waiting = element('p', items, '', tr('Reading available quality options…'));
     let levels;
-    try { levels = await site.quality(player, () => !signal.aborted && request === sequence); } catch {}
+    try { levels = await adapter.quality(() => !signal.aborted && request === sequence); } catch {}
     if (request !== sequence || signal.aborted) return;
     waiting.remove();
     if (levels?.length) showOptions(levels);
@@ -519,11 +525,14 @@ export function mountControls(player, video, site, theater, original) {
   function placeMenu() {
     if (!section) return;
     const trigger = !parentOption && ({ speed: speedButton, comments: captions, queue })[section];
-    const anchor = (trigger?.offsetWidth ? trigger : more).getBoundingClientRect();
+    const target = trigger?.offsetWidth ? trigger : more;
+    const anchor = target.getBoundingClientRect();
     const bounds = stage.getBoundingClientRect();
     const x = anchor.left - bounds.left + (anchor.width - sheet.offsetWidth) / 2;
     sheet.style.setProperty('--menu-x', Math.max(14, Math.min(x, bounds.width - sheet.offsetWidth - 14)) + 'px');
-    sheet.style.setProperty('--menu-bottom', bounds.bottom - anchor.top + 8 + 'px');
+    const above = bottom.contains(target);
+    sheet.style.setProperty('--menu-bottom', above ? bounds.bottom - anchor.top + 8 + 'px' : 'auto');
+    sheet.style.setProperty('--menu-top', above ? 'auto' : anchor.bottom - bounds.top + 8 + 'px');
   }
   function open(next) {
     const keyboard = shadow.activeElement?.matches(':focus-visible');
@@ -534,7 +543,7 @@ export function mountControls(player, video, site, theater, original) {
     items.replaceChildren();
     curtain.hidden = false;
     name.textContent = ({ options: tr('Video options'), quality: tr('Quality'), queue: tr('Episodes and chapters'),
-      comments: tr(site.commentLabel), speed: tr('Playback speed') })[next];
+      comments: adapter.commentLabel, speed: tr('Playback speed') })[next];
     sheet.setAttribute('aria-label', name.textContent);
     wake();
     sheet.toggleAttribute('data-submenu', !!parentOption);
@@ -548,9 +557,10 @@ export function mountControls(player, video, site, theater, original) {
       if (!pip.hidden && !pip.offsetWidth) option(tr('Picture in picture'), () => { close(true); pictureInPicture(); });
       if (!wide.offsetWidth) option(theater.active() ? tr('Show page') : tr('Theater'), () => { close(true); theater.set(!theater.active()); });
       if (!sound.offsetWidth) option(video.muted ? tr('Unmute') : tr('Mute'), () => { video.muted = !video.muted; close(true); });
+      option(tr('Original controls'), original);
     } else if (next === 'quality') void quality(request, keyboard);
     else if (next === 'speed') {
-      for (let speed = 4; speed >= .5; speed -= .5) option(rateLabel(speed), () => {
+      for (const speed of rateSteps(maximumPlaybackRate).reverse()) option(rateLabel(speed), () => {
         try {
           video.playbackRate = speed;
           if (video.playbackRate !== speed) throw Error();
@@ -559,7 +569,7 @@ export function mountControls(player, video, site, theater, original) {
       }, video.playbackRate === speed);
     } else if (next === 'comments') comments();
     else {
-      const rows = site.episodes(player);
+      const rows = adapter.episodes();
       for (const track of Array.from(video.textTracks ?? [])) if (track.kind === 'chapters') {
         for (const cue of Array.from(track.cues ?? [])) rows.push({ text: clock(cue.startTime) + ' · ' + (cue.text || tr('Chapter')),
           select: () => seek(cue.startTime), selected: video.currentTime >= cue.startTime && video.currentTime < cue.endTime });
@@ -600,7 +610,7 @@ export function mountControls(player, video, site, theater, original) {
   for (const type of ['timeupdate', 'progress', 'durationchange', 'loadedmetadata', 'volumechange', 'seeked']) listen(video, type, state);
   for (const type of ['fullscreenchange', 'webkitfullscreenchange']) listen(document, type, syncFullscreen);
   gestures(surface, video, {
-    toggle, step, seek, wake, hide, hint, boost, level, clock, fullscreen, fullPlayer, back, seekable, visible, locked: () => locked,
+    tr, toggle, step, seek, wake, hide, hint, boost, level, clock, fullscreen, fullPlayer, back, seekable, visible, locked: () => locked,
     dim: amount => { dimmer.style.opacity = String(amount); }, busy: () => !!section || seekId !== undefined,
   }, signal);
   const position = player.style.position;
@@ -608,7 +618,8 @@ export function mountControls(player, video, site, theater, original) {
   if (relative) player.style.position = 'relative';
   player.setAttribute('data-mm-player', '');
   root.setAttribute('data-mm-skin', '');
-  const observer = new ResizeObserver(() => {
+  const observer = new ResizeObserver(entries => {
+    layout(entries.find(entry => entry.target === bottom)?.contentRect.width ?? bottom.clientWidth - 8);
     placeMenu();
     player.style.setProperty('--mm-controls-height', Math.ceil(bottom.getBoundingClientRect().height + 12) + 'px');
   });
