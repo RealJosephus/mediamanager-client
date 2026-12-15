@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -21,13 +21,32 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   const work = await mkdtemp(join(tmpdir(), 'mm-cluster-playback-'));
   t.after(() => rm(work, { recursive: true, force: true }));
   const media = join(work, 'multi-audio.mkv');
+  const styled = join(work, 'styled.ass'), padding = join(work, 'padding.bin');
+  const fontPath = process.env.TTC_FIXTURE ?? '.test-input/caption.ttc';
+  const font = await readFile(fontPath);
+  // Place the subset outside the cached MKV prefix so selection needs a real raw range.
+  await writeFile(padding, Buffer.alloc(70 * 1024));
+  await writeFile(styled, [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 128', 'PlayResY: 72', '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Fixture,Caption Fixture,18,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,-1,0,0,100,100,0,0,1,0,0,5,0,0,0,1',
+    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ...Array.from({ length: 24 }, (_, i) =>
+      `Dialogue: 0,0:00:${String(i).padStart(2, '0')}.00,0:00:${String(i + 1).padStart(2, '0')}.00,Fixture,,0,0,0,,AAAAA`), '',
+  ].join('\n'));
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
     '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
-    '-f', 'srt', '-i', 'pipe:0', '-t', '24', '-map', '0:v:0', '-map', '1:a:0', '-map', '2:a:0', '-map', '3:s:0',
-    '-c:v', 'libx264', '-g', '8', '-profile:v', 'baseline', '-c:a', 'pcm_s16le', '-c:s', 'srt', '-metadata:s:s:0', 'title=Dialogue',
+    '-f', 'srt', '-i', 'pipe:0', '-i', styled, '-t', '24', '-map', '0:v:0', '-map', '1:a:0', '-map', '2:a:0', '-map', '3:s:0', '-map', '4:s:0',
+    '-c:v', 'libx264', '-g', '8', '-profile:v', 'baseline', '-c:a', 'pcm_s16le', '-c:s', 'copy', '-metadata:s:s:0', 'title=Dialogue',
+    '-metadata:s:s:1', 'title=Styled', '-attach', padding, '-metadata:s:t:0', 'mimetype=application/octet-stream',
+    '-attach', fontPath, '-metadata:s:t:1', 'mimetype=font/collection',
     '-metadata:s:a:0', 'title=Main soundtrack', '-metadata:s:a:1', 'title=Commentary soundtrack', media],
     { input: '1\n00:00:00,000 --> 00:00:10,000\nOpening line\n\n2\n00:00:10,000 --> 00:00:16,000\nMiddle line\n\n3\n00:00:16,000 --> 00:00:24,000\nClosing line\n' });
   const bytes = await readFile(media);
+  const fontOffset = bytes.indexOf(font);
+  assert.ok(fontOffset > 65536);
+  const fontRange = 'bytes=' + fontOffset + '-' + (fontOffset + font.length - 1);
+  const fontReads = [];
   // Change only the size VINT, keeping the FFmpeg cue addresses, frames and subtitles intact.
   const header = parseMatroskaHeaderIndex(bytes);
   const offsets = [...new Set(parseMatroskaCues(header.cuesInline, header.segmentDataOffset).map(cue => cue.clusterOffset))].sort((a, b) => a - b);
@@ -101,6 +120,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
           { Type: 'Audio', Index: 1, Codec: 'pcm_s16le', Title: 'Main soundtrack', IsDefault: true },
           { Type: 'Audio', Index: 2, Codec: 'pcm_s16le', Title: 'Commentary soundtrack' },
           { Type: 'Subtitle', Index: 3, Codec: 'subrip', Title: 'Dialogue' },
+          { Type: 'Subtitle', Index: 4, Codec: 'ass', Title: 'Styled' },
         ] }] });
     }
     if (path.startsWith('/media/Sessions/Playing')) {
@@ -114,7 +134,13 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
+  page.on('request', request => {
+    if (request.headers().range === fontRange) {
+      const url = new URL(request.url());
+      fontReads.push([url.origin, request.headers()['if-range'], url.searchParams.has('window')]);
+    }
+  });
   const errors = new Set();
   page.on('console', message => {
     const text = message.text().split('?')[0];
@@ -197,10 +223,17 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   assert.equal(await page.locator('.mm-player-error-card').count(), 0);
   await outputTone(page, 480);
-  assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,2,4' && entry.size < (entry.end + 1 - entry.start) * 0.6));
+  assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,2,4,5' && entry.size < (entry.end + 1 - entry.start) * 0.6));
   assert.ok(reads.some(entry => entry.sparse && entry.start === unknownStart && entry.size > 0));
   await openPanel(page, 'tracks');
+  assert.deepEqual(fontReads, []);
+  await chooseTrack(page.getByRole('group', { name: 'Subtitles' }), 'Styled');
+  await page.waitForFunction(() => document.querySelector('canvas.JASSUB') &&
+    [...document.fonts].some(face => face.family.includes('Caption') && face.weight === '700' && face.status === 'loaded'),
+    undefined, { timeout: 8500 });
+  assert.deepEqual(fontReads, [[external ? proxyBase : origin, '"mkv-fixture"', false]]);
   await chooseTrack(page.getByRole('group', { name: 'Subtitles' }), 'Dialogue');
+  await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
   await closePanel(page);
   const caption = text => page.locator('.ASS-dialogue').filter({ hasText: text }).first().waitFor({ timeout: 5000 });
   await caption('Opening line');
@@ -266,7 +299,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     return video && !video.seeking && video.currentTime >= position - 0.3 && video.currentTime < position + 2;
   }, stoppedAt);
   await outputTone(page, 960);
-  assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,3,4'));
+  assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,3,4,5'));
   assert.equal(playbackDecisions - profileChecks.length, 2, JSON.stringify({ issuerRequests, profileChecks: profileChecks.length,
     reports: reports.map(({ path, body }) => [path, body.PlaySessionId, body.AudioStreamIndex]) }));
   await toggleStats(page);

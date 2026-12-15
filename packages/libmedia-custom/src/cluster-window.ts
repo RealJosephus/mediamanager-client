@@ -38,7 +38,7 @@ interface ByteWindow {
   pieces: Uint8Array[];
 }
 
-function byteWindow(start: number, bytes: Uint8Array): ByteWindow {
+export function byteWindow(start: number, bytes: Uint8Array): ByteWindow {
   return { start, end: start + bytes.length, offsets: [0], pieces: [bytes] };
 }
 
@@ -130,15 +130,16 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       signal: AbortSignal.any([signal, AbortSignal.timeout(15000), ...(init.signal ? [init.signal] : [])]) });
   }
   function received(count: number) { retainedBytes += count; }
-  async function raw(start: number, end: number, expected?: MediaVersion, cursor?: AbortSignal, account = received) {
+  async function readRange(url: URL, start: number, end: number, expected?: MediaVersion, cursor?: AbortSignal, account = received) {
+    cursor?.throwIfAborted();
     const headers = new Headers({ Range: 'bytes=' + start + '-' + end });
     const validator = rangeValidator(expected);
     if (validator) headers.set('If-Range', validator);
-    async function read(url: URL) {
-      cursor?.throwIfAborted();
-      const response = await fetchMedia(url, { headers, signal: cursor ?? null });
-      return readMatroskaRange(response, start, end, expected, account);
-    }
+    const response = await fetchMedia(url, { headers, signal: cursor ?? null });
+    return readMatroskaRange(response, start, end, expected, account);
+  }
+  async function raw(start: number, end: number, expected?: MediaVersion, cursor?: AbortSignal, account = received) {
+    const read = (url: URL) => readRange(url, start, end, expected, cursor, account);
     if (fallbackReason && original) return read(original);
     let address: URL | undefined;
     try {
@@ -310,18 +311,18 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     return byteWindow(position, bytes);
   }
 
-  // The picture and companion audio loaders may be awaiting the same Cluster.
-  // A seek must end this reader's wait without cancelling the other decoder.
-  async function loadAtCursor(position: number, reader: AbortSignal) {
-    const cursor = AbortSignal.any([signal, reader]);
-    let cancel!: () => void;
-    const interrupted = new Promise<undefined>(resolve => { cancel = () => resolve(undefined); });
-    cursor.addEventListener('abort', cancel, { once: true });
-    try { return await Promise.race([readWindow(position, cursor), interrupted]); }
-    finally { cursor.removeEventListener('abort', cancel); }
-  }
-
   return {
+    // Attachments have absolute offsets in the original file. A font lookup
+    // must use a raw range and must not retire the video route on failure.
+    async readAttachmentRange(start: number, end: number, cursor: AbortSignal) {
+      signal.throwIfAborted();
+      cursor.throwIfAborted();
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start
+        || end >= prefix.size || end - start >= maxClusterBytes) throw Error('Invalid attachment range');
+      if (end < prefix.bytes.length) return prefix.bytes.slice(start, end + 1);
+      const url = fallbackReason && original ? original : await endpoint();
+      return (await readRange(url, start, end, prefix, cursor)).bytes;
+    },
     bufferedRange(start: number, end: number) {
       if (signal.aborted || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
         start < 0 || end < start || end >= prefix.size || end - start >= 512 * 1024) return;
@@ -351,57 +352,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       return { status: response.status, bytes };
     },
     createLoader(Base: new () => object): SeekableMatroskaInput {
-      return new class extends Base {
-        #position = 0;
-        #window: ByteWindow | undefined;
-        #cursor = new AbortController();
-        #pending: Promise<ByteWindow | undefined> | undefined;
-        get ext() { return 'mkv'; }
-        get flags() { return 1 | 4; }
-        get minBuffer() { return 4; }
-        async open() { return this.#cursor.signal.aborted || signal.aborted ? ioAbort : 0; }
-        async read(output: { length: number; set(bytes: Uint8Array, offset?: number): void }) {
-          const cursor = this.#cursor.signal;
-          try {
-            while (!cursor.aborted && !signal.aborted) {
-              if (this.#position >= prefix.size) return ioEnd;
-              if (!output.length) return 0;
-              const window = this.#window;
-              if (window && this.#position >= window.start && this.#position < window.end) {
-                const count = Math.min(output.length, window.end - this.#position);
-                const written = writeWindow(output, window, this.#position - window.start, count);
-                this.#position += written;
-                return written;
-              }
-              // Concurrent reads resume in order. The first can exhaust this
-              // window, so check the current bounds again before copying.
-              const pending = this.#pending ??= loadAtCursor(this.#position, cursor);
-              try {
-                const next = await pending;
-                if (pending === this.#pending) this.#window = next;
-              } finally {
-                if (pending === this.#pending) this.#pending = undefined;
-              }
-            }
-            return ioAbort;
-          } catch { return cursor.aborted || signal.aborted ? ioAbort : ioNetworkError; }
-        }
-        async seek(position: bigint) {
-          if (this.#cursor.signal.aborted || signal.aborted) return ioAbort;
-          if (position < 0n || position > BigInt(prefix.size)) return ioInvalidOperation;
-          this.#cursor.abort();
-          this.#cursor = new AbortController();
-          this.#pending = undefined;
-          this.#position = Number(position);
-          return 0;
-        }
-        async size() { return BigInt(prefix.size); }
-        async stop() {
-          this.#cursor.abort();
-          this.#pending = undefined;
-          this.#window = undefined;
-        }
-      }();
+      return createMatroskaLoader(Base, prefix.size, signal, readWindow);
     },
     stats: () => ({ retainedBytes, strippedBytes, strippedTracks: strippedBytes > 0 ? tracks.length - keep.length : 0, deliveryMode, fallbackReason }),
   };
@@ -427,4 +378,70 @@ function writeWindow(output: { set(bytes: Uint8Array, offset?: number): void }, 
     }
   }
   return written;
+}
+
+export function createMatroskaLoader(Base: new () => object, size: number, signal: AbortSignal,
+  readWindow: (position: number, cursor: AbortSignal) => Promise<ByteWindow>): SeekableMatroskaInput {
+  // The picture and companion audio loaders may be awaiting the same range.
+  // A seek must end this reader's wait without cancelling the other decoder.
+  async function loadAtCursor(position: number, reader: AbortSignal) {
+    const cursor = AbortSignal.any([signal, reader]);
+    let cancel!: () => void;
+    const interrupted = new Promise<undefined>(resolve => { cancel = () => resolve(undefined); });
+    cursor.addEventListener('abort', cancel, { once: true });
+    try { return await Promise.race([readWindow(position, cursor), interrupted]); }
+    finally { cursor.removeEventListener('abort', cancel); }
+  }
+
+  return new class extends Base {
+    #position = 0;
+    #window: ByteWindow | undefined;
+    #cursor = new AbortController();
+    #pending: Promise<ByteWindow | undefined> | undefined;
+    get ext() { return 'mkv'; }
+    get flags() { return 1 | 4; }
+    get minBuffer() { return 4; }
+    async open() { return this.#cursor.signal.aborted || signal.aborted ? ioAbort : 0; }
+    async read(output: { length: number; set(bytes: Uint8Array, offset?: number): void }) {
+      const cursor = this.#cursor.signal;
+      try {
+        while (!cursor.aborted && !signal.aborted) {
+          if (this.#position >= size) return ioEnd;
+          if (!output.length) return 0;
+          const window = this.#window;
+          if (window && this.#position >= window.start && this.#position < window.end) {
+            const count = Math.min(output.length, window.end - this.#position);
+            const written = writeWindow(output, window, this.#position - window.start, count);
+            this.#position += written;
+            return written;
+          }
+          // Concurrent reads resume in order. The first can exhaust this
+          // window, so check the current bounds again before copying.
+          const pending = this.#pending ??= loadAtCursor(this.#position, cursor);
+          try {
+            const next = await pending;
+            if (pending === this.#pending) this.#window = next;
+          } finally {
+            if (pending === this.#pending) this.#pending = undefined;
+          }
+        }
+        return ioAbort;
+      } catch { return cursor.aborted || signal.aborted ? ioAbort : ioNetworkError; }
+    }
+    async seek(position: bigint) {
+      if (this.#cursor.signal.aborted || signal.aborted) return ioAbort;
+      if (position < 0n || position > BigInt(size)) return ioInvalidOperation;
+      this.#cursor.abort();
+      this.#cursor = new AbortController();
+      this.#pending = undefined;
+      this.#position = Number(position);
+      return 0;
+    }
+    async size() { return BigInt(size); }
+    async stop() {
+      this.#cursor.abort();
+      this.#pending = undefined;
+      this.#window = undefined;
+    }
+  }();
 }

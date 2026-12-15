@@ -1,3 +1,5 @@
+import { boundedBody, parseContentRange } from './media-range.ts';
+
 export interface SubtitleFontFace {
   names: string[];
   weight: string;
@@ -151,58 +153,84 @@ export function readSubtitleFontFaces(source: Uint8Array, maxTotalBytes = maxSub
   return faces;
 }
 
-export async function readSubtitleFonts(
-  file: Blob,
-  streams: readonly { mediaType: string; metadata: Record<string, unknown> }[],
-  signal: AbortSignal,
-  maxBytes = maxSubtitleFontBytes,
-): Promise<Uint8Array[]> {
-  const fonts: Uint8Array[] = [];
-  let totalBytes = 0;
+type FontStreams = readonly { mediaType: string; metadata: Record<string, unknown> }[];
+type ReadRange = (start: number, end: number, signal: AbortSignal) => Promise<Uint8Array>;
+const maxRangeBytes = 8 * 1024 * 1024;
+
+function fontRanges(streams: FontStreams, maxBytes: number, size = Number.MAX_SAFE_INTEGER) {
+  const ranges = [];
+  let remaining = maxBytes;
   for (const { mediaType, metadata } of streams) {
     if (mediaType !== 'Attachment' || metadata.attachmentOffset == null || metadata.attachmentLength == null) continue;
-    const offset = Number(metadata.attachmentOffset), length = Number(metadata.attachmentLength);
-    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length <= 0 || length > file.size - offset) continue;
-    if (totalBytes + length > maxBytes) continue;
+    const start = Number(metadata.attachmentOffset), length = Number(metadata.attachmentLength);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(length) || start < 0 || length <= 0 ||
+      length > size - start || length > remaining) continue;
+    ranges.push({ start, end: start + length - 1 });
+    remaining -= length;
+  }
+  return ranges;
+}
+
+export async function readSubtitleFonts(file: Blob, streams: FontStreams, signal: AbortSignal, maxBytes = maxSubtitleFontBytes) {
+  const fonts: Uint8Array[] = [];
+  for (const { start, end } of fontRanges(streams, maxBytes, file.size)) {
     signal.throwIfAborted();
-    fonts.push(new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()));
-    totalBytes += length;
+    fonts.push(new Uint8Array(await file.slice(start, end + 1).arrayBuffer()));
     signal.throwIfAborted();
   }
   return fonts;
 }
 
-/** H-38: Fetch deferred MKV ASS font attachments over HTTP Range requests for seekable remote containers. */
-export async function readRemoteSubtitleFonts(
-  url: string,
-  streams: readonly { mediaType: string; metadata: Record<string, unknown> }[],
-  signal: AbortSignal,
-  maxBytes = maxSubtitleFontBytes,
-): Promise<Uint8Array[]> {
+async function remoteRange(url: string, start: number, end: number, signal: AbortSignal) {
+  const response = await fetch(url, { headers: { Range: `bytes=${start}-${end}` },
+    credentials: 'omit', referrerPolicy: 'no-referrer', signal });
+  // CORS can hide Content-Range on a direct URL. Always bound the body, even
+  // if the server advertises the expected length or ignores Range entirely.
+  const extent = response.headers.get('Content-Range');
+  const range = parseContentRange(extent);
+  const length = response.headers.get('Content-Length');
+  if (response.status !== 206 || (extent !== null && (range?.start !== start || range.end !== end)) ||
+    (length !== null && Number(length) !== end - start + 1)) {
+    await response.body?.cancel();
+    throw Error('Invalid font attachment range');
+  }
+  return boundedBody(response, end - start + 1);
+}
+
+export async function readRemoteSubtitleFonts(source: string | ReadRange, streams: FontStreams, signal: AbortSignal,
+  maxBytes = maxSubtitleFontBytes): Promise<Uint8Array[]> {
+  const read: ReadRange = typeof source === 'string' ? remoteRange.bind(null, source) : source;
   const fonts: Uint8Array[] = [];
-  let totalBytes = 0;
-  for (const { mediaType, metadata } of streams) {
-    if (mediaType !== 'Attachment' || metadata.attachmentOffset == null || metadata.attachmentLength == null) continue;
-    const offset = Number(metadata.attachmentOffset), length = Number(metadata.attachmentLength);
-    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length <= 0) continue;
-    if (totalBytes + length > maxBytes) continue;
+  const ranges = fontRanges(streams, maxBytes);
+  for (let i = 0; i < ranges.length; i++) {
+    const first = i, { start } = ranges[i]!;
+    let { end } = ranges[i]!;
+    // Nearby subsets are typically separated by just an EBML attachment header.
+    // Preserve the attachment order and never pass those gaps to the renderer.
+    while (i + 1 < ranges.length) {
+      const next = ranges[i + 1]!;
+      if (next.start <= end || next.start - end > 4096 || next.end - start >= maxRangeBytes) break;
+      end = next.end;
+      i++;
+    }
     signal.throwIfAborted();
     try {
-      const response = await fetch(url, {
-        headers: { Range: `bytes=${offset}-${offset + length - 1}` },
-        credentials: 'omit',
-        referrerPolicy: 'no-referrer',
-        signal,
-      });
-      if (response.status !== 206) continue;
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      signal.throwIfAborted();
-      if (bytes.byteLength !== length) continue;
-      fonts.push(bytes);
-      totalBytes += bytes.byteLength;
-    } catch (error) {
-      if (signal.aborted) throw error;
-    }
+      // Delegated proxy tickets limit every raw read to 8 MiB. A full CJK
+      // font can be larger than that even when the remaining fonts are tiny.
+      let data: Uint8Array | undefined;
+      for (let offset = start; offset <= end; offset += maxRangeBytes) {
+        const last = Math.min(end, offset + maxRangeBytes - 1);
+        const part = await read(offset, last, signal);
+        signal.throwIfAborted();
+        if (part.length !== last - offset + 1) throw Error('Incomplete font attachment');
+        if (offset === start && last === end) data = part;
+        else (data ??= new Uint8Array(end - start + 1)).set(part, offset - start);
+      }
+      for (let j = first; j <= i; j++) {
+        const range = ranges[j]!;
+        fonts.push(data!.subarray(range.start - start, range.end - start + 1));
+      }
+    } catch { signal.throwIfAborted(); }
   }
   return fonts;
 }

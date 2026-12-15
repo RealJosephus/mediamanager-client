@@ -1,6 +1,57 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readSubtitleFontFaces } from '../../packages/libmedia-custom/src/subtitle-fonts.ts';
+import { readRemoteSubtitleFonts, readSubtitleFontFaces } from '../../packages/libmedia-custom/src/subtitle-fonts.ts';
+
+function attachment(attachmentOffset: number, attachmentLength: number) {
+  return { mediaType: 'Attachment', metadata: { attachmentOffset, attachmentLength } };
+}
+
+test('batches adjacent subsets, removes intervening MKV metadata and splits large fonts at the proxy limit', async t => {
+  const max = 8 * 1024 * 1024;
+  const ranges: number[][] = [];
+  const fonts = await readRemoteSubtitleFonts(async (start, end) => {
+    ranges.push([start, end]);
+    if (start === 100) return Uint8Array.of(1, 2, 0xee, 0xff, 3, 4, 5);
+    return new Uint8Array(end - start + 1).fill(start === 9000 ? 6 : 7);
+  }, [attachment(100, 2), attachment(104, 3), attachment(9000, max + 1),
+    attachment(Number.MAX_SAFE_INTEGER, 4)], t.signal);
+  assert.deepEqual(ranges, [[100, 106], [9000, 8999 + max], [9000 + max, 9000 + max]]);
+  assert.deepEqual(fonts.slice(0, 2).map(bytes => [...bytes]), [[1, 2], [3, 4, 5]]);
+  assert.equal(fonts[2]?.length, max + 1);
+  assert.equal(fonts[2]?.[max - 1], 6);
+  assert.equal(fonts[2]?.[max], 7);
+});
+
+test('cancels ignored, misaddressed and oversized responses but accepts an exact CORS-hidden range', async t => {
+  const cancelled: number[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const start = Number(new Headers(init.headers).get('Range')?.match(/bytes=(\d+)/)?.[1]);
+    const headers = new Headers();
+    if (start === 10000) headers.set('Content-Range', 'bytes 1-3/50000');
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(Uint8Array.from(start === 20000 ? [1, 2, 3, 4] : [1, 2, 3]));
+        if (start === 30000) controller.close();
+      },
+      cancel() { cancelled.push(start); },
+    }), { status: start === 0 ? 200 : 206, headers });
+  });
+  const fonts = await readRemoteSubtitleFonts('https://library.example/movie.mkv',
+    [0, 10000, 20000, 30000].map(start => attachment(start, 3)), t.signal);
+  assert.deepEqual(cancelled, [0, 10000, 20000]);
+  assert.deepEqual(fonts, [Uint8Array.of(1, 2, 3)]);
+});
+
+test('cancelling an ASS selection never starts the next attachment chunk', async () => {
+  const request = new AbortController();
+  let reads = 0;
+  await assert.rejects(readRemoteSubtitleFonts(async (start, end) => {
+    reads++;
+    request.abort();
+    return new Uint8Array(end - start + 1);
+  }, [attachment(100, 10 * 1024 * 1024)], request.signal), { name: 'AbortError' });
+  assert.equal(reads, 1);
+});
 
 function collection(version = 1) {
   const bytes = Buffer.alloc(512);

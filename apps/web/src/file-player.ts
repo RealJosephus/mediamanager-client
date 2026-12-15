@@ -438,7 +438,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     file
       ? (fontSignal: AbortSignal) => readSubtitleFonts(file, streams(), fontSignal)
       : (typeof input === 'string' && !media.isLive && !media.isHls
-        ? (fontSignal: AbortSignal) => readRemoteSubtitleFonts(input, streams(), fontSignal)
+        ? (fontSignal: AbortSignal) => readRemoteSubtitleFonts(media.cluster?.readAttachmentRange ?? input, streams(), fontSignal)
         : undefined);
   const textTracks = captions.map(({ input, label, language }) => {
     const url = () => /\.srt$/i.test(input.name) ? subRipToWebVtt(input) : utf8WebVtt(input);
