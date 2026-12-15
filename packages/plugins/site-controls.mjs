@@ -5,7 +5,9 @@ import { boostCycle, osdPaths, rateLabel, skipSeconds } from '../plugin-sdk/osd/
 
 const paths = {
   ...osdPaths, sound: osdPaths.volume, muted: osdPaths.mute, captions: osdPaths.subtitles, queue: osdPaths['list-tree'],
-  more: osdPaths.settings, original: osdPaths.back, theater: 'M2 5h20v14H2ZM4.5 7.5v9h15v-9Z',
+  more: osdPaths.settings, original: 'M4 3h16q2 0 2 2v14q0 2-2 2H4q-2 0-2-2V5q0-2 2-2ZM4 8v11h16V8ZM10 10l6 3.5-6 3.5Z',
+  theater: 'M2 5h20v14H2ZM4.5 7.5v9h15v-9Z',
+  check: 'M3 12l1.5-1.5 5 5 10-10L21 7 9.5 18.5Z', next: 'M8 5l1.6-1.5L18 12l-8.4 8.5L8 19l7-7Z',
 };
 function element(tag, parent, cls = '', text) {
   const node = document.createElement(tag);
@@ -95,14 +97,16 @@ export function mountControls(player, video, site, theater, original) {
   const curtain = element('div', stage, 'cover');
   curtain.hidden = true;
   const sheet = element('aside', curtain);
+  sheet.dir = pageDirection;
   sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-modal', 'true');
   const heading = element('div', sheet, 'heading');
+  button(heading, tr('Back'), back, 'back');
   const name = element('span', heading);
   sheet.tabIndex = -1;
   const items = element('div', sheet, 'items');
   let locked = false, idle, message, dismissTimer, seekId, preview, lastSeek, focus, pending, sequence = 0;
-  let section = '', restoreStyle;
+  let section = '', parentOption, restoreStyle;
   const visible = () => !stage.hasAttribute('data-idle');
   let tabbing = false;
   const seekable = () => Number.isFinite(video.duration) && video.duration > 0 && !!video.seekable?.length && !site.live?.(player);
@@ -140,10 +144,11 @@ export function mountControls(player, video, site, theater, original) {
     if (!section) return;
     sequence++;
     section = '';
+    parentOption = undefined;
     items.replaceChildren();
     curtain.hidden = true;
     wake();
-    if (focusBack) (focus?.isConnected ? focus : more).focus({ preventScroll: true });
+    if (focusBack) (focus?.isConnected && focus.offsetWidth ? focus : more).focus({ preventScroll: true });
   }
   function lock(value) {
     locked = value;
@@ -154,6 +159,16 @@ export function mountControls(player, video, site, theater, original) {
   }
   function back() {
     if (locked) { lock(false); return true; }
+    if (parentOption) {
+      const restore = parentOption;
+      open('options');
+      const row = items.querySelector('[data-opens="' + restore + '"]');
+      row?.focus({ preventScroll: true });
+      if (row && row.offsetTop + row.offsetHeight > items.offsetTop + items.clientHeight) {
+        items.scrollTop = row.offsetTop - items.offsetTop;
+      }
+      return true;
+    }
     if (section) { close(true); return true; }
     if (seekId !== undefined) { cancelSeek(); return true; }
     return false;
@@ -205,6 +220,7 @@ export function mountControls(player, video, site, theater, original) {
       pending = undefined;
     }
     label(expand, active ? tr('Exit fullscreen') : tr('Fullscreen'), active ? 'shrink' : 'expand');
+    updateReturn();
     expand.disabled = !!pending;
     wake();
   }
@@ -232,7 +248,15 @@ export function mountControls(player, video, site, theater, original) {
     } catch { failed(); }
   }
 
-  button(top, tr('Original controls'), () => original(), 'original', 'original');
+  const returnButton = button(top, tr('Original controls'), () => {
+    if (fullPlayer()) fullscreen();
+    else if (theater.active()) theater.set(false);
+    else original();
+  }, 'original', 'original', true);
+  function updateReturn() {
+    const expanded = fullPlayer() || theater.active();
+    label(returnButton, expanded ? tr('Back') : tr('Original controls'), expanded ? 'back' : 'original', !expanded);
+  }
   const lockButton = button(top, tr('Lock controls'), () => lock(!locked), 'lock', 'lock');
   const rail = element('div', bottom, 'timeline-line');
   const time = element('span', rail, 'clock');
@@ -325,11 +349,13 @@ export function mountControls(player, video, site, theater, original) {
   const captions = button(row, tr(site.commentLabel), () => open('comments'), site.commentLabel === 'Danmaku' ? 'comments' : 'captions');
   const queue = button(row, tr('Episodes and chapters'), () => open('queue'), 'queue');
   const more = button(row, tr('Video options'), () => open('options'), 'more');
-  const pip = button(row, tr('Picture in picture'), () => {
+  function pictureInPicture() {
     void video.requestPictureInPicture().catch(() => { pip.hidden = true; });
-  }, 'pip');
+  }
+  const pip = button(row, tr('Picture in picture'), pictureInPicture, 'pip');
   const expand = button(row, tr('Fullscreen'), fullscreen, 'expand', 'exit');
   function state() {
+    updateReturn();
     pip.hidden = !document.pictureInPictureEnabled || !video.requestPictureInPicture || video.disablePictureInPicture || !video.videoWidth;
     if (!boostBox.hidden) boost(true);
     label(play, video.paused ? tr('Play') : tr('Pause'), video.paused ? 'play' : 'pause');
@@ -411,7 +437,14 @@ export function mountControls(player, video, site, theater, original) {
   function option(text, choose, checked) {
     const node = button(items, text, choose);
     if (typeof checked === 'boolean') node.setAttribute('aria-pressed', String(checked));
+    if (checked) node.append(icon('check'));
     return node;
+  }
+  function submenu(text, next) {
+    const node = option(text, () => open(next));
+    node.dataset.opens = next;
+    node.setAttribute('aria-haspopup', 'dialog');
+    node.append(icon('next'));
   }
   function showOptions(options) {
     for (const entry of options) {
@@ -466,7 +499,14 @@ export function mountControls(player, video, site, theater, original) {
     }
     if (!switcher && !tracks.length) showNative(tr('Open site controls'));
   }
-  async function quality(request) {
+  function revealSelection(keyboard) {
+    const selected = items.querySelector('button[aria-pressed=true]:enabled');
+    items.scrollTop = selected ? selected.offsetTop - items.offsetTop - (items.clientHeight - selected.offsetHeight) / 2 : 0;
+    if (keyboard && shadow.activeElement === sheet) {
+      (selected ?? items.querySelector('button:enabled,input'))?.focus({ preventScroll: true });
+    }
+  }
+  async function quality(request, keyboard) {
     const waiting = element('p', items, '', tr('Reading available quality options…'));
     let levels;
     try { levels = await site.quality(player, () => !signal.aborted && request === sequence); } catch {}
@@ -474,18 +514,21 @@ export function mountControls(player, video, site, theater, original) {
     waiting.remove();
     if (levels?.length) showOptions(levels);
     else showNative(tr('Open site quality settings'));
+    revealSelection(keyboard);
   }
   function placeMenu() {
     if (!section) return;
-    const trigger = ({ speed: speedButton, comments: captions, queue })[section];
+    const trigger = !parentOption && ({ speed: speedButton, comments: captions, queue })[section];
     const anchor = (trigger?.offsetWidth ? trigger : more).getBoundingClientRect();
     const bounds = stage.getBoundingClientRect();
     const x = anchor.left - bounds.left + (anchor.width - sheet.offsetWidth) / 2;
-    sheet.style.left = Math.max(14, Math.min(x, bounds.width - sheet.offsetWidth - 14)) + 'px';
-    sheet.style.bottom = bounds.bottom - anchor.top + 8 + 'px';
+    sheet.style.setProperty('--menu-x', Math.max(14, Math.min(x, bounds.width - sheet.offsetWidth - 14)) + 'px');
+    sheet.style.setProperty('--menu-bottom', bounds.bottom - anchor.top + 8 + 'px');
   }
   function open(next) {
+    const keyboard = shadow.activeElement?.matches(':focus-visible');
     if (!section) focus = shadow.activeElement;
+    parentOption = section === 'options' ? next : undefined;
     const request = ++sequence;
     section = next;
     items.replaceChildren();
@@ -494,16 +537,18 @@ export function mountControls(player, video, site, theater, original) {
       comments: tr(site.commentLabel), speed: tr('Playback speed') })[next];
     sheet.setAttribute('aria-label', name.textContent);
     wake();
-    heading.hidden = next === 'quality' || next === 'speed';
+    sheet.toggleAttribute('data-submenu', !!parentOption);
     sheet.dataset.menu = next;
     placeMenu();
     sheet.focus({ preventScroll: true });
     if (next === 'options') {
-      option(tr('Quality'), () => open('quality'));
-      if (seekable() && !speedButton.offsetWidth) option(tr('Playback speed'), () => open('speed'));
+      submenu(tr('Quality'), 'quality');
+      if (seekable() && !speedButton.offsetWidth) submenu(tr('Playback speed'), 'speed');
+      if (!queue.offsetWidth) submenu(tr('Episodes and chapters'), 'queue');
+      if (!pip.hidden && !pip.offsetWidth) option(tr('Picture in picture'), () => { close(true); pictureInPicture(); });
       if (!wide.offsetWidth) option(theater.active() ? tr('Show page') : tr('Theater'), () => { close(true); theater.set(!theater.active()); });
       if (!sound.offsetWidth) option(video.muted ? tr('Unmute') : tr('Mute'), () => { video.muted = !video.muted; close(true); });
-    } else if (next === 'quality') void quality(request);
+    } else if (next === 'quality') void quality(request, keyboard);
     else if (next === 'speed') {
       for (let speed = 4; speed >= .5; speed -= .5) option(rateLabel(speed), () => {
         try {
@@ -512,8 +557,6 @@ export function mountControls(player, video, site, theater, original) {
           close(true);
         } catch { hint(tr('This speed is unavailable'), 1600); }
       }, video.playbackRate === speed);
-      const selected = items.querySelector('[aria-pressed=true]');
-      if (selected) items.scrollTop = selected.offsetTop - items.offsetTop - (items.clientHeight - selected.offsetHeight) / 2;
     } else if (next === 'comments') comments();
     else {
       const rows = site.episodes(player);
@@ -524,12 +567,15 @@ export function mountControls(player, video, site, theater, original) {
       showOptions(rows);
       if (!rows.length) element('p', items, '', tr('No episodes or chapters on this page.'));
     }
+    revealSelection(keyboard);
   }
   listen(curtain, 'click', event => { if (event.target === curtain) close(true); });
   listen(sheet, 'keydown', event => {
     if (event.target instanceof HTMLInputElement && event.key !== 'Tab') return;
     if (!['Tab', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    const list = [...sheet.querySelectorAll('button:not(:disabled),input')];
+    const scope = event.key === 'Tab' ? sheet : items;
+    const list = [...scope.querySelectorAll('button:not(:disabled),input')].filter(node => node.offsetWidth);
+    if (!list.length) return;
     const index = list.indexOf(shadow.activeElement);
     const reverse = event.shiftKey || event.key === 'ArrowUp';
     const next = event.key === 'Home' ? 0 : event.key === 'End' || index < 0 && reverse ? list.length - 1 :

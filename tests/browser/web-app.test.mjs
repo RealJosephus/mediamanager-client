@@ -3565,6 +3565,10 @@ test('site controls keep the player, yield to an ad and perform a single seek on
       await button('Video options').click();
       assert.deepEqual(await layer.locator('.items button').allInnerTexts(), ['Quality']);
       await button('Quality').click();
+      await button('720p').waitFor();
+      await layer.getByRole('dialog').getByRole('button', { name: 'Back' }).click();
+      assert.ok(await button('Quality').evaluate(row => row.matches(':focus')));
+      await button('Quality').click();
       await button('720p').click();
       assert.equal(await page.evaluate(() => window.selected), true);
       await button('Episodes and chapters').click();
@@ -3578,6 +3582,25 @@ test('site controls keep the player, yield to an ad and perform a single seek on
       await page.keyboard.press('Escape');
       await layer.getByRole('dialog').waitFor({ state: 'hidden' });
     }
+    const resizeVideo = (width, height) => page.evaluate(([w, h]) => {
+      for (const node of document.querySelectorAll('.player, .player video')) {
+        node.style.width = w + 'px';
+        node.style.height = h + 'px';
+      }
+    }, [width, height]);
+    await resizeVideo(320, 180);
+    const original = await button('Original controls').boundingBox();
+    const lock = await button('Lock controls').boundingBox();
+    assert.ok(original.x + original.width <= lock.x && lock.x + lock.width <= 320);
+    await button('Video options').press('Enter');
+    await button('Playback speed').press('Enter');
+    await layer.getByRole('dialog', { name: 'Playback speed' }).waitFor();
+    assert.ok(await button('4.0x').evaluate(row => row.matches(':focus') && row.ariaPressed === 'true'));
+    await page.keyboard.press('Escape');
+    assert.ok(await button('Playback speed').evaluate(row => row.matches(':focus')));
+    await page.keyboard.press('Escape');
+    assert.ok(await button('Video options').evaluate(row => row.matches(':focus')));
+    await resizeVideo(640, 360);
     await button('Lock controls').click();
     await button('Unlock controls').waitFor();
     assert.equal(await button('Play').isVisible(), false);
