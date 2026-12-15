@@ -134,12 +134,15 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .home-row header, .skeleton-title { min-height: 36px; }
 .home-row h2 { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -.012em; overflow-wrap: anywhere; }
 .home-row[data-shelf] h2 { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.home-row h2[data-clickable] {
-  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer;
-  line-height: var(--control-height); padding-inline: 8px; margin-inline-start: -8px;
+.home-row .home-row-head h2 {
+  min-width: 0; overflow: visible; margin-inline-start: -8px;
+}
+.home-row-title {
+  display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  line-height: var(--control-height); padding-inline: 8px; font-weight: inherit;
   border-radius: var(--control-radius); transition: background-color var(--mm-motion-press);
 }
-.home-row h2[data-clickable]:active { background-color: var(--mm-surface-3); }
+.home-row-title:active { background-color: var(--mm-surface-3); }
 .home-row-all {
   --face-edge: var(--control-edge);
   display: inline-flex; flex: none; align-items: center; gap: 2px; margin-inline-start: auto;
@@ -152,7 +155,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .home-row-all svg { flex: none; transition: transform var(--mm-motion-press); }
 .home-row-head:has(.media-scope) .home-row-all { margin-inline-start: 2px; }
 @media (hover: hover) {
-  .home-row h2[data-clickable]:hover, .home-row-all:hover {
+  .home-row-title:hover, .home-row-all:hover {
     color: var(--mm-ink); background-color: color-mix(in srgb, var(--mm-ink) 7%, transparent);
   }
   .home-row-all:hover svg { transform: translateX(2px); }

@@ -92,8 +92,8 @@ function HomeHeading({ title, edit, onOpen, children }: { title: string; edit?: 
   const t = useMessages(), Heading = edit ? 'h1' : 'h2';
   const clickable = !!onOpen && !edit;
   return <header className={edit ? 'home-title' : clickable ? 'home-row-head' : undefined}>
-    <Heading dir="auto" title={title} data-clickable={clickable || undefined} onClick={clickable ? onOpen : undefined}>
-      {title}
+    <Heading dir="auto" title={title}>
+      {clickable ? <button type="button" role="link" className="home-row-title" onClick={onOpen}>{title}</button> : title}
     </Heading>
     {children}
     {clickable && <button type="button" className="home-row-all"

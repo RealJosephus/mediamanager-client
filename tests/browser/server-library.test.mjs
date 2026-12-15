@@ -3263,7 +3263,7 @@ test('restores a filtered home, browses the selected library and renews an expir
     await menuRows.nth(1).evaluate(node => getComputedStyle(node).backgroundColor));
   await page.keyboard.press('Escape');
   assert.ok(await button('More actions for A rainy afternoon').evaluate(node => node.matches(':focus')));
-  await releases.locator('h2').click();
+  await button('Cinema').click();
   const gridCard = page.locator('.catalog-grid .card-link');
   await gridCard.waitFor();
   assert.equal(reads.at(-1).searchParams.get('ParentId'), library);
@@ -3295,6 +3295,12 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
   await button('Cinema').waitFor();
   assert.equal(await button('Cinema').evaluate(node => document.activeElement === node), true);
+  const shelfLink = releases.getByRole('link', { name: 'Cinema' });
+  await shelfLink.click();
+  await gridCard.waitFor();
+  await page.keyboard.press('Escape');
+  await shelfLink.waitFor();
+  assert.ok(await shelfLink.evaluate(node => node.matches(':focus')));
   await button('Home').click();
   const originalViewport = page.viewportSize();
   await page.setViewportSize({ width: 354, height: 780 });
