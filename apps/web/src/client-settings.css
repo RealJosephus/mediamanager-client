@@ -353,9 +353,13 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
 
 dialog.modal.mm-connect-wizard {
   --connect-padding: clamp(18px, 3vw, 26px);
+  --wizard-edge-top: max(16px, var(--host-top, 0px), env(safe-area-inset-top));
+  --wizard-edge-bottom: max(16px, var(--host-bottom, 0px), env(safe-area-inset-bottom));
+  --wizard-top: max(var(--wizard-edge-top), min(calc((var(--visible-height, 100dvh) - 476px) / 2), calc(var(--visible-height, 100dvh) - 620px)));
   width: min(488px, calc(100vw - 24px));
   max-width: none;
-  margin-block: max(16px, calc((var(--visible-height, 100dvh) - 468px) / 2)) auto;
+  margin-block: var(--wizard-top) auto;
+  max-height: calc(var(--visible-height, 100dvh) - var(--wizard-top) - var(--wizard-edge-bottom));
   padding: 0;
   overflow: hidden;
   background: var(--mm-surface-1);
@@ -368,7 +372,7 @@ dialog.modal.mm-connect-wizard[open] { display: flex; flex-direction: column; }
   flex: 1; min-width: 0; margin: 0; font-size: clamp(18px, 4vw, 21px); line-height: 1.25; letter-spacing: -.02em; overflow-wrap: anywhere;
 }
 .mm-connect-wizard .connection-body {
-  min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 12px;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 12px;
   padding: 4px var(--connect-padding) var(--connect-padding);
 }
 .mm-connect-wizard .library-heading .secondary {
