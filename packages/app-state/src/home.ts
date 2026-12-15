@@ -236,6 +236,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   const currentRef = useRef(current);
   currentRef.current = current;
   const requests = useRef(new Set<string>());
+  const refreshing = useRef(new Set<string>());
   const stale = useRef(new Set<string>());
   const lastScope = useRef(key);
   if (lastScope.current !== key) {
@@ -248,6 +249,9 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     requests.current = new Set();
     const snapshot = currentRef.current;
     const background = snapshot.scope === key && (snapshot.accounts.size > 0 || snapshot.pages.size > 0);
+    // Keep old rows visible, but do not send their revision to a session that
+    // is already building its replacement presentation.
+    refreshing.current = new Set(slots.map(slot => slot.slotId));
     stale.current = background ? new Set(snapshot.pages.keys()) : new Set();
     setState(prev => {
       if (prev.scope !== key) return initial;
@@ -259,6 +263,8 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     });
     if (!client) return;
     function put(slotId: string, value: Load) {
+      if (epoch.current !== id) return;
+      if (!value.structure) refreshing.current.delete(slotId);
       setState(prev => {
         if (epoch.current !== id || prev.scope !== key || value.structure && prev.accounts.has(slotId)) return prev;
         const previous = prev.accounts.get(slotId);
@@ -303,7 +309,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   }, [current.accounts, initial, movies.value, series.value]);
 
   function fetchSource(source: HomeSectionSource, revalidate = false) {
-    if (!client || requests.current.has(source.key)) return;
+    if (!client || refreshing.current.has(source.slot.slotId) || requests.current.has(source.key)) return;
     const previous = current.pages.get(source.key);
     if (!revalidate && (previous?.pending || previous && previous.next === null && !previous.failed)) return;
     const offset = revalidate ? 0 : (previous?.next ?? 0);
@@ -312,7 +318,8 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     if (revalidate) stale.current.delete(source.key);
     function publish(page: HomePage) {
       setState(prev => {
-        if (epoch.current !== id || prev.scope !== key) return prev;
+        if (epoch.current !== id || prev.scope !== key ||
+            prev.accounts.get(source.slot.slotId)?.model?.revision !== source.model.revision) return prev;
         if (page.failed === 'unauthorized' || page.failed === 'forbidden' || page.failed === 'configuration-changed') {
           return { ...prev, accounts: new Map(prev.accounts).set(source.slot.slotId, { error: page.failed }) };
         }
