@@ -6,7 +6,7 @@ import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sy
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { LibraryPlaylists } from './library-playlists';
 import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
-import { accessibleMediaSlots } from '@mediamanager/host-core';
+import { accessibleMediaSlots, isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { Icon } from './transport';
 import { HoverTitle } from './hover-title';
@@ -1412,14 +1412,44 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             if (!popRelated()) dismissDetail();
           }}><Icon name="back" /><span>{seriesParent}</span></button>
         </div>
-        {season ? <SeasonHeading series={series} season={season} count={seasonRows?.length} heading={seriesTitle}>
+        {season ? <>
+          <SeasonHeading series={series} season={season} count={seasonRows?.length} heading={seriesTitle}>
             {!!seasonRows?.length && <button className="detail-term episode-filter" type="button" aria-pressed={hidePlayed}
               onClick={() => setHidePlayed(value => !value)}>
               <Icon name="filter" size={16} />{t('library:hidePlayed')}
             </button>}
           </SeasonHeading>
-          : <Summary item={series} open={related} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={seriesTitle} settings={display} />}
-        {playbackSource(series)}
+          {playbackSource(series)}
+        </> : <Summary item={series} open={related} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={seriesTitle} settings={display}>
+          <div className="detail-controls">
+            {series.slotId && detailSlot && isPersonalMediaSlot(detailSlot) && <>
+              {lists.available(series.slotId) &&
+                <button className="secondary detail-action" type="button" disabled={busy} onClick={() => lists.add(series.slotId!, [series.id], series.title)}
+                  aria-label={t('catalog:addToPlaylist')} title={t('catalog:addToPlaylist')} aria-haspopup="dialog">
+                  <Icon name="plus" size={20} /></button>}
+              {series.favorite !== undefined &&
+                <button className="secondary detail-action" type="button" aria-pressed={series.favorite} disabled={busy}
+                  aria-label={t('library:favorite')} title={t('library:favorite')}
+                  onClick={() => void run(async active => {
+                    await active.call('setCardFavorite', series.slotId!, { id: series.id, kind: 'series' }, !series.favorite);
+                    return { ...series, favorite: !series.favorite };
+                  }, value => { setSeries(value); home.refresh(); })}>
+                  <Icon name={series.favorite ? 'heart-filled' : 'heart'} size={20} /></button>}
+              {series.played !== undefined &&
+                <button className="secondary detail-action" type="button" disabled={busy}
+                  aria-label={t(series.played ? 'home:markUnplayed' : 'home:markPlayed')} aria-pressed={!!series.played}
+                  title={t(series.played ? 'home:markUnplayed' : 'home:markPlayed')}
+                  onClick={() => void run(async active => {
+                    await active.call('setPlayed', series.slotId!, series.id, !series.played);
+                    return readSeries(active, series.id, series.slotId);
+                  }, ({ show, season: nextSeason, list }) => {
+                    setSeries(show); setSeasonId(nextSeason); setEpisodes(list); home.refresh();
+                  })}>
+                  <Icon name="check" size={20} /></button>}
+            </>}
+            <div className="detail-options">{playbackSource(series)}</div>
+          </div>
+        </Summary>}
         {season ? visibleEpisodes && (visibleEpisodes.length ? <ul className="episode-list">{visibleEpisodes.map(entry => <Episode
             key={entry.id} entry={entry} season={season.number} busy={busy}
             spoilerBlur={videoPrefs.spoilerBlur.value === 'true'}

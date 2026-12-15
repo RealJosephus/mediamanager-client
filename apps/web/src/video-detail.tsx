@@ -181,9 +181,19 @@ function seasonName(t: ReturnType<typeof useMessages>, season: SourceSeasonEntry
   const title = season.name.trim();
   const number = season.number;
   const label = seasonLabel(t, number, title);
-  const generic = title === series || title === season.id || title.replace(/\s/g, '') === label.replace(/\s/g, '') ||
-    /^(?:season\s*\d+|第\s*\d+\s*季|specials?)$/i.test(title);
-  return { label, caption: generic ? '' : title };
+  const seriesTrimmed = series.trim();
+  let rest = seriesTrimmed && title.startsWith(seriesTrimmed) ? title.slice(seriesTrimmed.length).trim() : title;
+  rest = rest.replace(/^[-–—:：·]\s*/, '');
+  const compactLabel = label.replace(/\s/g, '');
+  if (compactLabel) {
+    const escaped = [...compactLabel].map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
+    rest = rest.replace(new RegExp('^' + escaped, 'i'), '').trim();
+  }
+  rest = rest.replace(/^(?:season\s*\d+|第\s*\d+\s*季|specials?|特别篇)\s*/i, '');
+  rest = rest.match(/^[（(【\[](.+)[）)】\]]$/)?.[1]?.trim() ?? rest.replace(/^[-–—:：·]\s*/, '').trim();
+  const generic = !rest || rest === seriesTrimmed || rest === season.id || rest.replace(/\s/g, '') === compactLabel ||
+    /^(?:season\s*\d+|第\s*\d+\s*季|specials?|特别篇)$/i.test(rest);
+  return { label, caption: generic ? '' : rest };
 }
 
 function seasonFacts(t: ReturnType<typeof useMessages>, season: SourceSeasonEntry) {
@@ -317,15 +327,28 @@ export function CastList({ people, select }: { people?: readonly Person[]; selec
 
 export function TrailerLinks({ trailers }: { trailers: SourceCatalogDetail['remoteTrailers'] }) {
   const t = useMessages();
+  const seen = new Set<string>();
   const links = trailers?.filter(entry => {
-    try { const url = new URL(entry.url); return url.protocol === 'https:' && !url.username && !url.password; }
-    catch { return false; }
+    try {
+      const url = new URL(entry.url);
+      if (url.protocol !== 'https:' || url.username || url.password) return false;
+      const key = url.toString();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    } catch { return false; }
   });
   if (!links?.length) return null;
+  const untitledCount = links.filter(entry => !entry.title?.trim()).length;
+  let untitledIndex = 0;
   return <section className="trailer-links">
     <h2>{t('library:trailers')}</h2>
-    {links.map((entry, index) => <a key={index} target="_blank" rel="noopener noreferrer" href={entry.url}>
-      <Icon name="external" size={16} /><bdi>{entry.title ?? t('library:externalTrailer')}</bdi></a>)}
+    {links.map((entry, index) => {
+      const custom = entry.title?.trim();
+      const label = custom || (untitledCount > 1 ? `${t('library:externalTrailer')} ${++untitledIndex}` : t('library:externalTrailer'));
+      return <a key={index} target="_blank" rel="noopener noreferrer" href={entry.url}>
+        <Icon name="external" size={15} /><bdi>{label}</bdi></a>;
+    })}
   </section>;
 }
 

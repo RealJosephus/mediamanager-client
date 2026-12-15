@@ -179,22 +179,43 @@
 .technical-badges span { font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--mm-ink);
   border: 1px solid var(--mm-outline-subtle); line-height: 1.35; border-radius: 4px; padding: 2px 7px; }
 .detail-controls { margin-block-end: var(--mm-space-md); }
+.detail-controls:not(:has(button, .edition-label, .choice-menu, .detail-playing)) { display: none; }
+.detail-controls > button.secondary:not(.detail-action) {
+  --face-edge: var(--icon-edge);
+  min-height: var(--tap-target);
+}
 .detail-sheet .secondary.detail-action {
+  --face-edge: var(--icon-edge);
   display: grid;
   place-items: center;
   padding: 0;
   width: var(--tap-target);
   min-height: var(--tap-target);
-  --face-edge: 0px;
-  background-color: transparent;
+  border: var(--face-edge) solid transparent;
+  border-radius: calc(var(--control-radius) + var(--face-edge));
+  background-clip: padding-box;
+  background-color: color-mix(in srgb, var(--mm-ink) 7%, var(--mm-surface-modal) 76%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 12%, transparent);
+  transition: background-color var(--mm-motion-press), color var(--mm-motion-press), box-shadow var(--mm-motion-press);
 }
-.detail-sheet button.detail-action svg { width: 21px; height: 21px; }
-.detail-sheet button.detail-action[aria-pressed=true] { background-color: var(--mm-surface-3); color: var(--mm-ink); }
+.detail-sheet button.detail-action svg { width: 20px; height: 20px; }
+.detail-sheet button.detail-action[aria-pressed=true] {
+  background-color: color-mix(in srgb, var(--mm-ink) 18%, var(--mm-surface-3));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 26%, transparent);
+  color: var(--mm-ink);
+}
 .detail-controls > * { min-width: 0; }
 .detail-controls > .detail-options { order: 2; flex-basis: 100%; gap: var(--mm-space-sm) var(--panel-gap); }
 .detail-options .library-version, .detail-options .choice-field { min-width: 0; max-width: 100%; padding: 0; margin: 0; }
 .detail-options legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.edition-label { max-width: 100%; color: var(--mm-ink-secondary); font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere; }
+.detail-tracks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); min-width: 0; }
+.edition-label {
+  display: inline-flex; align-items: center; gap: 6px;
+  max-width: 100%; min-height: var(--control-height);
+  color: var(--mm-ink-secondary); background-color: transparent;
+  font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+.edition-label > svg { flex: none; }
 .detail-options small, .detail-episode small, .extra-row small { color: var(--mm-ink-secondary); }
 .detail-start { max-width: 100%; align-items: stretch; }
 .detail-start .primary svg { width: 18px; height: 18px; }
@@ -219,7 +240,17 @@
 .detail-sheet:has(.native-library-playback) .native-library-playback { visibility: visible; }
 .detail-synopsis { line-height: 1.6; margin-block-start: var(--panel-gap); font-size: 15px; color: var(--mm-ink); }
 .clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.detail-synopsis button { min-height: var(--tap-target); font-weight: 550; font-size: 14px; color: var(--mm-ink-secondary); }
+.detail-synopsis button {
+  --face-edge: var(--control-edge);
+  min-height: var(--control-height); padding: 4px 10px; margin-inline-start: -10px; margin-block-start: 2px;
+  border: 0; border-block: var(--face-edge) solid transparent; background-clip: padding-box;
+  border-radius: var(--control-radius) / calc(var(--control-radius) + var(--face-edge));
+  font-weight: 550; font-size: 13.5px; color: var(--mm-ink-secondary);
+  transition: color var(--mm-motion-press), background-color var(--mm-motion-press);
+}
+@media (hover: hover) {
+  .detail-synopsis button:hover { color: var(--mm-ink); background-color: color-mix(in srgb, var(--mm-ink) 7%, transparent); }
+}
 .season-cards {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 356px), 1fr));
   gap: var(--panel-gap); margin-block-start: var(--panel-gap);
@@ -403,11 +434,26 @@
   object-position: center 28%;
 }
 .extra-row.cast bdi, .extra-row.cast small { max-width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-.trailer-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-xs) var(--panel-padding); margin-block: var(--panel-padding); }
-.trailer-links h2 { font-size: 16px; }
-.trailer-links a { display: inline-flex; gap: var(--mm-space-sm); align-items: center; min-height: var(--tap-target); font-size: 14px; text-decoration: none; color: var(--mm-ink); }
-.trailer-links a:hover { color: var(--mm-ink); text-decoration: underline; }
-.trailer-links svg { flex: none; }
+.trailer-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); margin-block: var(--panel-padding); }
+.trailer-links h2 { font-size: 16px; margin-inline-end: var(--mm-space-xs); }
+.trailer-links a {
+  --face-edge: var(--control-edge);
+  display: inline-flex; gap: 6px; align-items: center;
+  min-height: var(--control-height); padding: 4px 12px;
+  border: 0; border-block: var(--face-edge) solid transparent; background-clip: padding-box;
+  border-radius: var(--control-radius) / calc(var(--control-radius) + var(--face-edge));
+  background-color: color-mix(in srgb, var(--mm-ink) 7%, var(--mm-surface-modal));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 12%, transparent);
+  font-size: 13.5px; font-weight: 500; font-variant-numeric: tabular-nums;
+  text-decoration: none; color: var(--mm-ink);
+  transition: background-color var(--mm-motion-press), box-shadow var(--mm-motion-press);
+}
+.trailer-links a:hover {
+  color: var(--mm-ink);
+  background-color: color-mix(in srgb, var(--mm-ink) 13%, var(--mm-surface-modal));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 22%, transparent);
+}
+.trailer-links svg { flex: none; color: var(--mm-ink-secondary); }
 .chapter-row .rail-track > button {
   padding: 10px 12px; gap: 2px; align-content: center; background: var(--mm-surface-2); font-size: 14px;
 }
