@@ -96,5 +96,7 @@
   "certificateServerScope": "僅允許此伺服器的這張憑證，結束應用程式後失效。",
   "certificateBrowserScope": "這次工作階段中，瀏覽器可能會記住此選擇。",
   "certificateFingerprint": "憑證指紋（SHA-256）",
-  "certificateContinue": "接受風險並繼續"
+  "certificateContinue": "接受風險並繼續",
+  "pictureEnhancement": "畫面增強",
+  "pictureScope": "適用於此設定檔中支援的網頁影片。啟用效果時，HDR 會轉為 SDR。受保護的影片保留原始畫面。"
 }

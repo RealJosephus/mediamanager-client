@@ -3181,7 +3181,11 @@ test('native workspace covers a playing tab and restores its downloads after an 
     await tools.waitFor();
     return tools;
   };
-  await (await openVideoTools('Video shaders')).click();
+  await button('More').click();
+  assert.equal(await button('Video shaders').count(), 0);
+  await button('Settings').click();
+  const pictureSettings = settings.getByRole('button', { name: 'Video enhancement' });
+  await pictureSettings.click();
   const consent = page.getByRole('switch', { name: 'Allow SDR output' });
   await consent.waitFor();
   assert.equal(await consent.getAttribute('aria-checked'), 'false');
@@ -3191,18 +3195,26 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.getByRole('option', { name: 'Standard video shaders' }).click();
   await button('Video shader Off').click();
   await page.getByRole('option', { name: 'AMD FSR 1.0' }).click();
-  await page.waitForFunction(() => window.shader.starts === 1);
-  await page.keyboard.press('Escape');
+  await button('Video shader AMD FSR 1.0').waitFor();
+  assert.equal(await page.evaluate(() => window.shader.starts), 0);
+  await page.keyboard.press('Control+w');
   await consent.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.shader.starts === 1);
   await page.evaluate(() => { delete window.shader.job; window.shader.media++; });
   await page.waitForFunction(() => window.shader.starts === 2);
   assert.equal(await page.evaluate(() => JSON.parse(window.saved.get(JSON.stringify([
     'web-browser', 'web-default', '@host/video-shaders',
   ]))).preset), 'fsr1');
-  await (await openVideoTools('Video shaders')).click();
+  await page.keyboard.press('Control+,');
+  await pictureSettings.click();
+  await button('Video shader AMD FSR 1.0').waitFor();
   await consent.click();
   await page.waitForFunction(() => !window.shader.job);
-  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !JSON.parse(window.saved.get(JSON.stringify([
+    'web-browser', 'web-default', '@host/video-shaders',
+  ]))).allowSdr);
+  await page.keyboard.press('Control+w');
+  await consent.waitFor({ state: 'detached' });
   await page.evaluate(() => { window.shader.spatial = { width: 7680, height: 4320 }; window.shader.video = 'unavailable'; });
   await (await openVideoTools('Video shaders and headset')).click();
   assert.equal(await button('Enter headset view').count(), 0);

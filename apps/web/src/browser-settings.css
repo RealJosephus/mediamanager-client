@@ -21,7 +21,13 @@
   white-space: normal; overflow-wrap: anywhere; background: transparent; border-radius: 0; position: relative;
 }
 .browser-settings-list > * + * { border-block-start: 1px solid var(--mm-hairline); }
+.browser-settings-list > .choice-menu { padding-block: 12px; min-height: 64px; font-size: 15px; }
+.browser-settings-list > .choice-menu .choice-trigger { white-space: normal; text-align: start; max-width: 62%; }
+.workspace .browser-settings-list > form:not(.browser-setting) { display: grid; padding-block: 12px; }
+.browser-settings-list > form .schema-section { margin: 0; }
+.browser-settings-list > .setting-switch small { display: block; margin-top: 5px; font-size: 13px; color: var(--mm-ink-secondary); }
 .workspace .browser-settings-list > button::before { content: ''; position: absolute; inset: 3px -12px; border-radius: 10px; }
+.workspace .browser-settings-list > button:hover:enabled { background: transparent; }
 .workspace .browser-settings-list > button:is(:hover:enabled,:focus-visible)::before { background: var(--mm-surface-2); }
 .workspace .browser-settings-list > button:focus-visible { outline: none; box-shadow: none; }
 .workspace .browser-settings-list > button:focus-visible::before { box-shadow: inset 0 0 0 1.5px var(--mm-outline-subtle); }

@@ -96,5 +96,7 @@
   "certificateServerScope": "Permitir este certificado solo para este servidor hasta que cierres la aplicación.",
   "certificateBrowserScope": "El navegador puede recordar tu elección para este sitio durante la sesión.",
   "certificateFingerprint": "Huella del certificado (SHA-256)",
-  "certificateContinue": "Aceptar el riesgo y continuar"
+  "certificateContinue": "Aceptar el riesgo y continuar",
+  "pictureEnhancement": "Mejora de vídeo",
+  "pictureScope": "Se aplica a vídeos web compatibles de este perfil. Los efectos activos convierten HDR en SDR. Los vídeos protegidos conservan su imagen original."
 }

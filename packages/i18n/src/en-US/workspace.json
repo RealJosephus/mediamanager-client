@@ -96,5 +96,7 @@
   "certificateServerScope": "Allow this certificate for this server until you quit the app.",
   "certificateBrowserScope": "The browser may remember your choice for this site during this session.",
   "certificateFingerprint": "Certificate fingerprint (SHA-256)",
-  "certificateContinue": "Accept risk and continue"
+  "certificateContinue": "Accept risk and continue",
+  "pictureEnhancement": "Video enhancement",
+  "pictureScope": "Applies to compatible web videos in this profile. Active effects convert HDR to SDR. Protected videos keep their original picture."
 }

@@ -44,8 +44,8 @@ export function controls(state, ui) {
   const filterToggle = tab && !!ui.filters?.count && button('toggleFilter', tr('blockSiteAds'),
     { tabId: tab.tabId, site }, { icon: tab.adblockPaused ? 'shield-off' : 'shield', input: 'switch', pressed: !tab.adblockPaused });
   const find = tab && !tab.crashed ? button('find', tr('findInPage'), {}, { icon: 'find', pressed: ui.finding, shortcut: 'Ctrl+F' }) : undefined;
-  const shader = tab?.video && (tab.video.status !== 'unavailable' || tab.video.spatial) ? button('videoShaders',
-    tab.video.status === 'protected' ? tr('protectedVideo') : tab.video.spatial ? tr('videoShadersAndHeadset') : tr('videoShaders'), { tabId: tab.tabId }, {
+  const shader = tab?.video && (tab.video.status === 'protected' || tab.video.spatial) ? button('videoShaders',
+    tab.video.status === 'protected' ? tr('protectedVideo') : tr('videoShadersAndHeadset'), { tabId: tab.tabId }, {
       icon: 'shader', pressed: !!tab.video.target, disabled: tab.video.status !== 'available' && !tab.video.spatial,
       disabledReason: tab.video.status === 'protected' ? tr('protectedVideoHint') : undefined,
     }) : undefined;

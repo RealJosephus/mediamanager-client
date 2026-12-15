@@ -96,5 +96,7 @@
   "certificateServerScope": "اسمح بهذه الشهادة لهذا الخادم فقط حتى إغلاق التطبيق.",
   "certificateBrowserScope": "قد يتذكر المتصفح اختيارك لهذا الموقع خلال هذه الجلسة.",
   "certificateFingerprint": "بصمة الشهادة (SHA-256)",
-  "certificateContinue": "قبول المخاطر والمتابعة"
+  "certificateContinue": "قبول المخاطر والمتابعة",
+  "pictureEnhancement": "تحسين الفيديو",
+  "pictureScope": "ينطبق على فيديوهات الويب المتوافقة في هذا الملف الشخصي. تحوّل التأثيرات النشطة HDR إلى SDR. تحتفظ الفيديوهات المحمية بصورتها الأصلية."
 }

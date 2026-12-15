@@ -96,5 +96,7 @@
   "certificateServerScope": "仅对此服务器的这张证书放行，退出应用后失效。",
   "certificateBrowserScope": "本次会话中，浏览器可能会记住此选择。",
   "certificateFingerprint": "证书指纹（SHA-256）",
-  "certificateContinue": "了解风险，仍然继续"
+  "certificateContinue": "了解风险，仍然继续",
+  "pictureEnhancement": "画面增强",
+  "pictureScope": "对当前配置中支持的网页视频生效。启用效果时，HDR 会转为 SDR。受保护的视频保留原画。"
 }

@@ -13,7 +13,7 @@ import type { LibraryHost } from './library-host-port';
 import { openPluginWorker } from './library-source';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { usePlaybackPluginRevision } from './playback-plugin-events';
-import type { ShaderTarget } from './video-shader-target';
+import { videoAdapter, type ShaderTarget } from './video-shader-target';
 import { HeadsetOptions } from './headset-options';
 
 export function VideoShaderControls({ target, scope = 'local', host, expanded = false }: {
@@ -101,7 +101,8 @@ function ShaderSettings({ target, scope, host }: { target: ShaderTarget; scope: 
 type FrameSession = NonNullable<Awaited<ReturnType<ActiveWorkspace['attachShader']>>>;
 
 // A preset belongs to the profile. A rendering job only lives as long as one media element.
-export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspended }: {
+export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspended, embedded }: {
+  embedded?: boolean;
   owner: ActiveWorkspace; tab: WebEngineTabViewport; open: boolean; close(): void; suspended: boolean;
 }) {
   const { profileId, tabId, video } = tab;
@@ -122,6 +123,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
   const enabled = !!settings?.allowSdr, provider = settings?.provider ?? '';
   const usable = !suspended && !tab.crashed && !tab.loading && video?.status === 'available';
   const needTarget = usable && enabled && (open || !!settings?.preset);
+  const configure = !!embedded && enabled && !suspended;
   const schema = catalog?.providers.find(item => item.id === provider)?.uiSchema;
 
   useEffect(() => {
@@ -151,6 +153,15 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
     let current = true, lease: FrameSession | undefined;
     job.current?.abort();
     attach(undefined); load(undefined); list([]); fail(false);
+    // The Settings tab has no WebView. List compatible presets without
+    // selecting, probing or capturing a frame from another tab.
+    if (configure) {
+      void Promise.all([videoAdapter().then(value => value.tier).catch(() => 'fast' as const),
+        owner.shaderCatalog().call('shaderProviders', 'webgpu')]).then(([tier, providers]) => {
+        if (current) load({ tier, providers });
+      }).catch(() => { if (current) fail(true); });
+      return () => { current = false; };
+    }
     if (!needTarget) return;
     void owner.attachShader(profileId, tabId).then(async next => {
       if (!current) { next?.release(); return; }
@@ -163,7 +174,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
       }
     }).catch(() => { if (current) { lease?.release(); fail(true); } });
     return () => { current = false; lease?.release(); };
-  }, [owner, profileId, tabId, needTarget, video?.mediaKey, revision, plugins]);
+  }, [owner, profileId, tabId, needTarget, configure, video?.mediaKey, revision, plugins]);
 
   useEffect(() => {
     let current = true;
@@ -194,16 +205,15 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
   if (!open) return null;
   const off = { value: '', label: localText('common:off') };
   const failed = error || !!catalog && !catalog.providers.length || !!plans.length && !!settings?.preset && !selected;
-  return <Sheet title={spatial ? localText('player:shadersHeadset') : localText('library:shaderPlugin')} close={close} suspended={suspended}>
-    <div className="space-shaders">
-      {!usable && <p role="status">{video?.status === 'protected' ? localText('player:protectedVideo') :
+  const controls = <>
+      {!embedded && !usable && !spatial && <p role="status">{video?.status === 'protected' ? localText('player:protectedVideo') :
         localText('player:enhancementUnavailable')}</p>}
-      <SettingSwitch label={localText('player:allowSdr')} checked={enabled} disabled={saving || !settings || !usable && !spatial && !enabled}
-        description={spatial ? localText('player:shaderHeadsetSdr') :
+      <SettingSwitch label={localText('player:allowSdr')} checked={enabled} disabled={saving || !settings || !embedded && !usable && !spatial && !enabled}
+        description={embedded ? localText('workspace:pictureScope') : spatial ? localText('player:shaderHeadsetSdr') :
           localText('player:shaderProfileSdr')}
         onChange={allowSdr => void commit({ allowSdr, provider: '', preset: '', values: {} })} />
       {storageError && <p role="alert">{localText('player:profileError')}</p>}
-      {usable && enabled && catalog && settings && <>
+      {(usable || embedded) && enabled && catalog && settings && <>
         <ChoiceMenu label={localText('player:shaderPack')} disabled={saving} value={provider}
           choices={[off, ...catalog.providers.map(item => ({ value: item.id, label: pluginLabel(item) }))]}
           onChange={id => void commit({ ...settings, provider: id, preset: '',
@@ -222,7 +232,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
           choices={[off, ...plans.map(item => ({ value: item.id, label: pluginLabel(item) }))]}
           onChange={preset => void commit({ ...settings, preset })} />}
       </>}
-      {failed && <p role="status">{localText('player:enhancementOff')}</p>}
+      {failed && <p role="status">{localText(embedded ? 'player:shaderFailure' : 'player:enhancementOff')}</p>}
       {(storageError || failed) && <button disabled={saving} onClick={() => retry(count => count + 1)}>{localText('common:retry')}</button>}
       {spatial && enabled && !storageError && (settings?.preset && usable ?
         <p>{localText('player:shaderHeadsetHint')}</p> :
@@ -236,6 +246,9 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
             } catch { setHeadsetError(true); return false; }
           }} />)}
       {headsetError && <p role="alert">{localText('player:headsetInterrupted')}</p>}
-    </div>
+  </>;
+  if (embedded) return controls;
+  return <Sheet title={spatial ? localText('player:shadersHeadset') : localText('workspace:pictureEnhancement')} close={close} suspended={suspended}>
+    <div className="space-shaders">{controls}</div>
   </Sheet>;
 }

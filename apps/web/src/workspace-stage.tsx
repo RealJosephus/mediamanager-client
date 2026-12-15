@@ -393,10 +393,14 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     </div>)}
     {!panel.rows.length && panel.empty && <p>{panel.empty}</p>}
   </>);
+  const preferences = !!tabId && chrome?.preferences?.settingsId === tabId;
+  const videoSettings = owner.current?.shaderTarget && chrome && tab && <WorkspaceVideoShaderControls owner={owner.current}
+    key={tab.profileId} tab={tab} suspended={suspended || leaving} open={preferences || shaderDrawer === tabId}
+    embedded={preferences} close={() => openShaders(undefined)} />;
   return <main className="workspace" data-page-fullscreen={fullscreen || undefined} hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}>
     {snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={() => void leave()}
       panelBody={panelBody} error={error} suspended={suspended} viewport={viewport}
-      openShader={() => openShaders(tabId)} /> :
+      openShader={() => openShaders(tabId)} videoSettings={preferences ? videoSettings : undefined} /> :
       <>
         <header>
           <button className="workspace-exit" disabled={leaving} onClick={() => void leave()}>{localText('workspace:player')}</button>
@@ -453,9 +457,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       <button onClick={() => setConfirm(undefined)} autoFocus>{localText('common:cancel')}</button>
       <button onClick={() => void accept()}>{localText('workspace:confirm')}</button>
     </Modal>}
-    {owner.current?.shaderPreferences && chrome && tab && <WorkspaceVideoShaderControls owner={owner.current}
-      key={tab.profileId} tab={tab} suspended={suspended || leaving} open={shaderDrawer === tabId}
-      close={() => openShaders(undefined)} />}
+    {!preferences && videoSettings}
     {!chrome && shaderTarget && <VideoShaderControls expanded key={tabId} host={owner.current?.host}
       target={shaderTarget} scope={pluginId + '-' + tab?.profileId} />}
   </main>;

@@ -272,9 +272,9 @@ function FindBar({ chrome, form, run }: { chrome: WorkspaceChrome; form: Workspa
   </form>;
 }
 
-export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, error, suspended, openShader, viewport }: {
+export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, error, suspended, openShader, viewport, videoSettings }: {
   snapshot: WorkspaceSnapshot; chrome: WorkspaceChrome; run: Execute; leave(): void; panelBody?: ReactNode; error?: string;
-  suspended: boolean; openShader(): void; viewport: RefObject<HTMLDivElement | null>;
+  suspended: boolean; openShader(): void; viewport: RefObject<HTMLDivElement | null>; videoSettings?: ReactNode;
 }) {
   const ui = snapshot.controls!, meta = chrome.omnibox;
   const [overlay, show] = useState<'more' | 'address'>();
@@ -537,7 +537,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       </button>)}
     </nav>}
     {chrome.findBar?.open && ui.tools && <FindBar chrome={chrome} form={ui.tools} run={run} key={ui.tools.key} />}
-    {settings && prefs ? <BrowserSettings preferences={prefs} selected={section} select={selectSection} run={run} /> :
+    {settings && prefs ? <BrowserSettings preferences={prefs} selected={section} select={selectSection} run={run} videoSettings={videoSettings} /> :
       start ? <div className="space-start"><h1 className="sr-only">{ui.panel?.title}</h1>{editor}</div> :
       recovery ? <div className="space-start recovery"><h2>{ui.panel?.title}</h2>{panelBody}</div> :
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}

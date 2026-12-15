@@ -96,5 +96,7 @@
   "certificateServerScope": "앱을 종료할 때까지 이 서버의 이 인증서만 허용합니다.",
   "certificateBrowserScope": "이번 세션 동안 브라우저가 이 사이트에 대한 선택을 기억할 수 있습니다.",
   "certificateFingerprint": "인증서 지문(SHA-256)",
-  "certificateContinue": "위험을 감수하고 계속"
+  "certificateContinue": "위험을 감수하고 계속",
+  "pictureEnhancement": "화질 개선",
+  "pictureScope": "이 프로필에서 지원되는 웹 동영상에 적용됩니다. 효과가 켜져 있으면 HDR을 SDR로 변환합니다. 보호된 동영상은 원본으로 표시합니다."
 }

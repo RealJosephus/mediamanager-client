@@ -96,5 +96,7 @@
   "certificateServerScope": "Dieses Zertifikat nur für diesen Server bis zum Beenden der App zulassen.",
   "certificateBrowserScope": "Der Browser kann sich deine Wahl für diese Website während der Sitzung merken.",
   "certificateFingerprint": "Fingerabdruck des Zertifikats (SHA-256)",
-  "certificateContinue": "Risiko akzeptieren und fortfahren"
+  "certificateContinue": "Risiko akzeptieren und fortfahren",
+  "pictureEnhancement": "Videoverbesserung",
+  "pictureScope": "Für unterstützte Webvideos in diesem Profil. Aktive Effekte wandeln HDR in SDR um. Geschützte Videos bleiben unverändert."
 }

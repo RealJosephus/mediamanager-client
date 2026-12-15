@@ -1,6 +1,7 @@
 import type { WorkspaceChrome } from '@mediamanager/plugin-sdk';
 import { isIconName } from '@mediamanager/design-tokens';
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
+import { message as t } from '@mediamanager/i18n';
 import { Icon } from './icon';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { Execute } from './workspace-chrome';
@@ -44,16 +45,19 @@ function Setting({ item, run }: { item: Item; run: Execute }) {
     onClick={() => void run(item)}><bdi>{item.label}</bdi><Icon name="chevron-right" size={18} /></button>;
 }
 
-export function BrowserSettings({ preferences, selected, select, run }: {
-  preferences: Preferences; selected: number; select(index: number): void; run: Execute;
+export function BrowserSettings({ preferences, selected, select, run, videoSettings }: {
+  preferences: Preferences; selected: number; select(index: number): void; run: Execute; videoSettings?: ReactNode;
 }) {
-  const active = preferences.sections[selected] ?? preferences.sections[0];
+  const sections = [...preferences.sections];
+  const video: Preferences['sections'][number] = { label: t('workspace:pictureEnhancement'), icon: 'shader', items: [] };
+  if (videoSettings) sections.splice(sections.findIndex(item => item.icon === 'desktop') + 1, 0, video);
+  const active = sections[selected] ?? sections[0];
   if (!active) return null;
   return <div className="browser-settings">
     <aside>
       <h1>{preferences.title}</h1>
       <nav aria-label={preferences.title}>
-        {preferences.sections.map((section, index) => <button key={section.label}
+        {sections.map((section, index) => <button key={section.label}
           aria-current={section === active ? 'page' : undefined} type="button" onClick={event => {
             select(index);
             event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -65,7 +69,7 @@ export function BrowserSettings({ preferences, selected, select, run }: {
     <div key={active.label} className="browser-setting-page">
       <h2>{active.label}</h2>
       <div className="browser-settings-list">
-        {active.items.map((item, index) => <Setting key={index} item={item} run={run} />)}
+        {active === video ? videoSettings : active.items.map((item, index) => <Setting key={index} item={item} run={run} />)}
       </div>
     </div>
   </div>;

@@ -96,5 +96,7 @@
   "certificateServerScope": "האישור תקף רק לתעודה ולשרת אלו עד לסגירת היישום.",
   "certificateBrowserScope": "הדפדפן עשוי לזכור את הבחירה שלך עבור אתר זה במהלך ההפעלה הנוכחית.",
   "certificateFingerprint": "טביעת אצבע של התעודה (SHA-256)",
-  "certificateContinue": "קבלת הסיכון והמשך"
+  "certificateContinue": "קבלת הסיכון והמשך",
+  "pictureEnhancement": "שיפור וידאו",
+  "pictureScope": "חל על סרטוני אינטרנט נתמכים בפרופיל זה. הפעלת אפקטים ממירה HDR ל־SDR. סרטונים מוגנים מוצגים ללא שינוי."
 }
