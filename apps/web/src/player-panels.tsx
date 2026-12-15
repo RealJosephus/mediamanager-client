@@ -41,6 +41,7 @@ type Props = Partial<Record<Group, ReactNode>> & {
   chapters?: readonly PlaybackChapter[]; time: number; seek?(seconds: number): void;
   logo?: string; episode?: string; onSyncPlay?(): void;
   renderEpisodes?(close: () => void): ReactNode;
+  renderQueue?(close: () => void): ReactNode;
 };
 
 function ChapterList({ chapters, time, jump }: {
@@ -300,6 +301,7 @@ export function PlayerPanels(props: Props) {
             {values[item] && <bdi title={values[item]} aria-hidden="true">{values[item]}</bdi>}
             <Icon name="chevron-right" size={16} /></button>)}</div>}
         {group === 'episodes' && episodePanel}
+        {group === 'queue' && props.renderQueue?.(close)}
         {group === 'chapterList' && seek && !!chapters?.length && <ChapterList chapters={chapters} time={time}
           jump={seconds => { close(); seek(seconds); }} />}
         {(group !== 'cast' || active === 'cast') && props[group]}

@@ -33,7 +33,7 @@ import { PlaybackQuality, qualityLabel } from './playback-quality';
 import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
-import { Icon, PlaybackOutput, Transport, useIdleControls, type TransportState } from './transport';
+import { Icon, PlaybackOpening, PlaybackOutput, Transport, useIdleControls, type TransportState } from './transport';
 
 export type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
   statistics(): PlaybackStatistics | Promise<PlaybackStatistics>;
@@ -697,7 +697,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         <h1 title={movie.title} dir="auto">{movie.title}</h1>
         {(phase === 'opening' || inHeadset) && <button className="secondary" onClick={stopFromControls}>{t('player:stop')}</button>}
       </header>}
-      {phase === 'idle' && (!group || error === 'library:tapToPlay') && <button className="start" disabled={disabled} onClick={() => void start()}
+      {phase === 'opening' && !nativeActive && <PlaybackOpening cancel={group ? undefined : stopFromControls} />}
+      {phase === 'idle' && (!group || error === 'library:tapToPlay') && <button className="start play-disc" disabled={disabled} onClick={() => void start()}
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {captionName && !inactive && <output className="rewind-caption" dir="auto">{t('player:rewoundSubtitle', { track: captionName })}</output>}
       {prompt && <SkipSegment prompt={prompt} />}

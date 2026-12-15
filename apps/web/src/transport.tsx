@@ -7,6 +7,14 @@ import { useTransportGestures } from './transport-gestures';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { FilePlayback } from './file-player';
 
+export function PlaybackOpening({ cancel }: { cancel?: () => void }) {
+  const t = useMessages();
+  return <div className="playback-opening">
+    <span role="status">{t('player:opening')}</span>
+    {cancel && <button type="button" onClick={cancel}>{t('common:cancel')}</button>}
+  </div>;
+}
+
 export function useIdleControls(playingTitle: string | null | undefined) {
   const stage = useRef<HTMLElement>(null);
   const [holding, setHolding] = useState(false);

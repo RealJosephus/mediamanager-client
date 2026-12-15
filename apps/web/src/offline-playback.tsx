@@ -18,7 +18,7 @@ import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
-import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
+import { Icon, PlaybackOpening, PlaybackOutput, Transport, useIdleControls } from './transport';
 
 export function OfflinePlayback({ file, item, source, playback, back }: {
   file?: File; playback?: LibraryPlaybackBackend; item: DownloadItem; source: ReturnType<typeof openLibrarySource>; back(): void;
@@ -156,7 +156,8 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       {panels}
       {native && !player && <header className="native-header"><h1 dir="auto">{item.title}</h1>
         {opening && <button className="secondary" onClick={back}>{t('player:stop')}</button>}</header>}
-      {!player && !native && <button className="start" disabled={opening || (file ? prepared?.file !== file : !playback?.openOffline)}
+      {opening && !player && !native && <PlaybackOpening cancel={back} />}
+      {!opening && !player && !native && <button className="start play-disc" disabled={file ? prepared?.file !== file : !playback?.openOffline}
         aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')} onClick={() => void start()}><Icon name="play" /></button>}
       {prompt && <SkipSegment prompt={prompt} />}
       {player && <Transport wake={wake} hide={player.nativeDisplay?.keepControlsVisible ? wake : hide} settings={item.playbackSettings} state={state} levels={player.levels} video={player.video} hidePreviews={item.spoilerHidden} chapters={chapters}

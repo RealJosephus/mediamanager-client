@@ -16,7 +16,7 @@ import { droppedFiles } from './dropped-files';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { loadPlaybackDecoder, playFile, playNetworkMovie, type FilePlayback } from './file-player';
 import { preparePlaybackAudio } from './browser-levels';
-import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
+import { Icon, PlaybackOpening, PlaybackOutput, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
@@ -279,9 +279,12 @@ function PlayerApp() {
       allTracks: !companion && !player.hasUnlistedAudioTracks && (audio?.tracks.length ?? 0) > 1,
     };
     const released = stop(), requested = selection.current;
-    setPhase('opening'); setAudioIndex(next);
+    setImmersive(immersive); setPhase('opening'); setAudioIndex(next); setLoadingAudioTracks(true);
     await released;
-    if (requested === selection.current) await start(source, current, allAudioTracks, previous);
+    if (requested === selection.current) {
+      await start(source, current, allAudioTracks, previous);
+      if (requested === selection.current) setLoadingAudioTracks(false);
+    }
   }
   function changeSource(next: number) {
     if (audioIndex === next || !title) return;
@@ -422,23 +425,35 @@ function PlayerApp() {
                   choices={[{ value: -1, label: t('player:originalAudio') }, ...title.companions.map((item, i) => ({ value: i, label: item.input.name }))]}
                   onChange={next => void changeSource(next)} /></fieldset>}
               <AudioTracks audio={audio} select={changeTrack} delay={delay} onDelay={setDelay} disabled={phase === 'opening'}
-                more={hasUnlistedAudio ? { loading: loadingAudioTracks, open: () => void reopen(audioIndex, true) } : undefined} />
+                more={hasUnlistedAudio || (phase === 'opening' && loadingAudioTracks && !title?.companions.length)
+                  ? { loading: loadingAudioTracks, open: () => void reopen(audioIndex, true) } : undefined} />
               {captions && <SubtitleTracks captions={captions} select={changeTrack} delay={subtitleDelay} onDelay={setSubtitleDelay} />}
             </>}
-            queue={titles.length > 1 ? <aside aria-label={t('player:queue')}><ol>{titles.map(({ file: item, companions, captions, commentFiles }, i) => <li key={i}>
+            renderQueue={titles.length > 1 ? close => <aside aria-label={t('player:queue')}><ol>{titles.map(({ file: item, companions, captions, commentFiles }, i) => <li key={i}>
               <button aria-current={i === index ? 'true' : undefined} aria-label={item.name} aria-describedby={'queue-details-' + i}
-                title={item.webkitRelativePath || item.name} onClick={() => select(i)}>
-                <Icon name={i === index ? 'play' : localAudio(item) ? 'music' : 'film'} /><span className="local-title"><bdi>{item.name}</bdi>
+                title={item.webkitRelativePath || item.name} onClick={() => {
+                  close();
+                  if (i !== index) select(i, phase === 'playing');
+                  else if (phase === 'idle' || state.paused) void toggle();
+                }}>
+                <span className="queue-icon">
+                  <Icon name={localAudio(item) ? 'music' : 'film'} />
+                  <span className="play-disc"><Icon name="play" size={16} /></span>
+                </span>
+                <span className="local-title"><bdi>{item.name}</bdi>
                   <span id={'queue-details-' + i}>
                   {item.webkitRelativePath && <small dir="auto">{item.webkitRelativePath.slice(0, -item.name.length - 1)}</small>}
                   {!!companions.length && <small>+{companions.length} {t('player:audioTracks')}</small>}
                   {!!captions.length && <small>+{captions.length} {t('player:subtitles')}</small>}
                   {!!commentFiles.length && <small>+{commentFiles.length} {t('player:commentFiles')}</small>}
                   </span>
-                </span></button>
+                </span>
+                {i === index && <Icon name="check" size={16} />}
+              </button>
             </li>)}</ol></aside> : undefined} />
-          {phase !== 'playing' && <button className="start" disabled={phase === 'opening' || (!!file && prepared?.file !== file)}
-            aria-label={phase === 'opening' ? t('player:opening') : t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
+          {phase === 'opening' && <PlaybackOpening cancel={stop} />}
+          {phase === 'idle' && <button className="start play-disc" disabled={!!file && prepared?.file !== file}
+            aria-label={t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
           {phase === 'playing' && <Transport wake={wake} hide={hide} state={state} levels={session.current?.levels} video={session.current?.video} chapters={session.current?.chapters}
             immersive={immersive} onToggle={() => void toggle()} onFull={full} onStop={stop}
             onNext={file && titles[index + 1] ? () => select(index + 1, true) : undefined}

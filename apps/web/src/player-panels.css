@@ -47,7 +47,7 @@
 .player-drawer-title h2:first-child { margin-inline-start: calc(var(--menu-inset) - var(--mm-space-xs)); }
 .player-drawer-title .resize-panel { display: none; }
 .player-drawer > [data-group] { flex: 0 1 auto; min-height: 0; padding: var(--menu-padding) var(--menu-inset); font-size: 14px; line-height: 1.4; overflow: auto; overscroll-behavior: contain; }
-.player-drawer > [data-group] { padding-block-start: 8px; scrollbar-width: thin; scrollbar-color: #ffffff40 transparent; }
+.player-drawer > [data-group] { padding-block-start: 8px; scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent; }
 .player-drawer > [hidden] { display: none; }
 .player-drawer fieldset { border: none; padding: 0; min-width: 0; }
 .player-drawer .audio-options, .player-drawer .native-tracks fieldset { flex-direction: column; align-items: stretch; gap: var(--mm-space-sm); margin: 0 0 var(--mm-space-sm); }
@@ -116,6 +116,9 @@
 .player-directory button:hover, .panel-chapters button:hover, .player-drawer [aria-current=true] { background: var(--mm-surface-3); }
 .panel-chapters time { font-variant-numeric: tabular-nums; min-width: 7ch; color: var(--mm-ink-secondary); }
 .player-drawer [data-group=queue] :is(ul,ol) { list-style: none; padding: 0; margin: 0; }
+.player-drawer [data-group=queue] ol { display: grid; gap: var(--mm-space-xs); }
+.player-drawer [data-group=queue] button[aria-current] { background: var(--mm-surface-2); }
+.player-drawer [data-group=queue] button > svg { margin-inline-start: auto; }
 .player-drawer[data-menu=episodes] {
   border-radius: calc(16px * var(--episode-scale, 1));
   box-shadow: var(--mm-shadow-elevated);

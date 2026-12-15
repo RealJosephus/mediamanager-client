@@ -40,7 +40,8 @@ export async function outputTone(page, frequency) {
       const video = document.querySelector('.surface video');
       throw Error('The selected output did not reach ' + wanted + ' Hz ' + JSON.stringify({
         observed, loudest, state: output.context.state, time: video?.currentTime, paused: video?.paused,
-        ready: video?.readyState, reloads: video?.testLoads, buffered: video?.buffered.length, seekable: video?.seekable.length,
+        ready: video?.readyState, reloads: video?.testLoads, seekable: video?.seekable.length,
+        buffered: video && Array.from({ length: video.buffered.length }, (_, i) => [video.buffered.start(i), video.buffered.end(i)]),
         seeking: video?.seeking, enabled: Array.from(video?.audioTracks ?? [], track => track.enabled),
       }));
     } finally { output.disconnect(analyser); analyser.disconnect(); }
