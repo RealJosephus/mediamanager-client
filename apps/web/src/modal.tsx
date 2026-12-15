@@ -16,6 +16,10 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
     const doc = dialog.ownerDocument;
     const byPad = doc.documentElement.hasAttribute('data-gamepad');
     const opener = byPad && doc.activeElement !== doc.body ? doc.activeElement : trigger?.current ?? doc.activeElement;
+    // Measure before the first dialog locks scrolling. Nested menus share its gutter.
+    if (!doc.querySelector('dialog[open]')) {
+      doc.documentElement.toggleAttribute('data-preserve-gutter', (doc.defaultView?.innerWidth ?? 0) > doc.documentElement.clientWidth);
+    }
     dialog.showModal();
     const tab = (event: KeyboardEvent) => {
       if (event.key !== 'Tab' || event.defaultPrevented || (event.target as Element).closest('dialog') !== dialog) return;
@@ -31,6 +35,7 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
     return () => {
       dialog.removeEventListener('keydown', tab);
       dialog.close();
+      if (!doc.querySelector('dialog[open]')) doc.documentElement.removeAttribute('data-preserve-gutter');
       if (!(opener instanceof HTMLElement) || !opener.isConnected) return;
       const restore = () => {
         if (opener.isConnected && (doc.activeElement === doc.body || doc.activeElement === dialog)) {
@@ -52,7 +57,7 @@ export function usePullDown(dismiss: () => void) {
   return {
     onPointerDown(event: React.PointerEvent<HTMLElement>) {
       const node = event.currentTarget;
-      if (!event.isPrimary || event.button || node.dataset.sheet !== 'true') return;
+      if (!event.isPrimary || event.button || node.dataset.sheet !== 'true' || node.dataset.side === 'center') return;
       const target = event.target as Element;
       const handle = target.closest('[data-handle]');
       const scroller = target.closest('[data-scroll]');
@@ -67,7 +72,7 @@ export function usePullDown(dismiss: () => void) {
       if (!start.distance && dy < 6) return;
       if (!node.hasPointerCapture(event.pointerId)) node.setPointerCapture(event.pointerId);
       start.distance = Math.max(0, dy);
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) node.style.transform = 'translateY(' + start.distance + 'px)';
+      if (!document.documentElement.hasAttribute('data-reduced-motion')) node.style.transform = 'translateY(' + start.distance + 'px)';
     },
     onPointerCancel(event: React.PointerEvent<HTMLElement>) { reset(event.currentTarget); },
     onPointerUp(event: React.PointerEvent<HTMLElement>) {
@@ -79,11 +84,12 @@ export function usePullDown(dismiss: () => void) {
   };
 }
 
-export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, polarity }: {
+export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, polarity, dismissOnBackdrop }: {
   title: string; alert?: boolean; children: ReactNode; onCancel(): void; className?: string;
-  hideTitle?: boolean; polarity?: 'dark' | 'light';
+  hideTitle?: boolean; polarity?: 'dark' | 'light'; dismissOnBackdrop?: boolean | (() => void);
 }) {
   const id = useId(), ref = useRef<HTMLDialogElement>(null);
+  const outside = useRef(false);
   useModal(ref, undefined, true, alert ? 'confirmation' : 'modal');
   useLayoutEffect(() => {
     const dialog = ref.current!;
@@ -108,6 +114,18 @@ export function Modal({ title, alert, children, onCancel, className = '', hideTi
     aria-labelledby={hideTitle ? undefined : id} aria-label={hideTitle ? title : undefined}
     data-theme={polarity} data-polarity={polarity}
     className={'modal ' + className}
+    onPointerDown={event => {
+      outside.current = false;
+      if (!dismissOnBackdrop || event.button || event.target !== event.currentTarget) return;
+      const box = event.currentTarget.getBoundingClientRect();
+      outside.current = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+    }}
+    onClick={event => {
+      if (outside.current && event.target === event.currentTarget) {
+        if (typeof dismissOnBackdrop === 'function') dismissOnBackdrop(); else onCancel();
+      }
+      outside.current = false;
+    }}
     onKeyDown={event => {
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
         event.preventDefault(); event.stopPropagation(); onCancel();

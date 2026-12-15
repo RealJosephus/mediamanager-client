@@ -1,4 +1,20 @@
 :root:has(dialog[open]) { overflow: hidden; }
+:root[data-preserve-gutter]:has(dialog[open]):not(:has(:fullscreen, .stage[data-immersive], .native-library-playback, .photo-lightbox[open])) {
+  scrollbar-gutter: stable;
+}
+.play-disc {
+  display: grid; place-items: center; flex: none; width: 30px; aspect-ratio: 1; border-radius: 50%;
+  background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg);
+  box-shadow: 0 2px 12px #0004, 0 0 0 1px #ffffff38;
+  transition: scale var(--mm-motion-press), background-color var(--mm-motion-press);
+}
+.play-disc svg { width: 52%; height: 52%; }
+@media (hover: hover) {
+  button:enabled:hover .play-disc, button.play-disc:enabled:hover { background-color: var(--mm-btn-primary-hover); }
+}
+@media (hover: hover) {
+  :where(html:not([data-reduced-motion])) button:enabled:hover .play-disc, :where(html:not([data-reduced-motion])) button.play-disc:enabled:hover { scale: 1.08; }
+}
 :root {
   --tap-target: var(--mm-tap-target, 44px);
   --control-height: var(--tap-target);
@@ -42,7 +58,7 @@
    extends vertically, so add its inset to the outer vertical radius only.
    The two radii at the painted edge are then equal at every input density. */
 :where(.primary, .secondary, .choice-trigger, .choice-panel footer button,
-  .scope-chips > button, .address-options button, .delay-stepper input) {
+  .scope-chips > button, .detail-term, .address-options button, .delay-stepper input) {
   --face-edge: var(--control-edge);
   min-height: var(--control-height);
   padding: var(--mm-space-xs) var(--control-padding);
@@ -82,8 +98,8 @@ button.mm-tile {
   transition: transform var(--mm-motion-press);
 }
 button.mm-tile:is(:hover, [aria-expanded=true]) { background: var(--mm-surface-3); }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  button.mm-tile:hover { transform: translateY(-1px); }
+@media (hover: hover) {
+  :where(html:not([data-reduced-motion])) button.mm-tile:hover { transform: translateY(-1px); }
 }
 
 .tnum {
@@ -278,6 +294,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 }
 .modal h2 { font-size: 1.25rem; font-weight: 600; margin-block-end: 16px; }
 .modal::backdrop, .choice-panel[data-sheet=true]::backdrop, .anchored-popover[data-sheet=true]::backdrop { background: rgb(0 0 0 / 72%); }
+[data-theme=light] :is(.modal,.choice-panel[data-sheet=true],.anchored-popover[data-sheet=true])::backdrop { background: rgb(0 0 0 / 40%); }
 .choice-menu, .setting-switch {
   display: flex;
   align-items: center;
@@ -322,6 +339,11 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 .choice-handle, .choice-heading { display: none; }
 :is(.choice-panel, .anchored-popover, .space-sheet)[data-sheet=true] .choice-handle { display: grid; flex: none; height: 20px; place-items: center; touch-action: none; }
 .choice-handle::after { content: ''; width: 36px; height: 4px; background: var(--mm-ink-secondary); border-radius: 2px; opacity: 0.6; }
+:is(.choice-panel, .anchored-popover)[data-side=center] {
+  border-radius: var(--mm-radius-xl); padding: 8px 0 0;
+}
+:is(.choice-panel, .anchored-popover)[data-side=center] .choice-handle { display: none; }
+:is(.choice-panel, .anchored-popover)[data-side=center] :is(.choice-list, .anchored-popover-body) { touch-action: pan-y; }
 :is(.choice-panel, .anchored-popover)[data-sheet=true] .choice-heading {
   display: flex; flex: none; padding: var(--mm-space-xs) var(--menu-inset) var(--mm-space-sm);
   align-items: center; touch-action: none;
@@ -485,6 +507,4 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 [role=switch][aria-checked=true] .switch-track::before { transform: translateX(var(--switch-travel)); background: var(--mm-canvas); }
 [dir=rtl] [role=switch][aria-checked=true] .switch-track::before { transform: translateX(calc(-1 * var(--switch-travel))); }
 :root:is([data-spatial], [data-headset-panel]) .switch-track { --switch-width: 44px; --switch-height: 26px; }
-@media (prefers-reduced-motion: reduce) {
-  .switch-track::before { transition: opacity 80ms linear; }
-}
+[data-reduced-motion] .switch-track::before { transition: opacity 80ms linear; }

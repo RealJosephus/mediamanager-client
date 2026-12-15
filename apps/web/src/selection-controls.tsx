@@ -111,16 +111,17 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
       const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
       const above = rect.top - y - 12, below = y + height - rect.bottom - 12;
       const sheet = width < breakpoints.medium || (touch && width < breakpoints.expanded) || Math.max(above, below) < 144;
+      const centered = sheet && !!button.closest('.mm-connect-wizard, .mm-settings-modal');
       node.dataset.sheet = String(sheet);
       node.style.width = sheet ? width + 'px' : 'max-content';
-      node.style.maxWidth = (sheet ? width : Math.min(width - 16, Math.max(rect.width, 360))) + 'px';
+      node.style.maxWidth = (centered ? Math.min(width - 32, 400) : sheet ? width : Math.min(width - 16, Math.max(rect.width, 360))) + 'px';
       node.style.minWidth = sheet ? '0' : Math.min(width - 16, Math.max(rect.width, 192)) + 'px';
       node.style.maxHeight = (sheet ? Math.floor(height * .8) : Math.min(348, Math.max(above, below))) + 'px';
       const left = getComputedStyle(button).direction === 'rtl' ? rect.right - node.offsetWidth : rect.left;
       const flip = !sheet && node.offsetHeight > below && above > below;
-      node.dataset.side = sheet ? 'sheet' : flip ? 'above' : 'below';
-      node.style.left = (sheet ? x : Math.max(x + 8, Math.min(left, x + width - node.offsetWidth - 8))) + 'px';
-      node.style.top = (sheet ? y + height - node.offsetHeight : flip ? rect.top - 4 - node.offsetHeight : rect.bottom + 4) + 'px';
+      node.dataset.side = centered ? 'center' : sheet ? 'sheet' : flip ? 'above' : 'below';
+      node.style.left = (centered ? x + (width - node.offsetWidth) / 2 : sheet ? x : Math.max(x + 8, Math.min(left, x + width - node.offsetWidth - 8))) + 'px';
+      node.style.top = (centered ? y + (height - node.offsetHeight) / 2 : sheet ? y + height - node.offsetHeight : flip ? rect.top - 4 - node.offsetHeight : rect.bottom + 4) + 'px';
     }
     const release = observePanelSize(place, node, button);
     const scroll = (e: Event) => { if (!(e.target instanceof Node && node.contains(e.target))) place(); };
@@ -245,8 +246,11 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   </dialog>;
 }
 
-export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, className = '', visible = true, onClose, children }: {
+export function AnchoredPopover({ title, header, footer, hideHeader, trigger, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, className = '', visible = true, onClose, children }: {
   title: string;
+  header?: ReactNode;
+  footer?: ReactNode;
+  point?: { x: number; y: number };
   /** Keep stateful controls mounted while their dialog is closed. */
   visible?: boolean;
   hideHeader?: boolean;
@@ -255,6 +259,7 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
   width?: number;
   maxHeight?: number;
   sheetOnCompact?: boolean;
+  centerCompact?: boolean;
   className?: string;
   onClose(): void;
   children: ReactNode;
@@ -281,13 +286,14 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
       const sheet = sheetOnCompact && vw < breakpoints.medium;
       node!.dataset.sheet = String(sheet);
       if (sheet || !anchor) {
-        node!.dataset.side = 'sheet';
-        node!.style.left = x + 'px';
-        node!.style.width = vw + 'px';
+        const w = centerCompact ? Math.min(vw - 32, Math.max(336, width)) : vw;
+        node!.dataset.side = centerCompact ? 'center' : 'sheet';
+        node!.style.width = w + 'px';
+        node!.style.left = (x + (vw - w) / 2) + 'px';
         node!.style.maxHeight = Math.floor(vh * 0.8) + 'px';
-        node!.style.top = (y + vh - node!.offsetHeight) + 'px';
+        node!.style.top = (y + (vh - node!.offsetHeight) / (centerCompact ? 2 : 1)) + 'px';
       } else {
-        releaseAnchor = anchorPanel(node!, anchor, { width, height: maxHeight, align });
+        releaseAnchor = anchorPanel(node!, anchor, { width, height: maxHeight, align, point });
       }
     }
     const observer = new ResizeObserver(() => {
@@ -295,7 +301,7 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
         const win = node.ownerDocument.defaultView!;
         const vh = visibleHeight(win);
         const y = win.visualViewport?.offsetTop ?? 0;
-        node.style.top = (y + vh - node.offsetHeight) + 'px';
+        node.style.top = (y + (vh - node.offsetHeight) / (centerCompact ? 2 : 1)) + 'px';
       }
     });
     observer.observe(node);
@@ -310,7 +316,7 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
       window.removeEventListener('host-insets-changed', sync);
       window.visualViewport?.removeEventListener('resize', sync);
     };
-  }, [trigger, align, width, maxHeight, sheetOnCompact, visible]);
+  }, [trigger, point, align, width, maxHeight, sheetOnCompact, centerCompact, visible]);
 
   return <dialog onToggle={event => event.stopPropagation()} ref={dialog} aria-modal="true"
     aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
@@ -339,8 +345,9 @@ export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', w
       if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose();
     }}>
     <div className="choice-handle" data-handle="" aria-hidden="true" />
-    {!hideHeader && <header className="anchored-popover-head" data-handle=""><span id={id}>{title}</span></header>}
+    {!hideHeader && <header className="anchored-popover-head" id={id} data-handle="">{header ?? <span>{title}</span>}</header>}
     <div className="anchored-popover-body" data-scroll="">{children}</div>
+    {footer && <footer>{footer}</footer>}
   </dialog>;
 }
 

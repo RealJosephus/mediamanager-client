@@ -52,7 +52,7 @@ function SourceMenu({ slot, busy, error, rename, children }: {
     <button className="mm-source-more" type="button" disabled={busy} aria-haspopup="dialog" aria-expanded={!!view}
       ref={trigger} title={t('workspace:more')} aria-label={t('workspace:more') + ' · ' + slot.serverName}
       onClick={() => setView('actions')}><Icon name="more" /></button>
-    {view && <AnchoredPopover title={view === 'alias' ? title : slot.serverName} trigger={trigger}
+    {view && <AnchoredPopover title={view === 'alias' ? title : slot.serverName} trigger={trigger} centerCompact
       align="end" className="mm-source-menu" onClose={() => { if (!busy) close(); }}>
       {view === 'actions' ? <>
         <button type="button" className="anchored-popover-item" onClick={() => {
@@ -259,6 +259,7 @@ export function ClientSettingsModal({
       hideTitle
       polarity={settingsTheme.value === 'light' ? 'light' : 'dark'}
       className="mm-settings-modal"
+      dismissOnBackdrop
       onCancel={() => { if (!busy) onClose(); }}
     >
       <header className="mm-topbar mm-settings-bar">
@@ -273,7 +274,7 @@ export function ClientSettingsModal({
         </button>
       </header>
       <div className="mm-settings-sheet">
-        {choosing ? <AnchoredPopover title={t('home:settings')} hideHeader trigger={sectionButton}
+        {choosing ? <AnchoredPopover title={t('home:settings')} hideHeader trigger={sectionButton} centerCompact
           align="end" onClose={() => setChoosing(false)}>{navigation}</AnchoredPopover> : navigation}
         <div className="mm-settings-pane">
           <header className="mm-settings-head"><h3>{activeTabObj.headTitle}</h3></header>

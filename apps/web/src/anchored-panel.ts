@@ -18,6 +18,7 @@ export function observePanelSize(update: () => void, ...elements: (HTMLElement |
 /** Place a fixed panel in the visible part of its viewport, including after panning or opening a keyboard. */
 export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
   player?: HTMLElement; width: number; height?: number; align?: 'start' | 'end';
+  point?: { x: number; y: number };
 }) {
   const stage = options.player;
   const controls = stage?.querySelector<HTMLElement>('.controls');
@@ -46,13 +47,25 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     const top = Math.max(y, belowBoundary ? bounds.bottom : keepBars && header ? header.bottom : edges?.top ?? y) + 8;
     const aboveBar = keepBars && bar && (episodes || !target.closest('.controls'));
     const bottom = Math.min(viewportBottom, belowBoundary ? Infinity : aboveBar ? bar.top : edges?.bottom ?? Infinity) - 8;
+    const rtl = getComputedStyle(target).direction === 'rtl';
+    let width = Math.max(0, Math.min(options.width, right - left));
+    if (options.point) {
+      panel.style.width = width + 'px';
+      panel.style.maxHeight = Math.max(0, Math.min(options.height ?? Infinity, bottom - top)) + 'px';
+      const { x, y } = options.point, height = panel.offsetHeight;
+      const flip = rtl ? x - 4 - width >= left : x + 4 + width > right;
+      const upwards = y + 4 + height > bottom && y - top > bottom - y;
+      panel.style.left = Math.max(left, Math.min(right - width, flip ? x - 4 - width : x + 4)) + 'px';
+      panel.style.top = Math.max(top, Math.min(bottom - height, upwards ? y - 4 - height : y + 4)) + 'px';
+      panel.dataset.side = upwards ? 'above' : 'below';
+      return;
+    }
     const box = target.getBoundingClientRect(), above = box.top - 8 - top, below = bottom - box.bottom - 8;
     const preferAbove = stage && target.closest('.controls');
-    const upwards = !belowBoundary && (preferAbove ? above >= 100 || above >= below : below < 100 && above > below);
+    const needed = stage ? 100 : Math.min(options.height ?? Infinity, panel.scrollHeight);
+    const upwards = !belowBoundary && (preferAbove ? above >= 100 || above >= below : below < needed && above > below);
     const available = Math.max(0, Math.min(bottom - top, upwards ? above : below));
-    let width = Math.max(0, Math.min(options.width, right - left));
     let height = Math.min(options.height ?? Infinity, available);
-    const rtl = getComputedStyle(target).direction === 'rtl';
     const fromRight = (options.align === 'end') !== rtl;
     let centeredTop: number | undefined;
     if (episodes) {
