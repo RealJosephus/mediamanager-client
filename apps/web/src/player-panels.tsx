@@ -1,5 +1,5 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { panelAtBottom, playerLayout, sizePlayer } from '@mediamanager/plugin-sdk/player-osd';
+import { panelAtBottom, playerLayout, sizePlayer } from '@mediamanager/host-core/player-osd';
 import type { IconName } from '@mediamanager/design-tokens';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';

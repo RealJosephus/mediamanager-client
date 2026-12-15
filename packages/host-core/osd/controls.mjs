@@ -1,4 +1,5 @@
 export const skipSeconds = 5;
+export const holdDelay = 400;
 export const maximumPlaybackRate = 4;
 
 /** @param {number} maximum */

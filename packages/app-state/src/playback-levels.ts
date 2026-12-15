@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import { maximumPlaybackRate } from '@mediamanager/plugin-sdk/player-osd';
-export { maximumPlaybackRate, rateSteps } from '@mediamanager/plugin-sdk/player-osd';
+import { maximumPlaybackRate } from '@mediamanager/host-core/player-osd';
+export { maximumPlaybackRate, rateSteps } from '@mediamanager/host-core/player-osd';
 
 /** Missing channels are unsupported. Volume is the player's gain in percent. */
 export interface PlaybackLevels { rate?: number; volume?: number; muted?: boolean }

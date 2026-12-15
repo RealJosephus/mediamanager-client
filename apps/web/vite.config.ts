@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import tailwind from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 import { rendererSource } from './viewport-renderer.mjs';
-import { feedbackStyles } from '@mediamanager/plugin-sdk/player-feedback';
+import { feedbackStyles } from '@mediamanager/host-core/player-feedback';
 import { attachEngine, enginePath, offlineEngineFiles } from './engine-assets.mjs';
 import { videoPluginAssets } from './mask-assets.mjs';
 import { publicAssets } from './public-assets.mjs';

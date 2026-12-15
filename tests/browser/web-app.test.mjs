@@ -3544,6 +3544,16 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await page.touchscreen.tap(540, 165);
     await page.waitForFunction(() => window.seekCount === 2 && !movie.seeking);
     assert.ok(Math.abs(await page.evaluate(() => movie.currentTime) - 35) < 0.3);
+    await page.mouse.move(260, 188);
+    await page.mouse.down();
+    await page.mouse.move(410, 178);
+    await page.mouse.move(425, 40);
+    const cancel = layer.locator('.seek-cancel[data-active]');
+    await cancel.waitFor();
+    assert.equal(await cancel.textContent(), 'Release to cancel');
+    await page.mouse.up();
+    await cancel.waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => window.seekCount), 2);
     await button('Unmute').hover();
     const level = layer.getByRole('slider', { name: 'Volume' });
     assert.equal(await level.getAttribute('aria-orientation'), 'vertical');

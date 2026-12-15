@@ -1,4 +1,4 @@
-import { awaitItems, choices, displayed, installPlayer, list, text } from '../site-player.mjs';
+import { awaitItems, choices, displayed, installPlayer, list, text } from '../../host-core/osd/site-player.mjs';
 
 const interaction = '.ytp-ad-player-overlay, .ytp-ad-preview-container, .ytp-ad-skip-button-container, ' +
   '.ytp-ad-overlay-container > *, .ytp-error-content-wrap, .ytp-paid-content-overlay button, ' +

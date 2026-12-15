@@ -1,4 +1,4 @@
-import { awaitItems, choices, displayed, installPlayer, list } from '../site-player.mjs';
+import { awaitItems, choices, displayed, installPlayer, list } from '../../host-core/osd/site-player.mjs';
 
 const interaction = '.bpx-player-dialog-wrap, .bpx-player-dialog-mask, .bpx-player-interactive-choice, ' +
   '.bpx-player-interactive-wrap .interact-choice, .bpx-player-ad-wrap, .bpx-player-ad-video, .bpx-player-paybar, ' +

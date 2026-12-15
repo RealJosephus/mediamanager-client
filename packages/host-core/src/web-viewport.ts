@@ -1,5 +1,6 @@
 import type { WebAuthProbe, WebContentMode, WebViewportMatchRule } from '@mediamanager/plugin-sdk';
 import { matchesPage, pattern, validateBody } from './userscript-metadata.ts';
+import { playerMessages } from '../osd/player-labels.mjs';
 
 export interface ViewportPolicy {
   hosts: string[];
@@ -14,6 +15,7 @@ export interface ViewportPolicy {
 export async function compileViewportPolicy(rules: readonly WebViewportMatchRule[], read: (path: string) => Promise<string>,
   authProbe?: WebAuthProbe, locale = 'en-US'): Promise<ViewportPolicy> {
   const language = JSON.stringify(new Intl.Locale(locale).baseName);
+  const labels = JSON.stringify(playerMessages(locale));
   const hosts = new Set<string>();
   const programs: { code: string; modes: WebViewportMatchRule['contentModes'] }[] = [];
   for (const rule of rules) {
@@ -44,6 +46,7 @@ export async function compileViewportPolicy(rules: readonly WebViewportMatchRule
   if (!hosts.size) throw Error('Empty site policy');
   const compile = (mode: Exclude<WebContentMode, 'auto'>) => '(function(matches){\n'
     + 'if (window !== window.top || location.protocol !== "https:" || location.port) return;\n'
+    + 'const pluginPlayerMessages = ' + labels + ';\n'
     + 'const address = new URL(location.href);\n' + programs.filter(item => !item.modes || item.modes.includes(mode)).map(item => item.code).join('\n') + '\n})(' + matchesPage.toString() + ');';
   const initialization = compile('desktop');
   const mobile = compile('mobile');

@@ -1,5 +1,5 @@
 import { icons, type IconName } from '@mediamanager/design-tokens';
-import { osdPaths } from '@mediamanager/plugin-sdk/player-osd';
+import { osdPaths } from '@mediamanager/host-core/player-osd';
 
 export function PlayerIcon({ name, size = 20 }: { name: IconName; size?: number }) {
   if (!(name in osdPaths)) return <Icon name={name} size={size} />;

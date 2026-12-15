@@ -6,6 +6,9 @@
   "license": "GPL-3.0-or-later",
   "exports": {
     ".": "./src/index.ts",
+    "./player-osd": "./osd/controls.mjs",
+    "./player-feedback": "./osd/feedback.mjs",
+    "./picture-gestures": "./osd/picture-gestures.mjs",
     "./playback-filters": "./src/playback-filters.ts",
     "./source-runtime": "./src/source-runtime.ts",
     "./source-endpoint": "./src/source-endpoint.mjs",

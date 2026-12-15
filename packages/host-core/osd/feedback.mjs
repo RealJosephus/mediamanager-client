@@ -1,6 +1,17 @@
 import { transportStyles } from './transport-style.mjs';
 
 export const feedbackStyles = transportStyles + `
+.seek-cancel {
+  position: absolute; z-index: 5; inset: 0 0 auto; display: grid; align-items: end; justify-items: center;
+  pointer-events: none; color: white; font-size: 14px; font-weight: 550; border-bottom: 1px dashed #fff6;
+  background: linear-gradient(transparent, #0004);
+}
+.seek-cancel span { background: #111116e6; border-radius: 20px; padding: 6px 14px; margin-block-end: 6px; }
+.seek-cancel[data-active] { border-bottom: 2px solid #fff; background: linear-gradient(#0002, #ffffff3d); }
+.seek-cancel[data-active] span { color: #141416; background: #fff; }
+:is(.stage,.native-stage):has(> .seek-cancel:not([hidden])) .transport-feedback { top: 46%; }
+[data-short-picture] > .seek-cancel { font-size: 12px; }
+[data-short-picture] > .seek-cancel span { padding: 4px 10px; }
 .playback-boost {
   position: absolute; z-index: 4; left: 50%; top: max(calc(var(--safe-top, env(safe-area-inset-top)) + 12px), 10%);
   transform: translateX(-50%); pointer-events: none; padding: 9px 18px; border-radius: 22px;

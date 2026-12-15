@@ -160,7 +160,7 @@ export function headsetControlLabels() {
   };
 }
 
-export { formatPlaybackTime } from '../../plugin-sdk/osd/controls.mjs';
+export { formatPlaybackTime } from '../../host-core/osd/controls.mjs';
 
 export type CjkGlyphVariant = 'zh-CN' | 'zh-TW' | 'zh-HK' | 'ja-JP' | 'ko-KR';
 export type HourCyclePreference = 'auto' | 'h23' | 'h12';

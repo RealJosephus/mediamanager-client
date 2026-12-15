@@ -31,6 +31,7 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await page.locator(button).textContent(), 'Kinomodus');
     assert.equal(await page.locator('html').getAttribute('lang'), 'fr');
     assert.equal(await page.evaluate(() => 'pluginLocale' in window), false);
+    assert.equal(await page.evaluate(() => 'pluginPlayerMessages' in window), false);
   });
 
   test(engine.name() + ' keeps the original player and limits styling to matching top-level documents', { timeout: 45000 }, async t => {

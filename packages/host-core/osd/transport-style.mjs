@@ -40,7 +40,8 @@ export const transportStyles = `
 /* If back and lock no longer fit vertically, dock lock in the action row. */
 [data-low-picture] .transport-row .transport-lock { position: static; background-color: rgb(18 18 21 / 54%); }
 [data-low-picture] .osd-title, [data-short-picture]:not(:has(.transport-lock:not([hidden]))) .osd-title { inset-inline-start: 14px; }
-[data-minimal-picture] .osd-title { visibility: hidden; }
+[data-minimal-picture] .osd-title,
+[data-low-picture]:has(> .playback-flash:not([hidden]), > .transport-feedback:not([hidden])) .osd-title { visibility: hidden; }
 @container transport (width < 400px) {
   [data-low-picture] .transport-row:has(.transport-lock:not([hidden])):has(.picture-in-picture) .mm-vol-group { display: none; }
 }

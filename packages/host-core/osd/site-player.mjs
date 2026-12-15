@@ -1,5 +1,5 @@
 import { tr, pageDirection } from './page-language.mjs';
-import { mountControls } from '../plugin-sdk/osd/video.mjs';
+import { mountControls } from './video.mjs';
 
 export const list = (root, selectors) => [...root.querySelectorAll(selectors)];
 export const text = node => (node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || '')
@@ -11,7 +11,7 @@ function pageControls(site, player, theater, original) {
     title: () => site.title?.() || '',
     live: () => !!site.live?.(player),
     heatmap: pageHeatmap(site, player),
-    commentLabel: tr(site.commentLabel), commentIcon: site.commentLabel === 'Danmaku' ? 'comments' : 'captions',
+    commentLabel: tr(site.commentLabel === 'Danmaku' ? 'danmaku' : 'captions'), commentIcon: site.commentLabel === 'Danmaku' ? 'comments' : 'captions',
     captions: () => site.captions(player),
     layers: () => list(player, site.commentLayers).filter(node => !node.parentElement?.closest(site.commentLayers)),
     episodes: () => site.episodes(player),
@@ -169,10 +169,10 @@ export function installPlayer(site) {
     }
     player?.toggleAttribute('data-mm-theater', active);
     root.toggleAttribute('data-mm-theater-page', active);
-    const next = original ? tr('Player controls') : active ? tr('Show page') : tr('Theater');
+    const next = original ? tr('playerControls') : active ? tr('showPage') : tr('theater');
     if (toggle.textContent !== next) toggle.textContent = next;
     toggle.setAttribute('aria-pressed', String(active));
-    toggle.setAttribute('aria-label', original ? tr('Use player controls') : active ? tr('Show video page') : tr('Expand player'));
+    toggle.setAttribute('aria-label', original ? tr('usePlayerControls') : active ? tr('showVideoPage') : tr('expandPlayer'));
     controls?.update();
   }
   const theater = {

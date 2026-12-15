@@ -97,7 +97,7 @@ export function useIdleControls(playingTitle: string | null | undefined) {
 }
 
 import { PlayerIcon as Icon } from './icon';
-import { boostCycle, rateLabel, skipButton, skipSeconds, transportView } from '@mediamanager/plugin-sdk/player-osd';
+import { boostCycle, holdDelay, rateLabel, skipButton, skipSeconds, transportView } from '@mediamanager/host-core/player-osd';
 import 'virtual:player-feedback.css';
 export { Icon } from './icon';
 
@@ -218,7 +218,7 @@ function useTransportKeys({ state, settings, levels, mediaId, video, chapters, o
         consume();
         if (event.repeat || space.current) return;
         if (paused || ended || levels?.read().rate === undefined) onToggle();
-        else space.current = { timer: window.setTimeout(() => held(), 400) };
+        else space.current = { timer: window.setTimeout(() => held(), holdDelay) };
         return;
       case 'k':
       case 'mediaplaypause':
