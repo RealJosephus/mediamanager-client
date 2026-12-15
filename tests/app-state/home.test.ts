@@ -211,8 +211,9 @@ test('new episodes use the air date across servers and libraries while an explic
   assert.equal(homeRows([a], a, false).length, 2);
   const views = [a, b].map(owner => ({ ...owner, view: owner.model.library.views[0]! }));
   const route = { type: 'category', kind: 'series' } as const;
-  assert.deepEqual(libraryTabs(views), ['episodes', 'series', 'favorites']);
-  assert.equal(catalogLanding(route, views), 'episodes');
+  assert.deepEqual(libraryTabs(views), ['series', 'favorites']);
+  assert.equal(catalogLanding(route, views), 'series');
+  assert.equal(catalogLanding({ type: 'library', viewId: '0', slotId: 'a', tab: 'episodes' }, views), 'series');
   views[0]!.view = { ...views[0]!.view, landingConfigured: true, defaultLandingTab: 'series' };
   assert.equal(catalogLanding(route, views), 'series');
   assert.equal(catalogLanding({ type: 'library', viewId: '0', slotId: 'a', tab: 'favorites' }, views), 'favorites');

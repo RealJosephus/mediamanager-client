@@ -94,20 +94,16 @@ export function normalizedTab(tab: SourceLibraryTab, kind: SourceLibraryKind) {
 }
 export function libraryTabs(views: readonly CatalogView[]) {
   const tabs = [...new Set(views.flatMap(({ view }) => view.tabs.map(tab => normalizedTab(tab, view.kind))))];
-  if (tabs.includes('episodes') && views.every(({ view }) => view.kind === 'series' && view.tabs.includes('episodes'))) {
-    tabs.splice(tabs.indexOf('episodes'), 1);
-    tabs.splice(views[0]!.view.landingConfigured ? 1 : 0, 0, 'episodes');
-  }
+  if (views.every(({ view }) => view.kind === 'series') && tabs.length > 1) return tabs.filter(tab => tab !== 'episodes');
   return tabs;
 }
 
 export function catalogLanding(route: CatalogRoute, views: readonly CatalogView[], tabs = libraryTabs(views)) {
   const view = views[0]?.view;
   if (!view) return;
-  if (route.type === 'library' && route.tab) return normalizedTab(route.tab, view.kind);
-  if (view.kind === 'series' && !view.landingConfigured && view.defaultLandingTab === 'episodes' && tabs.includes('series')
-    && (tabs[0] !== 'episodes' || route.type === 'library' && (route.parentId || route.filters))) return 'series';
-  return normalizedTab(view.defaultLandingTab, view.kind);
+  const landing = normalizedTab(route.type === 'library' && route.tab || view.defaultLandingTab, view.kind);
+  if (view.kind === 'series' && landing === 'episodes' && !tabs.includes(landing)) return tabs.includes('series') ? 'series' : tabs[0];
+  return landing;
 }
 
 export function useCatalogOrder(route: CatalogRoute, views: readonly CatalogView[], orders: LibraryHome['orders']) {
@@ -117,7 +113,7 @@ export function useCatalogOrder(route: CatalogRoute, views: readonly CatalogView
   const [choices, set] = useState<Partial<Record<SourceLibraryTab, { sort: SourceLibrarySort; descending: boolean }>>>({});
   const pref = tab === 'episodes' ? orders.series : tab === 'movies' ? orders.movies : undefined;
   const { sort, descending } = tab && choices[tab] || {
-    sort: pref?.value ?? views[0]?.view.defaultSort ?? 'title', descending: !!pref,
+    sort: tab === 'series' ? 'release' : pref?.value ?? views[0]?.view.defaultSort ?? 'title', descending: tab === 'series' || !!pref,
   };
   function order(next: SourceLibrarySort, down = next === sort ? descending : next !== 'title') {
     if (tab) set(current => ({ ...current, [tab]: { sort: next, descending: down } }));
