@@ -94,7 +94,7 @@
   "certificateInvalid": "無法驗證伺服器身分。",
   "certificateRisk": "如繼續，密碼或個人資料可能被他人截取。",
   "certificateServerScope": "只允許此伺服器的這張憑證，結束應用程式後失效。",
-  "certificateBrowserScope": "在這次瀏覽期間，瀏覽器可能會記住你對此網站的選擇。",
+  "certificateBrowserScope": "這次瀏覽期間，瀏覽器可能會記住此選擇。",
   "certificateFingerprint": "憑證指紋（SHA-256）",
   "certificateContinue": "接受風險並繼續"
 }

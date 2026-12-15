@@ -9,14 +9,23 @@
 }
 .certificate-body { overflow: auto; overscroll-behavior: contain; }
 .certificate-body bdi { font-weight: 600; font-size: 16px; }
-.modal .certificate-body p { margin: 6px 0 0; color: var(--mm-ink); }
+.modal .certificate-body p { margin: 6px 0 0; color: var(--mm-ink); text-wrap: pretty; }
 .modal .certificate-body p + p { font-size: 14px; color: var(--mm-ink-secondary); margin-block-start: 10px; }
 .certificate-body summary { cursor: pointer; font-size: 14px; padding-block: 10px; margin-top: 4px; }
 .certificate-body summary:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px currentColor; border-radius: 8px; }
 .certificate-body code { display: block; font-size: 13px; white-space: normal; user-select: text; }
 .certificate-actions { display: flex; flex-direction: row-reverse; gap: 10px; margin-top: 20px; }
 .modal.certificate-prompt .certificate-actions button {
+  --face-edge: 0px;
   min-height: 44px; height: auto; min-width: 100px; padding: 8px 16px; white-space: normal; font-size: 14px;
+}
+.modal.certificate-prompt .certificate-actions button.primary:hover:enabled { background: var(--mm-btn-primary-hover); }
+.modal.certificate-prompt .certificate-actions:has(.secondary:focus-visible) .primary {
+  color: var(--mm-ink); background: var(--mm-surface-2);
+}
+.modal.certificate-prompt .certificate-actions button:focus-visible {
+  box-shadow: none; outline: 2px solid transparent; outline-offset: -2px;
+  color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg);
 }
 @media (max-width: 440px) {
   .certificate-actions { flex-direction: column; gap: 8px; }

@@ -29,7 +29,7 @@ export function CertificatePrompt({ challenge, answer }: {
     <h2><span className="certificate-warning"><Icon name="warning" size={22} /></span>{title}</h2>
     <div className="certificate-body">
       <bdi dir="ltr">{challenge.host}</bdi>
-      <p>{t(reasons[challenge.reason] ?? reasons.invalid)} {t('workspace:certificateRisk')}</p>
+      <p>{t(reasons[challenge.reason] ?? reasons.invalid)}<br />{t('workspace:certificateRisk')}</p>
       <p>{t(challenge.fingerprint ? 'workspace:certificateServerScope' : 'workspace:certificateBrowserScope')}</p>
       {challenge.fingerprint && <details>
         <summary>{t('workspace:certificateFingerprint')}</summary>
