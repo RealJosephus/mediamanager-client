@@ -292,10 +292,10 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       {search && <form className="catalog-search" role="search" onSubmit={event => {
         event.preventDefault(); if (!composing.current) submit(draft);
       }}>
-        <LibrarySearchFields ref={input} value={draft} label={t('catalog:query')}
+        <LibrarySearchFields ref={input} value={draft} label={t('catalog:query')} placeholder={compact ? t('library:search') : undefined}
           onCompositionStart={() => { composing.current = true; clearTimeout(timer.current); }}
           onCompositionEnd={event => { composing.current = false; update(event.currentTarget.value); }}
-          onChange={event => update(event.target.value)} />
+          onChange={update} />
       </form>}
       {search && !link && groups.length > 0 && <SearchTypeFilter groups={groups} excluded={excluded} onChange={exclude} />}
     </div>
@@ -372,7 +372,10 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         <strong>{t(term ? 'home:noResults' : 'catalog:searchPrompt')}</strong>
         {term && <span>{t(term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint)
           ? 'catalog:shortTerm' : 'catalog:searchHint')}</span>}
-      </div> : <p role="status">{t(!search ? 'home:empty' : !scope.selected.length ? 'catalog:selectSources' : 'catalog:noSource')}</p>)}
+      </div> : search ? <div className="search-empty" role="status">
+        <Icon name="layers" size={32} />
+        <strong>{t(!scope.selected.length ? 'catalog:selectSources' : 'catalog:noSource')}</strong>
+      </div> : <p role="status">{t('home:empty')}</p>)}
     {pages.failed.map(target => <div role="alert" key={target.id} className="catalog-notice">
       {t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
       <button className="secondary" onClick={() => pages.retry(target)}>{t('common:retry')}</button>

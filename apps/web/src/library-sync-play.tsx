@@ -91,7 +91,7 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
       {view.moreQueue && <button className="secondary" onClick={view.showMoreQueue}>{t('library:groupMoreQueue')}</button>}
       {seed && <button onClick={() => view.add(seed)}>{t('library:groupAdd', { name: seed.title })}</button>}
       <form className="library-search" onSubmit={event => { event.preventDefault(); void view.search(); }}>
-        <LibrarySearchFields label={t('library:groupSearch')} value={view.term} onChange={event => view.setTerm(event.target.value)}
+        <LibrarySearchFields label={t('library:groupSearch')} value={view.term} onChange={view.setTerm}
           submitDisabled={view.searching || !view.term.trim()} />
       </form>
       {view.show && <button className="secondary" onClick={view.backToResults}><Icon name="back" />{t('library:groupResults')}</button>}

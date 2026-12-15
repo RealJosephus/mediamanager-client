@@ -2399,6 +2399,17 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   assert.ok(await page.getByRole('searchbox').evaluate(node => node.matches(':focus') &&
     node.selectionStart === 0 && node.selectionEnd === node.value.length && node.value === 'North'));
   assert.deepEqual(await page.locator('.home-bar nav [aria-current=page]').allTextContents(), ['Search']);
+  const query = page.getByRole('searchbox');
+  await query.press('Escape');
+  assert.equal(await query.inputValue(), '');
+  assert.ok(await query.evaluate(node => node.matches(':focus')));
+  const width = (await query.boundingBox()).width;
+  await query.fill('North');
+  assert.equal((await query.boundingBox()).width, width);
+  await query.press('Control+k');
+  assert.ok(await query.evaluate(node => node.selectionStart === 0 && node.selectionEnd === node.value.length));
+  await page.locator('.catalog-search .search-clear').click();
+  assert.ok(await query.evaluate(node => node.matches(':focus') && !node.value));
 });
 
 test('a folder breadcrumb returns to the selected ancestor and removes deeper pages from Back', { timeout: 60000 }, async t => {

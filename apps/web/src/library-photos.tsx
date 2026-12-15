@@ -44,7 +44,7 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
         choices={accountChoices(slots)} onChange={choose} />}
     </LibraryHeading>
     <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); gallery.setSearch(draft.trim()); }}>
-      <LibrarySearchFields value={draft} onChange={event => setDraft(event.target.value)} />
+      <LibrarySearchFields value={draft} onChange={setDraft} />
     </form>
     {gallery.loading && <p role="status">{t('library:loading')}</p>}
     {gallery.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={gallery.retry}>{t('common:retry')}</button></p>}

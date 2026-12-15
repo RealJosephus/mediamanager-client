@@ -87,7 +87,7 @@ export function DiscoveryHome({ orders, ...props }: Omit<Browse, 'order'> & {
   const t = useMessages(), period = usePreference(props.source, 'trending_window', 'day');
   return <>
     <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); search(draft.trim()); }}>
-      <LibrarySearchFields value={draft} onChange={event => { setDraft(event.target.value); if (!event.target.value) search(''); }} />
+      <LibrarySearchFields value={draft} onChange={value => { setDraft(value); if (!value) search(''); }} />
     </form>
     {!query && period.loaded && <DiscoveryRow {...props} domain="trending" order={period.value} query="">
       <nav className="catalog-tabs trend-window" aria-label={t('catalog:trending')}>

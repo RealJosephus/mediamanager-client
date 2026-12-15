@@ -1135,10 +1135,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </div>}
       {!standaloneDiscovery && section !== 'books' && <CatalogTabs selected={section} label={t('home:library')}>{videoSections}</CatalogTabs>}
       {section === 'movies' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseMovies(draft.trim(), 0, false); }}>
-        <LibrarySearchFields label={t('library:searchMovies')} submitDisabled={busy} value={draft} onChange={event => setDraft(event.target.value)} />
+        <LibrarySearchFields label={t('library:searchMovies')} submitDisabled={busy} value={draft} onChange={setDraft} />
       </form>}
       {section === 'shows' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseShows(seriesDraft.trim(), 0); }}>
-        <LibrarySearchFields label={t('library:searchShows')} submitDisabled={busy} value={seriesDraft} onChange={event => setSeriesDraft(event.target.value)} />
+        <LibrarySearchFields label={t('library:searchShows')} submitDisabled={busy} value={seriesDraft} onChange={setSeriesDraft} />
       </form>}
       {discovery && (section === 'movies' && !search || section === 'shows' && !seriesSearch) &&
         <DiscoveryOrder order={(section === 'movies' ? discoveryOrder : seriesOrder).value} busy={busy} select={order => {
@@ -1153,7 +1153,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <form className="library-search" role="search" onSubmit={event => {
           event.preventDefault(); browseBooks(bookDraft.trim(), 0, bookPage.slotId);
         }}>
-          <LibrarySearchFields label={t('library:searchBooks')} submitDisabled={busy} value={bookDraft} onChange={event => setBookDraft(event.target.value)} />
+          <LibrarySearchFields label={t('library:searchBooks')} submitDisabled={busy} value={bookDraft} onChange={setBookDraft} />
         </form>
         {bookPage.entries.length ? <DiscoveryGrid>{bookPage.entries.map(entry => <li key={entry.id}>
           <button className="mm-discovery-card" disabled={busy} onClick={event => {

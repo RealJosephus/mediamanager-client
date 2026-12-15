@@ -711,15 +711,13 @@ dialog.catalog-filter-modal[open] {
   .episode-caption bdi:first-child { font-size: 12px; color: var(--mm-ink-secondary); }
   .media-card:has(.card-actions) .episode-caption { padding-inline-end: 32px; }
 }
-.catalog-heading[data-search] { justify-content: flex-start; flex-wrap: nowrap; gap: var(--mm-space-xs); }
+.catalog-heading[data-search] { justify-content: flex-start; flex-wrap: nowrap; gap: var(--mm-space-sm); }
 .catalog-heading[data-search] h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.catalog-heading[data-search] > button:first-child { margin-inline-start: calc(-1 * var(--mm-space-sm)); }
-.catalog-heading .catalog-search { margin: 0; min-width: 0; max-width: 720px; flex: 1; }
-.catalog-heading .search-type-trigger { margin-inline-start: var(--mm-space-xs); }
+.catalog-heading .catalog-search { margin: 0; min-width: 0; flex: 1; }
 .scope-adjust, .catalog-heading .search-type-trigger {
   --face-edge: var(--control-edge);
   display: inline-flex; flex: none; gap: 6px; align-items: center; justify-content: center;
-  min-height: var(--control-height); padding: var(--mm-space-xs) var(--mm-space-md); white-space: nowrap;
+  min-width: 0; min-height: var(--control-height); padding: var(--mm-space-xs) var(--mm-space-md); white-space: nowrap;
   border: 0; border-block: var(--face-edge) solid transparent; background-clip: padding-box;
   border-radius: var(--control-radius) / calc(var(--control-radius) + var(--face-edge));
   background-color: var(--mm-surface-1); color: var(--mm-ink-secondary);
@@ -727,10 +725,12 @@ dialog.catalog-filter-modal[open] {
   transition: background-color var(--mm-motion-press), color var(--mm-motion-press);
 }
 .scope-adjust { margin-inline-start: auto; }
-@media (min-width: 760px) {
-  .scope-adjust > svg { order: 0; }
+@media (min-width: 600px) {
+  .scope-adjust, .catalog-heading .search-type-trigger { width: 10rem; }
+  :is(.scope-adjust, .search-type-trigger) svg { flex: none; }
   .scope-adjust[data-label]::before { content: attr(data-label); order: 1; }
-  .scope-adjust > bdi { order: 2; opacity: .82; }
+  .scope-adjust[data-label]::before, .search-type-trigger span { overflow: hidden; text-overflow: ellipsis; }
+  :is(.scope-adjust, .search-type-trigger) > bdi { order: 2; margin-inline-start: auto; opacity: .82; }
 }
 :is(.scope-adjust, .search-type-trigger) bdi { font-size: 13px; font-variant-numeric: tabular-nums; }
 :is(.scope-adjust, .search-type-trigger):is(:active, [aria-expanded=true]) {
@@ -804,17 +804,24 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
 @media (max-width: 599px) {
   .search-type-trigger span { display: none; }
   .scope-adjust, .catalog-heading .search-type-trigger { min-width: 60px; padding-inline: 6px; }
-  .scope-adjust { margin-inline-start: auto; }
   .scope-chips > button { padding-inline: var(--mm-space-sm); }
+}
+@media (max-width: 479px) {
+  /* Live results update as you type. Share the trailing slot and keep Enter to submit. */
+  .catalog-search .search-clear + .search-submit { display: none; }
+}
+@media (max-width: 359px) {
+  .scope-row, .scope-chips { gap: var(--mm-space-xs); }
+  .scope-chips > button { padding-inline: 6px; font-size: 13px; }
 }
 .catalog-view > .catalog-tabs { margin-block-end: var(--mm-space-sm); }
 .media-card[data-result=mixed] :is(.card-art, .card-shortcuts) { aspect-ratio: 4 / 3; }
 .media-card[data-result=mixed] .card-art img:not(.card-backdrop) { object-fit: contain; }
 .card-art .card-backdrop { filter: blur(14px) brightness(.46); scale: 1.24; }
 .catalog-view > .library-nav:has(h2) { margin-block: 4px 8px; }
-.catalog-view .search-empty {
+.catalog-view .search-empty[role=status] {
   display: grid; gap: var(--mm-space-sm); justify-items: center; text-align: center;
-  margin: clamp(32px, 12vh, 128px) auto; color: var(--mm-ink-secondary); font-size: 14px;
+  margin: clamp(24px, 12vh, 128px) auto; color: var(--mm-ink-secondary); font-size: 14px; text-wrap: balance;
 }
 .search-empty strong { color: var(--mm-ink); font-size: 17px; font-weight: 500; }
 .search-empty svg { margin-block-end: var(--mm-space-sm); }

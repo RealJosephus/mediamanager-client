@@ -103,7 +103,7 @@ function MusicCatalog({ library, lists }: { lists: ReturnType<typeof useListNavi
     {!route.album && !library.queueView && <form className="library-search" role="search" onSubmit={event => {
       event.preventDefault(); library.search();
     }}>
-      <LibrarySearchFields value={library.draft} onChange={event => library.setDraft(event.target.value)} />
+      <LibrarySearchFields value={library.draft} onChange={library.setDraft} />
     </form>}
     {library.visibleTracks.length > 0 && <div className="library-detail-actions">
       {library.discs.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:musicDiscs')} value={String(library.discNumber ?? 'all')}
