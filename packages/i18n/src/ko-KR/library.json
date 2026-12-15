@@ -420,5 +420,14 @@
   "backToDetails": "상세 정보로 돌아가기",
   "switchVersion": "버전 전환",
   "diagnosticDetails": "진단 세부 정보",
-  "copyDiagnostics": "진단 정보 복사"
+  "copyDiagnostics": "진단 정보 복사",
+  "shuffleBrowse": "셔플",
+  "scanLibraryFiles": "라이브러리 파일 스캔",
+  "refreshMetadata": "메타데이터 새로 고침",
+  "refreshMode": "새로 고침 모드",
+  "refreshModeScan": "새 파일 및 업데이트된 파일 스캔",
+  "refreshModeMissing": "누락된 메타데이터 검색",
+  "refreshModeAll": "모든 메타데이터 바꾸기",
+  "replaceExistingImages": "기존 이미지 바꾸기",
+  "customizeLibraries": "라이브러리 표시 설정"
 }

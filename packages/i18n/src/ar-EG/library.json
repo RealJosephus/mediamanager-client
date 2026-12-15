@@ -420,5 +420,14 @@
   "backToDetails": "العودة إلى التفاصيل",
   "switchVersion": "تبديل الإصدار",
   "diagnosticDetails": "تفاصيل التشخيص",
-  "copyDiagnostics": "نسخ التشخيص"
+  "copyDiagnostics": "نسخ التشخيص",
+  "shuffleBrowse": "عشوائي",
+  "scanLibraryFiles": "فحص ملفات المكتبة",
+  "refreshMetadata": "تحديث البيانات الوصفية",
+  "refreshMode": "وضع التحديث",
+  "refreshModeScan": "البحث عن الملفات الجديدة والمحدثة",
+  "refreshModeMissing": "البحث عن البيانات الوصفية المفقودة",
+  "refreshModeAll": "استبدال جميع البيانات الوصفية",
+  "replaceExistingImages": "استبدال الصور الحالية",
+  "customizeLibraries": "إعدادات المكتبة"
 }

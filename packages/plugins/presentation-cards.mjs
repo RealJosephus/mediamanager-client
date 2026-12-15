@@ -106,8 +106,8 @@ export function image(root, id, type, tag, width) {
   return url.href;
 }
 
-/** @param {Row} row @param {Row} config @param {Row} prefs @param {boolean} variant @param {URL | string} root @returns {View | undefined} */
-export function libraryView(row, config, prefs, variant, root) {
+/** @param {Row} row @param {Row} config @param {Row} prefs @param {boolean} variant @param {URL | string} root @param {boolean} [admin] @returns {View | undefined} */
+export function libraryView(row, config, prefs, variant, root, admin = false) {
   const id = checkedId(row.Id);
   if (typeof row.Name !== 'string') throw new Error('response');
   const kind = (Object.hasOwn(libraries, row.CollectionType) && libraries[row.CollectionType]) || 'mixed';
@@ -131,6 +131,8 @@ export function libraryView(row, config, prefs, variant, root) {
     canSetLanding: variant || kind !== 'music-videos', canFilterHdr: variant,
     canHide: variant || row.Type === 'Channel' || ['collections', 'playlists'].includes(kind),
     canGroup: !variant && ['movies', 'series', 'mixed'].includes(kind), grouped: included(row, config.GroupedFolders),
+    canRefresh: admin && kind !== 'live-tv' && (!variant || kind !== 'collections'),
+    canScan: admin && kind !== 'live-tv' && (!variant || !['collections', 'playlists'].includes(kind)),
     hidden: included(row, config.MyMediaExcludes) };
 }
 

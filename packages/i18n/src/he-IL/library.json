@@ -420,5 +420,14 @@
   "backToDetails": "חזרה לפרטים",
   "switchVersion": "החלפת גרסה",
   "diagnosticDetails": "פרטי אבחון",
-  "copyDiagnostics": "העתקת אבחון"
+  "copyDiagnostics": "העתקת אבחון",
+  "shuffleBrowse": "אקראי",
+  "scanLibraryFiles": "סריקת קובצי ספרייה",
+  "refreshMetadata": "רענון מטא־נתונים",
+  "refreshMode": "מצב רענון",
+  "refreshModeScan": "סריקת קבצים חדשים ומעודכנים",
+  "refreshModeMissing": "חיפוש מטא־נתונים חסרים",
+  "refreshModeAll": "החלפת כל המטא־נתונים",
+  "replaceExistingImages": "החלפת תמונות קיימות",
+  "customizeLibraries": "הגדרות ספרייה"
 }

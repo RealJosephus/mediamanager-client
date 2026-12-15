@@ -420,5 +420,14 @@
   "backToDetails": "詳細に戻る",
   "switchVersion": "バージョンを切り替え",
   "diagnosticDetails": "診断の詳細",
-  "copyDiagnostics": "診断情報をコピー"
+  "copyDiagnostics": "診断情報をコピー",
+  "shuffleBrowse": "シャッフル",
+  "scanLibraryFiles": "ライブラリファイルをスキャン",
+  "refreshMetadata": "メタデータを更新",
+  "refreshMode": "更新モード",
+  "refreshModeScan": "新しいファイルと更新されたファイルをスキャン",
+  "refreshModeMissing": "不足しているメタデータを検索",
+  "refreshModeAll": "すべてのメタデータを置換",
+  "replaceExistingImages": "既存の画像を置換",
+  "customizeLibraries": "ライブラリ表示設定"
 }

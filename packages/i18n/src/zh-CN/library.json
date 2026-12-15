@@ -420,5 +420,14 @@
   "backToDetails": "返回详情",
   "switchVersion": "切换版本",
   "diagnosticDetails": "诊断详情",
-  "copyDiagnostics": "复制诊断信息"
+  "copyDiagnostics": "复制诊断信息",
+  "shuffleBrowse": "随机浏览",
+  "scanLibraryFiles": "扫描媒体库文件",
+  "refreshMetadata": "刷新元数据",
+  "refreshMode": "刷新模式",
+  "refreshModeScan": "扫描新文件和已更新的文件",
+  "refreshModeMissing": "搜索缺失的元数据",
+  "refreshModeAll": "替换所有元数据",
+  "replaceExistingImages": "替换现有图片",
+  "customizeLibraries": "媒体库显示设置"
 }

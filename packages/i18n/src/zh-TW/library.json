@@ -420,5 +420,14 @@
   "backToDetails": "返回詳情",
   "switchVersion": "切換版本",
   "diagnosticDetails": "診斷詳情",
-  "copyDiagnostics": "複製診斷資訊"
+  "copyDiagnostics": "複製診斷資訊",
+  "shuffleBrowse": "隨機瀏覽",
+  "scanLibraryFiles": "掃描媒體庫檔案",
+  "refreshMetadata": "重新整理中繼資料",
+  "refreshMode": "重新整理模式",
+  "refreshModeScan": "掃描新增與已更新的檔案",
+  "refreshModeMissing": "搜尋缺少的中繼資料",
+  "refreshModeAll": "取代所有中繼資料",
+  "replaceExistingImages": "取代現有圖片",
+  "customizeLibraries": "媒體庫顯示設定"
 }

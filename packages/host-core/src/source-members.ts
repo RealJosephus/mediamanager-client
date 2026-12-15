@@ -10,7 +10,7 @@ export const sourceMembers = {
   playlistDirectory: 'method', mediaList: 'method', editPlaylist: 'method',
   searchCatalog: 'method', recordSearch: 'method',
   presentation: 'method', fetchPage: 'method', libraryPage: 'method', homeEditor: 'method',
-  editHome: 'method', updatePresentation: 'method', setPlayed: 'method', hideFromResume: 'method',
+  editHome: 'method', updatePresentation: 'method', refreshItem: 'method', setPlayed: 'method', hideFromResume: 'method',
   approveDeviceSignIn: 'method', browseMovies: 'method', browseSeries: 'method', browseTrending: 'method', catalogDetails: 'method', seriesSeasons: 'method',
   seasonEpisodes: 'method', nextUp: 'method', details: 'method', videoExtras: 'method', prepare: 'method', selectQuality: 'method', refreshStream: 'method', renewMatroskaWindows: 'method',
   matroskaProxyBase: 'method',

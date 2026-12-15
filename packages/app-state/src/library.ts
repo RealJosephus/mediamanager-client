@@ -24,7 +24,7 @@ import {
 } from '@mediamanager/plugin-sdk';
 import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
 import { searchGroupStore } from './search-scope.ts';
-import type { SourcePlaylistEdit, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest } from '@mediamanager/plugin-sdk';
+import type { SourceItemRefreshRequest, SourcePlaylistEdit, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest } from '@mediamanager/plugin-sdk';
 import type { SourceRecordingEdit, SourceRecordingScheduleRequest } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
@@ -1059,6 +1059,11 @@ export function createLibraryHub(
       const session = requirePlayable(slotId).session;
       if (!session.updatePresentation) throw new Error('unsupported');
       return session.updatePresentation(revision, patch);
+    },
+    async refreshItem(slotId: string, revision: string, itemId: string, options: SourceItemRefreshRequest) {
+      const session = requirePlayable(slotId).session;
+      if (!session.refreshItem) throw new Error('unsupported');
+      return session.refreshItem(revision, itemId, options);
     },
     async setPlayed(slotId: string, itemId: string, played: boolean) {
       const session = requirePlayable(slotId).session;

@@ -3,16 +3,17 @@ import { RetainedPage } from './retained-page';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { cardKey, homeSectionTitle, homeSlots, mediaCategories, useSearchLibrary, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
+import { moved } from '@mediamanager/app-state/home-editor';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { tileColumns, breakpoints, type IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceHomeView, SourceLibraryKind } from '@mediamanager/plugin-sdk';
+import type { SourceHomeView, SourceLibraryKind, SourceLibrarySort, SourceLibraryTab } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, artwork, shapeOf, type CatalogActions } from './catalog-card';
 import { CatalogRail } from './catalog-rail';
 import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from './library-catalog';
 import { folderPath, type CategoryRoute } from '@mediamanager/app-state/catalog';
-import { HomeSettings } from './home-settings';
+import { HomeSettings, type HomeSettingsPanel } from './home-settings';
 import { Icon } from './icon';
 import { AnchoredPopover, ChoiceMenu } from './selection-controls';
 import type { ConnectionSlot } from './library-source';
@@ -184,7 +185,8 @@ export function LibraryHomeScreen(props: Props) {
   const { home, active, merged, spaces, files, tools, live, source, sources } = props;
   const t = useMessages();
   const sourcesLabel = t('library:sources') + ' (' + props.count + ')';
-  const [drawer, showDrawer] = useState(false), [settings, edit] = useState(false);
+  const [drawer, showDrawer] = useState(false);
+  const [settings, edit] = useState<{ slotId?: string; panel?: HomeSettingsPanel }>();
   const [photo, viewPhoto] = useState<{ entry: CatalogCard; row: Element | null }>();
   // Keep the forward pages in memory only for the current access scope. Browser
   // history never receives a route, a search term or a connection identifier.
@@ -259,13 +261,54 @@ export function LibraryHomeScreen(props: Props) {
     props.onHome();
     setPath([route]);
   }
-  function openView(view: CatalogView) {
-    if (view.view.kind === 'live-tv' && live) { showDrawer(false); live(); return; }
-    if (merged) { browse({ type: 'category', kind: view.view.kind, slotId: view.slot.slotId, viewId: view.view.id }); return; }
-    push({ type: 'library', viewId: view.view.id, slotId: view.slot.slotId });
+  function openView(view: CatalogView, options?: { tab?: SourceLibraryTab; sort?: SourceLibrarySort }) {
+    if (view.view.kind === 'live-tv' && live && !options?.tab && !options?.sort) { showDrawer(false); live(); return; }
+    if (merged) {
+      browse({ type: 'category', kind: view.view.kind, slotId: view.slot.slotId, viewId: view.view.id,
+        ...(options?.tab && { tab: options.tab }), ...(options?.sort && { sort: options.sort }) });
+      return;
+    }
+    push({ type: 'library', viewId: view.view.id, slotId: view.slot.slotId,
+      ...(options?.tab && { tab: options.tab }), ...(options?.sort && { sort: options.sort }) });
   }
   const actions: CatalogActions = { ...props, sourceName: home.sourceName, refresh: home.refresh,
-    showSourceBadges: home.sourceBadges.loaded && home.sourceBadges.value === 'true', openCard(entry, action, trigger) {
+    showSourceBadges: home.sourceBadges.loaded && home.sourceBadges.value === 'true',
+    libraryMenu(entry) {
+      if (entry.card.kind !== 'library') return;
+      const account = home.accounts.find(a => a.slot.slotId === entry.slot.slotId);
+      const views = account?.model.library.views ?? [];
+      const index = views.findIndex(v => v.id === entry.card.id);
+      const view = views[index];
+      if (!account || !view) return;
+      const match: CatalogView = { ...account, view };
+      return {
+        view,
+        index,
+        count: views.length,
+        sourceLabel: merged && home.accounts.length > 1 ? home.sourceName(account.slot) : undefined,
+        open: options => openView(match, options),
+        async move(to) {
+          const updated = await source.home.updatePresentation(account.slot.slotId, account.model.revision, {
+            orderedViews: moved(views, index, to).map(v => v.id),
+          });
+          home.replace(account.slot.slotId, updated);
+        },
+        async toggleExcludeFromHome() {
+          const updated = await source.home.updatePresentation(account.slot.slotId, account.model.revision, {
+            excludedViews: views.filter(v => v.id === view.id ? !v.excludeFromHome : v.excludeFromHome).map(v => v.id),
+          });
+          home.replace(account.slot.slotId, updated);
+        },
+        ...(view.canScan && {
+          scan: () => source.home.refreshItem(account.slot.slotId, account.model.revision, view.id, { mode: 'scan' }),
+        }),
+        ...(view.canRefresh && {
+          refresh: options => source.home.refreshItem(account.slot.slotId, account.model.revision, view.id, options),
+        }),
+        customize: () => edit({ slotId: account.slot.slotId, panel: 'libraries' }),
+      };
+    },
+    openCard(entry, action, trigger) {
     if (entry.card.kind === 'photo') { viewPhoto({ entry, row: trigger.closest('.home-strip, .home-body') }); return; }
     if (entry.card.kind === 'library') {
       const match = catalog.views.find(v => v.slot.slotId === entry.slot.slotId && v.view.id === entry.card.id);
@@ -345,7 +388,7 @@ export function LibraryHomeScreen(props: Props) {
     </div>)}
     <div className="home-body" hidden={!active}>
       <RetainedPage active={foreground && (!path.length || sheet)}>
-        <HomeContent key={home.key} home={home} actions={actions} hero={hero.value === 'true'} edit={() => edit(true)}
+        <HomeContent key={home.key} home={home} actions={actions} hero={hero.value === 'true'} edit={() => edit({})}
           open={libraryButton} manage={props.manage} browse={browse} />
       </RetainedPage>
       {sheet ? <CatalogSheet pages={pages} depth={path.length} visible={browsing} covered={!!props.detailOpen}
@@ -357,7 +400,8 @@ export function LibraryHomeScreen(props: Props) {
             if (foreground && i === path.length - 1) setPath(previous => previous.at(-1) === route ? folderPath(previous, next) : previous);
           }} />
       </RetainedPage>)}
-      {settings && home.template && <HomeSettings hero={hero} home={home} source={source} close={() => edit(false)} />}
+      {settings && home.template && <HomeSettings hero={hero} home={home} source={source}
+        initialSlotId={settings.slotId} initialPanel={settings.panel} close={() => edit(undefined)} />}
     </div>
   </div>;
 }

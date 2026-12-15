@@ -64,6 +64,8 @@ export interface SourceLibraryView {
   canFilterHdr?: boolean;
   canHide?: boolean;
   canGroup?: boolean;
+  canRefresh?: boolean;
+  canScan?: boolean;
   hidden?: boolean;
   grouped?: boolean;
 }
@@ -203,6 +205,12 @@ export interface SourcePresentationPatch {
   landing?: Readonly<Record<string, SourceLibraryTab>>;
 }
 
+export type SourceRefreshMode = 'scan' | 'missing' | 'all';
+export interface SourceItemRefreshRequest {
+  mode: SourceRefreshMode;
+  replaceAllImages?: boolean;
+}
+
 /** Only data crosses the source boundary. Page plans and authorization remain in the session that issued the revision. */
 export interface SourcePresentationContract extends SourcePlaylistContract {
   presentation(request: SourcePresentationRequest): Promise<SourcePresentation>;
@@ -213,6 +221,7 @@ export interface SourcePresentationContract extends SourcePlaylistContract {
   homeEditor(revision: string): Promise<SourceHomeEditor>;
   editHome(revision: string, change: SourceHomeEdit): Promise<SourcePresentation>;
   updatePresentation(revision: string, patch: SourcePresentationPatch): Promise<SourcePresentation>;
+  refreshItem?(revision: string, itemId: string, options: SourceItemRefreshRequest): Promise<void>;
   setPlayed(itemId: string, played: boolean): Promise<void>;
   hideFromResume(itemId: string, hide: boolean): Promise<void>;
 }

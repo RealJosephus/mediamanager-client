@@ -6,9 +6,10 @@ import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
 type Folder = { id: string; title: string };
 export type LibraryRoute = {
   type: 'library'; slotId: string; viewId: string; parentId?: string; title?: string; tab?: SourceLibraryTab;
+  sort?: SourceLibrarySort;
   filters?: SourceLibraryRequest['filters']; ancestors?: readonly Folder[]; stay?: boolean;
 };
-export type CategoryRoute = { type: 'category'; kind: SourceLibraryKind; slotId?: string; viewId?: string };
+export type CategoryRoute = { type: 'category'; kind: SourceLibraryKind; slotId?: string; viewId?: string; tab?: SourceLibraryTab; sort?: SourceLibrarySort };
 export type CatalogRoute = { type: 'search' } | CategoryRoute | LibraryRoute;
 export const defaultSearchExclusions: readonly SourceSearchGroup[] = ['seasons', 'episodes'];
 export type CatalogConditions = {
@@ -103,9 +104,10 @@ export function libraryTabs(views: readonly CatalogView[]) {
 export function catalogLanding(route: CatalogRoute, views: readonly CatalogView[], tabs = libraryTabs(views)) {
   const view = views[0]?.view;
   if (!view) return;
-  const landing = normalizedTab(route.type === 'library' && route.tab || view.defaultLandingTab, view.kind);
+  const explicit = (route.type === 'library' || route.type === 'category') ? route.tab : undefined;
+  const landing = normalizedTab(explicit || view.defaultLandingTab, view.kind);
   if (view.kind === 'series' && landing === 'episodes' && !tabs.includes(landing)) return tabs.includes('series') ? 'series' : tabs[0];
-  return landing;
+  return tabs.includes(landing) ? landing : tabs[0];
 }
 
 export function useCatalogOrder(route: CatalogRoute, views: readonly CatalogView[], orders: LibraryHome['orders']) {
@@ -114,9 +116,12 @@ export function useCatalogOrder(route: CatalogRoute, views: readonly CatalogView
   const tab = picked && tabs.includes(picked) ? picked : catalogLanding(route, views, tabs);
   const [choices, set] = useState<Partial<Record<SourceLibraryTab, { sort: SourceLibrarySort; descending: boolean }>>>({});
   const pref = tab === 'episodes' ? orders.series : tab === 'movies' ? orders.movies : undefined;
-  const { sort, descending } = tab && choices[tab] || {
+  const routeSort = !picked && (route.type === 'library' || route.type === 'category') ? route.sort : undefined;
+  const { sort, descending } = tab && choices[tab] || (routeSort ? {
+    sort: routeSort, descending: routeSort !== 'title',
+  } : {
     sort: tab === 'series' ? 'release' : pref?.value ?? views[0]?.view.defaultSort ?? 'title', descending: tab === 'series' || !!pref,
-  };
+  });
   function order(next: SourceLibrarySort, down = next === sort ? descending : next !== 'title') {
     if (tab) set(current => ({ ...current, [tab]: { sort: next, descending: down } }));
   }

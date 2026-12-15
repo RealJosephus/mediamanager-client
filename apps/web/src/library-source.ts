@@ -164,6 +164,7 @@ export function openLibrarySource(host?: LibraryHost) {
       homeEditor: (...args) => call('homeEditor', ...args),
       editHome: (...args) => call('editHome', ...args),
       updatePresentation: (...args) => call('updatePresentation', ...args),
+      refreshItem: (...args) => call('refreshItem', ...args),
       setPlayed: (...args) => call('setPlayed', ...args),
       setFavorite: (...args) => call('setFavorite', ...args),
       hideFromResume: (...args) => call('hideFromResume', ...args),

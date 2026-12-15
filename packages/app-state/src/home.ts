@@ -11,7 +11,7 @@ import { sourceBadge, sourceNames, type SourceName } from './accounts.ts';
 
 type Hub = ReturnType<typeof createLibraryHub>;
 export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'homeEditor'
-  | 'editHome' | 'updatePresentation' | 'setPlayed' | 'hideFromResume' | 'setFavorite'>;
+  | 'editHome' | 'updatePresentation' | 'refreshItem' | 'setPlayed' | 'hideFromResume' | 'setFavorite'>;
 export type ConnectionOverview = Awaited<ReturnType<Hub['connectionOverview']>>;
 
 export interface AccountHome {

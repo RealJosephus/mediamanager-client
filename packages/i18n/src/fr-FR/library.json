@@ -420,5 +420,14 @@
   "backToDetails": "Retour aux détails",
   "switchVersion": "Changer de version",
   "diagnosticDetails": "Détails du diagnostic",
-  "copyDiagnostics": "Copier le diagnostic"
+  "copyDiagnostics": "Copier le diagnostic",
+  "shuffleBrowse": "Lecture aléatoire",
+  "scanLibraryFiles": "Analyser les fichiers de la médiathèque",
+  "refreshMetadata": "Actualiser les métadonnées",
+  "refreshMode": "Mode d’actualisation",
+  "refreshModeScan": "Rechercher les fichiers nouveaux et modifiés",
+  "refreshModeMissing": "Rechercher les métadonnées manquantes",
+  "refreshModeAll": "Remplacer toutes les métadonnées",
+  "replaceExistingImages": "Remplacer les images existantes",
+  "customizeLibraries": "Paramètres de la médiathèque"
 }

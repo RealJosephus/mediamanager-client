@@ -71,10 +71,10 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const data = record(await get(dictionary ? dictionaryPath : displayPath));
     return { data, prefs: dictionary ? data : record(data.CustomPrefs ?? {}) };
   }
-  /** @param {Row[]} sources @param {Row} config @param {Row} prefs @param {boolean} hidden */
-  function mapViews(sources, config, prefs, hidden) {
+  /** @param {Row[]} sources @param {Row} config @param {Row} prefs @param {boolean} hidden @param {boolean} admin */
+  function mapViews(sources, config, prefs, hidden, admin) {
     return sources.flatMap(source => {
-      const view = libraryView(source, config, prefs, variant, root);
+      const view = libraryView(source, config, prefs, variant, root, admin);
       return view && (hidden || !view.hidden) ? [view] : [];
     });
   }
@@ -92,8 +92,9 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       readDisplay(dictionary),
       server ? get(homePath + '?' + new URLSearchParams({ displayMode: options.television ? 'tv' : 'mobile,desktop' })).then(list) : [],
     ]);
-    const views = mapViews(sources, config, prefs, false);
-    const live = policy.EnableLiveTvAccess !== false || policy.IsAdministrator === true;
+    const admin = policy.IsAdministrator === true;
+    const views = mapViews(sources, config, prefs, false, admin);
+    const live = policy.EnableLiveTvAccess !== false || admin;
     const plan = homePlan({ server, sources, views, variant, options, dynamicRows, prefs, live, excludes: config.LatestItemsExcludes });
     const settings = readSettings(config, prefs, variant, options.locale);
     if (variant || deviceStorage) {
@@ -183,7 +184,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const homeEditor = async revision => {
     const state = check(revision);
     const [sources, raw] = await Promise.all([getViews(true), state.server ? get(homePath + '?isEditMode=true').then(list) : []]);
-    const views = mapViews(sources, state.config, state.prefs, true);
+    const views = mapViews(sources, state.config, state.prefs, true, state.policy.IsAdministrator === true);
     const fixed = fixedBlocks(state.prefs, variant);
     const unsafe = raw.some(row => !validId(row.Id)) || new Set(raw.map(row => row.Id)).size !== raw.length;
     const blocks = state.server ? raw.map((row, i) => serverBlock(validId(row.Id) ? row : { ...row, Id: 'invalid-' + i }, sources))
@@ -280,6 +281,22 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     return refreshed;
   };
 
+  /** @type {NonNullable<Contract['refreshItem']>} */
+  const refreshItem = async (revision, itemId, options) => {
+    const state = check(revision);
+    if (state.policy.IsAdministrator !== true) throw new Error('forbidden');
+    const mode = options?.mode === 'scan' ? 'Default' : 'FullRefresh';
+    const replaceMetadata = options?.mode === 'all';
+    const replaceImages = mode === 'FullRefresh' && options?.replaceAllImages === true;
+    const params = new URLSearchParams({
+      Recursive: 'true',
+      ImageRefreshMode: mode,
+      MetadataRefreshMode: mode,
+      ReplaceAllImages: String(replaceImages),
+      ReplaceAllMetadata: String(replaceMetadata),
+    });
+    await request('Items/' + encodeURIComponent(checkedId(itemId)) + '/Refresh?' + params, { method: 'POST' });
+  };
   /** @type {Contract['setPlayed']} */
   const setPlayed = async (itemId, played) => {
     const path = accountPath + '/PlayedItems/' + encodeURIComponent(checkedId(itemId));
@@ -289,5 +306,5 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const hideFromResume = async (itemId, hide) => {
     await request(accountPath + '/Items/' + encodeURIComponent(checkedId(itemId)) + '/HideFromResume?Hide=' + String(hide), { method: 'POST' });
   };
-  return { ...playlistMethods({ root, userId, request, variant, check }), presentation, fetchPage, libraryPage, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, setPlayed, ...variant ? { hideFromResume } : {} };
+  return { ...playlistMethods({ root, userId, request, variant, check }), presentation, fetchPage, libraryPage, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed, ...variant ? { hideFromResume } : {} };
 }

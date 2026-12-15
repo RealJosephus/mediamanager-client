@@ -11,17 +11,19 @@ import { IconButton, LibraryHeading } from './library-heading';
 import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 import type { openLibrarySource } from './library-source';
 
+export type HomeSettingsPanel = 'sections' | 'libraries' | 'display';
 type Props = { home: LibraryHome; source: ReturnType<typeof openLibrarySource>;
-  hero: ReturnType<typeof usePreference<'hero_enabled'>>; close(): void };
+  hero: ReturnType<typeof usePreference<'hero_enabled'>>; initialSlotId?: string; initialPanel?: HomeSettingsPanel; close(): void };
 type Editor = ReturnType<typeof useHomeEditor>;
-type Panel = 'sections' | 'libraries' | 'display';
+type Panel = HomeSettingsPanel;
 
 export function HomeSettings(props: Props) {
   const { home, source, hero, close } = props, t = useMessages();
   const local = useVideoPreferences(source, false);
-  const [selected, select] = useState(home.template!.slot.slotId);
+  const [selected, select] = useState(() => props.initialSlotId && home.accounts.some(item => item.slot.slotId === props.initialSlotId)
+    ? props.initialSlotId : home.template!.slot.slotId);
   const account = home.accounts.find(item => item.slot.slotId === selected) ?? home.template!;
-  const [panel, setPanel] = useState<Panel>('sections');
+  const [panel, setPanel] = useState<Panel>(props.initialPanel ?? 'sections');
   const [dirty, setDirty] = useState(false), [discard, setDiscard] = useState<() => void>();
   const controller = useHomeEditor(source.home, home, account);
   const { error, editor, saving, saved } = controller;

@@ -420,5 +420,14 @@
   "backToDetails": "Back to details",
   "switchVersion": "Switch version",
   "diagnosticDetails": "Diagnostic details",
-  "copyDiagnostics": "Copy diagnostics"
+  "copyDiagnostics": "Copy diagnostics",
+  "shuffleBrowse": "Shuffle",
+  "scanLibraryFiles": "Scan library files",
+  "refreshMetadata": "Refresh metadata",
+  "refreshMode": "Refresh mode",
+  "refreshModeScan": "Scan for new and updated files",
+  "refreshModeMissing": "Search for missing metadata",
+  "refreshModeAll": "Replace all metadata",
+  "replaceExistingImages": "Replace existing images",
+  "customizeLibraries": "Library settings"
 }

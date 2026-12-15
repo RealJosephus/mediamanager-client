@@ -420,5 +420,14 @@
   "backToDetails": "Zurück zu den Details",
   "switchVersion": "Version wechseln",
   "diagnosticDetails": "Diagnosedetails",
-  "copyDiagnostics": "Diagnosedaten kopieren"
+  "copyDiagnostics": "Diagnosedaten kopieren",
+  "shuffleBrowse": "Zufallswiedergabe",
+  "scanLibraryFiles": "Bibliotheksdateien scannen",
+  "refreshMetadata": "Metadaten aktualisieren",
+  "refreshMode": "Aktualisierungsmodus",
+  "refreshModeScan": "Nach neuen und aktualisierten Dateien suchen",
+  "refreshModeMissing": "Nach fehlenden Metadaten suchen",
+  "refreshModeAll": "Alle Metadaten ersetzen",
+  "replaceExistingImages": "Vorhandene Bilder ersetzen",
+  "customizeLibraries": "Bibliothekseinstellungen"
 }

@@ -2,21 +2,43 @@ import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playli
 import { accountChoices, type SourceName, type SourceBadge as Badge } from '@mediamanager/app-state/accounts';
 import { cardBadge, cardKey, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
 import { episodeTitle, remainingTime } from '@mediamanager/app-state/video';
-import { sourceBadgeCells } from '@mediamanager/design-tokens';
+import { sourceBadgeCells, type IconName } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceCardShape, SourceHomeView, SourceMediaCard } from '@mediamanager/plugin-sdk';
+import type {
+  SourceCardShape, SourceHomeView, SourceItemRefreshRequest, SourceLibraryKind, SourceLibrarySort,
+  SourceLibraryTab, SourceLibraryView, SourceMediaCard, SourceRefreshMode,
+} from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { FolioSymbol } from './brand';
 import { CardFlag } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { Icon } from './icon';
 import { Modal } from './modal';
-import { AnchoredPopover, ChoiceMenu } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { openLibrarySource } from './library-source';
 
 export type OpenCard = (entry: CatalogCard, action: 'open' | 'series' | 'play' | 'download', trigger: HTMLButtonElement) => void;
+
+export interface LibraryCardMenu {
+  view: SourceLibraryView;
+  index: number;
+  count: number;
+  sourceLabel?: string;
+  open(options?: { tab?: SourceLibraryTab; sort?: SourceLibrarySort }): void;
+  move(to: number): Promise<void>;
+  toggleExcludeFromHome(): Promise<void>;
+  scan?(): Promise<void>;
+  refresh?(options: SourceItemRefreshRequest): Promise<void>;
+  customize(): void;
+}
+
+const libraryKindIcon: Record<SourceLibraryKind, IconName> = {
+  movies: 'film', series: 'tv', music: 'music', books: 'book-open', audiobooks: 'volume', photos: 'photo',
+  'home-videos': 'film', 'music-videos': 'music', collections: 'layers', playlists: 'list-tree', 'live-tv': 'live',
+  folders: 'folder', mixed: 'library',
+};
 
 export interface CatalogActions {
   sourceName: SourceName;
@@ -24,6 +46,7 @@ export interface CatalogActions {
   offline?: { slots: readonly string[]; open(item: import('./offline-media').DownloadItem): void };
   source: ReturnType<typeof openLibrarySource>;
   openCard: OpenCard;
+  libraryMenu?(entry: CatalogCard): LibraryCardMenu | undefined;
   download?: () => void;
   lists?: { available(slotId: string): boolean; add: AddToPlaylist };
   busy: boolean;
@@ -79,7 +102,9 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
 }) {
   const { card, slot } = entry, { source, busy, merged, openCard, preview } = actions;
   const t = useMessages(), trigger = useRef<HTMLButtonElement>(null), moreTrigger = useRef<HTMLButtonElement>(null);
-  const [dialog, setDialog] = useState<'actions' | 'remove'>();
+  const [dialog, setDialog] = useState<'actions' | 'remove' | 'refresh'>();
+  const [refreshMode, setRefreshMode] = useState<SourceRefreshMode>('missing');
+  const [replaceImages, setReplaceImages] = useState(false);
   const [point, setPoint] = useState<{ x: number; y: number }>();
   const press = useRef<{ x: number; y: number; timer: number }>(undefined);
   const held = useRef(false);
@@ -88,11 +113,13 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
   const badge = merged && actions.showSourceBadges && cardBadge(entry, actions.sourceName);
   const [broken, setBroken] = useState<string>();
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
+  const lib = card.kind === 'library' ? actions.libraryMenu?.(entry) : undefined;
   const film = ['episode', 'movie', 'trailer', 'video'].includes(card.kind);
   const downloadable = film && actions.download && slot.capabilities.includes('offlineDownload') && card.canDownload;
-  const addable = actions.lists?.available(slot.slotId) && canAddToList(card);
+  const addable = actions.lists?.available(slot.slotId) && (canAddToList(card)
+    || (!!lib && !['live-tv', 'playlists', 'photos'].includes(lib.view.kind)));
   const canFavorite = card.favorite !== undefined && !card.missing && isPersonalMediaSlot(slot) && card.kind !== 'library';
-  const options = !!entry.musicSources || addable || card.playable || card.seriesId || card.canSetPlayed || canFavorite || card.canHideFromResume || downloadable;
+  const options = !!lib || !!entry.musicSources || addable || card.playable || card.seriesId || card.canSetPlayed || canFavorite || card.canHideFromResume || downloadable;
   const favoriteLabel = t(card.favorite ? 'library:unfavorite' : 'library:favorite');
   const playedLabel = t(card.played ? 'home:markUnplayed' : 'home:markPlayed');
   const episode = card.kind === 'episode' && card.seasonNumber !== undefined && card.episodeNumber !== undefined ?
@@ -108,6 +135,8 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
     episodeTitle(card, episode, t('library:episodeNumber', { episode: card.episodeNumber! }));
   const context = seasonOf ? seasonCaption(card, t) : namedEpisode ? [episode, card.title].join(' · ') :
     episode ?? year ?? (!remaining && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined);
+  const menuContext = lib ? [t(`catalog:${lib.view.kind}` as const), lib.sourceLabel].filter(Boolean).join(' · ') : context;
+  const canShuffleLibrary = !!lib && !['live-tv', 'playlists', 'collections'].includes(lib.view.kind);
   const unplayed = card.kind === 'series' || card.kind === 'season' ? card.unplayedCount : undefined;
   function cancelPress() {
     if (press.current) clearTimeout(press.current.timer);
@@ -121,6 +150,17 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
   function activate(action: Parameters<OpenCard>[1]) {
     setDialog(undefined);
     if (trigger.current) openCard(entry, action, trigger.current);
+  }
+  async function runLibraryAction(work: () => Promise<void>, returnTo?: 'actions' | 'refresh') {
+    if (saving) return;
+    setSaving(true); setError(false);
+    try {
+      await work();
+      setDialog(undefined);
+    } catch {
+      setError(true);
+      setDialog(returnTo ?? 'actions');
+    } finally { setSaving(false); }
   }
   async function mutate(action: 'remove' | 'favorite' | 'played') {
     if (saving) return;
@@ -187,7 +227,7 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
           onError={() => setBroken(url)} /> : <Icon size={32} name={card.kind === 'library' ? 'library'
             : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />}
         {badge && <SourceBadge badge={badge} />}
-        <CardFlag played={card.played} unplayedCount={unplayed} />
+        <CardFlag played={progress > 0 ? undefined : card.played} unplayedCount={unplayed} />
         {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
       </span>}
       {compact && <span className="tile-icon-box">
@@ -225,8 +265,8 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
       <AnchoredPopover
         title={title}
         header={<>
-          {url && broken !== url && <img src={url} alt="" referrerPolicy="no-referrer" />}
-          <span><bdi>{title}</bdi>{context && <small dir="auto">{context}</small>}</span>
+          {url && broken !== url && <img src={url} alt="" decoding="sync" referrerPolicy="no-referrer" onError={() => setBroken(url)} />}
+          <span><bdi>{title}</bdi>{menuContext && <small dir="auto">{menuContext}</small>}</span>
         </>}
         className="card-menu"
         centerCompact
@@ -234,72 +274,155 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
         trigger={point ? trigger : moreTrigger}
         align="end"
         width={260}
+        maxHeight={560}
         onClose={() => { if (!saving) setDialog(undefined); }}
       >
         <div className="mm-scope-menu">
-          {entry.musicSources && <ChoiceMenu<string> label={t('library:playableSource')} value={slot.slotId}
-            choices={accountChoices(entry.musicSources.map(item => item.slot)).map((item, index) => ({
-              ...item, badge: actions.sourceName(entry.musicSources![index]!.slot, 'badge'),
-            }))} disabled={saving}
-            onChange={id => {
-              const target = musicSource(entry, id);
-              if (!target || !trigger.current) return;
-              setDialog(undefined);
-              openCard(target, target.card.playable ? 'play' : 'open', trigger.current);
-            }} />}
-          {card.playable && (
-            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('play')}>
-              <Icon name="play" size={17} />
-              <span className="mm-scope-item-title">{t('common:play')}</span>
+          {lib ? <>
+            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => { setDialog(undefined); lib.open(); }}>
+              <Icon name={libraryKindIcon[lib.view.kind]} size={17} />
+              <span className="mm-scope-item-title">{t('home:openLibrary')}</span>
             </button>
-          )}
-          <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('open')}>
-            <Icon name="film" size={17} />
-            <span className="mm-scope-item-title">{t('home:details')}</span>
-          </button>
-          {card.seriesId && (
-            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('series')}>
-              <Icon name="tv" size={17} />
-              <span className="mm-scope-item-title">{t('home:seriesDetail')}</span>
-            </button>
-          )}
-          {canFavorite && (
-            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => void mutate('favorite')}>
-              <Icon name={card.favorite ? 'heart-filled' : 'heart'} size={17} />
-              <span className="mm-scope-item-title">{favoriteLabel}</span>
-            </button>
-          )}
-          {card.canSetPlayed && (
-            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => void mutate('played')}>
-              <Icon name="check" size={17} />
-              <span className="mm-scope-item-title">{playedLabel}</span>
-            </button>
-          )}
-          {addable && (
-            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => {
-              setDialog(undefined); actions.lists?.add(slot.slotId, [card.id], card.title);
-            }}>
-              <Icon name="plus" size={17} />
-              <span className="mm-scope-item-title">{t('catalog:addToPlaylist')}</span>
-            </button>
-          )}
-          {downloadable && (
-            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('download')}>
-              <Icon name="download" size={17} />
-              <span className="mm-scope-item-title">{t('library:saveOffline')}</span>
-            </button>
-          )}
-          {card.canHideFromResume && (
+            {canShuffleLibrary && (
+              <button type="button" className="mm-scope-item" disabled={saving} onClick={() => { setDialog(undefined); lib.open({ sort: 'random' }); }}>
+                <Icon name="shuffle" size={17} />
+                <span className="mm-scope-item-title">{t('library:shuffleBrowse')}</span>
+              </button>
+            )}
+            {(addable || lib.scan || lib.refresh) && <div className="mm-scope-divider" role="separator" />}
+            {addable && (
+              <button type="button" className="mm-scope-item" disabled={saving} onClick={() => {
+                setDialog(undefined); actions.lists?.add(slot.slotId, [card.id], card.title);
+              }}>
+                <Icon name="queue-add" size={17} />
+                <span className="mm-scope-item-title">{t('catalog:addToPlaylist')}</span>
+              </button>
+            )}
+            {lib.scan && (
+              <button type="button" className="mm-scope-item" disabled={saving}
+                onClick={() => void runLibraryAction(() => lib.scan!())}>
+                <Icon name="reload" size={17} />
+                <span className="mm-scope-item-title">{t('library:scanLibraryFiles')}</span>
+              </button>
+            )}
+            {lib.refresh && (
+              <button type="button" className="mm-scope-item" disabled={saving}
+                onClick={() => { setError(false); setRefreshMode('missing'); setReplaceImages(false); setDialog('refresh'); }}>
+                <Icon name="reload" size={17} />
+                <span className="mm-scope-item-title">{t('library:refreshMetadata')}</span>
+              </button>
+            )}
+            <div className="mm-scope-divider" role="separator" />
+            {lib.index > 0 && (
+              <button type="button" className="mm-scope-item" disabled={saving}
+                onClick={() => void runLibraryAction(() => lib.move(lib.index - 1))}>
+                <Icon name="up" size={17} />
+                <span className="mm-scope-item-title">{t('library:moveUp')}</span>
+              </button>
+            )}
+            {lib.index < lib.count - 1 && (
+              <button type="button" className="mm-scope-item" disabled={saving}
+                onClick={() => void runLibraryAction(() => lib.move(lib.index + 1))}>
+                <Icon name="down" size={17} />
+                <span className="mm-scope-item-title">{t('library:moveDown')}</span>
+              </button>
+            )}
             <button type="button" className="mm-scope-item" disabled={saving}
-              onClick={() => { setError(false); setDialog('remove'); }}>
-              <Icon name="minus" size={17} />
-              <span className="mm-scope-item-title">{t('home:removeResume')}</span>
+              data-active={lib.view.excludeFromHome ? 'true' : undefined}
+              onClick={() => void runLibraryAction(() => lib.toggleExcludeFromHome())}>
+              <Icon name={lib.view.excludeFromHome ? 'check' : 'eye-off'} size={17} />
+              <span className="mm-scope-item-title">{t('catalog:excludeFromHome')}</span>
             </button>
-          )}
+            <button type="button" className="mm-scope-item" disabled={saving}
+              onClick={() => { setDialog(undefined); lib.customize(); }}>
+              <Icon name="sliders" size={17} />
+              <span className="mm-scope-item-title">{t('library:customizeLibraries')}</span>
+            </button>
+          </> : <>
+            {entry.musicSources && <ChoiceMenu<string> label={t('library:playableSource')} value={slot.slotId}
+              choices={accountChoices(entry.musicSources.map(item => item.slot)).map((item, index) => ({
+                ...item, badge: actions.sourceName(entry.musicSources![index]!.slot, 'badge'),
+              }))} disabled={saving}
+              onChange={id => {
+                const target = musicSource(entry, id);
+                if (!target || !trigger.current) return;
+                setDialog(undefined);
+                openCard(target, target.card.playable ? 'play' : 'open', trigger.current);
+              }} />}
+            {card.playable && (
+              <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('play')}>
+                <Icon name="play" size={17} />
+                <span className="mm-scope-item-title">{t('common:play')}</span>
+              </button>
+            )}
+            <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('open')}>
+              <Icon name="film" size={17} />
+              <span className="mm-scope-item-title">{t('home:details')}</span>
+            </button>
+            {card.seriesId && (
+              <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('series')}>
+                <Icon name="tv" size={17} />
+                <span className="mm-scope-item-title">{t('home:seriesDetail')}</span>
+              </button>
+            )}
+            {canFavorite && (
+              <button type="button" className="mm-scope-item" disabled={saving} onClick={() => void mutate('favorite')}>
+                <Icon name={card.favorite ? 'heart-filled' : 'heart'} size={17} />
+                <span className="mm-scope-item-title">{favoriteLabel}</span>
+              </button>
+            )}
+            {card.canSetPlayed && (
+              <button type="button" className="mm-scope-item" disabled={saving} onClick={() => void mutate('played')}>
+                <Icon name="check" size={17} />
+                <span className="mm-scope-item-title">{playedLabel}</span>
+              </button>
+            )}
+            {addable && (
+              <button type="button" className="mm-scope-item" disabled={saving} onClick={() => {
+                setDialog(undefined); actions.lists?.add(slot.slotId, [card.id], card.title);
+              }}>
+                <Icon name="plus" size={17} />
+                <span className="mm-scope-item-title">{t('catalog:addToPlaylist')}</span>
+              </button>
+            )}
+            {downloadable && (
+              <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('download')}>
+                <Icon name="download" size={17} />
+                <span className="mm-scope-item-title">{t('library:saveOffline')}</span>
+              </button>
+            )}
+            {card.canHideFromResume && (
+              <button type="button" className="mm-scope-item" disabled={saving}
+                onClick={() => { setError(false); setDialog('remove'); }}>
+                <Icon name="minus" size={17} />
+                <span className="mm-scope-item-title">{t('home:removeResume')}</span>
+              </button>
+            )}
+          </>}
           {error && <p role="alert" className="error">{t('library:requestError')}</p>}
         </div>
       </AnchoredPopover>
     )}
+    {dialog === 'refresh' && lib?.refresh && <Modal title={t('library:refreshMetadata')} onCancel={() => { if (!saving) setDialog(undefined); }}
+      className="catalog-actions">
+      <p dir="auto">{card.title}</p>
+      <ChoiceMenu<SourceRefreshMode> label={t('library:refreshMode')} value={refreshMode} disabled={saving} onChange={setRefreshMode}
+        choices={[
+          { value: 'scan', label: t('library:refreshModeScan') },
+          { value: 'missing', label: t('library:refreshModeMissing') },
+          { value: 'all', label: t('library:refreshModeAll') },
+        ]} />
+      {refreshMode !== 'scan' && <SettingSwitch label={t('library:replaceExistingImages')} checked={replaceImages}
+        disabled={saving} onChange={setReplaceImages} />}
+      <div className="library-detail-actions">
+        <button type="button" className="secondary" disabled={saving} onClick={() => setDialog(undefined)}>{t('common:cancel')}</button>
+        <button type="button" className="primary" disabled={saving}
+          onClick={() => void runLibraryAction(() => lib.refresh!({ mode: refreshMode, replaceAllImages: refreshMode !== 'scan' && replaceImages }), 'refresh')}>
+          {t('library:refreshMetadata')}
+        </button>
+      </div>
+      {error && <p role="alert">{t('library:requestError')}</p>}
+    </Modal>}
     {dialog === 'remove' && <Modal title={t('home:removeResume')} onCancel={() => { if (!saving) setDialog(undefined); }}
       className="catalog-actions" alert>
       <p dir="auto">{card.title}</p><p>{t('home:removeWarning')}</p>

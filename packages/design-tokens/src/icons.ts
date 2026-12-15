@@ -39,6 +39,7 @@ export const icons = {
   'panel-left': directional('M3 4h18v16H3ZM9 4v16'), 'panel-right': directional('M3 4h18v16H3ZM15 4v16'),
   reply: directional('m10 5-7 6 7 6v-4q7 0 11 6-1-11-11-10Z'),
   'list-tree': directional('M4 3v15h5M4 7h5m3-2h8v4h-8Zm0 11h8v4h-8Z'),
+  shuffle: line('M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5'),
   search: line('M17.5 10.5a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 5 5'),
   reload: line('M20 9a8.5 8.5 0 1 0 0 6M20 4v5h-5'),
   stop: line('M5 5h14v14H5Z'),
