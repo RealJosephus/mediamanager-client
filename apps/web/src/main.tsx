@@ -380,7 +380,7 @@ function PlayerApp() {
             group: localAudio(file) ? 'songs' as const : 'videos' as const, open: () => { select(i); setLibraryOpen(false); } })),
           ...books.map((book, i) => ({ key: 'book-' + i, file: book, title: book.webkitRelativePath || book.name,
             group: 'books' as const, open: () => setReading(book) })), ...photos.items]} quickStart={<section>
-        <Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('player:dropMedia')}</p>
+        <Icon name="folder" size={40} /><h2>{t('home:quick')}</h2>
         <button className="primary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
         <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
         {activeMediaName && <button className="secondary" onClick={() => setLibraryOpen(false)} dir="auto">{activeMediaName}</button>}
@@ -397,10 +397,11 @@ function PlayerApp() {
       {!libraryOpen && !reading && !file && !networkStream && <section className="empty">
         <div className="empty-symbol"><Icon name="film" /></div>
         <h1>{t('player:localPlayback')}</h1>
-        <p>{t('player:dropMedia')}</p>
-        <button className="primary" onClick={() => picker.current?.click()}><Icon name="film" />{t('player:chooseFiles')}</button>
-        <button className="secondary folder-action" onClick={() => folder.current?.click()}><Icon name="folder" />{t('player:openFolder')}</button>
-        <button className="secondary folder-action" onClick={() => setStreamModalOpen(true)}><Icon name="link" />{t('home:openNetworkUrl')}</button>
+        <div className="mm-start-actions mm-local-hub-actions">
+          <button className="primary" onClick={() => picker.current?.click()}><Icon name="film" size={16} />{t('player:chooseFiles')}</button>
+          <button className="secondary" onClick={() => folder.current?.click()}><Icon name="folder" size={16} />{t('player:openFolder')}</button>
+          <button className="secondary" onClick={() => setStreamModalOpen(true)}><Icon name="link" size={16} />{t('home:openNetworkUrl')}</button>
+        </div>
         {error && <p role="alert" className="error">{error}</p>}
       </section>}
       {!libraryOpen && !reading && (file || networkStream) && <div className="content"><section className="now">

@@ -307,7 +307,8 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
           ref={input}
           type="url"
           aria-label={t('home:networkUrlLabel')}
-          aria-describedby={description}
+          aria-description={invalid ? undefined : t('home:networkUrlHint')}
+          aria-describedby={invalid ? description : undefined}
           aria-invalid={invalid || undefined}
           required
           autoComplete="off"
@@ -321,8 +322,7 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
             if (invalid) setInvalid(false);
           }}
         />
-        {invalid ? <p id={description} role="alert" className="error">{t('home:networkUrlError')}</p>
-          : <p id={description}>{t('home:networkUrlHint')}</p>}
+        {invalid && <p id={description} role="alert" className="error">{t('home:networkUrlError')}</p>}
         <div className="mm-stream-actions">
           <button type="button" className="secondary" onClick={close}>{t('common:cancel')}</button>
           <button type="submit" className="primary"><Icon name="play" size={16} />{t('home:playStream')}</button>
@@ -499,93 +499,81 @@ export function StartHubView({
     }
   }
 
-  const leadSubtitle = connected
-    ? slots.map(slot => slot.serverName).join(' · ')
-    : t('home:welcomeSubtitle');
-
   return (
     <div className="mm-start-content">
       <header className="mm-start-hero">
         <FolioAppIcon size={48} />
-        <div className="mm-start-hero-copy">
-          <h1>{t(connected ? 'home:startHub' : 'home:welcome')}</h1>
-          {leadSubtitle && <p className="mm-start-subtitle"><bdi>{leadSubtitle}</bdi></p>}
-        </div>
+        <h1>{t(connected ? 'home:startHub' : 'home:welcome')}</h1>
       </header>
 
-      {!busy && (
-        <section className="mm-start-section" aria-label={t('home:contentSources')}>
-          <div className="mm-start-section-head">
-            <h2>{t('home:contentSources')}</h2>
-            {!connected && onTogglePlugins && (
-              <div className="mm-start-actions">
-                <button type="button" className="secondary" aria-expanded={!!pluginsPanel} onClick={onTogglePlugins}>
-                  <Icon name="layers" size={16} />{t('library:managePlugins')}<Icon name={pluginsPanel ? 'up' : 'down'} size={14} />
-                </button>
-              </div>
-            )}
-            {connected && (
-              <div className="mm-start-actions">
-                <button type="button" className="secondary" onClick={onConnect}>
-                  <Icon name="plus" size={16} />{t('library:addSource')}
-                </button>
-                {onOpenSettings && (
-                  <button type="button" className="secondary" onClick={onOpenSettings}>
-                    <Icon name="sliders" size={16} />{t('library:sources')}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          {!connected ? (
-            <button
-              type="button"
-              className="mm-connect-hero-card"
-              aria-label={t('library:library')}
-              aria-description={products?.join(' · ')}
-              onClick={onConnect}
-            >
-              <span className="tile-icon-box mm-connect-hero-icon">
-                <Icon name="server" size={22} />
-              </span>
-              <span className="mm-connect-hero-copy">
-                <span className="mm-connect-hero-head">
-                  <span className="mm-connect-hero-title">{t('home:connectServerTitle')}</span>
-                  {!!products?.length && (
-                    <span className="mm-protocol-pills" aria-hidden="true">
-                      {products.map(product => <span key={product} className="mm-protocol-pill"><bdi>{product}</bdi></span>)}
-                    </span>
-                  )}
-                </span>
-                <span className="mm-connect-hero-lead">{t('home:connectServerLead')}</span>
-              </span>
-              <span className="mm-connect-hero-cta" aria-hidden="true">
-                <span>{t('home:connectServerCta')}</span>
-                <Icon name="chevron-right" size={14} />
-              </span>
-            </button>
-          ) : (
-            <>
-              <BentoTileGrid items={sourceTiles} className="mm-server-bento" />
-              {serverLibraries.length > 0 && (
-                <div className="mm-server-libraries" role="group" aria-label={t('home:serverLibraries')}>
-                  <span className="mm-server-libraries-label">{t('home:serverLibraries')}</span>
-                  <div className="mm-server-libraries-pills">
-                    {serverLibraries.map(item => (
-                      <button key={item.key} type="button" className="secondary mm-server-lib-pill" onClick={item.onClick}>
-                        <Icon name={item.icon} size={15} />
-                        <span>{item.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
+      <section inert={busy} aria-busy={busy} className="mm-start-section" aria-label={t('home:contentSources')}>
+        <div className="mm-start-section-head">
+          <h2>{t('home:contentSources')}</h2>
+          {!connected && onTogglePlugins && (
+            <div className="mm-start-actions">
+              <button type="button" className="secondary" aria-expanded={!!pluginsPanel} onClick={onTogglePlugins}>
+                <Icon name="layers" size={16} />{t('library:managePlugins')}<Icon name={pluginsPanel ? 'up' : 'down'} size={14} />
+              </button>
+            </div>
           )}
-          {pluginsPanel && <div className="mm-start-plugins-card">{pluginsPanel}</div>}
-        </section>
-      )}
+          {connected && (
+            <div className="mm-start-actions">
+              <button type="button" className="secondary" onClick={onConnect}>
+                <Icon name="plus" size={16} />{t('library:addSource')}
+              </button>
+              {onOpenSettings && (
+                <button type="button" className="secondary" onClick={onOpenSettings}>
+                  <Icon name="sliders" size={16} />{t('library:sources')}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {!connected ? (
+          <button
+            type="button"
+            className="mm-connect-hero-card"
+            aria-label={t('library:library')}
+            aria-description={products?.join(' · ')}
+            onClick={onConnect}
+          >
+            <span className="tile-icon-box mm-connect-hero-icon">
+              <Icon name="server" size={22} />
+            </span>
+            <span className="mm-connect-hero-head">
+              <span className="mm-connect-hero-title">{t('home:connectServerTitle')}</span>
+              {!!products?.length && (
+                <span className="mm-protocol-pills" aria-hidden="true">
+                  {products.map(product => <span key={product} className="mm-protocol-pill"><bdi>{product}</bdi></span>)}
+                </span>
+              )}
+            </span>
+            <span className="mm-connect-hero-cta" aria-hidden="true">
+              <span>{t('home:connectServerCta')}</span>
+              <Icon name="chevron-right" size={14} />
+            </span>
+          </button>
+        ) : (
+          <>
+            <BentoTileGrid items={sourceTiles} className="mm-server-bento" />
+            {serverLibraries.length > 0 && (
+              <div className="mm-server-libraries" role="group" aria-label={t('home:serverLibraries')}>
+                <span className="mm-server-libraries-label">{t('home:serverLibraries')}</span>
+                <div className="mm-server-libraries-pills">
+                  {serverLibraries.map(item => (
+                    <button key={item.key} type="button" className="secondary mm-server-lib-pill" onClick={item.onClick}>
+                      <Icon name={item.icon} size={15} />
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+        {pluginsPanel && <div className="mm-start-plugins-card">{pluginsPanel}</div>}
+      </section>
 
       {workspaceTiles.length > 0 && (
         <section className="mm-start-section" aria-label={t('home:onlineSites')}>
@@ -602,52 +590,38 @@ export function StartHubView({
         </div>
         {hasShellQuickOpen ? (
           <div className="mm-local-hub-card">
-            <div className="mm-local-hub-top">
-              <div className="mm-local-hub-lead">
-                <span className="tile-icon-box mm-local-hub-icon" aria-hidden="true">
-                  <Icon name="folder" size={19} />
-                </span>
-                <div className="mm-local-hub-copy">
-                  <strong>{t('home:quick')}</strong>
-                  <span>{t('player:dropMedia')}</span>
-                </div>
-              </div>
-              <div className="mm-start-actions mm-local-hub-actions">
-                {shell.activeLocalLabel && (onLocalMedia ?? shell.onOpenLocalStage) && (
-                  <button type="button" className="primary" onClick={() => (onLocalMedia ?? shell.onOpenLocalStage)?.()} dir="auto">
-                    <Icon name="play" size={15} />
-                    <bdi>{shell.activeLocalLabel}</bdi>
-                  </button>
-                )}
-                {shell.onChooseFiles && (
-                  <button type="button" className={shell.activeLocalLabel ? 'secondary' : 'secondary mm-local-primary-btn'} onClick={shell.onChooseFiles}>
-                    <Icon name="film" size={16} />{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}
-                  </button>
-                )}
-                {shell.onOpenFolder && (
-                  <button type="button" className="secondary" onClick={shell.onOpenFolder}>
-                    <Icon name="folder" size={16} />{t('player:openFolder')}
-                  </button>
-                )}
-                {shell.onOpenStreamModal && (
-                  <button type="button" className="secondary" onClick={shell.onOpenStreamModal}>
-                    <Icon name="link" size={16} />{t('home:openNetworkUrl')}
-                  </button>
-                )}
-                {shell.extraQuickActions}
-              </div>
+            <div className="mm-start-actions mm-local-hub-actions">
+              {shell.activeLocalLabel && (onLocalMedia ?? shell.onOpenLocalStage) && (
+                <button type="button" className="primary" onClick={() => (onLocalMedia ?? shell.onOpenLocalStage)?.()} dir="auto">
+                  <Icon name="play" size={15} />
+                  <bdi>{shell.activeLocalLabel}</bdi>
+                </button>
+              )}
+              {shell.onChooseFiles && (
+                <button type="button" className={shell.activeLocalLabel ? 'secondary' : 'secondary mm-local-primary-btn'} onClick={shell.onChooseFiles}>
+                  <Icon name="film" size={16} />{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}
+                </button>
+              )}
+              {shell.onOpenFolder && (
+                <button type="button" className="secondary" onClick={shell.onOpenFolder}>
+                  <Icon name="folder" size={16} />{t('player:openFolder')}
+                </button>
+              )}
+              {shell.onOpenStreamModal && (
+                <button type="button" className="secondary" onClick={shell.onOpenStreamModal}>
+                  <Icon name="link" size={16} />{t('home:openNetworkUrl')}
+                </button>
+              )}
+              {shell.extraQuickActions}
             </div>
             {(localError ?? shell.localError) && <p role="alert" className="error mm-local-hub-error">{localError ?? shell.localError}</p>}
             <div className="mm-local-hub-filters" role="group" aria-label={t('home:localFilterHint')}>
-              <span className="mm-local-filter-label">{t('home:localFilterHint')}</span>
-              <div className="mm-local-chip-row">
-                {localFilterTiles.map(item => (
-                  <button key={item.key} type="button" className="mm-bento-tile mm-local-chip" onClick={item.onClick}>
-                    <Icon name={item.icon} size={15} />
-                    <span className="mm-bento-title"><bdi>{item.title}</bdi></span>
-                  </button>
-                ))}
-              </div>
+              {localFilterTiles.map(item => (
+                <button key={item.key} type="button" className="mm-bento-tile mm-local-chip" onClick={item.onClick}>
+                  <Icon name={item.icon} size={15} />
+                  <span className="mm-bento-title"><bdi>{item.title}</bdi></span>
+                </button>
+              ))}
             </div>
           </div>
         ) : (

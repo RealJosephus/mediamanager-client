@@ -254,7 +254,7 @@ export function NativePlayerApp() {
       localItems={photos.items.length ? photos.items : undefined}
       spaces={catalog && entries.length ? <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
         open={openWorkspace} onChange={setEntries} onError={setError} /> : undefined}
-      quickStart={<section><Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('home:local')}</p>
+      quickStart={<section><Icon name="folder" size={40} /><h2>{t('home:quick')}</h2>
         <button className="primary" disabled={switching} onClick={() => void chooseNativeFile()}>{t('player:openFile')}</button>
         <BookPicker select={setReading} disabled={switching} />
         {error && <p role="alert" className="error">{error}</p>}
