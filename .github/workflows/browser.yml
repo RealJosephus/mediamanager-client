@@ -94,7 +94,10 @@ jobs:
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - run: pnpm install --frozen-lockfile
       - id: engine
-        run: node -p "require('./packages/libmedia-custom/engine.json').revision" | sed 's/^/revision=/' >> "$GITHUB_OUTPUT"
+        run: |
+          revision=$(node packages/libmedia-custom/player-build.mjs)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "MM_LIBMEDIA_REVISION=$revision" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: RealJosephus/libmedia
@@ -103,9 +106,7 @@ jobs:
           persist-credentials: false
       - name: Run engine regressions
         working-directory: .test-input/libmedia
-        run: |
-          git apply --index "$GITHUB_WORKSPACE/packages/libmedia-custom/player.patch"
-          node --test test/*.test.mjs
+        run: node --test test/*.test.mjs
       - name: Build AVPlayer from source
         working-directory: .test-input/libmedia
         run: |

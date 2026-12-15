@@ -19,6 +19,8 @@ mkdir -p "$MM_RELEASE_EVIDENCE"
 pnpm install --offline --frozen-lockfile --store-dir "$npm_config_store_dir"
 case "$target" in
   web)
+    export MM_LIBMEDIA_REVISION
+    MM_LIBMEDIA_REVISION=$(jq -er .sources.libmedia.commit "$MM_REBUILD_FROM/build-manifest.json")
     docker load -i "$MM_REBUILD_FROM/source/wasm-toolchain.tar.gz"
     export MM_WASM_IMAGE
     MM_WASM_IMAGE=$(jq -er .webEngine.imageId "$MM_REBUILD_FROM/build-manifest.json")

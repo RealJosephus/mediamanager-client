@@ -7,7 +7,9 @@ mkdir -p "$work/config"
 work=$(cd "$work" && pwd)
 cd "$root"
 jq '.["web-engine"] | del(.soundtouch)' tools/release/components.json > "$work/sources.json"
-jq -s '.[0] + {libmedia:{repository:.[1].repository,commit:.[1].revision},FFmpeg:{repository:.[1].ffmpeg.repository,commit:.[1].ffmpeg.revision}}' \
+export MM_LIBMEDIA_REVISION
+MM_LIBMEDIA_REVISION=$(node packages/libmedia-custom/player-build.mjs)
+jq -s '.[0] + {libmedia:{repository:.[1].repository,commit:env.MM_LIBMEDIA_REVISION},FFmpeg:{repository:.[1].ffmpeg.repository,commit:.[1].ffmpeg.revision}}' \
   "$work/sources.json" packages/libmedia-custom/engine.json > "$work/checkouts.json"
 bash tools/fetch-codec-sources.sh "$work" "$work/checkouts.json" "$work/licenses"
 python - "$work" <<'PY'

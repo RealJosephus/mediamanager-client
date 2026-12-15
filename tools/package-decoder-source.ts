@@ -18,8 +18,10 @@ async function sha256(path: string) {
 const build = JSON.parse(await readFile(manifestFile, 'utf8'));
 const filename = 'decode/truehd-simd.wasm';
 const binary = build.artifacts.find((entry: { file: string }) => entry.file === filename);
-if (!binary || build.variant !== 'simd' || build.engineRevision !== engine.revision ||
-    git(engineDir, 'rev-parse', 'HEAD') !== engine.revision || git(ffmpegDir, 'rev-parse', 'HEAD') !== engine.ffmpeg.revision ||
+const engineRevision = git(engineDir, 'rev-parse', 'HEAD');
+if (!binary || build.variant !== 'simd' || build.engineRevision !== engineRevision || build.engineRepository !== engine.repository ||
+    (process.env.MM_LIBMEDIA_REVISION && engineRevision !== process.env.MM_LIBMEDIA_REVISION) ||
+    git(ffmpegDir, 'rev-parse', 'HEAD') !== engine.ffmpeg.revision ||
     await sha256(join(buildDir, filename)) !== binary.sha256) throw new Error('Hardware validation inputs do not match the build manifest');
 await mkdir(bundle);
 for (const directory of ['decode', 'licenses', 'source']) await mkdir(join(bundle, directory));
@@ -36,7 +38,7 @@ for (const name of ['COPYING.GPLv3', 'COPYING.LGPLv3']) await copyFile(join(ffmp
 await copyFile('tools/rebuild-decoder.sh', join(bundle, 'rebuild.sh'));
 await writeFile(join(bundle, 'THIRD-PARTY-NOTICES.txt'), [
   'MediaManager WebAssembly Decoders (TrueHD / FFmpeg + libmedia)',
-  `libmedia wrapper and build scripts — https://github.com/${engine.repository}/tree/${engine.revision}`,
+  `libmedia wrapper and build scripts — https://github.com/${engine.repository}/tree/${engineRevision}`,
   'See licenses/libmedia-LGPLv3.txt and the copyright notices in source/libmedia.tar.gz.',
   'The vendored cheap and common packages retain their MIT license texts in licenses/ and in the wrapper archive.',
   `FFmpeg and its runtime libraries — https://github.com/${engine.ffmpeg.repository}/tree/${engine.ffmpeg.revision}`,
@@ -46,7 +48,7 @@ await writeFile(join(bundle, 'THIRD-PARTY-NOTICES.txt'), [
   '',
 ].join('\n'));
 await writeFile(join(bundle, 'build-manifest.json'), JSON.stringify({
-  clientRevision: build.clientRevision, engineRevision: engine.revision, engineRepository: engine.repository,
+  clientRevision: build.clientRevision, engineRevision, engineRepository: engine.repository,
   ffmpeg: engine.ffmpeg, toolchain: engine.toolchain, variant: build.variant, artifacts: [binary],
   variantArtifacts: build.artifacts,
   sources: [{ file: wrapper, sha256: await sha256(join(bundle, wrapper)) }, { file: ffmpeg, sha256: await sha256(join(bundle, ffmpeg)) }],

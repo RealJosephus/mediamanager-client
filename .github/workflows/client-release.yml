@@ -64,12 +64,16 @@ jobs:
 
   wasm-toolchain:
     needs: plan
+    outputs:
+      revision: ${{ steps.engine.outputs.revision }}
     if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - id: engine
+        run: node packages/libmedia-custom/player-build.mjs | sed 's/^/revision=/' >> "$GITHUB_OUTPUT"
       - name: Save the exact cross compiler for the offline rebuild
         run: |
           image=$(jq -er .toolchain packages/libmedia-custom/engine.json)
@@ -113,6 +117,7 @@ jobs:
           path: ${{ runner.temp }}/wasm-image
       - name: Compile the playback codecs and inspect every module
         env:
+          MM_LIBMEDIA_REVISION: ${{ needs.wasm-toolchain.outputs.revision }}
           VARIANT: ${{ matrix.variant }}
         run: |
           docker load -i "$RUNNER_TEMP/wasm-image/toolchain.tar.gz"

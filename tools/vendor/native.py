@@ -34,14 +34,14 @@ def catalog():
     depth = json.loads((TAURI / "depth/ncnn.json").read_bytes())
     pins["ncnn"] = (depth["repository"], depth["commit"], TAURI / "depth/ncnn.json")
     engine = json.loads((ENGINE / "engine.json").read_bytes())
-    pins["libmedia"] = (engine["repository"], engine["revision"], ENGINE / "engine.json")
+    pins["libmedia"] = (engine["repository"], engine["branch"], ENGINE / "engine.json")
     return pins
 
 
 def platform_patches():
     # Keep one source of truth for the production order, including shell brace lists.
     local = {p.name: p for p in (TOOLS / "patches").glob("*.patch")}
-    plans = {"web": {"libmedia": [ENGINE / "player.patch"]}}
+    plans = {}
     seen = set()
     for platform, scripts in SCRIPTS.items():
         plan = plans[platform] = {}
@@ -101,10 +101,15 @@ def inputs(patches):
 
 def replay(component, pin, plans, revision):
     repository, original, manifest = pin
+    if component == "libmedia" and not revision:
+        revision = subprocess.check_output(["node", ROOT / "packages/libmedia-custom/player-build.mjs"], text=True).strip()
     revision = revision or original
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repository) or not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Expected repository and full Git commit")
     print(f"{component} {repository}@{revision} from {manifest.relative_to(ROOT)}", flush=True)
+    if component == "libmedia":
+        read(f"https://raw.githubusercontent.com/{repository}/{revision}/packages/avplayer/src/AVPlayer.ts")
+        return
     kit = moltenvk() if component == "mpv" else None
     matrix = {}
     for platform, plan in plans.items():
@@ -148,7 +153,7 @@ def main():
     parser.add_argument("--revision")
     args = parser.parse_args()
     plans, pins = platform_patches(), catalog()
-    components = sorted(set().union(*(p.keys() for p in plans.values())))
+    components = sorted({"libmedia"}.union(*(p.keys() for p in plans.values())))
     if args.component and args.component not in components:
         parser.error("Choose one of " + ", ".join(components))
     if (args.action == "preview") != bool(args.revision) or (args.revision and not args.component):

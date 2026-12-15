@@ -108,7 +108,7 @@ test('a constrained WebCodecs player releases every native frame and keeps at mo
   const result = await page.evaluate(async data => {
     const player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin, enableWebGPU: false,
       enableWorker: false, enableWebCodecs: true, enableHardware: true, checkUseMSE: () => false });
-    let timeout, rendered;
+    let timeout, rendered, paths;
     try {
       await player.load(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'movie.webm'));
       const ended = new Promise((resolve, reject) => {
@@ -118,12 +118,16 @@ test('a constrained WebCodecs player releases every native frame and keeps at mo
       });
       await Promise.all([ended, player.play({ audio: false, video: true, subtitle: false })]);
       rendered = Number(player.getStats().videoFrameRenderCount);
+      paths = player.getPlaybackPaths();
     } finally { clearTimeout(timeout); await player.destroy(); }
-    return { ...window.frameCounts, rendered };
+    return { ...window.frameCounts, rendered, paths };
   }, bytes.toString('base64'));
   t.diagnostic(JSON.stringify({ browser: browser.version(), ...result, sha256: createHash('sha256').update(bytes).digest('hex') }));
   assert.deepEqual(errors, []);
   assert.equal(result.decoded, 24); assert.equal(result.closed, 24);
+  assert.equal(result.paths.videoDecoder, 'WebCodecs');
+  assert.equal(result.paths.videoRenderer, 'Canvas2D');
+  assert.equal(result.paths.audioDecoder, undefined);
   assert.ok(result.peak > 0 && result.peak <= 3);
   assert.ok(result.rendered >= 23);
 });
@@ -169,11 +173,13 @@ for (const failure of ['blocked queue', 'blocked flush', 'decoder error']) {
         });
         await Promise.all([ended, player.play({ video: true, audio: false, subtitle: false })]);
         const stats = player.getStats();
-        return { ...probe, decoded: Number(stats.videoFrameDecodeCount), rendered: Number(stats.videoFrameRenderCount) };
+        return { ...probe, paths: player.getPlaybackPaths(), decoded: Number(stats.videoFrameDecodeCount), rendered: Number(stats.videoFrameRenderCount) };
       } finally { clearTimeout(timeout); await player.destroy(); }
     }, bytes.toString('base64'));
     assert.deepEqual(errors, []);
     assert.equal(outcome.closed, 1);
+    assert.equal(outcome.paths.videoDecoder, 'WASM');
+    assert.equal(outcome.paths.videoRenderer, 'WebGL');
     assert.equal(outcome.decoded, 24);
     assert.ok(outcome.rendered > 0);
     if (failure === 'blocked flush') assert.equal(outcome.flush, 1);
@@ -380,6 +386,7 @@ test('a live segment loader reads byte zero and rejects a server that ignores th
   await page.route('**/byte-zero/*', route => {
     requests.push(route.request().headers().range);
     if (route.request().url().endsWith('/ignored')) return route.fulfill({ status: 200, body: 'abc' });
+    if (route.request().url().endsWith('/wrong')) return route.fulfill({ status: 206, headers: { 'Content-Range': 'bytes 1-1/3' }, body: 'b' });
     return route.fulfill({ status: 206, headers: { 'Content-Range': 'bytes 0-0/3' }, body: 'a' });
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -390,19 +397,19 @@ test('a live segment loader reads byte zero and rejects a server that ignores th
         await loader.open({ url: location.origin + '/byte-zero/' + path }, { from: 0, to: 0 });
         const bytes = new Uint8Array(4);
         const count = await loader.read(bytes);
-        return Array.from(bytes.subarray(0, count));
+        return count < 0 ? count : Array.from(bytes.subarray(0, count));
       } finally {
         await loader.stop();
       }
     }
-    const bytes = await read('partial');
-    let error = '';
-    try { await read('ignored'); } catch (reason) { error = String(reason); }
-    return { bytes, error };
+    return { bytes: await read('partial'), ignored: await read('ignored'), wrong: await read('wrong') };
   });
   assert.deepEqual(result.bytes, [97]);
-  assert.match(result.error, /range/i);
-  assert.deepEqual(requests, ['bytes=0-0', 'bytes=0-0']);
+  // FetchIOLoader propagates IOError.NETWORK_ERROR to the demuxer as a signed read result.
+  const networkError = -(1 << 20) + 3;
+  assert.equal(result.ignored, networkError);
+  assert.equal(result.wrong, networkError);
+  assert.deepEqual(requests, ['bytes=0-0', 'bytes=0-0', 'bytes=0-0']);
 });
 
 test('MediaSource remuxing preserves the mastering display and content light boxes', { timeout: 60000 }, async t => {

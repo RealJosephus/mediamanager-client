@@ -1,13 +1,14 @@
-import { execFileSync, execSync, spawnSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pin from '../packages/libmedia-custom/engine.json' with { type: 'json' };
-import { playerPatch, playerRevision } from '../packages/libmedia-custom/player-build.mjs';
+import { currentBuild, resolvePlayerRevision } from '../packages/libmedia-custom/player-build.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const fresh = process.argv.includes('--fresh-player');
+const playerRevision = resolvePlayerRevision();
 const work = fresh ? resolve(process.argv[process.argv.indexOf('--fresh-player') + 1])
   : join(root, '.test-input', 'web-engine', playerRevision);
 await mkdir(work, { recursive: true });
@@ -21,13 +22,10 @@ function checkout(folder, repository, revision) {
   if (execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim() !== revision) throw Error('Unexpected checkout: ' + cwd);
   return cwd;
 }
-const engine = checkout('libmedia', pin.repository, pin.revision);
+const engine = checkout('libmedia', pin.repository, playerRevision);
 const ready = join(work, 'player-built');
 if (fresh && existsSync(ready)) throw Error('A fresh release player requires an empty work directory');
 if (!existsSync(ready) || !existsSync(join(engine, 'dist/avplayer/avplayer.js'))) {
-  if (spawnSync('git', ['apply', '--reverse', '--check', playerPatch], { cwd: engine }).status !== 0) {
-    execFileSync('git', ['apply', '--index', playerPatch], { cwd: engine, stdio: 'inherit' });
-  }
   if (fresh) {
     // html2js belongs to the separate template/UI build and has no distribution
     // license in its published package. Keep it out of the standalone player's offline cache.
@@ -65,5 +63,6 @@ if (process.argv.includes('--full')) {
     await writeFile(join(out, 'manifest-' + variant + '.json'), manifest);
   }
 }
+if (!fresh) await writeFile(currentBuild, playerRevision + '\n');
 console.log('Player assets: ' + join(engine, 'dist'));
 if (existsSync(join(work, 'wasm'))) console.log('Codec assets: ' + join(work, 'wasm'));

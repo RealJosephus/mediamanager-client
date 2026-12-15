@@ -16,6 +16,7 @@ test(`${engine.name()} links modules against the negotiated memory reservation`,
     cases.push({ name: 'touch desktop', memory: 8, refuseAbove: 8192, expected: [32768, 16384, 8192] },
       { name: 'touch desktop with standalone IDL', memory: 8, standalone: false, expected: [32768] },
       { name: 'mobile WebKit IDL', memory: 8, standalone: false, orientation: 0, expected: [16384] },
+      { name: 'constrained address space', memory: 8, refuseAbove: 4096, expected: [32768, 16384, 8192, 4096] },
       { name: 'low memory', memory: 2, expected: [8192] });
   }
   for (const profile of cases) {
@@ -33,7 +34,7 @@ test(`${engine.name()} links modules against the negotiated memory reservation`,
         if ('orientation' in profile) Object.defineProperty(window, 'orientation', { value: profile.orientation });
         WebAssembly.Memory = new Proxy(WebAssembly.Memory, { construct(target, args) {
           const descriptor = args[0];
-          if (descriptor.address === 'i32' && Number(descriptor.maximum) >= 8192) {
+          if (descriptor.address === 'i32' && Number(descriptor.maximum) >= 4096) {
             reservations.push(Number(descriptor.maximum));
             if (Number(descriptor.maximum) > profile.refuseAbove) throw new RangeError('Injected reservation failure');
           }

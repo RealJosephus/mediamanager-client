@@ -7,7 +7,7 @@ on:
       - 'tools/ci/install-ubuntu.sh'
       - '.github/workflows/wasm.yml'
       - 'packages/libmedia-custom/engine.json'
-      - 'packages/libmedia-custom/player.patch'
+      - 'packages/libmedia-custom/player-build.mjs'
       - 'packages/libmedia-custom/src/companion-audio.ts'
       - 'packages/libmedia-custom/src/hybrid-playback.ts'
       - 'tools/*decoder*.ts'
@@ -23,7 +23,19 @@ permissions:
   contents: read
 
 jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    outputs:
+      revision: ${{ steps.engine.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: engine
+        run: node packages/libmedia-custom/player-build.mjs | sed 's/^/revision=/' >> "$GITHUB_OUTPUT"
+
   build:
+    needs: engine
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -31,6 +43,7 @@ jobs:
       matrix:
         variant: [baseline, atomic, simd, '64']
     env:
+      MM_LIBMEDIA_REVISION: ${{ needs.engine.outputs.revision }}
       VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,18 +56,18 @@ jobs:
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - run: pnpm install --frozen-lockfile
       - id: inputs
-        name: Read pinned build inputs
+        name: Read build inputs
         run: |
           node --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
           import pin from './packages/libmedia-custom/engine.json' with { type: 'json' };
           for (const [name, value] of Object.entries({
-            engine: pin.revision, ffmpeg: pin.ffmpeg.revision, toolchain: pin.toolchain,
+            ffmpeg: pin.ffmpeg.revision, toolchain: pin.toolchain,
           })) console.log(`${name}=${value}`);
           JS
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: RealJosephus/libmedia
-          ref: ${{ steps.inputs.outputs.engine }}
+          ref: ${{ needs.engine.outputs.revision }}
           path: .test-input/libmedia
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,7 +107,6 @@ jobs:
         if: matrix.variant == 'simd'
         working-directory: .test-input/libmedia
         run: |
-          git apply --index "$GITHUB_WORKSPACE/packages/libmedia-custom/player.patch"
           npm ci --ignore-scripts --legacy-peer-deps
           pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts --prod=false
           npm run build-avplayer

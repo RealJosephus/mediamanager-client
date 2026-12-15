@@ -4,13 +4,14 @@ import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import pin from '../../packages/libmedia-custom/engine.json' with { type: 'json' };
-import { playerPatch } from '../../packages/libmedia-custom/player-build.mjs';
+import { preparedRevision } from '../../packages/libmedia-custom/player-build.mjs';
 import { enginePath } from '../../apps/web/engine-assets.mjs';
 
 const [engine, variants, destination] = process.argv.slice(2).map(p => resolve(p));
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
-assert.equal(git(engine, 'rev-parse', 'HEAD'), pin.revision);
-git(engine, 'apply', '--reverse', '--check', playerPatch);
+const revision = preparedRevision();
+assert.equal(git(engine, 'rev-parse', 'HEAD'), revision);
+git(engine, 'diff', '--exit-code', 'HEAD', '--', 'packages', 'build');
 const root = join(destination, enginePath);
 await mkdir(root, { recursive: false });
 await mkdir(join(root, 'avplayer'));
@@ -23,7 +24,7 @@ for (const [variant, suffix] of Object.entries({ baseline: '', atomic: '-atomic'
   const manifest = JSON.parse(await readFile(join(dir, 'config/modules.json')));
   assert.equal(manifest.variant, variant);
   assert.equal(manifest.clientRevision, git('.', 'rev-parse', 'HEAD'));
-  assert.equal(manifest.engineRevision, pin.revision);
+  assert.equal(manifest.engineRevision, revision);
   assert.deepEqual(manifest.ffmpeg, pin.ffmpeg);
   assert.equal(manifest.toolchain, pin.toolchain);
   const expected = [...pin.decoders.map(d => 'decode/' + d), 'resample/resample', 'scale/scale', 'stretchpitch/stretchpitch']

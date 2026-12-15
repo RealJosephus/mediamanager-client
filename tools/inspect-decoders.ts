@@ -10,7 +10,8 @@ if (!directory || !output || suffix === undefined || (scope && scope !== '--play
   throw new Error('Usage: node tools/inspect-decoders.ts ENGINE_CHECKOUT OUTPUT_DIR baseline|atomic|simd|64 [--playback-only]');
 }
 const revision = (cwd: string) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
-if (revision(directory) !== engine.revision) throw new Error('Unexpected engine checkout revision');
+const engineRevision = revision(directory);
+if (process.env.MM_LIBMEDIA_REVISION && engineRevision !== process.env.MM_LIBMEDIA_REVISION) throw new Error('Unexpected engine checkout revision');
 const encoders = suffix ? [...engine.encoders, ...engine.additionalAtomicEncoders] : engine.encoders;
 const packs = [
   { path: 'decode', families: engine.decoders, exports: decoderExports },
@@ -26,7 +27,7 @@ for (const pack of packs) {
   artifacts.push(...files.map(file => ({ ...file, file: `${pack.path}/${file.file}` })));
 }
 console.log(JSON.stringify({
-  clientRevision: revision('.'), engineRevision: engine.revision, engineRepository: engine.repository,
+  clientRevision: revision('.'), engineRevision, engineRepository: engine.repository,
   ffmpeg: engine.ffmpeg, toolchain: engine.toolchain, variant,
   platform: process.platform, architecture: process.arch, node: process.version, artifacts,
 }, null, 2));

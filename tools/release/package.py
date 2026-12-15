@@ -108,9 +108,10 @@ def web_inputs(sources, target, web, installed, payload, texts=None):
 
 def engine(sources, checkout, web, variants):
     pin = json.loads((ROOT / "packages/libmedia-custom/engine.json").read_bytes())
-    part = sources.add_git("libmedia", repository(pin["repository"]), pin["revision"], repo=checkout,
+    revision = os.environ["MM_LIBMEDIA_REVISION"]
+    part = sources.add_git("libmedia", repository(pin["repository"]), revision, repo=checkout,
                            recurse=False)
-    if git(checkout, "rev-parse", "HEAD").decode().strip() != pin["revision"]:
+    if git(checkout, "rev-parse", "HEAD").decode().strip() != revision:
         raise ValueError("AVPlayer source differs from the engine lock")
     part["vendoredSources"] = json.loads(git(checkout, "show", "HEAD:build/vendor-origins.json"))
     for path, origin in part["vendoredSources"].items():
@@ -127,11 +128,8 @@ def engine(sources, checkout, web, variants):
                                           env={**os.environ, "GIT_ALTERNATE_OBJECT_DIRECTORIES": alternates})
         origin.update(component=name, vendoredTree=shipped)
         upstream["patches"] = [sources.evidence(name, "vendored.patch", changes)] if changes else []
-    patch = ROOT / "packages/libmedia-custom/player.patch"
-    git(checkout, "apply", "--reverse", "--check", str(patch))
-    part["playerPatch"] = record(patch, ROOT)
     diff = git(checkout, "diff", "--binary", "HEAD", "--", ".", ":(exclude)dist")
-    part["patches"] = [sources.evidence("libmedia", "player-source.patch", diff)]
+    part["patches"] = [sources.evidence("libmedia", "player-source.patch", diff)] if diff else []
     # SoundTouch is compiled from libmedia's vendored C++ tree. Capture its differences
     # from upstream, including generated headers absent from the source release.
     soundtouch = sources.components["soundtouch"]
@@ -157,7 +155,7 @@ def engine(sources, checkout, web, variants):
         soundtouch["patches"] = [sources.evidence("soundtouch", "libmedia-vendor.patch", diff.stdout)] if diff.stdout else []
         soundtouch["compiledTree"] = {"component": "libmedia", "path": subtree, "tree": git(checkout, "rev-parse", "HEAD:" + subtree.rstrip("/")).decode().strip()}
     sources.add_git("ffmpeg-wasm", repository(pin["ffmpeg"]["repository"]), pin["ffmpeg"]["revision"], recurse=False)
-    folder = web / "engine" / (pin["revision"] + "-" + digest(patch)[:12] + "-" + os.environ["MM_RELEASE_CODEC_HASH"])
+    folder = web / "engine" / (revision + "-" + os.environ["MM_RELEASE_CODEC_HASH"])
     if not (folder / "avplayer/avplayer.js").is_file():
         raise ValueError("Missing versioned AVPlayer")
     modules = {}
@@ -174,7 +172,7 @@ def engine(sources, checkout, web, variants):
                 raise ValueError(f"Incorrect source for {variant}/{name}")
         report = json.loads((config / "modules.json").read_bytes())
         commands = wasm_commands(config / "build.log")
-        if report["engineRevision"] != pin["revision"] or report["ffmpeg"] != pin["ffmpeg"] or report["toolchain"] != pin["toolchain"]:
+        if report["engineRevision"] != revision or report["ffmpeg"] != pin["ffmpeg"] or report["toolchain"] != pin["toolchain"]:
             raise ValueError(f"Stale {variant} codec manifest")
         if report["clientRevision"] != git(ROOT, "rev-parse", "HEAD").decode().strip() or report["variant"] != variant:
             raise ValueError(f"Incorrect client revision or variant for {variant}")

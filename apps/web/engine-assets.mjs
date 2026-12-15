@@ -1,12 +1,14 @@
-import { createReadStream, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { playerRevision } from '../../packages/libmedia-custom/player-build.mjs';
+import { preparedRevision } from '../../packages/libmedia-custom/player-build.mjs';
 import { setIsolationHeaders } from './isolation-headers.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const build = resolve(root, '.test-input/web-engine', playerRevision);
+const revision = preparedRevision();
+const build = resolve(root, '.test-input/web-engine', revision ?? 'unprepared');
 function installedDirectory(configured, fallback) {
   if (!configured) return resolve(build, fallback);
   return existsSync(resolve(configured)) ? resolve(configured) : resolve(root, configured);
@@ -15,6 +17,9 @@ const dist = installedDirectory(process.env.LIBMEDIA_DIST, 'libmedia/dist');
 const codecs = installedDirectory(process.env.WASM_DIST, 'wasm');
 const releaseHash = process.env.MM_RELEASE_CODEC_HASH;
 if (releaseHash && !/^[a-f0-9]{64}$/.test(releaseHash)) throw Error('Invalid release codec digest');
+const bundle = resolve(dist, 'avplayer/avplayer.js');
+const playerRevision = process.env.LIBMEDIA_DIST && !process.env.MM_LIBMEDIA_REVISION && existsSync(bundle)
+  ? createHash('sha256').update(readFileSync(bundle)).digest('hex') : revision ?? 'unprepared';
 export const enginePath = 'engine/' + playerRevision + (releaseHash ? '-' + releaseHash : '') + '/';
 const playerAsset = /^(avplayer\/[\w.-]+\.js|(decode|resample|scale|stretchpitch)\/[\w.-]+\.wasm)$/;
 
@@ -54,7 +59,7 @@ export async function sendFile(file, type, request, response) {
 }
 
 export async function serveEngine(path, request, response, packagedDist) {
-  const packagedPath = packagedDist && /^\/(engine\/[a-f0-9]{40}-[a-f0-9]{12}-[a-f0-9]{64}\/)/.exec(path)?.[1];
+  const packagedPath = packagedDist && /^\/(engine\/[a-f0-9]{40}-[a-f0-9]{64}\/)/.exec(path)?.[1];
   const prefix = packagedPath || enginePath;
   if (!path.startsWith('/' + prefix)) return false;
   const asset = path.slice(prefix.length + 1);

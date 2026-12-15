@@ -14,6 +14,8 @@ for variant in baseline atomic simd 64; do
     cp "$src/output/$directory/"*.wasm "$workspace/codecs/$directory/"
   done
 done
+export MM_LIBMEDIA_REVISION
+MM_LIBMEDIA_REVISION=$(jq -er .engineRevision "$variants/baseline/config/modules.json")
 player_work=$(mktemp -d "$workspace/avplayer-XXXXXX")
 node tools/prepare-web-engine.mjs --fresh-player "$player_work"
 engine="$player_work/libmedia"
