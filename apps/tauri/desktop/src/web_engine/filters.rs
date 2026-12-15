@@ -136,12 +136,16 @@ pub(super) struct Page {
 }
 
 impl Page {
-    pub(super) fn bind(self: &Rc<Self>, view: &Rc<WebView>) -> Result<(), String> {
+    pub(super) fn bind(
+        self: &Rc<Self>,
+        view: &Rc<WebView>,
+        _language: Option<&str>,
+    ) -> Result<(), String> {
         self.view
             .set(Rc::downgrade(view))
             .map_err(|_| "Duplicate renderer")?;
         #[cfg(windows)]
-        intercept(view, self.clone())?;
+        intercept(view, self.clone(), _language.map(str::to_owned))?;
         self.apply(false);
         Ok(())
     }
@@ -191,7 +195,7 @@ impl Page {
 }
 
 #[cfg(windows)]
-fn intercept(view: &WebView, page: Rc<Page>) -> Result<(), String> {
+fn intercept(view: &WebView, page: Rc<Page>, language: Option<String>) -> Result<(), String> {
     use webview2_com::{
         Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler, take_pwstr,
     };
@@ -217,7 +221,7 @@ fn intercept(view: &WebView, page: Rc<Page>) -> Result<(), String> {
                 let Some(args) = args else { return Ok(()) };
                 let request = args.Request()?;
                 // This policy is independent of subscriptions and per-site pauses.
-                super::headers::minimize(&request)?;
+                super::headers::minimize(&request, language.as_deref())?;
                 let rules = page.bank.0.current.borrow();
                 let Some(engine) = rules.as_ref() else {
                     return Ok(());

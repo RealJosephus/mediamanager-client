@@ -99,6 +99,7 @@ pub(super) enum Request {
         tab_id: String,
         url: String,
         initialization: Option<String>,
+        accept_language: Option<String>,
         site_hosts: Option<Vec<String>>,
         content_mode: Option<String>,
         auth_probe: Option<data::Probe>,
@@ -295,6 +296,7 @@ struct Events {
 
 struct Tab {
     view: Rc<WebView>,
+    accept_language: Option<String>,
     auth_probe: Option<data::Probe>,
     site_hosts: Option<Vec<String>>,
     profile: String,
@@ -304,6 +306,19 @@ struct Tab {
 }
 
 impl Tab {
+    fn load(&self, url: &str) -> Result<(), String> {
+        if let Some(value) = self.accept_language.as_deref() {
+            let mut headers = wry::http::HeaderMap::new();
+            headers.insert(
+                wry::http::header::ACCEPT_LANGUAGE,
+                wry::http::HeaderValue::from_str(value).map_err(error)?,
+            );
+            self.view.load_url_with_headers(url, headers).map_err(error)
+        } else {
+            self.view.load_url(url).map_err(error)
+        }
+    }
+
     fn snapshot(&self) -> Reply {
         if self.events.borrow().crashed {
             let state = self.events.borrow();
@@ -488,7 +503,7 @@ impl SystemWebViewBackend {
     }
 
     fn build(&mut self, window: &WebviewWindow, profile: &Profile) -> Result<Tab, String> {
-        self.build_with_script(window, profile, None, None, false)
+        self.build_with_script(window, profile, None, None, false, None)
     }
 
     fn build_with_script(
@@ -498,7 +513,17 @@ impl SystemWebViewBackend {
         initialization: Option<String>,
         site_hosts: Option<Vec<String>>,
         mobile: bool,
+        accept_language: Option<String>,
     ) -> Result<Tab, String> {
+        if let Some(value) = &accept_language
+            && (value.is_empty()
+                || value.len() > 2304
+                || !value
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-, ;=.".contains(&c)))
+        {
+            return Err("Invalid website languages".into());
+        }
         let key = self.key(&profile.id)?;
         if profile.ephemeral && profile.id == "default" {
             return Err("Invalid private partition".into());
@@ -613,7 +638,7 @@ impl SystemWebViewBackend {
                                             && tab.site_hosts.is_some()
                                             && within_site(&url, tab.site_hosts.as_deref())
                                         {
-                                            let _ = tab.view.load_url(&url);
+                                            let _ = tab.load(&url);
                                         }
                                     })
                                 });
@@ -699,11 +724,18 @@ impl SystemWebViewBackend {
         };
         #[cfg(target_os = "linux")]
         let view = {
-            use webkit2gtk::{SettingsExt, WebViewExt};
+            use webkit2gtk::{SettingsExt, WebContextExt, WebViewExt};
             use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
             let view = builder
                 .build_gtk(self.layer.as_ref().ok_or("No web layer")?)
                 .map_err(error)?;
+            if let (Some(value), Some(context)) = (&accept_language, view.webview().context()) {
+                let tags: Vec<_> = value
+                    .split(',')
+                    .map(|part| part.split(';').next().unwrap_or_default().trim())
+                    .collect();
+                context.set_preferred_languages(&tags);
+            }
             if let Some(settings) = view.webview().settings() {
                 settings.set_enable_fullscreen(true);
             }
@@ -785,8 +817,9 @@ impl SystemWebViewBackend {
         #[cfg(target_os = "linux")]
         search.attach(&view);
         let view = Rc::new(view);
-        filtering.bind(&view)?;
+        filtering.bind(&view, accept_language.as_deref())?;
         Ok(Tab {
+            accept_language,
             view,
             auth_probe: None,
             site_hosts,
@@ -1063,6 +1096,7 @@ impl SystemWebViewBackend {
                 tab_id,
                 url,
                 initialization,
+                accept_language,
                 site_hosts,
                 content_mode,
                 auth_probe,
@@ -1086,14 +1120,20 @@ impl SystemWebViewBackend {
                     Some("hybrid-watch") if site_hosts.is_some() => false,
                     _ => return Err("Unsupported content mode".into()),
                 };
-                let mut tab =
-                    self.build_with_script(window, &profile, initialization, site_hosts, mobile)?;
+                let mut tab = self.build_with_script(
+                    window,
+                    &profile,
+                    initialization,
+                    site_hosts,
+                    mobile,
+                    accept_language,
+                )?;
                 tab.auth_probe = auth_probe;
                 tab.events.borrow_mut().tab_id = tab_id.clone();
                 tab.suspend(true)?;
                 tab.events.borrow_mut().requested_url = url.clone();
                 tab.events.borrow_mut().loading = true;
-                tab.view.load_url(&url).map_err(error)?;
+                tab.load(&url)?;
                 #[cfg(target_os = "macos")]
                 if let Some(manager) = self.extensions.get(&profile.id) {
                     manager.view(&tab.view, extensions::ViewChange::Attach);
@@ -1138,7 +1178,7 @@ impl SystemWebViewBackend {
                 if !within_site(&url, tab.site_hosts.as_deref()) {
                     return Err("Address outside workspace".into());
                 }
-                tab.view.load_url(&url).map_err(error)?;
+                tab.load(&url)?;
                 tab.events.borrow_mut().requested_url = url;
             }
             Back { tab_id } => self.tab(&tab_id)?.view.go_back().map_err(error)?,

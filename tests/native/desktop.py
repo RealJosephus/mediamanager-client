@@ -94,6 +94,7 @@ class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path in ["/start", "/child", "/mm-control.js", "/mm-advert.js"]:
             self.server.agents.append(self.headers.get("User-Agent", ""))
+            self.server.languages.append(self.headers.get("Accept-Language", ""))
         if self.path == "/events":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -139,7 +140,9 @@ class Page(BaseHTTPRequestHandler):
         <body style="background:red"><a href="/child" target="_blank" style="position:fixed;inset:0"></a>
         <script src="/mm-control.js"></script><script src="/mm-advert.js"></script>
         <script>
-        if (!('__TAURI_INTERNALS__' in window) && !('__TAURI__' in window) && !('ipc' in window)) {
+        if (!('__TAURI_INTERNALS__' in window) && !('__TAURI__' in window) && !('ipc' in window)
+            && navigator.language === 'en-GB' && navigator.languages.join(',') === 'en-GB,en'
+            && !/mediamanager|webview|tauri|wry[/]/i.test(navigator.userAgent)) {
             if (CHILD) {
                 if (localStorage.marker === 'shared' && window.control && !!window.advert !== FILTERED
                     && !('GM' in window) && !('GM_xmlhttpRequest' in window) && !Object.keys(window).some(key => key.startsWith('_mm'))) {
@@ -212,6 +215,7 @@ def exercise_workspace():
     with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
         server.scripts = []
         server.agents = []
+        server.languages = []
         server.filtered = False
         server.first = Event()
         Thread(target=server.serve_forever, daemon=True).start()
@@ -225,6 +229,9 @@ def exercise_workspace():
                 connection.execute("INSERT INTO plugin_storage VALUES (?, ?, ?, ?, ?)",
                                    ("web-browser", "default", "filter-subscriptions-v1",
                                     json.dumps({"adguard": {"body": rules, "updated": now}}), now))
+                connection.execute("INSERT INTO plugin_storage VALUES (?, ?, ?, ?, ?)",
+                                   ("@host", "web-preferences", "website-languages",
+                                    json.dumps(["en-GB", "en"]), now))
             command("xdotool", "key", "Return")
             wait_for("Workspace address form did not open", workspace_ready)
             command("xdotool", "key", "ctrl+l")
@@ -271,6 +278,7 @@ def exercise_workspace():
             assert "advert" in server.scripts and "control" in server.scripts
             assert len(server.agents) >= 5 and len(set(server.agents)) == 1, server.agents
             agent = server.agents[0]
+            assert server.languages and all(lang.lower().startswith("en-gb") for lang in server.languages), server.languages
             assert "AppleWebKit/" in agent and not re.search(r"webview|mediamanager|tauri|\bwry/", agent, re.I), agent
             rules += "\n/mm-advert.js$script"
             script = """// ==UserScript==

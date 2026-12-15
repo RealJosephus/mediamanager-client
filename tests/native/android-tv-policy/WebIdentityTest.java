@@ -22,6 +22,8 @@ public final class WebIdentityTest {
         equal(WebIdentity.agent(phone, true), WebIdentity.agent(phone, "desktop"));
         equal(tablet, WebIdentity.agent(tablet, "auto"));
         equal(tablet, WebIdentity.agent(tablet + " AndroidWebView/144.0.7534.3", false));
+        equal(tablet, WebIdentity.agent(tablet + " WebView2/144 MediaManager-Client/1.0", false));
+        equal(true, WebIdentity.hostBrand("MediaManager-Client"));
         equal("Mozilla/5.0 Other/1.0 Version/4.0 Chrome/50.0", WebIdentity.agent(
             "Mozilla/5.0 Other/1.0 Version/4.0 Chrome/50.0", false));
         equal(true, WebIdentity.hostBrand("Android WebView"));

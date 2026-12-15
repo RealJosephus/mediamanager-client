@@ -240,8 +240,13 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
     }
 
     private inner class Tab(val profile: String, var requested: String, val sites: List<String>?,
-                            val mode: String, private val probe: JSONObject?) {
+                            val mode: String, private val probe: JSONObject?, language: String) {
+        private val headers = if (language.isEmpty()) emptyMap() else {
+            require(language.length <= 2304 && language.matches(Regex("[a-zA-Z0-9, ;=.-]+")))
+            mapOf("Accept-Language" to language)
+        }
         val view = isolated(profile, mode)
+        fun load(url: String) = view.loadUrl(url, headers)
 
         fun authentication(): JSObject {
             val result = JSObject()
@@ -483,7 +488,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                                         if (tabs[visible] === this@Tab) {
                                             requested = url
                                             loading = true
-                                            view.loadUrl(url)
+                                            load(url)
                                         }
                                     } else if (pending.size < 8) pending.add(url)
                                 }
@@ -516,7 +521,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 check(WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 WebViewCompat.addDocumentStartJavaScript(view, initialization, setOf("*"))
             }
-            view.loadUrl(requested)
+            load(requested)
         }
 
         private var fullscreenLayer: FrameLayout? = null
@@ -730,7 +735,8 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 val url = data.getString("url")
                 require(allowed(url) && token.matches(key) && !tabs.containsKey(key) && !info.getBoolean("ephemeral"))
                 val sites = data.optJSONArray("siteHosts")?.let { list -> List(list.length()) { list.getString(it) } }
-                val item = Tab(info.getString("id"), url, sites, data.optString("contentMode", "auto"), data.optJSONObject("authProbe"))
+                val item = Tab(info.getString("id"), url, sites, data.optString("contentMode", "auto"),
+                    data.optJSONObject("authProbe"), data.optString("acceptLanguage", ""))
                 try {
                     require(item.permits(url))
                     item.hide()
@@ -745,7 +751,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             "navigate" -> {
                 val url = data.getString("url")
                 require(tab().permits(url))
-                tab().apply { requested = url; loading = true; view.loadUrl(url) }
+                tab().apply { requested = url; loading = true; load(url) }
             }
             "back" -> tab().view.goBack()
             "forward" -> tab().view.goForward()

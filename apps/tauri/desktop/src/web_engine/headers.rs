@@ -8,11 +8,14 @@ fn product(name: &str) -> bool {
     [
         "webview",
         "webview2",
-        "edgwebview",
+        "androidwebview",
         "wkwebview",
+        "edgwebview",
+        "edgwebview2",
         "tauri",
         "wry",
         "mediamanager",
+        "mediamanager-client",
         "dev.mediamanager.client",
     ]
     .iter()
@@ -112,11 +115,15 @@ fn includes_host_brand(value: &str) -> bool {
 #[cfg(windows)]
 pub(super) fn minimize(
     request: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2WebResourceRequest,
+    language: Option<&str>,
 ) -> windows::core::Result<()> {
     use webview2_com::take_pwstr;
-    use windows::core::{BOOL, PWSTR, w};
+    use windows::core::{BOOL, HSTRING, PWSTR, w};
     unsafe {
         let headers = request.Headers()?;
+        if let Some(value) = language {
+            headers.SetHeader(w!("Accept-Language"), &HSTRING::from(value))?;
+        }
         // Never discard an application-authored XHR marker. Only our package
         // name is private. Optional brand hints are omitted, never forged.
         for (name, package) in [
@@ -133,7 +140,7 @@ pub(super) fn minimize(
             headers.GetHeader(name, &mut raw)?;
             let value = take_pwstr(raw);
             let omit = if package {
-                value.trim() == "dev.mediamanager.client"
+                product(value.trim())
             } else {
                 includes_host_brand(&value)
             };
@@ -166,6 +173,11 @@ mod tests {
             Some(win)
         );
         assert_eq!(user_agent("WebView2/141"), None);
+        assert_eq!(
+            user_agent(&format!("{win} EdgWebView2/141 MediaManager-Client/2")).as_deref(),
+            Some(win)
+        );
+        assert!(!product("XMLHttpRequest"));
         assert!(!includes_host_brand(
             r#""Chromium";v="141", "Microsoft Edge";v="141""#
         ));

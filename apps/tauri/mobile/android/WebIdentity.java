@@ -9,14 +9,15 @@ final class WebIdentity {
     private static final Pattern ANDROID = Pattern.compile("\\([^()]*?\\bAndroid(?: [0-9.]+)?[^()]*\\)");
     private static final Pattern EMBEDDED = Pattern.compile("(?i);\\s*wv(?=\\s*[;)])");
     private static final Pattern HOST = Pattern.compile(
-        "(?i)(?<=\\s)(?:AndroidWebView|WebView|Tauri|Wry|MediaManager|dev\\.mediamanager\\.client)(?:/[^\\s]+)?(?=\\s|$)");
+        "(?i)(?:^|\\s)(?:AndroidWebView|WebView2?|WKWebView|EdgWebView2?|Tauri|Wry|MediaManager(?:-Client)?|dev\\.mediamanager\\.client)(?:/[^\\s]+)?(?=\\s|$)");
 
     private WebIdentity() {}
 
     static boolean hostBrand(String value) {
         String brand = value.toLowerCase(Locale.ROOT);
         return brand.contains("webview") || brand.equals("dev.mediamanager.client")
-            || brand.equals("tauri") || brand.equals("wry") || brand.equals("mediamanager");
+            || brand.equals("tauri") || brand.equals("wry") || brand.equals("mediamanager")
+            || brand.equals("mediamanager-client");
     }
 
     static String agent(String supplied, String mode) {

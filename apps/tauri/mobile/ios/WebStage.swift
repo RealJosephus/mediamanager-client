@@ -17,6 +17,7 @@ struct WebStageRequest: Decodable {
     let offset, expectedBytes, length: Int?
     let compiled: String?
     let initialization: String?
+    let acceptLanguage: String?
     let siteHosts: [String]?
     struct AuthProbe: Decodable { let origin: String; let cookieNames: [String] }
     let authProbe: AuthProbe?
@@ -219,6 +220,16 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
     var crashed = false
     let sites: [String]?
+    var acceptLanguage: String?
+
+    func load(_ url: URL) {
+        var request = URLRequest(url: url)
+        if let value = acceptLanguage, value.utf8.count <= 2304,
+           value.utf8.allSatisfy({ (32...126).contains($0) }) {
+            request.setValue(value, forHTTPHeaderField: "Accept-Language")
+        }
+        view.load(request)
+    }
     let probe: WebStageRequest.AuthProbe?
 
     func permits(_ address: URL?) -> Bool {
@@ -640,7 +651,8 @@ private func siteOrigin(_ url: URL?) -> String? {
             tabs[key] = item
             item.hide()
             applyFilter(item, url: url)
-            item.view.load(URLRequest(url: url))
+            item.acceptLanguage = request.acceptLanguage
+            item.load(url)
         case "present":
             try present(request.pauseMedia == true ? "" : key, bounds: request.bounds, occluded: request.occluded == true)
         case "exitFullscreen":
@@ -681,7 +693,7 @@ private func siteOrigin(_ url: URL?) -> String? {
             let item = try tab(key)
             guard item.permits(url) else { throw NativePlaybackError("Address outside workspace") }
             item.requested = url
-            item.view.load(URLRequest(url: url))
+            item.load(url)
         case "back": try tab(key).view.goBack()
         case "forward": try tab(key).view.goForward()
         case "reload": try tab(key).view.reload()
