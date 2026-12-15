@@ -812,7 +812,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             "certificateDecision" -> tab().resolveCertificate(data.getString("id"), data.getBoolean("allow"))
             "pageTool" -> {
                 val web = tab().view
-                check(scope == "web-browser::default" && visible == key && web.isShown &&
+                check(tab().sites == null && visible == key && web.isShown &&
                     !tab().loading && web.url == data.getString("url"))
                 when (data.getString("tool")) {
                     "print" -> {

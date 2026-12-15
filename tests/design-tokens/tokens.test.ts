@@ -95,7 +95,7 @@ test('all semantic workspace actions resolve to safe geometry and only navigatio
     for (const path of icon.paths) assert.match(path, /^[Mm][MmLlHhVvCcQqSsTtAaZz0-9., +\-]+$/);
     if (['play', 'pause', 'next', 'previous'].includes(id)) assert.ok(icon.filled);
     assert.equal(!!icon.rtlMirror, ['back', 'forward', 'external', 'arrow-left', 'arrow-right', 'external-link',
-      'chevron-left', 'chevron-right', 'panel-left', 'panel-right', 'reply', 'list-tree'].includes(id), id);
+      'chevron-left', 'chevron-right', 'panel-left', 'panel-right', 'reply', 'reopen', 'list-tree'].includes(id), id);
   }
 });
 

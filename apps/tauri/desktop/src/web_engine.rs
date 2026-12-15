@@ -606,9 +606,7 @@ impl SystemWebViewBackend {
         let builder = WebViewBuilder::new_with_web_context(&mut slot.context)
             .with_visible(false)
             .with_focused(false)
-            .with_devtools(
-                site_hosts.is_none() && self.scope.as_deref() == Some("web-browser::default"),
-            )
+            .with_devtools(site_hosts.is_none())
             .with_navigation_handler(move |url| {
                 if !downloads::allowed(&url) || !within_site(&url, sites.as_deref()) {
                     return false;
@@ -1043,7 +1041,7 @@ impl SystemWebViewBackend {
                 );
             }
             PrivateWindow => {
-                if self.scope.as_deref() != Some("web-browser::default") {
+                if self.scope.is_none() || self.tabs.values().any(|tab| tab.site_hosts.is_some()) {
                     return Err("Browser unavailable".into());
                 }
                 tools::open_private_window()?;
@@ -1056,14 +1054,12 @@ impl SystemWebViewBackend {
                 window.close().map_err(error)?;
             }
             PageTool { tab_id, url, tool } => {
-                if self.visible.as_ref() != Some(&tab_id)
-                    || self.covered
-                    || self.scope.as_deref() != Some("web-browser::default")
-                {
+                if self.visible.as_ref() != Some(&tab_id) || self.covered {
                     return Err("Page no longer visible".into());
                 }
                 let tab = self.tab(&tab_id)?;
-                if tab.events.borrow().crashed
+                if tab.site_hosts.is_some()
+                    || tab.events.borrow().crashed
                     || tab.certificate.snapshot().is_some()
                     || tab.view.url().ok().and_then(|u| permitted_url(&u)) != permitted_url(&url)
                     || permitted_url(&url).is_none()

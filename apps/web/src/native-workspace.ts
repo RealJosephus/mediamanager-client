@@ -128,8 +128,10 @@ export async function nativeWorkspaces(host: LibraryHost) {
     const enabled = saved.get(item.id);
     if (enabled !== undefined) await registry.setPluginEnabled(item.id, enabled);
   }
+  const browser = () => list().find(item => item.enabled &&
+    item.manifest.requiredHostCapabilities?.includes('webEngine') && !item.manifest.webMatches)?.id;
   return {
-    list,
+    list, browser,
     privateWindow: capabilities?.privateWindow === true,
     closePrivateWindow: () => invoke<void>('web_engine', { request: { operation: 'closePrivateWindow' } }),
     async enable(pluginId: string, enabled: boolean) {
@@ -200,11 +202,11 @@ export async function nativeWorkspaces(host: LibraryHost) {
         let visible: string | undefined;
         return {
           session,
-          newPrivateWindow: stage && capabilities?.privateWindows && pluginId === 'web-browser' ?
+          newPrivateWindow: stage && capabilities?.privateWindows && pluginId === browser() ?
             () => stage.request<void>({ operation: 'privateWindow' }) : undefined,
-          pageTools: pluginId === 'web-browser' ? capabilities?.pageTools : undefined,
+          pageTools: pluginId === browser() ? capabilities?.pageTools : undefined,
           async pageTool(tool: PageTool, tabId: string, url: string) {
-            if (!stage || pluginId !== 'web-browser' || !capabilities?.pageTools?.includes(tool)) throw Error('Unavailable');
+            if (!stage || pluginId !== browser() || !capabilities?.pageTools?.includes(tool)) throw Error('Unavailable');
             // Wait for the menu to release the child surface. A native view
             // can still be hidden while its overlay is being dismissed.
             const end = performance.now() + 2500;

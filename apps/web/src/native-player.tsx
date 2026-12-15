@@ -102,7 +102,12 @@ export function NativePlayerApp() {
     void nativeWorkspaces(nativeHost).then(result => {
       if (active && result) {
         setCatalog(result); setEntries(result.list());
-        if (result.privateWindow) { setLibraryOpen(false); setWorkspace({ id: 'web-browser' }); }
+        if (result.privateWindow) {
+          setLibraryOpen(false);
+          const id = result.browser();
+          if (id) setWorkspace({ id });
+          else void result.closePrivateWindow();
+        }
       }
     }, () => { if (active) setError(localText('workspace:openFailed')); }).finally(() => { if (active) ready(true); });
     return () => { active = false; };

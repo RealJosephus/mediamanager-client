@@ -119,7 +119,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         } else {
             let from: Date
             if let hours = request.hours {
-                guard [1, 24, 168].contains(hours) else { throw NativePlaybackError("Invalid time range") }
+                guard [1, 24, 168, 672].contains(hours) else { throw NativePlaybackError("Invalid time range") }
                 from = Date(timeIntervalSinceNow: -3600 * Double(hours))
             } else { from = .distantPast }
             store.removeData(ofTypes: types, modifiedSince: from) { completion(.success([:])) }
@@ -750,7 +750,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         case "pageTool":
             let item = try tab(key)
             let page = item.view
-            guard scope == "web-browser::default", visible == key, !item.crashed, !page.isLoading,
+            guard item.sites == nil, visible == key, !item.crashed, !page.isLoading,
                   !page.isHidden, page.url?.absoluteString == request.url else {
                 throw NativePlaybackError("Page changed")
             }
