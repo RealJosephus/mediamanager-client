@@ -1,0 +1,57 @@
+.browser-settings {
+  display: grid; grid-template-columns: minmax(214px, 26%) minmax(0, 1fr);
+  flex: 1; min-height: 0; width: min(100%, 1140px); margin-inline: auto; --settings-top: clamp(24px, 6vh, 68px);
+}
+.browser-settings aside { padding: var(--settings-top) 22px 24px; border-inline-end: 1px solid var(--mm-hairline); overflow-y: auto; }
+.workspace .browser-settings :is(h1, h2) { font-size: 24px; line-height: 32px; font-weight: 650; letter-spacing: -.025em; margin: 0 0 24px; }
+.browser-settings h1 { padding-inline: 12px; }
+.workspace .browser-settings nav { padding: 0; flex-direction: column; align-items: stretch; gap: 4px; }
+.workspace .browser-settings nav button {
+  display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 10px 12px;
+  min-height: 44px; text-align: start; white-space: normal; border-radius: 11px; background: transparent;
+  color: var(--mm-ink-secondary); font-size: 14px;
+}
+.browser-settings nav svg, .browser-setting-link svg { flex: none; }
+.workspace .browser-settings nav button[aria-current=page] { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); font-weight: 600; }
+.browser-setting-page { min-width: 0; padding: var(--settings-top) clamp(24px, 5vw, 72px) 32px; overflow-y: auto; }
+.browser-settings-list { display: grid; grid-template-columns: minmax(0, 1fr); }
+.workspace .browser-settings-list > :is(.browser-setting, .setting-switch) {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px; width: 100%; min-height: 64px;
+  padding: 12px 0; font-size: 15px; font-weight: 450; text-align: start; line-height: 1.45; color: var(--mm-ink);
+  white-space: normal; overflow-wrap: anywhere; background: transparent; border-radius: 0; position: relative;
+}
+.browser-settings-list > * + * { border-block-start: 1px solid var(--mm-hairline); }
+.workspace .browser-settings-list > button::before { content: ''; position: absolute; inset: 3px -12px; border-radius: 10px; }
+.workspace .browser-settings-list > button:is(:hover:enabled,:focus-visible)::before { background: var(--mm-surface-2); }
+.workspace .browser-settings-list > button:focus-visible { outline: none; box-shadow: none; }
+.workspace .browser-settings-list > button:focus-visible::before { box-shadow: inset 0 0 0 1.5px var(--mm-outline-subtle); }
+.browser-settings-list > button > * { position: relative; }
+.browser-setting-link svg { color: var(--mm-ink-secondary); }
+.browser-setting .choice-menu { max-width: 63%; min-width: 0; }
+.workspace .browser-setting .choice-menu > button { border-radius: 10px; min-height: 38px; white-space: normal; text-align: start; }
+.browser-home-field > div { display: flex; min-width: 0; width: 62%; gap: 8px; }
+.workspace .browser-home-field input { width: 100%; padding-inline: 12px; font-size: 14px; }
+.workspace .browser-home-field button { padding: 0 16px; }
+@media (max-width: 719px) {
+  .browser-settings { display: flex; flex-direction: column; }
+  .browser-settings aside { flex: none; padding: 12px 0; border: 0; }
+  .browser-settings h1 { display: none; }
+  .workspace .browser-settings nav { flex-direction: row; padding-inline: 14px; scrollbar-width: none; scroll-padding-inline: 14px; }
+  .workspace .browser-settings nav button { min-height: 44px; width: auto; gap: 7px; padding: 8px 12px; border-radius: 999px; white-space: nowrap; }
+  .browser-setting-page { padding: 14px 20px 36px; }
+  .workspace .browser-settings h2 { font-size: 21px; margin-bottom: 12px; }
+  .workspace .browser-settings-list > .browser-setting { flex-wrap: wrap; gap: 10px; }
+  .browser-setting .choice-menu { max-width: 100%; }
+  .workspace .browser-setting .choice-menu > button, .workspace .browser-home-field input { min-height: 44px; }
+  .browser-home-field > div { width: 100%; }
+  .workspace .browser-home-field input { font-size: 16px; }
+}
+.workspace .bookmark-bar { padding: 0 12px; gap: 4px; height: 36px; border-block-end: 1px solid var(--mm-hairline); scrollbar-width: none; }
+.workspace .bookmark-bar button { display: flex; align-items: center; width: auto; gap: 7px; padding: 5px 10px; height: 28px; background: transparent; font-size: 13px; }
+.bookmark-bar bdi { max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bookmark-bar svg { color: var(--mm-ink-secondary); }
+.workspace[data-page-fullscreen] .bookmark-bar { display: none; }
+@media (pointer: coarse), (max-width: 639px) {
+  .workspace .bookmark-bar { height: 46px; }
+  .workspace .bookmark-bar button { height: 44px; }
+}

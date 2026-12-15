@@ -23,7 +23,7 @@
 .space-home--capsule button.space-home-scope::after { content: ''; position: absolute; inset-block: -8px; inset-inline: -1px -3px; }
 .space-home-scope .icon { color: var(--mm-ink-secondary); }
 .workspace .space-bar button[aria-pressed=true], .workspace .space-bar button[aria-checked=true] { color: var(--mm-ink); background: var(--mm-surface-3); }
-.workspace button:focus-visible { outline: 2px solid var(--mm-ink); outline-offset: -2px; }
+.workspace button:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px currentColor; }
 .workspace .space-bar button.address-capsule {
   height: var(--mm-capsule-height, 34px); border-radius: 9999px; flex: 1 1 120px; min-width: 0; width: auto; gap: 8px;
   padding-inline: 12px; background: var(--mm-surface-2);
@@ -55,14 +55,18 @@
 .workspace .browser-tab-bar button { width: 34px; height: 32px; border-radius: 9999px; }
 .workspace .browser-tabs { overflow-x: auto; scrollbar-width: none; gap: 4px; flex: 0 1 auto; }
 .workspace .browser-tabs > div {
-  flex: 0 0 auto; min-width: 112px; max-width: 220px; height: 32px; border-radius: var(--control-radius);
+  flex: 0 1 200px; width: 200px; min-width: 112px; max-width: 220px; height: 32px; border-radius: var(--control-radius);
   color: var(--mm-ink-secondary); border: 1px solid transparent; padding-inline-end: 2px;
 }
 .workspace .browser-tabs > div:hover { background: var(--mm-surface-2); color: var(--mm-ink); }
 .browser-tabs [data-state=sleeping] { opacity: .7; }
 .browser-tabs [data-state=crashed] { box-shadow: inset 0 -2px var(--mm-status-err-fg); }
 .browser-tabs [data-state=loading] { box-shadow: inset 0 -2px var(--mm-ink-secondary); }
-.workspace .browser-tabs > [data-selected=true] { background: var(--mm-surface-2); border-color: var(--mm-hairline); color: var(--mm-ink); font-weight: 600; }
+.workspace .browser-tabs > [data-selected=true] { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); font-weight: 600; }
+.workspace .browser-tabs [data-selected=true] button { color: inherit; }
+.workspace .browser-tab-bar .browser-tabs [role=tab]:hover:enabled { background: transparent; }
+.workspace .browser-tabs [data-selected=true] .space-action:hover:enabled { background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; }
+.workspace .browser-tabs [role=tab] svg { flex: none; margin-inline-end: 8px; }
 .workspace .browser-tabs [role=tab] { flex: 1; justify-content: start; min-width: 0; width: auto; height: 30px; padding-inline: 12px 4px; color: inherit; font-size: 12.5px; }
 .workspace .browser-tabs .space-action { width: 26px; height: 26px; flex: none; }
 .workspace .browser-tabs .space-action svg { width: 13px; height: 13px; }
@@ -224,22 +228,37 @@
 .workspace .space-sheet:is([data-anchored],[data-sheet=true]:has(.space-grid)) > [data-scroll] { padding: var(--menu-padding); }
 .workspace .space-sheet:is([data-anchored], [data-sheet=true]) > header + [data-scroll] { padding-block-start: 0; }
 .workspace .space-sheet section:has(.space-grid) { padding: 0; }
-.workspace .space-sheet :is(section,.space-grid) + :is(section,.space-grid) { margin-block-start: var(--mm-space-sm); }
+.workspace .space-sheet :is(section,.space-grid) + :is(section,.space-grid) {
+  margin-block-start: 5px; border-block-start: 1px solid var(--mm-hairline); padding-block-start: 5px;
+}
 .workspace .space-sheet[data-anchored] :is(.workspace-row, .workspace-actions) { margin: 0; padding: var(--menu-padding); }
 .workspace .space-sheet[data-anchored] .workspace-row :is(h3, p) { font-size: 14px; }
 .workspace .space-sheet[data-anchored] .workspace-row p { font-size: 13px; }
 .workspace .space-sheet[data-anchored] form { margin: 8px 6px; }
-.space-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr)); gap: 0; }
+.space-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.workspace .space-sheet .space-footer { flex: none; padding: 5px var(--menu-padding); border-block-start: 1px solid var(--mm-hairline); }
+.workspace .space-sheet:has(.space-footer) > header { min-height: 40px; }
+.workspace .space-sheet:has(.space-footer) > [data-scroll] { padding-block: 0 5px; }
+.workspace .space-sheet[data-sheet=true] .space-grid button { font-size: 15px; }
+.workspace .space-sheet[data-sheet=true] .space-grid button svg { width: 19px; height: 19px; }
 .workspace .space-grid button {
+  display: flex; align-items: center; white-space: normal; min-width: 0;
   position: relative; justify-content: flex-start; text-align: start; gap: var(--menu-icon-gap); min-height: var(--control-height);
   padding: var(--mm-space-xs) var(--menu-item-padding); font-weight: 500; font-size: 13.5px; line-height: 1.35;
   background: transparent; border-radius: var(--mm-radius-sm); overflow-wrap: anywhere;
 }
 .workspace .space-grid button svg { width: 18px; height: 18px; flex: none; }
+.workspace .space-grid button[aria-pressed=true] { color: var(--mm-ink); background: var(--mm-surface-2); }
+.workspace .space-grid button:is(:hover:enabled,:focus-visible) { background: var(--mm-surface-3); }
+.space-grid kbd { margin-inline-start: auto; font: inherit; font-size: 12px; color: var(--mm-ink-secondary); white-space: nowrap; }
+.workspace .space-grid button:not([data-symbol=tabs]) .space-badge { position: static; order: 1; }
+@media (max-width: 639px), (pointer: coarse) { .space-grid kbd { display: none; } }
+@media (min-width: 640px) and (pointer: fine) { .workspace .space-grid button { min-height: 34px; } }
 .workspace .space-grid button:has(small), .workspace .space-grid button[role=switch] { grid-column: 1 / -1; flex-wrap: wrap; }
 .workspace .space-grid button small { flex-basis: 100%; }
 .workspace .space-grid button[role=switch] > span:not(.switch-track, .space-badge) { flex: 1; min-width: 0; }
 .workspace .space-grid .switch-track { margin-inline-start: auto; }
+.workspace .space-grid .space-action[role=switch] kbd { display: none; }
 .space-tab-list { list-style: none; padding: 0; margin: 5px 0 0; }
 .space-tab-list li { display: flex; align-items: center; border-radius: 10px; padding-inline-end: 4px; }
 .space-tab-list li[data-selected=true] { background: var(--mm-surface-3); }

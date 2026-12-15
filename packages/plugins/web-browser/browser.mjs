@@ -1,6 +1,7 @@
-import { workspaceMessage, localize } from '../localize.mjs';
-import labels from './labels.mjs';
+import { workspaceMessage } from '../localize.mjs';
+import { browserMessages } from './labels.mjs';
 import { controls } from './controls.mjs';
+import { defaults, preference } from './preferences.mjs';
 import { subscriptions } from '../web-subscriptions.mjs';
 
 const id = () => crypto.randomUUID().replace(/-/g, '');
@@ -12,8 +13,8 @@ const engines = {
 
 function address(input, search, tr) {
   const value = input.trim();
-  if (!value) throw workspaceMessage(tr('Enter an address or search term'));
-  const invalid = () => { throw workspaceMessage(tr('Use an HTTP or HTTPS address without credentials')); };
+  if (!value) throw workspaceMessage(tr('addressRequired'));
+  const invalid = () => { throw workspaceMessage(tr('invalidAddress')); };
   if (value.length > 32768 || /[\u0000-\u001f\u007f\\]/.test(value)) invalid();
   const scheme = /^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[^:/\s]+:\d+(?:[/?#]|$)/.test(value);
   const host = /^(?:localhost|[^\s/]+\.[^\s/]+|\[[0-9a-f:]+\])(?::\d+)?(?:[/?#]\S*)?$/i.test(value);
@@ -29,9 +30,9 @@ function address(input, search, tr) {
 }
 
 export async function openWorkspace(_values, context) {
-  const tr = localize(labels, context.locale);
+  const tr = browserMessages(context.locale);
   const engine = context.webEngine;
-  if (!engine) throw workspaceMessage(tr('A web engine is required'));
+  if (!engine) throw workspaceMessage(tr('engineRequired'));
   const filters = await subscriptions(context);
   let profiles = await engine.listProfiles();
   let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '', finding = false, findText = '';
@@ -44,11 +45,14 @@ export async function openWorkspace(_values, context) {
   let scripts, extensions;
   let disposed = false;
   const live = new Set();
+  const initialized = new Set();
+  let preferences = defaults;
   const current = () => tabs.find(t => t.tabId === activeTabId);
   const write = (name, data) => engine.setProfileValue(activeProfileId, name, JSON.stringify(data));
   const read = async (profile, name, fallback) => JSON.parse(await engine.getProfileValue(profile, name) ?? 'null') ?? fallback;
   const savedTab = ({ tabId, parentTabId, url, title, stack, cursor }) => ({ tabId, parentTabId, url, title, stack, cursor });
-  const save = () => write('session', { activeTabId, search, tabs: tabs.map(savedTab), closedTabs });
+  const pageId = () => current()?.settings ? current().parentTabId : activeTabId;
+  const save = () => write('session', { activeTabId: pageId(), search, tabs: tabs.filter(t => !t.settings).map(savedTab), closedTabs });
 
   function show(next) {
     const restore = next === 'bookmarks' && panel === 'edit' ? bookmarkList : undefined;
@@ -56,7 +60,7 @@ export async function openWorkspace(_values, context) {
     cleared = false;
     sites = [];
     contextMenu = bookmarkTarget = undefined;
-    panel = next;
+    panel = next ?? (current()?.settings ? 'settings' : undefined);
     query = restore?.query ?? '';
     folder = restore?.folder ?? '';
     editId = undefined;
@@ -80,7 +84,7 @@ export async function openWorkspace(_values, context) {
   }
 
   async function activate(tab) {
-    if (!tab) throw workspaceMessage(tr('This tab has closed'));
+    if (!tab) throw workspaceMessage(tr('tabClosed'));
     if (tab.url !== 'about:blank' && (!live.has(tab.tabId) || tab.crashed || tab.contentMode !== contentMode(tab.url))) await attach(tab);
     activeTabId = tab.tabId;
     show();
@@ -89,10 +93,10 @@ export async function openWorkspace(_values, context) {
 
   async function switchProfile(profileId, openingLink = false) {
     const profile = profiles.find(p => p.profileId === profileId);
-    if (!profile || (!profile.ephemeral && !profile.builtInDefault && !engine.namedProfiles)) throw workspaceMessage(tr('Profile unavailable'));
-    const [session, items, visits, files, remembered, modes] = await Promise.all([
+    if (!profile || (!profile.ephemeral && !profile.builtInDefault && !engine.namedProfiles)) throw workspaceMessage(tr('profileUnavailable'));
+    const [session, items, visits, files, remembered, modes, stored] = await Promise.all([
       read(profileId, 'session', {}), read(profileId, 'bookmarks', []), read(profileId, 'history', []), read(profileId, 'downloads', []),
-      read(profileId, 'permissions', []), read(profileId, 'site-modes', []),
+      read(profileId, 'permissions', []), read(profileId, 'site-modes', []), read(profileId, 'preferences', {}),
     ]);
     if (remembered.length) await engine.setSitePermissions(profileId, remembered);
     const installed = await engine.listUserscripts?.(profileId);
@@ -102,6 +106,9 @@ export async function openWorkspace(_values, context) {
       live.clear();
     }
     activeProfileId = profileId;
+    preferences = { ...defaults, ...stored };
+    const fresh = !initialized.has(profileId) && preferences.startup !== 'restore';
+    initialized.add(profileId);
     permissions = remembered;
     layout = new Map(modes.filter(([, mode]) => mode === 'mobile' || mode === 'desktop'));
     scripts = installed;
@@ -111,13 +118,20 @@ export async function openWorkspace(_values, context) {
     history = visits;
     downloads = files;
     closedTabs = Array.isArray(session.closedTabs) ? session.closedTabs.slice(0, 20) : [];
-    tabs = (session.tabs ?? []).map(t => ({ ...t, profileId, loading: false, canGoBack: false, canGoForward: false,
+    tabs = (fresh ? [] : session.tabs ?? []).map(t => ({ ...t, profileId, loading: false, canGoBack: false, canGoForward: false,
       adblockPaused: false, scriptsPaused: false }));
     activeTabId = session.activeTabId;
     if (!current()) activeTabId = tabs[0]?.tabId;
     if (!tabs.length && !openingLink) insertBlank();
     show();
     const tab = current();
+    if (fresh && !openingLink) {
+      if (preferences.startup === 'home' && preferences.home) {
+        tab.url = preferences.home;
+        tab.stack = [tab.url];
+      }
+      await save();
+    }
     if (tab && tab.url !== 'about:blank') {
       try { await attach(tab); await save(); }
       catch (reason) { tab.crashed = true; show('tabs'); throw reason; }
@@ -135,7 +149,7 @@ export async function openWorkspace(_values, context) {
 
   function insertBlank() {
     const index = tabs.findIndex(tab => tab.tabId === activeTabId);
-    const blank = { tabId: id(), parentTabId: activeTabId, profileId: activeProfileId, url: 'about:blank', title: '', stack: [], cursor: 0 };
+    const blank = { tabId: id(), parentTabId: pageId(), profileId: activeProfileId, url: 'about:blank', title: '', stack: [], cursor: 0 };
     tabs.splice(index === -1 ? tabs.length : index + 1, 0, blank);
     activeTabId = blank.tabId;
   }
@@ -152,7 +166,7 @@ export async function openWorkspace(_values, context) {
     const tab = { ...savedTab(saved), profileId: activeProfileId };
     if (!tabs.some(item => item.tabId === tab.parentTabId)) tab.parentTabId = undefined;
     if (tab.url !== 'about:blank') await attach(tab);
-    if (tabs.length === 1 && tabs[0].url === 'about:blank' && !tabs[0].parentTabId) tabs.pop();
+    if (tabs.length === 1 && !tabs[0].settings && tabs[0].url === 'about:blank' && !tabs[0].parentTabId) tabs.pop();
     tabs.splice(Math.min(saved.index, tabs.length), 0, tab);
     closedTabs.shift();
     activeTabId = tab.tabId;
@@ -178,14 +192,16 @@ export async function openWorkspace(_values, context) {
   async function close(tabId) {
     const index = tabs.findIndex(t => t.tabId === tabId);
     if (index < 0) return;
-    if (tabs.length === 1 && current()?.url === 'about:blank') { show(); return; }
+    if (tabs.length === 1 && !current()?.settings && current()?.url === 'about:blank') { show(); return; }
     if (live.has(tabId)) { await engine.closeTab(tabId); live.delete(tabId); }
     const [removed] = tabs.splice(index, 1);
-    closedTabs = [{ ...savedTab(removed), index, closedAt: Date.now() }, ...closedTabs.slice(0, 19)];
+    if (!removed.settings && preferences.visits) {
+      closedTabs = [{ ...savedTab(removed), index, closedAt: Date.now() }, ...closedTabs.slice(0, 19)];
+    }
     for (const tab of tabs) if (tab.parentTabId === tabId) tab.parentTabId = removed.parentTabId;
     if (tabId === activeTabId) {
       activeTabId = undefined;
-      const next = tabs[index] ?? tabs[index - 1];
+      const next = (removed.settings && tabs.find(t => t.tabId === removed.parentTabId)) || tabs[index] || tabs[index - 1];
       if (next) await activate(next);
       else { insertBlank(); show(); }
     }
@@ -243,10 +259,13 @@ export async function openWorkspace(_values, context) {
       const last = history.find(item => item.id === tab.lastVisit);
       if (tab.lastObserved !== tab.url) {
         tab.lastObserved = tab.url;
-        tab.lastVisit = id();
-        history.unshift({ id: tab.lastVisit, profileId: activeProfileId, url: tab.url, title: tab.title || tab.url, visitedAt: Date.now() });
-        await write('history', history);
-      } else if (last && tab.title && last.title !== tab.title) {
+        tab.lastVisit = undefined;
+        if (preferences.visits) {
+          tab.lastVisit = id();
+          history.unshift({ id: tab.lastVisit, profileId: activeProfileId, url: tab.url, title: tab.title || tab.url, visitedAt: Date.now() });
+          await write('history', history);
+        }
+      } else if (preferences.visits && last && tab.title && last.title !== tab.title) {
         last.title = tab.title;
         await write('history', history);
       }
@@ -315,8 +334,31 @@ export async function openWorkspace(_values, context) {
     const tab = current();
     if (finding && !['find', 'match', 'videoShaders'].includes(action)) await clearFind(tab);
     switch (action) {
+      case 'settings': {
+        const existing = tabs.find(item => item.settings);
+        if (!existing) {
+          insertBlank();
+          current().settings = true;
+        } else if (existing !== tab) {
+          existing.parentTabId = activeTabId;
+          activeTabId = existing.tabId;
+        }
+        show();
+        break;
+      }
+      case 'preference': {
+        if (data.profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
+        const next = preference(preferences, data.key, data.value, tr);
+        await write('preferences', next);
+        preferences = next;
+        break;
+      }
+      case 'home':
+        if (preferences.home) return act('go', { address: preferences.home });
+        if (tab?.url === 'about:blank' && !tab.settings) return show();
+        return newTab();
       case 'videoShaders': {
-        if (!tab || data.tabId !== tab.tabId || !tab.video || panel) throw workspaceMessage(tr('Video changed'));
+        if (!tab || data.tabId !== tab.tabId || !tab.video || panel) throw workspaceMessage(tr('videoChanged'));
         const result = await engine.setFrameCaptureTarget(tab.tabId, tab.video.target ? 'none' : 'webgpu-canvas');
         tab.video = { status: result.protectedContentBypassed ? 'protected' : tab.video.status,
           target: result.active ? 'webgpu-canvas' : undefined };
@@ -324,14 +366,14 @@ export async function openWorkspace(_values, context) {
       }
       case 'panel':
         if (data.name === 'new') return newTab();
-        if (data.name === 'extensions' && !extensions) throw workspaceMessage(tr('Extensions unavailable'));
-        if (data.name === 'context' && !tab) throw workspaceMessage(tr('This tab has closed'));
+        if (data.name === 'extensions' && !extensions) throw workspaceMessage(tr('extensionsUnavailable'));
+        if (data.name === 'context' && !tab) throw workspaceMessage(tr('tabClosed'));
         if (data.name === 'downloads') await transfers(true);
         show(data.name);
         if (panel === 'privacy' && engine.dataRemoval?.siteScope === 'record') sites = await engine.listWebDataSites(activeProfileId);
         break;
       case 'clearWebData': {
-        if (panel !== 'privacy' || data.profileId !== activeProfileId) throw workspaceMessage(tr('Profile changed'));
+        if (panel !== 'privacy' || data.profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
         cleared = false;
         await engine.clearWebData(activeProfileId, { kind: data.kind, site: data.site, hours: data.hours });
         cleared = true;
@@ -339,13 +381,13 @@ export async function openWorkspace(_values, context) {
         break;
       }
       case 'permission': {
-        if (panel !== 'permissions' || data.profileId !== activeProfileId) throw workspaceMessage(tr('Profile changed'));
+        if (panel !== 'permissions' || data.profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
         const { origin, name, allow } = data;
         const previous = permissions.find(rule => rule.origin === origin);
-        if (!previous && (!tab || origin !== new URL(tab.url).origin)) throw workspaceMessage(tr('Site changed'));
+        if (!previous && (!tab || origin !== new URL(tab.url).origin)) throw workspaceMessage(tr('siteChanged'));
         const next = permissions.filter(rule => rule.origin !== origin);
         if (name !== 'reset') {
-          if (!['popups', 'downloads'].includes(name) || typeof allow !== 'boolean') throw workspaceMessage(tr('Invalid permission'));
+          if (!['popups', 'downloads'].includes(name) || typeof allow !== 'boolean') throw workspaceMessage(tr('invalidPermission'));
           const rule = { origin, popups: true, downloads: true, ...previous, [name]: allow };
           if (!rule.popups || !rule.downloads) next.push(rule);
         }
@@ -356,16 +398,16 @@ export async function openWorkspace(_values, context) {
         break;
       }
       case 'subscription':
-        if (!filters || panel !== 'filters') throw workspaceMessage(tr('Filter settings are closed'));
+        if (!filters || panel !== 'filters') throw workspaceMessage(tr('filtersClosed'));
         await filters.update(data.id, data.remove === true);
         break;
       case 'extension': {
-        if (!extensions || panel !== 'extensions' || data.profileId !== activeProfileId) throw workspaceMessage(tr('Extension profile changed'));
+        if (!extensions || panel !== 'extensions' || data.profileId !== activeProfileId) throw workspaceMessage(tr('extensionProfileChanged'));
         const { kind, id, tabId } = data;
         const item = extensions.find(entry => entry.id === id);
-        if (kind !== 'install' && !item) throw workspaceMessage(tr('Extension no longer installed'));
+        if (kind !== 'install' && !item) throw workspaceMessage(tr('extensionRemoved'));
         if (kind === 'perform' && (!item.hasAction || !item.enabled || tab?.tabId !== tabId || !live.has(tabId))) {
-          throw workspaceMessage(tr('Extension tab changed'));
+          throw workspaceMessage(tr('extensionTabChanged'));
         }
         const previous = extensions.filter(pkg => pkg.enabled).map(pkg => pkg.id);
         extensions = await engine.webExtensions(activeProfileId, { kind, id, tabId });
@@ -376,19 +418,19 @@ export async function openWorkspace(_values, context) {
         break;
       }
       case 'editScript':
-        if (!scripts || panel !== 'scripts' || data.profileId !== activeProfileId) throw workspaceMessage(tr('Script settings changed'));
+        if (!scripts || panel !== 'scripts' || data.profileId !== activeProfileId) throw workspaceMessage(tr('scriptsChanged'));
         show('scriptEditor');
         editId = data.id;
         break;
       case 'installScript':
       case 'enableScript':
       case 'removeScript':
-        if (!scripts || data.profileId !== activeProfileId) throw workspaceMessage(tr('Profile changed'));
+        if (!scripts || data.profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
         if (action === 'installScript') {
-          if (panel !== 'scriptEditor' || data.id !== editId) throw workspaceMessage(tr('Script editor changed'));
+          if (panel !== 'scriptEditor' || data.id !== editId) throw workspaceMessage(tr('scriptEditorChanged'));
           await engine.registerUserscript(activeProfileId, { id: editId, code: data.code });
         } else {
-          if (panel !== 'scripts') throw workspaceMessage(tr('Script settings are closed'));
+          if (panel !== 'scripts') throw workspaceMessage(tr('scriptsClosed'));
           if (action === 'enableScript') await engine.setUserscriptEnabled(activeProfileId, data.id, data.enabled);
           else await engine.removeUserscript(activeProfileId, data.id);
         }
@@ -397,19 +439,19 @@ export async function openWorkspace(_values, context) {
         show('scripts');
         break;
       case 'toggleScripts':
-        if (!scripts || !tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname) throw workspaceMessage(tr('Site changed'));
+        if (!scripts || !tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname) throw workspaceMessage(tr('siteChanged'));
         Object.assign(tab, await engine.setDomainShields(tab.tabId, { scriptsPaused: !tab.scriptsPaused }));
         scripts = await engine.listUserscripts(activeProfileId);
         await restartRenderers();
         break;
       case 'toggleFilter':
-        if (!tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname) throw workspaceMessage(tr('Site changed'));
+        if (!tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname) throw workspaceMessage(tr('siteChanged'));
         Object.assign(tab, await engine.setDomainShields(tab.tabId, { adblockPaused: !tab.adblockPaused }));
         await engine.controlTab(tab.tabId, 'reload');
         break;
       case 'contentMode': {
         if (!tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname ||
-            !['desktop', 'mobile', 'auto'].includes(data.mode)) throw workspaceMessage(tr('Site changed'));
+            !['desktop', 'mobile', 'auto'].includes(data.mode)) throw workspaceMessage(tr('siteChanged'));
         const previous = layout;
         layout = new Map(previous);
         if (data.mode === 'auto') layout.delete(data.site);
@@ -428,7 +470,7 @@ export async function openWorkspace(_values, context) {
       }
       case 'go': {
         const url = address(data.address, search, tr);
-        if (!tab) return open(url);
+        if (!tab || tab.settings) return open(url, pageId());
         if (tab.url === 'about:blank') {
           await attach(tab, url);
           tab.stack = [tab.url];
@@ -449,13 +491,13 @@ export async function openWorkspace(_values, context) {
         await save();
         break;
       }
-      case 'open': return open(data.url, tab?.tabId);
+      case 'open': return open(data.url, pageId());
       case 'background':
-        await open(data.url, tab?.tabId, true);
+        await open(data.url, pageId(), true);
         show();
         break;
       case 'private': {
-        if (!engine.privateProfiles) throw workspaceMessage(tr('Private browsing unavailable'));
+        if (!engine.privateProfiles) throw workspaceMessage(tr('privateUnavailable'));
         const profile = await engine.ensureProfile(id(), { label: 'Private', ephemeral: true });
         profiles = await engine.listProfiles();
         await switchProfile(profile.profileId, true);
@@ -478,12 +520,12 @@ export async function openWorkspace(_values, context) {
         break;
       case 'match':
         if (data.text != null) findText = data.text;
-        if (!finding) throw workspaceMessage(tr('Find bar closed'));
+        if (!finding) throw workspaceMessage(tr('findBarClosed'));
         if (findText) await engine.controlTab(tab.tabId, 'find', findText, !!data.backwards);
         else { await engine.controlTab(tab.tabId, 'clearMatches'); tab.matches = undefined; }
         break;
       case 'searchEngine':
-        if (!Object.hasOwn(engines, data.name)) throw workspaceMessage(tr('Unknown search provider'));
+        if (!Object.hasOwn(engines, data.name)) throw workspaceMessage(tr('unknownProvider'));
         search = data.name;
         await save();
         break;
@@ -499,7 +541,7 @@ export async function openWorkspace(_values, context) {
         break;
       }
       case 'deleteProfile':
-        if (data.id === 'default') throw workspaceMessage(tr('Cannot delete the default profile'));
+        if (data.id === 'default') throw workspaceMessage(tr('defaultProfileProtected'));
         if (data.id === activeProfileId) await switchProfile('default');
         await engine.deleteProfile(data.id);
         profiles = await engine.listProfiles();
@@ -517,8 +559,8 @@ export async function openWorkspace(_values, context) {
         const title = data.title.trim();
         let parsed;
         try { parsed = new URL(data.url); }
-        catch { throw workspaceMessage(tr('Enter a title and a web address')); }
-        if (!title || !/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) throw workspaceMessage(tr('Enter a title and a web address'));
+        catch { throw workspaceMessage(tr('invalidBookmark')); }
+        if (!title || !/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) throw workspaceMessage(tr('invalidBookmark'));
         const values = { title, url: parsed.href, folder: data.folder?.trim() || undefined };
         const next = item ? bookmarks.map(row => row === item ? { ...row, ...values } : row) :
           [{ id: id(), profileId: activeProfileId, createdAt: Date.now(), ...values }, ...bookmarks];
@@ -541,7 +583,7 @@ export async function openWorkspace(_values, context) {
         break;
       case 'forgetDownload': {
         const item = downloads.find(row => row.id === data.id);
-        if (!item || item.status === 'downloading') throw workspaceMessage(tr('Download unavailable'));
+        if (!item || item.status === 'downloading') throw workspaceMessage(tr('downloadUnavailable'));
         await engine.forgetDownload(activeProfileId, item.id);
         downloads = downloads.filter(row => row !== item);
         await write('downloads', downloads);
@@ -561,7 +603,7 @@ export async function openWorkspace(_values, context) {
         await save();
         break;
       }
-      default: throw workspaceMessage(tr('Unknown browser action'));
+      default: throw workspaceMessage(tr('unknownAction'));
     }
   }
 
@@ -571,7 +613,8 @@ export async function openWorkspace(_values, context) {
         loading: t.loading, contentMode: t.contentMode ?? contentMode(t.url), sleeping: t.url !== 'about:blank' && !live.has(t.tabId), matches: t.matches, activeScriptCount: t.activeScriptCount,
         canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed, video: t.video })) };
-    return { ...state, controls: controls(state, { panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, canReopen: closedTabs.length > 0,
+    return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, canReopen: closedTabs.length > 0,
+      preferences, settingsId: tabs.find(item => item.settings)?.tabId,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
       downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, extensions,
@@ -581,14 +624,14 @@ export async function openWorkspace(_values, context) {
   await switchProfile('default');
   return {
     async getSnapshot() {
-      if (disposed) throw workspaceMessage(tr('Workspace closed'));
+      if (disposed) throw workspaceMessage(tr('workspaceClosed'));
       filters?.tick();
       await refresh();
       if (tabs.length || downloads.length) await transfers();
       return snapshot();
     },
     async executeAction(action, data = {}) {
-      if (disposed) throw workspaceMessage(tr('Workspace closed'));
+      if (disposed) throw workspaceMessage(tr('workspaceClosed'));
       await act(action, data);
       return snapshot();
     },

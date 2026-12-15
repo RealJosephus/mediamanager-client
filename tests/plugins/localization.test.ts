@@ -3,6 +3,30 @@ import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { resolveSchemaText, validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
 import { applyLocaleEnvironment, pluginLabel, supportedLocaleCatalog } from '../../packages/i18n/src/index.ts';
+import { createMessageLookup } from '../../packages/plugin-sdk/src/locale.ts';
+
+test('browser translations cover all locales, keys and interpolation fields', async () => {
+  const root = new URL('../../packages/plugins/web-browser/', import.meta.url);
+  const read = async (tag: string) => JSON.parse(await readFile(new URL('locales/' + tag + '.json', root), 'utf8')) as Record<string, string>;
+  const english = await read('en-US');
+  const fields = (text: string) => text.match(/\{\w+\}/g)?.sort() ?? [];
+  for (const { value } of supportedLocaleCatalog) {
+    const messages = await read(value);
+    assert.deepEqual(Object.keys(messages).sort(), Object.keys(english).sort(), value);
+    for (const [key, message] of Object.entries(messages)) {
+      assert.ok(message.trim(), value + ' ' + key);
+      assert.deepEqual(fields(message), fields(english[key]!), value + ' ' + key);
+    }
+  }
+  for (const file of ['browser', 'controls', 'preferences']) {
+    const code = await readFile(new URL(file + '.mjs', root), 'utf8');
+    for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(english[match[1]!], file + ' ' + match[1]);
+  }
+  const locales = { 'en-US': english, 'zh-TW': await read('zh-TW'), 'zh-HK': await read('zh-HK') };
+  assert.equal(createMessageLookup(locales, 'zh-MO')('privacyAndData'), locales['zh-HK'].privacyAndData);
+  assert.equal(createMessageLookup(locales, 'zh-Hant')('privacyAndData'), locales['zh-TW'].privacyAndData);
+  assert.equal(createMessageLookup(locales, 'xx')('editName', { name: '{name}' }), 'Edit {name}');
+});
 
 test('installed packages own their schema translations and preserve source and field identities', async () => {
   const root = new URL('../../packages/plugins/', import.meta.url);

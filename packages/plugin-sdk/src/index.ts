@@ -1,3 +1,4 @@
+import { localeTables } from './locale.ts';
 import { fieldValueError, isInputField } from './ui-values.ts';
 import { validMediaLinkRule, type MediaLinkRule } from './media-links.ts';
 export { isMediaAddress, matchMediaLink, type MediaLinkRule } from './media-links.ts';
@@ -1216,6 +1217,7 @@ export type WorkspaceIconId = typeof workspaceIconIds[number];
 
 /** Data-only controls. Only the owning plugin interprets actions and field names. */
 export interface WorkspaceAction {
+  shortcut?: string;
   icon?: WorkspaceIconId;
   badge?: number | string;
   danger?: boolean;
@@ -1244,6 +1246,14 @@ export interface WorkspaceForm {
 
 export interface WorkspaceChrome {
   mode: 'browser' | 'site-workspace';
+  preferences?: {
+    settingsId?: string; title: string; bar: WorkspaceAction; bookmarks: WorkspaceAction; home: WorkspaceAction;
+    homeButton: 'hidden' | 'before' | 'after'; address: 'auto' | 'host' | 'full'; suggestions: boolean;
+    newTabBookmarks: boolean; newTabHistory: boolean; videoTools: boolean;
+    sections: readonly { label: string; icon: WorkspaceIconId; items: readonly (WorkspaceAction |
+      { label: string; choices: readonly WorkspaceAction[] } |
+      { label: string; field: { value: string; placeholder: string; submit: WorkspaceAction } })[] }[];
+  };
   title: string;
   contentMode: WebContentMode;
   omnibox?: {
@@ -1255,7 +1265,7 @@ export interface WorkspaceChrome {
   primaryActions: readonly (WorkspaceAction & { icon: WorkspaceIconId })[];
   overflowSections: readonly { label: string; actions: readonly WorkspaceAction[] }[];
   activeSheet?: 'tabs' | 'bookmarks' | 'history' | 'downloads' | 'shields' | 'scripts' | 'script-editor' | 'extensions'
-    | 'permissions' | 'privacy' | 'profiles' | 'context-menu' | 'shaders' | 'new' | 'bookmark-editor' | 'recovery';
+    | 'permissions' | 'privacy' | 'profiles' | 'context-menu' | 'shaders' | 'new' | 'settings' | 'bookmark-editor' | 'recovery';
   findBar?: { open: boolean; query: string; result?: PageMatch; previous: WorkspaceAction; close: WorkspaceAction };
   mediaAccessory?: { status: 'available' | 'protected' | 'unavailable'; shaderActive: boolean; spatialCaptureAvailable: boolean; action: WorkspaceAction };
   tabs?: readonly { tabId: string; label: string; depth: number; status: 'active' | 'loading' | 'sleeping' | 'crashed' | 'ready';
@@ -1834,47 +1844,6 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
   return errors.length ? { valid: false, errors } : { valid: true, manifest: raw as unknown as PluginManifest };
 }
 
-function buildLocaleFallbacks(locale: string): string[] {
-  const candidates: string[] = [];
-  const push = (tag: string | undefined) => {
-    if (tag && !candidates.includes(tag)) candidates.push(tag);
-  };
-  let canonical = locale.trim().replaceAll('_', '-');
-  let parsed: Intl.Locale | undefined;
-  try {
-    parsed = new Intl.Locale(canonical);
-    canonical = parsed.toString();
-  } catch {
-    // Keep raw normalized tag.
-  }
-  push(canonical);
-  const parts = canonical.split('-').filter(Boolean);
-  for (let len = parts.length - 1; len >= 1; len--) {
-    push(parts.slice(0, len).join('-'));
-  }
-  if (parsed) {
-    try {
-      const max = parsed.maximize();
-      if (max.language === 'zh') {
-        if (max.script === 'Hant') {
-          if (parsed.region === 'MO' || parsed.region === 'HK') push('zh-HK');
-          push('zh-Hant'); push('zh-TW'); push('zh-HK'); push('zh-Hans'); push('zh-CN');
-        } else {
-          push('zh-Hans'); push('zh-CN'); push('zh-Hant'); push('zh-TW');
-        }
-      } else if (parsed.script) {
-        push(`${parsed.language}-${parsed.script}`);
-      }
-      push(parsed.language);
-    } catch {
-      // Ignore maximize failures on exotic subtags.
-    }
-  }
-  push('en-US');
-  push('en');
-  return candidates;
-}
-
 export function resolveSchemaText(
   schema: UiSchemaDocument | undefined,
   key: string | undefined,
@@ -1882,18 +1851,8 @@ export function resolveSchemaText(
   locale = 'en-US',
 ): string {
   if (!schema?.i18n || !key) return fallback;
-  const byLower = new Map<string, Readonly<Record<string, string>>>();
-  for (const [tag, table] of Object.entries(schema.i18n)) {
-    byLower.set(tag.toLowerCase(), table);
-  }
-  for (const candidate of buildLocaleFallbacks(locale)) {
-    const value = schema.i18n[candidate]?.[key] ?? byLower.get(candidate.toLowerCase())?.[key];
-    if (typeof value === 'string' && value) return value;
-    if (/^[a-z]{2,3}$/i.test(candidate) && candidate !== 'zh' && candidate !== 'en') {
-      for (const [region, table] of byLower) {
-        if (region.startsWith(candidate.toLowerCase() + '-') && table[key]) return table[key]!;
-      }
-    }
+  for (const table of localeTables(schema.i18n, locale)) {
+    if (Object.hasOwn(table, key) && table[key]) return table[key]!;
   }
   return fallback;
 }

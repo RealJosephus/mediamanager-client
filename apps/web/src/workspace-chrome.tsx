@@ -7,6 +7,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, ty
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { ChoiceMenu } from './selection-controls';
+import { BrowserSettings } from './browser-settings';
 import { Modal, useModal, usePullDown } from './modal';
 import { visibleHeight } from './window-appearance';
 import { anchorPanel } from './anchored-panel';
@@ -39,15 +40,18 @@ function Action({ item, run, text, label, trigger, expanded }: {
     {icon && (icon !== 'tabs' || item.badge === undefined) && <Icon name={icon} />}
     {item.badge !== undefined && <span className="space-badge" aria-hidden="true">{item.badge}</span>}
     {(text || !icon) && <span>{name}</span>}
+    {text && item.shortcut && <kbd aria-hidden="true" dir="ltr">{navigator.platform.startsWith('Mac')
+      ? item.shortcut.replace('Ctrl+', '⌘').replace('Shift+', '⇧').replace('Alt+', '⌥') : item.shortcut}</kbd>}
     {text && item.input === 'switch' && <span className="switch-track" aria-hidden="true" />}
     {text && item.disabledReason && <small>{item.disabledReason}</small>}
   </button>;
 }
 
-export function Sheet({ title, children, close, suspended, error, guard, anchor, hideHeader }: {
+export function Sheet({ title, children, close, suspended, error, guard, anchor, hideHeader, footer }: {
   title: string; children: ReactNode; close(): void; suspended: boolean; error?: string; guard?: boolean;
   anchor?: RefObject<HTMLElement | null>;
   hideHeader?: boolean;
+  footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   const dirty = useRef(false), [discard, ask] = useState(false);
@@ -107,6 +111,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
     </header>}
     {error && <p role="alert">{error}</p>}
     <div data-scroll>{children}</div>
+    {footer && <div className="space-grid space-footer">{footer}</div>}
     {discard && <Modal alert title={localText('workspace:discardQuestion')} onCancel={() => ask(false)}>
       <button autoFocus onClick={() => ask(false)}>{localText('admin:stay')}</button><button onClick={close}>{localText('workspace:discard')}</button>
     </Modal>}
@@ -122,12 +127,17 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
   const [value, set] = useState(meta?.fullUrl ?? field.value ?? '');
   const [folder, selectFolder] = useState(''), [busy, setBusy] = useState(false);
   const query = value.trim().toLocaleLowerCase();
-  const folders = [...new Set(snapshot.bookmarks.map(row => row.folder).filter((value): value is string => !!value))].sort();
+  const prefs = chrome.preferences;
+  const start = chrome.activeSheet === 'new' && !query;
+  const suggest = prefs?.suggestions !== false && (!query || value !== meta?.fullUrl);
+  const showBookmarks = start ? prefs?.newTabBookmarks !== false : suggest;
+  const showHistory = start ? prefs?.newTabHistory !== false : suggest;
+  const folders = showBookmarks ? [...new Set(snapshot.bookmarks.map(row => row.folder).filter((value): value is string => !!value))].sort() : [];
   const matches = (entry: { title: string; url: string }) => !query ||
     (entry.title + ' ' + entry.url).toLocaleLowerCase().includes(query);
-  const bookmarks = snapshot.bookmarks.filter(row => (!folder || folder === row.folder) && matches(row));
+  const bookmarks = showBookmarks ? snapshot.bookmarks.filter(row => (!folder || folder === row.folder) && matches(row)) : [];
   const seen = new Set(bookmarks.map(row => row.url));
-  const history = folder ? [] : snapshot.history.filter(row => {
+  const history = !showHistory || folder && showBookmarks ? [] : snapshot.history.filter(row => {
     if (seen.has(row.url) || !matches(row)) return false;
     seen.add(row.url);
     return true;
@@ -279,11 +289,17 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const swiped = useRef(false);
   const isBrowser = chrome.mode === 'browser';
   const page = snapshot.tabs.find(item => item.tabId === snapshot.activeTabId);
+  const prefs = chrome.preferences;
+  const settings = !!prefs?.settingsId && snapshot.activeTabId === prefs.settingsId;
+  const [section, selectSection] = useState(0);
+  useLayoutEffect(() => { selectSection(0); }, [prefs?.settingsId, snapshot.activeProfileId]);
   const start = isBrowser && chrome.activeSheet === 'new';
+  const internal = start || settings;
   const recovery = chrome.activeSheet === 'recovery';
-  const manage = ui.panel && !start && !recovery;
+  const manage = ui.panel && !start && !recovery && chrome.activeSheet !== 'settings';
   const address = () => {
     if (!ui.primary || manage) return;
+    if (settings) { if (chrome.newTab) void run(chrome.newTab); return; }
     if (start || overlay === 'address' || inline) {
       const field = document.querySelector<HTMLInputElement>('.address-editor input');
       field?.focus(); field?.select();
@@ -328,12 +344,16 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
     if (item.id === chrome.mediaAccessory?.action.id) { openShader(); return; }
     return run(item, data);
   };
-  const buttons = chrome.primaryActions;
+  const buttons = [...chrome.primaryActions];
+  if (prefs && prefs.homeButton !== 'hidden') {
+    buttons.splice(prefs.homeButton === 'before' ? 0 : buttons.length - 1, 0, { ...prefs.home, icon: 'home' });
+  }
   const forward = buttons.find(item => item.icon === 'forward');
   // Reserve the address, both gutters and the back and overflow targets before adding tools.
   const toolBudget = available - 120 - 8 - 2 * 48;
   const collapsed = buttons.filter(item => {
     if (item.icon === 'tabs') return toolBudget < 48;
+    if (item.icon === 'home') return toolBudget < 4 * 48;
     if (item.icon === 'forward') return toolBudget < 3 * 48;
     if (item.icon === 'reload' || item.icon === 'stop') return toolBudget < 2 * 48;
     return false;
@@ -343,6 +363,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const tabButton = primary.find(item => item.icon === 'tabs');
   const secondary = desktop;
   const switchingTabs = chrome.activeSheet === 'tabs' && chrome.tabs;
+  const settingsAction = chrome.overflowSections.flatMap(group => group.actions).find(item => item.id === 'settings');
   useLayoutEffect(() => {
     if (switchingTabs) {
       document.querySelector('.space-tab-list [aria-current=true]')?.scrollIntoView({ block: 'nearest' });
@@ -371,6 +392,18 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
           document.querySelector('dialog[open]:not(.space-sheet)')) return;
       const key = event.key.toLowerCase(), mod = event.metaKey || event.ctrlKey;
       const editing = event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true]');
+      if (isBrowser && !manage && prefs && (mod && !event.altKey || !mod && event.altKey)) {
+        const chord = (mod ? 'ctrl+' : 'alt+') + (event.shiftKey ? 'shift+' : '') + key;
+        const command = [prefs.home, ...chrome.overflowSections.flatMap(group => group.actions)]
+          .find(item => item.shortcut?.toLowerCase() === chord);
+        if (command) {
+          event.preventDefault();
+          if (command.id === chrome.find?.id && chrome.findBar?.open) {
+            document.querySelector<HTMLInputElement>('.space-find input')?.select();
+          } else if (!command.disabled) void action(command);
+          return;
+        }
+      }
       if (!event.altKey && !manage && !overlay && isBrowser) {
         const all = chrome.tabs;
         const cycle = event.ctrlKey && (key === 'tab' || key === 'pageup' || key === 'pagedown');
@@ -438,7 +471,9 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
               event.preventDefault();
               tabList.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[at]?.focus();
               void action(tabs[at]!.select);
-            }} onClick={() => void action(item.select)}><bdi>{item.label}</bdi></button>
+            }} onClick={() => void action(item.select)}>
+            {item.tabId === prefs?.settingsId && <Icon name="settings" size={16} />}<bdi>{item.label}</bdi>
+          </button>
           {!item.close.disabled && <Action item={item.close} label={item.close.label + ' ' + item.label} run={action} />}
         </div>)}
       </div>
@@ -446,18 +481,19 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       {chrome.reopenTab && !chrome.reopenTab.disabled && <Action item={chrome.reopenTab} run={action} />}
       <div className="browser-profile">{chrome.profile && <Action item={chrome.profile} trigger={profileMenu}
         expanded={chrome.activeSheet === 'profiles'} run={action} text />}</div>
-      {start && overflow}
+      {internal && overflow}
     </div>}
     <div ref={bar} className="space-bar" role="toolbar" aria-label={chrome.title} data-mode={chrome.mode}
-      data-start={start || undefined} aria-hidden={start && !!tabs || undefined} data-loading={!!page?.loading}>
+      data-start={internal || undefined} aria-hidden={internal && !!tabs || undefined} data-loading={!!page?.loading}>
       {!mobile && !tabs && openHome}
       {start && !tabs && mobile && openHome}
-      {start && !tabs && <span className="space-new-title">{ui.panel?.title}</span>}
-      {!start && primary.filter(item => item !== tabButton && item.icon !== 'shader').map((item, index) =>
+      {settings && !tabs && <button aria-label={localText('library:guideBack')} onClick={closePanel}><Icon name="back" /></button>}
+      {internal && !tabs && <span className="space-new-title">{settings ? prefs?.title : ui.panel?.title}</span>}
+      {!internal && primary.filter(item => item !== tabButton && item.icon !== 'shader').map((item, index) =>
         mobile && item.icon === 'back' && item.disabled && !chrome.back ? <span key={index}>{openHome}</span> :
           <Action key={index} item={item.icon === 'back' && item.disabled && chrome.back ?
             { ...chrome.back, label: item.label, icon: 'back' } : item} run={action} />)}
-      {!start && (inline ? editor : ui.primary && <button ref={editButton} className="address-capsule" type="button" title={meta?.fullUrl || chrome.title}
+      {!internal && (inline ? editor : ui.primary && <button ref={editButton} className="address-capsule" type="button" title={meta?.fullUrl || chrome.title}
         aria-label={meta ? localText('workspace:editAddress') : ui.primary.fields[0]?.label}
         onPointerDown={event => {
           swiped.current = false;
@@ -479,28 +515,39 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
         }}
         onClick={event => { if (!swiped.current || !event.detail) address(); }} disabled={!!manage}>
         <Icon size={16} name={meta?.security === 'https' ? 'lock' : meta?.security === 'http' ? 'warning' : 'search'} />
-        <bdi dir={meta ? 'ltr' : 'auto'}>{meta ? (desktop ? meta.fullUrl : meta.displayHost) || localText('workspace:address') : chrome.title}</bdi>
+        <bdi dir={meta ? 'ltr' : 'auto'}>{meta ? (prefs?.address === 'full' || desktop && prefs?.address !== 'host'
+          ? meta.fullUrl : meta.displayHost) || localText('workspace:address') : chrome.title}</bdi>
       </button>)}
       {secondary && chrome.bookmark && <Action item={chrome.bookmark} run={action} />}
       {secondary && chrome.siteActions?.map(item => <Action key={item.id} item={item} run={action} />)}
       {tabButton && !tabs && <Action item={tabButton} trigger={tabMenu} expanded={chrome.activeSheet === 'tabs'} run={action} />}
-      {chrome.mediaAccessory && (!isBrowser || secondary) && <Action item={chrome.mediaAccessory.action} run={action} />}
-      {(!start || !tabs) && overflow}
+      {chrome.mediaAccessory && (!isBrowser || secondary && prefs?.videoTools !== false) && <Action item={chrome.mediaAccessory.action} run={action} />}
+      {(!internal || !tabs) && overflow}
     </div>
+    {prefs?.bar.pressed && ui.primary && <nav className="bookmark-bar" aria-label={prefs.bar.label}>
+      <button type="button" onClick={() => void action(prefs.bookmarks)}><Icon name="folder" size={16} />{prefs.bookmarks.label}</button>
+      {snapshot.bookmarks.map(row => <button key={row.id} type="button" title={row.title + '\n' + row.url}
+        onClick={() => void action(ui.primary!.submit, { address: row.url })}>
+        <Icon name="bookmark" size={15} /><bdi>{row.title}</bdi>
+      </button>)}
+    </nav>}
     {chrome.findBar?.open && ui.tools && <FindBar chrome={chrome} form={ui.tools} run={run} key={ui.tools.key} />}
-    {start ? <div className="space-start"><h1 className="sr-only">{ui.panel?.title}</h1>{editor}</div> :
+    {settings && prefs ? <BrowserSettings preferences={prefs} selected={section} select={selectSection} run={run} /> :
+      start ? <div className="space-start"><h1 className="sr-only">{ui.panel?.title}</h1>{editor}</div> :
       recovery ? <div className="space-start recovery"><h2>{ui.panel?.title}</h2>{panelBody}</div> :
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}
     {overlay === 'address' && !start && <Sheet hideHeader title={meta ? localText('workspace:addressSearch') : chrome.title} close={() => show(undefined)}
       suspended={suspended} error={error}>{editor}</Sheet>}
-    {overlay === 'more' && <Sheet title={meta?.displayHost || chrome.title} anchor={mobile ? undefined : more} close={() => show(undefined)} suspended={suspended}>
+    {overlay === 'more' && <Sheet title={meta?.displayHost || chrome.title} anchor={mobile ? undefined : more} close={() => show(undefined)} suspended={suspended}
+      footer={settingsAction && <Action item={settingsAction} run={action} text />}>
       {chrome.siteActions?.length ? <div className="space-grid space-site-actions">
         {chrome.siteActions.map(item => <Action key={item.id} item={item} run={action} text />)}
       </div> : null}
       {collapsed.some(item => !item.disabled) && <div className="space-grid">{collapsed.filter(item => !item.disabled)
         .map(item => <Action key={item.icon} item={item} run={action} text />)}</div>}
       {chrome.overflowSections.map(group => {
-        const items = group.actions.filter(item => !(isBrowser && item.disabled && !item.disabledReason));
+        const items = group.actions.filter(item => item !== settingsAction && !(isBrowser && item.disabled && !item.disabledReason) &&
+          !(tabs && chrome.profile && item.payload?.name === 'profiles'));
         return items.length > 0 && <section key={group.label} aria-label={group.label}>
           <div className="space-grid">{items.map((item, index) => <Action key={index} item={item} text run={action} />)}</div>
         </section>;

@@ -55,6 +55,42 @@ async function packaged(transport: WebEngineTransport, fetch?: SourceFetch, loca
   return { registry, session: await registry.openWorkspace(id), id };
 }
 
+test('settings reuse a local tab, restore the opener and apply startup preferences only on cold start', async () => {
+  const { transport, pages } = environment();
+  const { session, registry } = await packaged(transport);
+  const profileId = 'default';
+  const set = (key: string, value: string | boolean) => session.executeAction('preference', { key, value, profileId });
+  try {
+    const page = await session.executeAction('go', { address: 'https://example.org/a' });
+    const settings = await session.executeAction('settings');
+    assert.equal(settings.controls?.chrome?.activeSheet, 'settings');
+    assert.equal((await session.executeAction('settings')).tabs.length, 2);
+    assert.equal(pages.size, 1);
+    await assert.rejects(set('home', 'https://user@example.com/'), /credentials/);
+    await assert.rejects(set('startup', 'bad'));
+    await set('home', 'https://example.org/start');
+    await set('startup', 'home');
+    await set('visits', false);
+    await set('bookmarksBar', true);
+    const returned = await session.executeAction('close', { tabId: settings.activeTabId });
+    assert.equal(returned.activeTabId, page.activeTabId);
+    assert.ok(returned.controls?.chrome?.reopenTab?.disabled);
+    assert.equal((await session.getSnapshot()).history.length, 0);
+    const privateTab = await session.executeAction('createProfile', { ephemeral: true });
+    assert.equal(privateTab.controls?.chrome?.preferences?.bar.pressed, false);
+    await assert.rejects(set('bookmarksBar', false), /Profile changed/);
+    const back = await session.executeAction('profile', { id: profileId });
+    assert.equal(back.tabs[0]?.url, 'https://example.org/a');
+  } finally { await registry.disposeAll(); }
+  const next = await packaged(transport);
+  try {
+    const snapshot = await next.session.getSnapshot();
+    assert.equal(snapshot.tabs.length, 1);
+    assert.equal(snapshot.tabs[0]?.url, 'https://example.org/start');
+    assert.equal(snapshot.controls?.chrome?.preferences?.bar.pressed, true);
+  } finally { await next.registry.disposeAll(); }
+});
+
 test('bookmark edits return to the page or the original filtered folder and reject invalid addresses', async () => {
   const { transport } = environment();
   const { session, registry } = await packaged(transport);
