@@ -2,6 +2,7 @@ import type { QualityOption } from '@mediamanager/plugin-sdk';
 import { qualityMenu, type Renditions } from '@mediamanager/app-state/renditions';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
+import { Icon } from './icon';
 import { ChoiceMenu } from './selection-controls';
 
 export function qualityLabel(entry: QualityOption, t: ReturnType<typeof useMessages>) {
@@ -23,7 +24,7 @@ export function PlaybackQuality({ options, selected, renditions, disabled, selec
   if (!choices.length) return null;
   return <fieldset className="audio-options" disabled={disabled}>
     <legend>{t('library:quality')}</legend>
-    {choices.length === 1 ? <span>{choices[0]!.label}</span> :
+    {choices.length === 1 ? <span className="quality-static">{choices[0]!.label}<Icon name="check" size={16} /></span> :
       <ChoiceMenu<string> label={t('library:quality')} hideLabel value={menu.selected} disabled={disabled}
         choices={choices} onChange={id => {
           if (id === menu.selected) return;

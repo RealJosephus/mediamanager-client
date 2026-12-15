@@ -45,7 +45,7 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     const header = stage?.querySelector('.player-strip')?.getBoundingClientRect();
     const keepBars = edges && !belowBoundary && edges.height >= 300;
     const top = Math.max(y, belowBoundary ? bounds.bottom : keepBars && header ? header.bottom : edges?.top ?? y) + 8;
-    const aboveBar = keepBars && bar && (episodes || !target.closest('.controls'));
+    const aboveBar = keepBars && bar && !target.closest('.controls');
     const bottom = Math.min(viewportBottom, belowBoundary ? Infinity : aboveBar ? bar.top : edges?.bottom ?? Infinity) - 8;
     const rtl = getComputedStyle(target).direction === 'rtl';
     let width = Math.max(0, Math.min(options.width, right - left));
@@ -75,18 +75,24 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
       // Use the short edge so rotation keeps the same proportions and type scale.
       const baseWidth = 362, baseHeight = 384;
       const preferred = Math.max(.7, Math.min(1, shortSide * .7 / baseWidth));
-      const scale = Math.max(0, Math.min(preferred, (right - left) / baseWidth, (end - start) / baseHeight));
+      const fitBars = available >= baseHeight * .7 ? available / baseHeight : Infinity;
+      const scale = Math.max(0, Math.min(preferred, fitBars, (right - left) / baseWidth, (end - start) / baseHeight));
       width = baseWidth * scale;
       height = baseHeight * scale;
       panel.style.setProperty('--episode-scale', String(scale));
       panel.style.height = height + 'px';
-      if (height > available) centeredTop = (start + end - height) / 2;
+      if (height > available + .5) centeredTop = (start + end - height) / 2;
       panel.toggleAttribute('data-over-bars', centeredTop !== undefined);
     }
     panel.style.width = width + 'px';
     panel.style.maxHeight = height + 'px';
-    const align = options.align ? fromRight ? box.right - panel.offsetWidth : box.left : (box.left + box.right - panel.offsetWidth) / 2;
-    const anchoredLeft = Math.max(left, Math.min(right - panel.offsetWidth, align));
+    const panelWidth = panel.offsetWidth;
+    const align = options.align
+      ? (fromRight
+        ? (box.right - panelWidth < left && box.left + panelWidth <= right ? box.left : box.right - panelWidth)
+        : (box.left + panelWidth > right && box.right - panelWidth >= left ? box.right - panelWidth : box.left))
+      : (box.left + box.right - panelWidth) / 2;
+    const anchoredLeft = Math.max(left, Math.min(right - panelWidth, align));
     panel.style.left = (centeredTop === undefined ? anchoredLeft : rtl ? left : right - width) + 'px';
     panel.style.top = (centeredTop ?? Math.max(top, Math.min(bottom - panel.offsetHeight, upwards ? box.top - 8 - panel.offsetHeight : box.bottom + 8))) + 'px';
     panel.dataset.side = upwards ? 'above' : 'below';

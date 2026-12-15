@@ -215,7 +215,9 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .bitmap-subtitles canvas { position: absolute; }
 .text-subtitle-overlay { position: absolute; inset-inline: 6%; inset-block-end: 10%; margin-inline: auto; width: fit-content; max-width: 88%; padding: .25rem .65rem; border-radius: 6px; background: #0a0a0ab8; color: #e5e5ea; text-align: center; white-space: pre-line; pointer-events: none; }
 :is(.stage, .native-stage):not(.inactive):has(> .controls) .text-subtitle-overlay { inset-block-end: max(10%, calc(var(--safe-bottom, 0px) + var(--float-bottom))); }
-:is(.stage, .native-stage):not(.inactive):has(> .skip-media-segment) .text-subtitle-overlay { inset-block-end: max(10%, calc(var(--safe-bottom, 0px) + var(--float-bottom) + 46px)); }
+@media (max-width: 479px) {
+  :is(.stage, .native-stage):not(.inactive):has(> .skip-media-segment) .text-subtitle-overlay { inset-block-end: max(10%, calc(var(--safe-bottom, 0px) + var(--float-bottom) + 46px)); }
+}
 .engine-surface > svg { position: absolute; inset: 0; pointer-events: none; }
 /* The software decoder also renders plain cues through ASS. Keep authored
    typesetting intact and only reflow plain dialogue inside the picture. */
@@ -277,15 +279,21 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
   background: #ffffff24; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
 }
 .locked-actions button { min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 24px; border-radius: inherit; color: #fff; font-weight: 550; text-shadow: 0 1px 5px #000b; }
-:is(.stage,.native-stage) { --title-room: 40px; --float-bottom: calc(110px + var(--title-room)); --float-edge: 24px; }
+:is(.stage,.native-stage) { --title-room: 40px; --float-bottom: calc(110px + var(--title-room)); --skip-bottom: 100px; --float-edge: 24px; }
 :is(.stage,.native-stage):has(.osd-title bdi) { --title-room: 64px; }
-:is(.stage,.native-stage):not([data-short-picture]):has(.timeline-heatmap:not(:empty)) { --float-bottom: calc(132px + var(--title-room)); }
-[data-short-picture]:is(.stage,.native-stage) { --float-bottom: 96px; --float-edge: 12px; }
+:is(.stage,.native-stage):not([data-short-picture]):has(.timeline-heatmap:not(:empty)) { --float-bottom: calc(132px + var(--title-room)); --skip-bottom: 122px; }
+[data-short-picture]:is(.stage,.native-stage) { --float-bottom: 96px; --skip-bottom: 96px; --float-edge: 12px; }
 [data-short-picture] .osd-title { inset-inline: calc(max(var(--float-edge), var(--safe-left)) + 52px - var(--bar-left)) 14px; bottom: calc(100% + 2px); }
 [data-short-picture] .timeline-heatmap { height: 16px; }
 [data-short-picture] .osd-title h1 { font-size: 15px; }
 [data-short-picture] .osd-title bdi { font-size: 13px; }
 [data-short-picture]:has(.skip-media-segment) .osd-title { visibility: hidden; }
+@media (min-width: 480px) {
+  :is(.stage,.native-stage):not([data-short-picture]):has(> .skip-media-segment) .osd-title { inset-inline-end: max(18%, 220px); }
+}
+@media (max-width: 479px) {
+  :is(.stage,.native-stage):not([data-short-picture]) { --skip-bottom: var(--float-bottom); }
+}
 @media (max-width: 639px) {
   :is(.stage,.native-stage) { --float-edge: 12px; }
   .locked-actions { inset-inline-start: max(12px, var(--safe-left)); inset-block-end: max(16px, var(--safe-bottom)); }
@@ -374,7 +382,8 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
 .stage:not(.inactive) .osd-title .episode-return { pointer-events: auto; }
 .osd-title .episode-return:is(:hover, :focus-visible) bdi { color: white; text-decoration: underline; text-underline-offset: .15em; }
 :not([data-short-picture]) > .controls:has(.timeline-heatmap:not(:empty)) .osd-title { bottom: calc(100% + 22px); }
-.controls:has(.timeline-scrubber[data-dragging=true], .seek-preview) .osd-title { visibility: hidden; }
+.controls:has(.timeline-scrubber[data-dragging=true], .seek-preview) .osd-title,
+:is(.stage,.native-stage):has(.timeline-scrubber[data-dragging=true], .seek-preview) > .skip-media-segment { visibility: hidden; }
 @media (any-hover: hover) {
   :is(.stage,.native-stage):not(.inactive) .osd-title .hover-title { pointer-events: auto; }
   .controls:has(.mm-vol-group:hover) .osd-title { visibility: hidden; }
@@ -507,7 +516,7 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
 .seek-preview-tile { position: relative; display: block; overflow: hidden; }
 .seek-preview-tile img { position: absolute; max-width: none; max-height: none; object-fit: fill; }
 .skip-media-segment {
-  position: absolute; z-index: 3; inset-inline-end: max(var(--float-edge), var(--safe-right)); inset-block-end: calc(var(--float-bottom) + var(--safe-bottom));
+  position: absolute; z-index: 3; inset-inline-end: max(var(--float-edge), var(--safe-right)); inset-block-end: calc(var(--skip-bottom) + var(--safe-bottom));
   display: flex; align-items: center; color: var(--mm-btn-primary-fg); font-weight: 600; isolation: isolate;
   max-width: calc(100% - var(--safe-left) - var(--safe-right) - 2 * var(--float-edge) - 56px);
 }
