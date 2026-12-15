@@ -519,21 +519,16 @@ dialog.modal.mm-connect-wizard[open] { display: flex; flex-direction: column; }
     --panel-padding: 10px;
   }
   .mm-settings-modal .mm-settings-card { padding-inline: 12px; }
-  .mm-settings-bar { gap: var(--mm-space-xs); }
-  .mm-settings-bar > .mm-brand-capsule { flex-shrink: 1; }
-  .mm-settings-bar .mm-brand-capsule-peer { max-width: clamp(64px, 100vw - 245px, 98px); }
   .mm-settings-back { width: 44px; margin-inline-end: -5px; }
   .mm-settings-sheet { display: flex; }
-  .mm-settings-sheet > .mm-settings-sidebar, .mm-settings-head, .mm-settings-back span { display: none; }
+  .mm-settings-sheet > .mm-settings-sidebar, .mm-settings-head h3, .mm-settings-back span { display: none; }
+  .mm-settings-body { padding-block-start: 0; }
   .mm-settings-section {
-    position: relative; display: inline-flex; margin-inline-start: auto;
-    min-height: var(--mm-capsule-height, 34px); height: var(--mm-capsule-height, 34px);
-    padding-inline: 10px 8px; border-radius: var(--control-radius);
-    background: var(--mm-surface-2); border: 1px solid var(--mm-hairline); font-size: 13px;
+    display: inline-flex; padding-inline: var(--mm-space-md); border-radius: var(--control-radius);
+    font-size: 17px; font-weight: 600; letter-spacing: -.015em;
   }
-  .mm-settings-section::after { content: ''; position: absolute; inset: -5px 0; }
-  .mm-settings-section span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-    overflow: hidden; line-height: 1.2; text-wrap: balance; overflow-wrap: anywhere; }
+  .mm-settings-section span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .mm-settings-section svg { color: var(--mm-ink-secondary); }
   .mm-settings-pane { flex: 1; }
   .mm-settings-sidebar { padding: 0; border: 0; gap: 0; background: transparent; }
   .mm-settings-sidebar-foot { padding-top: 4px; margin-top: 4px; gap: 0; }

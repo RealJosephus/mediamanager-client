@@ -143,6 +143,15 @@ test('phone settings center over the start screen and dismiss only the active me
   await page.goBack();
   await settings.locator('.mm-scope-menu').waitFor({ state: 'hidden' });
   const section = settings.locator('.mm-settings-section');
+  await page.setViewportSize({ width: 320, height: 740 });
+  const bar = settings.locator('.mm-settings-bar');
+  const closeAt = await bar.getByRole('button', { name: 'Close' }).boundingBox();
+  await section.tap();
+  await settings.getByRole('button', { name: 'Display and playback' }).tap();
+  assert.ok(await section.locator('span').evaluate(node => node.scrollWidth <= node.clientWidth &&
+    node.getBoundingClientRect().top >= document.querySelector('.mm-settings-bar').getBoundingClientRect().bottom));
+  assert.deepEqual(await bar.getByRole('button', { name: 'Close' }).boundingBox(), closeAt);
+  await page.setViewportSize({ width: 354, height: 740 });
   await section.tap();
   const menu = settings.locator('.mm-settings-sidebar');
   assert.equal(await menu.getByRole('button').count(), 4);
