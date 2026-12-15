@@ -225,6 +225,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   const sourceBadges = usePreference(store, 'show_source_badges', 'true');
   const [attempt, setAttempt] = useState(0);
   const [revalidated, setRevalidated] = useState(0);
+  const [cardVersion, setCardVersion] = useState(0);
   const slots = homeSlots(scope);
   const key = JSON.stringify([slots, scope.merged, scope.preferredSlotId, scope.unavailable, scope.locked, options]);
   const revision = JSON.stringify([version, attempt]);
@@ -330,7 +331,10 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
           }
           publish({ entries, next: offset, failed: reason(error) });
         })
-      .finally(() => active.delete(source.key));
+      .finally(() => {
+        active.delete(source.key);
+        if (epoch.current === id && stale.current.has(source.key)) setRevalidated(n => n + 1);
+      });
   }
   function request(source: HomeSectionSource) {
     fetchSource(source, false);
@@ -344,7 +348,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
         else if (stale.current.has(source.key)) fetchSource(source, true);
       }
     }
-  }, [layout.plans, movies.loaded, series.loaded, revalidated]);
+  }, [layout.plans, movies.loaded, series.loaded, revalidated, cardVersion]);
 
   function replace(slotId: string, model: SourcePresentation) {
     setState(prev => {
@@ -359,9 +363,16 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     });
   }
   function refresh() { setAttempt(i => i + 1); }
+  // Favorite and playback state change card data, not the presentation. Replacing
+  // the presentation would invalidate the very cursors we need to refresh in place.
+  function refreshCards() {
+    for (const key of currentRef.current.pages.keys()) stale.current.add(key);
+    setCardVersion(n => n + 1);
+  }
   const rows = useMemo(() => populateRows(layout.plans, current.pages, scope.merged), [layout.plans, current.pages, scope.merged]);
   const sourceName = sourceNames(scope.slots, undefined, plugins);
-  return { ...layout, rows, request, refresh, replace, key, revision, scope, options, sourceName, sourceBadges, orders: { movies, series } };
+  return { ...layout, rows, request, refresh, refreshCards, replace, key, revision: JSON.stringify([revision, cardVersion]),
+    scope, options, sourceName, sourceBadges, orders: { movies, series } };
 }
 export type LibraryHome = ReturnType<typeof useLibraryHome>;
 

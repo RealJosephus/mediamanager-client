@@ -260,7 +260,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       pages.reload();
     } catch { setFailed(true); }
   }
-  const cardActions: CatalogActions = { ...actions, merged: actions.merged || search && libraryAccounts.length > 1, refresh() { pages.reload(); actions.refresh(); },
+  const cardActions: CatalogActions = { ...actions, merged: actions.merged || search && libraryAccounts.length > 1,
     openCard(entry, action, trigger) {
       const account = history.find(row => row.slot.slotId === entry.slot.slotId);
       if (search && term && account && action !== 'download') {
@@ -364,7 +364,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         <div className="skeleton-card media-card" key={'loading-' + i} data-shape={shape} aria-hidden="true">
         <div className="card-art" /></div>)}
     </div>}
-    {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: home.sourceName(slot) })} <button onClick={actions.refresh}>{t('common:retry')}</button></p>)}
+    {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: home.sourceName(slot) })} <button onClick={home.refresh}>{t('common:retry')}</button></p>)}
     {!link && !loading && !localItems.length && !pages.entries.length && !pages.failed.length && !home.pending.length && (
       search && scope.selected.length && (groups.length || local) ? <div className="search-empty" role="status">
         <Icon name="search" size={32} />

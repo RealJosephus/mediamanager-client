@@ -198,7 +198,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
   const [restored, setRestored] = useState(false);
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
-  const [invalidated, setInvalidated] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [invalidated, setInvalidated] = useState<ReadonlyMap<string, { cardsOnly: boolean }>>(() => new Map());
   const noticeRevision = useRef(0);
   const [adminRevisions, setAdminRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
 
@@ -389,7 +389,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         setAdminRevisions(previous => new Map(previous).set(notice.slotId, version));
         return;
       }
-      setInvalidated(previous => new Map(previous).set(notice.slotId, version));
+      // A catalog change or reconnect in the same burst still needs a full refresh.
+      setInvalidated(previous => new Map(previous).set(notice.slotId, {
+        cardsOnly: notice.type === 'user-state' && previous.get(notice.slotId)?.cardsOnly !== false,
+      }));
     });
     const onVisibility = () => setVisible(document.visibilityState === 'visible');
     document.addEventListener('visibilitychange', onVisibility);
@@ -406,7 +409,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     if (!worker || !foreground || !visible || busy || movie || book || photosOpen || liveOpen || musicOpen || groupSlotId || downloadSlotId || metadataOnlyItem || !invalidated.size) return;
     if (section === 'home' && !showId) {
       const timer = setTimeout(() => {
-        if ([...invalidated.keys()].some(id => mergedMode || id === activeSlotId)) setRevision(value => value + 1);
+        const changes = [...invalidated].filter(([id]) => mergedMode || id === activeSlotId);
+        if (changes.some(([, change]) => !change.cardsOnly)) setRevision(value => value + 1);
+        else if (changes.length) home.refreshCards();
         setInvalidated(new Map());
       }, 350);
       return () => clearTimeout(timer);
@@ -1313,7 +1318,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {standaloneSearch && source.current ?
         <CatalogScreen route={{ type: 'search' }} home={home} pinned={false} foreground={foreground}
           back={() => setStandaloneSearch(false)} actions={{ localItems, source: source.current, openCard, busy,
-            merged: false, refresh: home.refresh, sourceName: home.sourceName }} />
+            merged: false, refresh: home.refreshCards, sourceName: home.sourceName }} />
       : <>
         <StartHubView
           connected={false}

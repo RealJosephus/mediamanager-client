@@ -355,7 +355,7 @@ export function LibraryHomeScreen(props: Props) {
     }
     return undefined;
   }
-  const actions: CatalogActions = { ...props, sourceName: home.sourceName, refresh: home.refresh,
+  const actions: CatalogActions = { ...props, sourceName: home.sourceName, refresh: home.refreshCards,
     showSourceBadges: home.sourceBadges.loaded && home.sourceBadges.value === 'true',
     libraryMenu(entry) {
       if (entry.card.kind !== 'library') return;

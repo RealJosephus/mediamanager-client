@@ -2339,11 +2339,14 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await page.keyboard.press('Escape');
   assert.deepEqual(mutations, []);
   await art.hover({ position: { x: 24, y: 24 } });
+  const existingCard = await card.elementHandle();
   await card.locator('.card-shortcuts [title="Favorite"]').click();
   await card.locator('.card-shortcuts [aria-pressed=true]').waitFor({ state: 'attached' });
+  assert.ok(await card.evaluate((node, previous) => node === previous, existingCard));
   await card.locator('.card-actions').click();
   await menu.getByRole('button', { name: 'Mark as played' }).click();
   await menu.waitFor({ state: 'hidden' });
+  assert.ok(await card.locator('.card-actions').evaluate(node => node.matches(':focus')));
   assert.deepEqual(mutations, [['POST', '/UserFavoriteItems/' + episode], ['POST', '/Users/' + user + '/PlayedItems/' + episode]]);
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill('North');
