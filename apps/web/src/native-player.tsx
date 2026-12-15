@@ -276,7 +276,7 @@ export function NativePlayerApp() {
       comments={state.trackRevision ? <DanmakuPanel key={'comments-' + state.trackRevision} stage={stage} host={nativeHost}
         maskSource={maskSource}
         fingerprint={{ title: state.title.replace(/\.[^.]+$/, ''), fileName: state.title, durationSeconds: state.duration }}
-        clock={state} readFingerprint={() => invoke('playback_fingerprint', { revision: state.trackRevision })}
+        clock={state} levels={levels} readFingerprint={() => invoke('playback_fingerprint', { revision: state.trackRevision })}
         readLocalSidecar={state.canReadLocalCompanion ? () => invoke('playback_comment_sidecar', { revision: state.trackRevision }) : undefined} /> : null}
       effects={<>
         <PlaybackFilterControls key={'filters-' + state.trackRevision} target={filterTarget} host={nativeHost} />

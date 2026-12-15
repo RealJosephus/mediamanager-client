@@ -106,7 +106,9 @@ test('real playback renders XML at the media clock, matches a file, selects an e
       const { data } = PNG.sync.read(await stage.screenshot());
       let pixels = 0;
       for (let i = 0; i < data.length; i += 4) {
-        if (data[i + channel] > 170 && data[i + 1 - channel] < 60 && data[i + 2] < 60) pixels++;
+        // The fixed top/bottom lanes now sit under the translucent transport scrims.
+        const ink = data[i + channel];
+        if (ink > 36 && ink > 4 * Math.max(data[i + 1 - channel], data[i + 2])) pixels++;
       }
       if (pixels > 40) return;
       await delay(50);
@@ -114,6 +116,15 @@ test('real playback renders XML at the media clock, matches a file, selects an e
     assert.fail('Missing rendered comment color ' + channel);
   }
   await seek(1); await colorFrame(0);
+  const overlay = stage.locator('.danmaku-overlay');
+  const bounds = await overlay.boundingBox();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.mouse.move(0, 0);
+  await page.locator('.stage.inactive').waitFor();
+  assert.deepEqual(await overlay.boundingBox(), bounds);
+  await stage.hover();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  assert.deepEqual(await overlay.boundingBox(), bounds);
   assert.ok(page.workers().some(worker => worker.url().includes('danmaku-render-worker')));
   await seek(8.5); await colorFrame(1);
   await seek(2); await colorFrame(0);

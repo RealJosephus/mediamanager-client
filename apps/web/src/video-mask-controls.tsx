@@ -8,13 +8,14 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { NativeCommentOverlay } from './native-comment-overlay';
 import { DanmakuOverlay } from './danmaku-overlay';
+import type { CommentClock } from './danmaku-layout';
 import type { openPluginWorker } from './library-source';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { MaskFrameSource, MaskPlan } from './video-mask-plan';
 
-export function DanmakuLayer({ stage, comments, readTime, layout, offset, onError, source, worker, scope }: {
-  stage: HTMLElement; comments: readonly DanmakuComment[]; readTime(): number; offset: number; layout: CommentLayout; onError(): void;
+export function DanmakuLayer({ stage, comments, readClock, layout, offset, onError, source, worker, scope }: {
+  stage: HTMLElement; comments: readonly DanmakuComment[]; readClock(): CommentClock; offset: number; layout: CommentLayout; onError(): void;
   source?: MaskFrameSource; worker: ReturnType<typeof openPluginWorker>; scope: string;
 }) {
   const t = useMessages();
@@ -75,9 +76,9 @@ export function DanmakuLayer({ stage, comments, readTime, layout, offset, onErro
     </>}
     {(failed || blocked || !source || (!native && gpu === false)) && <p role="status">{t('danmaku:maskUnavailable')}</p>}
     {createPortal(native && available && requested && plan
-      ? <NativeCommentOverlay appearance={layout} target={native} plan={plan} comments={comments} readTime={readTime} offset={offset}
+      ? <NativeCommentOverlay appearance={layout} target={native} plan={plan} comments={comments} readClock={readClock} offset={offset}
           failed={() => { setFailed(true); setPlan(null); setRequested(false); }} />
-      : <DanmakuOverlay layout={layout} comments={comments} readTime={readTime} offset={offset} onError={onError}
+      : <DanmakuOverlay layout={layout} comments={comments} readClock={readClock} offset={offset} onError={onError}
       source={source?.kind === 'native' ? undefined : source} mask={available && requested ? plan : null} onMaskSupport={setGpu}
       onMaskError={() => { setFailed(true); setPlan(null); setRequested(false); }} />, stage)}
   </>;

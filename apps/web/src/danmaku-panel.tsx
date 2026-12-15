@@ -10,11 +10,13 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { openPluginWorker } from './library-source';
 import type { LibraryHost } from './library-host-port';
 import { PluginFields, type PluginFieldValues } from './plugin-fields';
+import { Icon } from './icon';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { DanmakuLayer } from './video-mask-controls';
 import { DanmakuHeatmap } from './danmaku-heatmap';
 import { useDanmakuPreference } from './danmaku-preference';
 import type { PreferenceStore } from '@mediamanager/app-state/preferences';
+import type { LevelController } from '@mediamanager/app-state/playback-levels';
 import type { MaskFrameSource } from './video-mask-plan';
 import { DanmakuFilters, initialDanmakuSettings, type DanmakuSettings } from './danmaku-filters';
 
@@ -23,7 +25,8 @@ interface PlaybackComments {
   stage: RefObject<HTMLElement | null>;
   maskSource?: MaskFrameSource;
   fingerprint: DanmakuFingerprint;
-  clock: ClockSample | (() => number);
+  clock: ClockSample | (() => ClockSample | undefined);
+  levels?: LevelController;
   host?: LibraryHost;
   preferences?: PreferenceStore;
   scope?: string;
@@ -41,7 +44,7 @@ interface CurrentSelection {
   match?: DanmakuMatch;
 }
 
-function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = 'local', media, sidecars, readLocalSidecar,
+function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, scope = 'local', media, sidecars, readLocalSidecar,
   readSidecar, readFingerprint, selection }: PlaybackComments & { selection: RefObject<CurrentSelection> }) {
   const t = useMessages(), client = useRef<ReturnType<typeof openPluginWorker>>(null);
   const [plugins, setPlugins] = useState<RegisteredPluginStatus[]>([]), [plugin, setPlugin] = useState<RegisteredPluginStatus>();
@@ -62,11 +65,16 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
     const delta = sample.time - (anchor.current.sample?.time ?? sample.time);
     anchor.current = { sample, received: performance.now(), advancing: !sample.paused && !sample.ended && !sample.buffering && delta > 0 && delta < 1 };
   }
-  function overlayTime() {
-    if (typeof clock === 'function') return clock();
+  function readClock() {
+    const rate = levels?.read().rate ?? 1;
+    const state = typeof clock === 'function' ? clock() : clock;
+    if (!state) return { time: 0, paused: true, rate };
+    const paused = state.paused || state.ended || !!state.buffering;
     const { received, advancing } = anchor.current;
     // Native hosts publish samples every 200–250 ms. Never extrapolate past one polling interval.
-    return clock.time + (advancing ? Math.min(performance.now() - received, 250) / 1000 : 0);
+    const elapsed = sample && advancing && !paused ? Math.min(performance.now() - received, 250) / 1000 : 0;
+    const bypassMask = state.paused && !state.ended && !!stage.current && !stage.current.classList.contains('inactive');
+    return { time: state.time + elapsed * rate, paused, rate, bypassMask };
   }
 
   async function activate(worker: ReturnType<typeof openPluginWorker>, next: RegisteredPluginStatus) {
@@ -172,7 +180,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
       choices={plugins.map(p => ({ value: p.id, label: pluginLabel(p.manifest) }))}
       onChange={id => { const next = plugins.find(p => p.id === id); if (next) run(worker => activate(worker, next)); }} />}
     {plugin && <>
-      <label>{t('danmaku:openXml')}<input type="file" accept=".xml,application/xml,text/xml" disabled={busy} onChange={event => {
+      <label className="danmaku-file"><Icon name="folder" size={17} />{t('danmaku:openXml')}<input type="file" accept=".xml,application/xml,text/xml" disabled={busy} onChange={event => {
         const file = event.target.files?.[0]; event.target.value = ''; if (file) run(worker => load(worker, undefined, file));
       }} /></label>
       {sidecars && sidecars.length > 1 && <ChoiceMenu label={t('danmaku:commentFile')} value={undefined} disabled={busy}
@@ -186,7 +194,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
       })}>{t('danmaku:sidecar')}</button>}
       <details>
         <summary>{t('danmaku:online')}</summary>
-        <form onSubmit={event => {
+        <form className="danmaku-lookup" onSubmit={event => {
           event.preventDefault();
           const submitter = (event.nativeEvent as SubmitEvent).submitter;
           find(submitter?.getAttribute('value') === 'match' ? 'match' : 'search');
@@ -195,12 +203,16 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
             values={values} busy={busy} change={(id, value) => {
               setMatches(undefined); setSelected(undefined); setValues(prev => ({ ...prev, [id]: value }));
             }} />}
-          <label>{t('danmaku:searchTitle')}<input required value={query} disabled={busy}
-            onChange={event => { setQuery(event.target.value); setMatches(undefined); }} /></label>
-          <label>{t('danmaku:episode')}<input type="number" min="1" step="1" value={episode} disabled={busy}
-            onChange={event => { setEpisode(event.target.value); setMatches(undefined); }} /></label>
-          <button type="submit" className="secondary" disabled={busy}>{t('danmaku:search')}</button>
-          <button type="submit" value="match" className="secondary" disabled={busy}>{t(media || readFingerprint ? 'danmaku:match' : 'danmaku:matchDetails')}</button>
+          <div className="danmaku-query">
+            <label>{t('danmaku:searchTitle')}<input required value={query} disabled={busy}
+              onChange={event => { setQuery(event.target.value); setMatches(undefined); }} /></label>
+            <label>{t('danmaku:episode')}<input type="number" min="1" step="1" value={episode} disabled={busy}
+              onChange={event => { setEpisode(event.target.value); setMatches(undefined); }} /></label>
+          </div>
+          <div className="danmaku-actions">
+            <button type="submit" className="primary" disabled={busy}>{t('danmaku:search')}</button>
+            <button type="submit" value="match" className="secondary" disabled={busy}>{t(media || readFingerprint ? 'danmaku:match' : 'danmaku:matchDetails')}</button>
+          </div>
         </form>
         {matches && (matches.length ? <ChoiceMenu label={t('danmaku:chooseMatch')} value={selected} disabled={busy}
           choices={matches.slice(page, page + 12).map(row => ({ value: row.id, label: row.label }))}
@@ -212,16 +224,16 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
           onClick={() => setPage(page + 12)}>{t('danmaku:moreMatches')}</button>}
       </details>
       {saveError && <p role="alert">{t('danmaku:saveFailed')}</p>}
-      <DanmakuFilters key={plugin.id} settings={settings} busy={busy} onChange={updateSettings} />
     </>}
     {busy ? <p role="status">{t('danmaku:loading')}</p>
       : comments && <p role="status">{t('danmaku:loaded', { count: comments.length })}</p>}
     {error && <p role="alert">{t(error)}</p>}
     {rendererFailed && <p role="alert">{t('danmaku:rendererError')}</p>}
+    {plugin && <DanmakuFilters key={plugin.id} settings={settings} busy={busy} onChange={updateSettings} />}
     {!!comments?.length && stage.current && <DanmakuHeatmap stage={stage.current} comments={comments}
       duration={fingerprint.durationSeconds ?? 0} offset={settings.offset} />}
     {!!comments?.length && stage.current && client.current && !rendererFailed &&
-      <DanmakuLayer stage={stage.current} comments={comments} readTime={overlayTime} offset={settings.offset} layout={settings.layout ?? commentDefaults}
+      <DanmakuLayer stage={stage.current} comments={comments} readClock={readClock} offset={settings.offset} layout={settings.layout ?? commentDefaults}
         onError={() => setRendererFailed(true)} source={maskSource} worker={client.current} scope={scope} />}
   </>;
 }

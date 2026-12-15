@@ -182,12 +182,8 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 [style*="--mm-filter-view-box:"] > :is(video, canvas.video-shader-output) { object-view-box: var(--mm-filter-view-box); }
 .danmaku-overlay, .danmaku-overlay canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .danmaku-overlay { z-index: 0; overflow: hidden; }
-.stage:not(.inactive) > .danmaku-overlay, .native-stage:not(.inactive) > .danmaku-overlay { height: auto; bottom: calc(var(--safe-bottom, 0px) + 108px); }
-:is(.stage,.native-stage):not(.inactive):has(> .player-strip) > .danmaku-overlay {
-  top: calc(var(--safe-top, 0px) + 56px);
-}
 .native-stage:has(.danmaku-overlay) > :is(.native-header, .native-error) { position: relative; z-index: 1; }
-.danmaku-panel { font-size: 13px; color: #e5e5ea; }
+.danmaku-panel { font-size: 13px; color: var(--mm-ink); }
 .danmaku-panel summary { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; font-size: 15px; }
 .danmaku-panel summary::after { content: ''; margin-inline-start: auto; width: 7px; height: 7px; transform: rotate(45deg);
   border-inline-end: 2px solid currentColor; border-block-end: 2px solid currentColor; margin-inline-end: 6px; }
@@ -195,10 +191,23 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .danmaku-panel .choice-menu { flex-wrap: wrap; margin-block: 8px; }
 .danmaku-panel .choice-trigger { flex: 1 1 100%; }
 .danmaku-panel label, .danmaku-panel .schema-section { display: grid; gap: .35rem; margin-block: .5rem; }
-.danmaku-panel input { width: 100%; min-width: 0; min-height: 36px; border: 1px solid #494949; border-radius: 6px; padding: 4px 8px; }
+.danmaku-panel input { width: 100%; min-width: 0; min-height: 36px; border: 1px solid var(--mm-outline-subtle); border-radius: 6px; padding: 4px 8px; }
+.danmaku-panel .danmaku-file {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; margin-block: 4px; background: var(--mm-surface-3); border-radius: var(--mm-radius-md);
+}
+.danmaku-file input { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+.danmaku-file:has(:focus-visible) { outline: 2px solid currentColor; }
+.danmaku-file:has(:disabled) { opacity: .5; }
+.danmaku-lookup, .danmaku-lookup .schema-section { display: grid; gap: 12px; }
+.danmaku-lookup { padding-block: 4px; }
+.danmaku-lookup :is(.schema-section, label, .choice-menu) { margin: 0; min-width: 0; }
+.danmaku-query { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 3fr); gap: 8px; align-items: end; }
+.danmaku-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.danmaku-actions > button { flex: 1 1 105px; padding-inline: 8px; min-height: 44px; white-space: normal; }
 .danmaku-panel .schema-range > span { display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; }
 .danmaku-panel .schema-range bdi { font-variant-numeric: tabular-nums; }
-.danmaku-panel .schema-range input { margin: 0; padding: 0; min-height: 44px; cursor: pointer; accent-color: #fff; }
+.danmaku-panel .schema-range input { margin: 0; padding: 0; min-height: 44px; cursor: pointer; accent-color: var(--mm-ink); }
 .danmaku-panel li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; overflow-wrap: anywhere; }
 .danmaku-panel [role=status], .danmaku-panel [role=alert] { padding-block: .5rem; }
 .ass-surface { position: absolute; inset: 0; margin: auto; pointer-events: none; }
@@ -216,6 +225,9 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 }
 [data-plain-captions] .ASS-dialogue > [data-text] {
   font-size: clamp(14px, 5cqh, min(5.2cqw, 38px)); line-height: 1.24;
+}
+[data-plain-captions] .ASS-dialogue {
+  filter: drop-shadow(0 1px 1.5px #000) drop-shadow(0 0 1px #000);
 }
 /* Subtract the lower letterbox bar from the space the controls occupy. */
 .stage:not(.inactive, [data-controls-locked]):has(> .controls) [data-plain-captions] .ASS-box {

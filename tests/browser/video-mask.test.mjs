@@ -44,7 +44,7 @@ async function checkTemporalBlend(page, url) {
     });
     async function opacity(mediaTime) {
       const drawn = next();
-      renderer.postMessage({ type: 'time', time: 1, mediaTime });
+      renderer.postMessage({ type: 'time', time: 1, motion: 1, rate: 1, epoch: 0, mediaTime });
       if (await drawn !== 'drawn') throw new Error('Overlay draw failed');
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       readback.clearRect(0, 0, 96, 48);
@@ -100,7 +100,7 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
     args: ['--enable-gpu', '--use-angle=' + (process.env.MASK_TEST_ANGLE || 'swiftshader'), '--enable-unsafe-swiftshader', '--host-resolver-rules=MAP mediamanager-lan.test 127.0.0.1', '--no-proxy-server'],
   } : {});
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 1100, height: 800 }, serviceWorkers: 'block' });
+  const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1100, height: 800 }, serviceWorkers: 'block', hasTouch: true });
   const page = await context.newPage(), requests = [], errors = [];
   context.on('request', r => requests.push([r.method(), r.url()]));
   page.on('pageerror', e => errors.push(e.message));
@@ -186,13 +186,26 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
       video.currentTime = seconds;
     }), time);
   }
+  const toggleOsd = async hidden => {
+    const bounds = await stage.boundingBox();
+    await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.waitForFunction(hidden => document.querySelector('.stage').classList.contains('inactive') === hidden, hidden);
+    await delay(240);
+  };
+  await toggleOsd(true);
   await checkSilhouette(false);
+  await toggleOsd(false);
+  assert.ok(glyphs(await stage.screenshot()).foreground > before.foreground * 0.95);
+  await toggleOsd(true);
   await seek(3.3); await checkSilhouette(true);
   await seek(1); await checkSilhouette(false);
   const inferenceWorker = page.workers().find(worker => worker.url().includes('video-mask-worker'));
   if (engine === chromium) assert.ok(inferenceWorker);
   const workerUrl = inferenceWorker?.url() ?? workerAsset('video-mask-worker');
-  await openPanel(page, 'comments'); await toggle.click(); await closePanel(page);
+  await toggleOsd(false);
+  await openPanel(page, 'comments');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  await toggle.click(); await closePanel(page);
   for (let i = 0; i < 30 && page.workers().length > count; i++) await delay(50);
   assert.equal(page.workers().length, count);
   assert.ok(glyphs(await stage.screenshot()).foreground > before.foreground * 0.95);
@@ -256,7 +269,9 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   assert.ok(await stage.locator('.danmaku-overlay canvas').count());
   await context.unroute('**/*.tflite');
   await toggle.click(); await closePanel(page);
+  await toggleOsd(true);
   await checkSilhouette(false);
+  await toggleOsd(false);
   await stage.locator('video').first().evaluate(video => video.dispatchEvent(new Event('encrypted')));
   await openPanel(page, 'comments');
   await toggle.waitFor({ state: 'detached' });

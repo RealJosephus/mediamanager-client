@@ -1,6 +1,6 @@
 import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
-import { danmakuFont, layoutDanmaku, visibleDanmaku, type PlacedComment } from './danmaku-layout.ts';
+import { danmakuFont, commentTimeline, type CommentFrame, type PlacedComment } from './danmaku-layout.ts';
 import { supportsMaskGpu } from './mask-gl';
 import { createMaskCompositor } from './video-mask-compositor';
 import type { MaskOverlayUpdate, MaskRect } from './video-mask-plan';
@@ -10,10 +10,10 @@ type Brush = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 export type RenderUpdate =
   | { type: 'size'; width: number; height: number; scale: number }
   | { type: 'comments'; comments: readonly DanmakuComment[]; appearance?: CommentLayout }
-  | { type: 'time'; time: number; mediaTime?: number }
+  | ({ type: 'time'; mediaTime: number; bypassMask?: boolean } & CommentFrame)
   | MaskOverlayUpdate;
 
-function paint(brush: Brush, cue: PlacedComment, x: number, y: number, font: number) {
+export function paint(brush: Brush, cue: PlacedComment, x: number, y: number, font: number) {
   brush.font = '600 ' + font + 'px sans-serif';
   brush.textBaseline = 'middle';
   brush.lineJoin = 'round';
@@ -58,7 +58,7 @@ function textCompositor(gl: WebGL2RenderingContext, raster: Surface, brush: Brus
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   const textures = new Map<PlacedComment, WebGLTexture>();
   return {
-    render(active: ReturnType<typeof visibleDanmaku>, width: number, height: number, scale: number, font: number, lineHeight: number) {
+    render(active: ReturnType<ReturnType<typeof commentTimeline>['visible']>, width: number, height: number, scale: number, font: number, lineHeight: number) {
       gl.useProgram(program);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -104,16 +104,18 @@ export function createDanmakuRenderer(surface: Surface, preferGpu: boolean) {
   let maskRect: MaskRect | null = null, mediaTime = 0;
   const canvas = gpu ? undefined : surface.getContext('2d') as Brush | null;
   if (!gpu && !canvas) throw new Error('renderer');
-  let width = 1, height = 1, scale = 1, time = 0;
+  let width = 1, height = 1, scale = 1;
+  let frame: Extract<RenderUpdate, { type: 'time' }> | undefined;
+  let hasVisibleText = false;
   let comments: readonly DanmakuComment[] = [];
   let appearance: CommentLayout | undefined;
-  let layout = layoutDanmaku([], width, height, () => 0);
+  let layout = commentTimeline([], width, height, () => 0);
   return {
     supportsMask: !!gl && supportsMaskGpu(gl),
     update(update: RenderUpdate) {
       if (update.type === 'time') {
-        time = update.time;
-        mediaTime = update.mediaTime ?? time;
+        frame = update;
+        mediaTime = update.mediaTime;
       } else if (update.type === 'mask') {
         try {
           if (gl) {
@@ -131,12 +133,15 @@ export function createDanmakuRenderer(surface: Surface, preferGpu: boolean) {
           surface.height = Math.max(1, Math.round(height * scale));
         } else { comments = update.comments; appearance = update.appearance; }
         brush.font = '600 ' + danmakuFont(height, appearance) + 'px sans-serif';
-        layout = layoutDanmaku(comments, width, height, text => brush.measureText(text).width, appearance);
+        layout = commentTimeline(comments, width, height, text => brush.measureText(text).width, appearance);
       }
-      const active = visibleDanmaku(layout, time);
+      if (!frame) return;
+      const active = layout.visible(frame);
+      if (!active.length && !hasVisibleText) return;
+      hasVisibleText = active.length > 0;
       if (gpu) {
         gpu.render(active, width, height, scale, danmakuFont(height, appearance), layout.lineHeight);
-        if (active.length && maskRect) mask?.render(maskRect, width, height, mediaTime);
+        if (active.length && maskRect && !frame.bypassMask) mask?.render(maskRect, width, height, mediaTime);
       } else if (canvas) {
         canvas.setTransform(scale, 0, 0, scale, 0, 0);
         canvas.clearRect(0, 0, width, height);

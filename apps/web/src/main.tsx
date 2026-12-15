@@ -411,7 +411,7 @@ function PlayerApp() {
             comments={phase === 'playing' && file && <DanmakuPanel stage={stage} media={file} sidecars={title!.commentFiles}
             maskSource={session.current?.maskSource}
             fingerprint={{ title: file.name.replace(/\.[^.]+$/, ''), fileName: file.name, durationSeconds: state.duration }}
-            clock={() => session.current?.state().time ?? 0} />}
+            clock={() => session.current?.state()} levels={session.current?.levels} />}
             settings={session.current && <>
               <StatisticsPanel read={session.current.statistics} />
               <PlaybackOutput player={session.current} onError={reason => setError(String(reason))} />

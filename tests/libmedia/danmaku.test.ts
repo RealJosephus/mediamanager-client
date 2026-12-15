@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commentDensity, layoutDanmaku, visibleDanmaku } from '../../apps/web/src/danmaku-layout.ts';
+import { commentClock, commentDensity, commentTimeline, layoutDanmaku, visibleDanmaku } from '../../apps/web/src/danmaku-layout.ts';
 import { groupLocalMedia } from '../../packages/libmedia-custom/src/local-library.ts';
 
 test('heatmap keeps steady dialogue low and preserves nearby peaks in the presence of a much larger outlier', () => {
@@ -34,6 +34,46 @@ test('places scrolling and fixed comments without collisions and resolves seeks 
   assert.deepEqual(visibleDanmaku(layout, 3), atThree);
   assert.deepEqual(visibleDanmaku(layout, -2), []);
   assert.deepEqual(visibleDanmaku(layout, 4).map(row => row.cue.comment.text), ['first', 'second', 'top']);
+});
+
+test('comments arrive on video time but move at display cadence and constant speed across playback rates', () => {
+  for (const rate of [0.5, 1, 2, 4]) {
+    const sample = commentClock();
+    const layout = commentTimeline([{ timeSeconds: 0, text: 'first' }, { timeSeconds: 2, text: 'next' }], 600, 180, () => 46);
+    const positions = new Set<number>();
+    for (let tick = 0; tick <= 60; tick++) {
+      // The decoder reports 25 timestamps per second to a 60 Hz display.
+      const time = Math.floor(tick * 25 / 60) / 25 * rate;
+      const frame = sample({ time, rate, paused: false }, 0, tick * 1000 / 60);
+      const visible = layout.visible(frame);
+      assert.equal(visible.length, time >= 2 ? 2 : 1);
+      const x = visible[0]!.x;
+      positions.add(x);
+      assert.ok(Math.abs(x - (600 - 100 * tick / 60)) < 0.001);
+      if (visible[1]) assert.ok(visible[0]!.cue.y !== visible[1].cue.y || x + visible[0]!.cue.width < visible[1].x);
+    }
+    assert.equal(positions.size, 61);
+  }
+});
+
+test('changing rate keeps active lanes and reschedules native lookahead, pause and stalls freeze motion', () => {
+  const sample = commentClock();
+  const layout = commentTimeline([{ timeSeconds: 0, text: 'A' }, { timeSeconds: 1, text: 'B' }], 600, 24, () => 70);
+  const tick = (time: number, now: number, rate = 1, paused = false, offset = 0) => sample({ time, rate, paused }, offset, now);
+  assert.equal(layout.window(tick(0, 0), 2).length, 2);
+  const before = layout.visible(tick(.1, 100))[0]!;
+  const faster = tick(.1, 100, 2);
+  assert.equal(layout.visible(faster)[0]!.x, before.x);
+  // At double speed the second comment would overlap the first in the only available lane.
+  assert.equal(layout.window(faster, 2).length, 1);
+  const stalled = layout.visible(tick(.1, 200, 2))[0]!.x;
+  assert.equal(layout.visible(tick(.1, 400, 2))[0]!.x, stalled);
+  assert.equal(layout.visible(tick(.1, 450, 2, true))[0]!.x, stalled);
+  assert.equal(layout.visible(tick(.1, 600, 2, true))[0]!.x, stalled);
+  assert.deepEqual(layout.visible(tick(30, 610, 2, true)), []);
+  assert.equal(layout.visible(tick(.2, 620, 1, true))[0]!.x, 580);
+  assert.equal(layout.visible(tick(.1, 630, 1, true))[0]!.x, 590);
+  assert.equal(layout.visible(tick(.1, 640, 1, true, .1))[0]!.x, 600);
 });
 
 test('groups XML with its most specific authorized local title and omits unrelated XML from playback', () => {

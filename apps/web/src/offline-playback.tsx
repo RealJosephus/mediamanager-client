@@ -150,7 +150,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
         onDelay={setSubtitleDelay} />}
     </>}
     comments={<DanmakuPanel stage={stage} preferences={source} host={source.host} scope={item.slotId} media={file} maskSource={player.maskSource}
-      fingerprint={{ title: item.title, fileName: file?.name, durationSeconds: state.duration }} clock={native ? state : () => player.state().time} />} />;
+      fingerprint={{ title: item.title, fileName: file?.name, durationSeconds: state.duration }} clock={native ? state : () => player.state()} levels={player.levels} />} />;
   return <section className="server-library">
     {!native && !player && <><button className="secondary" onClick={back}>{t('library:backToDownloads')}</button>
       <h1 dir="auto">{item.title}</h1></>}

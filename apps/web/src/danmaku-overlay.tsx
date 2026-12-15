@@ -2,21 +2,24 @@ import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import { useLayoutEffect, useRef } from 'react';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
 import { createDanmakuRenderer, type RenderUpdate } from './danmaku-renderer';
+import { commentClock, type CommentClock } from './danmaku-layout';
 import { startMaskSampling } from './video-mask-sampling';
 import type { BrowserMaskSource, MaskPlan } from './video-mask-plan';
 
-export function DanmakuOverlay({ comments, readTime, layout, offset, onError, mask, source, onMaskSupport, onMaskError }: {
-  comments: readonly DanmakuComment[]; readTime(): number; layout: CommentLayout; offset: number; onError(): void;
+export function DanmakuOverlay({ comments, readClock, layout, offset, onError, mask, source, onMaskSupport, onMaskError }: {
+  comments: readonly DanmakuComment[]; readClock(): CommentClock; layout: CommentLayout; offset: number; onError(): void;
   mask: MaskPlan | null; source?: BrowserMaskSource; onMaskSupport(supported: boolean): void; onMaskError(): void;
 }) {
   const layer = useRef<HTMLDivElement>(null);
-  const latest = useRef({ comments, readTime, layout, offset, onError, onMaskSupport, onMaskError });
-  latest.current = { comments, readTime, layout, offset, onError, onMaskSupport, onMaskError };
+  const latest = useRef({ comments, readClock, layout, offset, onError, onMaskSupport, onMaskError });
+  latest.current = { comments, readClock, layout, offset, onError, onMaskSupport, onMaskError };
   const gpuWorker = useRef<Worker | null>(null);
   useLayoutEffect(() => {
     const container = layer.current!;
     let worker: Worker | undefined, renderer: ReturnType<typeof createDanmakuRenderer> | undefined;
-    let frame = 0, closed = false, pendingFrame = false, previousTime = NaN;
+    let frame = 0, closed = false, pendingFrames = 0, previousTime = NaN;
+    const sample = commentClock();
+    let previousMotion = NaN, previousBypass = false;
     let previousLayout: CommentLayout | undefined;
     let previousComments: readonly DanmakuComment[] | undefined;
     function canvas() {
@@ -32,17 +35,25 @@ export function DanmakuOverlay({ comments, readTime, layout, offset, onError, ma
       send({ type: 'size', width: Math.max(1, container.clientWidth), height: Math.max(1, container.clientHeight),
         scale: Math.min(window.devicePixelRatio || 1, 2) });
     }
-    function draw() {
-      const { readTime, layout, offset, comments } = latest.current;
+    function draw(now = performance.now()) {
+      const { readClock, layout, offset, comments } = latest.current;
       if (previousComments !== comments || previousLayout !== layout) {
         send({ type: 'comments', comments, appearance: layout });
         previousComments = comments; previousLayout = layout;
       }
-      const mediaTime = readTime(), time = mediaTime - offset;
-      if (!pendingFrame && Number.isFinite(time) && time !== previousTime) {
-        pendingFrame = !!worker;
-        send({ type: 'time', time, mediaTime });
-        previousTime = time;
+      const clock = readClock();
+      if (!Number.isFinite(clock.time)) return;
+      const frame = sample(clock, offset, now);
+      // On Safari a worker acknowledgement can arrive just after the next refresh.
+      // Allow one queued frame while drawing, then skip stale samples until it catches up.
+      // Showing or hiding controls must repaint even on a stationary frame.
+      const bypassMask = !!clock.bypassMask;
+      if (pendingFrames < 2 && (frame.time !== previousTime || frame.motion !== previousMotion || previousBypass !== bypassMask)) {
+        if (worker) pendingFrames++;
+        send({ type: 'time', ...frame, mediaTime: clock.time, bypassMask });
+        previousBypass = bypassMask;
+        previousTime = frame.time;
+        previousMotion = frame.motion;
       }
     }
     function fallback() {
@@ -51,7 +62,7 @@ export function DanmakuOverlay({ comments, readTime, layout, offset, onError, ma
       latest.current.onMaskSupport(false);
       worker?.terminate();
       worker = undefined;
-      pendingFrame = false;
+      pendingFrames = 0;
       previousTime = NaN;
       previousComments = undefined;
       try { renderer = createDanmakuRenderer(canvas(), false); resize(); draw(); }
@@ -64,7 +75,7 @@ export function DanmakuOverlay({ comments, readTime, layout, offset, onError, ma
         worker = new Worker(new URL('./danmaku-render-worker.ts', import.meta.url), { type: 'module' });
         worker.onerror = worker.onmessageerror = fallback;
         worker.onmessage = ({ data }) => {
-          if (data === 'drawn') pendingFrame = false;
+          if (data === 'drawn') pendingFrames--;
           else if (typeof data?.maskAvailable === 'boolean') {
             gpuWorker.current = data.maskAvailable ? worker! : null;
             latest.current.onMaskSupport(data.maskAvailable);
@@ -77,11 +88,11 @@ export function DanmakuOverlay({ comments, readTime, layout, offset, onError, ma
     const observer = new ResizeObserver(resize);
     observer.observe(container);
     resize();
-    function tick() {
-      draw();
+    function tick(now: number) {
+      draw(now);
       frame = requestAnimationFrame(tick);
     }
-    tick();
+    frame = requestAnimationFrame(tick);
     return () => {
       closed = true;
       gpuWorker.current = null;
@@ -96,7 +107,7 @@ export function DanmakuOverlay({ comments, readTime, layout, offset, onError, ma
     const worker = gpuWorker.current;
     if (!mask || !source || !worker || !layer.current) return;
     try {
-      return startMaskSampling(mask, source, layer.current, () => latest.current.readTime(), update => {
+      return startMaskSampling(mask, source, layer.current, () => latest.current.readClock().time, update => {
         if (worker === gpuWorker.current) worker.postMessage(update, update.type === 'mask' ? [update.image] : []);
       }, () => latest.current.onMaskError());
     } catch { latest.current.onMaskError(); }
