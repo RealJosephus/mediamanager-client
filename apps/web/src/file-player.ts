@@ -4,7 +4,7 @@ import { confirmHls } from './direct-stream';
 import { adoptPreparedAudioContext, appleTouchBrowser, browserLevels } from './browser-levels';
 import { mediaLanguageName, mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { createRenditions, separateVideoRenditions, type Renditions, type VideoVariant } from '@mediamanager/app-state/renditions';
-import { attachVideoTextTracks, openWebPlayback, type NativePlaybackSource } from '@mediamanager/libmedia-custom/native-playback';
+import { attachVideoTextTracks, FirstFrameTimeout, openWebPlayback, waitForFirstFrame, type NativePlaybackSource } from '@mediamanager/libmedia-custom/native-playback';
 import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
 import { utf8WebVtt } from '@mediamanager/libmedia-custom/subtitle-text';
@@ -410,7 +410,13 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   const { input, title, native } = media;
   const software = media.software ? { enableHardware: false, enableWebCodecs: false, checkUseMSE: () => false } : undefined;
   const canChangeSpeed = !media.groupTransport && !media.isLive;
-  const startAtMs = media.cluster && media.startTime && media.startTime > 0 ? BigInt(Math.round(media.startTime * 1000)) : undefined;
+  const matroska = media.extension?.toLowerCase() === 'mkv' || typeof input !== 'string' && /\.mkv$/i.test(input.name);
+  const preferMediaSource = matroska && !software && !media.isLive && !media.protectedContent &&
+    (typeof MediaSource === 'function' || 'ManagedMediaSource' in window);
+  // Seek the demuxer before attaching MSE. Starting at zero and immediately clearing both
+  // SourceBuffers can stall a resumed MKV before the first frame at the requested position.
+  const startAtMs = (media.cluster || preferMediaSource && !media.libraryAudio) && media.startTime && media.startTime > 0
+    ? BigInt(Math.round(media.startTime * 1000)) : undefined;
   const shaderSignal = shaderLifetime(surface, signal, media.protectedContent);
   const filterLife = new AbortController();
   const stopFilters = () => filterLife.abort();
@@ -586,6 +592,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             return openEngine(file ? String(reason) : t('player:hybridUnavailable'));
           }
         }
+        const preferMSE = preferMediaSource && failure === undefined;
         let paused = true, ended = false, closing: Promise<void> | undefined;
         let destroyPlayer = () => player.destroy();
         // Encrypted playback can still seek after pixel access and filters have been revoked.
@@ -619,13 +626,23 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           const volume = media.groupTransport || media.startPaused ? player.getVolume() : undefined;
           if (volume !== undefined) player.setVolume(0);
           if (startAtMs !== undefined) await waitForMedia(navigation.seekMilliseconds(startAtMs), signal);
-          await waitForMedia(player.play(initialAudioId === undefined ? undefined
-            : { video: true, audio: true, subtitle: true, audioStreamId: initialAudioId }), signal);
+          const openingSignal = preferMSE ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : signal;
+          await waitForMedia(player.play({ video: true, audio: true, subtitle: true, audioStreamId: initialAudioId, preferMSE }), openingSignal);
+          const video = player.isMSE() ? host.querySelector('video') ?? undefined : undefined;
+          if (preferMSE && video) {
+            const ready = new AbortController();
+            try {
+              const error = new Promise<never>((_, reject) => {
+                video.addEventListener('error', () => reject(video.error), { signal: ready.signal });
+              });
+              if (video.error || failedToOpen) throw Error('media-decoder');
+              await waitForMedia(Promise.race([waitForFirstFrame(video, ready.signal), error]), openingSignal);
+            } finally { ready.abort(); }
+          }
           if (volume !== undefined) { await player.pause(); player.setVolume(volume); }
           signal.throwIfAborted();
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
-          const video = player.isMSE() ? host.querySelector('video') ?? undefined : undefined;
           // A software canvas keeps its original viewport until the renderer
           // redraws it, including the cached frame when rotation happens paused.
           if (!player.isMSE() && player.getSelectedVideoStreamId() >= 0) {
@@ -698,7 +715,16 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             captions: engineCaptions(player, host), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
             seek: navigation.seek,
             state: () => ({ time: Number(player.currentTime) / 1000, duration: Number(player.getDuration()) / 1000, paused, ended }) };
-        } catch (error) { await releaseEngine(); throw error; }
+        } catch (error) {
+          const retry = preferMSE && (player.isMSE() || error instanceof DOMException && error.name === 'TimeoutError');
+          await releaseEngine();
+          signal.throwIfAborted();
+          if (retry && !(error instanceof DOMException && ['NotAllowedError', 'AbortError'].includes(error.name))) {
+            return openEngine(error instanceof FirstFrameTimeout || error instanceof DOMException && error.name === 'TimeoutError'
+              ? 'first-frame-timeout' : t('player:decoderFailed'));
+          }
+          throw error;
+        }
       } });
     const session: FilePlayback = selected.route === 'engine' ? selected.session : {
       levels: browserLevels({ element: selected.video, hasAudio: !!native?.hasAudio, canChangeSpeed, signal: filterLife.signal }),

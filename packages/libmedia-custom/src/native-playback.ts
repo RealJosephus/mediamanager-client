@@ -190,9 +190,9 @@ export function supportsNativePlaybackType(video: HTMLVideoElement, type: string
   return !/\bavc[13]\.(?:6e|7a|f4)[\da-f]{4}\b/i.test(type) && video.canPlayType(type) !== '';
 }
 
-class FirstFrameTimeout extends Error {}
+export class FirstFrameTimeout extends Error {}
 
-function waitForFirstFrame(video: HTMLVideoElement, signal: AbortSignal) {
+export function waitForFirstFrame(video: HTMLVideoElement, signal: AbortSignal) {
   const document = video.ownerDocument;
   const frameCallback = typeof video.requestVideoFrameCallback === 'function';
   if (document.hidden || (!frameCallback && typeof video.getVideoPlaybackQuality !== 'function')) return;
