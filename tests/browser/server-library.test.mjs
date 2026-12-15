@@ -3236,6 +3236,8 @@ test('restores a filtered home, browses the selected library and renews an expir
   const releases = page.locator('[data-shelf=movies]');
   await releases.getByText('New release', { exact: true }).waitFor();
   assert.equal(await releases.locator('h2').innerText(), 'Cinema');
+  assert.equal(await releases.locator('h2 svg').count(), 0);
+  assert.equal(await releases.locator('.home-row-all svg').count(), 1);
   assert.equal(await releases.locator('.card-caption small').innerText(), '2025');
   assert.equal(await releases.locator('.choice-trigger').count(), 0);
   const initialFilms = reads.filter(url => url.pathname.endsWith('/Items')).map(url => url.searchParams);
@@ -3247,7 +3249,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   await button('More actions for A rainy afternoon').click();
   assert.equal(await button('Remove from Continue Watching').count(), 0);
   await page.keyboard.press('Escape');
-  await button('Cinema').click();
+  await releases.locator('h2').click();
   const gridCard = page.locator('.catalog-grid .card-link');
   await gridCard.waitFor();
   assert.equal(reads.at(-1).searchParams.get('ParentId'), library);

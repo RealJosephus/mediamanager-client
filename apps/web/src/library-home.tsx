@@ -93,8 +93,7 @@ function HomeHeading({ title, edit, onOpen, children }: { title: string; edit?: 
   const clickable = !!onOpen && !edit;
   return <header className={edit ? 'home-title' : clickable ? 'home-row-head' : undefined}>
     <Heading dir="auto" title={title} data-clickable={clickable || undefined} onClick={clickable ? onOpen : undefined}>
-      <span className="home-row-title-text">{title}</span>
-      {clickable && <Icon name="chevron-right" size={17} />}
+      {title}
     </Heading>
     {children}
     {clickable && <button type="button" className="home-row-all"

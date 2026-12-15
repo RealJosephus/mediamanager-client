@@ -135,14 +135,11 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .home-row h2 { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -.012em; overflow-wrap: anywhere; }
 .home-row[data-shelf] h2 { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .home-row h2[data-clickable] {
-  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; cursor: pointer;
-  border-radius: var(--mm-radius-sm); transition: color var(--mm-motion-press);
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer;
+  line-height: var(--control-height); padding-inline: 8px; margin-inline-start: -8px;
+  border-radius: var(--control-radius); transition: background-color var(--mm-motion-press);
 }
-.home-row h2[data-clickable] .home-row-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.home-row h2[data-clickable] > svg {
-  flex: none; color: var(--mm-ink-secondary); opacity: .72;
-  transition: transform var(--mm-motion-press), opacity var(--mm-motion-press), color var(--mm-motion-press);
-}
+.home-row h2[data-clickable]:active { background-color: var(--mm-surface-3); }
 .home-row-all {
   --face-edge: var(--control-edge);
   display: inline-flex; flex: none; align-items: center; gap: 2px; margin-inline-start: auto;
@@ -155,9 +152,9 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .home-row-all svg { flex: none; transition: transform var(--mm-motion-press); }
 .home-row-head:has(.media-scope) .home-row-all { margin-inline-start: 2px; }
 @media (hover: hover) {
-  .home-row h2[data-clickable]:hover > svg { opacity: 1; color: var(--mm-ink); transform: translateX(2px); }
-  [dir="rtl"] .home-row h2[data-clickable]:hover > svg { transform: translateX(-2px); }
-  .home-row-all:hover { color: var(--mm-ink); background-color: color-mix(in srgb, var(--mm-ink) 7%, transparent); }
+  .home-row h2[data-clickable]:hover, .home-row-all:hover {
+    color: var(--mm-ink); background-color: color-mix(in srgb, var(--mm-ink) 7%, transparent);
+  }
   .home-row-all:hover svg { transform: translateX(2px); }
   [dir="rtl"] .home-row-all:hover svg { transform: translateX(-2px); }
 }
