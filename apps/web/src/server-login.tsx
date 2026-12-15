@@ -145,7 +145,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
   const picker = <ChoiceMenu<string> label={t('library:sourcePlugin')} hideLabel={!!endpoint}
     value={manual ?? ''} disabled={locked || !!renewing}
     choices={[...automatic ? [{ value: '', label: t('library:autoDetect'),
-      triggerLabel: checking ? t('library:detecting') : result ? plugin.name : t('library:autoDetect') }] : [],
+      triggerLabel: result ? plugin.name : t('library:autoDetect') }] : [],
       ...plugins.map(item => ({ value: item.id, label: item.playable ? item.name : item.name + ' · ' + t('library:metadataOnlyBadge') }))]}
     onChange={changePlugin} />;
   return <form ref={form} className="server-login connection-form" noValidate onSubmit={event => {
@@ -155,7 +155,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
       <div className="server-address-heading">
         <label htmlFor={id}>{schemaText(schema, endpoint.labelKey, endpoint.label, locale)}</label>
         <div className="server-detection" aria-live="polite" data-matched={!!result || undefined}>
-          {result && <Icon name="check" size={15} />}{picker}
+          {result && <Icon name="check" size={14} />}{picker}
         </div>
       </div>
       <input id={id} ref={address} required type="url" inputMode="url" dir="ltr" spellCheck={false} autoComplete="url"
@@ -181,8 +181,15 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
           if (!serverAddress(current)) invalidate(true);
           else form.current?.querySelector<HTMLInputElement>('.login-credentials input')?.focus();
         }} />
-      {serverName && <div className="server-name" aria-live="polite"><Icon name="server" size={15} /><bdi>{serverName}</bdi></div>}
-      {(invalid || failed) && <p role="alert" id={id + '-error'}>{t(invalid ? 'library:addressError' : 'library:unrecognizedServer')}</p>}
+      <div className="server-address-status">
+        {(invalid || failed)
+          ? <p role="alert" id={id + '-error'} className="server-address-error"><Icon name="warning" size={14} /><span>{t(invalid ? 'library:addressError' : 'library:unrecognizedServer')}</span></p>
+          : checking
+            ? <div className="server-probing" aria-live="polite"><span className="server-detect-spinner" aria-hidden="true" /><span>{t('library:detecting')}</span></div>
+            : serverName
+              ? <div className="server-name" aria-live="polite"><Icon name="server" size={14} /><bdi>{serverName}</bdi></div>
+              : null}
+      </div>
     </div> : picker}
     {schema && <div className="login-credentials">
       <PluginFields {...props} login schema={endpoint ? partition(schema, false) : schema} />
