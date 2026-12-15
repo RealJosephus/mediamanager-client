@@ -71,6 +71,9 @@ export function MediaImage({
             ? prev
             : { src, phase: 'cached', logoShape: nextShape }
         ));
+      } else {
+        setRecord(prev => (prev.src === src && prev.phase === 'error' ? prev : { src, phase: 'error' }));
+        onError?.();
       }
     }
   }, [src, variant]);

@@ -224,7 +224,9 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
       {!compact && <span className="card-art">
         {mixedResults && url && broken !== url && <MediaImage variant="card" lazy className="card-backdrop" src={url} />}
         <MediaImage variant="card" lazy src={broken === url ? undefined : url} onError={() => setBroken(url)}
-          fallback={<Icon size={32} name={card.kind === 'library' ? 'library'
+          fallback={<Icon size={32} name={card.kind === 'library' ? libraryKindIcon[lib?.view.kind ?? 'mixed']
+            : card.kind === 'collection' ? 'layers' : card.kind === 'playlist' ? 'list-tree'
+            : card.kind === 'series' ? 'tv' : card.kind === 'photo' ? 'photo'
             : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />} />
         {badge && <SourceBadge badge={badge} />}
         <CardFlag played={progress > 0 ? undefined : card.played} unplayedCount={unplayed} />
