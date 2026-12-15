@@ -145,11 +145,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const pluginTrigger = useRef<HTMLButtonElement>(null);
   const connectionBack = useRef<HTMLButtonElement>(null);
   const pluginPage = useRef(false);
-  useLayoutEffect(() => {
-    if (showForm && pluginsPanelOpen) connectionBack.current?.focus({ preventScroll: true });
-    else if (pluginPage.current) pluginTrigger.current?.focus({ preventScroll: true });
-    pluginPage.current = showForm && pluginsPanelOpen;
-  }, [showForm, pluginsPanelOpen]);
   const [revision, setRevision] = useState(0);
   const [autoplay, setAutoplay] = useState(false);
   const [addingSource, setAddingSource] = useState(false);
@@ -204,6 +199,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: LibrarySeries; seasonId?: string;
     episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry }[]>([]);
   const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
+  useLayoutEffect(() => {
+    if (showForm && pluginsPanelOpen) connectionBack.current?.focus({ preventScroll: true });
+    else if (pluginPage.current && !busy) pluginTrigger.current?.focus({ preventScroll: true });
+    pluginPage.current = showForm && (pluginsPanelOpen || pluginPage.current && busy);
+  }, [showForm, pluginsPanelOpen, busy]);
   const [restored, setRestored] = useState(false);
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
   const [invalidated, setInvalidated] = useState<ReadonlyMap<string, { cardsOnly: boolean }>>(() => new Map());
@@ -1294,8 +1294,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const connectionTitle = t(pluginsPanelOpen ? 'library:installedPlugins' : renewing ? 'home:reconnect' : 'library:addSource');
   function closeConnection() {
     if (challenge) { deviceSignIn.cancel(); return; }
-    if (busy) return;
     if (pluginsPanelOpen) { setPluginsPanelOpen(false); return; }
+    if (busy) return;
     setShowForm(false); setAddingSource(false); resetForm();
   }
   const configure = source.current ? () => setSourcesOpen(true) : undefined;
@@ -1673,7 +1673,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     {!covered && connecting && <Modal title={connectionTitle} hideTitle className="mm-connect-wizard"
       dismissOnBackdrop onCancel={closeConnection}>
       <header className="library-heading">
-        <button ref={connectionBack} type="button" className="login-back" disabled={busy && !challenge}
+        <button ref={connectionBack} type="button" className="login-back" disabled={busy && !challenge && !pluginsPanelOpen}
           onClick={closeConnection} aria-label={t('library:musicBack')}><Icon name="back" size={20} /></button>
         <h2>{connectionTitle}</h2>
         {!connected && !challenge && !pluginsPanelOpen && <button type="button" ref={pluginTrigger} className="secondary" disabled={busy}
