@@ -76,5 +76,14 @@
   "moveDown": "تحريك لأسفل",
   "removeLanguage": "إزالة اللغة",
   "noLanguage": "لا توجد لغات مطابقة",
-  "languageLimit": "يمكن اختيار 32 لغة كحد أقصى."
+  "languageLimit": "يمكن اختيار 32 لغة كحد أقصى.",
+  "bookmarkImport": "استيراد الإشارات المرجعية",
+  "bookmarkExport": "تصدير الإشارات المرجعية",
+  "bookmarkFormat": "اختر ملف إشارات مرجعية بتنسيق HTML من Chrome أو Firefox.",
+  "bookmarkLarge": "اختر ملفًا بحد أقصى 32 ميجابايت و50 ألف إدخال.",
+  "bookmarkSkip": "روابط مكررة أو غير مدعومة تم تخطيها",
+  "bookmarkFolders": "مجلدات جديدة",
+  "bookmarkCount": "إشارات جديدة",
+  "bookmarkAdded": "تم الاستيراد",
+  "bookmarkFailed": "تعذر تصدير الإشارات المرجعية."
 }

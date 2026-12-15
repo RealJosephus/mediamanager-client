@@ -15,6 +15,7 @@ import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
 import { VideoShaderControls, WorkspaceVideoShaderControls } from './video-shader-controls';
 import './workspace.css';
 import { WorkspaceFilters } from './workspace-filters';
+import { BookmarkTransfer } from './bookmark-transfer';
 
 function workspaceFailure(error: unknown, fallback: 'workspace:actionFailed' | 'workspace:openFailed' | 'workspace:updateFailed') {
   if (error instanceof Error && error.name === 'WorkspaceMessage' && error.message.trim() && error.message.length <= 1024) {
@@ -379,6 +380,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     </section>}
     {panel.scriptImport && owner.current?.importUserscript && snapshot && <ScriptImport {...panel.scriptImport}
       profile={snapshot.activeProfileId} load={owner.current.importUserscript} run={run} />}
+    {panel.bookmarkImport && snapshot && <BookmarkTransfer key={snapshot.activeProfileId}
+      snapshot={snapshot} action={panel.bookmarkImport} run={run} />}
     {!!panelActions?.length && <div className="workspace-actions"><Controls actions={panelActions} run={run} /></div>}
     {panel.forms?.map(form => <Fields key={form.key} form={form} run={run} />)}
     {panel.rows.map(row => <div key={row.key} className="workspace-row" style={{ paddingInlineStart: Math.min(row.depth ?? 0, 3) * 16 }}>

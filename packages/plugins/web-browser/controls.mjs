@@ -139,7 +139,7 @@ export function controls(state, ui) {
   const editing = panel === 'edit' || panel === 'scriptEditor';
   const actions = tab && !tab.crashed && !editing ? [section(undefined, tr('returnToPage'))] : [];
   const forms = [], rows = [];
-  let title = '', empty, scriptImport;
+  let title = '', empty, scriptImport, bookmarkImport;
   if (panel === 'history' || panel === 'profiles') actions.push(section('privacy', tr('clearBrowsingData')));
   if (['context', 'profiles', 'privacy'].includes(panel)) actions.push(section('permissions', tr('sitePermissions')));
   if (panel === 'history' || panel === 'bookmarks') {
@@ -227,6 +227,7 @@ export function controls(state, ui) {
     }
     case 'bookmarks': {
       title = tr('bookmarks');
+      bookmarkImport = button('importBookmarks', title, { profileId: activeProfileId });
       const folders = [...new Set(bookmarks.map(row => row.folder).filter(Boolean))].sort();
       if (folders.length || ui.folder) for (const name of ['', ...folders]) {
         actions.push(button('folder', name || tr('allFolders'), { name }, { pressed: name === ui.folder }));
@@ -380,6 +381,6 @@ export function controls(state, ui) {
       empty = history.length ? tr('noMatchingVisits') : tr('emptyHistory');
       break;
   }
-  result.panel = { title, forms, actions, rows, empty, scriptImport };
+  result.panel = { title, forms, actions, rows, empty, scriptImport, bookmarkImport };
   return result;
 }

@@ -76,5 +76,14 @@
   "moveDown": "העברה למטה",
   "removeLanguage": "הסרת שפה",
   "noLanguage": "אין שפות מתאימות",
-  "languageLimit": "ניתן לבחור עד 32 שפות."
+  "languageLimit": "ניתן לבחור עד 32 שפות.",
+  "bookmarkImport": "ייבוא סימניות",
+  "bookmarkExport": "ייצוא סימניות",
+  "bookmarkFormat": "יש לבחור קובץ סימניות HTML שיוצא מ־Chrome או Firefox.",
+  "bookmarkLarge": "יש לבחור קובץ עד 32 מ״ב עם עד 50,000 רשומות.",
+  "bookmarkSkip": "דילוג על קישורים כפולים או לא נתמכים",
+  "bookmarkFolders": "תיקיות חדשות",
+  "bookmarkCount": "סימניות חדשות",
+  "bookmarkAdded": "הסימניות יובאו",
+  "bookmarkFailed": "לא ניתן לייצא את הסימניות."
 }

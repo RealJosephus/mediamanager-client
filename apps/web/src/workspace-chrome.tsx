@@ -294,10 +294,10 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const settings = !!prefs?.settingsId && snapshot.activeTabId === prefs.settingsId;
   const [section, selectSection] = useState(0);
   useLayoutEffect(() => { selectSection(0); }, [prefs?.settingsId, snapshot.activeProfileId]);
-  const start = isBrowser && chrome.activeSheet === 'new';
+  const start = isBrowser && !settings && page?.url === 'about:blank';
   const internal = start || settings;
   const recovery = chrome.activeSheet === 'recovery';
-  const manage = ui.panel && !start && !recovery && chrome.activeSheet !== 'settings';
+  const manage = ui.panel && chrome.activeSheet !== 'new' && !recovery && chrome.activeSheet !== 'settings';
   const address = () => {
     if (!ui.primary || manage) return;
     if (settings) { if (chrome.newTab) void run(chrome.newTab); return; }
@@ -372,7 +372,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   }, [chrome.activeSheet, snapshot.activeTabId]);
   const anchor = switchingTabs && tabButton ? tabMenu :
     chrome.activeSheet === 'profiles' && tabs && chrome.profile ? profileMenu :
-    ['bookmarks', 'history', 'downloads', 'profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
+    ['history', 'downloads', 'profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
   const home = <button className="space-home" type="button" aria-label={localText('workspace:returnHome')}
     title={localText('workspace:returnHome')} onClick={leave}><FolioSymbol size={20} /></button>;
   const openHome = mobile ? home : <div className="space-home--capsule mm-brand-capsule">
@@ -489,7 +489,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       {!mobile && !tabs && openHome}
       {start && !tabs && mobile && openHome}
       {settings && !tabs && <button aria-label={localText('library:guideBack')} onClick={closePanel}><Icon name="back" /></button>}
-      {internal && !tabs && <span className="space-new-title">{settings ? prefs?.title : ui.panel?.title}</span>}
+      {internal && !tabs && <span className="space-new-title">{settings ? prefs?.title :
+        chrome.tabs?.find(item => item.tabId === snapshot.activeTabId)?.label ?? ui.panel?.title}</span>}
       {!internal && primary.filter(item => item !== tabButton && item.icon !== 'shader').map((item, index) =>
         mobile && item.icon === 'back' && item.disabled && !chrome.back ? <span key={index}>{openHome}</span> :
           <Action key={index} item={item.icon === 'back' && item.disabled && chrome.back ?

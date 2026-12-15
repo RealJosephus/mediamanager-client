@@ -76,5 +76,14 @@
   "moveDown": "下移",
   "removeLanguage": "移除語言",
   "noLanguage": "沒有相符的語言",
-  "languageLimit": "最多可選 32 種語言。"
+  "languageLimit": "最多可選 32 種語言。",
+  "bookmarkImport": "匯入書籤",
+  "bookmarkExport": "匯出書籤",
+  "bookmarkFormat": "請選擇 Chrome 或 Firefox 匯出的 HTML 書籤檔。",
+  "bookmarkLarge": "請選擇不超過 32 MB、最多含 5 萬筆記錄的檔案。",
+  "bookmarkSkip": "已略過重複或不支援的連結",
+  "bookmarkFolders": "新增資料夾",
+  "bookmarkCount": "新增書籤",
+  "bookmarkAdded": "已匯入書籤",
+  "bookmarkFailed": "無法匯出書籤。"
 }

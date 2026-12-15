@@ -76,5 +76,14 @@
   "moveDown": "Descendre",
   "removeLanguage": "Retirer la langue",
   "noLanguage": "Aucune langue correspondante",
-  "languageLimit": "Sélectionnez jusqu’à 32 langues."
+  "languageLimit": "Sélectionnez jusqu’à 32 langues.",
+  "bookmarkImport": "Importer les favoris",
+  "bookmarkExport": "Exporter les favoris",
+  "bookmarkFormat": "Choisissez un fichier HTML de favoris exporté par Chrome ou Firefox.",
+  "bookmarkLarge": "Choisissez un fichier de 32 Mo et 50 000 entrées maximum.",
+  "bookmarkSkip": "Liens en double ou incompatibles ignorés",
+  "bookmarkFolders": "Nouveaux dossiers",
+  "bookmarkCount": "Nouveaux favoris",
+  "bookmarkAdded": "Favoris importés",
+  "bookmarkFailed": "Échec de l’exportation."
 }

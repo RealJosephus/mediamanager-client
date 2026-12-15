@@ -62,8 +62,10 @@ export async function openWorkspace(_values, context) {
   const live = new Set();
   const initialized = new Set();
   let preferences = defaults;
+  let bookmarkFolders = [];
   const current = () => tabs.find(t => t.tabId === activeTabId);
   const write = (name, data) => engine.setProfileValue(activeProfileId, name, JSON.stringify(data));
+  const writeBookmarks = (items, folders = bookmarkFolders) => write('bookmarks', folders.length ? { items, folders } : items);
   const read = async (profile, name, fallback) => JSON.parse(await engine.getProfileValue(profile, name) ?? 'null') ?? fallback;
   const savedTab = ({ tabId, parentTabId, url, title, stack, cursor }) => ({ tabId, parentTabId, url, title, stack, cursor });
   const pageId = () => current()?.settings ? current().parentTabId : activeTabId;
@@ -141,7 +143,8 @@ export async function openWorkspace(_values, context) {
     extensions = packages;
     selectedEngine = Object.hasOwn(engines, session.search) ? session.search : undefined;
     search = selectedEngine ?? defaultEngine();
-    bookmarks = items;
+    bookmarks = Array.isArray(items) ? items : items.items;
+    bookmarkFolders = Array.isArray(items) ? [] : items.folders;
     history = visits;
     downloads = files;
     closedTabs = Array.isArray(session.closedTabs) ? session.closedTabs.slice(0, 20) : [];
@@ -607,6 +610,42 @@ export async function openWorkspace(_values, context) {
         editId = data.id;
         bookmarkTarget = data.url;
         break;
+      case 'importBookmarks': {
+        if (panel !== 'bookmarks' || activeProfileId !== data.profileId) throw workspaceMessage(tr('profileChanged'));
+        const validPath = path => Array.isArray(path) && path.length <= 64 && path.every(part =>
+          typeof part === 'string' && part.length > 0 && part.length <= 1024);
+        const date = value => Number.isSafeInteger(value) && value >= 0 && value <= 8640000000000000 ? value : Date.now();
+        if (!Array.isArray(data.items) || !Array.isArray(data.folders) || data.items.length + data.folders.length > 50000) {
+          throw workspaceMessage(tr('invalidBookmark'));
+        }
+        const existing = new Set(bookmarks.map(row => JSON.stringify([row.folderPath ?? (row.folder ? [row.folder] : []), row.url])));
+        const known = new Set(bookmarkFolders.map(row => JSON.stringify(row.path)));
+        const folders = [...bookmarkFolders], next = [...bookmarks];
+        for (const { path, toolbar, createdAt, modifiedAt, importOrder } of data.folders) {
+          if (!validPath(path) || !path.length) throw workspaceMessage(tr('invalidBookmark'));
+          const key = JSON.stringify(path);
+          if (known.has(key)) continue;
+          known.add(key);
+          folders.push({ path, toolbar: path.length === 1 && toolbar === true, importOrder: Number(importOrder) || 0,
+            createdAt: date(createdAt), modifiedAt: date(modifiedAt) });
+        }
+        for (const { path, title, url, createdAt, importOrder } of data.items) {
+          if (!validPath(path) || typeof title !== 'string' || !title.trim() || title.length > 4096 ||
+              typeof url !== 'string' || url.length > 32768 || !URL.canParse(url)) throw workspaceMessage(tr('invalidBookmark'));
+          const target = new URL(url);
+          if (!/^https?:$/.test(target.protocol) || target.username || target.password) throw workspaceMessage(tr('invalidBookmark'));
+          const key = JSON.stringify([path, target.href]);
+          if (existing.has(key)) continue;
+          existing.add(key);
+          next.push({ id: id(), profileId: activeProfileId, title, url: target.href, createdAt: date(createdAt),
+            importOrder: Number(importOrder) || 0, folderPath: path, folder: path.join(' / ') || undefined });
+        }
+        await writeBookmarks(next, folders);
+        bookmarks = next;
+        bookmarkFolders = folders;
+        query = folder = '';
+        break;
+      }
       case 'bookmark': {
         const item = bookmarks.find(b => b.id === editId);
         const title = data.title.trim();
@@ -615,9 +654,10 @@ export async function openWorkspace(_values, context) {
         catch { throw workspaceMessage(tr('invalidBookmark')); }
         if (!title || !/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) throw workspaceMessage(tr('invalidBookmark'));
         const values = { title, url: parsed.href, folder: data.folder?.trim() || undefined };
-        const next = item ? bookmarks.map(row => row === item ? { ...row, ...values } : row) :
+        const next = item ? bookmarks.map(row => row === item ? { ...row, ...values,
+          folderPath: row.folder === values.folder ? row.folderPath : undefined } : row) :
           [{ id: id(), profileId: activeProfileId, createdAt: Date.now(), ...values }, ...bookmarks];
-        await write('bookmarks', next);
+        await writeBookmarks(next);
         bookmarks = next;
         show(bookmarkList ? 'bookmarks' : undefined);
         if (folder && !bookmarks.some(row => row.folder === folder)) folder = '';
@@ -625,7 +665,7 @@ export async function openWorkspace(_values, context) {
       }
       case 'removeBookmark': {
         const next = bookmarks.filter(item => item.id !== data.id);
-        await write('bookmarks', next);
+        await writeBookmarks(next);
         bookmarks = next;
         if (folder && !bookmarks.some(row => row.folder === folder)) folder = '';
         break;
@@ -661,7 +701,7 @@ export async function openWorkspace(_values, context) {
   }
 
   function snapshot() {
-    const state = { activeProfileId, profiles, activeTabId, bookmarks, history, downloads, searchQuery: query,
+    const state = { activeProfileId, profiles, activeTabId, bookmarks, bookmarkFolders, history, downloads, searchQuery: query,
       tabs: tabs.map(t => ({ tabId: t.tabId, parentTabId: t.parentTabId, profileId: t.profileId, url: t.url, title: t.title,
         loading: t.loading, contentMode: t.contentMode ?? contentMode(t.url), sleeping: t.url !== 'about:blank' && !live.has(t.tabId), matches: t.matches, activeScriptCount: t.activeScriptCount,
         canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,

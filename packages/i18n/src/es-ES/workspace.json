@@ -76,5 +76,14 @@
   "moveDown": "Bajar",
   "removeLanguage": "Quitar idioma",
   "noLanguage": "No se encontraron idiomas",
-  "languageLimit": "Puedes elegir hasta 32 idiomas."
+  "languageLimit": "Puedes elegir hasta 32 idiomas.",
+  "bookmarkImport": "Importar marcadores",
+  "bookmarkExport": "Exportar marcadores",
+  "bookmarkFormat": "Elige un archivo HTML de marcadores de Chrome o Firefox.",
+  "bookmarkLarge": "Elige un archivo de hasta 32 MB y 50.000 entradas.",
+  "bookmarkSkip": "Enlaces duplicados o incompatibles omitidos",
+  "bookmarkFolders": "Carpetas nuevas",
+  "bookmarkCount": "Marcadores nuevos",
+  "bookmarkAdded": "Marcadores importados",
+  "bookmarkFailed": "No se pudieron exportar los marcadores."
 }

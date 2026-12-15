@@ -1208,7 +1208,17 @@ export interface WorkspaceBookmark {
   title: string;
   url: string;
   folder?: string;
+  folderPath?: readonly string[];
+  importOrder?: number;
   createdAt: number;
+}
+
+export interface WorkspaceBookmarkFolder {
+  path: readonly string[];
+  importOrder?: number;
+  toolbar: boolean;
+  createdAt: number;
+  modifiedAt: number;
 }
 
 export interface WorkspaceHistoryItem {
@@ -1319,6 +1329,7 @@ export interface WorkspaceControls {
   panel?: {
     title: string;
     scriptImport?: { url: string; finish: WorkspaceAction };
+    bookmarkImport?: WorkspaceAction;
     filterLists?: string;
     actions: readonly WorkspaceAction[];
     forms?: readonly WorkspaceForm[];
@@ -1334,6 +1345,7 @@ export interface WorkspaceSnapshot {
   tabs: readonly WebEngineTabViewport[];
   activeTabId?: string;
   bookmarks: readonly WorkspaceBookmark[];
+  bookmarkFolders?: readonly WorkspaceBookmarkFolder[];
   history: readonly WorkspaceHistoryItem[];
   downloads: readonly WorkspaceDownloadItem[];
   searchQuery?: string;

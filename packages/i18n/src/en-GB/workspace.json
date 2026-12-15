@@ -76,5 +76,14 @@
   "moveDown": "Move down",
   "removeLanguage": "Remove language",
   "noLanguage": "No matching languages",
-  "languageLimit": "You can select up to 32 languages."
+  "languageLimit": "You can select up to 32 languages.",
+  "bookmarkImport": "Import bookmarks",
+  "bookmarkExport": "Export bookmarks",
+  "bookmarkFormat": "Choose a bookmarks HTML file exported by Chrome or Firefox.",
+  "bookmarkLarge": "Choose a file up to 32 MB with at most 50,000 entries.",
+  "bookmarkSkip": "Skipped duplicate or unsupported links",
+  "bookmarkFolders": "New folders",
+  "bookmarkCount": "New bookmarks",
+  "bookmarkAdded": "Bookmarks imported",
+  "bookmarkFailed": "Could not export bookmarks."
 }

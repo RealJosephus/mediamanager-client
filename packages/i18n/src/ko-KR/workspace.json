@@ -76,5 +76,14 @@
   "moveDown": "아래로 이동",
   "removeLanguage": "언어 삭제",
   "noLanguage": "일치하는 언어가 없습니다",
-  "languageLimit": "언어는 최대 32개까지 선택할 수 있습니다."
+  "languageLimit": "언어는 최대 32개까지 선택할 수 있습니다.",
+  "bookmarkImport": "북마크 가져오기",
+  "bookmarkExport": "북마크 내보내기",
+  "bookmarkFormat": "Chrome 또는 Firefox에서 내보낸 북마크 HTML 파일을 선택하세요.",
+  "bookmarkLarge": "32MB 이하, 최대 5만 개 항목의 파일을 선택하세요.",
+  "bookmarkSkip": "중복되거나 지원하지 않는 링크 제외",
+  "bookmarkFolders": "새 폴더",
+  "bookmarkCount": "새 북마크",
+  "bookmarkAdded": "북마크를 가져왔습니다",
+  "bookmarkFailed": "북마크를 내보내지 못했습니다."
 }

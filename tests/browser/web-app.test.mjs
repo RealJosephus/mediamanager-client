@@ -3024,6 +3024,37 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await page.locator('.space-start h1 svg, .address-options').count(), 0);
   const engine = name => button('Search engine ' + name);
   const newTabEngine = engine('DuckDuckGo');
+  await button('Bookmarks').click();
+  const transfer = page.locator('.bookmark-transfer');
+  const upload = buffer => transfer.locator('input').setInputFiles({ name: 'browser.html', mimeType: 'text/html', buffer });
+  await upload(Buffer.from(`<!DOCTYPE NETSCAPE-Bookmark-file-1>
+    <H1>Bookmarks</H1><DL><p>
+    <DT><H3 PERSONAL_TOOLBAR_FOLDER="true" ADD_DATE="1500000000">Toolbar</H3><DL><p>
+    <DT><H3>电影 &amp; 剧集</H3><DL><p>
+    <DT><A HREF="https://film.example/?a=1&amp;b=2" ADD_DATE="1700123456">A &lt; B</A>
+    <DT><A HREF="https://film.example/?a=1&amp;b=2">Duplicate</A>
+    <DT><A HREF="javascript:void(0)">Unsupported</A>
+    </DL><p>
+    <DT><A HREF="https://film.example/?a=1&amp;b=2">Second folder</A>
+    <DT><H3>Empty</H3><DL><p></DL><p></DL><p></DL><p>`));
+  await transfer.locator('.bookmark-preview').waitFor();
+  assert.deepEqual(await transfer.locator('dd').allTextContents(), ['2', '3', '2']);
+  await transfer.getByRole('button', { name: 'Import bookmarks' }).click();
+  await transfer.getByRole('status').waitFor();
+  const [bookmarksFile] = await Promise.all([page.waitForEvent('download'),
+    transfer.getByRole('button', { name: 'Export bookmarks' }).click()]);
+  const archive = await readFile(await bookmarksFile.path());
+  const html = archive.toString();
+  assert.match(html, /PERSONAL_TOOLBAR_FOLDER="true"/);
+  assert.match(html, /电影 &amp; 剧集/);
+  assert.match(html, /ADD_DATE="1700123456">A &lt; B/);
+  assert.ok(html.indexOf('Second folder') < html.indexOf('Empty'));
+  assert.doesNotMatch(html, /javascript:|Duplicate/);
+  await upload(archive);
+  await transfer.locator('.bookmark-preview').waitFor();
+  assert.deepEqual(await transfer.locator('dd').allTextContents(), ['0', '0', '2']);
+  await page.keyboard.press('Escape');
+  await transfer.waitFor({ state: 'detached' });
   await newTabEngine.locator('img').evaluate(image => image.decode());
   assert.ok(await newTabEngine.evaluate(button => !!button.closest('.address-field')?.querySelector('input')));
   await address.fill('live concert');

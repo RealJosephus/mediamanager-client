@@ -76,5 +76,14 @@
   "moveDown": "下移",
   "removeLanguage": "移除语言",
   "noLanguage": "没有匹配的语言",
-  "languageLimit": "最多可选 32 种语言。"
+  "languageLimit": "最多可选 32 种语言。",
+  "bookmarkImport": "导入书签",
+  "bookmarkExport": "导出书签",
+  "bookmarkFormat": "请选择 Chrome 或 Firefox 导出的 HTML 书签文件。",
+  "bookmarkLarge": "请选择不超过 32 MB、最多含 5 万条记录的文件。",
+  "bookmarkSkip": "已跳过重复或不支持的链接",
+  "bookmarkFolders": "新增文件夹",
+  "bookmarkCount": "新增书签",
+  "bookmarkAdded": "书签已导入",
+  "bookmarkFailed": "无法导出书签。"
 }

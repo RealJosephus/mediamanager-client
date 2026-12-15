@@ -76,5 +76,14 @@
   "moveDown": "下に移動",
   "removeLanguage": "言語を削除",
   "noLanguage": "該当する言語はありません",
-  "languageLimit": "最大 32 言語まで選択できます。"
+  "languageLimit": "最大 32 言語まで選択できます。",
+  "bookmarkImport": "ブックマークをインポート",
+  "bookmarkExport": "ブックマークをエクスポート",
+  "bookmarkFormat": "Chrome または Firefox から書き出した HTML ブックマークファイルを選択してください。",
+  "bookmarkLarge": "32 MB、5 万件以下のファイルを選択してください。",
+  "bookmarkSkip": "重複または未対応のリンクを除外",
+  "bookmarkFolders": "新規フォルダー",
+  "bookmarkCount": "新規ブックマーク",
+  "bookmarkAdded": "インポートしました",
+  "bookmarkFailed": "エクスポートできませんでした。"
 }

@@ -76,5 +76,14 @@
   "moveDown": "Nach unten",
   "removeLanguage": "Sprache entfernen",
   "noLanguage": "Keine passenden Sprachen",
-  "languageLimit": "Bis zu 32 Sprachen sind möglich."
+  "languageLimit": "Bis zu 32 Sprachen sind möglich.",
+  "bookmarkImport": "Lesezeichen importieren",
+  "bookmarkExport": "Lesezeichen exportieren",
+  "bookmarkFormat": "Wähle eine HTML-Lesezeichendatei aus Chrome oder Firefox.",
+  "bookmarkLarge": "Wähle eine Datei bis 32 MB mit höchstens 50.000 Einträgen.",
+  "bookmarkSkip": "Doppelte oder ungültige Links übersprungen",
+  "bookmarkFolders": "Neue Ordner",
+  "bookmarkCount": "Neue Lesezeichen",
+  "bookmarkAdded": "Lesezeichen importiert",
+  "bookmarkFailed": "Export fehlgeschlagen."
 }
