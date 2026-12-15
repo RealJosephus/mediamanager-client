@@ -277,7 +277,13 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   suspended: boolean; openShader(): void; viewport: RefObject<HTMLDivElement | null>; videoSettings?: ReactNode;
 }) {
   const ui = snapshot.controls!, meta = chrome.omnibox;
-  const [overlay, show] = useState<'more' | 'address'>();
+  const [overlay, show] = useState<'more' | 'address' | 'recent' | 'recentMore'>();
+  const reopenButton = useRef<HTMLButtonElement>(null);
+  const recent = chrome.recentlyClosed;
+  const recentOpen = overlay === 'recent' || overlay === 'recentMore';
+  useLayoutEffect(() => {
+    if (recentOpen && !recent) show(undefined);
+  }, [recentOpen, recent]);
   const bar = useRef<HTMLDivElement>(null);
   // Change the tab strip and its overflow actions together, including after safe-area changes.
   const [available, setAvailable] = useState(() => window.innerWidth);
@@ -302,11 +308,10 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const manage = ui.panel && chrome.activeSheet !== 'new' && !recovery && chrome.activeSheet !== 'settings';
   const address = () => {
     if (!ui.primary || manage) return;
-    if (settings) { if (chrome.newTab) void run(chrome.newTab); return; }
     if (start || overlay === 'address' || inline) {
       const field = document.querySelector<HTMLInputElement>('.address-editor input');
       field?.focus(); field?.select();
-    } else if (!mobile && meta) setInline(true);
+    } else if (!mobile && meta && !settings) setInline(true);
     else show('address');
   };
   const stopEditing = () => { setInline(false); show(undefined); };
@@ -481,24 +486,38 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
         </div>)}
       </div>
       {chrome.newTab && <Action item={chrome.newTab} run={action} />}
-      {chrome.reopenTab && !chrome.reopenTab.disabled && <Action item={chrome.reopenTab} run={action} />}
+      <div className="browser-tab-end">
+      {chrome.reopenTab && !chrome.reopenTab.disabled && <button className="browser-reopen" type="button" ref={reopenButton}
+        aria-label={chrome.reopenTab.label} aria-haspopup={recent ? 'dialog' : undefined} aria-expanded={recent ? overlay === 'recent' : undefined}
+        title={chrome.reopenTab.label + (chrome.reopenTab.shortcut ? ' (' + chrome.reopenTab.shortcut + ')' : '')}
+        onContextMenu={event => {
+          if (!recent) return;
+          event.preventDefault();
+          event.currentTarget.focus({ preventScroll: true });
+          show('recent');
+        }}
+        onKeyDown={event => {
+          if (!recent || !(event.key === 'ArrowDown' || event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
+          event.preventDefault(); event.stopPropagation(); show('recent');
+        }}
+        onClick={() => void action(chrome.reopenTab!)}><Icon name="reopen" size={19} /></button>}
       <div className="browser-profile">{chrome.profile && <Action item={chrome.profile} trigger={profileMenu}
         expanded={chrome.activeSheet === 'profiles'} run={action} text={!!profile && !profile.builtInDefault} />}</div>
       {internal && overflow}
+      </div>
     </div>}
     <div ref={bar} className="space-bar" role="toolbar" aria-label={chrome.title} data-mode={chrome.mode}
       data-start={internal || undefined} aria-hidden={internal && !!tabs || undefined} data-loading={!!page?.loading}>
       {!mobile && !tabs && openHome}
-      {start && !tabs && mobile && openHome}
-      {settings && !tabs && <button aria-label={localText('library:guideBack')} onClick={closePanel}><Icon name="back" /></button>}
-      {internal && !tabs && <span className="space-new-title">{settings ? prefs?.title :
+      {internal && !tabs && mobile && openHome}
+      {start && !tabs && <span className="space-new-title">{
         chrome.tabs?.find(item => item.tabId === snapshot.activeTabId)?.label ?? ui.panel?.title}</span>}
       {!internal && primary.filter(item => item !== tabButton && item.icon !== 'shader').map((item, index) =>
         mobile && item.icon === 'back' && item.disabled && !chrome.back ? <span key={index}>{openHome}</span> :
           <Action key={index} item={item.icon === 'back' && item.disabled && chrome.back ?
             { ...chrome.back, label: item.label, icon: 'back' } : item} run={action} />)}
-      {!internal && (inline ? editor : ui.primary && <button ref={editButton} className="address-capsule" type="button" title={meta?.fullUrl || chrome.title}
-        aria-label={meta ? localText('workspace:editAddress') : ui.primary.fields[0]?.label}
+      {(!internal || settings && !tabs) && (inline ? editor : ui.primary && <button ref={editButton} className="address-capsule" type="button" title={settings ? prefs?.title : meta?.fullUrl || chrome.title}
+        aria-label={settings ? prefs?.title : meta ? localText('workspace:editAddress') : ui.primary.fields[0]?.label}
         onPointerDown={event => {
           swiped.current = false;
           if (!isBrowser || !mobile || event.pointerType !== 'touch' || !event.isPrimary) return;
@@ -518,10 +537,10 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
           if (next && !next.select.disabled) void action(next.select);
         }}
         onClick={event => { if (!swiped.current || !event.detail) address(); }} disabled={!!manage}>
-        {insecure ? <span className="certificate-warning" title={localText('workspace:certificateTitle')}>
+        {settings ? <Icon size={16} name="settings" /> : insecure ? <span className="certificate-warning" title={localText('workspace:certificateTitle')}>
           <Icon size={16} name="warning" /><span className="sr-only">{localText('workspace:certificateTitle')}</span>
         </span> : <Icon size={16} name={meta?.security === 'https' ? 'lock' : meta?.security === 'http' ? 'warning' : 'search'} />}
-        <bdi dir={meta ? 'ltr' : 'auto'}>{meta ? (prefs?.address === 'full' || desktop && prefs?.address !== 'host'
+        <bdi dir={!settings && meta ? 'ltr' : 'auto'}>{settings ? prefs?.title : meta ? (prefs?.address === 'full' || desktop && prefs?.address !== 'host'
           ? meta.fullUrl : meta.displayHost) || localText('workspace:address') : chrome.title}</bdi>
       </button>)}
       {secondary && chrome.bookmark && <Action item={chrome.bookmark} run={action} />}
@@ -554,19 +573,42 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
         const items = group.actions.filter(item => item !== settingsAction && !(isBrowser && item.disabled && !item.disabledReason) &&
           !(tabs && chrome.profile && item.payload?.name === 'profiles'));
         return items.length > 0 && <section key={group.label} aria-label={group.label}>
-          <div className="space-grid">{items.map((item, index) => <Action key={index} item={item} text run={action} />)}</div>
+          <div className="space-grid">{items.map((item, index) => item.id === chrome.reopenTab?.id && recent ?
+            <div className="recent-split" key={index}>
+              <Action item={item} text run={action} />
+              <button type="button" aria-label={recent.title} title={recent.title} aria-haspopup="dialog"
+                onClick={() => show('recentMore')}>{recent.items.length}<Icon name="chevron-right" size={16} /></button>
+            </div> : <Action key={index} item={item} text run={action} />)}</div>
         </section>;
       })}
       {!homeInBar && <div className="space-grid">
         <button onClick={leave}><Icon name="home" />{localText('workspace:returnHome')}</button>
       </div>}
     </Sheet>}
+    {recentOpen && recent && <Sheet title={recent.title} suspended={suspended} back={overlay === 'recentMore'}
+      anchor={mobile ? undefined : overlay === 'recent' && tabs ? reopenButton : more}
+      close={() => show(overlay === 'recentMore' ? 'more' : undefined)}
+      footer={recent.restoreAll && <Action item={recent.restoreAll} text run={action} />}>
+      <div className="space-grid recent-tabs" onKeyDown={event => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        const rows = [...event.currentTarget.querySelectorAll('button')];
+        const index = rows.indexOf(event.target as HTMLButtonElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 :
+          (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+        event.preventDefault(); rows[next]?.focus();
+      }}>
+        {recent.items.map(({ key, restore, site }) => <button key={key} type="button" title={restore.label}
+          onClick={() => void action(restore)}>
+          <Icon name={restore.icon && isIconName(restore.icon) ? restore.icon : 'globe'} />
+          <span><bdi>{restore.label}</bdi>{site && <small><bdi dir="ltr">{site}</bdi></small>}</span>
+        </button>)}
+      </div>
+    </Sheet>}
     {manage && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={mobile ? undefined : anchor} back={!anchor || mobile}
       guard={chrome.activeSheet === 'script-editor' || chrome.activeSheet === 'bookmark-editor'} close={closePanel}>
       {switchingTabs ? <>
         <div className="space-grid">
           {chrome.newTab && <Action item={chrome.newTab} run={action} text />}
-          {chrome.reopenTab && !chrome.reopenTab.disabled && <Action item={chrome.reopenTab} run={action} text />}
         </div>
         <ul className="space-tab-list">{switchingTabs.map(item => {
           const current = item.tabId === snapshot.activeTabId;
@@ -574,7 +616,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
           return <li key={item.tabId} data-selected={current}>
             <button type="button" aria-current={current || undefined} disabled={item.select.disabled}
               onClick={() => void action(item.select)} title={item.select.label + ' ' + item.label}>
-              <bdi>{item.label}</bdi>{detail && <small><bdi>{detail}</bdi></small>}
+              <bdi>{item.tabId === prefs?.settingsId && <Icon name="settings" size={15} />}{item.label}</bdi>{detail && <small><bdi>{detail}</bdi></small>}
             </button>
             {!item.close.disabled && <Action item={item.close} label={item.close.label + ' ' + item.label} run={action} />}
           </li>;

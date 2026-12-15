@@ -1249,7 +1249,7 @@ export interface WorkspaceDownloadItem extends WorkspaceDownloadFile {
 
 export const workspaceIconIds = [
   'home', 'back', 'forward', 'reload', 'stop', 'search', 'close', 'plus', 'tabs', 'bookmark', 'bookmark-filled',
-  'history', 'download', 'find', 'shield', 'shield-off', 'script', 'desktop', 'mobile', 'theater', 'shader',
+  'history', 'reopen', 'download', 'find', 'shield', 'shield-off', 'script', 'desktop', 'mobile', 'theater', 'shader',
   'vr-headset', 'user', 'incognito', 'trash', 'settings', 'more', 'external', 'lock', 'unlock', 'warning',
   'play', 'book-open', 'copy', 'folder', 'filter', 'globe',
 ] as const;
@@ -1313,6 +1313,10 @@ export interface WorkspaceChrome {
     select: WorkspaceAction; close: WorkspaceAction }[];
   newTab?: WorkspaceAction;
   reopenTab?: WorkspaceAction;
+  recentlyClosed?: {
+    title: string; restoreAll?: WorkspaceAction;
+    items: readonly { key: string; site?: string; restore: WorkspaceAction }[];
+  };
   profile?: WorkspaceAction;
   bookmark?: WorkspaceAction;
   siteActions?: readonly WorkspaceAction[];

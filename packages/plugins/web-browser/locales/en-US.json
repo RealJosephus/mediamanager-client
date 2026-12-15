@@ -214,5 +214,7 @@
   "workspaceClosed": "Workspace closed",
   "installComplete": "Script installed",
   "checkUpdate": "Check for updates",
-  "languages": "Languages"
+  "languages": "Languages",
+  "recentlyClosed": "Recently closed",
+  "restoreAll": "Restore all tabs ({count})"
 }

@@ -50,6 +50,7 @@ export const icons = {
   tabs: line('M7 7h14v14H7ZM3 17V3h14'),
   bookmark: line(bookmark), 'bookmark-filled': solid(bookmark),
   history: line('M3 5v5h5m-5 0a9 9 0 1 1 1 7m8-10v5l3 2'),
+  reopen: directional('M9 4 3.5 9.5 9 15M4 9.5h10a6.5 6.5 0 0 1 6.5 6.5v3'),
   download: line('M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4'),
   find: line('M6 4h12M6 8h6m-6 4h3m-3 4h2M19 15a4 4 0 1 1-8 0 4 4 0 1 1 8 0Zm-1 3 3 3'),
   shield: line('m12 2 8 3v6q0 7-8 11-8-4-8-11V5Z', 'm8 11 3 3 5-5'),

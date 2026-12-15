@@ -214,5 +214,7 @@
   "workspaceClosed": "أُغلقت مساحة العمل",
   "installComplete": "تم تثبيت البرنامج النصي",
   "checkUpdate": "البحث عن تحديثات",
-  "languages": "اللغات"
+  "languages": "اللغات",
+  "recentlyClosed": "المغلقة مؤخرًا",
+  "restoreAll": "استعادة كل علامات التبويب ({count})"
 }

@@ -57,7 +57,22 @@ export function controls(state, ui) {
     ui.layoutOverride && button('contentMode', tr('deviceDefault'), { tabId: tab.tabId, site, mode: 'auto' }, { icon: 'reload' }),
   ].filter(Boolean);
   const newTab = { ...section('new', tr('newTab')), icon: 'plus', shortcut: 'Ctrl+T' };
-  const reopenTab = button('reopen', tr('reopenTab'), {}, { icon: 'history', disabled: !ui.canReopen, shortcut: 'Ctrl+Shift+T' });
+  const reopenTab = button('reopen', tr('reopenTab'), { profileId: activeProfileId },
+    { icon: 'reopen', disabled: !ui.closedTabs.length, shortcut: 'Ctrl+Shift+T' });
+  const recentlyClosed = ui.closedTabs.length ? {
+    title: tr('recentlyClosed'),
+    items: ui.closedTabs.map(item => {
+      const { tabId, closedAt, url, settings } = item;
+      const site = url !== 'about:blank' ? new URL(url).host : undefined;
+      const label = settings ? tr('settings') : !site ? tr('newTab') : item.title || site;
+      return { key: tabId, site: site === label ? undefined : site,
+        restore: button('reopen', label, { profileId: activeProfileId, tabId, closedAt },
+          { icon: settings ? 'settings' : site ? 'globe' : 'plus' }) };
+    }),
+    restoreAll: ui.closedTabs.length > 1 ? button('reopenAll', tr('restoreAll', {
+      count: ui.closedTabs.length.toLocaleString(ui.formatLocale ?? ui.locale),
+    }), { profileId: activeProfileId }, { icon: 'tabs' }) : undefined,
+  } : undefined;
   const engines = ui.engines.map(name => button('searchEngine', name, { name }, { pressed: name === ui.search, input: 'radio' }));
   const downloadsAction = { ...section('downloads', downloads.length ? tr('downloads') + ' (' + downloads.length.toLocaleString(ui.formatLocale ?? ui.locale) + ')' : tr('downloads')),
     icon: 'download', shortcut: 'Ctrl+J', badge: downloads.filter(item => item.status === 'downloading').length || undefined };
@@ -97,7 +112,7 @@ export function controls(state, ui) {
       select: button('select', item.crashed ? tr('restore') : tr('view'), { tabId: item.tabId }, { pressed: item.tabId === activeTabId }),
       close: button('close', tr('closeTab'), { tabId: item.tabId }, { icon: 'close', disabled: !tab && !ui.settingsId && tabs.length === 1 }) })),
     find, bookmark, siteActions, profile: profile.builtInDefault ? profileAction : { ...profileAction, label: profileName(profile) },
-    newTab, reopenTab, back: backAction,
+    newTab, reopenTab, recentlyClosed, back: backAction,
     mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: !!tab.video.spatial, action: shader },
     activeSheet: ({ context: 'context-menu', filters: 'shields', edit: 'bookmark-editor', scriptEditor: 'script-editor' })[panel] ?? panel,
     findBar: tab && { open: ui.finding, query: ui.findText, result: tab.matches?.query === ui.findText ? tab.matches : undefined,

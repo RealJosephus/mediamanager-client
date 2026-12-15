@@ -392,6 +392,34 @@ test('one new tab is always available without starting a renderer or overwriting
   await session.dispose();
 });
 
+test('recently closed tabs support selective and lazy bulk restore including the singleton Settings tab', async () => {
+  const { transport, pages } = environment();
+  const { session } = await packaged(transport);
+  const a = await session.executeAction('go', { address: 'example.org/home' });
+  const b = await session.executeAction('background', { url: 'https://library.example/show' });
+  const c = await session.executeAction('background', { url: 'https://cinema.example/watch' });
+  const settings = await session.executeAction('settings');
+  await session.executeAction('close', { tabId: settings.activeTabId });
+  await session.executeAction('close', { tabId: b.tabs[1]!.tabId });
+  const closed = await session.executeAction('close', { tabId: c.tabs[1]!.tabId });
+  const recent = closed.controls!.chrome!.recentlyClosed!;
+  assert.deepEqual(recent.items.map(row => row.restore.label), ['cinema.example', 'library.example', 'Settings']);
+  const choose = recent.items[1]!.restore;
+  const picked = await session.executeAction(choose.id, choose.payload);
+  assert.equal(picked.tabs.find(item => item.tabId === picked.activeTabId)?.url, 'https://library.example/show');
+  assert.equal((await session.executeAction(choose.id, choose.payload)).tabs.length, 2);
+  await session.executeAction('close', { tabId: picked.activeTabId });
+  const all = (await session.getSnapshot()).controls!.chrome!.recentlyClosed!.restoreAll!;
+  const restored = await session.executeAction(all.id, all.payload);
+  assert.equal(restored.controls!.chrome!.recentlyClosed, undefined);
+  assert.equal(restored.tabs[0]!.tabId, a.activeTabId);
+  assert.equal(restored.tabs.length, 4);
+  assert.ok(restored.tabs.find(item => item.url === 'https://cinema.example/watch')?.sleeping);
+  assert.equal(pages.size, 2);
+  assert.equal((await session.executeAction('settings')).tabs.length, 4);
+  await session.dispose();
+});
+
 test('tabs open beside their opener and a closed tab restores its position and history only in its profile', async () => {
   const { transport, pages } = environment();
   const { session } = await packaged(transport);

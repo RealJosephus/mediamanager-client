@@ -214,5 +214,7 @@
   "workspaceClosed": "工作區已關閉",
   "installComplete": "腳本已安裝",
   "checkUpdate": "檢查更新",
-  "languages": "語言"
+  "languages": "語言",
+  "recentlyClosed": "最近關閉",
+  "restoreAll": "還原所有分頁（{count}）"
 }

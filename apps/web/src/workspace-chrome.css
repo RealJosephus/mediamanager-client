@@ -70,7 +70,16 @@
 .workspace .browser-tabs [role=tab] { flex: 1; justify-content: start; min-width: 0; width: auto; height: 30px; padding-inline: 12px 4px; color: inherit; font-size: 12.5px; }
 .workspace .browser-tabs .space-action { width: 26px; height: 26px; flex: none; }
 .workspace .browser-tabs .space-action svg { width: 13px; height: 13px; }
-.browser-profile { margin-inline-start: auto; flex: none; }
+.browser-tab-end { margin-inline-start: auto; display: flex; align-items: center; flex: none; gap: 6px; }
+.workspace .browser-tab-end .browser-reopen[aria-expanded=true] { background: var(--mm-surface-3); }
+.workspace .space-grid .recent-split { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; }
+.workspace .space-grid .recent-split > button:last-child { min-width: 46px; gap: 4px; justify-content: center; font-variant-numeric: tabular-nums; color: var(--mm-ink-secondary); }
+.recent-split > button:last-child::before { content: ''; position: absolute; inset-block: 22%; inset-inline-start: 0; width: 1px; background: var(--mm-hairline); }
+.workspace .space-grid.recent-tabs button { padding-block: 8px; flex-wrap: nowrap; gap: 12px; }
+.recent-tabs span { display: block; min-width: 0; }
+.recent-tabs bdi { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.recent-tabs small { font-size: 12px; display: block; font-weight: 400; color: var(--mm-ink-secondary); margin-top: 2px; }
+.space-tab-list bdi svg { display: inline-block; margin-inline-end: 8px; vertical-align: text-bottom; }
 .workspace .browser-profile .space-action:has(span) {
   gap: 6px; width: auto; max-width: 120px; padding-inline: 9px; font-size: 13px; background: var(--mm-surface-2);
 }
@@ -88,7 +97,7 @@
 @media (pointer: coarse) {
   .workspace .browser-tabs > div { height: 44px; }
   .workspace .browser-tabs :is([role=tab], .space-action) { height: 44px; min-width: 44px; }
-  .workspace .browser-tab-bar > .space-action, .workspace .browser-profile .space-action { min-width: 44px; height: 44px; }
+  .workspace .browser-tab-bar > .space-action, .workspace .browser-tab-end button { min-width: 44px; height: 44px; }
 }
 .workspace .space-find { gap: 4px; padding-inline: 16px; background: var(--mm-surface-1); border-block-end: 1px solid var(--mm-hairline); }
 .workspace .space-find input { margin-inline: 6px; height: 32px; border-radius: 9999px; background: var(--mm-surface-2); border: 1px solid var(--mm-hairline); }

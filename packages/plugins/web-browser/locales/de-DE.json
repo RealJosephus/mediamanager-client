@@ -214,5 +214,7 @@
   "workspaceClosed": "Arbeitsbereich geschlossen",
   "installComplete": "Skript installiert",
   "checkUpdate": "Nach Updates suchen",
-  "languages": "Sprachen"
+  "languages": "Sprachen",
+  "recentlyClosed": "Kürzlich geschlossen",
+  "restoreAll": "Alle Tabs wiederherstellen ({count})"
 }

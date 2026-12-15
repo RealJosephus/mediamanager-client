@@ -3101,6 +3101,12 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await button('Edit address').waitFor();
   await button('More').click();
   const menuSheet = page.locator('.space-sheet');
+  await menuSheet.getByRole('button', { name: 'Recently closed' }).click();
+  await page.locator('.recent-tabs').getByRole('button', { name: 'Settings' }).click();
+  await settings.waitFor();
+  await page.keyboard.press('Control+w');
+  await button('Edit address').waitFor();
+  await button('More').click();
   assert.equal(await menuSheet.getByRole('button', { name: 'Return to media center' }).count(), 0);
   assert.ok(await menuSheet.evaluate(panel => {
     const label = panel.querySelector('header h2').getBoundingClientRect();
@@ -3171,6 +3177,14 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.keyboard.press('Control+w');
   await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();
   await page.keyboard.press('Control+Shift+t');
+  await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
+  await page.keyboard.press('Control+w');
+  await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();
+  const reopen = page.locator('.browser-reopen');
+  await reopen.click({ button: 'right' });
+  await page.locator('.recent-tabs').getByRole('button', { name: 'New tab' }).waitFor();
+  await page.keyboard.press('Escape');
+  await reopen.click();
   await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
   await page.keyboard.press('Control+w');
   await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();

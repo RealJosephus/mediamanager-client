@@ -214,5 +214,7 @@
   "workspaceClosed": "Espacio de trabajo cerrado",
   "installComplete": "Script instalado",
   "checkUpdate": "Buscar actualizaciones",
-  "languages": "Idiomas"
+  "languages": "Idiomas",
+  "recentlyClosed": "Cerradas recientemente",
+  "restoreAll": "Restaurar todas las pestañas ({count})"
 }

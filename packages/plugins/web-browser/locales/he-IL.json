@@ -214,5 +214,7 @@
   "workspaceClosed": "סביבת העבודה נסגרה",
   "installComplete": "הסקריפט הותקן",
   "checkUpdate": "בדיקת עדכונים",
-  "languages": "שפות"
+  "languages": "שפות",
+  "recentlyClosed": "נסגרו לאחרונה",
+  "restoreAll": "שחזור כל הלשוניות ({count})"
 }

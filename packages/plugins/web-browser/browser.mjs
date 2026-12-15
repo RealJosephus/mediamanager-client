@@ -67,9 +67,10 @@ export async function openWorkspace(_values, context) {
   const write = (name, data) => engine.setProfileValue(activeProfileId, name, JSON.stringify(data));
   const writeBookmarks = (items, folders = bookmarkFolders) => write('bookmarks', folders.length ? { items, folders } : items);
   const read = async (profile, name, fallback) => JSON.parse(await engine.getProfileValue(profile, name) ?? 'null') ?? fallback;
-  const savedTab = ({ tabId, parentTabId, url, title, stack, cursor }) => ({ tabId, parentTabId, url, title, stack, cursor });
+  const savedTab = ({ tabId, parentTabId, url, title, stack, cursor, settings }) =>
+    ({ tabId, parentTabId, url, title, stack, cursor, settings });
   const pageId = () => current()?.settings ? current().parentTabId : activeTabId;
-  const save = () => write('session', { activeTabId: pageId(), search: selectedEngine, tabs: tabs.filter(t => !t.settings).map(savedTab), closedTabs });
+  const save = () => write('session', { activeTabId, search: selectedEngine, tabs: tabs.map(savedTab), closedTabs });
 
   function show(next) {
     const restore = next === 'bookmarks' && panel === 'edit' ? bookmarkList : undefined;
@@ -190,16 +191,28 @@ export async function openWorkspace(_values, context) {
     await save();
   }
 
-  async function reopen() {
-    const saved = closedTabs[0];
+  async function reopen({ profileId, tabId, closedAt }, all = false) {
+    if (profileId !== undefined && profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
+    const saved = tabId === undefined ? closedTabs[0] :
+      closedTabs.find(item => item.tabId === tabId && item.closedAt === closedAt);
     if (!saved) return;
-    const tab = { ...savedTab(saved), profileId: activeProfileId };
-    if (!tabs.some(item => item.tabId === tab.parentTabId)) tab.parentTabId = undefined;
-    if (tab.url !== 'about:blank') await attach(tab);
+    // Reverse the closes in order, at the positions they occupied when closed.
+    // Only the foreground tab needs a renderer. If opening it fails, leave
+    // the recent list and the current tab strip untouched.
+    const group = all ? closedTabs : [saved];
+    const restored = group.map(item => ({ ...savedTab(item), profileId: activeProfileId,
+      loading: false, adblockPaused: false, scriptsPaused: false }));
+    const selected = restored[0];
+    if (selected.url !== 'about:blank') await attach(selected);
     if (tabs.length === 1 && !tabs[0].settings && tabs[0].url === 'about:blank' && !tabs[0].parentTabId) tabs.pop();
-    tabs.splice(Math.min(saved.index, tabs.length), 0, tab);
-    closedTabs.shift();
-    activeTabId = tab.tabId;
+    for (let i = 0; i < restored.length; i++) {
+      const tab = restored[i];
+      if (tab.parentTabId === saved.tabId) tab.parentTabId = selected.tabId;
+      tabs.splice(Math.min(group[i].index, tabs.length), 0, tab);
+    }
+    for (const tab of restored) if (!tabs.some(item => item.tabId === tab.parentTabId)) tab.parentTabId = undefined;
+    closedTabs = all ? [] : closedTabs.filter(item => item !== saved);
+    activeTabId = selected.tabId;
     show();
     await save();
   }
@@ -225,7 +238,7 @@ export async function openWorkspace(_values, context) {
     if (tabs.length === 1 && !current()?.settings && current()?.url === 'about:blank') { show(); return; }
     if (live.has(tabId)) { await engine.closeTab(tabId); live.delete(tabId); }
     const [removed] = tabs.splice(index, 1);
-    if (!removed.settings && preferences.visits) {
+    if (preferences.visits) {
       closedTabs = [{ ...savedTab(removed), index, closedAt: Date.now() }, ...closedTabs.slice(0, 19)];
     }
     for (const tab of tabs) if (tab.parentTabId === tabId) tab.parentTabId = removed.parentTabId;
@@ -371,6 +384,7 @@ export async function openWorkspace(_values, context) {
       case 'settings': {
         const existing = tabs.find(item => item.settings);
         if (!existing) {
+          closedTabs = closedTabs.filter(item => !item.settings);
           insertBlank();
           current().settings = true;
         } else if (existing !== tab) {
@@ -378,7 +392,7 @@ export async function openWorkspace(_values, context) {
           activeTabId = existing.tabId;
         }
         show();
-        break;
+        return save();
       }
       case 'preference': {
         if (data.profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
@@ -523,9 +537,10 @@ export async function openWorkspace(_values, context) {
       case 'go': {
         const url = address(data.address, search, tr);
         if (offerScript(url)) break;
-        if (!tab || tab.settings) return open(url, pageId());
+        if (!tab) return open(url, pageId());
         if (tab.url === 'about:blank') {
           await attach(tab, url);
+          delete tab.settings;
           tab.stack = [tab.url];
           tab.cursor = 0;
           show();
@@ -562,7 +577,8 @@ export async function openWorkspace(_values, context) {
       case 'stop': return engine.controlTab(tab.tabId, 'stop');
       case 'select': return activate(tabs.find(t => t.tabId === data.tabId));
       case 'close': return close(data.tabId);
-      case 'reopen': return reopen();
+      case 'reopen': return reopen(data);
+      case 'reopenAll': return reopen(data, true);
       case 'back': return move(tab, -1);
       case 'forward': return move(tab, 1);
       case 'reload':
@@ -707,7 +723,7 @@ export async function openWorkspace(_values, context) {
         canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, certificateWarning: t.certificateWarning,
         crashed: t.crashed, video: t.video })) };
-    return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, canReopen: closedTabs.length > 0,
+    return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, closedTabs,
       preferences, languages, settingsId: tabs.find(item => item.settings)?.tabId,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
       engines: choices(), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,

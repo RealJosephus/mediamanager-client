@@ -214,5 +214,7 @@
   "workspaceClosed": "工作区已关闭",
   "installComplete": "脚本已安装",
   "checkUpdate": "检查更新",
-  "languages": "语言"
+  "languages": "语言",
+  "recentlyClosed": "最近关闭",
+  "restoreAll": "恢复全部标签页（{count}）"
 }

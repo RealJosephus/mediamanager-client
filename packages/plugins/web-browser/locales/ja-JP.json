@@ -214,5 +214,7 @@
   "workspaceClosed": "ワークスペースが閉じられました",
   "installComplete": "スクリプトをインストールしました",
   "checkUpdate": "更新を確認",
-  "languages": "言語"
+  "languages": "言語",
+  "recentlyClosed": "最近閉じたタブ",
+  "restoreAll": "すべてのタブを復元（{count}）"
 }

@@ -214,5 +214,7 @@
   "workspaceClosed": "Espace de travail fermé",
   "installComplete": "Script installé",
   "checkUpdate": "Vérifier les mises à jour",
-  "languages": "Langues"
+  "languages": "Langues",
+  "recentlyClosed": "Onglets récemment fermés",
+  "restoreAll": "Restaurer tous les onglets ({count})"
 }
