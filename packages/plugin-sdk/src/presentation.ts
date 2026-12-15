@@ -154,10 +154,11 @@ export interface SourceDisplaySettings extends SourcePlaybackSettings {
   rememberSubtitles?: boolean;
   seriesDisplay?: SourceLibraryViewConfig['seriesDisplay'];
 }
-export type SourceSearchGroup = 'movies' | 'series' | 'episodes' | 'persons' | 'studios' | 'artists' | 'albums'
+export type SourceSearchGroup = 'movies' | 'series' | 'seasons' | 'episodes' | 'collections' | 'persons' | 'studios' | 'artists' | 'albums'
   | 'songs' | 'books' | 'photos' | 'videos' | 'channels' | 'programs';
 export interface SourceSearchRequest {
   group?: SourceSearchGroup;
+  excludeGroups?: readonly SourceSearchGroup[];
   text: string;
   offset: number;
   limit: number;

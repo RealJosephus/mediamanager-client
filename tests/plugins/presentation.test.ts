@@ -481,6 +481,21 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
 }
 
 for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
+  test(name + ' excludes individual seasons and episodes without removing shows or changing page offsets', async () => {
+    const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Shows', CollectionType: 'tvshows' }],
+      pager(_path, query) {
+        assert.equal(query.get('ExcludeItemTypes'), 'Season,Episode');
+        return Response.json({ Items: [
+          { Id: show, Name: 'Northbound', Type: 'Series' }, { Id: a, Name: 'Winter', Type: 'Season' },
+          { Id: episode, Name: 'First snow', Type: 'Episode' },
+        ], TotalRecordCount: 6 });
+      } });
+    const model = await session.presentation!({ television: false });
+    const page = await session.searchCatalog!(model.revision, { text: 'North', excludeGroups: ['seasons', 'episodes'], offset: 0, limit: 3 });
+    assert.deepEqual(page.entries.map(item => item.kind), ['series']);
+    assert.equal(page.next, 3);
+  });
+
   test(name + ' keeps the series order and external identity on search cards', async () => {
     const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Shows', CollectionType: 'tvshows' }],
       pager(_path, query) {

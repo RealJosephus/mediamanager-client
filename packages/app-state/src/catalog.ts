@@ -10,9 +10,11 @@ export type LibraryRoute = {
 };
 export type CategoryRoute = { type: 'category'; kind: SourceLibraryKind; slotId?: string; viewId?: string };
 export type CatalogRoute = { type: 'search' } | CategoryRoute | LibraryRoute;
+export const defaultSearchExclusions: readonly SourceSearchGroup[] = ['seasons', 'episodes'];
 export type CatalogConditions = {
   tab?: SourceLibraryTab; sort?: SourceLibraryRequest['sort']; descending?: boolean; filters?: SourceLibraryRequest['filters'];
   text?: string; group?: SourceSearchGroup; sourceIds?: readonly string[]; letter?: string; limit: number;
+  excludeGroups?: readonly SourceSearchGroup[];
   identifiers?: readonly { pluginId: string; id: string }[];
 };
 
@@ -152,6 +154,7 @@ export function libraryTargets(route: CatalogRoute, home: Pick<LibraryHome, 'acc
     const search = account.model.search;
     const identifier = options.identifiers?.find(item => item.pluginId === account.slot.pluginId)?.id;
     if (options.sourceIds && !options.sourceIds.includes(account.slot.slotId) || !search || !search.groups.length || options.group && !search.groups.includes(options.group) ||
+      options.excludeGroups && search.groups.every(group => options.excludeGroups!.includes(group)) ||
       !options.text && !identifier && search.empty === 'none' || options.identifiers && !identifier || isMediaAddress(options.text ?? '')) return [];
     return [{ ...account, identifier, id: JSON.stringify([account.slot.slotId, account.model.revision]) }];
   });
@@ -173,6 +176,9 @@ function shuffled(values: readonly CatalogCard[]) {
 
 export function useCatalogPages(client: HomeClient, home: LibraryHome, route: CatalogRoute, options: CatalogConditions, foreground = true,
   visitFolder?: (route: LibraryRoute) => void) {
+  if (route.type === 'search' && options.text && !options.group && !options.excludeGroups) {
+    options = { ...options, excludeGroups: defaultSearchExclusions };
+  }
   const targets = libraryTargets(route, home, options);
   const [revision, retry] = useState(0);
   const key = JSON.stringify([route, options, revision, home.key]);
@@ -199,7 +205,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     pending.add(id);
     put({ ...before, loading: true, failed: undefined });
     const read = route.type === 'search' ? client.searchCatalog(slotId, model.revision,
-      { group: options.group, text: target.identifier ?? options.text ?? '', offset, limit: size })
+      { group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '', offset, limit: size })
       : client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset, limit: size,
         parentId: route.type === 'library' ? route.parentId : undefined, sort: options.sort, descending: options.descending,
         filters: { ...options.filters, ...route.type === 'library' && route.filters },

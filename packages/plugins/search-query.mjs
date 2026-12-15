@@ -8,7 +8,7 @@ import { cardPage } from './presentation-cards.mjs';
 /** @typedef {NonNullable<import('../plugin-sdk/src/index.ts').SourcePresentation['search']>} Search */
 
 /** @type {Record<Group, string>} */
-const types = { movies: 'Movie', series: 'Series', episodes: 'Episode', persons: 'Person', studios: 'Studio',
+const types = { movies: 'Movie', series: 'Series', seasons: 'Season', episodes: 'Episode', collections: 'BoxSet', persons: 'Person', studios: 'Studio',
   artists: 'MusicArtist', albums: 'MusicAlbum', songs: 'Audio', books: 'Book,AudioBook', videos: 'Video,MusicVideo',
   photos: 'Photo,PhotoAlbum', channels: 'TvChannel', programs: 'Program' };
 
@@ -19,7 +19,8 @@ export function searchable(views, live, variant, recent) {
   /** @type {Group[]} */
   const groups = [];
   if (mixed || available.has('movies')) groups.push('movies');
-  if (mixed || available.has('series')) groups.push('series', 'episodes');
+  if (mixed || available.has('series')) groups.push('series', 'seasons', 'episodes');
+  if (mixed || available.has('collections') || available.has('movies')) groups.push('collections');
   if (groups.length) groups.push('persons', 'studios');
   if (mixed || available.has('music')) groups.push('artists', 'albums', 'songs');
   if (mixed || available.has('books') || available.has('audiobooks')) groups.push('books');
@@ -33,6 +34,7 @@ export function searchable(views, live, variant, recent) {
  *   get(path: string): Promise<any>; map(row: Record<string, any>, kind?: Card['kind']): Card | undefined}} input */
 export async function searchItems({ variant, userId, query, search, hideMissing, get, map }) {
   const { offset, limit, group } = query, term = query.text.trim();
+  const excluded = term && !group ? query.excludeGroups ?? [] : [];
   if (group && !search.groups.includes(group) || !Number.isSafeInteger(offset) || offset < 0 ||
       !Number.isSafeInteger(limit) || limit < 1 || limit > 800 || term.includes('//')) throw new Error('request');
   const params = new URLSearchParams({ UserId: userId, StartIndex: String(offset), Limit: String(limit),
@@ -61,12 +63,15 @@ export async function searchItems({ variant, userId, query, search, hideMissing,
     else if (!variant && group === 'programs') { path = 'LiveTv/Programs'; kind = 'program'; }
     else {
       if (group) params.set('IncludeItemTypes', types[group]);
+      else if (excluded.length) params.set('ExcludeItemTypes', excluded.filter(key => Object.hasOwn(types, key)).map(key => types[key]).join(','));
       if (hideMissing && group === 'episodes') params.set('IsMissing', 'false');
       if (variant) params.set('GroupProgramsBySeries', 'true');
     }
   }
   const page = cardPage(await get(path + '?' + params), offset, limit, value => {
     const card = map(value, kind);
+    // Some search providers ignore exclusions. Keep pagination based on the unfiltered server page.
+    if (card && excluded.some(key => types[key]?.split(',').includes(String(value.Type)))) return;
     if (group === 'photos' && card?.kind !== 'photo' && card?.kind !== 'photo-album') return;
     return card;
   });
