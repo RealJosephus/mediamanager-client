@@ -1,5 +1,6 @@
 import { bookPreferences, type BookState, type ReadingDirection } from './reading.ts';
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
+import { detectServer, serverDisplayName } from './server-probe.ts';
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
 import { defaultQualitySettings, parseQualityDefaults, playbackTier, preferredSeparateVideo,
   type QualityDefaults, type QualityNetwork } from './quality-preferences.ts';
@@ -59,6 +60,7 @@ export interface RegisteredSourcePluginInfo {
   playable: boolean;
   capabilities: readonly SourceDomainCapability[];
   sourceMark?: string;
+  serverProduct?: string;
   mediaLinks?: readonly MediaLinkRule[];
   uiSchema?: UiSchemaDocument;
 }
@@ -68,6 +70,7 @@ export interface ConnectSlotRequest {
   values: SourcePluginFieldValues;
   deviceId: string;
   serverName?: string;
+  detectedName?: string;
   reauthenticateSlotId?: string;
 }
 
@@ -192,11 +195,6 @@ function connectionName(original: string, alias?: string) {
   return { serverName, reportedServerName: serverName !== original ? original : undefined };
 }
 
-function savedConnectionName(slot: ConnectionSlot, session?: SourceSession, alias = slot.serverName) {
-  // Older clients saved the display name only. The session can supply the original after a successful restore.
-  return connectionName(slot.reportedServerName || session?.serverName || slot.serverName, alias);
-}
-
 export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
@@ -210,6 +208,12 @@ export function createLibraryHub(
   const pluginMap = new Map<string, SourcePlugin>();
   const pluginOrder: string[] = [];
   const enabledPlugins = new Set<string>();
+
+  function savedConnectionName(slot: ConnectionSlot, session?: SourceSession, alias = slot.serverName) {
+    // Product plugins generate a placeholder on restore. Keep the saved public name underneath the alias.
+    const restored = pluginMap.get(slot.pluginId)?.manifest.serverProbe ? undefined : session?.serverName;
+    return connectionName(slot.reportedServerName || restored || slot.serverName, alias);
+  }
 
   for (const plugin of plugins) {
     pluginMap.set(plugin.manifest.id, plugin);
@@ -444,7 +448,16 @@ export function createLibraryHub(
         const protect = capabilities.includes('profileLock') && await session.profileLockEnabled!().catch(() => true);
         if (context.signal.aborted) continue;
         if (protect) protectedSlots.add(slot.slotId);
-        const names = savedConnectionName(slot, session);
+        let names = savedConnectionName(slot, session);
+        if (!protect && isPersonalMediaSlot(slot) && plugin.manifest.serverProbe && slot.address &&
+          (slot.reportedServerName ?? slot.serverName) === session.serverName) {
+          const label = await serverDisplayName(slot.address, plugin, options.fetchSource).catch(() => undefined);
+          if (context.signal.aborted) continue;
+          if (label && label !== session.serverName) {
+            names = connectionName(label, slot.reportedServerName ? slot.serverName : undefined);
+            if (!await mediaStore.setConnectionName(slot.slotId, names.serverName, names.reportedServerName)) continue;
+          }
+        }
         (protect ? locked : runtimes).set(slot.slotId, { slot: { ...restored, ...names }, session });
         session = undefined;
       } catch { /* A missing plugin or invalid session does not block the rest of the library. */ }
@@ -470,6 +483,7 @@ export function createLibraryHub(
         playable: caps.includes('playback'),
         capabilities: caps,
         sourceMark: plugin.manifest.sourceMark,
+        serverProduct: plugin.manifest.serverProbe?.names[0],
         mediaLinks: plugin.manifest.mediaLinks,
         uiSchema: plugin.manifest.uiSchema,
       };
@@ -814,7 +828,7 @@ export function createLibraryHub(
         slotId,
         pluginId: plugin.manifest.id,
         serverId: session.serverId,
-        ...connectionName(session.serverName || plugin.manifest.name, input.serverName),
+        ...connectionName(input.detectedName || session.serverName || plugin.manifest.name, input.serverName),
         address: session.address,
         userId: session.userId,
         username: session.username,
@@ -1104,6 +1118,12 @@ export function createLibraryHub(
 
     async listPlugins(): Promise<RegisteredSourcePluginInfo[]> {
       return pluginInfos();
+    },
+
+    async detectSource(address: string) {
+      const available = (id: string) => !closed && enabledPlugins.has(id) && !disabling.has(id);
+      const detected = await detectServer(address, plugins.filter(plugin => available(plugin.manifest.id)), options.fetchSource);
+      return detected && available(detected.id) ? detected : undefined;
     },
 
     async setPluginEnabled(pluginId: string, enabled: boolean): Promise<RegisteredSourcePluginInfo[]> {

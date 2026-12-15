@@ -1425,6 +1425,11 @@ export interface PluginManifest {
   sourceCapabilities?: readonly SourceDomainCapability[];
   /** One monochrome path in a 24-unit square, or the application symbol. No SVG markup. */
   sourceMark?: string;
+  /** Public product names, read relative to the entered address without account or device data. */
+  serverProbe?: {
+    path: string; names: readonly string[]; alternatePrefix?: string;
+    info?: { path: string; product: string; name: string };
+  };
   requiredHostCapabilities?: readonly HostCapability[];
   /** Fixed HTTPS API origins in addition to the user's configured connection endpoints. */
   networkOrigins?: readonly string[];
@@ -1702,6 +1707,18 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
   if (raw.sourceMark !== undefined && (raw.slot !== 'source' || typeof raw.sourceMark !== 'string' ||
     raw.sourceMark !== 'app' && (raw.sourceMark.length > 4096 || !/^[Mm][MmLlHhVvCcQqSsTtAaZz0-9., +\-]+$/.test(raw.sourceMark)))) {
     errors.push('Invalid source mark.');
+  }
+  if (raw.serverProbe !== undefined) {
+    const probe = raw.serverProbe;
+    const path = (value: unknown) => typeof value === 'string' && value.length <= 160 && /^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(value);
+    const key = (value: unknown) => typeof value === 'string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(value);
+    if (raw.slot !== 'source' || !isPlainRecord(probe) || !path(probe.path)
+      || probe.alternatePrefix !== undefined && !path(probe.alternatePrefix)
+      || probe.info !== undefined && (!isPlainRecord(probe.info) || !path(probe.info.path) || !key(probe.info.product) || !key(probe.info.name))
+      || !Array.isArray(probe.names) || !probe.names.length || probe.names.length > 8
+      || probe.names.some(name => typeof name !== 'string' || !name.trim() || name.length > 80)) {
+      errors.push('Invalid public server probe.');
+    }
   }
   if (raw.sourceCapabilities !== undefined) {
     if (raw.slot !== 'source') errors.push('sourceCapabilities is only valid for source plugins.');

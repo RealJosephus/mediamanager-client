@@ -106,6 +106,7 @@ async function execute(command: LibraryRequest) {
     case 'setLocale': return hub.setLocale(...command.args);
     case 'resolveDeliveryRoute': return hub.resolveDeliveryRoute(...command.args);
     case 'listPlugins': return hub.listPlugins();
+    case 'detectSource': return hub.detectSource(...command.args);
     case 'listPlaybackPlugins': return playback.list();
     case 'setPlaybackPlugin': return playback.set(...command.args);
     case 'setPluginEnabled': return hub.setPluginEnabled(...command.args);

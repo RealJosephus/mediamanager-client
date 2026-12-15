@@ -15,6 +15,10 @@
   },
   "version": "1.0.0",
   "slot": "source",
+  "serverProbe": {
+    "path": "System/Ping", "names": ["MediaManager"],
+    "info": { "path": "System/Info/Public", "product": "ProductName", "name": "ServerName" }
+  },
   "sourceMark": "app",
   "responseHeaders": ["x-stream-strip-mode"],
   "entry": "catalog.mjs",

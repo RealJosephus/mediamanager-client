@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { detectServer } from '../../packages/app-state/src/server-probe.ts';
+import { validatePluginManifest, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+
+function source(id: string, name: string, alternatePrefix?: string): SourcePlugin {
+  return {
+    manifest: { id, version: '1.0.0', slot: 'source', name, entry: 'index.mjs', serverProbe: {
+      path: 'ping', names: [name], alternatePrefix, info: { path: 'public', product: 'product', name: 'label' },
+    } },
+    async connect() { throw Error('unexpected authentication'); },
+  };
+}
+
+const plugins = [source('first', 'Alpha', 'legacy'), source('second', 'Beta')];
+const base = 'https://media.example.test/sub';
+
+async function probe(address: string, responses: Record<string, string>, sources = plugins) {
+  const calls: string[] = [];
+  const result = await detectServer(address, sources, () => async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, new URL(address).origin);
+    assert.equal(init?.method, 'GET');
+    assert.equal(init?.credentials, 'omit');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(init?.headers, undefined);
+    assert.equal(init?.body, undefined);
+    calls.push(url.pathname);
+    const value = responses[url.pathname];
+    return new Response(value, { status: value === undefined ? 404 : 200 });
+  });
+  return { result, calls };
+}
+
+test('product probes share anonymous requests, understand raw and JSON replies and respect the base path', async () => {
+  for (const body of ['Beta', ' "beta" ']) {
+    const address = base + '/';
+    assert.deepEqual(await probe(address, { '/sub/ping': body }), {
+      result: { id: 'second', address }, calls: ['/sub/public', '/sub/ping'],
+    });
+  }
+  assert.deepEqual(await probe(base, { '/sub/public': '{"product":"Alpha","label":"Cinema"}' }), {
+    result: { id: 'first', address: base, serverName: 'Cinema' }, calls: ['/sub/public'],
+  });
+  assert.deepEqual((await probe(base, { '/sub/public': '{"label":"Alpha"}', '/sub/ping': 'Beta' })).result,
+    { id: 'second', address: base, serverName: 'Alpha' });
+});
+
+test('alternate routes require a product match and a canonical result reports its actual base', async () => {
+  assert.deepEqual((await probe(base + '/legacy', { '/sub/legacy/ping': 'Beta' })).result,
+    { id: 'second', address: base + '/legacy' });
+  assert.deepEqual((await probe(base + '/legacy', { '/sub/public': '{"product":"Beta"}' })).result,
+    { id: 'second', address: base + '/' });
+  assert.deepEqual((await probe(base, { '/sub/legacy/ping': 'Alpha' })).result, { id: 'first', address: base });
+  assert.equal((await probe(base + '/legacy', { '/sub/legacy/public': '{"name":"Alpha"}' })).result, undefined);
+  assert.equal((await probe(base + '/custom', { '/sub/ping': 'Beta' })).result, undefined);
+});
+
+test('unknown, ambiguous and disabled products cannot select a plugin', async () => {
+  assert.equal((await probe(base, { '/sub/ping': '<p>Beta</p>', '/sub/public': '{"version":42}' })).result, undefined);
+  assert.equal((await probe(base, { '/sub/ping': 'Beta' }, [plugins[0]!])).result, undefined);
+  assert.equal((await probe(base, { '/sub/ping': 'Alpha' }, [...plugins, source('third', 'Alpha')])).result, undefined);
+  assert.deepEqual(await probe(base, {}, []), { result: undefined, calls: [] });
+});
+
+test('server probes reject unsafe endpoints and manifest paths', async () => {
+  for (const address of [base + '?q=1', base + '#x', 'ftp://example.test', 'https://user@example.test']) {
+    await assert.rejects(detectServer(address, plugins, () => { throw Error('unexpected network request'); }), /address/);
+  }
+  const manifest = plugins[0]!.manifest;
+  assert.ok(validatePluginManifest(manifest).valid);
+  for (const value of ['../info', 'https://another.example.test', '/root', 'info?token=1', 'user/%2e%2e']) {
+    for (const patch of [{ path: value }, { alternatePrefix: value }, { info: { path: value, product: 'product', name: 'label' } }]) {
+      assert.equal(validatePluginManifest({ ...manifest, serverProbe: { ...manifest.serverProbe, ...patch } }).valid, false);
+    }
+  }
+});
