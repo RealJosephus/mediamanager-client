@@ -278,10 +278,10 @@ export function PlayerPanels(props: Props) {
     </header>
     {transport && createPortal(<div className="osd-title">
       {props.returnToDetail && exitPlayback
-        ? <h1><button type="button" className="episode-return" onClick={exitPlayback} aria-description={t('player:stop')}><HoverTitle as="span">{title}</HoverTitle></button></h1>
+        ? <h1><button type="button" className="episode-return" onClick={exitPlayback} title={t('player:stop')} aria-description={t('player:stop')}><HoverTitle as="span">{title}</HoverTitle></button></h1>
         : <HoverTitle as="h1">{title}</HoverTitle>}
       {props.episode && (props.returnToDetail && exitPlayback
-        ? <button type="button" className="episode-return" onClick={exitPlayback} aria-description={t('player:stop')}><HoverTitle>{props.episode}</HoverTitle></button>
+        ? <button type="button" className="episode-return" onClick={exitPlayback} title={t('player:stop')} aria-description={t('player:stop')}><HoverTitle>{props.episode}</HoverTitle></button>
         : <HoverTitle>{props.episode}</HoverTitle>)}
     </div>, transport.closest('.controls')!)}
     {transport && createPortal((['episodes', 'queue', 'quality', 'tracks', 'settings'] as const)

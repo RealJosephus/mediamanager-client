@@ -139,6 +139,12 @@ for (const split of [false, true]) test(split
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: sidecarTitle, exact: true }).click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+  async function returnToDetails() {
+    await page.mouse.move(0, 0);
+    await page.locator('.stage').hover({ position: { x: 24, y: 24 } });
+    await page.locator('.osd-title').getByTitle('Stop playback').first().click();
+    await page.waitForSelector('button.start:enabled');
+  }
   if (split) {
     await tone(page, 880);
     const menu = page.getByRole('group', { name: 'Quality' });
@@ -194,8 +200,7 @@ for (const split of [false, true]) test(split
     assert.equal(reads(), initial);
     assert.equal(preparations, 1);
     assert.ok(requests.includes('missing'));
-    await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
-    await page.waitForSelector('button.start:enabled');
+    await returnToDetails();
     assert.deepEqual(reports.at(-1), ['Stopped', 21]);
     return;
   }
@@ -224,8 +229,7 @@ for (const split of [false, true]) test(split
   await select('Embedded', 330);
   await select('Commentary', 960);
   await closePanel(page);
-  await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
-  await page.waitForSelector('button.start:enabled');
+  await returnToDetails();
   assert.equal(preparations, 1);
   assert.deepEqual([...new Set(requests.map(([index]) => index))].sort((a,b) => a-b), [3,4,9]);
   assert.deepEqual(reports.at(-1), ['Stopped', 11]);

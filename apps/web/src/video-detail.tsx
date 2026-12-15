@@ -116,7 +116,7 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
   const poster = prefs.poster.value === 'true' ? item.posterUrl : undefined;
   const screen = useContext(EpisodeScreen);
   const returnLink = (label: ReactNode) => playing && screen
-    ? <button className="detail-return" type="button" onClick={() => screen.stop.current?.()} aria-description={t('player:stop')}>{label}</button>
+    ? <button className="detail-return" type="button" onClick={() => screen.stop.current?.()} title={t('player:stop')} aria-description={t('player:stop')}>{label}</button>
     : label;
   function termButton(kind: WorkTerm['kind'], { name, id }: SourceVideoTerm) {
     return open && slotId ?
