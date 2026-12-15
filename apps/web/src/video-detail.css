@@ -14,6 +14,7 @@
 .category-body { display: flex; flex-direction: column; height: 100%; }
 .category-scroll {
   min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent;
   padding: 0 var(--side) calc(var(--side) + var(--bottom)); scroll-padding-block-start: 76px;
 }
 .category-scroll .catalog-heading {
@@ -46,6 +47,7 @@
   --detail-pill-bg: var(--mm-surface-2);
   --detail-pill-border: color-mix(in srgb, var(--mm-ink) 11%, transparent);
   max-height: var(--detail-height); overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent;
   scroll-padding-block-start: var(--detail-anchor);
 }
 .detail-scroll:has(> .detail-backdrop):not([data-scrolled], :has(.detail-playing, .stage[data-immersive], .native-library-playback)) {

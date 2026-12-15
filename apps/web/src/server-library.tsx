@@ -1168,6 +1168,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </button>}
       </>}
       {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <DiscoveryGrid landscape={section === 'resume'}>{page.entries.map(entry => {
+        const resumeEntry: typeof entry & Partial<Pick<SourceMediaCard, 'seriesName' | 'seasonNumber' | 'episodeNumber' | 'episodeNumberEnd'>> = entry;
+        const isResumeEpisode = section === 'resume' && (Boolean(resumeEntry.seriesName) || resumeEntry.episodeNumber !== undefined);
+        const code = isResumeEpisode ? formatEpisodeTag(t, resumeEntry) : '';
+        const cardTitle = isResumeEpisode ? [resumeEntry.seriesName, code, episodeTitle(resumeEntry, code)].filter(Boolean).join(' · ') : entry.title;
         const sub = section === 'resume' ? formatPlaybackTime(entry.position) : (entry.year !== undefined ? String(entry.year) : '');
         const progress = section === 'resume' && entry.duration > 0 && entry.position > 0
           ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
@@ -1182,7 +1186,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
               {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
             </span>
             <span className="mm-discovery-caption">
-              <HoverTitle className="mm-discovery-title">{entry.title}</HoverTitle>
+              <HoverTitle className="mm-discovery-title">{cardTitle}</HoverTitle>
               {sub && <>{' '}<span className="mm-discovery-sub">{sub}</span></>}
             </span>
           </button>

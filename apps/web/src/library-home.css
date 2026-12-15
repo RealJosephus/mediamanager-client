@@ -168,6 +168,10 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   border: 1px solid var(--mm-outline-subtle); box-shadow: var(--mm-shadow-elevated);
   transition: opacity var(--mm-motion-press, 110ms ease), transform var(--mm-motion-press, 110ms ease); }
 .rail-paddle:hover { transform: translateY(-50%) scale(1.06); background: var(--mm-surface-3); color: var(--mm-ink); }
+:is([data-theme="light"], [data-polarity="light"]) .rail-paddle {
+  background: color-mix(in srgb, var(--mm-surface-1) 92%, transparent);
+  border-color: color-mix(in srgb, var(--mm-ink) 16%, transparent);
+}
 .rail-paddle:active { transform: translateY(-50%) scale(0.94); }
 .rail-paddle:first-child { inset-inline-start: 10px; }
 .rail-paddle:last-child { inset-inline-end: 10px; }
@@ -602,6 +606,7 @@ dialog.modal.catalog-filter-modal label.catalog-filter-field {
 .discovery-view .library-heading { min-height: var(--tap-target); margin-block: var(--mm-space-xs) 0; }
 .discovery-view .catalog-tabs button svg, .home-shell[data-pinned] .discovery-view .catalog-tabs { display: none; }
 .discovery-view .library-search { max-width: 640px; margin-block: var(--mm-space-xs) var(--mm-space-md); }
+.discovery-view > .choice-menu { max-width: 640px; margin-block: var(--mm-space-xs); }
 .discovery-more { display: flex; align-items: center; gap: var(--mm-space-xs); font: inherit; color: inherit; min-height: var(--tap-target); }
 .discovery-more .icon { color: var(--mm-ink-secondary); }
 .discovery-more:hover { color: var(--mm-ink); }
