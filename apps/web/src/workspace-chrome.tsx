@@ -277,7 +277,6 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   suspended: boolean; openShader(): void; viewport: RefObject<HTMLDivElement | null>;
 }) {
   const ui = snapshot.controls!, meta = chrome.omnibox;
-  const insecure = snapshot.tabs.find(item => item.tabId === snapshot.activeTabId)?.certificateWarning;
   const [overlay, show] = useState<'more' | 'address'>();
   const bar = useRef<HTMLDivElement>(null);
   // Change the tab strip and its overflow actions together, including after safe-area changes.
@@ -291,6 +290,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const swiped = useRef(false);
   const isBrowser = chrome.mode === 'browser';
   const page = snapshot.tabs.find(item => item.tabId === snapshot.activeTabId);
+  const insecure = page?.certificateWarning;
   const prefs = chrome.preferences;
   const settings = !!prefs?.settingsId && snapshot.activeTabId === prefs.settingsId;
   const [section, selectSection] = useState(0);
@@ -526,7 +526,6 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       {secondary && chrome.bookmark && <Action item={chrome.bookmark} run={action} />}
       {secondary && chrome.siteActions?.map(item => <Action key={item.id} item={item} run={action} />)}
       {tabButton && !tabs && <Action item={tabButton} trigger={tabMenu} expanded={chrome.activeSheet === 'tabs'} run={action} />}
-      {chrome.mediaAccessory && (!isBrowser || secondary && prefs?.videoTools !== false) && <Action item={chrome.mediaAccessory.action} run={action} />}
       {(!internal || !tabs) && overflow}
     </div>
     {prefs?.bar.pressed && ui.primary && <nav className="bookmark-bar" aria-label={prefs.bar.label}>

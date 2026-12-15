@@ -43,11 +43,10 @@ export function controls(state, ui) {
   const filterToggle = tab && !!ui.filters?.count && button('toggleFilter', tr('blockSiteAds'),
     { tabId: tab.tabId, site }, { icon: tab.adblockPaused ? 'shield-off' : 'shield', input: 'switch', pressed: !tab.adblockPaused });
   const find = tab && !tab.crashed ? button('find', tr('findInPage'), {}, { icon: 'find', pressed: ui.finding, shortcut: 'Ctrl+F' }) : undefined;
-  const shader = tab?.video ? button('videoShaders',
+  const shader = tab?.video && (tab.video.status !== 'unavailable' || tab.video.spatial) ? button('videoShaders',
     tab.video.status === 'protected' ? tr('protectedVideo') : tab.video.spatial ? tr('videoShadersAndHeadset') : tr('videoShaders'), { tabId: tab.tabId }, {
       icon: 'shader', pressed: !!tab.video.target, disabled: tab.video.status !== 'available' && !tab.video.spatial,
-      disabledReason: tab.video.status === 'protected' ? tr('protectedVideoHint') :
-        tab.video.status !== 'available' && !tab.video.spatial ? tr('videoUnavailable') : undefined,
+      disabledReason: tab.video.status === 'protected' ? tr('protectedVideoHint') : undefined,
     }) : undefined;
   const siteActions = [filterToggle, scriptToggle].filter(Boolean);
   const mobile = tab?.contentMode === 'mobile';
@@ -73,7 +72,7 @@ export function controls(state, ui) {
   const bookmarksAction = { ...section('bookmarks', tr('bookmarks')), icon: 'bookmark', shortcut: 'Ctrl+Shift+O' };
   const chrome = {
     mode: 'browser', title: tr('browser'), contentMode: tab?.contentMode || 'auto',
-    preferences: { ...preferences, bookmarks: bookmarksAction, videoTools: ui.preferences.videoTools },
+    preferences: { ...preferences, bookmarks: bookmarksAction },
     omnibox: {
       displayHost: blank ? '' : meta.host, fullUrl: blank ? '' : tab?.url ?? '', loading: !!tab?.loading,
       security: blank ? 'blank' : meta.protocol === 'https:' ? 'https' : 'http', bookmarked: !!saved,
@@ -117,8 +116,7 @@ export function controls(state, ui) {
     primary: form(blank ? 'new-' + (activeTabId ?? activeProfileId) : 'url-' + tab?.tabId,
       [field('address', tr('addressPlaceholder'), blank ? '' : tab?.url, true, blank)], button('go', tr('go'))),
     actions: [
-      ...(tab?.video && !panel ? [button('videoShaders', tab.video.status === 'protected' ? tr('protectedVideo') : tab.video.spatial ? tr('videoShadersAndHeadset') : tr('videoShaders'),
-        { tabId: tab.tabId }, { disabled: tab.video.status !== 'available' && !tab.video.spatial, pressed: !!tab.video.target })] : []),
+      ...(shader && !panel ? [shader] : []),
       section('new', tr('newTab')), section('tabs', tr('tabCount', { count: tabs.length.toLocaleString(ui.formatLocale ?? ui.locale) })),
       ...(tab ? [button('edit', saved ? tr('editBookmark') : tr('savePage'), { id: saved?.id })] : []),
       section('bookmarks', tr('bookmarks')), section('history', tr('history')),

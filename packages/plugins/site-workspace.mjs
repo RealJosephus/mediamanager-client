@@ -107,11 +107,11 @@ export async function siteWorkspace(site, context) {
     const layout = mode();
     const video = tab?.video;
     const quality = video?.status ?? 'unavailable';
-    const shader = action('videoShaders', quality === 'protected' ? tr('Protected video') : video?.spatial ? tr('Video shaders and headset') : tr('Video shaders'),
+    const shader = (quality !== 'unavailable' || video?.spatial) ? action('videoShaders', quality === 'protected' ? tr('Protected video') : video?.spatial ? tr('Video shaders and headset') : tr('Video shaders'),
       'shader', { tabId: tab?.tabId }, { pressed: !!video?.target, disabled: quality !== 'available' && !video?.spatial,
-        disabledReason: quality === 'protected' ? tr('This video is protected. Showing the original picture.') :
-          quality !== 'available' && !video?.spatial ? tr('Video enhancement is unavailable.') : undefined });
+        disabledReason: quality === 'protected' ? tr('This video is protected. Showing the original picture.') : undefined }) : undefined;
     const preferences = [
+      shader,
       ...layouts.filter(value => value !== layout).map(value => action('contentMode',
         value === 'desktop' ? tr('Request desktop site') : value === 'mobile' ? tr('Request mobile site') : tr('Touch browsing with full player'),
         value === 'desktop' ? 'desktop' : 'mobile', { mode: value, tabId: tab?.tabId })),
@@ -137,7 +137,7 @@ export async function siteWorkspace(site, context) {
       actions: [account, ...sections[1].actions, ...preferences, profileAction],
       chrome: {
         mode: 'site-workspace', title: site.title, contentMode: layout, primaryActions: [back], overflowSections: sections,
-        mediaAccessory: { status: quality, shaderActive: !!video?.target, spatialCaptureAvailable: !!video?.spatial, action: shader },
+        mediaAccessory: shader && { status: quality, shaderActive: !!video?.target, spatialCaptureAvailable: !!video?.spatial, action: shader },
         back: close, activeSheet: panel === 'filters' ? 'shields' : panel ?? (unavailable ? 'recovery' : undefined),
       },
     };

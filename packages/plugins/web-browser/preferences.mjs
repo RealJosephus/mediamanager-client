@@ -3,7 +3,7 @@ import { workspaceMessage } from '../localize.mjs';
 export const defaults = {
   startup: 'restore', home: '', homeButton: 'hidden', address: 'auto',
   bookmarksBar: false, suggestions: true, shortcuts: true, visits: true,
-  newTabBookmarks: true, newTabHistory: true, videoTools: true,
+  newTabBookmarks: true, newTabHistory: true,
 };
 const options = {
   startup: ['restore', 'new', 'home'],
@@ -57,7 +57,7 @@ export function browserPreferences(ui, tr, profileId, engines, manage) {
       ] },
       { label: tr('appearance'), icon: 'desktop', items: [
         bar, toggle('shortcuts', tr('newTabShortcuts')), toggle('newTabBookmarks', tr('newTabBookmarks')),
-        toggle('newTabHistory', tr('newTabHistory')), toggle('videoTools', tr('videoTools')),
+        toggle('newTabHistory', tr('newTabHistory')),
       ] },
       ...(ui.languages ? [{ label: tr('languages'), icon: 'globe', items: [
         { languages: ui.languages, submit: { id: 'languages', label: tr('languages') } },

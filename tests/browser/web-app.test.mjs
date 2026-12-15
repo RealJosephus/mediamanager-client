@@ -3170,7 +3170,14 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
   await page.keyboard.press('Control+w');
   await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();
-  await button('Video shaders').click();
+  const openVideoTools = async name => {
+    assert.equal(await page.locator('.space-bar [data-symbol="shader"]').count(), 0);
+    await button('More').click();
+    const tools = page.getByRole('dialog').getByRole('button', { name, exact: true });
+    await tools.waitFor();
+    return tools;
+  };
+  await (await openVideoTools('Video shaders')).click();
   const consent = page.getByRole('switch', { name: 'Allow SDR output' });
   await consent.waitFor();
   assert.equal(await consent.getAttribute('aria-checked'), 'false');
@@ -3188,12 +3195,12 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await page.evaluate(() => JSON.parse(window.saved.get(JSON.stringify([
     'web-browser', 'web-default', '@host/video-shaders',
   ]))).preset), 'fsr1');
-  await button('Video shaders').click();
+  await (await openVideoTools('Video shaders')).click();
   await consent.click();
   await page.waitForFunction(() => !window.shader.job);
   await page.keyboard.press('Escape');
   await page.evaluate(() => { window.shader.spatial = { width: 7680, height: 4320 }; window.shader.video = 'unavailable'; });
-  await button('Video shaders and headset').click();
+  await (await openVideoTools('Video shaders and headset')).click();
   assert.equal(await button('Enter headset view').count(), 0);
   await consent.click();
   await button('Enter headset view').click();
@@ -3209,8 +3216,9 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await consent.click();
   await page.keyboard.press('Escape');
   await page.evaluate(() => { window.shader.video = 'protected'; });
-  await button('Protected video').waitFor();
-  assert.equal(await button('Protected video').isDisabled(), true);
+  assert.equal(await (await openVideoTools('Protected video')).isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
   await page.waitForFunction(() => document.querySelector('.workspace-surface').getBoundingClientRect().y === 92);
   await page.setViewportSize({ width: 250, height: 800 });
   await page.getByRole('tablist', { name: 'Open tabs' }).waitFor({ state: 'detached' });

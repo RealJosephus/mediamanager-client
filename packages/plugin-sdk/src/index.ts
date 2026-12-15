@@ -1289,7 +1289,7 @@ export interface WorkspaceChrome {
   preferences?: {
     settingsId?: string; title: string; bar: WorkspaceAction; bookmarks: WorkspaceAction; home: WorkspaceAction;
     homeButton: 'hidden' | 'before' | 'after'; address: 'auto' | 'host' | 'full'; suggestions: boolean;
-    newTabBookmarks: boolean; newTabHistory: boolean; videoTools: boolean;
+    newTabBookmarks: boolean; newTabHistory: boolean;
     sections: readonly { label: string; icon: WorkspaceIconId; items: readonly (WorkspaceAction |
       { languages: WebsiteLanguages; submit: WorkspaceAction } |
       { label: string; choices: readonly WorkspaceAction[] } |
