@@ -1,11 +1,10 @@
 import { accountChoices, sourceLabels, sourceRank } from '@mediamanager/app-state/accounts';
 import { displayMenus } from '@mediamanager/app-state/home-editor';
 import type { LibraryHome } from '@mediamanager/app-state/home';
-import { newLibraryId } from '@mediamanager/app-state/library';
 import { usePreference, type useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useSearchScope, type SearchGroup } from '@mediamanager/app-state/search-scope';
-import { searchChoices } from './search-sources';
+import { newSearchGroup, searchChoices, SearchGroupEditor, SearchGroupList } from './search-sources';
 import { useVideoPreferences } from '@mediamanager/app-state/video';
 import { useDevicePreferences } from './device-preferences';
 import type { IconName } from '@mediamanager/design-tokens';
@@ -21,7 +20,7 @@ import type {
   ConnectionSlot, openLibrarySource, RegisteredSourcePluginInfo, WatchSyncDestination,
 } from './library-source';
 import { Modal } from './modal';
-import { AnchoredPopover, ChoiceMenu, moveMenuFocus, MultiChoiceMenu, SettingSwitch } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, moveMenuFocus, SettingSwitch } from './selection-controls';
 import { useDanmakuPreference } from './danmaku-preference';
 import { InstalledPlugins } from './installed-plugins';
 import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
@@ -165,8 +164,7 @@ export function ClientSettingsModal({
   const { automatic, motion } = useDevicePreferences();
   const searchScope = useSearchScope(source, slots, true, tab === 'sources', shell.workspaces);
   const [groupDraft, setGroupDraft] = useState<SearchGroup>();
-  const [groupBusy, setGroupBusy] = useState(false);
-  const [groupError, setGroupError] = useState(false);
+  const createGroup = useRef<HTMLButtonElement>(null);
   const [trackSyncNotice, setTrackSyncNotice] = useState('');
   const [trackSyncBusy, setTrackSyncBusy] = useState(false);
 
@@ -402,93 +400,21 @@ export function ClientSettingsModal({
 
               {(groupChoices.length > 1 || searchScope.custom.length > 0 || searchScope.failed) && (
                 <section className="mm-settings-card" aria-label={t('home:aggregationGroups')}>
-                  {(groupError || searchScope.failed) && <p role="alert">{t('common:preferenceError')}
-                    {searchScope.failed && <button type="button" className="secondary" onClick={() => void searchScope.reload()}>{t('common:retry')}</button>}
+                  {searchScope.failed && <p role="alert">{t('common:preferenceError')}
+                    <button type="button" className="secondary" onClick={() => void searchScope.reload()}>{t('common:retry')}</button>
                   </p>}
                   <div className="mm-settings-card-head">
                     <h4>{t('home:aggregationGroups')}</h4>
-                    {!groupDraft && (
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={groupBusy}
-                        onClick={() => setGroupDraft({ id: 'group-' + newLibraryId(), name: '', members: [] })}
-                      >
-                        <Icon name="plus" size={16} />{t('catalog:createGroup')}
-                      </button>
-                    )}
+                    <button type="button" className="secondary" ref={createGroup} disabled={!groupChoices.length}
+                      onClick={() => setGroupDraft(newSearchGroup())}>
+                      <Icon name="plus" size={16} />{t('catalog:createGroup')}
+                    </button>
                   </div>
-                  {groupDraft ? (
-                    <form
-                      className="search-group-editor"
-                      onSubmit={event => {
-                        event.preventDefault();
-                        setGroupBusy(true);
-                        setGroupError(false);
-                        void searchScope.save(groupDraft)
-                          .then(() => setGroupDraft(undefined))
-                          .catch(() => setGroupError(true))
-                          .finally(() => setGroupBusy(false));
-                      }}
-                    >
-                      <label>
-                        {t('library:groupName')}
-                        <input
-                          maxLength={100}
-                          value={groupDraft.name}
-                          onChange={event => setGroupDraft({ ...groupDraft, name: event.currentTarget.value })}
-                        />
-                      </label>
-                      <MultiChoiceMenu
-                        label={t('library:sources')}
-                        choices={groupChoices}
-                        value={groupDraft.members}
-                        onChange={members => setGroupDraft({ ...groupDraft, members: [...members] })}
-                      />
-                      <div className="mm-source-actions">
-                        <button className="primary" disabled={groupBusy || !groupDraft.name.trim() || !groupDraft.members.length}>
-                          {t('home:save')}
-                        </button>
-                        <button type="button" className="secondary" disabled={groupBusy} onClick={() => setGroupDraft(undefined)}>
-                          {t('common:cancel')}
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    searchScope.custom.length > 0 && (
-                      <div className="mm-source-actions">
-                        {searchScope.custom.map(group => (
-                          <div key={group.id} className="mm-source-actions">
-                            <button
-                              type="button"
-                              className="secondary"
-                              disabled={groupBusy}
-                              onClick={() => setGroupDraft({
-                                ...group,
-                                members: group.members.filter(id => groupChoices.some(choice => choice.value === id)),
-                              })}
-                            >
-                              <bdi>{group.name}</bdi>
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary"
-                              disabled={groupBusy}
-                              onClick={() => {
-                                setGroupBusy(true);
-                                setGroupError(false);
-                                void searchScope.remove(group.id).catch(() => setGroupError(true)).finally(() => setGroupBusy(false));
-                              }}
-                            >
-                              {t('catalog:removeGroup')}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )
-                  )}
+                  <SearchGroupList scope={searchScope} edit={setGroupDraft} onEmpty={() => createGroup.current?.focus()} />
                 </section>
               )}
+              {groupDraft && <SearchGroupEditor scope={searchScope} choices={groupChoices}
+                initial={groupDraft} close={() => setGroupDraft(undefined)} />}
 
               {(plugins.length > 0 || (shell.workspaces?.length ?? 0) > 0) && (
                 <section className="mm-settings-card" aria-label={t('library:installedPlugins')}>

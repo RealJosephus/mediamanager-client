@@ -29,9 +29,6 @@
 .scope-chips > button:active { background-color: var(--mm-surface-3); }
 .scope-chips > button:is([aria-pressed=true], [aria-pressed=mixed]) { color: var(--mm-ink); background-color: var(--mm-surface-3); }
 .scope-chips small { font-variant-numeric: tabular-nums; opacity: .72; }
-.search-group-editor { display: grid; gap: 12px; }
-.search-group-editor label { display: grid; gap: 6px; }
-.search-group-editor > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .local-search-results { display: flex; gap: 8px; flex-wrap: wrap; margin-block: 16px; }
 .media-link-result {
   display: flex; width: 100%; min-height: 60px; padding: 12px 16px; align-items: center; gap: 12px;
@@ -606,6 +603,26 @@ dialog.catalog-filter-modal[open] {
   margin-inline: var(--filter-inset); padding-block: var(--mm-space-md) var(--filter-inset); border-top: 1px solid var(--mm-hairline);
 }
 .catalog-filter-footer button { --face-edge: 0px; min-width: 0; padding-inline: var(--mm-space-xs); overflow-wrap: anywhere; }
+.search-group-modal .catalog-filter-fields :is(.catalog-filter-field, .choice-menu) {
+  grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-xs);
+}
+.search-group-modal .catalog-filter-footer { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.search-group-modal > h2 { margin: var(--filter-inset) var(--filter-inset) 0; }
+.search-group-modal .catalog-filter-fields { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.search-group-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-xs); }
+.search-group-row { display: flex; min-width: 0; align-items: center; gap: var(--mm-space-xs); }
+.search-group-row button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--mm-space-sm);
+  min-width: var(--tap-target); min-height: var(--control-height); border-radius: var(--control-radius);
+  font-size: 14px; color: var(--mm-ink-secondary);
+}
+.search-group-row button:first-child {
+  flex: 1; justify-content: space-between; padding-inline: var(--mm-space-sm); color: var(--mm-ink);
+}
+.search-group-row bdi { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.search-group-row svg { flex: none; }
+.search-group-row button:hover { background-color: var(--mm-surface-3); }
+.search-group-row button:last-child:hover, .search-group-modal button.remove-group { color: var(--mm-status-err-fg); }
 .home-settings .library-page-head { margin: 0; }
 .home-settings .catalog-tabs { margin-block: var(--mm-space-xs) var(--panel-gap); }
 .home-settings .catalog-tabs button { white-space: normal; flex: 1 1 auto; min-width: min-content; overflow-wrap: break-word; padding-inline: var(--mm-space-sm); }
@@ -686,6 +703,8 @@ dialog.catalog-filter-modal[open] {
 .catalog-sort > button[aria-pressed=false] .icon { scale: 1 -1; }
 .catalog-tools .choice-trigger { font-size: 14px; }
 /* Light the painted face only. The transparent touch target can extend beyond it. */
+.search-group-row button:enabled:is(:focus-visible, [data-gamepad] :focus),
+.search-group-modal .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
 .catalog-view :is(.catalog-sort, .catalog-tools, .catalog-heading, .scope-row, .scope-chips, .catalog-summary) > button:is(:focus-visible, [data-gamepad] :focus),
 :is(.catalog-view, .home-settings) .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
 .library-page-head .mm-icon-button:enabled:is(:focus-visible, [data-gamepad] :focus),
@@ -693,7 +712,7 @@ dialog.catalog-filter-modal[open] {
   background-color: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg);
   outline: 2px solid transparent; outline-offset: -2px;
 }
-.catalog-view :is(.catalog-filter-footer, .search-filter footer) button:is(:focus-visible, [data-gamepad] :focus) {
+:is(.catalog-view, .search-group-modal) :is(.catalog-filter-footer, .search-filter footer) button:is(:focus-visible, [data-gamepad] :focus) {
   color: var(--mm-ink); background: var(--mm-surface-3);
   outline: 2px solid var(--mm-focus-ring); outline-offset: -2px;
 }
