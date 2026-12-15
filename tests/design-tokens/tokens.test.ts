@@ -123,6 +123,10 @@ test('grid sizing observes viewport tiers, usable width, rail collapse and the 1
   assert.equal(mediaGrid(1280, 'poster', { pinned: true }).columns, 5);
   assert.equal(mediaGrid(1280, 'poster', { pinned: true, adjust: 1 }).columns, 6);
   assert.equal(mediaGrid(1440, 'poster').columns, 8);
+  for (const width of [390, 820, 1280, 1440, 1920]) {
+    const [large, medium, small] = ([-1, 0, 1] as const).map(adjust => mediaGrid(width, 'poster', { adjust }).columns);
+    assert.ok(large! < medium! && medium! < small!, `distinct poster card sizes at ${width}px: ${large}/${medium}/${small}`);
+  }
   assert.deepEqual((['poster', 'landscape', 'square'] as const).map(shape =>
     mediaGrid(1920, shape, { television: true, adjust: -1 }).columns), [6, 4, 5]);
 });

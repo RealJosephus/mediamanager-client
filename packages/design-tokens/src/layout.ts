@@ -56,17 +56,19 @@ export function mediaGrid(width: number, shape: CardShape, options: {
   const offset = docked && shape === 'poster' ? 1 : 0;
   const available = Math.max(0, width - padding * 2 - (options.safeInsets ?? 0) - (docked ? chrome.drawer : 0));
   let indexRail = options.indexRail ?? 0;
+  const adjust = options.adjust ?? 0;
+  const minCard = adjust > 0 ? 76 : 96;
   function count() {
     const fit = size === 'compact' && shape === 'poster' ? (width < 380 ? 2 : 3)
       : Math.floor((available - indexRail + gap) / (target + gap));
-    const clamp = (n: number) => Math.min(max - offset, Math.max(min - offset, n));
-    return clamp(clamp(fit) + (options.adjust ?? 0));
+    const base = Math.min(max - offset, Math.max(min - offset, fit));
+    return Math.max(1, base + adjust);
   }
   let columns = count();
-  if (indexRail && available - indexRail + gap < columns * (96 + gap)) {
+  if (indexRail && available - indexRail + gap < columns * (minCard + gap)) {
     indexRail = 0;
     columns = count();
   }
-  columns = Math.max(1, Math.min(columns, Math.floor((available - indexRail + gap) / (96 + gap))));
+  columns = Math.max(1, Math.min(columns, Math.floor((available - indexRail + gap) / (minCard + gap))));
   return { columns, columnWidth: (available - indexRail - (columns - 1) * gap) / columns, gap, padding, indexRail };
 }
