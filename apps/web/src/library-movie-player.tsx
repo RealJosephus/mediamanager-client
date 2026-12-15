@@ -7,7 +7,7 @@ import { EpisodeScreen, useVideoDirection, useVideoFullscreen } from './video-fu
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
-import { diagnosticId, playbackFailure, retryTranscode, subtitleTitles } from '@mediamanager/app-state/video';
+import { diagnosticId, episodeTitle, playbackFailure, retryTranscode, subtitleTitles } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
@@ -564,6 +564,11 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const active = attempt.current, player = active?.player, stream = active?.stream;
   const controls = group && groupTransport(group);
   const stopFromControls = () => group ? control(group.request({ type: 'stop' })) : void finish();
+  useLayoutEffect(() => {
+    if (!screen || group) return;
+    screen.stop.current = () => { if (phase !== 'stopping') stopFromControls(); };
+    return () => { screen.stop.current = null; };
+  });
   const matchingVersion = !live && stream?.mediaSourceId === movie.versionId;
   const titles = new Map<number, string>();
   if (!live && stream && player?.captions) {
@@ -637,9 +642,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     if (resume && player.state().paused) control(Promise.resolve(player.play()));
   }) : undefined, [player, renderEpisodes]);
   const panels = phase === 'playing' && player && !inHeadset && <PlayerPanels stage={stage} wake={wake}
-    exitImmersive={immersive ? full : undefined}
+    exitImmersive={immersive && !sharedScreen ? full : undefined}
+    returnToDetail={!!sharedScreen && !group}
     exitPlayback={stopFromControls} title={episode && movie.seriesName || movie.title} chapters={chapters} time={state.time}
-    episode={episode ? [episodeCode, movie.seriesName && !movie.spoilerHidden ? movie.title : ''].filter(Boolean).join(' - ') : undefined}
+    episode={episode ? [episodeCode, movie.seriesName && !movie.spoilerHidden ? episodeTitle(movie, episodeCode) : ''].filter(Boolean).join(' - ') : undefined}
     logo={live || movie.spoilerHidden ? undefined : movie.logoUrl || seriesLogo}
     onSyncPlay={onSyncPlay} renderEpisodes={episodePanel}
     cast={receiverServer && movie.slotId && (movie.type === 'movie' || movie.type === 'episode') &&

@@ -8,9 +8,8 @@ import type { MergedBrowseResult, MergedCatalogEntry, openLibrarySource } from '
 import { CatalogRail } from './catalog-rail';
 import { SourceBadge } from './catalog-card';
 import { Icon } from './icon';
-import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields } from './library-search';
-import { CastList, Episode, Summary, TrailerLinks } from './video-detail';
+import { CastList, Episode, SeasonHeading, Seasons, Summary, TrailerLinks } from './video-detail';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type Domain = MergedCatalogEntry['domain'];
@@ -101,37 +100,44 @@ export function DiscoveryHome({ orders, ...props }: Omit<Browse, 'order'> & {
   </>;
 }
 
-function DiscoverySeasons({ source, entry, spoilerBlur }: { source: Source; entry: MergedCatalogEntry; spoilerBlur: boolean }) {
+function DiscoveryEpisodes({ source, entry, seasonId, spoilerBlur }: { source: Source; entry: MergedCatalogEntry; seasonId: string; spoilerBlur: boolean }) {
   const t = useMessages();
-  const { choices, season, episodes, select, error, retry } = useDiscoverySeasons(entry, useCallback(
-    (slot, series, id) => source.call('discoveryEpisodes', slot, series, id), [source]));
-  if (!season) return null;
+  const { episodes, error, retry } = useDiscoverySeasons(entry, useCallback(
+    (slot, series, id) => source.call('discoveryEpisodes', slot, series, id), [source]), seasonId);
   return <>
-    {choices.length > 1 ? <ChoiceMenu label={t('library:season')} hideLabel value={season}
-      choices={choices} onChange={select} /> : <h2>{choices[0]?.label}</h2>}
     {error ? <div role="alert" className="catalog-notice">{t('library:requestError')}
       <button className="secondary" onClick={retry}>{t('common:retry')}</button></div>
       : !episodes ? <p role="status">{t('library:loading')}</p>
         : !episodes.length ? <p>{t('library:noEpisodes')}</p>
           : <ul className="episode-list">{episodes.map(row => <Episode key={row.id} entry={row} busy={false}
-            spoilerBlur={spoilerBlur} code={row.episodeNumber == null ? '' : t('library:episodeNumber', { episode: row.episodeNumber })} />)}</ul>}
+            spoilerBlur={spoilerBlur} season={entry.discoveryDetail?.seasons?.find(item => item.id === seasonId)?.number} />)}</ul>}
   </>;
 }
 
-export function DiscoveryDetails({ entry, source, locale, heading, spoilerBlur, back, label, busy }: {
+export function DiscoveryDetails({ entry, source, locale, heading, seasonId, select, spoilerBlur, back, label, busy }: {
   entry: MergedCatalogEntry; source: Source; locale: string; heading: RefObject<HTMLHeadingElement | null>;
+  seasonId?: string; select(id?: string): void;
   spoilerBlur: boolean; back(): void; label: string; busy: boolean;
 }) {
   const t = useMessages();
   const item = discoveryVideo(entry);
+  const season = item.seasons?.find(row => row.id === seasonId);
+  const backLabel = season ? item.title : label;
   return <article className="library-detail">
     <div className="library-detail-actions">
-      <button className="secondary detail-back" title={label} disabled={busy} onClick={back}><Icon name="back" /><span>{label}</span></button>
+      <button className="secondary detail-back" data-parent={!!season || undefined} title={backLabel} disabled={busy} onClick={() => season ? select() : back()}>
+        <Icon name="back" /><span>{backLabel}</span></button>
     </div>
-    <Summary item={item} source={source} locale={locale} heading={heading}
-      context={[entry.cardServerName, t('library:metadataOnlyBadge')].join(' · ')} />
-    {entry.domain === 'series' && <DiscoverySeasons entry={entry} source={source} spoilerBlur={spoilerBlur} />}
-    <TrailerLinks trailers={item.remoteTrailers} />
-    <CastList people={item.people} />
+    {season ? <>
+      <SeasonHeading series={item} season={season} heading={heading} />
+      <DiscoveryEpisodes key={season.id} entry={entry} source={source} spoilerBlur={spoilerBlur} seasonId={season.id} />
+    </> : <>
+      <Summary item={item} source={source} locale={locale} heading={heading}
+        context={[entry.cardServerName, t('library:metadataOnlyBadge')].join(' · ')} />
+      {entry.domain === 'series' && !!item.seasons?.length &&
+        <Seasons title={item.title} seasons={item.seasons} poster={item.posterUrl} select={select} />}
+      <TrailerLinks trailers={item.remoteTrailers} />
+      <CastList people={item.people} />
+    </>}
   </article>;
 }

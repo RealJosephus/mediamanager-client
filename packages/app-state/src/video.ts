@@ -193,15 +193,40 @@ export function firstSeasonId(show: LibrarySeries) {
   return show.display === 'episodes' ? undefined : (show.seasons.find(season => season.number !== 0) ?? show.seasons[0])?.id;
 }
 
+export function flatSeries(show: LibrarySeries) {
+  return show.display === 'episodes' || !show.seasons.length;
+}
+
+// Some servers send one ordered queue. Group it for browsing only, preserving the queue for playback.
+export function detailSeasons(show: LibrarySeries, episodes: readonly LibraryEpisode[] = []) {
+  type Season = LibrarySeries['seasons'][number] & { rows?: LibraryEpisode[] };
+  if (!flatSeries(show)) return show.seasons as readonly Season[];
+  const byId = new Map(show.seasons.map(item => [item.id, item]));
+  const byNumber = new Map(show.seasons.map(item => [item.number, item]));
+  const pages = new Map<string, Season>(show.seasons.map(item => [item.id, { ...item, rows: [] }]));
+  for (const row of episodes) {
+    const season = (row.seasonId ? byId.get(row.seasonId) : undefined) ?? byNumber.get(row.seasonNumber) ??
+      (row.seasonNumber === undefined && show.seasons.length === 1 ? show.seasons[0] : undefined);
+    const id = season?.id ?? String(row.seasonNumber ?? 'other');
+    let page = pages.get(id);
+    if (!page) {
+      page = { id, number: row.seasonNumber, name: '', rows: [] };
+      pages.set(id, page);
+    }
+    page.rows!.push(row);
+  }
+  return [...pages.values()].map(item => ({ ...item, episodeCount: item.rows!.length }));
+}
+
 export function discoveryVideo(entry: MergedCatalogEntry): SourceCatalogDetail {
   return { id: entry.targetItemId, duration: 0, position: 0, ...entry.discoveryDetail,
     title: entry.title, titleLanguage: entry.titleLanguage, year: entry.year, posterUrl: entry.posterUrl,
     overview: entry.overview, overviewLanguage: entry.overviewLanguage };
 }
 
-export function useDiscoverySeasons(entry: MergedCatalogEntry, read: ReturnType<typeof createLibraryHub>['discoveryEpisodes']) {
+export function useDiscoverySeasons(entry: MergedCatalogEntry, read: ReturnType<typeof createLibraryHub>['discoveryEpisodes'], initial?: string) {
   const seasons = entry.discoveryDetail?.seasons ?? [];
-  const [season, select] = useState(() => (seasons.find(row => row.number !== 0) ?? seasons[0])?.id);
+  const [season, select] = useState(() => initial ?? (seasons.find(row => row.number !== 0) ?? seasons[0])?.id);
   const [episodes, show] = useState<readonly LibraryEpisode[]>();
   const [attempt, retry] = useState(0), [error, fail] = useState(false);
   useEffect(() => {

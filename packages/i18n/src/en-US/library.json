@@ -1,4 +1,5 @@
 {
+  "synopsis": "Overview",
   "autoDetect": "Detect automatically",
   "detecting": "Identifying server…",
   "unrecognizedServer": "Couldn’t identify the server. Check the URL or choose a source manually.",
@@ -207,6 +208,8 @@
   "noShows": "No TV shows found.",
   "noNextUp": "No upcoming episodes.",
   "noEpisodes": "No episodes in this season.",
+  "hidePlayed": "Hide played",
+  "allPlayed": "All episodes in this season have been played.",
   "searchMovies": "Search movies",
   "searchShows": "Search TV shows",
   "search": "Search",

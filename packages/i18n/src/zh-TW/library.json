@@ -1,4 +1,5 @@
 {
+  "synopsis": "簡介",
   "autoDetect": "自動辨識",
   "detecting": "正在辨識…",
   "unrecognizedServer": "無法辨識伺服器，請檢查網址或手動選擇來源。",
@@ -207,6 +208,8 @@
   "noShows": "未找到電視劇。",
   "noNextUp": "暫無即將播出的劇集。",
   "noEpisodes": "本季沒有劇集。",
+  "hidePlayed": "隱藏已播放",
+  "allPlayed": "本季已全部播放。",
   "searchMovies": "搜尋電影",
   "searchShows": "搜尋電視劇",
   "search": "搜尋",

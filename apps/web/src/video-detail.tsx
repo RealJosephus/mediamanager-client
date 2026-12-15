@@ -4,13 +4,15 @@ import { preparePlaybackAudio } from './browser-levels';
 import { loadPlaybackDecoder } from './file-player';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime } from '@mediamanager/i18n';
-import { describeTrack, displayTrack, editionFor, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
+import { describeTrack, displayTrack, editionFor, episodeTitle, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
   useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
-import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
+import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceTrackSummary, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail } from './catalog-rail';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { ChoiceMenu } from './selection-controls';
+import { CardFlag } from './card-flag';
+import { HoverTitle } from './hover-title';
 import { Modal, useModal } from './modal';
 import { useDevicePreferences } from './device-preferences';
 import { Icon } from './icon';
@@ -20,39 +22,81 @@ type Source = ReturnType<typeof openLibrarySource>;
 type Item = LibraryMovie | LibrarySeries;
 type Open = (card: SourceMediaCard, button: HTMLButtonElement) => void;
 
-export function DetailSheet({ children, name, tools, busy, depth }: { depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean }) {
+export function DetailSheet({ children, name, tools, busy, depth, dismiss, item, series, season }: {
+  item?: LibraryMovie | SourceCatalogDetail; series?: LibrarySeries | SourceCatalogDetail; season?: SourceSeasonEntry;
+  depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean; dismiss(): void;
+}) {
   const panel = useRef<HTMLDialogElement>(null);
+  const outside = useRef(false);
   const screen = useEpisodeScreen();
   useModal(panel, undefined, true, 'detail', depth);
+  const positions = useRef(new Map<number, { top: number; entry: string }>());
+  useLayoutEffect(() => {
+    const scroll = screen.host.current;
+    if (!scroll) return;
+    const saved = positions.current.get(depth);
+    const target = saved && Array.from(scroll.querySelectorAll<HTMLButtonElement>('[data-detail-entry]'))
+      .find(button => button.dataset.detailEntry === saved.entry);
+    for (const key of positions.current.keys()) if (key >= depth) positions.current.delete(key);
+    scroll.scrollTop = target ? saved.top : 0;
+    (target || scroll.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
+  }, [depth, screen.host]);
   function back() {
     const node = panel.current;
     if (!node || busy) return;
-    const stop = node.querySelector<HTMLButtonElement>('.player-strip [aria-keyshortcuts="MediaStop"]');
-    if (stop) { stop.click(); return; }
+    if (screen.stop.current) { screen.stop.current(); return; }
     node.querySelector<HTMLButtonElement>('.detail-back')?.click();
   }
-  return <dialog ref={panel} className="detail-sheet media-sheet" aria-label={name} onCancel={event => {
+  return <dialog ref={panel} className="detail-sheet media-sheet" data-series={!!series || (item && 'type' in item && item.type === 'episode') || undefined}
+    aria-label={name} onCancel={event => {
     event.preventDefault();
     if (!document.fullscreenElement) back();
-  }} onClick={event => { if (event.target === panel.current) back(); }}>
-    <div ref={screen.host} className="detail-scroll" data-episode-full={screen.active || undefined} onScroll={({ currentTarget }) => {
+  }} onPointerDown={event => {
+    outside.current = event.button === 0 && event.target === event.currentTarget;
+  }} onClick={event => {
+    if (outside.current && event.target === event.currentTarget && !busy) dismiss();
+    outside.current = false;
+  }}>
+    <div ref={screen.host} className="detail-scroll" data-episode-full={screen.active || undefined} onClickCapture={event => {
+      const entry = (event.target as Element).closest<HTMLElement>('[data-detail-entry]')?.dataset.detailEntry;
+      if (entry) positions.current.set(depth, { entry, top: event.currentTarget.scrollTop });
+    }} onScroll={({ currentTarget }) => {
       currentTarget.toggleAttribute('data-scrolled', currentTarget.scrollTop > 8);
     }}>
+      <DetailBackdrop item={item ?? season ?? series} series={series} season={season} />
       <div className="detail-tools">{tools}</div>
       <EpisodeScreen.Provider value={screen}>{children}</EpisodeScreen.Provider>
     </div>
   </dialog>;
 }
 
-function Artwork({ url, alt = '', className, fallback }: { url?: string; alt?: string; className?: string; fallback?: ReactNode }) {
+function Artwork({ url, alt = '', className, fallback, lazy }: {
+  url?: string; alt?: string; className?: string; fallback?: ReactNode; lazy?: boolean;
+}) {
   const [failed, fail] = useState<string>();
-  return url && failed !== url ? <img className={className} alt={alt} src={url} referrerPolicy="no-referrer" decoding="async"
+  return url && failed !== url ? <img className={className} alt={alt} src={url} referrerPolicy="no-referrer" decoding="async" loading={lazy ? 'lazy' : undefined}
     onError={() => fail(url)} /> : <>{fallback}</>;
 }
 
-export function Summary({ item, locale, hourCycle = 'auto', heading, settings, source, context, children }: {
+function DetailBackdrop({ item, season, series }: {
+  item?: SourceVideoArtwork; season?: SourceSeasonEntry; series?: SourceVideoArtwork;
+}) {
+  if (!item) return null;
+  // An episode may inherit the show's image even when the season has its own.
+  const inherited = item.backdropUrl === series?.backdropUrl || item.backdropUrl === series?.thumbUrl;
+  const posters = [item.posterUrl, season?.posterUrl, series?.posterUrl];
+  const thumbs = [item.thumbUrl, season?.thumbUrl, series?.thumbUrl].filter(url => !posters.includes(url));
+  const candidates = [inherited ? undefined : item.backdropUrl, season?.backdropUrl, series?.backdropUrl, item.backdropUrl, ...thumbs];
+  const urls = [...new Set(candidates.filter((url): url is string => !!url))];
+  return urls.reduceRight<ReactNode>((fallback, url) =>
+    <Artwork key={url} url={url} className="detail-backdrop" fallback={fallback} />, null);
+}
+
+
+export function Summary({ item, locale, hourCycle = 'auto', heading, settings, source, context, children, open, playing }: {
+  playing?: boolean;
   item: Item | SourceCatalogDetail; locale: string; hourCycle?: 'auto' | 'h23' | 'h12';
-  heading: RefObject<HTMLHeadingElement | null>; source: Source; settings?: SourceDisplaySettings; context?: string; children?: ReactNode;
+  heading: RefObject<HTMLHeadingElement | null>; source: Source; settings?: SourceDisplaySettings; context?: ReactNode; children?: ReactNode; open?: Open;
 }) {
   const prefs = useVideoPreferences(source, false), t = useMessages();
   const [now, refresh] = useState(Date.now);
@@ -68,15 +112,17 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
     duration, item.contentRating, item.communityRating ? '★ ' + formatMeasurement(item.communityRating, locale, 1) : undefined].filter(Boolean);
   const badges = movie ? mediaBadges(editionFor(movie)) : [];
   const poster = prefs.poster.value === 'true' ? item.posterUrl : undefined;
-  const art = [item.backdropUrl, item.thumbUrl].find(url => url && url !== poster);
+  const screen = useContext(EpisodeScreen);
+  const returnLink = (label: ReactNode) => playing && screen
+    ? <button className="detail-return" type="button" onClick={() => screen.stop.current?.()} aria-description={t('player:stop')}>{label}</button>
+    : label;
   return <div className="detail-summary">
-    <Artwork url={art} className="detail-backdrop" />
     <Artwork url={poster} className="detail-poster" />
     <div className="detail-body">
       <header className="detail-title">
-        {context && <p className="library-context" dir="auto">{context}</p>}
+        {context && <p className="library-context" dir="auto">{returnLink(context)}</p>}
         <h1 ref={heading} tabIndex={-1} lang={'titleLanguage' in item ? item.titleLanguage : undefined} dir="auto">
-          <Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} alt={item.title} fallback={item.title} />
+          {returnLink(<Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} alt={item.title} fallback={item.title} />)}
         </h1>
         {!!info.length && <div className="detail-facts">{info.map((value, i) => <bdi key={i}>{value}</bdi>)}</div>}
         {!!item.genres?.length && <div className="detail-genres">{item.genres.map((value, i) => <bdi key={i}>{value}</bdi>)}</div>}
@@ -111,29 +157,98 @@ function Synopsis({ text, language }: { text: string; language?: string }) {
   </div> : null;
 }
 
-export function Episode({ entry, code, busy, spoilerBlur = false, open, reveal }: {
-  entry: LibraryEpisode; code: string; busy: boolean; spoilerBlur?: boolean; open?(trigger: HTMLButtonElement): void; reveal?(): Promise<LibraryMovie>;
+export function seasonLabel(t: ReturnType<typeof useMessages>, number?: number, fallback?: string) {
+  return number === 0 ? t('library:special') : number !== undefined ?
+    t('library:seasonNumber', { number }) : fallback || t('library:episodes');
+}
+
+function seasonName(t: ReturnType<typeof useMessages>, season: SourceSeasonEntry, series: string) {
+  const title = season.name.trim();
+  const number = season.number;
+  const label = seasonLabel(t, number, title);
+  const generic = title === series || title === season.id || title.replace(/\s/g, '') === label.replace(/\s/g, '') ||
+    /^(?:season\s*\d+|第\s*\d+\s*季|specials?)$/i.test(title);
+  return { label, caption: generic ? '' : title };
+}
+
+function seasonFacts(t: ReturnType<typeof useMessages>, season: SourceSeasonEntry) {
+  return [season.year, season.episodeCount !== undefined && t('library:episodeCount', { count: season.episodeCount })].filter(Boolean).join(' · ');
+}
+
+export function Seasons({ title, seasons, poster, busy, select }: {
+  title: string; seasons: readonly SourceSeasonEntry[]; poster?: string; busy?: boolean; select(id: string): void;
+}) {
+  const t = useMessages();
+  if (!seasons.length) return <p>{t('library:noEpisodes')}</p>;
+  return <section className="extra-row season-grid">
+    <h2>{t('catalog:seasons')}</h2>
+    <div className="season-cards">{seasons.map(season => {
+      const { label, caption } = seasonName(t, season, title);
+      const facts = seasonFacts(t, season);
+      return <button key={season.id} className="season-card" type="button" disabled={busy}
+        data-detail-entry={season.id} onClick={() => select(season.id)}>
+        <span className="season-art">
+          <Artwork lazy url={season.posterUrl ?? poster ?? season.thumbUrl} fallback={<Icon name="tv" size={28} />} />
+          <CardFlag played={season.played} unplayedCount={season.unplayedCount} />
+        </span>
+        <span className="season-label">
+          <HoverTitle>{[label, caption].filter(Boolean).join(' · ')}</HoverTitle>
+          {facts && <small>{facts}</small>}
+          {season.overview && <span aria-hidden="true" className="clamped" dir="auto">{season.overview}</span>}
+        </span>
+        <Icon name="chevron-right" size={18} />
+      </button>;
+    })}</div>
+  </section>;
+}
+
+export function SeasonHeading({ series, season, count, heading, children }: {
+  series: LibrarySeries | SourceCatalogDetail; season: SourceSeasonEntry; count?: number; heading: RefObject<HTMLHeadingElement | null>; children?: ReactNode;
+}) {
+  const t = useMessages(), { label, caption } = seasonName(t, season, series.title);
+  const facts = seasonFacts(t, { ...season, episodeCount: count ?? season.episodeCount });
+  return <header className="detail-summary season-heading">
+    <span className="season-art">
+      <Artwork url={season.posterUrl ?? series.posterUrl ?? season.thumbUrl} fallback={<Icon name="tv" size={28} />} />
+    </span>
+    <div className="detail-title">
+      <h1 tabIndex={-1} ref={heading}><bdi>{label}</bdi></h1>
+      {caption && <bdi>{caption}</bdi>}
+      <div className="detail-facts">{facts && <small>{facts}</small>}{children}</div>
+    </div>
+    {season.overview && <Synopsis text={season.overview} />}
+  </header>;
+}
+
+export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal }: {
+  entry: LibraryEpisode; season?: number; busy: boolean; spoilerBlur?: boolean; open?(trigger: HTMLButtonElement): void; reveal?(): Promise<LibraryMovie>;
 }) {
   const t = useMessages(), [visible, show] = useState<LibraryMovie>();
   const [unblurred, setUnblurred] = useState(false);
   const [expanded, expand] = useState(false);
   const [error, fail] = useState(false), [pending, load] = useState(false);
-  const name = (entry.seasonNumber === 0 ? t('library:special') + ' · ' : '') + (code ? code + ' · ' : '') + entry.title;
-  const time = entry.position > 0 ? formatPlaybackTime(entry.position) : entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
+  const { episodeNumber: number, episodeNumberEnd: end } = entry;
+  const code = number === undefined ? '' : t('library:episodeNumber', { episode: end && end > number ? number + '–' + end : number });
+  const prefix = entry.seasonNumber === 0 && season !== 0 ? t('library:special') : '';
+  const name = [prefix, code, episodeTitle(entry, code, formatEpisodeTag(t, entry))].filter(Boolean).join(' · ');
+  const time = !entry.missing && entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
   const row = visible ?? entry;
   const shouldBlurSynopsis = spoilerBlur && !unblurred && !entry.played && !entry.spoilerHidden && Boolean(row.overview);
-  return <li className="detail-episode">
-    <button className="episode-link" disabled={busy || entry.missing} aria-label={[name, time].filter(Boolean).join(' ')}
+  return <li className="detail-episode" data-played={entry.played || undefined}>
+    <button className="episode-link" data-detail-entry={open ? entry.id : undefined} disabled={busy || entry.missing}
+      aria-description={entry.played ? t('catalog:played') : undefined}
+      aria-label={[name, entry.missing ? t('library:missing') : time].filter(Boolean).join(' ')}
       aria-expanded={open ? undefined : expanded}
       onClick={event => {
         if (open) open(event.currentTarget);
         else { setUnblurred(true); expand(!expanded); }
       }}>
-      <span className="episode-image"><Artwork url={row.thumbUrl ?? row.posterUrl} fallback={<Icon name="film" />} />
+      <span className="episode-image"><Artwork lazy url={row.thumbUrl ?? row.posterUrl} fallback={<Icon name="film" />} />
+        {time && <time dir="ltr">{time}</time>}
         {entry.duration > 0 && entry.position > 0 && <span className="card-progress"
           style={{ width: Math.min(100, 100 * entry.position / entry.duration) + '%' }} />}</span>
       <span className="episode-body"><strong dir="auto">{name}</strong> {entry.played && <Icon name="check" size={16} />}
-        <small>{entry.missing ? t('library:missing') : time}</small>
+        {entry.missing && <small>{t('library:missing')}</small>}
         {row.overview && <span
           className={expanded ? 'episode-synopsis' : 'clamped episode-synopsis'}
           data-spoiler-blurred={shouldBlurSynopsis ? 'true' : undefined}
@@ -223,6 +338,20 @@ export function TrackPicker({ movie, value, change, disabled }: {
       choices={trackOptions(subtitles, t)}
       onChange={subtitle => change({ subtitle: subtitle === -2 ? undefined : subtitle })} />}
   </div>;
+}
+
+export function formatEpisodeTag(t: ReturnType<typeof useMessages>, item: { seasonNumber?: number; episodeNumber?: number; episodeNumberEnd?: number }) {
+  const { seasonNumber, episodeNumber, episodeNumberEnd } = item;
+  if (seasonNumber !== undefined && episodeNumber !== undefined) {
+    if (episodeNumberEnd !== undefined && episodeNumberEnd > episodeNumber) {
+      return t('library:episodeRange', { season: seasonNumber, episode: episodeNumber, end: episodeNumberEnd });
+    }
+    return t('library:episodeCode', { season: seasonNumber, episode: episodeNumber });
+  }
+  if (episodeNumber !== undefined) return t('library:episodeNumber', {
+    episode: episodeNumberEnd !== undefined && episodeNumberEnd > episodeNumber ? episodeNumber + '–' + episodeNumberEnd : episodeNumber,
+  });
+  return '';
 }
 
 function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
@@ -380,6 +509,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
         onSyncPlay={main ? onSyncPlay : undefined} renderEpisodes={main ? renderEpisodes : undefined}
         playback={playback} selection={main ? selection : undefined} versionRecovery={main ? versionRecovery : undefined} onStopped={complete => {
           play(undefined); active(false);
+          if (screen?.host.current && !complete) screen.host.current.scrollTop = 0;
           if (complete && index < steps.length - 1) void begin(position, 'all', { steps, index: index + 1 });
           else stopped(complete);
         }} />

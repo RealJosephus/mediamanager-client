@@ -1,4 +1,5 @@
 {
+  "synopsis": "简介",
   "autoDetect": "自动识别",
   "detecting": "正在识别…",
   "unrecognizedServer": "未能识别服务器，请检查网址或手动选择来源。",
@@ -207,6 +208,8 @@
   "noShows": "未找到电视剧。",
   "noNextUp": "暂无即将播出的剧集。",
   "noEpisodes": "本季没有剧集。",
+  "hidePlayed": "隐藏已播放",
+  "allPlayed": "本季已全部播放。",
   "searchMovies": "搜索电影",
   "searchShows": "搜索电视剧",
   "search": "搜索",

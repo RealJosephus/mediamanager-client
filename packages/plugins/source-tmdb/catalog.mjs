@@ -93,7 +93,9 @@ function supplementary(raw, imageBase, locale, series) {
   const seasons = series ? rows(raw.seasons).flatMap(row => {
     const number = row.season_number;
     if (!Number.isSafeInteger(number) || number < 0) return [];
-    return [{ id: String(number), number, name: label(row.name) ?? String(number), posterUrl: artwork(imageBase, row.poster_path) }];
+    return [{ id: String(number), number, name: label(row.name) ?? String(number), posterUrl: artwork(imageBase, row.poster_path),
+      backdropUrl: artwork(imageBase, row.backdrop_path, 'w1280'), year: yearOf(row.air_date), overview: label(row.overview),
+      episodeCount: Number.isSafeInteger(row.episode_count) && row.episode_count >= 0 ? row.episode_count : undefined }];
   }) : undefined;
   const genres = rows(raw.genres).flatMap(row => label(row.name) ?? []);
   const episodeCount = series && Number.isSafeInteger(raw.number_of_episodes) ? raw.number_of_episodes : undefined;

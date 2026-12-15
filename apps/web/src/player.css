@@ -367,7 +367,13 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
 }
 .osd-title h1 { font-weight: 700; font-size: clamp(17px, 2.65cqi, 28px); color: #fff; }
 .osd-title bdi { font-size: clamp(14px, 2cqi, 20px); font-weight: 600; color: #ffffffcf; }
-.controls:has(.timeline-heatmap:not(:empty)) .osd-title { bottom: calc(100% + 22px); }
+.osd-title .episode-return {
+  display: grid; max-width: 100%; min-width: 0; padding: 0; border: 0; color: inherit; background: none;
+  font: inherit; line-height: inherit; text-shadow: inherit; text-align: start;
+}
+.stage:not(.inactive) .osd-title .episode-return { pointer-events: auto; }
+.osd-title .episode-return:is(:hover, :focus-visible) bdi { color: white; text-decoration: underline; text-underline-offset: .15em; }
+:not([data-short-picture]) > .controls:has(.timeline-heatmap:not(:empty)) .osd-title { bottom: calc(100% + 22px); }
 .controls:has(.timeline-scrubber[data-dragging=true], .seek-preview) .osd-title { visibility: hidden; }
 @media (any-hover: hover) {
   :is(.stage,.native-stage):not(.inactive) .osd-title .hover-title { pointer-events: auto; }

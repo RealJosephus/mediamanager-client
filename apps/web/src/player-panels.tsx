@@ -6,6 +6,7 @@ import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode, type RefObject } from 'react';
 import { PlayerIcon as Icon } from './icon';
+import { HoverTitle } from './hover-title';
 import { useDevicePreferences } from './device-preferences';
 import { ChoiceMenu } from './selection-controls';
 import { createPortal } from 'react-dom';
@@ -40,6 +41,7 @@ type Group = keyof typeof icons;
 const order = Object.keys(icons) as Group[];
 type Props = Partial<Record<Group, ReactNode>> & {
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
+  returnToDetail?: boolean;
   chapters?: readonly PlaybackChapter[]; time: number; seek?(seconds: number): void;
   logo?: string; episode?: string; onSyncPlay?(): void;
   renderEpisodes?(close: () => void): ReactNode;
@@ -275,8 +277,10 @@ export function PlayerPanels(props: Props) {
       </div>
     </header>
     {transport && createPortal(<div className="osd-title">
-      <h1 title={title} dir="auto">{title}</h1>
-      {props.episode && <bdi>{props.episode}</bdi>}
+      <HoverTitle as="h1">{title}</HoverTitle>
+      {props.episode && (props.returnToDetail
+        ? <button className="episode-return" onClick={exitPlayback} aria-description={t('player:stop')}><HoverTitle>{props.episode}</HoverTitle></button>
+        : <HoverTitle>{props.episode}</HoverTitle>)}
     </div>, transport.closest('.controls')!)}
     {transport && createPortal((['episodes', 'queue', 'quality', 'tracks', 'settings'] as const)
       .filter(group => atBottom(group) && available.includes(group)).map(button), transport)}

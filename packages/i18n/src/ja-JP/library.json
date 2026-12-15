@@ -1,4 +1,5 @@
 {
+  "synopsis": "あらすじ",
   "autoDetect": "自動判別",
   "detecting": "判別中…",
   "unrecognizedServer": "サーバーを判別できません。URL を確認するか、ソースを選択してください。",
@@ -207,6 +208,8 @@
   "noShows": "テレビ番組が見つかりません。",
   "noNextUp": "今後の放送予定はありません。",
   "noEpisodes": "このシーズンにエピソードはありません。",
+  "hidePlayed": "視聴済みを隠す",
+  "allPlayed": "このシーズンは全話視聴済みです。",
   "searchMovies": "映画を検索",
   "searchShows": "テレビ番組を検索",
   "search": "検索",

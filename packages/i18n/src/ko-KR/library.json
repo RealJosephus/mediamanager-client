@@ -1,4 +1,5 @@
 {
+  "synopsis": "줄거리",
   "autoDetect": "자동 감지",
   "detecting": "감지 중…",
   "unrecognizedServer": "서버를 식별할 수 없습니다. 주소를 확인하거나 소스를 직접 선택하세요.",
@@ -207,6 +208,8 @@
   "noShows": "TV 프로그램을 찾지 못했습니다.",
   "noNextUp": "방송 예정인 에피소드가 없습니다.",
   "noEpisodes": "이 시즌에 에피소드가 없습니다.",
+  "hidePlayed": "시청한 에피소드 숨기기",
+  "allPlayed": "이 시즌의 모든 에피소드를 시청했습니다.",
   "searchMovies": "영화 검색",
   "searchShows": "TV 프로그램 검색",
   "search": "검색",

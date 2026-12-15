@@ -1,4 +1,5 @@
 {
+  "synopsis": "Beschreibung",
   "autoDetect": "Automatisch erkennen",
   "detecting": "Erkennung läuft…",
   "unrecognizedServer": "Server nicht erkannt. Prüfe die URL oder wähle die Quelle manuell aus.",
@@ -207,6 +208,8 @@
   "noShows": "Keine Serien gefunden.",
   "noNextUp": "Keine anstehenden Folgen.",
   "noEpisodes": "Keine Folgen in dieser Staffel.",
+  "hidePlayed": "Gesehene ausblenden",
+  "allPlayed": "Alle Folgen dieser Staffel wurden angesehen.",
   "searchMovies": "Filme suchen",
   "searchShows": "Serien suchen",
   "search": "Suchen",
