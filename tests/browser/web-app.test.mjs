@@ -3082,6 +3082,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(open.bounds.height, 1128);
   assert.equal((await page.locator('.space-bar').boundingBox()).y, 0);
   assert.equal(await button('Edit address').innerText(), 'video.example');
+  assert.equal(await page.locator('.space-bar [data-symbol="forward"]').count(), 0);
+  assert.ok((await button('Edit address').boundingBox()).width >= 180);
   await button('Return to media center').waitFor();
   await page.keyboard.press('Control+,');
   const settings = page.getByRole('navigation', { name: 'Settings' });
@@ -3135,6 +3137,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await page.evaluate(() => window.operations.filter(call => call.operation === 'clearMatches').length), 1);
   await page.setViewportSize({ width: 1024, height: 800 });
   await page.getByRole('tab', { name: 'The current page' }).waitFor();
+  assert.equal(await page.locator('.browser-profile button').innerText(), '');
+  assert.ok(await page.locator('.browser-profile button').getAttribute('aria-label'));
   assert.deepEqual(await page.locator('.browser-tab-bar .space-home--capsule').boundingBox(),
     { x: 20, y: 7, width: 171, height: 34 });
   await page.keyboard.press('Control+l');

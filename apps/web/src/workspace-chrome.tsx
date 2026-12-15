@@ -291,6 +291,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const isBrowser = chrome.mode === 'browser';
   const page = snapshot.tabs.find(item => item.tabId === snapshot.activeTabId);
   const insecure = page?.certificateWarning;
+  const profile = snapshot.profiles.find(item => item.profileId === snapshot.activeProfileId);
   const prefs = chrome.preferences;
   const settings = !!prefs?.settingsId && snapshot.activeTabId === prefs.settingsId;
   const [section, selectSection] = useState(0);
@@ -355,8 +356,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const toolBudget = available - 120 - 8 - 2 * 48;
   const collapsed = buttons.filter(item => {
     if (item.icon === 'tabs') return toolBudget < 48;
-    if (item.icon === 'home') return toolBudget < 4 * 48;
-    if (item.icon === 'forward') return toolBudget < 3 * 48;
+    if (item.icon === 'home') return toolBudget < (mobile ? 3 : 4) * 48;
+    if (item.icon === 'forward') return mobile || toolBudget < 3 * 48;
     if (item.icon === 'reload' || item.icon === 'stop') return toolBudget < 2 * 48;
     return false;
   });
@@ -482,7 +483,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       {chrome.newTab && <Action item={chrome.newTab} run={action} />}
       {chrome.reopenTab && !chrome.reopenTab.disabled && <Action item={chrome.reopenTab} run={action} />}
       <div className="browser-profile">{chrome.profile && <Action item={chrome.profile} trigger={profileMenu}
-        expanded={chrome.activeSheet === 'profiles'} run={action} text />}</div>
+        expanded={chrome.activeSheet === 'profiles'} run={action} text={!!profile && !profile.builtInDefault} />}</div>
       {internal && overflow}
     </div>}
     <div ref={bar} className="space-bar" role="toolbar" aria-label={chrome.title} data-mode={chrome.mode}

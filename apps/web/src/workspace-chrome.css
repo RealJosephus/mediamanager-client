@@ -70,12 +70,12 @@
 .workspace .browser-tabs [role=tab] { flex: 1; justify-content: start; min-width: 0; width: auto; height: 30px; padding-inline: 12px 4px; color: inherit; font-size: 12.5px; }
 .workspace .browser-tabs .space-action { width: 26px; height: 26px; flex: none; }
 .workspace .browser-tabs .space-action svg { width: 13px; height: 13px; }
-.browser-profile { margin-inline-start: auto; min-width: 0; }
-.workspace .browser-profile .space-action {
-  gap: 7px; width: auto; max-width: 180px; padding-inline: 10px; font-size: 13px; color: var(--mm-ink-secondary);
+.browser-profile { margin-inline-start: auto; flex: none; }
+.workspace .browser-profile .space-action:has(span) {
+  gap: 6px; width: auto; max-width: 120px; padding-inline: 9px; font-size: 13px; background: var(--mm-surface-2);
 }
-.browser-profile span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.browser-profile svg { width: 17px; height: 17px; }
+.browser-profile span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; unicode-bidi: isolate; }
+.browser-profile svg { width: 18px; height: 18px; flex: none; }
 .workspace .browser-tabs .space-action { color: var(--mm-ink-secondary); }
 .workspace .browser-tabs .space-action:hover { color: var(--mm-ink); }
 .workspace .browser-tab-bar + .space-bar[data-start] { height: 0; border: 0; visibility: hidden; overflow: hidden; }
@@ -88,7 +88,7 @@
 @media (pointer: coarse) {
   .workspace .browser-tabs > div { height: 44px; }
   .workspace .browser-tabs :is([role=tab], .space-action) { height: 44px; min-width: 44px; }
-  .workspace .browser-tab-bar > .space-action { width: 44px; height: 44px; }
+  .workspace .browser-tab-bar > .space-action, .workspace .browser-profile .space-action { min-width: 44px; height: 44px; }
 }
 .workspace .space-find { gap: 4px; padding-inline: 16px; background: var(--mm-surface-1); border-block-end: 1px solid var(--mm-hairline); }
 .workspace .space-find input { margin-inline: 6px; height: 32px; border-radius: 9999px; background: var(--mm-surface-2); border: 1px solid var(--mm-hairline); }

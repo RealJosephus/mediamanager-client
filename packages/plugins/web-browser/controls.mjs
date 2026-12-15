@@ -36,7 +36,8 @@ export function controls(state, ui) {
   const bookmark = tab && button('edit', saved ? tr('editBookmark') : tr('savePage'), { id: saved?.id },
     { icon: saved ? 'bookmark-filled' : 'bookmark', pressed: !!saved, shortcut: 'Ctrl+D' });
   const scriptCount = tab?.activeScriptCount ?? 0;
-  const profileAction = { ...section('profiles', (profile.ephemeral ? tr('private') : tr('profile')) + ' · ' + profileName(profile)),
+  const profileTitle = label => profile.builtInDefault ? label : label + ' · ' + profileName(profile);
+  const profileAction = { ...section('profiles', profileTitle(tr('profiles'))),
     icon: profile.ephemeral ? 'incognito' : 'user' };
   const scriptToggle = tab && ui.scripts?.some(item => item.enabled) && button('toggleScripts', tab.scriptsPaused ? tr('resumeScripts') : tr('pauseScripts'),
     { tabId: tab.tabId, site }, { icon: 'script', input: 'switch', pressed: !tab.scriptsPaused, badge: scriptCount });
@@ -95,7 +96,8 @@ export function controls(state, ui) {
       status: item.crashed ? 'crashed' : item.sleeping ? 'sleeping' : item.loading ? 'loading' : item.tabId === activeTabId ? 'active' : 'ready',
       select: button('select', item.crashed ? tr('restore') : tr('view'), { tabId: item.tabId }, { pressed: item.tabId === activeTabId }),
       close: button('close', tr('closeTab'), { tabId: item.tabId }, { icon: 'close', disabled: !tab && !ui.settingsId && tabs.length === 1 }) })),
-    find, bookmark, siteActions, profile: profileAction, newTab, reopenTab, back: backAction,
+    find, bookmark, siteActions, profile: profile.builtInDefault ? profileAction : { ...profileAction, label: profileName(profile) },
+    newTab, reopenTab, back: backAction,
     mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: !!tab.video.spatial, action: shader },
     activeSheet: ({ context: 'context-menu', filters: 'shields', edit: 'bookmark-editor', scriptEditor: 'script-editor' })[panel] ?? panel,
     findBar: tab && { open: ui.finding, query: ui.findText, result: tab.matches?.query === ui.findText ? tab.matches : undefined,
@@ -126,7 +128,7 @@ export function controls(state, ui) {
       ...(ui.filters ? [section('filters', tr('adBlocking'))] : []),
       ...(ui.scripts ? [section('scripts', tr('scripts'))] : []),
       ...(ui.extensions ? [section('extensions', tr('extensions'))] : []),
-      section('profiles', (profile.ephemeral ? tr('private') : tr('profile')) + ' · ' + profileName(profile)),
+      profileAction,
     ],
   };
   if (ui.finding && !panel) {
@@ -267,7 +269,7 @@ export function controls(state, ui) {
       return result;
     }
     case 'extensions': {
-      title = tr('extensions') + ' · ' + profileName(profile);
+      title = profileTitle(tr('extensions'));
       const profileId = activeProfileId;
       actions.push(button('extension', tr('installExtension'), { profileId, kind: 'install' }));
       empty = tr('installExtensionHint');
@@ -286,7 +288,7 @@ export function controls(state, ui) {
       break;
     }
     case 'scripts': {
-      title = tr('pageScripts') + ' · ' + profileName(profile);
+      title = profileTitle(tr('pageScripts'));
       const profileId = activeProfileId;
       scriptImport = { url: ui.scriptSource ?? '', finish: button('importedScript', tr('installComplete'), { profileId }) };
       actions.push(button('open', 'Greasy Fork', { url: 'https://greasyfork.org/' }, { icon: 'external' }));
@@ -315,7 +317,7 @@ export function controls(state, ui) {
       break;
     }
     case 'permissions': {
-      title = tr('sitePermissions') + ' · ' + profileName(profile);
+      title = profileTitle(tr('sitePermissions'));
       actions.push(section('profiles', tr('profiles')));
       const current = tab && new URL(tab.url).origin;
       const origins = new Set([...(current ? [current] : []), ...ui.permissions.map(rule => rule.origin)]);
@@ -333,7 +335,7 @@ export function controls(state, ui) {
       break;
     }
     case 'privacy': {
-      title = (ui.cleared ? tr('siteDataCleared') + ' · ' : tr('clearBrowsingData') + ' · ') + profileName(profile);
+      title = profileTitle(ui.cleared ? tr('siteDataCleared') : tr('clearBrowsingData'));
       actions.push(section('profiles', tr('profiles')));
       const recent = [[tr('lastHour'), { hours: 1 }], [tr('lastDay'), { hours: 24 }], [tr('lastWeek'), { hours: 168 }]];
       const ranges = [[tr('allTime'), {}], ...recent];

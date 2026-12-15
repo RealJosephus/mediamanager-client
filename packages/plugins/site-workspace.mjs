@@ -92,7 +92,8 @@ export async function siteWorkspace(site, context) {
   function snapshot() {
     const profileId = profile.profileId;
     const unavailable = !tab || !!tab.crashed;
-    const profileAction = action('profiles', tr('Profile') + ' · ' + profileName(profile), profile.ephemeral ? 'incognito' : 'user');
+    const profileAction = action('profiles', profile.builtInDefault ? tr('Profile') : tr('Profile') + ' · ' + profileName(profile),
+      profile.ephemeral ? 'incognito' : 'user');
     const account = tab?.authenticated === false
       ? action('signIn', tr('Sign in for watch history and available video quality'), 'user', {}, { emphasis: true })
       : tab?.authenticated === true ? action('profiles', tr('Signed in · Switch profile'), 'user') : action('account', tr('Account'), 'user');
