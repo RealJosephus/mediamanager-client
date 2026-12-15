@@ -2216,6 +2216,10 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
           SeriesName: 'Northbound', ParentIndexNumber: 2, IndexNumber: 22 }].filter(item => !include || include === item.Type);
       return json({ Items: items, TotalRecordCount: items.length });
     }
+    if (path.endsWith('/Items') && url.searchParams.get('SortBy') === 'SortName' && url.searchParams.get('ParentId') === library) {
+      const items = Array.from({ length: 36 }, (_, i) => ({ Id: String(i + 100).padStart(32, '0'), Type: 'Series', Name: 'Drama ' + i }));
+      return json({ Items: items, TotalRecordCount: items.length });
+    }
     if (path === '/Shows/Upcoming') {
       return json({ Items: [{ Id: episode, Type: 'Episode', Name: 'The Crossing', SeriesId: series,
         SeriesName: 'Northbound', ParentIndexNumber: 2, IndexNumber: 22, UserData: { IsFavorite: favorite, Played: played } }], TotalRecordCount: 1 });
@@ -2239,6 +2243,25 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   assert.equal(await tabs.getByRole('button', { name: 'Episodes', exact: true }).count(), 0);
   await page.locator('.catalog-tools .choice-trigger').filter({ hasText: 'Air date' }).waitFor();
   assert.equal(await page.locator('.catalog-tools button[aria-pressed]').first().getAttribute('aria-pressed'), 'true');
+  await button('Sort by Air date').click();
+  await page.getByRole('option', { name: 'Title', exact: true }).click();
+  const indexPicker = button('A–Z');
+  await indexPicker.waitFor();
+  for (const width of [320, 390, 910]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.ok(await page.locator('.catalog-tools').evaluate(node => {
+      const sort = node.querySelector('.choice-trigger span');
+      return sort.scrollWidth <= sort.clientWidth && [...node.querySelectorAll('button')].every(button => {
+        const rect = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(rect.right - 6, rect.top + rect.height / 2));
+      });
+    }));
+  }
+  await indexPicker.click();
+  await page.locator('.alphabet-grid').getByRole('button', { name: 'D', exact: true }).click();
+  await page.locator('.catalog-grid[aria-busy=false]').waitFor();
+  assert.ok(await indexPicker.evaluate(node => node.matches(':focus')));
+  await page.setViewportSize({ width: 354, height: 760 });
   const upcoming = tabs.getByRole('button', { name: 'Upcoming', exact: true });
   await upcoming.click();
   const caption = page.locator('.catalog-grid .episode-caption');
@@ -3272,6 +3295,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   const loaded = reads.filter(url => url.pathname.endsWith('/Items')).length;
   const catalogViewport = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 600 });
+  assert.ok(await page.locator('.catalog-sort .choice-trigger span').evaluate(node => node.scrollWidth <= node.clientWidth));
   const filters = page.getByRole('dialog', { name: 'Filters' });
   await button('Filters').click();
   const filterBack = filters.getByRole('button', { name: 'Back' });

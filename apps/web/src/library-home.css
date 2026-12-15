@@ -60,13 +60,13 @@
 }
 .home-bar > nav { display: flex; gap: 4px; align-items: center; margin-inline: 4px auto; }
 .home-customize, .row-arrows button,
-.catalog-heading > button, .home-spotlight button {
+.home-spotlight button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--tap-target);
   min-width: var(--tap-target); border-radius: var(--mm-radius-lg); font-weight: 500; font-size: 14px;
 }
-.catalog-tools > button {
+:is(.catalog-tools, .catalog-sort) > button {
   --face-edge: var(--control-edge);
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center;
   min-height: var(--control-height); min-width: var(--control-height);
   padding: var(--mm-space-xs) 10px;
   border: 0; border-block: var(--face-edge) solid transparent; background-clip: padding-box;
@@ -75,11 +75,12 @@
   font-weight: 500; font-size: var(--control-font); font-variant-numeric: tabular-nums;
   transition: background-color var(--mm-motion-press), color var(--mm-motion-press);
 }
-.catalog-tools > button:is(:hover, [aria-expanded=true], [data-active]) {
+:is(.catalog-tools, .catalog-sort) > button:is(:hover, [aria-expanded=true], [data-active]) {
   color: var(--mm-ink); background-color: var(--mm-surface-3);
 }
 .catalog-tools .filter-count {
-  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding-inline: 5px;
+  position: absolute; inset-block-start: -4px; inset-inline-end: -3px;
+  display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding-inline: 4px;
   border-radius: 999px; background: var(--mm-ink); color: var(--mm-canvas);
   font-size: 11px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums;
 }
@@ -627,6 +628,7 @@ dialog.catalog-filter-modal[open] {
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
 }
 .catalog-heading { justify-content: start; margin-block: var(--mm-space-xs); }
+.catalog-heading > .mm-icon-button { margin-inline-start: calc(-1 * var(--mm-space-md)); }
 .catalog-heading h1 { min-width: 0; overflow-wrap: anywhere; }
 .folder-path, .folder-path span { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .folder-path { margin-block: -10px 12px; flex-wrap: wrap; font-size: .875rem; }
@@ -647,9 +649,14 @@ dialog.catalog-filter-modal[open] {
 .discovery-more:hover { color: var(--mm-ink); }
 .discovery-view > button.secondary { min-height: var(--control-height); padding: var(--mm-space-xs) var(--mm-space-md); }
 .library-drawer button[aria-current=page] { background: var(--mm-surface-3); }
-.catalog-tools { min-width: 0; min-height: var(--control-height); margin-block: var(--mm-space-xs) var(--mm-space-sm); font-size: 14px; }
-.catalog-tools > span { flex: 1 1 auto; color: var(--color-secondary-ink); font-variant-numeric: tabular-nums; min-width: 0; }
-.catalog-tools > button[aria-pressed=false] .icon { transform: rotate(180deg); }
+.catalog-tools { justify-content: end; min-width: 0; min-height: var(--control-height); margin-block: var(--mm-space-xs) var(--mm-space-sm); }
+.catalog-summary, .catalog-sort { display: flex; align-items: center; gap: var(--mm-space-sm); min-width: 0; }
+.catalog-summary { margin-inline-end: auto; font-size: 14px; color: var(--color-secondary-ink); font-variant-numeric: tabular-nums; }
+.catalog-summary > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.catalog-summary button { display: inline-flex; flex: none; align-items: center; gap: var(--mm-space-xs); padding-inline: var(--mm-space-sm); }
+.catalog-heading .catalog-summary { max-width: calc(100% - var(--tap-target) - 5em); margin-inline: auto 0; font-size: 12px; }
+.catalog-heading:has(.catalog-summary) h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.catalog-sort > button[aria-pressed=false] .icon { scale: 1 -1; }
 .catalog-tools .choice-trigger { font-size: 14px; }
 .catalog-grid { display: grid; gap: var(--grid-gap); grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); scroll-margin-block-start: 120px; }
 .catalog-grid > div { min-width: 0; content-visibility: auto; overflow-clip-margin: 12px; contain-intrinsic-block-size: auto 260px; }
@@ -807,10 +814,11 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   .home-strip[data-shape=square], .home-strip[data-view=tiles] { --basis: 42vw; }
   .card-caption { font-size: 14px; }
   .home-row h2 { font-size: 18px; }
-  .catalog-tools { font-size: 12px; gap: 4px; }
-  .catalog-tools > button { padding-inline: 8px; }
-  .catalog-tools .choice-trigger { padding-inline: 6px; max-width: 30vw; }
-  .catalog-tools > span { max-height: 40px; overflow: auto; }
+  .catalog-tools, .catalog-sort { gap: var(--mm-space-xs); }
+  .catalog-sort { margin-inline-end: auto; }
+  :is(.catalog-tools, .catalog-sort) > button { padding-inline: 6px; }
+  .catalog-tools .choice-trigger { padding-inline: 10px; gap: 6px; }
+  .catalog-tools .choice-trigger svg { flex: none; }
   dialog.modal.home-settings { width: 100%; max-height: min(94dvh, var(--visible-height, 100dvh)); padding-inline: var(--mm-space-lg); }
 }
 

@@ -7,7 +7,7 @@ import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
 import { useShellActions } from './shell-bar';
 import { SearchSources, SearchTypeFilter } from './search-sources';
 import { downloadChannel, type DownloadItem } from './offline-media';
-import { mediaGrid } from '@mediamanager/design-tokens';
+import { breakpoints, mediaGrid } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardKind, SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -16,7 +16,7 @@ import { CatalogTabs } from './catalog-rail';
 import { Icon } from './icon';
 import { Modal, useModal, usePullDown } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
-import { LibraryHeading } from './library-heading';
+import { IconButton, LibraryHeading } from './library-heading';
 import { LibrarySearchFields } from './library-search';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
@@ -183,18 +183,27 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     ...(stored?.key === offlineKey ? stored.items : []).map(item => ({ key: JSON.stringify([item.slotId, item.itemId, item.versionId]),
       group: 'videos' as const, title: item.title, open: () => actions.offline?.open(item) }))].filter(item =>
       included.includes(item.group) && item.title.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
-  const singular = pages.single;
+  const loading = pages.pending.length > 0;
+  const compact = dimensions.width < breakpoints.medium;
   const firstKind = pages.entries[0]?.card.kind;
   const mixedResults = search && !activeGroup && pages.entries.some(entry => resultShape(entry.card.kind) !== resultShape(firstKind));
   const shape = search ? resultShape(activeGroup ?? firstKind) :
     style ?? (tab === 'episodes' || tab === 'upcoming' || tab === 'videos' || tab === 'photos' ? 'landscape' : first?.defaultViewShape ?? 'poster');
-  const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && dimensions.height > 500 &&
-    !!singular?.alphabet && ((singular.total ?? 0) > 30 || !!letter);
+  // Keep the index mounted while its own request replaces the current page.
+  const [lastIndex, rememberIndex] = useState<{ tab: typeof tab; mode: 'filter' | 'jump' }>();
+  const mode = (pages.single?.total ?? 0) > 30 || letter ? pages.single?.alphabet : undefined;
+  const index = loading && lastIndex?.tab === tab ? lastIndex?.mode : mode;
+  const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && !!index;
+  useLayoutEffect(() => {
+    if (!loading) rememberIndex(mode ? { tab, mode } : undefined);
+  }, [loading, tab, mode]);
+  // Only the desktop gutter has room for a rail outside the cards and toolbar.
+  const indexRail = indexVisible && !sheet && dimensions.width >= breakpoints.expanded &&
+    dimensions.height > alphabet.length * 24 + 120 && popup !== 'alphabet';
   const geometry = mediaGrid(dimensions.width, shape === 'banner' || shape === 'list' ? 'landscape' : shape,
-    { pinned, adjust: size, indexRail: indexVisible && !sheet && dimensions.height > alphabet.length * 24 + 120 ? 32 : 0 });
+    { pinned, adjust: size });
   const columns = mixedResults ? Math.max(2, mediaGrid(dimensions.width, 'landscape', { pinned }).columns + (dimensions.width >= 600 ? 1 : 0)) :
     shape === 'list' ? 1 : geometry.columns;
-  const loading = pages.pending.length > 0;
   const canFilter = tab && ['movies', 'series', 'episodes', 'videos', 'books', 'songs', 'albums', 'music-videos', 'mixed', 'audiobooks'].includes(tab);
   const film = !!tab && ['movies', 'episodes', 'videos', 'music-videos', 'mixed'].includes(tab);
   const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const) : route.title ?? first?.name;
@@ -261,16 +270,25 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       else actions.openCard(entry, action, trigger);
     } };
   const pickLetter = (value: string) => {
-    jump(value); open(undefined); items.current?.scrollIntoView({ block: 'start' });
+    jump(value); open(undefined);
+    if (indexRail) items.current?.scrollIntoView({ block: 'start' });
   };
+  const count = loading && !pages.entries.length ? t('library:loading') : t('catalog:shown', { count: pages.entries.length });
+  const summary = !search && <div className="catalog-summary">
+    <span title={count}>{count}</span>
+    {letter && index === 'filter' && <button className="secondary" aria-label={t('catalog:clear') + ' ' + letter}
+      onClick={() => { indexButton.current?.focus({ preventScroll: true }); jump(undefined); }}>
+      {letter}<Icon name="close" size={16} /></button>}
+  </div>;
   return <section className="catalog-view">
     {photo && <PhotoLightbox feed={catalogPhotos(actions.source.home, pages)} first={photo} close={(key, index) => {
       viewPhoto(undefined); restoreThumbnail(items.current, key, index);
     }} />}
     <div className="catalog-heading" data-search={search || undefined}>
-      <button onClick={back} aria-label={t('library:musicBack')}><Icon name={sheet && route.type === 'category' ? 'down' : 'back'} /></button>
-      <h1 dir="auto">{title}</h1>
+      <IconButton icon="back" label={t('library:musicBack')} onClick={back} />
+      <h1 dir="auto" title={title}>{title}</h1>
       {sheet && route.type === 'category' && <CategoryScope route={route} home={home} change={sheet} />}
+      {compact && summary}
       {search && <form className="catalog-search" role="search" onSubmit={event => {
         event.preventDefault(); if (!composing.current) submit(draft);
       }}>
@@ -310,8 +328,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         }}>{sheet && route.type === 'category' && value === route.kind ? t('catalog:all') : t(`catalog:${value}` as const)}</button>)}
       </CatalogTabs>}
       <div className="catalog-tools">
-        <span>{t('catalog:shown', { count: pages.entries.length })}</span>
-        {tab !== 'suggestions' && tab !== 'upcoming' && <>
+        {!compact && summary}
+        {tab !== 'suggestions' && tab !== 'upcoming' && <div className="catalog-sort">
           <ChoiceMenu<SourceLibrarySort> label={t('catalog:sort')} hideLabel value={pages.mixed ? 'random' : sort}
             choices={(['title', 'date-added', 'release', 'year', 'rating', 'recent', 'duration', 'random'] as const)
               .map(value => ({ value, label: t(`catalog:${value === 'release' ? releaseLabel : value}` as const), disabled: value === 'random' && (loading || !pages.entries.length) }))}
@@ -320,28 +338,31 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
               if (pages.mixed) pages.shuffle();
               order(value); jump(undefined);
             }} />
-          {!pages.mixed && <button aria-label={t('catalog:descending')} aria-pressed={descending} onClick={() => { order(sort, !descending); jump(undefined); }}>
-            <Icon name="down" size={18} /></button>}
-        </>}
-        {canFilter && <button aria-label={t('catalog:filter')} data-active={Object.values(filters).some(value => value !== undefined) || undefined} onClick={() => open('filters')}>
+          {!pages.mixed && <button aria-label={t('catalog:descending')} title={t('catalog:order')} aria-pressed={descending}
+            onClick={() => { order(sort, !descending); jump(undefined); }}><Icon name="sort-descending" size={18} /></button>}
+        </div>}
+        {indexVisible && !indexRail && <button ref={indexButton} title={t('catalog:alphabet')} aria-haspopup="dialog"
+          aria-expanded={popup === 'alphabet'} onClick={() => open('alphabet')}>A–Z</button>}
+        {canFilter && <button aria-label={t('catalog:filter')} title={t('catalog:filter')} data-active={Object.values(filters).some(value => value !== undefined) || undefined} onClick={() => open('filters')}>
           <Icon name="filter" size={17} />{Object.values(filters).filter(value => value !== undefined).length > 0 &&
             <span className="filter-count">{Object.values(filters).filter(value => value !== undefined).length}</span>}</button>}
-        <button ref={viewButton} aria-haspopup="dialog" aria-expanded={popup === 'view'} aria-label={t('catalog:view')} onClick={() => open('view')}><Icon name="grid" size={17} /></button>
-        {indexVisible && !geometry.indexRail && <button ref={indexButton} aria-haspopup="dialog" aria-expanded={popup === 'alphabet'} onClick={() => open('alphabet')}>A–Z</button>}
+        <button ref={viewButton} aria-haspopup="dialog" aria-expanded={popup === 'view'} aria-label={t('catalog:view')}
+          title={t('catalog:view')} onClick={() => open('view')}><Icon name="grid" size={17} /></button>
       </div>
-      {letter && singular?.alphabet === 'filter' && <button className="secondary" onClick={() => jump(undefined)}>{letter}<Icon name="close" /></button>}
-      {indexVisible && !!geometry.indexRail && <nav className="catalog-alphabet" aria-label={t('catalog:alphabet')}>
-        {alphabet.map(value => <button key={value} aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>)}
+      {indexRail && <nav className="catalog-alphabet" aria-label={t('catalog:alphabet')}>
+        {alphabet.map(value => <button key={value} ref={letter === value ? indexButton : undefined}
+          aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>)}
       </nav>}
     </>}
     {pages.previous.length > 0 && <button className="secondary" onClick={() => { rememberAnchor(); pages.loadPrevious(); }}>{t('home:previous')}</button>}
     {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" aria-busy={loading} ref={items} style={{
-      '--columns': columns, '--user-cards-size-adjust': size, paddingInlineEnd: geometry.indexRail,
+      '--columns': columns, '--user-cards-size-adjust': size,
     } as CSSProperties}>
       {pages.entries.map(entry => <div data-card={cardKey(entry)} key={cardKey(entry)}>
         <CardButton actions={cardActions} entry={entry} shape={mixedResults ? resultShape(entry.card.kind) : shape}
           search={search} mixedResults={mixedResults} /></div>)}
-      {pages.pending.map(target => <div className="skeleton-card media-card" key={target.id} data-shape={shape} aria-hidden="true">
+      {Array.from({ length: loading ? pages.entries.length ? 1 : columns : 0 }, (_, i) =>
+        <div className="skeleton-card media-card" key={'loading-' + i} data-shape={shape} aria-hidden="true">
         <div className="card-art" /></div>)}
     </div>}
     {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: home.sourceName(slot) })} <button onClick={actions.refresh}>{t('common:retry')}</button></p>)}
