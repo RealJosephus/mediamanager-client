@@ -179,12 +179,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   background-color: color-mix(in srgb, var(--mm-ink) 5%, var(--mm-surface-modal));
   --season-ep-hover: color-mix(in srgb, var(--mm-ink) 12%, var(--mm-surface-modal));
 }
-.season-episode-item:is(:hover:enabled, :focus-visible) {
+.season-episode-item:hover:enabled {
   background-color: var(--season-ep-hover, var(--mm-surface-3));
-}
-.season-episode-item:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 26%, transparent);
 }
 .season-episode-item[aria-current="true"] {
   background-color: color-mix(in srgb, var(--mm-ink) 13%, var(--mm-surface-2));

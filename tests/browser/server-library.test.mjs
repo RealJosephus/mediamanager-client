@@ -3262,8 +3262,9 @@ test('restores a filtered home, browses the selected library and renews an expir
   }), 'The thumbnail fills the leading edge and leaves space for the title');
   assert.ok(await menuItem.evaluate(node => {
     const style = getComputedStyle(node);
-    return style.outlineStyle === 'solid' && parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) <= 0;
-  }), 'The first menu action keeps its focus ring inside the scrolling body');
+    return style.outlineStyle === 'solid' && style.color !== getComputedStyle(node.parentElement).color &&
+      parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) <= 0;
+  }), 'The focused action inverts inside the scrolling body');
   await pressPad(1);
   assert.equal(await track.locator('.card-link:focus').count(), 1);
   await page.mouse.move(10, 10);
@@ -3374,7 +3375,18 @@ test('restores a filtered home, browses the selected library and renews an expir
     }) && node.scrollWidth <= node.clientWidth &&
       buttons.length === 3 && buttons.every(button => button.top === buttons[0].top && button.height >= 44);
   }));
-  await filters.getByRole('button', { name: 'Watch status All' }).press('Tab');
+  const watchStatus = filters.getByRole('button', { name: 'Watch status All' });
+  await watchStatus.press('Enter');
+  const statuses = page.getByRole('listbox', { name: 'Watch status' });
+  await statuses.getByRole('option', { name: 'All', exact: true }).press('ArrowDown');
+  assert.equal(await statuses.getByRole('option', { selected: true }).innerText(), 'All');
+  assert.ok(await statuses.getByRole('option', { name: 'Played', exact: true }).evaluate(node => {
+    const style = getComputedStyle(node);
+    const primary = getComputedStyle(document.querySelector('.catalog-filter-footer .primary'));
+    return node.matches(':focus-visible') && style.color === primary.color && style.backgroundColor === primary.backgroundColor;
+  }), 'Keyboard focus follows the highlighted row without changing the saved selection');
+  await page.keyboard.press('Escape');
+  await watchStatus.press('Tab');
   const favorite = filters.getByRole('switch', { name: 'Favorites', exact: true });
   assert.ok(await favorite.evaluate(node => node.matches(':focus-visible') && getComputedStyle(node).outlineStyle === 'none' &&
     getComputedStyle(node.querySelector('.switch-track')).outlineStyle === 'solid'));

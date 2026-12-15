@@ -130,9 +130,8 @@
   min-height: var(--control-height); font-size: 14px; line-height: 1.35;
   padding: 6px 10px; border-radius: 8px; font-variant-numeric: tabular-nums;
 }
-.choice-panel[open][data-player] .choice-list button[aria-selected=true] { color: var(--mm-ink); font-weight: 600; background: var(--mm-surface-2); }
-.choice-panel[open][data-player] .choice-list button:is(:hover:enabled,:focus-visible) { background: var(--mm-surface-3); }
-.choice-panel[data-player] .choice-option-sub { color: var(--mm-ink-secondary); }
+.choice-panel[data-player] .choice-list button[aria-selected=true] { font-weight: 600; }
+.choice-panel[data-player] .choice-list button[aria-selected=true]:where(:not(:hover, :focus)) { background: var(--mm-surface-2); }
 .choice-panel[data-player] .choice-list button > svg { flex: none; }
 @media (pointer: coarse) {
   .choice-panel[open][data-player=submenu] .choice-list button { min-height: 48px; }

@@ -459,7 +459,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   color: var(--mm-status-err-fg);
 }
 .choice-panel[data-sheet=true] .choice-list button { min-height: 48px; }
-.choice-panel .choice-list button:focus { outline-offset: -2px; background: var(--mm-surface-3); }
+.choice-panel .choice-list button:focus { background: var(--mm-surface-3); }
 .choice-panel footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: var(--mm-space-sm); padding: var(--menu-padding) var(--menu-inset); }
 .choice-panel footer .primary { color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); }
 
@@ -507,10 +507,6 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   min-height: var(--tap-target);
   font-size: 14px;
 }
-:is(.anchored-popover-item, .mm-scope-item):is(:focus-visible, [data-gamepad] :focus) {
-  background: var(--mm-surface-3);
-  outline: 2px solid var(--mm-focus-ring); outline-offset: -2px;
-}
 @media (hover: hover) {
   :where(html:not([data-gamepad])) :is(.anchored-popover-item, .mm-scope-item, .choice-list button):hover:enabled:not(:where(dialog:has(:focus-visible) :not(:focus))) {
     background: var(--mm-surface-3);
@@ -523,6 +519,22 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 }
 .anchored-popover-item[data-danger="true"] {
   color: var(--mm-status-err-fg);
+}
+
+/* The check stays with the selection as keyboard focus moves between rows. */
+:is(.choice-panel .choice-list button, .anchored-popover-item, .mm-scope-item):enabled:is(:focus-visible, [data-gamepad] :focus) {
+  color: var(--mm-btn-primary-fg);
+  background: var(--mm-btn-primary-bg);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+}
+:is(.choice-list button, .anchored-popover-item)[data-danger=true]:enabled:is(:focus-visible, [data-gamepad] :focus) {
+  color: var(--mm-status-err-bg);
+  background: var(--mm-status-err-fg);
+}
+:is(.choice-list button, .anchored-popover-item, .mm-scope-item):is(:focus-visible, [data-gamepad] :focus)
+  :is(.source-number, .choice-option-sub, .mm-scope-item-sub, .mm-scope-check, .season-ep-code) {
+  color: inherit;
 }
 
 @media (max-height: 320px) { :is(.choice-panel, .anchored-popover)[data-sheet=true] .choice-heading { display: none; } }
