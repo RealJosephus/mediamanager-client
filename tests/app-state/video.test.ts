@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
 import { accountChoices, sourceBadge, sourceLabels, sourceNames } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
-import { describeTrack, displayTrack, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import { describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTitles } from '../../packages/app-state/src/video.ts';
+
+test('only identical episode identifiers disappear beside the localized episode number', () => {
+  const episode = { seasonNumber: 1, episodeNumber: 7 };
+  const title = (title: string) => episodeTitle({ ...episode, title }, '第 7 集', '第 1 季 第 7 集');
+  assert.equal(title('S01E07'), '');
+  assert.equal(title('第1季 第7集'), '');
+  assert.equal(title('第7集'), '');
+  assert.equal(title('S01E07 · Winter'), 'S01E07 · Winter');
+  assert.equal(title('S02E07'), 'S02E07');
+  assert.equal(episodeTitle({ title: 'S01E07' }), 'S01E07');
+});
 
 test('playback recovery keeps plain identities and only offers a declared server transcode', () => {
   for (const id of ['cut_1', 'slot-2', 'bitrate:720000']) assert.equal(diagnosticId(id), id);

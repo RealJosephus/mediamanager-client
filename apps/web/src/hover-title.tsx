@@ -1,0 +1,39 @@
+import { useLayoutEffect, useState } from 'react';
+import { useDevicePreferences } from './device-preferences';
+
+// Only observe the title under the pointer, even on a large library shelf.
+export function HoverTitle({ as: Tag = 'bdi', className, children }: { as?: 'h1' | 'bdi' | 'small'; className?: string; children: string }) {
+  const [viewport, setViewport] = useState<HTMLElement>();
+  const { reduced } = useDevicePreferences();
+  useLayoutEffect(() => {
+    if (!viewport) return;
+    const track = viewport.firstElementChild as HTMLElement;
+    const measure = () => {
+      const width = track.getBoundingClientRect().width;
+      const clipped = width > viewport.getBoundingClientRect().width;
+      if (clipped && !reduced) {
+        track.dataset.repeat = children;
+        track.style.animationDuration = (width / 36 + 1) + 's';
+      } else {
+        delete track.dataset.repeat;
+        track.style.removeProperty('animation-duration');
+      }
+      if (clipped && reduced) viewport.title = children;
+      else viewport.removeAttribute('title');
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    measure();
+    return () => {
+      observer.disconnect();
+      delete track.dataset.repeat;
+      track.style.removeProperty('animation-duration');
+      viewport.removeAttribute('title');
+    };
+  }, [viewport, children, reduced]);
+  return <Tag className={className ? 'hover-title ' + className : 'hover-title'} dir="auto"
+    onPointerEnter={event => { if (event.pointerType === 'mouse') setViewport(event.currentTarget); }}
+    onPointerLeave={() => setViewport(undefined)} onPointerCancel={() => setViewport(undefined)}>
+    <span>{children}</span>
+  </Tag>;
+}

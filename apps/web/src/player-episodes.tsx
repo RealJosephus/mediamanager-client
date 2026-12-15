@@ -1,4 +1,4 @@
-import type { EpisodeContext } from '@mediamanager/app-state/video';
+import { episodeTitle, type EpisodeContext } from '@mediamanager/app-state/video';
 import type { SourceSeasonEntry } from '@mediamanager/plugin-sdk';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -8,6 +8,7 @@ import { PlayerIcon, Icon } from './icon';
 import type { LibraryEpisode, LibraryMovie, openLibrarySource } from './library-source';
 import { bindRailDrag } from './catalog-rail';
 import { CardFlag } from './card-flag';
+import { HoverTitle } from './hover-title';
 
 type Props = {
   current: LibraryMovie;
@@ -27,7 +28,7 @@ function EpisodePlay({ item, name, busy, play, showTime = true }: {
   return <button className="episode-still" aria-label={t('common:play') + ' · ' + name} disabled={busy || item.missing} onClick={play}>
     {image && !failed && <img src={image} alt="" draggable={false} decoding="async" loading="lazy"
       referrerPolicy="no-referrer" onError={() => setFailed(true)} />}
-    {!item.missing && <span className="episode-play"><PlayerIcon name="play" size={18} /></span>}
+    {!item.missing && <span className="episode-play play-disc"><Icon name="play" size={16} /></span>}
     {showTime && item.duration > 0 && <time>{formatPlaybackTime(item.duration)}</time>}
     {item.position > 0 && item.duration > 0 && <span className="episode-progress"
       style={{ width: Math.min(100, 100 * item.position / item.duration) + '%' }} />}
@@ -83,15 +84,20 @@ function EpisodeRow({ item, playing, busy, spoilerBlur, play, details }: {
   details(trigger: HTMLButtonElement): void;
 }) {
   const t = useMessages();
-  const name = [episodeName(t, item), !item.spoilerHidden && item.title].filter(Boolean).join(' · ') || item.title;
+  const code = episodeName(t, item);
+  const title = item.spoilerHidden ? '' : episodeTitle(item, code, episodeName(t, item, true));
+  const name = [code, title].filter(Boolean).join(' · ') || item.title;
+  const overview = item.spoilerHidden ? '' : item.overview?.trim();
+  const split = code && title && !item.missing && !overview;
   return <li aria-current={playing || undefined}>
     <EpisodePlay item={item} name={name} busy={busy} play={play} />
     <button className="episode-text" aria-label={t('home:details') + ' · ' + name}
       onClick={event => details(event.currentTarget)}>
-      <strong><bdi>{name}</bdi>{item.played && <Icon name="check" size={15} />}</strong>
-      {item.missing ? <small>{t('library:missing')}</small> : !item.spoilerHidden && item.overview &&
+      {split && <small><bdi>{code}</bdi></small>}
+      <strong><HoverTitle>{split ? title : name}</HoverTitle>{item.played && <Icon name="check" size={15} />}</strong>
+      {item.missing ? <small>{t('library:missing')}</small> : overview &&
         <span dir="auto" className="episode-synopsis" data-spoiler-blurred={spoilerBlur && !item.played || undefined}>
-          {item.overview}</span>}
+          {overview}</span>}
     </button>
   </li>;
 }

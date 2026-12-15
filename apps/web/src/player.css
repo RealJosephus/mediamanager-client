@@ -25,6 +25,21 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .icon { display: block; flex: none; }
 [dir=rtl] .icon.directional { transform: scaleX(-1); }
 .time, time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hover-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hover-title > span { pointer-events: none; }
+.hover-title:has(> [data-repeat]) {
+  mask-image: linear-gradient(to right, transparent, black 5px, black calc(100% - 5px), transparent);
+}
+.hover-title > [data-repeat] {
+  display: block; position: relative; width: max-content;
+  animation: title-scroll linear .35s infinite;
+}
+.hover-title > [data-repeat]::after {
+  content: attr(data-repeat) / ""; position: absolute; inset-inline-start: calc(100% + 36px);
+}
+.hover-title:dir(rtl) > [data-repeat] { animation-name: title-scroll-rtl; }
+@keyframes title-scroll { to { transform: translateX(calc(-100% - 36px)); } }
+@keyframes title-scroll-rtl { to { transform: translateX(calc(100% + 36px)); } }
 .app {
   min-height: 100dvh;
   padding: 0 calc(var(--gutter) + var(--side-right)) max(env(safe-area-inset-bottom), 24px) calc(var(--gutter) + var(--side-left));

@@ -88,6 +88,16 @@ export function useVideoPreferences(store: PreferenceStore | null | undefined, t
 }
 export const deviceVideoOptions = ['cinema', 'poster', 'showFinish', 'showMedia'] as const;
 
+// Some sources substitute a padded SxxExx identifier when a title is missing.
+export function episodeTitle(item: Pick<SourceMediaCard, 'title' | 'seasonNumber' | 'episodeNumber'>, ...labels: string[]) {
+  const title = item.title.trim();
+  if (item.episodeNumber === undefined) return title;
+  const compact = title.replace(/\s/g, '');
+  const tag = /^S(\d+)E(\d+)$/i.exec(compact);
+  if (tag && Number(tag[1]) === (item.seasonNumber ?? 0) && Number(tag[2]) === item.episodeNumber) return '';
+  return labels.some(label => label.replace(/\s/g, '') === compact) ? '' : title;
+}
+
 export function remainingTime({ duration, position }: Pick<SourceMediaCard, 'duration' | 'position'>) {
   if (!Number.isFinite(duration) || !Number.isFinite(position) || position <= 0 || position >= duration) return;
   // Match the whole seconds shown by the duration and resume controls.

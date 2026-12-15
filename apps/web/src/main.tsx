@@ -1,6 +1,7 @@
 import { PlayerPanels } from './player-panels';
 import { connectWindowAppearance, useWindowAppearance } from './window-appearance';
 import { useVideoFullscreen } from './video-fullscreen';
+import { DevicePreferences } from './device-preferences';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { connectBackNavigation } from './back-navigation';
 import { connectGamepadNavigation } from './gamepad-navigation';
@@ -453,7 +454,7 @@ function PlayerApp() {
 }
 
 const themeStyles = document.createElement('style');
-themeStyles.textContent = renderDesignTokenStylesheet();
+themeStyles.textContent = renderDesignTokenStylesheet('app');
 document.head.append(themeStyles);
 
 function updateDocumentLanguage() {
@@ -477,9 +478,9 @@ const disconnectAppearance = connectWindowAppearance(mobile ? async args => {
 } : undefined);
 if (import.meta.hot) import.meta.hot.dispose(() => { disconnectBack(); disconnectGamepad(); disconnectAppearance(); });
 if (native) {
-  void import('./native-player').then(({ NativePlayerApp }) => root.render(<NativePlayerApp />));
+  void import('./native-player').then(({ NativePlayerApp }) => root.render(<DevicePreferences><NativePlayerApp /></DevicePreferences>));
 } else {
-  root.render(<PlayerApp />);
+  root.render(<DevicePreferences><PlayerApp /></DevicePreferences>);
 }
 if (!native && import.meta.env.PROD && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(error => console.error('Offline player registration failed', error));

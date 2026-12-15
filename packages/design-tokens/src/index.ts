@@ -370,6 +370,7 @@ export function buildCssVariables(polarity: ThemePolarity = 'dark'): Record<stri
     return {
       ...base,
       '--mm-canvas': colors.light.canvas,
+      '--mm-shadow-elevated': '0 16px 48px rgba(0, 0, 0, 0.16)',
       '--mm-surface-1': colors.light.surface1,
       '--mm-surface-modal': colors.light.surface1,
       '--mm-surface-2': colors.light.surface2,
@@ -464,11 +465,16 @@ export function buildCssVariables(polarity: ThemePolarity = 'dark'): Record<stri
   };
 }
 
-export function renderDesignTokenStylesheet(): string {
+export function renderDesignTokenStylesheet(motion: 'app' | 'system' = 'system'): string {
   const formatBlock = (selector: string, vars: Record<string, string>) => {
     const entries = Object.entries(vars).map(([k, v]) => `  ${k}: ${v};`).join('\n');
     return `${selector} {\n${entries}\n}`;
   };
+  const reduced = formatBlock(motion === 'app'
+    ? ':root[data-reduced-motion], :root[data-reduced-motion] :is([data-theme], [data-polarity])'
+    : ':root, [data-theme], [data-polarity]', Object.fromEntries(
+      ['press', 'card', 'card-lift', 'sheet-in', 'sheet-enter', 'sheet-out', 'sheet-exit', 'crossfade']
+        .map(name => ['--mm-motion-' + name, '80ms linear'])));
   return [
     formatBlock(':root, [data-theme="dark"], [data-polarity="dark"]', buildCssVariables('dark')),
     formatBlock('[data-theme="light"], [data-polarity="light"]', buildCssVariables('light')),
@@ -477,7 +483,7 @@ export function renderDesignTokenStylesheet(): string {
     `html[data-cjk="ja-JP"] {\n  --mm-font-sans: 'SF Pro Text', 'Inter', -apple-system, 'Hiragino Sans', 'Noto Sans CJK JP', system-ui, sans-serif;\n  --mm-font-display: 'SF Pro Display', 'Inter', -apple-system, 'Hiragino Sans', 'Noto Sans CJK JP', system-ui, sans-serif;\n  --mm-font-reader: ${readerFontStack('ja-JP')};\n}`,
     `html[data-cjk="ko-KR"] {\n  --mm-font-sans: 'SF Pro Text', 'Inter', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans CJK KR', system-ui, sans-serif;\n  --mm-font-display: 'SF Pro Display', 'Inter', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans CJK KR', system-ui, sans-serif;\n  --mm-font-reader: ${readerFontStack('ko-KR')};\n}`,
     `:root[data-spatial], [data-device="quest"] {\n  --mm-tap-target: ${chrome.spatialTarget}px;\n}`,
-    `@media (prefers-reduced-motion: reduce) {\n  :root, [data-theme], [data-polarity] {\n    --mm-motion-press: 80ms linear;\n    --mm-motion-card: 80ms linear;\n    --mm-motion-card-lift: 80ms linear;\n    --mm-motion-sheet-in: 80ms linear;\n    --mm-motion-sheet-enter: 80ms linear;\n    --mm-motion-sheet-out: 80ms linear;\n    --mm-motion-sheet-exit: 80ms linear;\n    --mm-motion-crossfade: 80ms linear;\n  }\n}`,
+    motion === 'app' ? reduced : `@media (prefers-reduced-motion: reduce) {\n${reduced}\n}`,
   ].join('\n\n');
 }
 

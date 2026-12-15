@@ -42,7 +42,7 @@ export function bindRailDrag(track: HTMLElement, vertical = false) {
     if (track.hasPointerCapture(id)) track.releasePointerCapture(id);
     const first = samples.find(sample => event.timeStamp - sample.time <= 100);
     suppress = event.type === 'pointerup';
-    if (!suppress || !first || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!suppress || !first || document.documentElement.hasAttribute('data-reduced-motion')) return;
     let velocity = (first.point - event[coordinate]) / Math.max(1, event.timeStamp - first.time);
     let previous = performance.now(), position = track[offset];
     function coast(now: number) {
@@ -149,7 +149,7 @@ export function CatalogRail({ shape, children, count }: { shape?: SourceCardShap
     const offset = Math.abs(element.scrollLeft);
     const start = direction > 0 ? Math.floor((offset + 1) / stride) : Math.ceil((offset - 1) / stride);
     element.scrollTo({ left: (start + direction * perPage) * stride * (style.direction === 'rtl' ? -1 : 1),
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      behavior: document.documentElement.hasAttribute('data-reduced-motion') ? 'instant' : 'smooth' });
   }
   return <div className="catalog-rail">
     <button hidden ref={previous} className="rail-paddle" aria-label={t('home:previous')} onClick={() => page(-1)}><Icon name="chevron-left" /></button>
