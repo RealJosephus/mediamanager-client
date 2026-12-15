@@ -42,7 +42,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   getSelectedVideoStreamId(): number;
   resize(width: number, height: number): void;
   bufferedCue: MatroskaPreviewSource['bufferedCue'];
-  getStats(): { width: number; height: number; videocodec: string; videoFrameRenderCount: bigint; videoFrameDropCount: number;
+  getStats(): { width: number; height: number; videocodec: string; audiocodec: string; videoFrameRenderCount: bigint; videoFrameDropCount: number;
     bandwidth: number; videoPacketQueueLength: number; videoEncodeFramerate: number };
   getVideoList(): Promise<{ list: VideoVariant[]; selectedIndex: number }>;
   selectVideo(index: number, smooth: boolean, waitForPresentation: boolean): Promise<void>;
@@ -531,7 +531,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           });
         },
         loadSubtitleFonts: fontLoader(() => hybrid.getVideoStreams()), statistics() {
-        return { ...surfaceStatistics(video, t('player:companionAudio')), syncErrorMs: hybrid.getSyncErrorMs(),
+        return { ...surfaceStatistics(video, t('player:companionAudio')), ...hybrid.getPlaybackPaths(), syncErrorMs: hybrid.getSyncErrorMs(),
           audioTrack: selectedAudioLabel(audioTracks) };
       }, captions: choices ?? videoCaptions(video, signal), audio: audioTracks,
         play: () => hybrid.play(selected), pause: hybrid.pause, seek: hybrid.seek, setImmersive: hybrid.setImmersive,
@@ -681,11 +681,13 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             destroy, loadSubtitleFonts: fontLoader(() => player.getStreams()), statistics() {
             const audioTrack = selectedAudioLabel(audio);
             const video = host.querySelector('video');
-            if (player.isMSE() && video) return { ...surfaceStatistics(video, serverPipeline ?? t('player:mediaSource')), audioTrack };
+            const paths = player.getPlaybackPaths?.();
+            if (player.isMSE() && video) return { ...surfaceStatistics(video, serverPipeline ?? t('player:mediaSource')), ...paths, audioTrack };
             const stats = player.getStats();
             const fallback = failure === 'first-frame-timeout' ? t('player:firstFrameTimeout') : failure;
             return { pipeline: serverPipeline ?? t('player:softwareDecoder'), fallback, audioTrack, width: stats.width, height: stats.height,
-              videoCodec: stats.videocodec, frames: Number(stats.videoFrameRenderCount), dropped: stats.videoFrameDropCount };
+              ...paths, videoCodec: stats.videocodec, audioCodec: stats.audiocodec,
+              frames: Number(stats.videoFrameRenderCount), dropped: stats.videoFrameDropCount };
           }, audio: audio.tracks.length > 1 && audio.selected() !== -1 ? audio : undefined,
             captions: engineCaptions(player, host), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
             seek: navigation.seek,

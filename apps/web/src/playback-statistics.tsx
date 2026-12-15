@@ -12,6 +12,9 @@ export interface PlaybackStatistics {
   fallback?: string;
   mediaType?: string;
   videoCodec?: string;
+  videoDecoder?: string;
+  audioDecoder?: string;
+  videoRenderer?: string;
   context?: string;
   headsetCompute?: string;
   hardwareDecoder?: string;
@@ -75,9 +78,10 @@ function PlaybackMetrics({ read, source, stream }: StatisticsProps) {
     return () => { active = false; clearTimeout(timer); };
   }, [read]);
   const rows: [string, string | number | undefined][] = stats ? [
-    [localText('player:slot'), diagnosticId(stream?.slotId)], [localText('player:mediaSourceId'), diagnosticId(stream?.mediaSourceId)],
-    [t('library:quality'), stream?.quality], [localText('player:rendition'), stream?.rendition],
     [t('player:source'), source ?? t('player:localFile')], [t('player:pipeline'), stats.pipeline],
+    [t('player:videoDecoder'), stats.videoDecoder], [t('player:audioDecoder'), stats.audioDecoder],
+    [t('player:videoRenderer'), stats.videoRenderer],
+    [t('library:quality'), stream?.quality], [localText('player:rendition'), stream?.rendition],
     [t('player:fallbackReason'), diagnosticValue('fallback', stats.fallback)], [t('player:mediaType'), stats.mediaType],
     [t('player:videoCodec'), stats.videoCodec], [t('player:gpuContext'), stats.context],
     [t('player:hardwareDecoder'), diagnosticValue('decoder', stats.hardwareDecoder)],
@@ -91,6 +95,7 @@ function PlaybackMetrics({ read, source, stream }: StatisticsProps) {
     [t('player:renderedFrames'), stats.frames], [t('player:droppedFrames'), stats.dropped], [t('player:audioTrack'), stats.audioTrack],
     [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + metric(stats.syncErrorMs, 2) })],
     ...streamMetrics(stats.streamStripStats, formatLocale),
+    [localText('player:slot'), diagnosticId(stream?.slotId)], [localText('player:mediaSourceId'), diagnosticId(stream?.mediaSourceId)],
   ] : [];
   return <div className="player-diagnostics playback-stats" aria-label={t('player:statistics')}>
     {error ? <p role="status">{t('player:stateUnavailable')}</p> : <dl>{rows.filter(([, value]) => value != null && value !== '').map(([name, value]) =>
