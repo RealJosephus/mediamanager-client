@@ -217,5 +217,11 @@
   "languages": "اللغات",
   "recentlyClosed": "المغلقة مؤخرًا",
   "restoreAll": "استعادة كل علامات التبويب ({count})",
-  "exitPrivate": "إنهاء جلسة التصفح المتخفي"
+  "exitPrivate": "إنهاء جلسة التصفح المتخفي",
+  "timeRange": "النطاق الزمني",
+  "lastFourWeeks": "آخر ٤ أسابيع",
+  "allTimeOnly": "متاح لكل الوقت فقط.",
+  "manageBySite": "محو البيانات حسب الموقع",
+  "dataCleared": "تم محو البيانات المحددة.",
+  "clearSelectionConfirm": "محو البيانات المحددة للفترة «{range}»؟"
 }

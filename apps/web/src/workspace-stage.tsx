@@ -6,10 +6,10 @@ import type { DownloadBook } from './local-reader';
 import { Icon } from './transport';
 import { Modal } from './modal';
 import { CertificatePrompt } from './certificate-prompt';
-import { AnchoredPopover, SettingSwitch } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
 import { useHostAirspace } from './host-airspace';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import type { WorkspaceAction, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
+import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
 import type { ScriptPrompt, ScriptServices } from '@mediamanager/host-core/web-scripts';
 import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
@@ -31,6 +31,53 @@ function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run:
   return actions?.map((action, index) => <button key={action.id + '-' + index} type="button" className="secondary" disabled={action.disabled}
     data-dismiss={action.id === 'panel' || undefined} aria-pressed={action.pressed} onClick={() => run(action)}>{action.copyAddress ? localText('workspace:copy') : action.download
       ? action.download.operation === 'play' ? localText('workspace:playFile') : action.download.operation === 'read' ? localText('workspace:readFile') : localText('workspace:deleteFile') : action.label}</button>);
+}
+
+type Panel = NonNullable<WorkspaceControls['panel']>;
+function ClearBrowsingData({ panel, run }: { panel: Panel; run: Execute }) {
+  const { range, ranges, limited, manage, submit, status } = panel.removal!;
+  const [hours, setHours] = useState(1);
+  const [selected, select] = useState(['history', 'cache']);
+  const allKinds = ['cookies', 'storage', 'cache'].every(kind => panel.rows.some(row => row.key === kind));
+  const options = panel.rows.filter(row => !row.key.startsWith('site-') && (!allKinds || row.key !== 'all')).map(row => {
+    const action = row.actions.find(item => !item.payload?.site && (item.payload?.hours ?? 0) === hours);
+    const disabled = !action || !!action.disabled;
+    return { ...row, disabled, detail: action ? row.detail : limited, checked: !disabled && selected.includes(row.key) };
+  });
+  const targets = panel.rows.filter(row => row.key.startsWith('site-'));
+  const history = panel.rows.find(row => row.key === 'history')?.actions.find(item => item.payload?.site);
+  const checked = options.filter(row => row.checked);
+  const choice = ranges.find(entry => entry.value === hours)!;
+  function toggle(key: string) {
+    if (selected.includes(key)) return select(selected.filter(kind => kind !== key));
+    const local = (kind: string) => kind === 'history' || kind === 'downloads';
+    const keep = (kind: string) => local(key) || local(kind) || (kind !== 'all' && key !== 'all');
+    select([...selected.filter(keep), key]);
+  }
+  return <div className="browser-data">
+    <ChoiceMenu label={range} value={hours} onChange={setHours} choices={ranges} />
+    <div className="browser-data-list">
+      {options.map(row => <button type="button" key={row.key} role="checkbox" aria-label={row.title}
+        aria-description={row.detail} aria-checked={row.checked} disabled={row.disabled} onClick={() => toggle(row.key)}>
+        <i>{row.checked && <Icon name="check" />}</i>
+        <span>{row.title}<small>{row.detail}</small></span>
+      </button>)}
+    </div>
+    <div className="browser-data-submit">
+      <span role="status">{status}</span>
+      <button type="button" className="primary" disabled={!checked.length} onClick={() => run({
+        ...submit, confirmation: choice.confirm, payload: { ...submit.payload, hours: hours || undefined, kinds: checked.map(row => row.key) },
+      })}>{submit.label}</button>
+    </div>
+    {(targets.length > 0 || history) && <details>
+      <summary>{manage}</summary>
+      {history && <div className="workspace-row"><h3>{options.find(item => item.key === 'history')?.title}</h3>
+        <Controls actions={[history]} run={run} /></div>}
+      {targets.map(row => <div key={row.key} className="workspace-row">
+        <div><h3>{row.title}</h3><p>{row.detail}</p></div><Controls actions={row.actions} run={run} />
+      </div>)}
+    </details>}
+  </div>;
 }
 
 function ScriptImport({ url, profile, finish, load, run }: {
@@ -380,7 +427,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     !chrome?.back || action.id !== chrome.back.id || action.label !== chrome.back.label);
   const commands = panel?.scriptImport && tabId && snapshot && !tab?.sleeping && !suspended
     ? owner.current?.scriptCommands?.(snapshot.activeProfileId, tabId) : undefined;
-  const panelBody = panel && (chrome?.activeSheet === 'shields' && panel.filterLists ?
+  const panelBody = panel && (chrome?.activeSheet === 'privacy' && panel.removal ?
+    <ClearBrowsingData panel={panel} key={snapshot?.activeProfileId} run={run} /> : chrome?.activeSheet === 'shields' && panel.filterLists ?
     <WorkspaceFilters panel={panel} run={run} /> : <>
     {!!commands?.length && <section className="script-commands">
       <h3>{localText('workspace:scriptCommands')}</h3>
@@ -462,9 +510,17 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
           : question.prompt.install ? localText('workspace:install') : localText('workspace:allowSession')}</button>
       </div>
     </Modal>}
-    {confirm && !question && <Modal alert title={confirm.action.confirmation ?? confirm.action.label} onCancel={() => setConfirm(undefined)}>
-      <button onClick={() => setConfirm(undefined)} autoFocus>{localText('common:cancel')}</button>
-      <button onClick={() => void accept()}>{localText('workspace:confirm')}</button>
+    {confirm && !question && <Modal alert className="workspace-confirm" title={confirm.action.confirmation ?? confirm.action.label} onCancel={() => setConfirm(undefined)}>
+      {confirm.action.id === panel?.removal?.submit.id && <ul>
+        {panel.rows.filter(row => {
+          const kinds = confirm.action.payload?.kinds;
+          return Array.isArray(kinds) && kinds.includes(row.key);
+        }).map(row => <li key={row.key}>{row.title}<small>{row.detail}</small></li>)}
+      </ul>}
+      <div>
+        <button className="secondary" onClick={() => setConfirm(undefined)} autoFocus>{localText('common:cancel')}</button>
+        <button className="primary" onClick={() => void accept()}>{confirm.action.danger ? confirm.action.label : localText('workspace:confirm')}</button>
+      </div>
     </Modal>}
     {!preferences && videoSettings}
     {!chrome && shaderTarget && <VideoShaderControls expanded key={tabId} host={owner.current?.host}

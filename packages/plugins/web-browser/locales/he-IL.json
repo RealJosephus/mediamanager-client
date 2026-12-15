@@ -217,5 +217,11 @@
   "languages": "שפות",
   "recentlyClosed": "נסגרו לאחרונה",
   "restoreAll": "שחזור כל הלשוניות ({count})",
-  "exitPrivate": "סיום גלישה בסתר"
+  "exitPrivate": "סיום גלישה בסתר",
+  "timeRange": "טווח זמן",
+  "lastFourWeeks": "4 השבועות האחרונים",
+  "allTimeOnly": "זמין רק לכל הזמנים.",
+  "manageBySite": "מחיקה לפי אתר",
+  "dataCleared": "הנתונים שנבחרו נמחקו.",
+  "clearSelectionConfirm": "למחוק את הנתונים שנבחרו בטווח ״{range}״?"
 }

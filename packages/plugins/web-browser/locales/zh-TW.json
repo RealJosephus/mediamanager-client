@@ -217,5 +217,11 @@
   "languages": "語言",
   "recentlyClosed": "最近關閉",
   "restoreAll": "還原所有分頁（{count}）",
-  "exitPrivate": "結束無痕瀏覽"
+  "exitPrivate": "結束無痕瀏覽",
+  "timeRange": "時間範圍",
+  "lastFourWeeks": "過去 4 週",
+  "allTimeOnly": "僅支援清除不限時間的資料。",
+  "manageBySite": "依網站清除",
+  "dataCleared": "已清除所選資料。",
+  "clearSelectionConfirm": "清除{range}的所選資料？"
 }

@@ -217,5 +217,11 @@
   "languages": "Sprachen",
   "recentlyClosed": "Kürzlich geschlossen",
   "restoreAll": "Alle Tabs wiederherstellen ({count})",
-  "exitPrivate": "Inkognitositzung beenden"
+  "exitPrivate": "Inkognitositzung beenden",
+  "timeRange": "Zeitraum",
+  "lastFourWeeks": "Letzte 4 Wochen",
+  "allTimeOnly": "Nur für „Gesamter Zeitraum“ verfügbar.",
+  "manageBySite": "Daten nach Website löschen",
+  "dataCleared": "Ausgewählte Daten gelöscht.",
+  "clearSelectionConfirm": "Ausgewählte Daten für „{range}“ löschen?"
 }

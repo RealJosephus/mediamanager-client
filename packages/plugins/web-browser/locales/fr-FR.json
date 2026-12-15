@@ -217,5 +217,11 @@
   "languages": "Langues",
   "recentlyClosed": "Onglets récemment fermés",
   "restoreAll": "Restaurer tous les onglets ({count})",
-  "exitPrivate": "Terminer la session privée"
+  "exitPrivate": "Terminer la session privée",
+  "timeRange": "Période",
+  "lastFourWeeks": "4 dernières semaines",
+  "allTimeOnly": "Disponible uniquement pour toutes les périodes.",
+  "manageBySite": "Effacer les données par site",
+  "dataCleared": "Données sélectionnées effacées.",
+  "clearSelectionConfirm": "Effacer les données sélectionnées pour « {range} » ?"
 }

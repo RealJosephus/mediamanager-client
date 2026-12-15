@@ -333,7 +333,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
     },
     async clearWebData(profileId, { kind, site, hours }) {
       if (!removal?.kinds.includes(kind)) throw Error('Unsupported data type');
-      if (hours !== undefined && (![1, 24, 168].includes(hours) || !removal.recent.includes(kind))) {
+      if (hours !== undefined && (![1, 24, 168, 672].includes(hours) || !removal.recent.includes(kind))) {
         throw Error('Unsupported time range');
       }
       if (site !== undefined) {

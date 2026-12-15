@@ -173,7 +173,7 @@ pub(super) fn capabilities() -> Value {
 impl Selection {
     fn validate(&self) -> Result<(), String> {
         if let Some(hours) = self.hours {
-            if self.site.is_some() || !matches!(hours, 1 | 24 | 168) {
+            if self.site.is_some() || !matches!(hours, 1 | 24 | 168 | 672) {
                 return Err("Invalid time range".into());
             }
             #[cfg(target_os = "linux")]

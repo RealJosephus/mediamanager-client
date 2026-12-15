@@ -1175,7 +1175,7 @@ export interface WebEngineController {
   readonly downloadTargets?: 'http' | 'same-origin';
   setSitePermissions(profileId: string, rules: readonly WebSitePermissions[]): Promise<void>;
   listWebDataSites(profileId: string): Promise<readonly string[]>;
-  clearWebData(profileId: string, selection: { kind: WebDataKind; site?: string; hours?: 1 | 24 | 168 }): Promise<void>;
+  clearWebData(profileId: string, selection: { kind: WebDataKind; site?: string; hours?: 1 | 24 | 168 | 672 }): Promise<void>;
   listProfiles(): Promise<readonly WebEngineProfile[]>;
   ensureProfile(profileId: string, options?: { label?: string; ephemeral?: boolean }): Promise<WebEngineProfile>;
   deleteProfile(profileId: string): Promise<void>;
@@ -1336,6 +1336,11 @@ export interface WorkspaceControls {
     title: string;
     scriptImport?: { url: string; finish: WorkspaceAction };
     bookmarkImport?: WorkspaceAction;
+    removal?: {
+      range: string; limited: string; manage: string; status?: string;
+      ranges: readonly { label: string; value: number; confirm: string }[];
+      submit: WorkspaceAction;
+    };
     filterLists?: string;
     actions: readonly WorkspaceAction[];
     forms?: readonly WorkspaceForm[];

@@ -217,5 +217,11 @@
   "languages": "언어",
   "recentlyClosed": "최근에 닫은 탭",
   "restoreAll": "모든 탭 복원({count})",
-  "exitPrivate": "시크릿 세션 종료"
+  "exitPrivate": "시크릿 세션 종료",
+  "timeRange": "기간",
+  "lastFourWeeks": "지난 4주",
+  "allTimeOnly": "전체 기간만 지원합니다.",
+  "manageBySite": "사이트별 데이터 삭제",
+  "dataCleared": "선택한 데이터를 삭제했습니다.",
+  "clearSelectionConfirm": "‘{range}’의 선택한 데이터를 삭제할까요?"
 }

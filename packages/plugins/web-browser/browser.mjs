@@ -424,6 +424,27 @@ export async function openWorkspace(_values, context) {
         show(data.name);
         if (panel === 'privacy' && engine.dataRemoval?.siteScope === 'record') sites = await engine.listWebDataSites(activeProfileId);
         break;
+      case 'clearSelection': {
+        const { kinds, hours, profileId } = data;
+        if (panel !== 'privacy' || profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
+        const policy = engine.dataRemoval;
+        if (!Array.isArray(kinds) || !kinds.length || kinds.length !== new Set(kinds).size ||
+            (hours !== undefined && ![1, 24, 168, 672].includes(hours)) ||
+            kinds.some(kind => !['history', 'downloads'].includes(kind) &&
+              (!policy?.kinds.includes(kind) || (hours && !policy.recent.includes(kind))))) {
+          throw workspaceMessage(tr('unknownAction'));
+        }
+        cleared = false;
+        const native = kinds.filter(kind => kind !== 'history' && kind !== 'downloads');
+        for (const kind of native.includes('all') ? ['all'] : native) {
+          await engine.clearWebData(profileId, { kind, hours });
+        }
+        if (kinds.includes('downloads')) await act('clearDownloads', { hours });
+        if (kinds.includes('history')) await act('clearVisits', { hours });
+        if (native.length && policy.siteScope === 'record') sites = await engine.listWebDataSites(profileId);
+        cleared = true;
+        break;
+      }
       case 'clearWebData': {
         if (panel !== 'privacy' || data.profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
         cleared = false;
@@ -715,11 +736,14 @@ export async function openWorkspace(_values, context) {
         await write('downloads', downloads);
         break;
       }
-      case 'clearDownloads':
-        for (const item of downloads) if (item.status !== 'downloading') await engine.forgetDownload(activeProfileId, item.id);
-        downloads = downloads.filter(item => item.status === 'downloading');
+      case 'clearDownloads': {
+        const since = data.hours ? Date.now() - data.hours * 3600000 : 0;
+        const remove = item => item.status !== 'downloading' && (!since || item.startedAt >= since);
+        for (const item of downloads) if (remove(item)) await engine.forgetDownload(activeProfileId, item.id);
+        downloads = downloads.filter(item => !remove(item));
         await write('downloads', downloads);
         break;
+      }
       case 'clearVisits': {
         const since = data.hours ? Date.now() - data.hours * 3600000 : 0;
         history = history.filter(item => item.visitedAt < since || (data.site && new URL(item.url).hostname !== data.site));

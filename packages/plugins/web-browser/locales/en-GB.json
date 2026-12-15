@@ -217,5 +217,11 @@
   "languages": "Languages",
   "recentlyClosed": "Recently closed",
   "restoreAll": "Restore all tabs ({count})",
-  "exitPrivate": "End incognito session"
+  "exitPrivate": "End incognito session",
+  "timeRange": "Time range",
+  "lastFourWeeks": "Last 4 weeks",
+  "allTimeOnly": "Available for “All time” only.",
+  "manageBySite": "Clear data by site",
+  "dataCleared": "Selected data cleared.",
+  "clearSelectionConfirm": "Clear the selected data for “{range}”?"
 }

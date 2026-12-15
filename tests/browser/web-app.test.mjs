@@ -3149,6 +3149,14 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.waitForFunction(() => window.operations.some(call => call.operation === 'pageTool' && call.tool === 'devtools'));
   await page.keyboard.press('Control+p');
   await page.waitForFunction(() => window.operations.some(call => call.operation === 'pageTool' && call.tool === 'print'));
+  await page.keyboard.press('Control+Shift+Delete');
+  await button('Time range Last hour').click();
+  await page.getByRole('option', { name: 'Last 4 weeks' }).click();
+  await page.getByRole('checkbox', { name: 'Browsing history', checked: true }).waitFor();
+  await button('Clear').click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
   await button('More').click();
   await button('Take screenshot').click();
   await page.locator('.page-capture img').evaluate(image => image.decode());

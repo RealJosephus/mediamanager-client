@@ -217,5 +217,11 @@
   "languages": "言語",
   "recentlyClosed": "最近閉じたタブ",
   "restoreAll": "すべてのタブを復元（{count}）",
-  "exitPrivate": "シークレット セッションを終了"
+  "exitPrivate": "シークレット セッションを終了",
+  "timeRange": "期間",
+  "lastFourWeeks": "過去 4 週間",
+  "allTimeOnly": "全期間のみ選択できます。",
+  "manageBySite": "サイト別に削除",
+  "dataCleared": "選択したデータを削除しました。",
+  "clearSelectionConfirm": "「{range}」の選択したデータを削除しますか？"
 }

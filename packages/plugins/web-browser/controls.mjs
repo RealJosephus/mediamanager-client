@@ -155,7 +155,7 @@ export function controls(state, ui) {
   const editing = panel === 'edit' || panel === 'scriptEditor';
   const actions = tab && !tab.crashed && !editing ? [section(undefined, tr('returnToPage'))] : [];
   const forms = [], rows = [];
-  let title = '', empty, scriptImport, bookmarkImport;
+  let title = '', empty, scriptImport, bookmarkImport, removal;
   if (panel === 'history' || panel === 'profiles') actions.push(section('privacy', tr('clearBrowsingData')));
   if (['context', 'profiles', 'privacy'].includes(panel)) actions.push(section('permissions', tr('sitePermissions')));
   if (panel === 'history' || panel === 'bookmarks') {
@@ -351,16 +351,23 @@ export function controls(state, ui) {
       break;
     }
     case 'privacy': {
-      title = profileTitle(ui.cleared ? tr('siteDataCleared') : tr('clearBrowsingData'));
+      title = profileTitle(tr('clearBrowsingData'));
       if (!ui.privateWindow) actions.push(section('profiles', tr('profiles')));
-      const recent = [[tr('lastHour'), { hours: 1 }], [tr('lastDay'), { hours: 24 }], [tr('lastWeek'), { hours: 168 }]];
+      const recent = [[tr('lastHour'), { hours: 1 }], [tr('lastDay'), { hours: 24 }], [tr('lastWeek'), { hours: 168 }],
+        [tr('lastFourWeeks'), { hours: 672 }]];
       const ranges = [[tr('allTime'), {}], ...recent];
+      removal = { range: tr('timeRange'), limited: tr('allTimeOnly'), manage: tr('manageBySite'),
+        status: ui.cleared ? tr('dataCleared') : undefined,
+        submit: button('clearSelection', tr('clear'), { profileId: activeProfileId }, { danger: true }),
+        ranges: [...recent, ranges[0]].map(([label, payload]) => ({ label, value: payload.hours ?? 0,
+          confirm: profileTitle(tr('clearSelectionConfirm', { range: label })) })) };
       rows.push({ key: 'history', title: tr('browsingHistory'), detail: tr('keepTabsAndBookmarks'),
         actions: [...ranges, ...(site ? [[site, { site }]] : [])].map(([label, payload]) =>
           button('clearVisits', label, payload, { confirmation: tr('removeVisitsConfirm', { range: label, profile: profileName(profile) }) })) });
       rows.push({ key: 'downloads', title: tr('downloadHistory'), detail: tr('keepFilesAndTransfers'),
-        actions: [button('clearDownloads', tr('clearList'), {}, { disabled: !downloads.some(d => d.status !== 'downloading'),
-          confirmation: tr('removeTransfersConfirm', { profile: profileName(profile) }) })] });
+        actions: ranges.map(([label, payload]) => button('clearDownloads', label, payload, {
+          disabled: !downloads.some(d => d.status !== 'downloading' && (!payload.hours || d.startedAt >= Date.now() - payload.hours * 3600000)),
+          confirmation: tr('removeTransfersConfirm', { profile: profileName(profile) }) })) });
       const labels = { all: tr('websiteData'), cookies: tr('cookies'), storage: tr('siteStorage'), cache: tr('webCache') };
       const details = { all: tr('websiteDataHint'),
         cookies: tr('signOutHint'), storage: tr('storageHint'), cache: tr('cacheHint') };
@@ -397,6 +404,6 @@ export function controls(state, ui) {
       empty = history.length ? tr('noMatchingVisits') : tr('emptyHistory');
       break;
   }
-  result.panel = { title, forms, actions, rows, empty, scriptImport, bookmarkImport };
+  result.panel = { title, forms, actions, rows, empty, scriptImport, bookmarkImport, removal };
   return result;
 }

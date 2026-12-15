@@ -217,5 +217,11 @@
   "languages": "Idiomas",
   "recentlyClosed": "Cerradas recientemente",
   "restoreAll": "Restaurar todas las pestañas ({count})",
-  "exitPrivate": "Finalizar sesión de incógnito"
+  "exitPrivate": "Finalizar sesión de incógnito",
+  "timeRange": "Intervalo",
+  "lastFourWeeks": "Últimas 4 semanas",
+  "allTimeOnly": "Solo se admite el intervalo completo.",
+  "manageBySite": "Borrar datos por sitio",
+  "dataCleared": "Se han borrado los datos seleccionados.",
+  "clearSelectionConfirm": "¿Borrar los datos seleccionados para «{range}»?"
 }

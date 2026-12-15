@@ -788,6 +788,12 @@ test('data cleanup keeps native scopes exact, retains files and never promotes u
   assert.equal(cleared[0]?.site, 'example.org');
   assert.equal(cleared[0]?.kind, 'cookies');
   assert.equal(cleared[1]?.hours, 24);
+  const submit = panel.removal!.submit;
+  await assert.rejects(session.executeAction(submit.id, { ...submit.payload, kinds: ['storage', 'cookies'], hours: 672 }));
+  assert.equal(commands.filter(command => command.operation === 'clearWebData').length, 2);
+  await session.executeAction(submit.id, { ...submit.payload, kinds: ['history', 'storage', 'cache'], hours: 672 });
+  assert.deepEqual(commands.filter(command => command.operation === 'clearWebData').slice(2)
+    .map(command => [command.kind, command.hours]), [['storage', 672], ['cache', 672]]);
   assert.ok(commands.every(c => c.operation !== 'deleteDownload' && c.operation !== 'deleteProfile'));
   await session.dispose();
 });

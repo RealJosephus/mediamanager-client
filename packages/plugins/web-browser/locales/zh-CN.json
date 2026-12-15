@@ -217,5 +217,11 @@
   "languages": "语言",
   "recentlyClosed": "最近关闭",
   "restoreAll": "恢复全部标签页（{count}）",
-  "exitPrivate": "结束无痕浏览"
+  "exitPrivate": "结束无痕浏览",
+  "timeRange": "时间范围",
+  "lastFourWeeks": "过去 4 周",
+  "allTimeOnly": "仅支持清除全部时间的数据。",
+  "manageBySite": "按网站清除",
+  "dataCleared": "已清除所选数据。",
+  "clearSelectionConfirm": "清除{range}的所选数据？"
 }

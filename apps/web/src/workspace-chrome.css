@@ -224,6 +224,16 @@
 }
 .workspace .space-sheet > header h2 { font-size: 17px; font-weight: 600; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .workspace .space-sheet > header button { margin-inline-start: -8px; background: transparent; padding-inline: var(--mm-space-sm); }
+.workspace .space-sheet > header button:focus-visible, .workspace .workspace-confirm button.secondary:focus-visible {
+  color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg); box-shadow: none;
+}
+.workspace .workspace-confirm h2 { font-size: 18px; text-wrap: balance; overflow-wrap: anywhere; }
+.workspace-confirm ul { list-style: none; padding: 0; margin: 16px 0 20px; }
+.workspace-confirm li { margin-block: 10px; font-size: 15px; }
+.workspace-confirm li small { display: block; font-size: 13px; color: var(--mm-ink-secondary); }
+.workspace .workspace-confirm > div { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.workspace .workspace-confirm > div button { min-width: 90px; min-height: 42px; }
+.workspace-confirm:has(.secondary:focus-visible) .primary { color: var(--mm-ink); background: var(--mm-surface-2); }
 .workspace .space-sheet form.bookmark-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-block: 4px; }
 .bookmark-editor label { display: grid; gap: 7px; color: var(--mm-ink-secondary); font-size: 13px; font-weight: 500; }
 .workspace .bookmark-editor input { width: 100%; color: var(--mm-ink); height: 44px; font-size: 15px; font-weight: 400; }
@@ -238,6 +248,36 @@
 .space-sheet section h3, .address-matches h3 { font-weight: 500; font-size: 14px; color: var(--mm-ink-secondary); margin: 0 0 10px; }
 .space-sheet form:not(.address-editor form) { flex-wrap: wrap; margin-block: 14px; }
 .space-sheet .workspace-row :is(h3, p) { white-space: normal; overflow-wrap: anywhere; }
+.browser-data { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-block: 4px; font-size: 15px; }
+.browser-data-list { border-block: 1px solid var(--mm-hairline); padding-block: 5px; }
+.workspace .browser-data-list button {
+  display: flex; align-items: center; justify-content: flex-start; gap: 14px; width: calc(100% + 16px);
+  min-height: 48px; text-align: start; white-space: normal; background: transparent;
+  padding: 9px 10px; margin-inline: -8px; border-radius: var(--mm-radius-md); line-height: 1.35;
+}
+.workspace .browser-data-list button:focus-visible {
+  background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); outline: none; box-shadow: none;
+}
+.browser-data-list button:focus-visible small { color: inherit; }
+.browser-data-list i { display: grid; place-items: center; width: 18px; height: 18px; flex: none;
+  border: 1.5px solid var(--mm-ink-secondary); border-radius: 5px; }
+.browser-data-list [aria-checked=true] i { border: 0; background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
+.browser-data-list [aria-checked=true]:focus-visible i { background: var(--mm-btn-primary-fg); color: var(--mm-btn-primary-bg); }
+.browser-data-list i svg { width: 16px; height: 16px; stroke-width: 2.5; }
+.browser-data-list small { display: block; color: var(--mm-ink-secondary); font-size: 13px; margin-block-start: 2px; }
+.browser-data-submit { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.browser-data-submit [role=status] { font-size: 13px; color: var(--mm-ink-secondary); }
+.workspace .browser-data-submit button { min-width: 104px; min-height: 42px; }
+.browser-data summary { display: flex; align-items: center; justify-content: space-between; padding-block: 11px; cursor: pointer; }
+.browser-data summary::after {
+  content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  margin-inline: 8px; transform: translateY(-2px) rotate(45deg);
+}
+.browser-data details[open] summary::after { transform: translateY(2px) rotate(225deg); }
+.browser-data details { border-block-start: 1px solid var(--mm-hairline); }
+@media (hover: hover) {
+  .workspace .browser-data-list button:hover:enabled:not(:focus-visible) { background: var(--mm-hairline); }
+}
 .space-options { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
 .workspace .space-sheet:is([data-anchored],[data-sheet=true]) > header h2 { font-size: 15px; }
 .workspace .space-sheet[data-sheet=true] > header { min-height: 0; padding-bottom: var(--mm-space-sm); }
