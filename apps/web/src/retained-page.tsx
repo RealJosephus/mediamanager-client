@@ -32,7 +32,26 @@ export function RetainedPage({ active, children, className }: { active: boolean;
         left: row?.querySelector<HTMLElement>('.home-strip')?.scrollLeft };
       position.current = window.scrollY;
     }
-    function scroll() { if (root?.getClientRects().length) position.current = window.scrollY; }
+    function scroll() {
+      if (!root?.getClientRects().length) return;
+      // Scrolling after the last click moves its anchor with the content.
+      if (target.current) target.current.top += position.current - window.scrollY;
+      position.current = window.scrollY;
+    }
+    function focusVisibleCard() {
+      if (!root) return false;
+      const style = getComputedStyle(root);
+      const top = parseFloat(style.getPropertyValue('--bar-height')) || 48;
+      const bottom = innerHeight - (parseFloat(style.getPropertyValue('--bottom-nav')) || 0);
+      for (const card of root.querySelectorAll<HTMLElement>('.card-link:enabled')) {
+        const rect = card.getBoundingClientRect();
+        if (rect.height && rect.top >= top && rect.top < bottom && rect.left < innerWidth && rect.right > 0) {
+          card.focus({ preventScroll: true });
+          return true;
+        }
+      }
+      return false;
+    }
     function restore() {
       const point = target.current;
       if (!root || !point || !root.getClientRects().length) return;
@@ -46,6 +65,7 @@ export function RetainedPage({ active, children, className }: { active: boolean;
         document.querySelector<HTMLElement>('.home-bar [aria-current=page], .home-bar button') ?? undefined;
       if (!node || !available(node)) return;
       observer?.disconnect();
+      if ((point.top + node.offsetHeight <= 0 || point.top >= innerHeight) && focusVisibleCard()) return;
       const strip = row && row.querySelector<HTMLElement>('.home-strip');
       if (strip && point.left !== undefined) strip.scrollLeft = point.left;
       if (node.matches('h1,h2')) node.tabIndex = -1;
@@ -58,6 +78,10 @@ export function RetainedPage({ active, children, className }: { active: boolean;
         observer = new MutationObserver(restore);
         observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-busy', 'disabled', 'hidden'] });
         restore();
+      } else if (document.activeElement === document.body && !(position.current && focusVisibleCard())) {
+        const fallback = root.querySelector<HTMLElement>('.catalog-heading button') ??
+          root.closest('.home-shell')?.querySelector<HTMLElement>('.home-bar [aria-current=page]');
+        fallback?.focus({ preventScroll: true });
       }
     } else {
       seen.current = true;

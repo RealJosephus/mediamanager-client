@@ -2337,11 +2337,12 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   assert.deepEqual(mutations, [['POST', '/UserFavoriteItems/' + episode], ['POST', '/Users/' + user + '/PlayedItems/' + episode]]);
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill('North');
-  await page.locator('.catalog-grid .card-link').filter({ hasText: 'Northbound' }).waitFor();
+  const results = page.locator('.catalog-grid:visible');
+  await results.locator('.card-link').filter({ hasText: 'Northbound' }).waitFor();
   assert.deepEqual(searches.at(-1), [null, 'Season,Episode']);
-  assert.equal(await page.locator('.catalog-grid .episode-caption').count(), 0);
+  assert.equal(await results.locator('.episode-caption').count(), 0);
   const types = page.getByRole('button', { name: /^Media type / });
-  const seasonCard = page.locator('.catalog-grid .card-link').filter({ hasText: 'Winter' });
+  const seasonCard = results.locator('.card-link').filter({ hasText: 'Winter' });
   assert.equal(await seasonCard.count(), 0);
   await types.click();
   const episodesFilter = page.getByRole('checkbox', { name: 'Episodes', exact: true });
@@ -2350,7 +2351,7 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   assert.equal(await seasonsFilter.isChecked(), false);
   await episodesFilter.click();
   await button('Apply').click();
-  await page.locator('.catalog-grid .episode-caption').waitFor();
+  await results.locator('.episode-caption').waitFor();
   assert.deepEqual(searches.at(-1), [null, 'Season']);
   await page.setViewportSize({ width: 320, height: 640 });
   await types.click();
@@ -2369,7 +2370,7 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await button('Apply').click();
   await seasonCard.waitFor();
   assert.deepEqual(searches.at(-1), ['Season', null]);
-  assert.deepEqual(await page.locator('.catalog-grid .card-caption small').allTextContents(), ['Season 1', 'Winter']);
+  assert.deepEqual(await results.locator('.card-caption small').allTextContents(), ['Season 1', 'Winter']);
   await types.click();
   await button('Select all').click();
   await button('Cancel').click();
@@ -2378,9 +2379,16 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   assert.equal(await episodesFilter.isChecked(), false);
   await button('Default').click();
   await button('Apply').click();
-  await page.locator('.catalog-grid .card-link').filter({ hasText: 'Northbound' }).waitFor();
+  await results.locator('.card-link').filter({ hasText: 'Northbound' }).waitFor();
   assert.equal(await seasonCard.count(), 0);
   assert.deepEqual(searches.at(-1), [null, 'Season,Episode']);
+  await button('Back').click();
+  await caption.waitFor();
+  assert.equal(await upcoming.getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('Control+k');
+  assert.ok(await page.getByRole('searchbox').evaluate(node => node.matches(':focus') &&
+    node.selectionStart === 0 && node.selectionEnd === node.value.length && node.value === 'North'));
+  assert.deepEqual(await page.locator('.home-bar nav [aria-current=page]').allTextContents(), ['Search']);
 });
 
 test('a folder breadcrumb returns to the selected ancestor and removes deeper pages from Back', { timeout: 60000 }, async t => {

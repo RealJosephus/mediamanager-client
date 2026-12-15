@@ -8,7 +8,7 @@ import { usePreference } from '@mediamanager/app-state/preferences';
 import { tileColumns, breakpoints, type IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeView, SourceLibraryKind, SourceLibrarySort, SourceLibraryTab } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, artwork, shapeOf, type CatalogActions } from './catalog-card';
 import { CatalogRail } from './catalog-rail';
 import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from './library-catalog';
@@ -211,7 +211,8 @@ export function LibraryHomeScreen(props: Props) {
     const pages = typeof next === 'function' ? next(previous.pages.slice(0, previous.index)) : next;
     return { pages, index: pages.length, scope: home.key };
   });
-  const catalog = useSearchLibrary(home, source.home, pages.some(route => route.type === 'search'));
+  const searchIndex = pages.findIndex(route => route.type === 'search');
+  const catalog = useSearchLibrary(home, source.home, searchIndex >= 0);
   const shell = useShellActions();
   const searchable = home.scope.slots.some(slot => slot.enabled && slot.playable && slot.capabilities.includes('search')) ||
     !!props.localItems || shell.workspaces?.some(item => item.enabled && item.manifest.mediaLinks?.length);
@@ -229,14 +230,30 @@ export function LibraryHomeScreen(props: Props) {
   const docked = canBrowse && wide && pin.value === 'true' && !props.capsule?.inStartHub;
   const root = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
-  const search = () => {
-    if (foreground && path.at(-1)?.type === 'search') {
-      const field = document.querySelector<HTMLInputElement>('.catalog-search input:not([hidden] *)');
-      field?.focus({ preventScroll: true });
-      field?.scrollIntoView({ block: 'center' });
-      return;
+  const searchRequested = useRef(false);
+  const searching = foreground && path.at(-1)?.type === 'search';
+  function focusQuery() {
+    const field = root.current?.parentElement?.querySelector<HTMLInputElement>('.catalog-search input:not([hidden] *)');
+    field?.focus({ preventScroll: true });
+    field?.select();
+    field?.scrollIntoView({ block: 'nearest' });
+  }
+  useLayoutEffect(() => {
+    if (searching && searchRequested.current) {
+      searchRequested.current = false;
+      focusQuery();
     }
-    props.onHome(); setPath([{ type: 'search' }]); showDrawer(false);
+  }, [searching]);
+  const search = () => {
+    if (searching) { focusQuery(); return; }
+    searchRequested.current = true;
+    props.onHome();
+    setPath(previous => {
+      if (!foreground || sheet) return [{ type: 'search' }];
+      const existing = previous.findIndex(route => route.type === 'search');
+      return existing < 0 ? [...previous, { type: 'search' }] : previous.slice(0, existing + 1);
+    });
+    showDrawer(false);
   };
   useEffect(() => {
     const media = matchMedia('(min-width: 1280px)');
@@ -421,7 +438,7 @@ export function LibraryHomeScreen(props: Props) {
         {props.discoveryNavigation ?? (canBrowse && <>
           <button aria-current={active && !props.capsule?.inStartHub && !path.length ? 'page' : undefined} onClick={() => { props.onHome(); setPath([]); }}>
             <Icon name="home" size={18} />{t('home:home')}</button>
-          <button aria-current={!props.capsule?.inStartHub && (!active || path.length && path[0]?.type !== 'search') ? 'page' : undefined}
+          <button aria-current={!props.capsule?.inStartHub && (!active || path.length && path.at(-1)?.type !== 'search') ? 'page' : undefined}
             ref={libraryTrigger} aria-haspopup={docked ? undefined : 'dialog'} aria-expanded={drawer || docked}
             onClick={libraryButton}><Icon name="library" size={18} />{t('home:library')}</button>
         </>)}
@@ -462,7 +479,8 @@ export function LibraryHomeScreen(props: Props) {
         home={home} actions={actions} back={pop} change={route => setPath([route])}
         visitFolder={next => setPath(previous => folderPath(previous, next))} />
         : pages.map((route, i) => <RetainedPage key={JSON.stringify([i, route])} active={foreground && i === path.length - 1}>
-        <CatalogScreen route={route} home={catalog} actions={actions} pinned={docked} foreground={foreground && !props.detailOpen && i === path.length - 1} back={pop}
+        <CatalogScreen route={route} home={searchIndex >= 0 && i >= searchIndex ? catalog : home}
+          actions={actions} pinned={docked} foreground={foreground && !props.detailOpen && i === path.length - 1} back={pop}
           visitFolder={next => {
             if (foreground && i === path.length - 1) setPath(previous => previous.at(-1) === route ? folderPath(previous, next) : previous);
           }} />
