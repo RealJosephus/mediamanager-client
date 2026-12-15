@@ -296,7 +296,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   background-color: var(--mm-surface-3); color: var(--mm-ink); font-weight: 600;
 }
 
-:is(.mm-topbar, .home-bar) button:focus-visible {
+:is(.mm-topbar, .home-bar) button:focus-visible:not(dialog *) {
   outline-offset: 2px;
 }
 
@@ -488,8 +488,9 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   font-size: 14px;
 }
 .anchored-popover-item:hover:enabled,
-.anchored-popover-item:focus-visible {
+.anchored-popover-item:is(:focus-visible, [data-gamepad] :focus) {
   background: var(--mm-surface-3);
+  outline-offset: -2px;
 }
 .anchored-popover-item[aria-current="true"],
 .anchored-popover-item[data-active="true"] {

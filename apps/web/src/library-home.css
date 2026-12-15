@@ -89,13 +89,17 @@
   border-radius: var(--control-radius); color: var(--color-secondary-ink); padding: 0 var(--control-padding); font-weight: 500; font-size: 13px; white-space: nowrap;
 }
 .home-bar > nav button::after { content: ""; position: absolute; inset: -5px 0; }
-.home-bar > nav button:is(:hover, [aria-current=page]) { color: var(--mm-ink, #fff); font-weight: 600; }
+.home-bar > nav button:is(:hover, :focus-visible, [aria-current=page]) { color: var(--mm-ink, #fff); }
 .home-bar > nav button[aria-current=page]::before { inset-block-end: -7px; width: min(68%, 28px); border-radius: 2px 2px 0 0; }
 .home-customize:hover,
 .row-arrows button:hover { color: var(--mm-ink); background: var(--mm-surface-3); }
 .profile-pill { max-width: min(210px, 23vw); }
 .profile-pill bdi { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; min-width: 0; }
 .home-body { min-width: 0; padding-inline: var(--gutter); }
+/* Keep the focused control between the sticky bar and the mobile navigation. */
+:is(.home-body, .mm-start-content) :focus:not(dialog *) {
+  scroll-margin-block: calc(var(--bar-top) + var(--bar-height, 48px) + 10px) calc(var(--bottom-nav, 0px) + var(--bar-bottom, 0px) + 10px);
+}
 .home-shell:has(.home-spotlight:first-child:not([hidden] *)):not([data-scrolled]) .home-bar::before { opacity: 1; }
 .home-shell:has(.home-spotlight:first-child:not([hidden] *)):not([data-scrolled]) .home-bar::after { opacity: 0; }
 [data-reduced-motion] .home-bar::before, [data-reduced-motion] .home-bar::after { transition: none; }
@@ -189,6 +193,11 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 [dir=rtl] .rail-track { --rail-direction: 270deg; }
 .rail-track:is([data-feather=start], [data-feather=both]) { --fade-start: var(--fade); }
 .rail-track:is([data-feather=end], [data-feather=both]) { --fade-end: var(--fade); }
+.catalog-rail .rail-track:has(:focus-visible), [data-gamepad] .catalog-rail .rail-track:focus-within {
+  -webkit-mask-image: none; mask-image: none;
+}
+.catalog-rail .rail-track :focus:not(dialog *) { outline-offset: 2px; scroll-margin-inline: var(--rail-bleed); }
+[data-gamepad] .catalog-rail .rail-paddle { visibility: hidden; }
 @media (hover: hover) {
   .catalog-rail:not(:hover):not(:has(:focus-visible)) .rail-paddle { opacity: 0; }
 }
@@ -317,15 +326,22 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   width: 116px;
 }
 .card-art img, .spotlight-art { position: absolute; width: 100%; height: 100%; inset: 0; object-fit: cover; }
-.media-card[data-menu-open] .card-art, .card-link:focus-visible .card-art { border-color: var(--mm-ink); }
+.media-card[data-menu-open] .card-art { border-color: var(--mm-ink); }
+/* Frame the picture once. Captions and their separate menu stay outside the ring. */
+:is(.card-link, .mm-discovery-card):has(> :is(.card-art, .mm-discovery-art)):is(:focus-visible, [data-gamepad] :focus) {
+  outline: none;
+}
+:is(.card-link, .mm-discovery-card):is(:focus-visible, [data-gamepad] :focus) > :is(.card-art, .mm-discovery-art) {
+  outline: 2px solid var(--mm-focus-ring); outline-offset: 2px; border-color: var(--mm-hairline);
+}
 .media-card[data-menu-open] .server-badge { opacity: 1; visibility: visible; }
 @media (hover: hover) {
   .media-card:not([data-menu-open]):hover .card-art,
   .mm-discovery-card:hover .mm-discovery-art { border-color: var(--mm-ink-secondary); }
 }
 @media (hover: hover) {
-  :root:not([data-gamepad], [data-reduced-motion]) .media-card:is(:hover, [data-menu-open]):not(.rail-track[data-dragging] *) :is(.card-art, .card-shortcuts),
-  :where(html:not([data-reduced-motion])) .mm-discovery-card:hover .mm-discovery-art { scale: 1.035; }
+  :root:not([data-gamepad], [data-reduced-motion]) .media-card:is(:hover, [data-menu-open]):not(.rail-track[data-dragging] *, :has(.card-link:focus-visible)) :is(.card-art, .card-shortcuts),
+  :where(html:not([data-gamepad], [data-reduced-motion])) .mm-discovery-card:hover:not(:focus-visible) .mm-discovery-art { scale: 1.035; }
 }
 .server-badge {
   position: absolute; display: flex; gap: 3px; font-variant-numeric: tabular-nums;
@@ -431,7 +447,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .card-actions:is(:focus-visible,[aria-expanded=true]) { color: var(--mm-ink); }
 .card-actions:is(:focus-visible,[aria-expanded=true])::before { background: var(--mm-surface-3); }
 .card-menu .anchored-popover-head {
-  justify-content: start; padding-block: 10px; margin-block-end: 2px; border-bottom: 1px solid var(--mm-hairline);
+  justify-content: start; padding-block: 10px; margin-block-end: var(--menu-padding); border-bottom: 1px solid var(--mm-hairline);
 }
 @media (pointer: fine) {
   .card-menu .mm-scope-item { min-height: 34px; font-size: 13.5px; }
@@ -488,7 +504,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   }
   [data-shape=landscape] > .card-shortcuts { aspect-ratio: 16 / 9; }
   [data-shape=square] > .card-shortcuts { aspect-ratio: 1; }
-  .media-card:not([data-menu-open]):is(:has(.card-art:hover), :has(.card-shortcuts:hover)) > .card-shortcuts {
+  :where(html:not([data-gamepad])) .media-card:not([data-menu-open]):is(:has(.card-art:hover), :has(.card-shortcuts:hover)) > .card-shortcuts {
     visibility: visible; opacity: 1; transition: scale var(--mm-motion-card-lift), visibility 0s 120ms, opacity 130ms ease 120ms;
   }
   .card-shortcuts button:not(.card-play) {
@@ -749,6 +765,7 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
     background: color-mix(in srgb, var(--mm-canvas) 97%, transparent); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); z-index: 41; gap: 0; margin: 0; }
   .home-bar > nav button { flex: 1 1 0; min-width: 0; font-size: 11px; padding: 0; flex-direction: column; gap: 3px; border-radius: 0; height: 100%; }
   .home-bar > nav button::after { content: none; }
+  .home-bar > nav button:focus { outline-offset: -3px; }
   .home-bar > nav button[aria-current=page]::before { inset-block-start: 0; inset-block-end: auto; }
   .home-strip { --basis: 152px; }
   .catalog-alphabet { bottom: calc(64px + var(--bar-bottom)); }

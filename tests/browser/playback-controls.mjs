@@ -1,3 +1,19 @@
+export function attachController() {
+  const pad = { mapping: 'standard', index: 0, connected: true, axes: [0, 0],
+    buttons: Array.from({ length: 16 }, () => ({ pressed: false })) };
+  Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] });
+  const tick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  window.pressPad = async key => {
+    if (typeof key === 'number') pad.buttons[key].pressed = true;
+    else pad.axes = key;
+    window.dispatchEvent(new Event('gamepadconnected'));
+    await tick();
+    pad.axes = [0, 0];
+    pad.buttons.forEach(button => { button.pressed = false; });
+    await tick();
+  };
+}
+
 export async function chooseTrack(group, name) {
   await group.getByRole('button', { expanded: false }).click();
   await group.getByRole('option', { name, exact: true }).click();

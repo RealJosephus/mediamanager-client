@@ -4,7 +4,7 @@ import { directionalTarget, gamepadReader, type Direction, type PadAction } from
 const controls = 'button, a[href], input:not([type=hidden]), summary, textarea, [tabindex], [contenteditable=true]';
 const modal = 'dialog[open], [aria-modal=true]:not(dialog)';
 const lists = '[role=listbox], [role=menu]';
-const grid = '.catalog-grid, .home-strip, [role=grid]';
+const grid = '.catalog-grid, .home-strip, .library-tiles, [role=grid]';
 
 function visible(node: HTMLElement) {
   return !node.closest('[inert], [hidden], [aria-hidden=true], dialog:not([open])') &&
@@ -38,16 +38,19 @@ function focus(node: HTMLElement) {
 
 function measure(node: HTMLElement) {
   const rect = node.getBoundingClientRect();
-  // Ignore the focus zoom when comparing row edges and centers.
+  // Measure the whole card, including its action area.
   const box = node.matches('.card-link') ? node.closest('.media-card')?.getBoundingClientRect() ?? rect : rect;
   return { node, left: box.left, top: box.top, width: box.width, height: box.height };
 }
 
 function move(root: HTMLElement, from: HTMLElement, direction: Direction) {
   const origin = measure(from), parent = from.closest(grid);
+  const acrossRows = (direction === 'up' || direction === 'down') && from.matches('.card-link') && from.closest('.home-row');
   const items = [...root.querySelectorAll<HTMLElement>(controls)]
     .filter(node => node !== from && !node.matches('.card-actions') && enabled(node)).map(measure);
-  const next = directionalTarget(origin, items, direction, parent ? item => item.node.closest(grid) === parent : undefined);
+  // The fixed bottom bar can be closer than the next shelf on narrow screens.
+  const next = directionalTarget(origin, items, direction, parent ? item =>
+    item.node.closest(grid) === parent || !!acrossRows && item.node.matches('.home-row .card-link') : undefined);
   if (next) focus(next.node);
 }
 
@@ -123,6 +126,9 @@ export function connectGamepadNavigation() {
   function pointer() {
     document.documentElement.removeAttribute('data-gamepad');
   }
+  function mouse(event: PointerEvent) {
+    if (event.pointerType === 'mouse' && (event.movementX || event.movementY)) pointer();
+  }
   function poll(now: number) {
     frame = 0;
     if (document.hidden || !document.hasFocus()) return;
@@ -155,6 +161,7 @@ export function connectGamepadNavigation() {
   window.addEventListener('focus', start);
   window.addEventListener('blur', reset);
   window.addEventListener('pointerdown', pointer, true);
+  window.addEventListener('pointermove', mouse, true);
   window.addEventListener('keydown', pointer, true);
   document.addEventListener('visibilitychange', visibility);
   start();
@@ -164,6 +171,7 @@ export function connectGamepadNavigation() {
     window.removeEventListener('focus', start);
     window.removeEventListener('blur', reset);
     window.removeEventListener('pointerdown', pointer, true);
+    window.removeEventListener('pointermove', mouse, true);
     window.removeEventListener('keydown', pointer, true);
     document.removeEventListener('visibilitychange', visibility);
   };

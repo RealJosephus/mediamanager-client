@@ -20,8 +20,7 @@ button { cursor: pointer; touch-action: manipulation; }
 button:disabled { cursor: not-allowed; opacity: .45; }
 [aria-busy="true"] button:disabled { cursor: wait; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--mm-focus-ring); outline-offset: 4px; }
-html[data-gamepad] body :focus { outline: 2px solid var(--mm-focus-ring); outline-offset: 4px; scroll-margin: 10px; }
-html[data-gamepad] .media-card .card-link:focus { transform: scale(1.035); position: relative; z-index: 1; }
+:where(html[data-gamepad]) :focus { outline: 2px solid var(--mm-focus-ring); outline-offset: 4px; scroll-margin: 10px; }
 html[data-gamepad] .timeline-scrubber input:focus + .timeline-band { outline: 2px solid #fff; outline-offset: 4px; }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 .icon { display: block; flex: none; }

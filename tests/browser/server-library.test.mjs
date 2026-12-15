@@ -9,7 +9,7 @@ import { chromium, firefox, webkit } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
-import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
+import { attachController, chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
 async function listen(t, server) {
   // These fixtures serve HTTP only. Keep WebSocket handshakes out of the HTTP request assertions.
@@ -3176,6 +3176,37 @@ test('restores a filtered home, browses the selected library and renews an expir
   const art = rail.locator('.card-art').first();
   const track = rail.locator('.home-strip');
   const desktop = page.viewportSize();
+  await page.evaluate(attachController);
+  const pressPad = key => page.evaluate(key => window.pressPad(key), key);
+  await page.setViewportSize({ width: 390, height: 660 });
+  await page.locator('[data-shelf=movies] .card-link').first().waitFor();
+  await track.locator('.card-link').first().focus();
+  await pressPad(15);
+  await pressPad(13);
+  assert.ok(await page.locator('[data-shelf=movies] .card-link:focus').evaluate(link =>
+    link.getBoundingClientRect().bottom < document.querySelector('.home-bar nav').getBoundingClientRect().top));
+  await pressPad(12);
+  assert.ok(await track.evaluate(strip => {
+    const card = strip.querySelector('.card-link:focus'), art = card.querySelector('.card-art');
+    const style = getComputedStyle(art), inset = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+    const box = art.getBoundingClientRect(), bounds = strip.getBoundingClientRect();
+    return getComputedStyle(card).outlineStyle === 'none' && style.outlineStyle === 'solid' &&
+      box.left - inset >= bounds.left - 1 && box.right + inset <= bounds.right + 1 &&
+      box.top - inset >= Math.max(bounds.top, document.querySelector('.home-bar').getBoundingClientRect().bottom) - 1 &&
+      box.bottom + inset < card.querySelector('.card-caption').getBoundingClientRect().top;
+  }), 'One unclipped focus ring surrounds the artwork above its caption');
+  await pressPad(2);
+  const menuItem = page.locator('.card-menu[open] .mm-scope-item:focus');
+  await menuItem.waitFor();
+  assert.ok(await menuItem.evaluate(node => {
+    const style = getComputedStyle(node);
+    return style.outlineStyle === 'solid' && parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) <= 0;
+  }), 'The first menu action keeps its focus ring inside the scrolling body');
+  await pressPad(1);
+  assert.equal(await track.locator('.card-link:focus').count(), 1);
+  await page.mouse.move(8, 8);
+  await page.mouse.move(10, 10);
+  await track.evaluate(strip => { strip.scrollLeft = 0; });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   for (const dir of ['ltr', 'rtl']) {
     await page.setViewportSize({ width: 354, height: 760 });

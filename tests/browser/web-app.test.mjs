@@ -15,7 +15,7 @@ import arabic from '../../packages/i18n/src/ar-EG/home.json' with { type: 'json'
 import arabicPlayer from '../../packages/i18n/src/ar-EG/player.json' with { type: 'json' };
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
-import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
+import { attachController, chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
 test('changes interface language offline, mirrors the live settings panel and restores the selection', async t => {
   const server = await createPlayerServer();
@@ -48,22 +48,6 @@ test('changes interface language offline, mirrors the live settings panel and re
   await page.locator('html[lang="ar-EG"][dir="rtl"] .mm-start-hub h1').filter({ hasText: arabic.welcome }).waitFor();
   assert.match(await page.locator('.mm-start-hub h1').evaluate(node => getComputedStyle(node).fontFamily), /Hiragino Sans/);
 });
-
-function attachController() {
-  const pad = { mapping: 'standard', index: 0, connected: true, axes: [0, 0],
-    buttons: Array.from({ length: 16 }, () => ({ pressed: false })) };
-  Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] });
-  const tick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  window.pressPad = async key => {
-    if (typeof key === 'number') pad.buttons[key].pressed = true;
-    else pad.axes = key;
-    window.dispatchEvent(new Event('gamepadconnected'));
-    await tick();
-    pad.axes = [0, 0];
-    pad.buttons.forEach(button => { button.pressed = false; });
-    await tick();
-  };
-}
 
 test('gamepad wakes before activation, previews mirrored seeks, and keeps focus inside the player drawer', async t => {
   const server = await createPlayerServer();
