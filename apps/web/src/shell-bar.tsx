@@ -1,7 +1,7 @@
 import { breakpoints, tileColumns, type IconName } from '@mediamanager/design-tokens';
 import type { ConnectionSlot, RegisteredPluginStatus } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
-import { createContext, useContext, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { FolioAppIcon, FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { LocalShelves } from './local-shelves';
@@ -282,17 +282,21 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
   const t = useMessages();
   const [draft, setDraft] = useState('');
   const [invalid, setInvalid] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const description = useId();
   if (!open) return null;
   function close() { setDraft(''); setInvalid(false); onClose(); }
   return (
-    <Modal title={t('home:networkUrlTitle')} onCancel={close}>
+    <Modal title={t('home:networkUrlTitle')} onCancel={close} dismissOnBackdrop>
       <form
         className="mm-stream-form"
+        noValidate
         onSubmit={event => {
           event.preventDefault();
           const parsed = parseDirectStreamUrl(draft);
           if (!parsed) {
             setInvalid(true);
+            input.current?.focus();
             return;
           }
           close();
@@ -300,25 +304,28 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
         }}
       >
         <input
+          ref={input}
           type="url"
           aria-label={t('home:networkUrlLabel')}
-          aria-description={t('home:networkUrlHint')}
+          aria-describedby={description}
+          aria-invalid={invalid || undefined}
           required
           autoComplete="off"
           spellCheck={false}
           autoFocus
           dir="ltr"
-          placeholder="https://example.com/stream.m3u8"
+          placeholder="https://example.org/live"
           value={draft}
           onChange={event => {
             setDraft(event.currentTarget.value);
             if (invalid) setInvalid(false);
           }}
         />
-        {invalid && <p role="alert" className="error">{t('home:networkUrlError')}</p>}
-        <div className="library-detail-actions">
-          <button type="submit" className="primary"><Icon name="play" size={16} />{t('home:playStream')}</button>
+        {invalid ? <p id={description} role="alert" className="error">{t('home:networkUrlError')}</p>
+          : <p id={description}>{t('home:networkUrlHint')}</p>}
+        <div className="mm-stream-actions">
           <button type="button" className="secondary" onClick={close}>{t('common:cancel')}</button>
+          <button type="submit" className="primary"><Icon name="play" size={16} />{t('home:playStream')}</button>
         </div>
       </form>
     </Modal>
@@ -631,7 +638,7 @@ export function StartHubView({
               </div>
             </div>
             {(localError ?? shell.localError) && <p role="alert" className="error mm-local-hub-error">{localError ?? shell.localError}</p>}
-            <div className="mm-local-hub-filters">
+            <div className="mm-local-hub-filters" role="group" aria-label={t('home:localFilterHint')}>
               <span className="mm-local-filter-label">{t('home:localFilterHint')}</span>
               <div className="mm-local-chip-row">
                 {localFilterTiles.map(item => (

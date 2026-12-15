@@ -283,13 +283,13 @@ test('the start bar keeps the source control still and reopens real local files 
   await start.getByRole('button', { name: 'Media library' }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Open stream URL' }).count(), 1);
   assert.equal(await start.locator('.local-shelf').count(), 0);
-  for (const width of [354, 820, 1280]) {
+  for (const width of [320, 354, 820, 1280]) {
     await page.setViewportSize({ width, height: 760 });
     const box = await brand.boundingBox();
     assert.deepEqual(box, { x: width < 640 ? 12 : 20, y: 7, width: width < 640 ? 139 : 171, height: 34 });
     assert.ok(await start.locator('.mm-bento-title').evaluateAll(nodes =>
       nodes.every(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)));
-    if (width === 354) {
+    if (width <= 354) {
       const actions = await start.locator('.mm-local-hub-actions button').evaluateAll(nodes =>
         nodes.map(node => node.getBoundingClientRect()));
       assert.equal(actions.length, 3);
@@ -301,6 +301,13 @@ test('the start bar keeps the source control still and reopens real local files 
       const tile = start.getByRole('button', { name: 'Media library' });
       const connectBox = await tile.boundingBox();
       const localBox = await start.locator('.mm-local-hub-card').boundingBox();
+      const chips = await start.locator('.mm-local-chip').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect()));
+      assert.equal(chips.length, 4);
+      assert.equal(chips[0].y, chips[1].y);
+      assert.equal(chips[2].y, chips[3].y);
+      assert.equal(chips[0].x, chips[2].x);
+      assert.ok(chips.every(box => box.height >= 44 && box.x >= localBox.x && box.right <= localBox.x + localBox.width));
       assert.ok(connectBox.height >= 64);
       assert.ok(connectBox.y + connectBox.height <= localBox.y);
       assert.equal((await tile.locator('.tile-icon-box').boundingBox()).height, 40);
@@ -576,10 +583,16 @@ test('plays an extensionless stream from the start hub while keeping its query o
   const open = page.locator('.mm-start-hub').getByRole('button', { name: 'Open stream URL' });
   await open.click();
   const input = page.getByLabel('HTTP or HTTPS stream URL');
+  await input.fill('not a URL');
+  await page.getByRole('button', { name: 'Play stream' }).click();
+  await page.getByRole('alert').waitFor();
+  assert.ok(await input.evaluate(node => node.matches(':focus[aria-invalid=true]')));
   await input.fill('https://user:pass@example.org/stream');
+  assert.equal(await input.getAttribute('aria-invalid'), null);
   await page.getByRole('button', { name: 'Play stream' }).click();
   await page.getByRole('alert').filter({ hasText: 'username' }).waitFor();
   await page.keyboard.press('Escape');
+  assert.ok(await open.evaluate(node => node === document.activeElement));
   await open.click();
   assert.equal(await input.inputValue(), '');
   await input.fill(address);
