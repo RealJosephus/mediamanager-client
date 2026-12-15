@@ -1,15 +1,15 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
+import { defaultSearchExclusions, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
 import { useShellActions } from './shell-bar';
-import { SearchSources } from './search-sources';
+import { SearchSources, SearchTypeFilter } from './search-sources';
 import { downloadChannel, type DownloadItem } from './offline-media';
 import { mediaGrid } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
+import type { SourceCardKind, SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, type CatalogActions } from './catalog-card';
 import { CatalogTabs } from './catalog-rail';
@@ -39,6 +39,16 @@ export function DiscoveryGrid({ landscape = false, children }: { landscape?: boo
     return () => observer.disconnect();
   }, [landscape]);
   return <ul ref={list} className="catalog-grid mm-discovery-grid" data-shape={landscape ? 'landscape' : 'poster'}>{children}</ul>;
+}
+
+function resultShape(kind?: SourceSearchGroup | SourceCardKind): 'landscape' | 'square' | 'poster' {
+  switch (kind) {
+    case 'episodes': case 'videos': case 'photos': case 'programs':
+    case 'episode': case 'video': case 'photo': case 'program': case 'trailer': case 'recording': return 'landscape';
+    case 'albums': case 'artists': case 'songs': case 'channels':
+    case 'album': case 'artist': case 'track': case 'audiobook': case 'channel': return 'square';
+    default: return 'poster';
+  }
 }
 
 function CategoryScope({ route, home, change }: {
@@ -107,10 +117,10 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const views = routeViews(route, home), first = views[0]?.view;
   const [photo, viewPhoto] = useState<string>();
   const { tabs, tab, setTab, sort, descending, order, releaseLabel } = useCatalogOrder(route, views, home.orders);
-  const [draft, type] = useState(''), [term, commit] = useState(''), [group, choose] = useState<SourceSearchGroup>();
+  const [draft, type] = useState(''), [term, commit] = useState('');
+  const [excluded, exclude] = useState<readonly SourceSearchGroup[]>(defaultSearchExclusions);
   const [filters, filter] = useState<Filters>({});
   const [style, changeShape] = useState<SourceCardShape>();
-  const shape = style ?? (tab === 'episodes' || tab === 'videos' || tab === 'photos' ? 'landscape' : first?.defaultViewShape ?? 'poster');
   const [size, resize] = useState<-1 | 0 | 1>(0), [letter, jump] = useState<string>();
   const viewButton = useRef<HTMLButtonElement>(null), indexButton = useRef<HTMLButtonElement>(null);
   const [popup, open] = useState<'view' | 'filters' | 'alphabet'>();
@@ -130,13 +140,25 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const invalidLink = link && !direct.length;
   const local = search && scope.selected.includes(localSearchId);
   const libraryAccounts = search ? home.accounts.filter(a => scope.selected.includes(a.slot.slotId)) : home.accounts;
-  const groups = [...new Set(libraryAccounts.flatMap(a => a.model.search?.groups ?? []))];
+  const available = [...new Set(libraryAccounts.flatMap(a => a.model.search?.groups ?? []))];
   if (local) for (const kind of ['videos', 'songs', 'books', 'photos'] as const) {
-    if (!groups.includes(kind) && (actions.localItems?.some(item => item.group === kind) || kind === 'videos' && actions.offline)) groups.push(kind);
+    if (!available.includes(kind) && (actions.localItems?.some(item => item.group === kind) || kind === 'videos' && actions.offline)) available.push(kind);
   }
-  const activeGroup = group && groups.includes(group) ? group : undefined;
+  // A background library refresh temporarily removes the models. Keep the same filter and draft mounted.
+  const sourcesKey = JSON.stringify(scope.selected);
+  const refreshing = search && home.pending.some(slot => scope.selected.includes(slot.slotId));
+  const [known, rememberTypes] = useState<{ sourcesKey: string; groups: SourceSearchGroup[] }>();
+  const groups = refreshing && known?.sourcesKey === sourcesKey ? known.groups : available;
+  useLayoutEffect(() => {
+    if (!search || refreshing || known?.sourcesKey === sourcesKey && known.groups.length === groups.length &&
+      known.groups.every((group, i) => group === groups[i])) return;
+    rememberTypes({ sourcesKey, groups });
+  }, [search, refreshing, sourcesKey, groups, known]);
+  const included = groups.filter(group => !excluded.includes(group));
+  const activeGroup = term && included.length === 1 && groups.length > 1 ? included[0] : undefined;
+  const excludeGroups = search && term && !activeGroup ? excluded : undefined;
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
-    text: link ? undefined : term, limit: 48, letter, sourceIds: link ? [] : search ? scope.selected : undefined }, foreground, visitFolder);
+    excludeGroups, text: link ? undefined : term, limit: 48, letter, sourceIds: link ? [] : search ? scope.selected : undefined }, foreground, visitFolder);
   const offlineKey = JSON.stringify(local && foreground ? actions.offline?.slots ?? [] : []);
   const [stored, setStored] = useState<{ key: string; items: DownloadItem[]; failed: string[] }>();
   const [attempt, retryLocal] = useState(0);
@@ -159,18 +181,24 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const localItems = local && term && !link ? [...actions.localItems ?? [],
     ...(stored?.key === offlineKey ? stored.items : []).map(item => ({ key: JSON.stringify([item.slotId, item.itemId, item.versionId]),
       group: 'videos' as const, title: item.title, open: () => actions.offline?.open(item) }))].filter(item =>
-      (!activeGroup || activeGroup === item.group) && item.title.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
+      included.includes(item.group) && item.title.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
   const singular = pages.single;
+  const firstKind = pages.entries[0]?.card.kind;
+  const mixedResults = search && !activeGroup && pages.entries.some(entry => resultShape(entry.card.kind) !== resultShape(firstKind));
+  const shape = search ? resultShape(activeGroup ?? firstKind) :
+    style ?? (tab === 'episodes' || tab === 'upcoming' || tab === 'videos' || tab === 'photos' ? 'landscape' : first?.defaultViewShape ?? 'poster');
   const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && dimensions.height > 500 &&
     !!singular?.alphabet && ((singular.total ?? 0) > 30 || !!letter);
   const geometry = mediaGrid(dimensions.width, shape === 'banner' || shape === 'list' ? 'landscape' : shape,
     { pinned, adjust: size, indexRail: indexVisible && !sheet && dimensions.height > alphabet.length * 24 + 120 ? 32 : 0 });
-  const columns = shape === 'list' ? 1 : geometry.columns;
+  const columns = mixedResults ? Math.max(2, mediaGrid(dimensions.width, 'landscape', { pinned }).columns + (dimensions.width >= 600 ? 1 : 0)) :
+    shape === 'list' ? 1 : geometry.columns;
   const loading = pages.pending.length > 0;
   const canFilter = tab && ['movies', 'series', 'episodes', 'videos', 'books', 'songs', 'albums', 'music-videos', 'mixed', 'audiobooks'].includes(tab);
   const film = !!tab && ['movies', 'episodes', 'videos', 'music-videos', 'mixed'].includes(tab);
   const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const) : route.title ?? first?.name;
   const history = libraryAccounts.filter(account => account.model.search?.empty === 'recent');
+  const hasHistory = history.some(({ slot }) => pages.entries.some(entry => entry.slot.slotId === slot.slotId));
   useEffect(() => {
     const container = sheet && items.current?.closest<HTMLElement>('.category-scroll');
     const onResize = () => {
@@ -206,7 +234,6 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     clearTimeout(timer.current);
     const text = value.trim();
     commit(text);
-    if (!text) choose(undefined);
   }
   function update(value: string) {
     type(value); clearTimeout(timer.current);
@@ -251,6 +278,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           onCompositionEnd={event => { composing.current = false; update(event.currentTarget.value); }}
           onChange={event => update(event.target.value)} />
       </form>}
+      {search && !link && groups.length > 0 && <SearchTypeFilter groups={groups} excluded={excluded} onChange={exclude} />}
     </div>
     {!!pages.parents.length && visitFolder && <nav aria-label={t('catalog:folderPath')} className="folder-path">
       {pages.parents.map((parent, i) => <span key={i}>
@@ -269,12 +297,9 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       {localItems.length > 0 && <section><h2>{t('catalog:localFiles')}</h2><div className="local-search-results">{localItems.map(item =>
         <button key={item.key} className="secondary" onClick={item.open}><Icon name={localIcons[item.group]} /><bdi>{item.title}</bdi></button>)}</div></section>}
       {stored?.key === offlineKey && stored.failed.length > 0 && <p role="alert">{t('library:downloadError')} <button onClick={() => retryLocal(n => n + 1)}>{t('common:retry')}</button></p>}
-      {term && !link && <CatalogTabs selected={activeGroup}>
-        <button aria-pressed={!activeGroup} onClick={() => choose(undefined)}>{t('catalog:all')}</button>
-        {groups.map(key => <button key={key} aria-pressed={activeGroup === key} onClick={() => choose(key)}>{t(`catalog:${key}` as const)}</button>)}
-      </CatalogTabs>}
-      {!term && history.length > 0 && pages.entries.length > 0 && <div className="library-nav">
-        <h2>{t('catalog:recentSearch')}</h2><button className="secondary" onClick={() => void clearHistory()}>{t('catalog:clearHistory')}</button>
+      {!term && pages.entries.length > 0 && <div className="library-nav">
+        <h2>{t(hasHistory ? 'catalog:recentSearch' : 'catalog:suggestions')}</h2>
+        {hasHistory && <button className="secondary" onClick={() => void clearHistory()}>{t('catalog:clearHistory')}</button>}
       </div>}
       {failed && <p role="alert">{t('library:requestError')}</p>}
     </> : <>
@@ -312,14 +337,19 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       '--columns': columns, '--user-cards-size-adjust': size, paddingInlineEnd: geometry.indexRail,
     } as CSSProperties}>
       {pages.entries.map(entry => <div data-card={cardKey(entry)} key={cardKey(entry)}>
-        <CardButton actions={cardActions} entry={entry} shape={shape} /></div>)}
+        <CardButton actions={cardActions} entry={entry} shape={mixedResults ? resultShape(entry.card.kind) : shape}
+          search={search} mixedResults={mixedResults} /></div>)}
       {pages.pending.map(target => <div className="skeleton-card media-card" key={target.id} data-shape={shape} aria-hidden="true">
         <div className="card-art" /></div>)}
     </div>}
     {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: home.sourceName(slot) })} <button onClick={actions.refresh}>{t('common:retry')}</button></p>)}
-    {!link && !loading && !localItems.length && !pages.entries.length && !pages.failed.length && !home.pending.length && <p role="status">
-      {t(search && !scope.selected.length ? 'catalog:selectSources' : search && !groups.length && !local ? 'catalog:noSource' : search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint)
-        ? 'catalog:shortTerm' : term ? 'home:noResults' : 'home:empty')}</p>}
+    {!link && !loading && !localItems.length && !pages.entries.length && !pages.failed.length && !home.pending.length && (
+      search && scope.selected.length && (groups.length || local) ? <div className="search-empty" role="status">
+        <Icon name="search" size={32} />
+        <strong>{t(term ? 'home:noResults' : 'catalog:searchPrompt')}</strong>
+        {term && <span>{t(term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint)
+          ? 'catalog:shortTerm' : 'catalog:searchHint')}</span>}
+      </div> : <p role="status">{t(!search ? 'home:empty' : !scope.selected.length ? 'catalog:selectSources' : 'catalog:noSource')}</p>)}
     {pages.failed.map(target => <div role="alert" key={target.id} className="catalog-notice">
       {t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
       <button className="secondary" onClick={() => pages.retry(target)}>{t('common:retry')}</button>

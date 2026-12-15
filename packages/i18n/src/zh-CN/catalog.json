@@ -1,4 +1,6 @@
 {
+  "searchPrompt": "输入片名、人名或关键词",
+  "searchHint": "换个关键词，或调整搜索范围。",
   "movies": "电影",
   "series": "剧集",
   "episodes": "单集",

@@ -1910,9 +1910,11 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
-test('narrow episode cards keep the title visible and catalog tabs scroll without switching views', async t => {
+test('narrow episode cards preserve titles, actions and mixed search filters across sizes', async t => {
   const player = await listen(t, await createPlayerServer());
-  const [user, library, series, episode] = ['1', '2', '3', '4'].map(n => n.repeat(32));
+  const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
+  const mutations = [], searches = [];
+  let favorite = false, played = false;
   const api = await listen(t, createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
@@ -1925,9 +1927,25 @@ test('narrow episode cards keep the title visible and catalog tabs scroll withou
     if (path === '/Users/' + user) return json({ Id: user, Configuration: {} });
     if (path === '/UserViews') return json({ Items: [{ Id: library, Name: 'Drama', CollectionType: 'tvshows' }] });
     if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: { homesection0: 'smalllibrarytiles' } });
-    if (path.endsWith('/Items') && url.searchParams.get('IncludeItemTypes') === 'Episode') {
+    if (path === '/UserFavoriteItems/' + episode || path === '/Users/' + user + '/PlayedItems/' + episode) {
+      mutations.push([req.method, path]);
+      if (path.includes('FavoriteItems')) favorite = true;
+      else played = true;
+      return res.writeHead(204).end();
+    }
+    if (url.searchParams.has('SearchTerm')) {
+      const include = url.searchParams.get('IncludeItemTypes');
+      searches.push([include, url.searchParams.get('ExcludeItemTypes')]);
+      const items = [{ Id: series, Name: 'Northbound', Type: 'Series' },
+        { Id: season, Type: 'Season', Name: 'Northbound', IndexNumber: 1, SeriesId: series, SeriesName: 'Northbound' },
+        { Id: '6'.repeat(32), Type: 'Season', Name: 'Northbound (Winter)', IndexNumber: 2, SeriesId: series, SeriesName: 'Northbound' },
+        { Id: episode, Type: 'Episode', Name: 'The Crossing', SeriesId: series,
+          SeriesName: 'Northbound', ParentIndexNumber: 2, IndexNumber: 22 }].filter(item => !include || include === item.Type);
+      return json({ Items: items, TotalRecordCount: items.length });
+    }
+    if (path === '/Shows/Upcoming') {
       return json({ Items: [{ Id: episode, Type: 'Episode', Name: 'The Crossing', SeriesId: series,
-        SeriesName: 'Northbound', ParentIndexNumber: 2, IndexNumber: 22 }], TotalRecordCount: 1 });
+        SeriesName: 'Northbound', ParentIndexNumber: 2, IndexNumber: 22, UserData: { IsFavorite: favorite, Played: played } }], TotalRecordCount: 1 });
     }
     return json({ Items: [], TotalRecordCount: 0 });
   }));
@@ -1944,8 +1962,12 @@ test('narrow episode cards keep the title visible and catalog tabs scroll withou
   await button('Sign in').click();
   await button('Drama').click();
   const tabs = page.locator('.catalog-view .catalog-tabs');
-  const episodes = tabs.getByRole('button', { name: 'Episodes', exact: true });
-  await episodes.click();
+  await tabs.getByRole('button', { name: 'TV shows', exact: true }).waitFor();
+  assert.equal(await tabs.getByRole('button', { name: 'Episodes', exact: true }).count(), 0);
+  await page.locator('.catalog-tools .choice-trigger').filter({ hasText: 'Air date' }).waitFor();
+  assert.equal(await page.locator('.catalog-tools button[aria-pressed]').first().getAttribute('aria-pressed'), 'true');
+  const upcoming = tabs.getByRole('button', { name: 'Upcoming', exact: true });
+  await upcoming.click();
   const caption = page.locator('.catalog-grid .episode-caption');
   await caption.waitFor();
   const line = index => caption.locator('bdi').nth(index).boundingBox();
@@ -1958,12 +1980,111 @@ test('narrow episode cards keep the title visible and catalog tabs scroll withou
   await page.mouse.move(box.x + 30, box.y + box.height / 2, { steps: 8 });
   await page.mouse.up();
   assert.ok(await tabs.evaluate(node => node.scrollLeft > 0));
-  assert.equal(await episodes.getAttribute('aria-pressed'), 'true');
+  assert.equal(await upcoming.getAttribute('aria-pressed'), 'true');
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.waitForFunction(() => {
     const [code, title] = document.querySelectorAll('.catalog-grid .episode-caption bdi');
     return title && code.getBoundingClientRect().top === title.getBoundingClientRect().top;
   });
+  const card = page.locator('.catalog-grid .media-card').first();
+  const art = card.locator('.card-art');
+  const episodeTitle = caption.locator('bdi').last();
+  const animations = () => episodeTitle.evaluate(node => node.getAnimations({ subtree: true }).length);
+  await episodeTitle.evaluate(node => { node.style.maxWidth = '52px'; });
+  await episodeTitle.hover();
+  assert.equal(await animations(), 0, 'Reduced motion keeps a truncated title still');
+  assert.equal(await episodeTitle.getAttribute('title'), 'The Crossing');
+  await page.mouse.move(0, 0);
+  const initial = await art.boundingBox();
+  const titleY = (await caption.boundingBox()).y;
+  await art.hover({ position: { x: 20, y: 30 } });
+  await card.locator('.card-play').waitFor();
+  assert.deepEqual(await art.boundingBox(), initial, 'Reduced motion keeps the poster still');
+  await page.mouse.move(0, 0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await episodeTitle.hover();
+  assert.ok(await episodeTitle.evaluate(node => {
+    const animation = node.getAnimations({ subtree: true })[0];
+    if (!animation || animation.effect.getTiming().iterations !== Infinity) return false;
+    animation.currentTime = 1200;
+    return node.firstElementChild.getBoundingClientRect().left < node.getBoundingClientRect().left;
+  }));
+  await episodeTitle.evaluate(node => node.style.removeProperty('max-width'));
+  await page.waitForFunction(() => !document.querySelector('.episode-caption [data-repeat]'));
+  assert.equal(await animations(), 0, 'A complete title stays still after resizing');
+  await art.hover({ position: { x: 20, y: 30 } });
+  await card.locator('.card-play').waitFor();
+  await card.evaluate(async node => { await Promise.all(node.getAnimations({ subtree: true }).filter(a => a.transitionProperty === 'scale').map(a => a.finished)); });
+  const bounds = await art.boundingBox();
+  assert.ok(bounds.width > initial.width && bounds.height > initial.height);
+  assert.equal((await caption.boundingBox()).y, titleY);
+  const shortcuts = await card.locator('.card-shortcuts').boundingBox();
+  for (const prop of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(shortcuts[prop] - bounds[prop]) < 1);
+  assert.ok(await art.evaluate((node, left) => node.contains(document.elementFromPoint(left - 1, node.getBoundingClientRect().top + 20)), initial.x));
+  await art.click({ button: 'right', position: { x: 20, y: 30 } });
+  const menu = page.locator('.card-menu');
+  const location = await menu.boundingBox();
+  assert.ok(Math.abs(location.x - bounds.x - 20) <= 8 && Math.abs(location.y - bounds.y - 30) <= 8);
+  await page.keyboard.press('End');
+  assert.ok(await menu.locator('.mm-scope-item').last().evaluate(node => document.activeElement === node));
+  await page.keyboard.press('Escape');
+  await card.locator('.card-link').press('Shift+F10');
+  await menu.waitFor();
+  await page.keyboard.press('Escape');
+  assert.deepEqual(mutations, []);
+  await art.hover({ position: { x: 24, y: 24 } });
+  await card.locator('.card-shortcuts [title="Favorite"]').click();
+  await card.locator('.card-shortcuts [aria-pressed=true]').waitFor({ state: 'attached' });
+  await card.locator('.card-actions').click();
+  await menu.getByRole('button', { name: 'Mark as played' }).click();
+  await menu.waitFor({ state: 'hidden' });
+  assert.deepEqual(mutations, [['POST', '/UserFavoriteItems/' + episode], ['POST', '/Users/' + user + '/PlayedItems/' + episode]]);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('North');
+  await page.locator('.catalog-grid .card-link').filter({ hasText: 'Northbound' }).waitFor();
+  assert.deepEqual(searches.at(-1), [null, 'Season,Episode']);
+  assert.equal(await page.locator('.catalog-grid .episode-caption').count(), 0);
+  const types = page.getByRole('button', { name: /^Media type / });
+  const seasonCard = page.locator('.catalog-grid .card-link').filter({ hasText: 'Winter' });
+  assert.equal(await seasonCard.count(), 0);
+  await types.click();
+  const episodesFilter = page.getByRole('checkbox', { name: 'Episodes', exact: true });
+  const seasonsFilter = page.getByRole('checkbox', { name: 'Seasons', exact: true });
+  assert.equal(await episodesFilter.isChecked(), false);
+  assert.equal(await seasonsFilter.isChecked(), false);
+  await episodesFilter.click();
+  await button('Apply').click();
+  await page.locator('.catalog-grid .episode-caption').waitFor();
+  assert.deepEqual(searches.at(-1), [null, 'Season']);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await types.click();
+  const filter = page.getByRole('dialog', { name: /^Media type/ });
+  const aligned = await filter.evaluate(node => {
+    const rect = selector => node.querySelector(selector).getBoundingClientRect();
+    const left = rect('header span').left;
+    return [rect('.scope-filter-actions').left, rect('.search-check').left, rect('footer button').left].every(x => Math.abs(x - left) < 1)
+      && Math.abs(rect('.search-filter-options button:nth-child(2) .search-check').left - rect('footer .primary').left) < 1
+      && [...node.querySelectorAll('.scope-filter-actions button + button')].every(button => getComputedStyle(button, '::before').width === '1px');
+  });
+  assert.ok(aligned);
+  await button('Clear all').click();
+  assert.ok(await button('Apply').isDisabled());
+  await seasonsFilter.press('Space');
+  await button('Apply').click();
+  await seasonCard.waitFor();
+  assert.deepEqual(searches.at(-1), ['Season', null]);
+  assert.deepEqual(await page.locator('.catalog-grid .card-caption small').allTextContents(), ['Season 1', 'Winter']);
+  await types.click();
+  await button('Select all').click();
+  await button('Cancel').click();
+  await types.click();
+  assert.ok(await seasonsFilter.isChecked());
+  assert.equal(await episodesFilter.isChecked(), false);
+  await button('Default').click();
+  await button('Apply').click();
+  await page.locator('.catalog-grid .card-link').filter({ hasText: 'Northbound' }).waitFor();
+  assert.equal(await seasonCard.count(), 0);
+  assert.deepEqual(searches.at(-1), [null, 'Season,Episode']);
 });
 
 test('a folder breadcrumb returns to the selected ancestor and removes deeper pages from Back', { timeout: 60000 }, async t => {
@@ -2976,13 +3097,21 @@ test('restores a filtered home, browses the selected library and renews an expir
   await adjust.click();
   const scope = page.getByRole('dialog', { name: /^Search scope/ });
   await scope.getByRole('button', { name: 'Clear all' }).click();
-  const choices = scope.getByRole('switch');
+  const choices = scope.getByRole('checkbox');
   assert.ok(await choices.evaluateAll(rows => rows.length > 0 && rows.every(node => node.getAttribute('aria-checked') === 'false')));
   await scope.getByRole('button', { name: 'Select all' }).click();
   await choices.first().click();
   assert.equal(await choices.first().getAttribute('aria-checked'), 'false');
-  await scope.getByRole('button', { name: 'Use group selections' }).click();
+  await scope.getByRole('button', { name: 'Default' }).click();
   assert.equal(await choices.first().getAttribute('aria-checked'), 'true');
+  await scope.getByRole('checkbox', { name: 'Local media' }).click();
+  await scope.getByRole('button', { name: 'Apply' }).click();
+  assert.equal(await adjust.textContent(), '1/2');
+  const local = page.locator('.scope-chips').getByRole('button', { name: 'Local media' });
+  assert.equal(await local.getAttribute('aria-pressed'), 'false');
+  await local.click();
+  assert.equal(await adjust.textContent(), '2/2');
+  await adjust.click();
   await scope.getByRole('button', { name: 'Manage groups' }).click();
   await page.getByRole('dialog', { name: 'Manage groups' }).waitFor();
   await page.keyboard.press('Escape');

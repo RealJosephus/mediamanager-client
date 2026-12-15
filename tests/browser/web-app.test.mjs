@@ -404,7 +404,10 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await page.waitForFunction(() => !window.photoUrls.size);
   await page.locator('.mm-start-hub').getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search your library' }).fill('Harbour');
-  await page.locator('.catalog-tabs').getByRole('button', { name: 'Photos' }).click();
+  await page.getByRole('button', { name: /^Media type / }).click();
+  await page.getByRole('button', { name: 'Clear all', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Photos', exact: true }).check();
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
   await page.locator('.local-search-results').getByRole('button', { name: 'Harbour.png' }).click();
   await visible('Harbour.png');
   assert.equal(await page.evaluate(() => window.photoUrls.size), 1);

@@ -81,15 +81,25 @@ export function useSearchScope(store: SearchGroupStore, slots: readonly Connecti
     ...custom.map(group => ({ ...group, members: group.members.filter(id => available.includes(id)) })),
     { id: 'local', name: '', members: local ? [localSearchId] : [] }].filter(group => group.members.length);
   const selected = searchSources(available, groups, checked, overrides);
-  const toggle = (id: string) => check(current => current.includes(id) ? current.filter(i => i !== id) : [...current, id]);
-  const toggleSource = (id: string) => override(current => ({ ...current, [id]: !selected.includes(id) }));
-  function selectGroups(all: boolean) {
-    check(all ? groups.map(group => group.id) : []);
-    override({});
+  function toggle(id: string) {
+    const group = groups.find(item => item.id === id);
+    if (!group) return;
+    // A direct group choice supersedes individual edits within that group only.
+    override(current => Object.fromEntries(Object.entries(current).filter(([key]) => !group.members.includes(key))));
+    if (checked.includes(id) && group.members.some(key => !selected.includes(key))) return;
+    check(current => current.includes(id) ? current.filter(i => i !== id) : [...current, id]);
   }
-  function selectOnly(id: string) {
-    if (!available.includes(id)) return;
-    override(Object.fromEntries(available.map(key => [key, key === id])));
+  const toggleSource = (id: string) => override(current => ({ ...current, [id]: !selected.includes(id) }));
+  const grouped = searchSources(available, groups, checked, {});
+  function applySources(ids: readonly string[]) {
+    // Keep following groups for every source without an explicit difference.
+    if (available.every(id => ids.includes(id)) && grouped.length !== available.length) {
+      check(groups.map(group => group.id));
+      override({});
+      return;
+    }
+    override(Object.fromEntries(available.filter(id => ids.includes(id) !== grouped.includes(id))
+      .map(id => [id, ids.includes(id)])));
   }
   async function notify() {
     await Promise.all(Array.from(listeners.get(store) ?? [], refresh => refresh()));
@@ -103,6 +113,6 @@ export function useSearchScope(store: SearchGroupStore, slots: readonly Connecti
     check(current => current.filter(value => value !== id));
     await notify();
   }
-  return { groups, custom, searchable, sites, selected, checked, overrides, toggle, toggleSource, selectGroups, selectOnly, save, remove, failed, reload: load,
+  return { groups, custom, searchable, sites, selected, checked, overrides, toggle, toggleSource, grouped, applySources, save, remove, failed, reload: load,
     resetOverrides: () => override({}) };
 }

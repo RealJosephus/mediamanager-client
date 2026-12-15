@@ -1,4 +1,6 @@
 {
+  "searchPrompt": "Search by title or name",
+  "searchHint": "Try another search or change the selected sources.",
   "movies": "Movies",
   "series": "TV shows",
   "episodes": "Episodes",

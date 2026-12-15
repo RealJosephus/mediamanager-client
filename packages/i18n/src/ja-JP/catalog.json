@@ -1,4 +1,6 @@
 {
+  "searchPrompt": "作品名や人名で検索",
+  "searchHint": "別のキーワードを試すか、検索範囲を変更してください。",
   "movies": "映画",
   "series": "テレビ番組",
   "episodes": "エピソード",

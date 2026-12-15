@@ -216,7 +216,9 @@ export function LibraryHomeScreen(props: Props) {
   const [scrolled, setScrolled] = useState(false);
   const search = () => {
     if (foreground && path.at(-1)?.type === 'search') {
-      document.querySelector<HTMLInputElement>('.catalog-search input:not([hidden] *)')?.focus();
+      const field = document.querySelector<HTMLInputElement>('.catalog-search input:not([hidden] *)');
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: 'center' });
       return;
     }
     props.onHome(); setPath([{ type: 'search' }]); showDrawer(false);

@@ -1,4 +1,6 @@
 {
+  "searchPrompt": "작품 제목이나 이름으로 검색",
+  "searchHint": "다른 검색어를 입력하거나 검색 범위를 변경하세요.",
   "movies": "영화",
   "series": "TV 프로그램",
   "episodes": "에피소드",

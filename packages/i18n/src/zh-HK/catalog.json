@@ -1,4 +1,6 @@
 {
+  "searchPrompt": "輸入片名、人名或關鍵字",
+  "searchHint": "試試其他關鍵字，或調整搜尋範圍。",
   "movies": "電影",
   "series": "劇集",
   "episodes": "單集",
