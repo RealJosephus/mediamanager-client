@@ -417,7 +417,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   .season-card:enabled:hover > svg { color: var(--mm-ink); }
   :where(html:not([data-reduced-motion])) .season-card:enabled:hover .season-art { scale: 1.035; }
 }
-.episode-list { display: grid; gap: var(--mm-space-xs); list-style: none; padding: 0; margin: var(--mm-space-sm) 0; }
+.episode-list { display: grid; gap: var(--mm-space-sm); list-style: none; padding: 0; margin: var(--mm-space-sm) 0; }
 .detail-episode { display: flex; align-items: center; gap: var(--panel-gap); padding: var(--mm-space-sm);
   margin-inline: calc(-1 * var(--mm-space-sm)); border-radius: var(--mm-radius-md); }
 .detail-episode[data-played] {
@@ -427,6 +427,10 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 .detail-episode:focus-within { background: var(--episode-hover, var(--mm-surface-3)); }
 @media (hover: hover) { .detail-episode:hover { background: var(--episode-hover, var(--mm-surface-3)); } }
 .detail-episode .episode-link { flex: 1; display: flex; align-items: center; gap: 16px; min-width: 0; text-align: start; }
+.detail-episode:has(> .episode-link:only-child) { padding: 0; }
+.detail-episode .episode-link:only-child { padding: var(--mm-space-sm); border-radius: inherit; }
+.detail-episode .episode-link:focus-visible { outline-offset: 0; }
+.detail-episode:has(.episode-link:enabled:active) { background: var(--episode-hover, var(--mm-surface-3)); }
 .episode-body { min-width: 0; flex: 1; }
 .episode-body strong { display: inline-block; max-width: 100%; text-wrap: balance; }
 .episode-link .icon { display: inline-block; vertical-align: middle; }
@@ -681,11 +685,10 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   .detail-synopsis { font-size: 14px; }
   .detail-episode { align-items: stretch; flex-direction: column; }
   .episode-body { font-size: 14px; }
-  .episode-link .clamped { font-size: 13px; margin-block-start: 4px; }
+  .episode-link .clamped { font-size: 13px; margin-block-start: 4px; -webkit-line-clamp: 2; }
   .extra-row h2, .playing-synopsis-heading { font-size: 16px; }
   .chapter-row .rail-track > button { flex-basis: min(37vw, 172px); }
-  .detail-episode .episode-link { gap: var(--panel-gap); }
-  .episode-link .clamped { -webkit-line-clamp: 2; }
+  .detail-episode .episode-link { gap: var(--mm-space-md); }
   .detail-options .choice-field { width: 100%; }
 }
 @media (max-width: 359px) {

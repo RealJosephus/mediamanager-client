@@ -1780,6 +1780,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   assert.equal(await page.locator('.detail-scroll').evaluate(scroll => scroll.scrollTop), 0);
   await page.locator('.detail-back').filter({ hasText: 'Season 1' }).click();
   await page.locator('.season-heading').waitFor();
+  assert.ok(await partial.evaluate(button => button === document.activeElement), 'Return follows the most recent episode');
   await page.locator('.detail-back').click();
   await seasonGrid.waitFor();
   await page.getByRole('button', { name: 'Back to TV shows' }).click();

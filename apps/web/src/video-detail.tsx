@@ -32,16 +32,30 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
   const screen = useEpisodeScreen();
   useModal(panel, undefined, true, 'detail', depth);
   const positions = useRef(new Map<number, { top: number; entry: string }>());
+  const seasonPage = !item ? season?.id : undefined;
+  const episode = item && 'type' in item && item.type === 'episode' ? item.id : undefined;
   useLayoutEffect(() => {
     const scroll = screen.host.current;
     if (!scroll) return;
     const saved = positions.current.get(depth);
-    const target = saved && Array.from(scroll.querySelectorAll<HTMLButtonElement>('[data-detail-entry]'))
+    const target = saved && Array.from(scroll.querySelectorAll<HTMLButtonElement>('[data-detail-entry]:enabled'))
       .find(button => button.dataset.detailEntry === saved.entry);
     for (const key of positions.current.keys()) if (key >= depth) positions.current.delete(key);
     scroll.scrollTop = target ? saved.top : 0;
     (target || scroll.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
-  }, [depth, screen.host]);
+    if (target?.matches('.episode-link')) {
+      const row = target.getBoundingClientRect(), view = scroll.getBoundingClientRect();
+      const header = scroll.querySelector('.library-detail-actions')?.getBoundingClientRect();
+      if (row.top < (header?.bottom ?? view.top) || row.bottom > view.bottom) {
+        target.scrollIntoView({ block: 'center', inline: 'nearest' });
+      }
+    }
+    scroll.toggleAttribute('data-scrolled', scroll.scrollTop > 8);
+  }, [depth, seasonPage, screen.host]);
+  // The next button and the episode picker replace the current detail in place.
+  useLayoutEffect(() => {
+    if (episode) positions.current.set(depth - 1, { entry: episode, top: positions.current.get(depth - 1)?.top ?? 0 });
+  }, [depth, episode]);
   function back() {
     const node = panel.current;
     if (!node || busy) return;
@@ -155,20 +169,24 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
 
 function Synopsis({ text, language }: { text: string; language?: string }) {
   const t = useMessages(), paragraph = useRef<HTMLParagraphElement>(null);
-  const [expanded, expand] = useState(false), [long, overflow] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [expanded, expand] = useState(false);
   useLayoutEffect(() => {
-    const node = paragraph.current;
-    if (!node || expanded) return;
-    const observer = new ResizeObserver(() => overflow(node.scrollHeight > node.clientHeight + 1));
+    const node = paragraph.current, button = toggle.current;
+    if (!node || !button || expanded) return;
+    // Settle the heading height before the parent restores the season's scroll position.
+    const measure = () => { button.hidden = node.scrollHeight <= node.clientHeight + 1; };
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
   }, [text, expanded]);
   return text ? <div className="detail-synopsis"><p ref={paragraph} lang={language} className={expanded ? '' : 'clamped'} dir="auto">{text}</p>
-    {long && <button aria-expanded={expanded} onClick={event => {
+    <button ref={toggle} aria-expanded={expanded} onClick={event => {
       const button = event.currentTarget;
       expand(!expanded);
       if (expanded) requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest' }));
-    }}>{t(expanded ? 'library:lessText' : 'library:moreText')}</button>}
+    }}>{t(expanded ? 'library:lessText' : 'library:moreText')}</button>
   </div> : null;
 }
 
