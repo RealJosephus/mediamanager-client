@@ -31,13 +31,24 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   const xml = '<i><d p="0,5,25,16711680,0,0,user,1">FIRST COMMENT</d>'
     + '<d p="8,4,25,65280,0,0,user,2">LATER COMMENT</d></i>';
   const title = 'Night Sky';
-  const requests = [];
+  const requests = [], proxyRequests = [];
   const service = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'content-type,x-appid,x-signature,x-timestamp');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const url = new URL(req.url, 'http://localhost'), body = [];
     for await (const chunk of req) body.push(chunk);
+    if (url.pathname.startsWith('/cors/')) {
+      proxyRequests.push({ path: url.pathname, headers: req.headers });
+      res.setHeader('Content-Type', 'application/json');
+      if (url.pathname === '/cors/https://api.dandanplay.net/api/v2/search/episodes') {
+        return res.end(JSON.stringify({ animes: [{ animeTitle: title, episodes: [{ episodeId: 31, episodeTitle: 'Pilot' }] }] }));
+      }
+      if (url.pathname === '/cors/https://api.dandanplay.net/api/v2/comment/31') {
+        return res.end(JSON.stringify({ comments: [{ p: '0,5,16711680,[sample]', m: 'Proxy comment' }] }));
+      }
+      return res.writeHead(404).end();
+    }
     requests.push({ path: url.pathname, query: Object.fromEntries(url.searchParams), body: body.length && JSON.parse(Buffer.concat(body)) });
     const root = '/configured/api/v1/local-token/api/v2/';
     res.setHeader('Content-Type', 'application/json');
@@ -141,6 +152,30 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await heat.waitFor();
   await filters.click();
   await panel.getByText('Find comments online', { exact: true }).click();
+  const proxy = panel.getByLabel('CORS proxy URL', { exact: false });
+  assert.match(await proxy.inputValue(), /^https:\/\/.+\/cors\/$/);
+  assert.equal(await panel.getByLabel('Application secret').inputValue(), '');
+  await proxy.fill(service + '/cors/');
+  await panel.getByRole('button', { name: 'Search episodes' }).click();
+  await panel.getByRole('button', { name: /Choose an episode/ }).click();
+  await panel.getByRole('option', { name: title + ' · Pilot' }).click();
+  await panel.getByText('1 comment', { exact: true }).waitFor();
+  assert.equal(proxyRequests.length, 2);
+  for (const { headers } of proxyRequests) {
+    for (const key of ['authorization', 'cookie', 'x-appid', 'x-signature', 'x-timestamp']) assert.equal(headers[key], undefined);
+  }
+  await panel.getByLabel('Approved application ID').fill('proxy-app');
+  await panel.getByRole('button', { name: 'Search episodes' }).click();
+  await panel.getByRole('alert').waitFor();
+  assert.equal(proxyRequests.length, 2);
+  await panel.getByLabel('Application secret').fill('fixture-secret');
+  await panel.getByRole('button', { name: 'Search episodes' }).click();
+  await panel.getByRole('button', { name: /Choose an episode/ }).waitFor();
+  const signed = proxyRequests.at(-1).headers;
+  assert.equal(signed['x-appid'], 'proxy-app');
+  assert.equal(signed['x-signature'], createHash('sha256')
+    .update('proxy-app' + signed['x-timestamp'] + '/api/v2/search/episodes' + 'fixture-secret').digest('base64'));
+  assert.ok(!JSON.stringify(signed).includes('fixture-secret'));
   await panel.getByRole('button', { name: /Service DandanPlay/ }).click();
   await panel.getByRole('option', { name: 'Misaka Danmu Server' }).click();
   await panel.getByLabel('Server URL').fill(service + '/configured');
@@ -280,6 +315,8 @@ test('real playback renders XML at the media clock, matches a file, selects an e
         if (!run) await controls.getByRole('switch', { name: 'Show danmaku' }).click();
         await controls.getByText('Find comments online', { exact: true }).click();
         if (!run) {
+          await controls.getByRole('button', { name: /Service DandanPlay/ }).click();
+          await controls.getByRole('option', { name: 'DandanPlay Open Platform' }).click();
           await controls.getByLabel('Approved application ID').fill('fixture-app');
           await controls.getByLabel('Application secret').fill('fixture-secret');
         }

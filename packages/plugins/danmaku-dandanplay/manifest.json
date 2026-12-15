@@ -34,8 +34,13 @@
             "id": "service",
             "kind": "select",
             "label": "Service",
-            "defaultValue": "official",
+            "defaultValue": "proxy",
             "options": [
+              {
+                "value": "proxy",
+                "label": "DandanPlay · CORS proxy",
+                "labelKey": "choice.service.proxy"
+              },
               {
                 "value": "official",
                 "label": "DandanPlay Open Platform",
@@ -48,6 +53,41 @@
               }
             ],
             "labelKey": "label.service"
+          },
+          {
+            "id": "corsProxy",
+            "kind": "text",
+            "label": "CORS proxy URL",
+            "format": "url",
+            "required": true,
+            "defaultValue": "https://ddplay-api.930524.xyz/cors/",
+            "visibleWhen": {
+              "fieldId": "service",
+              "equals": "proxy"
+            },
+            "labelKey": "label.corsProxy"
+          },
+          {
+            "id": "proxyAppId",
+            "kind": "text",
+            "label": "Approved application ID",
+            "visibleWhen": {
+              "fieldId": "service",
+              "equals": "proxy"
+            },
+            "labelKey": "label.appId"
+          },
+          {
+            "id": "proxyAppSecret",
+            "kind": "secret",
+            "label": "Application secret",
+            "description": "Enter both the application ID and secret, or leave both blank.",
+            "descriptionKey": "description.auth",
+            "visibleWhen": {
+              "fieldId": "service",
+              "equals": "proxy"
+            },
+            "labelKey": "label.appSecret"
           },
           {
             "id": "platform",
@@ -64,7 +104,6 @@
             "id": "appId",
             "kind": "text",
             "label": "Approved application ID",
-            "required": true,
             "visibleWhen": {
               "fieldId": "service",
               "equals": "official"
@@ -75,7 +114,8 @@
             "id": "appSecret",
             "kind": "secret",
             "label": "Application secret",
-            "required": true,
+            "description": "Enter both the application ID and secret, or leave both blank.",
+            "descriptionKey": "description.auth",
             "visibleWhen": {
               "fieldId": "service",
               "equals": "official"
@@ -124,11 +164,14 @@
       "en-GB": {
         "title.service": "Online comment source",
         "label.service": "Service",
+        "choice.service.proxy": "DandanPlay · CORS proxy",
+        "label.corsProxy": "CORS proxy URL",
         "choice.service.official": "DandanPlay Open Platform",
         "choice.service.misaka": "Misaka Danmu Server",
         "label.platform": "DandanPlay Open Platform",
         "label.appId": "Approved application ID",
         "label.appSecret": "Application secret",
+        "description.auth": "Enter both the application ID and secret, or leave both blank.",
         "label.address": "Server URL",
         "label.token": "Server API token",
         "label.verifyServer": "Check this server and token before lookup"
@@ -136,11 +179,14 @@
       "zh-CN": {
         "title.service": "在线弹幕来源",
         "label.service": "服务",
+        "choice.service.proxy": "弹弹play · CORS 代理",
+        "label.corsProxy": "CORS 代理地址",
         "choice.service.official": "弹弹play 开放平台",
         "choice.service.misaka": "Misaka 弹幕服务器",
         "label.platform": "弹弹play 开放平台",
         "label.appId": "已获批的应用 ID",
         "label.appSecret": "应用密钥",
+        "description.auth": "应用 ID 和密钥可同时留空，鉴权时请填写两项。",
         "label.address": "服务器网址",
         "label.token": "服务器 API 令牌",
         "label.verifyServer": "查找前验证此服务器和令牌"
@@ -148,11 +194,14 @@
       "zh-TW": {
         "title.service": "線上彈幕來源",
         "label.service": "服務",
+        "choice.service.proxy": "彈彈play · CORS 代理",
+        "label.corsProxy": "CORS 代理網址",
         "choice.service.official": "彈彈play 開放平臺",
         "choice.service.misaka": "Misaka 彈幕伺服器",
         "label.platform": "彈彈play 開放平臺",
         "label.appId": "已獲批的應用 ID",
         "label.appSecret": "應用金鑰",
+        "description.auth": "應用程式 ID 和金鑰可同時留空，驗證時請填寫兩項。",
         "label.address": "伺服器網址",
         "label.token": "伺服器 API 令牌",
         "label.verifyServer": "查詢前驗證此伺服器和令牌"
@@ -160,11 +209,14 @@
       "zh-HK": {
         "title.service": "在線彈幕來源",
         "label.service": "服務",
+        "choice.service.proxy": "彈彈play · CORS 代理",
+        "label.corsProxy": "CORS 代理網址",
         "choice.service.official": "彈彈play 開放平台",
         "choice.service.misaka": "Misaka 彈幕伺服器",
         "label.platform": "彈彈play 開放平台",
         "label.appId": "已獲批的應用 ID",
         "label.appSecret": "應用密鑰",
+        "description.auth": "應用程式 ID 和密鑰可同時留空，驗證時請填寫兩項。",
         "label.address": "伺服器網址",
         "label.token": "伺服器 API 令牌",
         "label.verifyServer": "查找前驗證此伺服器和令牌"
@@ -172,11 +224,14 @@
       "ja-JP": {
         "title.service": "オンラインコメントの提供元",
         "label.service": "サービス",
+        "choice.service.proxy": "DandanPlay · CORS プロキシ",
+        "label.corsProxy": "CORS プロキシ URL",
         "choice.service.official": "DandanPlay オープンプラットフォーム",
         "choice.service.misaka": "Misaka Danmu サーバー",
         "label.platform": "DandanPlay オープンプラットフォーム",
         "label.appId": "承認済みアプリ ID",
         "label.appSecret": "アプリシークレット",
+        "description.auth": "アプリ ID とシークレットは両方入力するか、両方とも空欄にしてください。",
         "label.address": "サーバー URL",
         "label.token": "サーバー API トークン",
         "label.verifyServer": "検索前にサーバーとトークンを確認"
@@ -184,11 +239,14 @@
       "ko-KR": {
         "title.service": "온라인 댓글 소스",
         "label.service": "서비스",
+        "choice.service.proxy": "DandanPlay · CORS 프록시",
+        "label.corsProxy": "CORS 프록시 URL",
         "choice.service.official": "DandanPlay 개방형 플랫폼",
         "choice.service.misaka": "Misaka Danmu 서버",
         "label.platform": "DandanPlay 개방형 플랫폼",
         "label.appId": "승인된 앱 ID",
         "label.appSecret": "앱 비밀 키",
+        "description.auth": "앱 ID와 비밀 키를 모두 입력하거나 둘 다 비워 두세요.",
         "label.address": "서버 URL",
         "label.token": "서버 API 토큰",
         "label.verifyServer": "검색 전 서버와 토큰 확인"
@@ -196,11 +254,14 @@
       "de-DE": {
         "title.service": "Quelle für Online-Kommentare",
         "label.service": "Dienst",
+        "choice.service.proxy": "DandanPlay · CORS-Proxy",
+        "label.corsProxy": "CORS-Proxy-URL",
         "choice.service.official": "Offene Plattform von DandanPlay",
         "choice.service.misaka": "Misaka-Danmu-Server",
         "label.platform": "Offene Plattform von DandanPlay",
         "label.appId": "Genehmigte Anwendungs-ID",
         "label.appSecret": "Geheimer Anwendungsschlüssel",
+        "description.auth": "Anwendungs-ID und Schlüssel zusammen eingeben oder beide leer lassen.",
         "label.address": "Server-URL",
         "label.token": "Server-API-Token",
         "label.verifyServer": "Server und Token vor der Suche prüfen"
@@ -208,11 +269,14 @@
       "fr-FR": {
         "title.service": "Source de commentaires en ligne",
         "label.service": "Service",
+        "choice.service.proxy": "DandanPlay · Proxy CORS",
+        "label.corsProxy": "URL du proxy CORS",
         "choice.service.official": "Plateforme ouverte DandanPlay",
         "choice.service.misaka": "Serveur Misaka Danmu",
         "label.platform": "Plateforme ouverte DandanPlay",
         "label.appId": "Identifiant d’application approuvé",
         "label.appSecret": "Clé secrète de l’application",
+        "description.auth": "Renseignez l’identifiant et la clé ou laissez les deux champs vides.",
         "label.address": "URL du serveur",
         "label.token": "Jeton API du serveur",
         "label.verifyServer": "Vérifier le serveur et le jeton avant la recherche"
@@ -220,11 +284,14 @@
       "es-ES": {
         "title.service": "Fuente de comentarios en línea",
         "label.service": "Servicio",
+        "choice.service.proxy": "DandanPlay · Proxy CORS",
+        "label.corsProxy": "URL del proxy CORS",
         "choice.service.official": "Plataforma abierta DandanPlay",
         "choice.service.misaka": "Servidor Misaka Danmu",
         "label.platform": "Plataforma abierta DandanPlay",
         "label.appId": "ID de aplicación aprobado",
         "label.appSecret": "Clave secreta de la aplicación",
+        "description.auth": "Introduce el ID y la clave o deja ambos campos vacíos.",
         "label.address": "URL del servidor",
         "label.token": "Token de API del servidor",
         "label.verifyServer": "Comprobar el servidor y el token antes de buscar"
@@ -232,11 +299,14 @@
       "ar-EG": {
         "title.service": "مصدر التعليقات عبر الإنترنت",
         "label.service": "الخدمة",
+        "choice.service.proxy": "DandanPlay · وكيل CORS",
+        "label.corsProxy": "عنوان وكيل CORS",
         "choice.service.official": "منصة DandanPlay المفتوحة",
         "choice.service.misaka": "خادم Misaka Danmu",
         "label.platform": "منصة DandanPlay المفتوحة",
         "label.appId": "معرّف التطبيق المعتمد",
         "label.appSecret": "مفتاح التطبيق السري",
+        "description.auth": "أدخل معرّف التطبيق والمفتاح معًا أو اترك الحقلين فارغين.",
         "label.address": "عنوان الخادم",
         "label.token": "رمز API للخادم",
         "label.verifyServer": "التحقق من الخادم والرمز قبل البحث"
@@ -244,11 +314,14 @@
       "he-IL": {
         "title.service": "מקור תגובות מקוון",
         "label.service": "שירות",
+        "choice.service.proxy": "DandanPlay · שרת מתווך CORS",
+        "label.corsProxy": "כתובת שרת מתווך CORS",
         "choice.service.official": "הפלטפורמה הפתוחה של DandanPlay",
         "choice.service.misaka": "שרת Misaka Danmu",
         "label.platform": "הפלטפורמה הפתוחה של DandanPlay",
         "label.appId": "מזהה יישום מאושר",
         "label.appSecret": "מפתח סודי ליישום",
+        "description.auth": "יש להזין גם מזהה יישום וגם מפתח סודי או להשאיר את שני השדות ריקים.",
         "label.address": "כתובת השרת",
         "label.token": "אסימון API של השרת",
         "label.verifyServer": "בדיקת השרת והאסימון לפני החיפוש"

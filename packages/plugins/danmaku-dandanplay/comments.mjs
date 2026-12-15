@@ -97,22 +97,41 @@ function parseXml(xml) {
   return cues.sort((a, b) => a.timeSeconds - b.timeSeconds);
 }
 
-/** @param {Values} values */
+const officialBase = 'https://api.dandanplay.net/api/v2/';
+
+/** @param {Values} values @param {string} base */
+function dandanConnection(values, base) {
+  const proxy = values.service === 'proxy';
+  const appId = String((proxy ? values.proxyAppId : values.appId) ?? '').trim();
+  const secret = String((proxy ? values.proxyAppSecret : values.appSecret) ?? '').trim();
+  if (!!appId !== !!secret) throw new Error('unauthorized');
+  return { base, name: 'DandanPlay', appId, secret };
+}
+
+/** @param {Values} values @returns {{base: string, name: string, appId?: string, secret?: string}} */
 function connection(values) {
-  if (values.service === 'misaka') {
+  if (values.service === 'proxy' || values.service === 'misaka') {
+    const proxy = values.service === 'proxy';
+    const address = String((proxy ? values.corsProxy : values.address) ?? '').trim();
     let url;
-    try { url = new URL(String(values.address ?? '')); } catch { throw new Error('address'); }
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash
+    try { url = new URL(address); } catch { throw new Error('address'); }
+    if (!/^https?:\/\/[^/]/i.test(address) || /[\\?#\s]/.test(address) || url.username || url.password || url.port === '0'
       || url.hostname.toLowerCase() === 'api.dandanplay.net') throw new Error('address');
+    const prefix = url.href.replace(/\/+$/, '');
+    if (proxy) {
+      // Accept either the proxy prefix or the complete proxied API base.
+      const target = 'https://api.dandanplay.net';
+      const base = prefix.endsWith('/' + target + '/api/v2') ? prefix + '/'
+        : (prefix.endsWith('/' + target) ? prefix : prefix + '/' + target) + '/api/v2/';
+      return dandanConnection(values, base);
+    }
     const token = String(values.token ?? '').trim();
     if (!token || /[\/\\?#\s]/.test(token) || token === '.' || token === '..') throw new Error('unauthorized');
     // https://docs.misaka10876.top/类dandanplay接口
-    return { base: url.href.replace(/\/+$/, '') + '/api/v1/' + encodeURIComponent(token) + '/api/v2/', name: 'Misaka' };
+    return { base: prefix + '/api/v1/' + encodeURIComponent(token) + '/api/v2/', name: 'Misaka' };
   }
   if (values.service !== 'official' && values.service !== undefined) throw new Error('unsupported');
-  const appId = String(values.appId ?? '').trim(), secret = String(values.appSecret ?? '').trim();
-  if (!appId || !secret) throw new Error('unauthorized');
-  return { base: 'https://api.dandanplay.net/api/v2/', name: 'DandanPlay', appId, secret };
+  return dandanConnection(values, officialBase);
 }
 
 /** @param {Context} context @param {string} input */
@@ -172,7 +191,8 @@ async function request(context, service, path, body) {
   if (service.appId && service.secret) {
     // Signature mode for approved client applications: https://doc.dandanplay.com/open/
     const timestamp = String(Math.floor(Date.now() / 1000));
-    const sha = await digest(context, service.appId + timestamp + url.pathname + service.secret);
+    const signedPath = new URL(path, officialBase).pathname;
+    const sha = await digest(context, service.appId + timestamp + signedPath + service.secret);
     headers.set('X-AppId', service.appId);
     headers.set('X-Timestamp', timestamp);
     headers.set('X-Signature', btoa(String.fromCharCode(...sha)));
@@ -185,7 +205,7 @@ async function request(context, service, path, body) {
       response = await (context.fetch ?? fetch)(url.href, { method: payload ? 'POST' : 'GET', body: payload, headers,
         signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
         // The official comment endpoint can redirect to its comment CDN.
-        redirect: service.appId && path.startsWith('comment/') ? 'follow' : 'error' });
+        redirect: service.base === officialBase && path.startsWith('comment/') ? 'follow' : 'error' });
     } catch {
       if (cached) return cached.data;
       throw new Error('request');
@@ -217,12 +237,14 @@ export async function findDanmakuMatches(fp, context, values, method) {
     const status = await request(context, service, 'version');
     if (status.success !== true || typeof status.version !== 'string') throw new Error('response');
   }
-  if (method === 'match') {
+  const hash = fp.prefixMd5 && /^[a-f\d]{32}$/i.test(fp.prefixMd5) ? fp.prefixMd5.toLowerCase() : null;
+  // The official match endpoint rejects an empty fileHash even for fileNameOnly.
+  // Server streams without file access can still be searched by title and episode.
+  if (method === 'match' && (hash || values.service === 'misaka')) {
     const episode = fp.episodeNumber === undefined ? '' : 'E' + String(fp.episodeNumber).padStart(2, '0');
     const season = fp.seasonNumber === undefined ? '' : 'S' + String(fp.seasonNumber).padStart(2, '0');
     const name = fp.fileName?.split(/[\\/]/).pop()?.replace(/\.[a-z\d]{1,6}$/i, '')
       || [fp.title.trim(), season + episode].filter(Boolean).join(' ');
-    const hash = fp.prefixMd5 && /^[a-f\d]{32}$/i.test(fp.prefixMd5) ? fp.prefixMd5.toLowerCase() : null;
     const data = await request(context, service, 'match', {
       fileName: name, fileHash: hash, fileSize: fp.fileSizeBytes ?? 0,
       videoDuration: Number.isFinite(fp.durationSeconds) ? Math.max(0, Math.round(fp.durationSeconds ?? 0)) : 0,

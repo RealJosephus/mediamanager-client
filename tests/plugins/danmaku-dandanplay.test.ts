@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
-import { createMemoryBackend, createScopedStorage, type DanmakuFingerprint, type SourceFetch } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, pluginInputValues, restoreSchemaValues, validateUiSchema, type DanmakuFingerprint, type SourceFetch } from '../../packages/plugin-sdk/src/index.ts';
 import manifest from '../../packages/plugins/danmaku-dandanplay/manifest.json' with { type: 'json' };
 import * as plugin from '../../packages/plugins/danmaku-dandanplay/comments.mjs';
 import { connectSource, restoreSource } from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -115,20 +115,119 @@ test('configured server matches by prefix and falls back to a user-selectable en
   const forbidden = context(async () => new Response(null, { status: 403 }));
   await assert.rejects(plugin.findDanmakuMatches(fp, forbidden, values, 'match'), /forbidden/);
   const disconnected = context(async () => assert.fail('Unexpected outbound request'));
-  for (const bad of [{ service: 'official', appId: '' }, { ...values, token: '' }, { ...values, token: '..' },
+  for (const bad of [{ service: 'official', appId: 'partial' }, { ...values, token: '' }, { ...values, token: '..' },
     { ...values, address: 'file:///local' }, { ...values, address: 'https://api.dandanplay.net' }]) {
     await assert.rejects(plugin.findDanmakuMatches(fp, disconnected, bad, 'search'), /unauthorized|address/);
   }
 });
 
-test('media without a readable original uses documented name matching and preserves season and duration', async () => {
+test('new connections allow optional signing and isolate proxy credentials from saved services', () => {
+  const parsed = validateUiSchema(manifest.uiSchema);
+  assert.ok(parsed.valid);
+  const schema = parsed.schema;
+  const defaults = restoreSchemaValues(schema, {});
+  const initial = pluginInputValues(schema, defaults);
+  assert.deepEqual(Object.keys(initial).sort(), ['corsProxy', 'proxyAppId', 'proxyAppSecret', 'service']);
+  assert.equal(initial.proxyAppId, '');
+  assert.equal(initial.proxyAppSecret, '');
+  assert.equal(initial.service, 'proxy');
+  assert.match(String(initial.corsProxy), /^https:\/\/.+\/cors\/$/);
+  for (const saved of [{ service: 'official', appId: 'approved', appSecret: 'unit-test-only' },
+    { service: 'misaka', address: 'https://service.invalid/tenant', token: 'test', verifyServer: false }]) {
+    const restored = restoreSchemaValues(schema, saved);
+    assert.deepEqual(pluginInputValues(schema, restored), saved);
+    assert.deepEqual(pluginInputValues(schema, { ...restored, service: 'proxy' }), initial);
+  }
+});
+
+test('a proxy signs only the upstream path, isolates the cache and rejects incomplete credentials', async () => {
+  const values = { service: 'proxy', corsProxy: 'https://relay.invalid/cors/', proxyAppId: 'proxy-id', proxyAppSecret: 'unit-test-only' };
+  const signed: boolean[] = [];
+  const ctx = context(async (input, init) => {
+    const url = new URL(String(input)), headers = new Headers(init?.headers);
+    const path = '/api/v2/search/episodes';
+    assert.equal(url.pathname, '/cors/https://api.dandanplay.net' + path);
+    assert.equal(init?.redirect, 'error');
+    assert.ok(!JSON.stringify([...headers]).includes(values.proxyAppSecret));
+    signed.push(headers.has('X-Signature'));
+    if (headers.has('X-Signature')) {
+      assert.equal(headers.get('X-AppId'), values.proxyAppId);
+      assert.equal(headers.get('X-Signature'), createHash('sha256')
+        .update(values.proxyAppId + headers.get('X-Timestamp') + path + values.proxyAppSecret).digest('base64'));
+    }
+    return Response.json({ animes: [] });
+  });
+  await plugin.findDanmakuMatches(fp, ctx, { ...values, proxyAppId: '', proxyAppSecret: '' }, 'search');
+  await plugin.findDanmakuMatches(fp, ctx, values, 'search');
+  for (const field of ['proxyAppId', 'proxyAppSecret']) {
+    await assert.rejects(plugin.findDanmakuMatches(fp, ctx, { ...values, [field]: ' ' }, 'search'), /unauthorized/);
+  }
+  assert.deepEqual(signed, [false, true]);
+});
+
+test('anonymous proxy handles both URL forms, match, lookup and comments without forwarding credentials', async () => {
+  const prefix = 'https://relay.invalid/cors/';
+  const base = prefix + 'https://api.dandanplay.net';
+  const ctx = context(async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, 'https://relay.invalid');
+    assert.ok(url.href.startsWith(base + '/api/v2/'));
+    assert.equal(init?.credentials, 'omit');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(init?.referrerPolicy, 'no-referrer');
+    const headers = new Headers(init?.headers);
+    for (const key of ['authorization', 'cookie', 'x-appid', 'x-signature', 'x-timestamp']) assert.equal(headers.has(key), false);
+    if (url.pathname.endsWith('/match')) {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.fileHash, fp.prefixMd5);
+      assert.equal(body.fileName, 'Moon.S02E03');
+      return Response.json({ isMatched: false, matches: [] });
+    }
+    if (url.pathname.endsWith('/search/episodes')) {
+      assert.equal(url.searchParams.get('anime'), fp.title);
+      assert.equal(url.searchParams.get('episode'), '3');
+      return Response.json({ animes: [{ animeTitle: fp.title, episodes: [{ episodeId: 31, episodeTitle: 'Pilot' }] }] });
+    }
+    assert.equal(url.href, base + '/api/v2/comment/31?withRelated=true');
+    return Response.json({ comments: [{ p: '3,1,1,uid', m: 'Test' }] });
+  });
+  const values = { service: 'proxy', corsProxy: prefix, appId: 'old', appSecret: 'old', token: 'old' };
+  const result = await plugin.findDanmakuMatches(fp, ctx, values, 'match');
+  assert.equal(result.matches[0]?.id, '31');
+  const comments = await plugin.fetchDanmakuComments(fp, ctx, { ...values, corsProxy: base }, result.matches[0]);
+  assert.equal(comments[0]?.text, 'Test');
+  const offline = context(async () => assert.fail('Unexpected outbound request'));
+  for (const corsProxy of ['', 'file:///local', 'https://user:pass@relay.invalid', 'https://relay.invalid/?key=1',
+    'https://relay.invalid/#hash', 'https://api.dandanplay.net']) {
+    await assert.rejects(plugin.findDanmakuMatches(fp, offline, { ...values, corsProxy }, 'search'), /address/);
+  }
+});
+
+test('streams with no file hash go straight to title and episode search on the official API and its proxy', async () => {
+  for (const values of [{ service: 'proxy', corsProxy: 'https://relay.invalid/cors/' },
+    { service: 'official', appId: 'approved-test-id', appSecret: 'unit-test-only' }]) {
+    const ctx = context(async (input, init) => {
+      const url = new URL(String(input));
+      assert.ok(url.pathname.endsWith('/api/v2/search/episodes'));
+      assert.equal(init?.method, 'GET');
+      assert.equal(url.searchParams.get('anime'), 'Moon');
+      assert.equal(url.searchParams.get('episode'), '3');
+      return Response.json({ animes: [{ animeTitle: 'Moon', episodes: [{ episodeId: 7, episodeTitle: 'Episode 3' }] }] });
+    });
+    const result = await plugin.findDanmakuMatches({ title: 'Moon', seasonNumber: 2, episodeNumber: 3 }, ctx, values, 'match');
+    assert.equal(result.exact, false);
+    assert.equal(result.matches[0]?.id, '7');
+  }
+});
+
+test('Misaka media without a readable original uses name matching and preserves season and duration', async () => {
   const ctx = context(async (_input, init) => {
     assert.deepEqual(JSON.parse(String(init?.body)), { fileName: 'Moon S02E03', fileHash: null,
       fileSize: 0, videoDuration: 1200, matchMode: 'fileNameOnly' });
     return Response.json({ isMatched: true, matches: [{ episodeId: 7, animeTitle: 'Moon', episodeTitle: 'Episode 3' }] });
   });
   const result = await plugin.findDanmakuMatches({ title: 'Moon', seasonNumber: 2, episodeNumber: 3, durationSeconds: 1200 }, ctx,
-    { service: 'official', appId: 'approved-test-id', appSecret: 'unit-test-only' }, 'match');
+    { service: 'misaka', address: 'https://service.invalid', token: 'test' }, 'match');
   assert.equal(result.exact, false);
   assert.equal(result.matches[0]?.id, '7');
 });
