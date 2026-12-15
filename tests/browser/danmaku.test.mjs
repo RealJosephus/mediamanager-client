@@ -91,7 +91,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   const heat = stage.locator('.timeline-heatmap svg');
   await heat.waitFor();
   const curve = await heat.locator('path').last().getAttribute('d');
-  assert.ok(curve.startsWith('M0 2') && !curve.includes('NaN'));
+  assert.ok(curve.startsWith('M0 91Q') && !curve.includes('NaN'), 'A single isolated comment is a small bump');
   assert.equal(await heat.evaluate(node => getComputedStyle(node).pointerEvents), 'none');
   assert.deepEqual(requests, []);
   await closePanel(page);

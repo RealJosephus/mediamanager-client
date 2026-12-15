@@ -1,6 +1,30 @@
 import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
 
+// Keep ordinary dialogue near the rail and give bursts most of the height.
+// The 95th percentile keeps one exceptional moment from flattening the rest.
+export function commentDensity(comments: readonly DanmakuComment[], duration: number, offset: number) {
+  if (!Number.isFinite(duration) || duration <= 0) return;
+  const count = Math.min(240, Math.max(48, Math.ceil(duration * 1.5)));
+  const bins = new Float64Array(count);
+  for (const comment of comments) {
+    const time = comment.timeSeconds + offset;
+    if (!(time >= 0 && time < duration)) continue;
+    const index = Math.floor(time / duration * count);
+    bins[index] = bins[index]! + 1;
+  }
+  const values = bins.map((n, i) => ((bins[i - 1] ?? 0) + 2 * n + (bins[i + 1] ?? 0)) / 4);
+  const sorted = values.slice().sort();
+  if (!sorted[count - 1]) return;
+  const baseline = Math.max(1, sorted[Math.floor(count / 2)]!);
+  const spread = Math.max(Math.sqrt(baseline), sorted[Math.floor(count * .95)]! - baseline);
+  return values.map(value => {
+    const ordinary = .18 * Math.min(1, value / baseline);
+    const excess = Math.max(0, value - baseline) / spread;
+    return ordinary + .8 * (1 - Math.exp(-excess));
+  });
+}
+
 export interface PlacedComment {
   comment: DanmakuComment;
   width: number;

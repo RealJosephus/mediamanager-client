@@ -1,23 +1,13 @@
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { commentDensity } from './danmaku-layout';
 
-// Keep the cost of drawing independent of comment count. Neighbouring bins
-// share a little weight so isolated comments are visible on long movies.
 function density(comments: readonly DanmakuComment[], duration: number, offset: number) {
-  if (!Number.isFinite(duration) || duration <= 0) return;
-  const count = Math.min(240, Math.max(48, Math.ceil(duration * 1.5)));
-  const bins = new Float64Array(count);
-  for (const comment of comments) {
-    const time = comment.timeSeconds + offset;
-    if (!(time >= 0 && time < duration)) continue;
-    const index = Math.floor(time / duration * count);
-    bins[index] = bins[index]! + 1;
-  }
-  const values = bins.map((n, i) => Math.sqrt((bins[i - 1] ?? 0) + 2 * n + (bins[i + 1] ?? 0)));
-  const peak = Math.max(...values);
-  if (!peak) return;
-  const y = values.map(value => Math.round(100 - 98 * value / peak));
+  const values = commentDensity(comments, duration, offset);
+  if (!values) return;
+  const count = values.length;
+  const y = values.map(value => Math.round(100 - 100 * value));
   let line = 'M0 ' + y[0];
   for (let i = 0; i < count; i++) {
     const end = (y[i]! + (y[i + 1] ?? y[i]!)) / 2;

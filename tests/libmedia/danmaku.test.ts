@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { layoutDanmaku, visibleDanmaku } from '../../apps/web/src/danmaku-layout.ts';
+import { commentDensity, layoutDanmaku, visibleDanmaku } from '../../apps/web/src/danmaku-layout.ts';
 import { groupLocalMedia } from '../../packages/libmedia-custom/src/local-library.ts';
+
+test('heatmap keeps steady dialogue low and preserves nearby peaks in the presence of a much larger outlier', () => {
+  const comments = (index: number, count: number) =>
+    Array.from({ length: count }, () => ({ timeSeconds: index * 6 + 3, text: 'test' }));
+  const even = Array.from({ length: 240 }, (_, index) => comments(index, 20)).flat();
+  const regular = commentDensity(even, 1440, 0)!;
+  assert.ok(regular.every(height => height > 0 && height < .2));
+  const busy = [...even, ...comments(55, 14), ...comments(130, 24)];
+  const normal = commentDensity(busy, 1440, 0)!;
+  const burst = commentDensity([...busy, ...comments(190, 2000)], 1440, 0)!;
+  assert.ok(burst[55]! > .5 && burst[55]! < burst[130]! && burst[130]! < burst[190]!);
+  assert.equal(burst[55], normal[55]);
+  assert.ok(burst.every(height => height >= 0 && height < 1));
+  const isolated = commentDensity(comments(0, 1), 1440, 6)!;
+  assert.ok(isolated[1]! > isolated[0]! && isolated[1]! < .15 && isolated[3] === 0);
+  assert.equal(commentDensity(comments(0, 1), 1440, -6), undefined);
+  assert.equal(commentDensity(even, Infinity, 0), undefined);
+});
 
 test('places scrolling and fixed comments without collisions and resolves seeks directly on the media timeline', () => {
   const layout = layoutDanmaku([
