@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'tools/ci/install-ubuntu.sh'
+      - 'tools/release/components.json'
       - '.github/workflows/subtitles.yml'
       - 'packages/libmedia-custom/src/**'
       - 'packages/libmedia-custom/package.json'

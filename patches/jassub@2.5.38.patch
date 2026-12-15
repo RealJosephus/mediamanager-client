@@ -1,0 +1,66 @@
+diff --git a/dist/jassub.js b/dist/jassub.js
+--- a/dist/jassub.js
++++ b/dist/jassub.js
+@@ -214,6 +214,10 @@
+     _handleRVFC(loop, data) {
+         if (this._destroyed || loop !== this._rvfcLoop)
+             return;
++        // A redacted video callback can report zero PTS throughout playback.
++        if (data.expectedDisplayTime < 0 || (data.mediaTime === 0 && this._video.currentTime > 0.25)) {
++            data = { ...data, mediaTime: this._video.currentTime, width: this._video.videoWidth, height: this._video.videoHeight };
++        }
+         this.manualRender(data).catch(console.error);
+         this._video.requestVideoFrameCallback((now, data) => this._handleRVFC(loop, data));
+     }
+diff --git a/dist/wasm/jassub-worker.js b/dist/wasm/jassub-worker.js
+--- a/dist/wasm/jassub-worker.js
++++ b/dist/wasm/jassub-worker.js
+@@ -107,8 +107,16 @@
++    var maxMemoryPages = 57344;
+     function initMemory() { if (ENVIRONMENT_IS_PTHREAD) {
+         return;
+     } {
+         var INITIAL_MEMORY = 67108864;
+-        wasmMemory = new WebAssembly.Memory({ initial: INITIAL_MEMORY / 65536, maximum: 57344, shared: true });
++        const allocate = () => new WebAssembly.Memory({ initial: INITIAL_MEMORY / 65536, maximum: maxMemoryPages, shared: true });
++        try {
++            wasmMemory = allocate();
++        } catch (error) {
++            if (!(error instanceof RangeError)) throw error;
++            maxMemoryPages = 4096; // Retry with a 256 MiB reservation on memory-constrained devices.
++            wasmMemory = allocate();
++        }
+     } updateMemoryViews(); }
+     initMemory();
+     var HEAP8;
+@@ -969,3 +977,3 @@
+     var _emscripten_exit_with_live_runtime = () => { throw "unwind"; };
+-    var getHeapMax = () => 3758096384;
++    var getHeapMax = () => maxMemoryPages * 65536;
+     function _emscripten_get_heap_max() { return getHeapMax(); }
+diff --git a/dist/wasm/jassub-worker-modern.js b/dist/wasm/jassub-worker-modern.js
+--- a/dist/wasm/jassub-worker-modern.js
++++ b/dist/wasm/jassub-worker-modern.js
+@@ -107,8 +107,16 @@
++    var maxMemoryPages = 57344;
+     function initMemory() { if (ENVIRONMENT_IS_PTHREAD) {
+         return;
+     } {
+         var INITIAL_MEMORY = 67108864;
+-        wasmMemory = new WebAssembly.Memory({ initial: INITIAL_MEMORY / 65536, maximum: 57344, shared: true });
++        const allocate = () => new WebAssembly.Memory({ initial: INITIAL_MEMORY / 65536, maximum: maxMemoryPages, shared: true });
++        try {
++            wasmMemory = allocate();
++        } catch (error) {
++            if (!(error instanceof RangeError)) throw error;
++            maxMemoryPages = 4096; // Retry with a 256 MiB reservation on memory-constrained devices.
++            wasmMemory = allocate();
++        }
+     } updateMemoryViews(); }
+     initMemory();
+     var HEAP8;
+@@ -971,3 +979,3 @@
+     var _emscripten_exit_with_live_runtime = () => { throw "unwind"; };
+-    var getHeapMax = () => 3758096384;
++    var getHeapMax = () => maxMemoryPages * 65536;
+     function _emscripten_get_heap_max() { return getHeapMax(); }

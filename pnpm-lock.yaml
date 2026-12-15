@@ -11,6 +11,9 @@ patchedDependencies:
   expo@58.1.1:
     hash: bee83ce5dd550512389438e3602b3566fbbad8f27dd415c558ac09685f789cac
     path: patches/expo@58.1.1.patch
+  jassub@2.5.38:
+    hash: 18de6e5a06004bb06c1ad7a5f62e9aae85bbf8279f713eef53590f51b17cc7bd
+    path: patches/jassub@2.5.38.patch
 
 importers:
 
@@ -289,9 +292,12 @@ importers:
 
   packages/libmedia-custom:
     dependencies:
+      '@fontsource/noto-sans-sc':
+        specifier: 5.3.2
+        version: 5.3.2
       jassub:
         specifier: 2.5.38
-        version: 2.5.38
+        version: 2.5.38(patch_hash=18de6e5a06004bb06c1ad7a5f62e9aae85bbf8279f713eef53590f51b17cc7bd)
       libbitsub:
         specifier: 1.13.3
         version: 1.13.3(react@19.3.1)
@@ -869,6 +875,9 @@ packages:
 
   '@fontsource-variable/inter@5.3.2':
     resolution: {integrity: sha512-uCZvVMkXSHx/ZIfx4ahVFFH1iyI+Lm2utPI5X12NXXfoAjWBm50tC6N9clm5vBrAl0Fm0sa5Vrnr1qYGcEs67A==}
+
+  '@fontsource/noto-sans-sc@5.3.2':
+    resolution: {integrity: sha512-xtDKISO6CeW/gY7TlhAl6DGonszf4cxSqUyqeEOev+JjnKyJBVvnGq9ldXCyypcO3np86qI48Y8EYSwQ++sj2w==}
 
   '@formatjs/bigdecimal@0.2.12':
     resolution: {integrity: sha512-KSFLj/KBZfanDW3BpMytGLrZFB8gGvxbtJkB2NBkw3SW0nR8Yno2Ea2s62vCFaJ4GHfGMWDoXfBxzpfKwOfgAg==}
@@ -4328,6 +4337,8 @@ snapshots:
 
   '@fontsource-variable/inter@5.3.2': {}
 
+  '@fontsource/noto-sans-sc@5.3.2': {}
+
   '@formatjs/bigdecimal@0.2.12': {}
 
   '@formatjs/fast-memoize@3.1.8': {}
@@ -5603,7 +5614,7 @@ snapshots:
     dependencies:
       '@isaacs/cliui': 9.0.0
 
-  jassub@2.5.38:
+  jassub@2.5.38(patch_hash=18de6e5a06004bb06c1ad7a5f62e9aae85bbf8279f713eef53590f51b17cc7bd):
     dependencies:
       abslink: 1.3.1
       lfa-ponyfill: 1.1.1

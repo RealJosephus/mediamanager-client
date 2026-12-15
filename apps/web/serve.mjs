@@ -47,7 +47,8 @@ export async function createPlayerServer(dist = defaultDist) {
         if (await sendFile(join(dist, pluginFile), types[extname(pluginFile)] ?? 'application/octet-stream', request, response)) return;
       }
       const asset = /^\/assets\/[\w.-]+\.(js|css|wasm|woff2)$/.test(path)
-        || /^\/assets\/page-[a-f0-9]{64}\.txt$/.test(path);
+        || /^\/assets\/page-[a-f0-9]{64}\.txt$/.test(path)
+        || path === '/assets/noto-sans-sc-LICENSE.txt';
       const reader = /^\/readers\/(?:pdf|archive)\/(?:[\w.-]+\/)?[\w.-]+$/.test(path);
       if (path.startsWith('/spatial-depth/')) {
         const parts = decodeURIComponent(path.slice(1)).split('/');

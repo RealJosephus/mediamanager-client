@@ -15,12 +15,14 @@ import { releaseInputs } from '../../tools/release/vite-inputs.mjs';
 const resolve = createRequire(import.meta.url).resolve;
 const pdfDist = dirname(resolve('pdfjs-dist/package.json'));
 const archiveDist = dirname(resolve('libarchive.js'));
+const resolveMedia = createRequire(new URL('../../packages/libmedia-custom/package.json', import.meta.url)).resolve;
 const offlineWorkerFiles = new Set<string>();
 
 async function localAssets() {
   const files = new Map([
     ...await videoPluginAssets('video-mask'),
     ...await videoPluginAssets('video-shader'),
+    ['assets/noto-sans-sc-LICENSE.txt', join(dirname(resolveMedia('@fontsource/noto-sans-sc/package.json')), 'LICENSE')],
     ['readers/archive/worker-bundle.js', join(archiveDist, 'worker-bundle.js')],
     ['readers/archive/libarchive.wasm', join(archiveDist, 'libarchive.wasm')],
     ['readers/archive/LICENSE', join(archiveDist, '..', 'LICENSE')],
@@ -140,7 +142,7 @@ export default defineConfig({
       }
       const worker = await readFile(new URL('./src/offline-worker.js', import.meta.url), 'utf8');
       const playbackFiles = lazy.filter(path => scripts.has(path) || offlineWorkerFiles.has(path)
-        || /^assets\/(?:wa-sqlite-async|ass-overlay|bitmap-overlay|jassub|libbitsub|default)-/.test(path));
+        || /^assets\/(?:wa-sqlite-async|ass-overlay|bitmap-overlay|jassub|libbitsub|default|noto-sans-sc)-/.test(path));
       const engineFiles = await offlineEngineFiles();
       hash.update(worker).update(enginePath).update(JSON.stringify([playbackFiles, engineFiles]));
       this.emitFile({ type: 'asset', fileName: 'sw.js', source:

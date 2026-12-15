@@ -193,7 +193,8 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
               ]);
               if (request.signal.aborted || signal.aborted) return;
               if (!subtitles) throw Error(t('player:invalidSubtitleHeader'));
-              overlay = await createAssOverlay({ ...(video ? { video } : { surface }), subtitles, signal: request.signal });
+              overlay = await createAssOverlay({ ...(video ? { video } : { surface }), subtitles,
+                loadFontAttachments: session.loadSubtitleFonts, signal: request.signal });
             }
           } else if (file && /\.(?:sup|mks|idx)$/i.test(file.input.name)) {
             const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
@@ -214,7 +215,10 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
           if (request.signal.aborted) return;
           await overlay?.destroy();
           overlay = undefined;
-          if (file) reportUnreadable(file.label);
+          if (error instanceof DOMException && error.name === 'NotSupportedError') {
+            if (feed) await original?.select(-1);
+            onError(t('player:subtitleUnavailable'));
+          } else if (file) reportUnreadable(file.label);
           else if (remoteEntry) reportUnreadable(remoteEntry.label);
           else throw error;
         }
