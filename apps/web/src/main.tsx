@@ -470,9 +470,8 @@ function PlayerApp() {
   </div></ShellActionsProvider>;
 }
 
-const themeStyles = document.createElement('style');
-themeStyles.textContent = renderDesignTokenStylesheet('app');
-document.head.append(themeStyles);
+// Tauri authorizes this stylesheet with a per-page nonce.
+document.getElementById('app-theme')!.append(renderDesignTokenStylesheet('app'));
 
 function updateDocumentLanguage() {
   const language = i18n.resolvedLanguage ?? i18n.language;

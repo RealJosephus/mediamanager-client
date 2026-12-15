@@ -2974,12 +2974,21 @@ test('native workspace covers a playing tab and restores its downloads after an 
       }
     } };
   }, protectedPdf.toString('base64'));
+  // Tauri adds a nonce to the static styles before the native WebView loads the app.
+  await page.route(/\/\?native$/, async route => {
+    const response = await route.fetch();
+    const html = (await response.text()).replace(/<style\b/g, '<style nonce="d29ya3NwYWNl"')
+      .replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="style-src 'self' 'nonce-d29ya3NwYWNl' blob:">`);
+    await route.fulfill({ response, body: html });
+  });
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
   const button = name => page.getByRole('button', { name, exact: true });
   await button('Spaces').click();
   await page.getByRole('dialog', { name: 'Spaces' }).getByRole('button', { name: 'Browser', exact: true }).click();
   const address = page.getByRole('textbox', { name: 'Search or enter an address' });
   await address.waitFor();
+  assert.equal(await page.locator('.space-start .workspace-submit').evaluate(button =>
+    getComputedStyle(button).backgroundColor), 'rgb(255, 255, 255)');
   assert.equal(await button('Edit address').count(), 0);
   assert.equal(await button('Tabs (1)').count(), 1);
   await address.fill('https://video.example/watch');
