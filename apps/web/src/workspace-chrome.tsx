@@ -277,6 +277,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   suspended: boolean; openShader(): void; viewport: RefObject<HTMLDivElement | null>;
 }) {
   const ui = snapshot.controls!, meta = chrome.omnibox;
+  const insecure = snapshot.tabs.find(item => item.tabId === snapshot.activeTabId)?.certificateWarning;
   const [overlay, show] = useState<'more' | 'address'>();
   const bar = useRef<HTMLDivElement>(null);
   // Change the tab strip and its overflow actions together, including after safe-area changes.
@@ -516,7 +517,9 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
           if (next && !next.select.disabled) void action(next.select);
         }}
         onClick={event => { if (!swiped.current || !event.detail) address(); }} disabled={!!manage}>
-        <Icon size={16} name={meta?.security === 'https' ? 'lock' : meta?.security === 'http' ? 'warning' : 'search'} />
+        {insecure ? <span className="certificate-warning" title={localText('workspace:certificateTitle')}>
+          <Icon size={16} name="warning" /><span className="sr-only">{localText('workspace:certificateTitle')}</span>
+        </span> : <Icon size={16} name={meta?.security === 'https' ? 'lock' : meta?.security === 'http' ? 'warning' : 'search'} />}
         <bdi dir={meta ? 'ltr' : 'auto'}>{meta ? (prefs?.address === 'full' || desktop && prefs?.address !== 'host'
           ? meta.fullUrl : meta.displayHost) || localText('workspace:address') : chrome.title}</bdi>
       </button>)}

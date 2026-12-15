@@ -85,5 +85,16 @@
   "bookmarkFolders": "Nouveaux dossiers",
   "bookmarkCount": "Nouveaux favoris",
   "bookmarkAdded": "Favoris importés",
-  "bookmarkFailed": "Échec de l’exportation."
+  "bookmarkFailed": "Échec de l’exportation.",
+  "certificateTitle": "Connexion non sécurisée",
+  "certificateExpired": "Le certificat du serveur a expiré.",
+  "certificateEarly": "Le certificat du serveur n’est pas encore valide.",
+  "certificateRevoked": "Le certificat du serveur a été révoqué.",
+  "certificateMismatch": "Le certificat ne correspond pas à cette adresse.",
+  "certificateInvalid": "L’identité du serveur n’a pas pu être vérifiée.",
+  "certificateRisk": "Si vous continuez, vos mots de passe ou vos données personnelles risquent d’être interceptés.",
+  "certificateServerScope": "Autoriser ce certificat uniquement pour ce serveur jusqu’à la fermeture de l’application.",
+  "certificateBrowserScope": "Le navigateur peut mémoriser votre choix pour ce site pendant cette session.",
+  "certificateFingerprint": "Empreinte du certificat (SHA-256)",
+  "certificateContinue": "Accepter le risque et continuer"
 }

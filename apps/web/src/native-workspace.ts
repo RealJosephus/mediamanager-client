@@ -208,6 +208,8 @@ export async function nativeWorkspaces(host: LibraryHost) {
           },
           downloadTarget: engine?.downloadTarget,
           importUserscript: engine?.importUserscript,
+          certificate: engine?.certificate,
+          decideCertificate: engine?.decideCertificate,
           scriptCommands: engine?.scriptCommands,
           async resume() {
             if (!stage) throw Error('This stage has closed');

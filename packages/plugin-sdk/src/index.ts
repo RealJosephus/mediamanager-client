@@ -1080,6 +1080,7 @@ export interface WebEngineTabViewport {
   canGoBack: boolean;
   canGoForward: boolean;
   adblockPaused: boolean;
+  certificateWarning?: boolean;
   scriptsPaused: boolean;
   crashed?: boolean;
   video?: {

@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
+import android.webkit.SslErrorHandler
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -246,7 +248,24 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             mapOf("Accept-Language" to language)
         }
         val view = isolated(profile, mode)
-        fun load(url: String) = view.loadUrl(url, headers)
+        fun load(url: String) {
+            cancelCertificate()
+            view.loadUrl(url, headers)
+        }
+        private var certificate: JSONObject? = null
+        private var certificateHandler: SslErrorHandler? = null
+
+        fun resolveCertificate(id: String, allow: Boolean) {
+            require(certificate?.optString("id") == id)
+            val handler = checkNotNull(certificateHandler)
+            certificate = null
+            certificateHandler = null
+            if (allow) handler.proceed() else handler.cancel()
+        }
+
+        fun cancelCertificate() {
+            certificate?.let { resolveCertificate(it.getString("id"), false) }
+        }
 
         fun authentication(): JSObject {
             val result = JSObject()
@@ -429,6 +448,24 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             }
             installMenu()
             view.webViewClient = object : WebViewClient() {
+                override fun onReceivedSslError(web: WebView, handler: SslErrorHandler, error: SslError) {
+                    val url = error.url ?: return handler.cancel()
+                    val uri = Uri.parse(url)
+                    if (crashed || certificate != null || uri.scheme != "https" || uri.host.isNullOrEmpty() ||
+                        !permits(url) || url.substringBefore('#') != document.substringBefore('#')) {
+                        handler.cancel()
+                        return
+                    }
+                    val reason = when (error.primaryError) {
+                        SslError.SSL_EXPIRED -> "expired"
+                        SslError.SSL_NOTYETVALID -> "early"
+                        SslError.SSL_IDMISMATCH -> "mismatch"
+                        else -> "invalid"
+                    }
+                    certificateHandler = handler
+                    certificate = JSONObject().put("id", java.util.UUID.randomUUID().toString())
+                        .put("host", uri.encodedAuthority?.substringAfterLast('@')?.removeSuffix(":443")).put("reason", reason)
+                }
                 override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean =
                     request.isForMainFrame && interceptNavigation(request.url.toString())
                 @Deprecated("Compatibility with older WebView versions")
@@ -445,6 +482,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                         ByteArrayInputStream(ByteArray(0)))
                 }
                 override fun onPageStarted(web: WebView, url: String, icon: Bitmap?) {
+                    cancelCertificate()
                     if (sites != null && !permits(url)) { web.stopLoading(); return }
                     if (screen?.owns(web) == true) endScreen()
                     exitFullscreen()
@@ -457,6 +495,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                     if (!crashed && web.url == url) { document = url; refreshFilters() }
                 }
                 override fun onRenderProcessGone(web: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    cancelCertificate()
                     crashed = true
                     if (screen?.owns(web) == true) screen?.close(false)
                     exitFullscreen(false)
@@ -624,6 +663,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         }
 
         fun close() {
+            cancelCertificate()
             if (screen?.owns(view) == true) screen?.close(false)
             exitFullscreen()
             pressSerial++; touchMedia = null
@@ -637,7 +677,8 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         fun snapshot(): JSObject = JSObject().apply {
             put("url", if (crashed) requested else view.url?.takeIf { allowed(it) } ?: requested)
             put("title", if (crashed) "" else view.title?.take(512) ?: "")
-            put("loading", loading)
+            put("loading", loading || certificate != null)
+            certificate?.let { put("certificate", it) }
             put("crashed", crashed)
             put("nativeFullscreen", fullscreenLayer != null)
             put("canGoBack", !crashed && view.canGoBack())
@@ -746,6 +787,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 catch (error: Exception) { item.close(); throw error }
             }
             "read" -> return tabs.getValue(key).snapshot()
+            "certificateDecision" -> tab().resolveCertificate(data.getString("id"), data.getBoolean("allow"))
             "authentication" -> return tab().authentication()
             "exitFullscreen" -> if (visible == key) tab().exitFullscreen()
             "navigate" -> {
@@ -758,7 +800,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             "reload" -> tab().view.reload()
             "find" -> tab().find(data.getString("text"), data.optBoolean("backwards"))
             "clearMatches" -> tab().clearMatches()
-            "stop" -> { val page = tab(); page.view.stopLoading(); page.loading = false }
+            "stop" -> { val page = tab(); page.cancelCertificate(); page.view.stopLoading(); page.loading = false }
             "present" -> present(key.takeIf { it.isNotEmpty() && !data.optBoolean("pauseMedia") },
                 data.optJSONObject("bounds"), data.optBoolean("occluded"))
             "close" -> close(key)

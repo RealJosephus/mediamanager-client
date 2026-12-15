@@ -1,0 +1,23 @@
+.certificate-warning { display: inline-flex; flex: none; color: #ffba59; }
+[data-theme=light] .certificate-warning { color: #955000; }
+.modal.certificate-prompt[open] {
+  display: flex; flex-direction: column; width: min(460px, calc(100vw - 32px)); padding: clamp(18px, 5vw, 24px);
+  overflow-wrap: anywhere; font-size: 15px; line-height: 1.5;
+}
+.modal.certificate-prompt h2 {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font-size: 19px; line-height: 1.3;
+}
+.certificate-body { overflow: auto; overscroll-behavior: contain; }
+.certificate-body bdi { font-weight: 600; font-size: 16px; }
+.modal .certificate-body p { margin: 6px 0 0; color: var(--mm-ink); }
+.modal .certificate-body p + p { font-size: 14px; color: var(--mm-ink-secondary); margin-block-start: 10px; }
+.certificate-body summary { cursor: pointer; font-size: 14px; padding-block: 10px; margin-top: 4px; }
+.certificate-body summary:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px currentColor; border-radius: 8px; }
+.certificate-body code { display: block; font-size: 13px; white-space: normal; user-select: text; }
+.certificate-actions { display: flex; flex-direction: row-reverse; gap: 10px; margin-top: 20px; }
+.modal.certificate-prompt .certificate-actions button {
+  min-height: 44px; height: auto; min-width: 100px; padding: 8px 16px; white-space: normal; font-size: 14px;
+}
+@media (max-width: 440px) {
+  .certificate-actions { flex-direction: column; gap: 8px; }
+}

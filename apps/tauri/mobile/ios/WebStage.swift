@@ -1,6 +1,7 @@
 import CryptoKit
 import UIKit
 import WebKit
+import Security
 import WebExtensions
 
 struct WebStageRequest: Decodable {
@@ -25,6 +26,7 @@ struct WebStageRequest: Decodable {
     let ruleCount: Int?
     let hours: Int?
     let backwards: Bool?
+    let allow: Bool?
     let occluded, pauseMedia: Bool?
     let profile: Profile?
     let bounds: Bounds?
@@ -181,6 +183,55 @@ private func siteOrigin(_ url: URL?) -> String? {
     var requested: URL
     var popups: [String] = []
     private var scriptLink: String?
+    private var certificate: [String: String]?
+    private var answerCertificate: ((Bool) -> Void)?
+
+    func resolveCertificate(id: String?, allow: Bool) throws {
+        guard let id, certificate?["id"] == id, let answerCertificate else {
+            throw NativePlaybackError("Certificate request expired")
+        }
+        certificate = nil
+        self.answerCertificate = nil
+        answerCertificate(allow)
+    }
+
+    func cancelCertificate() {
+        if let id = certificate?["id"] { try? resolveCertificate(id: id, allow: false) }
+    }
+
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        var error: CFError?
+        if SecTrustEvaluateWithError(trust, &error) {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard certificate == nil, !crashed, requested.scheme == "https", permits(requested),
+              requested.host?.lowercased() == space.host.lowercased(), (requested.port ?? 443) == space.port else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let reason: String
+        switch error.map({ CFErrorGetCode($0) }) ?? 0 {
+        case Int(errSecCertificateExpired): reason = "expired"
+        case Int(errSecCertificateNotValidYet): reason = "early"
+        case Int(errSecHostNameMismatch): reason = "mismatch"
+        case Int(errSecCertificateRevoked): reason = "revoked"
+        default: reason = "invalid"
+        }
+        let host = space.host.contains(":") && !space.host.hasPrefix("[") ? "[\(space.host)]" : space.host
+        let address = space.port == 443 ? host : "\(host):\(space.port)"
+        certificate = ["id": UUID().uuidString, "host": address, "reason": reason]
+        answerCertificate = { allow in
+            if allow { completionHandler(.useCredential, URLCredential(trust: trust)) }
+            else { completionHandler(.cancelAuthenticationChallenge, nil) }
+        }
+    }
     private var contextMenu: [String: String]?
     private var lastMenu: TimeInterval = 0
 
@@ -322,6 +373,7 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
 
     func close() {
+        cancelCertificate()
         fullscreenObservation = nil
         exitFullscreen()
         hide()
@@ -335,9 +387,10 @@ private func siteOrigin(_ url: URL?) -> String? {
     func snapshot() -> [String: Any] {
         defer { popups.removeAll(); contextMenu = nil; scriptLink = nil }
         var state: [String: Any] = ["url": (webURL(view.url) ?? requested).absoluteString,
-                "title": String((view.title ?? "").prefix(512)), "loading": view.isLoading,
+                "title": String((view.title ?? "").prefix(512)), "loading": view.isLoading || certificate != nil,
                 "canGoBack": view.canGoBack, "canGoForward": view.canGoForward,
                 "crashed": crashed, "popups": popups]
+        if let certificate { state["certificate"] = certificate }
         if #available(iOS 16.0, *) { state["nativeFullscreen"] = !crashed && ownsDisplay }
         if let contextMenu { state["contextMenu"] = contextMenu }
         if let scriptLink { state["scriptLink"] = scriptLink }
@@ -381,7 +434,9 @@ private func siteOrigin(_ url: URL?) -> String? {
             return
         }
         if action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
-        if action.targetFrame != nil, let url = webURL(action.request.url) {
+        if action.targetFrame != nil, let url = webURL(action.request.url), permits(url) {
+            cancelCertificate()
+            requested = url
             stage?.applyFilter(self, url: url)
         }
         decisionHandler(permits(action.request.url) ? .allow : .cancel)
@@ -688,6 +743,8 @@ private func siteOrigin(_ url: URL?) -> String? {
                 else { completion(.success([:])) }
             }
             return
+        case "certificateDecision":
+            try tab(key).resolveCertificate(id: request.id, allow: request.allow == true)
         case "navigate":
             guard let url = webURL(URL(string: request.url ?? "")) else { throw NativePlaybackError("Invalid URL") }
             let item = try tab(key)
@@ -699,7 +756,10 @@ private func siteOrigin(_ url: URL?) -> String? {
         case "reload": try tab(key).view.reload()
         case "find": try tab(key).find(request.text ?? "", backwards: request.backwards == true)
         case "clearMatches": try tab(key).clearMatches()
-        case "stop": try tab(key).view.stopLoading()
+        case "stop":
+            let item = try tab(key)
+            item.cancelCertificate()
+            item.view.stopLoading()
         case "close":
             if #available(iOS 18.4, *), let item = tabs[key] {
                 (partitions[item.profile]?.extensions as? MMWebExtensions)?.detach(item.view)

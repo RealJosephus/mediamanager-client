@@ -85,5 +85,16 @@
   "bookmarkFolders": "New folders",
   "bookmarkCount": "New bookmarks",
   "bookmarkAdded": "Bookmarks imported",
-  "bookmarkFailed": "Could not export bookmarks."
+  "bookmarkFailed": "Could not export bookmarks.",
+  "certificateTitle": "Connection isn’t secure",
+  "certificateExpired": "The server certificate has expired.",
+  "certificateEarly": "The server certificate isn’t valid yet.",
+  "certificateRevoked": "The server certificate has been revoked.",
+  "certificateMismatch": "The certificate doesn’t match this address.",
+  "certificateInvalid": "The server’s identity couldn’t be verified.",
+  "certificateRisk": "If you continue, someone could intercept your passwords or personal data.",
+  "certificateServerScope": "Allow this certificate for this server until you quit the app.",
+  "certificateBrowserScope": "The browser may remember your choice for this site during this session.",
+  "certificateFingerprint": "Certificate fingerprint (SHA-256)",
+  "certificateContinue": "Accept risk and continue"
 }

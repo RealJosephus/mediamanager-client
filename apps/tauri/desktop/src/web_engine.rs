@@ -1,5 +1,6 @@
 //! Web content lives in raw Wry views. They have no Tauri webview, URL schemes,
 //! IPC handler, player scripts or access to the player's WebContext.
+mod certificates;
 mod data;
 mod downloads;
 #[cfg(target_os = "macos")]
@@ -121,6 +122,11 @@ pub(super) enum Request {
     },
     Read {
         tab_id: String,
+    },
+    CertificateDecision {
+        tab_id: String,
+        id: String,
+        allow: bool,
     },
     ExitFullscreen {
         tab_id: String,
@@ -295,6 +301,7 @@ struct Events {
 }
 
 struct Tab {
+    certificate: Rc<certificates::Gate>,
     view: Rc<WebView>,
     accept_language: Option<String>,
     auth_probe: Option<data::Probe>,
@@ -307,6 +314,7 @@ struct Tab {
 
 impl Tab {
     fn load(&self, url: &str) -> Result<(), String> {
+        self.certificate.navigate(url);
         if let Some(value) = self.accept_language.as_deref() {
             let mut headers = wry::http::HeaderMap::new();
             headers.insert(
@@ -328,6 +336,7 @@ impl Tab {
                 "crashed": true, "popups": [],
             }));
         }
+        let certificate = self.certificate.snapshot();
         let url = self.view.url().ok().and_then(|u| permitted_url(&u));
         let back = self.view.can_go_back().unwrap_or(false);
         let forward = self.view.can_go_forward().unwrap_or(false);
@@ -339,7 +348,8 @@ impl Tab {
         Ok(json!({
             "url": url.as_ref().unwrap_or(&state.requested_url),
             "title": state.title,
-            "loading": state.loading,
+            "loading": state.loading || certificate.is_some(),
+            "certificate": certificate,
             "matches": self.search.snapshot(&self.view),
             "canGoBack": back,
             "canGoForward": forward,
@@ -578,6 +588,8 @@ impl SystemWebViewBackend {
         let rules = self.rules.entry(profile.id.clone()).or_default().clone();
         let popup_rules = rules.clone();
         let filtering = self.filters.page(profile.id.clone());
+        let certificate = Rc::new(certificates::Gate::default());
+        let certificate_nav = Rc::downgrade(&certificate);
         let navigating = filtering.clone();
         let loaded = filtering.clone();
         let sites = site_hosts.clone();
@@ -599,6 +611,9 @@ impl SystemWebViewBackend {
                 {
                     script_links.borrow_mut().script_link = Some(source);
                     return false;
+                }
+                if let Some(gate) = certificate_nav.upgrade() {
+                    gate.navigate(&url);
                 }
                 navigating.navigate(&url, false);
                 true
@@ -818,7 +833,9 @@ impl SystemWebViewBackend {
         search.attach(&view);
         let view = Rc::new(view);
         filtering.bind(&view, accept_language.as_deref())?;
+        certificates::attach(&view, &certificate)?;
         Ok(Tab {
+            certificate,
             accept_language,
             view,
             auth_probe: None,
@@ -1147,6 +1164,13 @@ impl SystemWebViewBackend {
                 pause_media,
             } => return self.present(window, tab_id.filter(|_| !pause_media), bounds, occluded),
             Read { tab_id } => return self.read(window, &tab_id),
+            CertificateDecision { tab_id, id, allow } => {
+                let tab = self.tab(&tab_id)?;
+                tab.certificate.answer(&id, allow)?;
+                if !allow {
+                    tab.events.borrow_mut().loading = false;
+                }
+            }
             ExitFullscreen { tab_id } => {
                 if self.visible.as_ref() == Some(&tab_id) && !self.covered {
                     self.tab(&tab_id)?.exit_fullscreen()?;
@@ -1186,6 +1210,7 @@ impl SystemWebViewBackend {
             Reload { tab_id } => self.tab(&tab_id)?.view.reload().map_err(error)?,
             Stop { tab_id } => {
                 let tab = self.tab(&tab_id)?;
+                tab.certificate.cancel();
                 tab.view.evaluate_script("window.stop()").map_err(error)?;
                 tab.events.borrow_mut().loading = false;
             }

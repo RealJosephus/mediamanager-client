@@ -85,5 +85,16 @@
   "bookmarkFolders": "Carpetas nuevas",
   "bookmarkCount": "Marcadores nuevos",
   "bookmarkAdded": "Marcadores importados",
-  "bookmarkFailed": "No se pudieron exportar los marcadores."
+  "bookmarkFailed": "No se pudieron exportar los marcadores.",
+  "certificateTitle": "La conexión no es segura",
+  "certificateExpired": "El certificado del servidor ha caducado.",
+  "certificateEarly": "El certificado del servidor aún no es válido.",
+  "certificateRevoked": "El certificado del servidor ha sido revocado.",
+  "certificateMismatch": "El certificado no coincide con esta dirección.",
+  "certificateInvalid": "No se ha podido verificar la identidad del servidor.",
+  "certificateRisk": "Si continúas, alguien podría interceptar tus contraseñas o datos personales.",
+  "certificateServerScope": "Permitir este certificado solo para este servidor hasta que cierres la aplicación.",
+  "certificateBrowserScope": "El navegador puede recordar tu elección para este sitio durante la sesión.",
+  "certificateFingerprint": "Huella del certificado (SHA-256)",
+  "certificateContinue": "Aceptar el riesgo y continuar"
 }

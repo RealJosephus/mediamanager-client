@@ -85,5 +85,16 @@
   "bookmarkFolders": "תיקיות חדשות",
   "bookmarkCount": "סימניות חדשות",
   "bookmarkAdded": "הסימניות יובאו",
-  "bookmarkFailed": "לא ניתן לייצא את הסימניות."
+  "bookmarkFailed": "לא ניתן לייצא את הסימניות.",
+  "certificateTitle": "החיבור אינו מאובטח",
+  "certificateExpired": "תוקף תעודת השרת פג.",
+  "certificateEarly": "תעודת השרת עדיין אינה בתוקף.",
+  "certificateRevoked": "תעודת השרת בוטלה.",
+  "certificateMismatch": "התעודה אינה תואמת לכתובת זו.",
+  "certificateInvalid": "לא ניתן לאמת את זהות השרת.",
+  "certificateRisk": "המשך החיבור עלול לחשוף סיסמאות או מידע אישי בפני אחרים.",
+  "certificateServerScope": "האישור תקף רק לתעודה ולשרת אלו עד לסגירת היישום.",
+  "certificateBrowserScope": "הדפדפן עשוי לזכור את הבחירה שלך עבור אתר זה במהלך ההפעלה הנוכחית.",
+  "certificateFingerprint": "טביעת אצבע של התעודה (SHA-256)",
+  "certificateContinue": "קבלת הסיכון והמשך"
 }

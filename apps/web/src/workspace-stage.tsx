@@ -5,6 +5,7 @@ import { useWindowAppearance } from './window-appearance';
 import type { DownloadBook } from './local-reader';
 import { Icon } from './transport';
 import { Modal } from './modal';
+import { CertificatePrompt } from './certificate-prompt';
 import { AnchoredPopover, SettingSwitch } from './selection-controls';
 import { useHostAirspace } from './host-airspace';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
@@ -266,6 +267,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   const panel = ui?.panel;
   const tabId = snapshot?.activeTabId;
   const tab = snapshot?.tabs.find(item => item.tabId === tabId);
+  const certificate = tabId && !panel && !question && !confirm && !suspended && !leaving &&
+    owner.current?.certificate?.(tabId);
   useEffect(() => { openShaders(current => current === tabId ? current : undefined); }, [tabId]);
   const shaderTarget = tabId && tab?.video?.target === 'webgpu-canvas' ? owner.current?.shaderTarget?.(tabId) : undefined;
   const activePage = !suspended && !leaving && !tab?.crashed && !tab?.loading && page?.tabId === tabId ? page : undefined;
@@ -273,7 +276,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   useWindowAppearance(!suspended && !leaving ? fullscreen ? 'video' : 'canvas' : undefined, fullscreen,
     { edgeLocked: fullscreen || !!activePage?.theater, orientation: activePage?.orientation });
   const airspace = useHostAirspace(owner.current, viewport, leaving || tab?.crashed || tab?.url === 'about:blank' ? undefined : tabId,
-    !!(panel || confirm || question), suspended);
+    !!(panel || confirm || question || certificate), suspended);
   useLayoutEffect(() => {
     if (!suspended && paused.current) {
       paused.current = false;
@@ -410,6 +413,12 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     {tabId && activePage?.blocked && !panel && <button onClick={() => {
       void owner.current?.pageState?.(tabId, true).then(value => { if (value) setPage(value); });
     }}>{localText('workspace:continueMedia')}</button>}
+    {certificate && tabId && <CertificatePrompt key={tabId + '/' + certificate.id} challenge={certificate}
+      answer={async allow => {
+        try { await owner.current?.decideCertificate?.(tabId, certificate.id, allow); }
+        catch { setError(localText('workspace:actionFailed')); }
+        finally { refresh.current(); }
+      }} />}
     {question && !suspended && <Modal alert className="workspace-prompt" onCancel={() => question.answer(false)}
       title={question.prompt.install?.previous ? localText('workspace:scriptUpdate') :
         question.prompt.install ? localText('workspace:installScript') : localText('workspace:connectScript')}>

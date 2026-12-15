@@ -705,7 +705,8 @@ export async function openWorkspace(_values, context) {
       tabs: tabs.map(t => ({ tabId: t.tabId, parentTabId: t.parentTabId, profileId: t.profileId, url: t.url, title: t.title,
         loading: t.loading, contentMode: t.contentMode ?? contentMode(t.url), sleeping: t.url !== 'about:blank' && !live.has(t.tabId), matches: t.matches, activeScriptCount: t.activeScriptCount,
         canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
-        adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed, video: t.video })) };
+        adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, certificateWarning: t.certificateWarning,
+        crashed: t.crashed, video: t.video })) };
     return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, canReopen: closedTabs.length > 0,
       preferences, languages, settingsId: tabs.find(item => item.settings)?.tabId,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),

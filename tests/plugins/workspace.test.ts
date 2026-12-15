@@ -12,7 +12,8 @@ import { sitePlayerSource } from '../../tools/viewport-player.mjs';
 function environment(owner = 'web-browser') {
   const backend = createMemoryBackend();
   const storage = (slot: string) => createScopedStorage(backend, owner, slot);
-  const pages = new Map<string, { url: string; popups: string[]; profile: string; crashed: boolean }>();
+  const pages = new Map<string, { url: string; popups: string[]; profile: string; crashed: boolean;
+    certificate?: { id: string; host: string; reason: string } }>();
   const commands: Record<string, unknown>[] = [];
   const transport: WebEngineTransport = {
     storage, namedProfiles: true, privateProfiles: true,
@@ -25,7 +26,8 @@ function environment(owner = 'web-browser') {
         profile: (command.profile as { id: string }).id, popups: [], crashed: false });
       if (command.operation === 'read') {
         const page = pages.get(id)!;
-        return { url: page.url, title: new URL(page.url).pathname, loading: false, canGoBack: false, canGoForward: false,
+        return { url: page.url, title: new URL(page.url).pathname, loading: !!page.certificate, certificate: page.certificate,
+          canGoBack: false, canGoForward: false,
           crashed: page.crashed, popups: page.popups.splice(0) } as T;
       }
       if (command.operation === 'navigate') pages.get(id)!.url = command.url as string;
@@ -38,6 +40,34 @@ function environment(owner = 'web-browser') {
   };
   return { backend, pages, commands, transport, storage };
 }
+
+test('only the host can answer a current certificate challenge and the lock stays off after approval', async () => {
+  const { transport, pages, commands } = environment();
+  const host = await createWebEngine(transport);
+  const { controller } = host;
+  assert.equal('decideCertificate' in controller, false);
+  const { tabId } = await controller.openTab({ url: 'https://movie.example:8443/watch' });
+  const page = pages.get(tabId)!;
+  const challenge = { id: '1', host: 'movie.example:8443', reason: 'expired' };
+  page.certificate = challenge;
+  const { view } = await controller.readTab(tabId);
+  assert.equal('certificate' in view, false);
+  assert.equal(view.certificateWarning, true);
+  assert.deepEqual(host.certificate(tabId), challenge);
+  await assert.rejects(host.decideCertificate(tabId, 'stale', true));
+  await host.decideCertificate(tabId, '1', true);
+  assert.deepEqual(commands.at(-1), { operation: 'certificateDecision', tabId, id: '1', allow: true });
+  await assert.rejects(host.decideCertificate(tabId, '1', true));
+  delete page.certificate;
+  assert.equal((await controller.readTab(tabId)).view.certificateWarning, true);
+  await controller.navigateTab(tabId, 'https://other.example');
+  assert.ok(!(await controller.readTab(tabId)).view.certificateWarning);
+  page.certificate = { ...challenge, id: '2', host: 'other.example' };
+  await controller.readTab(tabId);
+  await controller.navigateTab(tabId, 'https://new.example');
+  await assert.rejects(host.decideCertificate(tabId, '2', true));
+  assert.equal(commands.filter(cmd => cmd.operation === 'certificateDecision').length, 1);
+});
 
 async function packaged(transport: WebEngineTransport, fetch?: SourceFetch, locale = 'en-US',
   formats: { formatLocale?: string; hourCycle?: 'h12' | 'h23' } = {}) {

@@ -85,5 +85,16 @@
   "bookmarkFolders": "新規フォルダー",
   "bookmarkCount": "新規ブックマーク",
   "bookmarkAdded": "インポートしました",
-  "bookmarkFailed": "エクスポートできませんでした。"
+  "bookmarkFailed": "エクスポートできませんでした。",
+  "certificateTitle": "安全な接続ではありません",
+  "certificateExpired": "サーバー証明書の有効期限が切れています。",
+  "certificateEarly": "サーバー証明書の有効期間がまだ始まっていません。",
+  "certificateRevoked": "サーバー証明書は失効しています。",
+  "certificateMismatch": "このアドレスと証明書が一致しません。",
+  "certificateInvalid": "サーバーの身元を確認できませんでした。",
+  "certificateRisk": "続行すると、パスワードや個人情報が第三者に傍受されるおそれがあります。",
+  "certificateServerScope": "アプリを終了するまで、このサーバーのこの証明書のみを許可します。",
+  "certificateBrowserScope": "ブラウザーは、このセッション中、このサイトでの選択を記憶する場合があります。",
+  "certificateFingerprint": "証明書のフィンガープリント（SHA-256）",
+  "certificateContinue": "危険性を理解して続行"
 }

@@ -85,5 +85,16 @@
   "bookmarkFolders": "新增資料夾",
   "bookmarkCount": "新增書籤",
   "bookmarkAdded": "已匯入書籤",
-  "bookmarkFailed": "無法匯出書籤。"
+  "bookmarkFailed": "無法匯出書籤。",
+  "certificateTitle": "連線不安全",
+  "certificateExpired": "伺服器憑證已過期。",
+  "certificateEarly": "伺服器憑證尚未生效。",
+  "certificateRevoked": "伺服器憑證已遭撤銷。",
+  "certificateMismatch": "憑證與此位址不符。",
+  "certificateInvalid": "無法驗證伺服器身分。",
+  "certificateRisk": "如果繼續，密碼或個人資料可能遭他人攔截。",
+  "certificateServerScope": "僅允許此伺服器的這張憑證，結束應用程式後失效。",
+  "certificateBrowserScope": "在這次工作階段中，瀏覽器可能會記住你對此網站的選擇。",
+  "certificateFingerprint": "憑證指紋（SHA-256）",
+  "certificateContinue": "接受風險並繼續"
 }

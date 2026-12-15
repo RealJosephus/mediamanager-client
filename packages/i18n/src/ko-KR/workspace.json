@@ -85,5 +85,16 @@
   "bookmarkFolders": "새 폴더",
   "bookmarkCount": "새 북마크",
   "bookmarkAdded": "북마크를 가져왔습니다",
-  "bookmarkFailed": "북마크를 내보내지 못했습니다."
+  "bookmarkFailed": "북마크를 내보내지 못했습니다.",
+  "certificateTitle": "연결이 안전하지 않습니다",
+  "certificateExpired": "서버 인증서가 만료되었습니다.",
+  "certificateEarly": "서버 인증서의 유효 기간이 아직 시작되지 않았습니다.",
+  "certificateRevoked": "서버 인증서가 폐기되었습니다.",
+  "certificateMismatch": "인증서가 이 주소와 일치하지 않습니다.",
+  "certificateInvalid": "서버의 신원을 확인하지 못했습니다.",
+  "certificateRisk": "계속하면 비밀번호나 개인정보가 유출될 수 있습니다.",
+  "certificateServerScope": "앱을 종료할 때까지 이 서버의 이 인증서만 허용합니다.",
+  "certificateBrowserScope": "이번 세션 동안 브라우저가 이 사이트에 대한 선택을 기억할 수 있습니다.",
+  "certificateFingerprint": "인증서 지문(SHA-256)",
+  "certificateContinue": "위험을 감수하고 계속"
 }

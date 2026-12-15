@@ -85,5 +85,16 @@
   "bookmarkFolders": "مجلدات جديدة",
   "bookmarkCount": "إشارات جديدة",
   "bookmarkAdded": "تم الاستيراد",
-  "bookmarkFailed": "تعذر تصدير الإشارات المرجعية."
+  "bookmarkFailed": "تعذر تصدير الإشارات المرجعية.",
+  "certificateTitle": "الاتصال غير آمن",
+  "certificateExpired": "انتهت صلاحية شهادة الخادم.",
+  "certificateEarly": "شهادة الخادم غير سارية بعد.",
+  "certificateRevoked": "تم إبطال شهادة الخادم.",
+  "certificateMismatch": "لا تتطابق الشهادة مع هذا العنوان.",
+  "certificateInvalid": "تعذّر التحقق من هوية الخادم.",
+  "certificateRisk": "إذا تابعت، قد يعترض أحدهم كلمات المرور أو بياناتك الشخصية.",
+  "certificateServerScope": "اسمح بهذه الشهادة لهذا الخادم فقط حتى إغلاق التطبيق.",
+  "certificateBrowserScope": "قد يتذكر المتصفح اختيارك لهذا الموقع خلال هذه الجلسة.",
+  "certificateFingerprint": "بصمة الشهادة (SHA-256)",
+  "certificateContinue": "قبول المخاطر والمتابعة"
 }

@@ -85,5 +85,16 @@
   "bookmarkFolders": "Neue Ordner",
   "bookmarkCount": "Neue Lesezeichen",
   "bookmarkAdded": "Lesezeichen importiert",
-  "bookmarkFailed": "Export fehlgeschlagen."
+  "bookmarkFailed": "Export fehlgeschlagen.",
+  "certificateTitle": "Verbindung ist nicht sicher",
+  "certificateExpired": "Das Serverzertifikat ist abgelaufen.",
+  "certificateEarly": "Das Serverzertifikat ist noch nicht gültig.",
+  "certificateRevoked": "Das Serverzertifikat wurde widerrufen.",
+  "certificateMismatch": "Das Zertifikat passt nicht zu dieser Adresse.",
+  "certificateInvalid": "Die Identität des Servers konnte nicht bestätigt werden.",
+  "certificateRisk": "Wenn du fortfährst, könnten Passwörter oder persönliche Daten abgefangen werden.",
+  "certificateServerScope": "Dieses Zertifikat nur für diesen Server bis zum Beenden der App zulassen.",
+  "certificateBrowserScope": "Der Browser kann sich deine Wahl für diese Website während der Sitzung merken.",
+  "certificateFingerprint": "Fingerabdruck des Zertifikats (SHA-256)",
+  "certificateContinue": "Risiko akzeptieren und fortfahren"
 }

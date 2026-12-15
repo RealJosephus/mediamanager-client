@@ -6,6 +6,13 @@ import { languageHeader, languageScript, webLanguages } from './web-languages.ts
 
 import type { ViewportBounds } from './web-airspace.ts';
 export { HostAirspaceCoordinator, webPresentation, type ViewportBounds, type WebPresentation } from './web-airspace.ts';
+export interface CertificateChallenge {
+  id: string;
+  host: string;
+  reason: 'expired' | 'early' | 'revoked' | 'mismatch' | 'invalid';
+  fingerprint?: string;
+}
+
 export interface WebEngineTransport {
   request<T>(command: Record<string, unknown>): Promise<T>;
   storage(slotId: string): ScopedStorage;
@@ -150,6 +157,12 @@ export async function createWebEngine(transport: WebEngineTransport) {
   const profiles = new Map<string, WebEngineProfile>();
   const stores = new Map<string, ScopedStorage>();
   const tabs = new Map<string, WebEngineTabViewport>();
+  const challenges = new Map<string, CertificateChallenge>();
+  const approved = new Map<string, Set<string>>();
+  function warning(view: WebEngineTabViewport) {
+    const url = new URL(view.url);
+    return url.protocol === 'https:' && approved.get(view.profileId)?.has(url.hostname) || undefined;
+  }
   const lastProbe = new Map<string, number>();
   const hits = new Map<string, { page: string; urls: Set<string> }>();
   const deniedDownloads = new Map<string, Set<string>>();
@@ -355,6 +368,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
           transport.frames?.close(id);
           hits.delete(id);
           lastProbe.delete(id);
+          challenges.delete(id);
           tabs.delete(id);
         }
         scriptProfiles.get(profileId)?.shutdown();
@@ -366,6 +380,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         }
         stores.delete(profileId);
         exceptions.delete(profileId);
+        approved.delete(profileId);
         profiles.delete(profileId);
         revoked.delete(profileId);
         deniedDownloads.delete(profileId);
@@ -451,13 +466,16 @@ export async function createWebEngine(transport: WebEngineTransport) {
       view.adblockPaused = paused(view.profileId, view.url);
       view.scriptsPaused = scriptProfiles.get(view.profileId)?.paused(view.url) ?? false;
       await transport.request({ operation: 'navigate', tabId, url: view.url });
+      challenges.delete(tabId);
+      view.certificateWarning = warning(view);
       transport.frames?.close(tabId);
       tabs.set(tabId, view);
       return { ...view };
     },
     async readTab(tabId) {
       const old = tab(tabId);
-      const { popups, contextMenu, nativeFullscreen, scriptLink, ...state } = await transport.request<{
+      const { popups, contextMenu, nativeFullscreen, scriptLink, certificate, ...state } = await transport.request<{
+        certificate?: CertificateChallenge | null;
         scriptLink?: string;
         nativeFullscreen?: boolean;
         popups: string[]; contextMenu?: { link?: string; media?: string };
@@ -494,6 +512,9 @@ export async function createWebEngine(transport: WebEngineTransport) {
         if (!tabs.has(tabId)) lastProbe.delete(tabId);
         return { view: { ...tab(tabId) }, popups: [] };
       }
+      if (certificate && !state.crashed) challenges.set(tabId, certificate);
+      else challenges.delete(tabId);
+      view.certificateWarning = challenges.has(tabId) || warning(view);
       tabs.set(tabId, view);
       const hit = !state.crashed && !state.loading && contextMenu ? {
         link: hitAddress(contextMenu.link), media: hitAddress(contextMenu.media),
@@ -512,6 +533,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         throw Error('Invalid find query');
       }
       await transport.request({ operation: command, tabId, text, backwards });
+      if (command !== 'find' && command !== 'clearMatches') challenges.delete(tabId);
     },
     async closeTab(tabId) {
       scriptProfiles.get(tab(tabId).profileId)?.close(tabId);
@@ -519,6 +541,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       await transport.request({ operation: 'close', tabId });
       hits.delete(tabId);
       lastProbe.delete(tabId);
+      challenges.delete(tabId);
       tabs.delete(tabId);
     },
     async hibernateInactiveProfiles(activeProfileId) {
@@ -529,6 +552,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         transport.frames?.close(id);
         hits.delete(id);
         lastProbe.delete(id);
+        challenges.delete(id);
         tabs.delete(id);
       }
     },
@@ -585,6 +609,20 @@ export async function createWebEngine(transport: WebEngineTransport) {
   }
   return {
     controller: Object.freeze(controller),
+    // The native challenge stays outside the plugin API. A page, script or
+    // provider can neither construct the warning nor approve its own request.
+    certificate: (tabId: string) => challenges.get(tabId),
+    async decideCertificate(tabId: string, id: string, allow: boolean) {
+      const current = challenges.get(tabId), view = tab(tabId);
+      if (!current || current.id !== id) throw Error('Certificate request expired');
+      challenges.delete(tabId);
+      await transport.request({ operation: 'certificateDecision', tabId, id, allow });
+      if (allow && profiles.has(view.profileId)) {
+        const hosts = approved.get(view.profileId) ?? new Set<string>();
+        hosts.add(new URL('https://' + current.host).hostname);
+        approved.set(view.profileId, hosts);
+      }
+    },
     // Keep source downloads on the host side of the worker boundary. Only the
     // visible import form can initiate the fetch, never a provider RPC.
     importUserscript: !policy && transport.documentScripts ? async (profileId: string, url: string, signal: AbortSignal) =>

@@ -85,5 +85,16 @@
   "bookmarkFolders": "新增文件夹",
   "bookmarkCount": "新增书签",
   "bookmarkAdded": "书签已导入",
-  "bookmarkFailed": "无法导出书签。"
+  "bookmarkFailed": "无法导出书签。",
+  "certificateTitle": "连接不安全",
+  "certificateExpired": "服务器证书已过期。",
+  "certificateEarly": "服务器证书尚未生效。",
+  "certificateRevoked": "服务器证书已被吊销。",
+  "certificateMismatch": "证书与此地址不匹配。",
+  "certificateInvalid": "无法验证服务器的身份。",
+  "certificateRisk": "如果继续，密码或个人信息可能被他人截获。",
+  "certificateServerScope": "仅对此服务器的这张证书放行，退出应用后失效。",
+  "certificateBrowserScope": "本次会话期间，浏览器可能会记住你对此网站的选择。",
+  "certificateFingerprint": "证书指纹（SHA-256）",
+  "certificateContinue": "了解风险，仍然继续"
 }
