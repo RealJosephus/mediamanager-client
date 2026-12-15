@@ -257,20 +257,19 @@ export function ClientSettingsModal({
       onCancel={() => { if (!busy) onClose(); }}
     >
       <header className="mm-topbar mm-settings-bar">
-        <BrandScopeCapsule {...capsule} disabled={busy} onNavigate={onClose} onOpenSettings={undefined} onAddSource={undefined} />
-        <button type="button" className="mm-settings-back" disabled={busy} onClick={onClose}
-          aria-label={t('common:close')} title={t('common:close')}>
-          <Icon name="close" size={20} />
-        </button>
+        <BrandScopeCapsule {...capsule} disabled={busy} onBack={onClose} onNavigate={onClose} onOpenSettings={undefined} onAddSource={undefined} />
       </header>
       <div className="mm-settings-sheet">
-        {choosing ? <AnchoredPopover title={t('home:settings')} hideHeader trigger={sectionButton} centerCompact
-          align="end" onClose={() => setChoosing(false)}>{navigation}</AnchoredPopover> : navigation}
+        {choosing ? <AnchoredPopover title={t('home:settings')} hideHeader trigger={sectionButton} sheetOnCompact={false}
+          width={274} onClose={() => setChoosing(false)}>{navigation}</AnchoredPopover> : navigation}
         <div className="mm-settings-pane">
           <header className="mm-settings-head">
             <h3>{activeTabObj.headTitle}</h3>
             <button ref={sectionButton} type="button" className="mm-settings-section" aria-haspopup="dialog"
-              aria-expanded={choosing} title={activeTabObj.headTitle} onClick={() => setChoosing(true)}>
+              aria-expanded={choosing} title={activeTabObj.headTitle} onClick={() => setChoosing(true)}
+              onKeyDown={event => {
+                if (event.key === 'ArrowDown') { event.preventDefault(); setChoosing(true); }
+              }}>
               <span>{activeTabObj.headTitle}</span><Icon name="down" size={16} />
             </button>
           </header>

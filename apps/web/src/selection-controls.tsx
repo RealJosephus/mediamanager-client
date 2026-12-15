@@ -15,7 +15,7 @@ type Value = string | number;
 // must not take focus back when the keyboard scrolls a menu underneath it.
 function followMenuPointer(event: PointerEvent<HTMLElement>) {
   if (event.pointerType !== 'mouse' || event.buttons) return;
-  const selector = 'button:is(.mm-scope-item,.anchored-popover-item,[role=option]):enabled';
+  const selector = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,[role=option]):enabled';
   const item = (event.target as Element).closest<HTMLButtonElement>(selector);
   const active = event.currentTarget.ownerDocument.activeElement;
   if (item && active !== item && active?.matches(selector) && event.currentTarget.contains(active)) {
@@ -122,8 +122,9 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
       const width = viewport?.width ?? win.innerWidth, height = visibleHeight(win);
       const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
       const above = rect.top - y - 12, below = y + height - rect.bottom - 12;
-      const sheet = width < breakpoints.medium || (touch && width < breakpoints.expanded) || Math.max(above, below) < 144;
-      const centered = sheet && !!button.closest('.mm-connect-wizard, .mm-settings-modal');
+      const inSettings = button.closest('.mm-connect-wizard, .mm-settings-modal');
+      const sheet = (!inSettings && (width < breakpoints.medium || touch && width < breakpoints.expanded)) || Math.max(above, below) < 144;
+      const centered = sheet && !!inSettings;
       node.dataset.sheet = String(sheet);
       node.style.width = sheet ? width + 'px' : 'max-content';
       node.style.maxWidth = (centered ? Math.min(width - 32, 400) : sheet ? width : Math.min(width - 16, Math.max(rect.width, 360))) + 'px';
@@ -281,6 +282,13 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, an
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const drag = usePullDown(onClose);
+  // Let showModal focus the active destination directly, without flashing the first row.
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const current = dialog.current?.querySelector<HTMLElement>('.mm-scope-item[data-active=true], .mm-settings-tab[aria-current=page]');
+    current?.setAttribute('autofocus', '');
+    return () => current?.removeAttribute('autofocus');
+  }, [visible]);
   // A popover can be opened from another modal. Let the most recently opened dialog handle Back.
   useModal(dialog, trigger, visible);
   useLayoutEffect(() => {

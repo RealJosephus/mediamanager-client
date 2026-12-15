@@ -50,8 +50,8 @@ dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
   flex: none;
 }
 .mm-settings-bar > .mm-brand-capsule { flex-shrink: 0; }
-.mm-settings-section, .mm-settings-back {
-  display: inline-flex;
+.mm-settings-section {
+  display: none;
   gap: var(--mm-space-xs);
   align-items: center;
   justify-content: center;
@@ -59,9 +59,9 @@ dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
   min-width: 0;
   font-weight: 550;
 }
-.mm-settings-section { display: none; }
-.mm-settings-back { width: 36px; border-radius: var(--mm-radius-sm); flex: none; }
-.mm-settings-back:hover, .mm-settings-section:hover { background: var(--mm-surface-3); }
+@media (hover: hover) {
+  .mm-settings-section:hover { background: var(--mm-surface-3); }
+}
 .mm-settings-modal :is(.primary, .secondary) {
   gap: var(--mm-space-xs);
   overflow-wrap: anywhere;
@@ -519,9 +519,8 @@ dialog.modal.mm-connect-wizard[open] { display: flex; flex-direction: column; }
     --panel-padding: 10px;
   }
   .mm-settings-modal .mm-settings-card { padding-inline: 12px; }
-  .mm-settings-back { width: 44px; margin-inline-end: -5px; }
   .mm-settings-sheet { display: flex; }
-  .mm-settings-sheet > .mm-settings-sidebar, .mm-settings-head h3, .mm-settings-back span { display: none; }
+  .mm-settings-sheet > .mm-settings-sidebar, .mm-settings-head h3 { display: none; }
   .mm-settings-body { padding-block-start: 0; }
   .mm-settings-section {
     display: inline-flex; padding-inline: var(--mm-space-md); border-radius: var(--control-radius);
@@ -531,6 +530,9 @@ dialog.modal.mm-connect-wizard[open] { display: flex; flex-direction: column; }
   .mm-settings-section svg { color: var(--mm-ink-secondary); }
   .mm-settings-pane { flex: 1; }
   .mm-settings-sidebar { padding: 0; border: 0; gap: 0; background: transparent; }
+  .mm-settings-sidebar-title { display: none; }
+  .mm-settings-tab { min-height: var(--tap-target); }
+  .mm-settings-section[aria-expanded=true] { background: var(--mm-surface-3); }
   .mm-settings-sidebar-foot { padding-top: 4px; margin-top: 4px; gap: 0; }
 }
 @media (max-width: 599px) {

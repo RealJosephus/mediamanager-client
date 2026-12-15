@@ -124,7 +124,11 @@ test('phone settings center over the start screen and dismiss only the active me
   const phone = await settings.boundingBox();
   assert.ok(phone.x > 0 && phone.y > 0 && Math.abs(phone.x * 2 + phone.width - 354) < 1 && Math.abs(phone.y * 2 + phone.height - 740) < 1);
   await settings.locator('.mm-brand-capsule').waitFor();
-  assert.equal(await settings.getByRole('button', { name: 'Close', exact: true }).count(), 1);
+  assert.equal(await settings.getByRole('button', { name: 'Close', exact: true }).count(), 0);
+  const back = settings.getByRole('button', { name: 'Back', exact: true });
+  await back.tap();
+  await settings.waitFor({ state: 'detached' });
+  await opener.tap();
   const switches = settings.getByRole('switch');
   await switches.nth(1).waitFor();
   const first = await switches.first().boundingBox(), second = await switches.nth(1).boundingBox();
@@ -139,22 +143,40 @@ test('phone settings center over the start screen and dismiss only the active me
     return button.offsetHeight >= 44 && button.offsetHeight - 2 * edge === 36 && rx === ry - edge &&
       style.backgroundClip === 'padding-box' && parseFloat(style.paddingInlineStart) >= parseFloat(style.fontSize);
   }));
-  await settings.locator('.mm-brand-capsule-peer').tap();
+  const checkChevron = async (trigger, expanded) => {
+    assert.equal(await trigger.getAttribute('aria-expanded'), String(expanded));
+    assert.ok(await trigger.evaluate(node => {
+      const arrow = node.querySelector('svg:last-child');
+      return getComputedStyle(arrow).transform === 'none' && getComputedStyle(arrow.parentElement).transform === 'none';
+    }));
+  };
+  const checkDropdown = async (trigger, anchor = trigger) => {
+    await checkChevron(trigger, false);
+    await trigger.tap();
+    const panel = settings.locator('.anchored-popover');
+    assert.equal(await panel.getAttribute('data-side'), 'below');
+    const box = await anchor.boundingBox();
+    assert.ok(Math.abs((await panel.boundingBox()).y - box.y - box.height - 8) <= 1);
+    await checkChevron(trigger, true);
+  };
+  const scope = settings.locator('.mm-brand-capsule-peer');
+  await checkDropdown(scope, settings.locator('.mm-brand-capsule'));
   await page.goBack();
   await settings.locator('.mm-scope-menu').waitFor({ state: 'hidden' });
+  await checkChevron(scope, false);
   const section = settings.locator('.mm-settings-section');
   await page.setViewportSize({ width: 320, height: 740 });
-  const bar = settings.locator('.mm-settings-bar');
-  const closeAt = await bar.getByRole('button', { name: 'Close' }).boundingBox();
-  await section.tap();
+  const backAt = await back.boundingBox();
+  await checkDropdown(section);
   await settings.getByRole('button', { name: 'Display and playback' }).tap();
   assert.ok(await section.locator('span').evaluate(node => node.scrollWidth <= node.clientWidth &&
     node.getBoundingClientRect().top >= document.querySelector('.mm-settings-bar').getBoundingClientRect().bottom));
-  assert.deepEqual(await bar.getByRole('button', { name: 'Close' }).boundingBox(), closeAt);
+  assert.deepEqual(await back.boundingBox(), backAt);
   await page.setViewportSize({ width: 354, height: 740 });
   await section.tap();
   const menu = settings.locator('.mm-settings-sidebar');
   assert.equal(await menu.getByRole('button').count(), 4);
+  assert.ok(await menu.locator('[aria-current=page]').evaluate(node => node.matches(':focus')));
   await menu.getByRole('button', { name: 'Language and region' }).tap();
   const body = settings.locator('.mm-settings-body');
   await body.locator('.choice-trigger').first().waitFor();
@@ -165,7 +187,10 @@ test('phone settings center over the start screen and dismiss only the active me
   const language = await body.locator('.mm-i18n-dimension .choice-menu').first().boundingBox();
   await page.touchscreen.tap(language.x + 18, language.y + language.height / 2);
   await page.getByRole('listbox').waitFor();
+  const languageButton = body.locator('.mm-i18n-dimension .choice-trigger').first();
+  await checkChevron(languageButton, true);
   await page.keyboard.press('Escape');
+  await checkChevron(languageButton, false);
   await section.tap();
   await menu.getByRole('button', { name: 'Playback quality defaults' }).tap();
   const quality = body.locator('.mm-settings-subcard');
@@ -206,7 +231,7 @@ test('phone settings center over the start screen and dismiss only the active me
   assert.ok(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches));
   await appearance.click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-  await settings.getByRole('button', { name: 'Close', exact: true }).click();
+  await back.click();
   await settings.waitFor({ state: 'detached' });
   await opener.waitFor();
   const palette = () => page.evaluate(() => {

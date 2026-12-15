@@ -60,6 +60,7 @@ export function FileActions({ library, stream, toggle, folder, files }: {
 
 export interface ScopeCapsuleProps {
   readonly disabled?: boolean;
+  onBack?(): void;
   onNavigate?(): void;
   readonly scopeLabel: string;
   readonly inStartHub?: boolean;
@@ -77,6 +78,7 @@ export interface ScopeCapsuleProps {
 
 export function BrandScopeCapsule({
   disabled,
+  onBack,
   onNavigate,
   scopeLabel,
   inStartHub = false,
@@ -105,18 +107,19 @@ export function BrandScopeCapsule({
     fn?.();
   }
 
+  const leadingLabel = t(onBack ? 'library:musicBack' : 'home:startHub');
   return <>
     <div ref={capsuleRef} className="mm-brand-capsule">
       <button
         type="button"
         className="mm-brand-capsule-home"
-        aria-label={t('home:startHub')}
-        title={t('home:startHub')}
-        data-active={inStartHub ? 'true' : undefined}
+        aria-label={leadingLabel}
+        title={leadingLabel}
+        data-active={!onBack && inStartHub ? 'true' : undefined}
         disabled={disabled}
-        onClick={() => act(onStartHub)}
+        onClick={onBack ?? (() => act(onStartHub))}
       >
-        <FolioSymbol size={20} />
+        {onBack ? <Icon name="back" size={18} /> : <FolioSymbol size={20} />}
       </button>
       <span className="mm-brand-capsule-sep" aria-hidden="true" />
       <button
@@ -128,6 +131,9 @@ export function BrandScopeCapsule({
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(current => !current)}
+        onKeyDown={event => {
+          if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); }
+        }}
       >
         <bdi className="mm-brand-capsule-label">{scopeLabel}</bdi>
         <span className="mm-brand-capsule-chevron"><Icon name="down" size={14} /></span>
@@ -138,8 +144,9 @@ export function BrandScopeCapsule({
       hideHeader
       trigger={peerRef}
       anchor={capsuleRef}
+      sheetOnCompact={false}
       onClose={() => setOpen(false)}
-      width={308}
+      width={slots.length || enabledWorkspaces.length ? 300 : 224}
     >
       <div className="mm-scope-menu">
         <button
