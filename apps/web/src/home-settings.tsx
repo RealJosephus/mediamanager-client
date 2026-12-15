@@ -7,6 +7,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
 import { useState } from 'react';
 import { Modal } from './modal';
+import { Icon } from './icon';
 import { IconButton, LibraryHeading } from './library-heading';
 import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 import type { openLibrarySource } from './library-source';
@@ -100,7 +101,7 @@ function EditorPanel({ editor, panel, controller, account, dirty, setDirty }: {
   return <fieldset className="home-editor" disabled={controller.saving}>
     {panel === 'libraries' ? <>
       {views.map((view, index) => <details key={view.id}>
-        <summary dir="auto">{view.name}</summary>
+        <summary className="home-library-summary"><span dir="auto">{view.name}</span><Icon name="chevron-right" size={16} /></summary>
         <Reorder index={index} count={views.length} move={to => { update(moved(views, index, to)); setDirty(true); }} />
         {view.canSetLanding && view.tabs.length > 1 && <ChoiceMenu label={t('catalog:landing')} value={view.defaultLandingTab}
           choices={view.tabs.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
