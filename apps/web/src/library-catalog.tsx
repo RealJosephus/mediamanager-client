@@ -288,7 +288,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       <IconButton icon="back" label={t('library:musicBack')} onClick={back} />
       <h1 dir="auto" title={title}>{title}</h1>
       {sheet && route.type === 'category' && <CategoryScope route={route} home={home} change={sheet} />}
-      {compact && summary}
+      {summary}
       {search && <form className="catalog-search" role="search" onSubmit={event => {
         event.preventDefault(); if (!composing.current) submit(draft);
       }}>
@@ -328,7 +328,6 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         }}>{sheet && route.type === 'category' && value === route.kind ? t('catalog:all') : t(`catalog:${value}` as const)}</button>)}
       </CatalogTabs>}
       <div className="catalog-tools">
-        {!compact && summary}
         {tab !== 'suggestions' && tab !== 'upcoming' && <div className="catalog-sort">
           <ChoiceMenu<SourceLibrarySort> label={t('catalog:sort')} hideLabel value={pages.mixed ? 'random' : sort}
             choices={(['title', 'date-added', 'release', 'year', 'rating', 'recent', 'duration', 'random'] as const)

@@ -675,10 +675,13 @@ dialog.catalog-filter-modal[open] {
 .discovery-view > button.secondary { min-height: var(--control-height); padding: var(--mm-space-xs) var(--mm-space-md); }
 .catalog-tools { justify-content: end; min-width: 0; min-height: var(--control-height); margin-block: var(--mm-space-xs) var(--mm-space-sm); }
 .catalog-summary, .catalog-sort { display: flex; align-items: center; gap: var(--mm-space-sm); min-width: 0; }
-.catalog-summary { margin-inline-end: auto; font-size: 14px; color: var(--color-secondary-ink); font-variant-numeric: tabular-nums; }
+.catalog-sort { margin-inline-end: auto; }
+.catalog-summary {
+  max-width: calc(100% - var(--tap-target) - 5em); margin-inline-start: auto; font-size: 13px;
+  color: var(--color-secondary-ink); font-variant-numeric: tabular-nums;
+}
 .catalog-summary > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .catalog-summary button { display: inline-flex; flex: none; align-items: center; gap: var(--mm-space-xs); padding-inline: var(--mm-space-sm); }
-.catalog-heading .catalog-summary { max-width: calc(100% - var(--tap-target) - 5em); margin-inline: auto 0; font-size: 12px; }
 .catalog-heading:has(.catalog-summary) h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .catalog-sort > button[aria-pressed=false] .icon { scale: 1 -1; }
 .catalog-tools .choice-trigger { font-size: 14px; }
@@ -876,11 +879,14 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   .card-caption { font-size: 14px; }
   .home-row h2 { font-size: 18px; }
   .catalog-tools, .catalog-sort { gap: var(--mm-space-xs); }
-  .catalog-sort { margin-inline-end: auto; }
+  .catalog-summary { font-size: 12px; }
   :is(.catalog-tools, .catalog-sort) > button { padding-inline: 6px; }
   .catalog-tools .choice-trigger { padding-inline: 10px; gap: 6px; }
   .catalog-tools .choice-trigger svg { flex: none; }
   dialog.modal.home-settings { width: 100%; max-height: min(94dvh, var(--visible-height, 100dvh)); padding-inline: var(--mm-space-lg); }
+}
+@media (max-width: 359px) {
+  .catalog-tools .choice-trigger { padding-inline: 8px; gap: var(--mm-space-xs); font-size: 13px; }
 }
 
 .room-status {

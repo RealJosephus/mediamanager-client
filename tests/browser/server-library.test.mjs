@@ -3323,6 +3323,9 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(reads.at(-1).searchParams.get('SortOrder'), 'Descending');
   const loaded = reads.filter(url => url.pathname.endsWith('/Items')).length;
   const catalogViewport = page.viewportSize();
+  const countLabel = page.locator('.catalog-heading .catalog-summary');
+  await countLabel.waitFor();
+  const originalCount = await countLabel.elementHandle();
   await page.setViewportSize({ width: 1320, height: 820 });
   const libraryNav = page.locator('.home-bar nav').getByRole('button', { name: 'Library', exact: true });
   await libraryNav.press('Enter');
@@ -3345,6 +3348,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   await unpin.click();
   assert.ok(await libraryNav.evaluate(node => node.matches(':focus')));
   await page.setViewportSize({ width: 320, height: 600 });
+  assert.ok(await countLabel.evaluate((node, previous) => node === previous, originalCount));
   assert.ok(await page.locator('.catalog-sort .choice-trigger span').evaluate(node => node.scrollWidth <= node.clientWidth));
   await page.locator('.catalog-sort .choice-trigger').press('Tab');
   assert.ok(await button('Descending').evaluate(node => {
