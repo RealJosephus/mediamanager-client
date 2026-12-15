@@ -3324,7 +3324,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(await order.innerText(), 'Release date');
   await order.click();
   await page.getByRole('option', { name: 'Date added' }).click();
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   await releases.getByText('Older addition', { exact: true }).waitFor();
   assert.deepEqual(reads.filter(url => url.pathname.endsWith('/Latest')).map(url => url.searchParams.get('ParentId')), [library]);
   await page.setViewportSize(originalViewport);
@@ -3525,7 +3525,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
       await button('Create and add').click();
     } else await picker.getByRole('button', { name: 'Weekend' }).click();
     await picker.getByText('Added to playlist.').waitFor();
-    await picker.getByRole('button', { name: 'Close', exact: true }).click();
+    await picker.getByRole('button', { name: 'Back', exact: true }).click();
   }
   await add(feature.Name, true);
   await add(short.Name);

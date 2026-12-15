@@ -10,7 +10,6 @@
   background-color: var(--mm-canvas);
 }
 .library-page-head .navigate { margin-inline-start: calc(-1 * var(--mm-space-md)); }
-.library-page-head .dismiss { order: 2; margin-inline-end: calc(-1 * var(--mm-space-md)); }
 .library-page-title { flex: 1; min-width: 0; padding-block: var(--mm-space-xs); }
 .library-page-head .library-page-title :is(h1, h2) {
   margin: 0; font-size: clamp(18px, 2vw, 22px); font-weight: 600; letter-spacing: -.015em; line-height: 1.25;

@@ -379,7 +379,7 @@ function FilterPanel({ initial, film, group, hdr, close, apply }: { initial: Fil
   const t = useMessages(), [values, change] = useState(initial);
   const hasFilters = Object.values(values).some(value => value !== undefined);
   return <Modal title={t('catalog:filter')} hideTitle className="catalog-actions catalog-filter-modal" onCancel={close}>
-    <LibraryHeading dialog title={t('catalog:filter')} action={{ label: t('common:close'), icon: 'close', run: close }} />
+    <LibraryHeading dialog title={t('catalog:filter')} action={{ label: t('library:musicBack'), run: close }} />
     <ChoiceMenu<string> label={t('catalog:state')} value={values.resumable ? 'progress' : values.played === undefined ? 'all' : values.played ? 'played' : 'unplayed'}
       choices={(['all', 'played', 'unplayed', 'progress'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
       onChange={value => change({ ...values, played: value === 'all' || value === 'progress' ? undefined : value === 'played',

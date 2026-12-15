@@ -35,7 +35,7 @@ export function HomeSettings(props: Props) {
   }
   return <Modal title={t('home:customize')} hideTitle className="home-settings" onCancel={() => change(close)}>
     <LibraryHeading dialog title={t('home:customize')}
-      action={{ label: t('common:close'), icon: 'close', disabled: saving, run: () => change(close) }} />
+      action={{ label: t('library:musicBack'), disabled: saving, run: () => change(close) }} />
     {home.accounts.length > 1 && <ChoiceMenu<string> label={t('home:server')} value={account.slot.slotId} disabled={saving}
       choices={accountChoices(home.accounts.map(row => row.slot))}
       onChange={id => change(() => select(id))} />}

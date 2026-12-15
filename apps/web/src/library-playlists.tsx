@@ -11,7 +11,7 @@ import { LibraryHeading } from './library-heading';
 import './library-playlists.css';
 
 export function LibraryPlaylists(props: ListProps) {
-  const { route, account, navigation, problem } = props, t = useMessages();
+  const { route, account, problem } = props, t = useMessages();
   const state = useMediaList(props);
   const { list, directory, removing, disabled, saved, error, loading } = state;
   const [target, drop] = useState<number>();
@@ -69,8 +69,7 @@ export function LibraryPlaylists(props: ListProps) {
         state.closePhoto(key); restoreThumbnail(root.current, key, index);
       }} />}
       <LibraryHeading dialog title={title} subtitle={[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}
-        action={{ label: t(navigation.nested ? 'library:musicBack' : 'common:close'), icon: navigation.nested ? 'back' : 'close',
-          disabled: state.saving, run: state.back }} />
+        action={{ label: t('library:musicBack'), disabled: state.saving, run: state.back }} />
       {saved ? <p role="status">{t('catalog:playlistSaved')}</p> : <>
         {route.itemIds && <>
           <p dir="auto">{route.title}</p>
