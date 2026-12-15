@@ -222,6 +222,8 @@ function readMarkers(entries, duration) {
       if (marker.type === chapter.type) break;
       if (marker.type === rule.end && marker.time > chapter.time) { end = marker.time; break; }
     }
+    // A chapter or the end of the video is never a substitute for IntroEnd.
+    if (rule.kind === 'intro' && (end === undefined || duration > 0 && end > duration)) return [];
     const inferredEnd = end === undefined;
     end = end ?? chapters[index + 1]?.time ?? duration;
     if (duration > 0) end = Math.min(end, duration);

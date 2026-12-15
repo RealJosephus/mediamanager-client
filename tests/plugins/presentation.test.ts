@@ -594,11 +594,17 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
         if (path === 'Users/' + user + '/Items/' + a) return Response.json({ Id: a, Name: 'Film', Type: 'Movie', RunTimeTicks: 1e9,
           HasSegments: true, MediaSources: [{ Id: a }], Chapters: [
             { MarkerType: 'Chapter', Name: 'Opening', StartPositionTicks: 1e7 },
-            { MarkerType: 'IntroStart', Name: 'IntroStart#SA', StartPositionTicks: 1e7 }, { MarkerType: 'IntroEnd', StartPositionTicks: 6e7 },
+            { MarkerType: 'IntroStart', Name: 'IntroStart#SA', StartPositionTicks: 1e7 },
+            { MarkerType: 'Chapter', Name: 'Intro', StartPositionTicks: 3e7 },
+            { MarkerType: 'IntroEnd', StartPositionTicks: 6e7 },
+            { MarkerType: 'IntroStart', StartPositionTicks: 8e7 },
+            { MarkerType: 'Chapter', Name: 'Act one', StartPositionTicks: 12e7 },
             { MarkerType: 'CreditsStart', StartPositionTicks: 7e8 },
           ] });
         if (path.includes('/MediaSegments/') || path.startsWith('MediaSegments/')) return Response.json({ Items: [
           { Type: 'Intro', StartTicks: 1e7, EndTicks: 6e7 }, { Type: 'Outro', StartTicks: 7e8, EndTicks: 12e8 },
+          { Type: 'Chapter', StartTicks: 1e8, EndTicks: 2e8 }, { Type: 'Intro', StartTicks: 3e8 },
+          { Type: 'Intro', StartTicks: 5e8, EndTicks: 13e8 },
         ] });
         throw Error(path);
       },
@@ -620,7 +626,7 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     const detail = await session.details!(a);
     assert.equal(detail.playbackSettings?.introSkip, 'automatic');
     if (server) {
-      assert.deepEqual(detail.chapters, [{ start: 1, title: 'Opening' }]);
+      assert.deepEqual(detail.chapters, [{ start: 1, title: 'Opening' }, { start: 3, title: 'Intro' }, { start: 12, title: 'Act one' }]);
       assert.deepEqual(detail.versions[0]?.chapters, detail.chapters);
     }
     assert.deepEqual(detail.segments, [{ kind: 'intro', start: 1, end: 6 },

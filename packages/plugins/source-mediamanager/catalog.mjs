@@ -236,6 +236,7 @@ function readMediaSegments(payload, duration) {
     const kind = segmentKinds.find(value => value === type);
     const rawStart = Number(row?.StartTicks), rawEnd = Number(row?.EndTicks);
     if (!kind || row.StartTicks == null || !Number.isSafeInteger(rawStart) || rawStart < 0 || !Number.isSafeInteger(rawEnd)) return [];
+    if (kind === 'intro' && duration > 0 && seconds(rawEnd) > duration) return [];
     const start = seconds(rawStart), end = duration > 0 ? Math.min(duration, seconds(rawEnd)) : seconds(rawEnd);
     return end > start ? [{ kind, start, end }] : [];
   });

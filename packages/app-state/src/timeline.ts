@@ -15,6 +15,7 @@ export function segmentAt(segments: readonly SourceMediaSegment[] | undefined, t
   for (const segment of segments) {
     const { start, kind } = segment, end = Math.min(duration, segment.end);
     if (!Number.isFinite(start) || !Number.isFinite(segment.end) || start < 0 || time < start || time >= end) continue;
+    if (kind === 'intro' && (segment.inferredEnd || segment.end > duration)) continue;
     const action = settings?.[`${kind}Skip`] ?? (kind === 'intro' || kind === 'outro' ? 'ask' : 'never');
     const key = JSON.stringify([kind, start, segment.end]);
     if (action === 'never' || used?.has(key)) continue;

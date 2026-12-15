@@ -13,6 +13,10 @@ test('skip actions respect kind, source order, inferred boundaries and the activ
   assert.equal(segmentAt(segments, 12, 90)?.segment, opening);
   assert.equal(segmentAt(segments, 15, 90), undefined);
   assert.equal(segmentAt(segments, 10, 90, { introSkip: 'never' }), undefined);
+  for (const introSkip of ['ask', 'automatic'] as const) {
+    assert.equal(segmentAt([{ ...opening, inferredEnd: true }], 8, 90, { introSkip }), undefined);
+    assert.equal(segmentAt([{ ...opening, end: 100 }], 8, 90, { introSkip }), undefined);
+  }
   const choices = { recapSkip: 'automatic', previewSkip: 'ask', outroSkip: 'automatic' } as const;
   const active = segmentAt(segments, 8, 90, choices)!;
   assert.equal(active.segment, recap);
