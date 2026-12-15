@@ -316,6 +316,14 @@
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
   max-width: min(95%,30rem); max-height: calc(100% - 72px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
+:is(.stage, .native-stage):not([data-short-picture]):has(.osd-brand img[data-logo-shape="square"]) > .player-diagnostics {
+  top: max(98px, calc(var(--safe-top, 0px) + 92px));
+  max-height: calc(100% - 104px);
+}
+:is(.stage, .native-stage):not([data-short-picture]):has(.osd-brand img[data-logo-shape="tall"]) > .player-diagnostics {
+  top: max(138px, calc(var(--safe-top, 0px) + 132px));
+  max-height: calc(100% - 144px);
+}
 .player-diagnostics dl { display: grid; gap: 3px; margin: 0; }
 .player-diagnostics dl div { display: flex; justify-content: space-between; gap: 14px; overflow-wrap: anywhere; }
 .player-diagnostics dt { color: var(--mm-ink-secondary); }

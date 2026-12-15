@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { ruleFileLimit, type DanmakuFilterRule } from '@mediamanager/plugin-sdk';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { Icon } from './icon';
 
 export { initialDanmakuSettings, type DanmakuSettings } from '@mediamanager/app-state/danmaku';
 import { commentDefaults, commentOptions, delayLimit, InvalidRule, InvalidRuleFile, kinds, layoutKeys, layoutLabel,
@@ -86,7 +87,7 @@ export function DanmakuFilters({ settings, busy, onChange }: {
         <button type="button" className="secondary" onClick={() => apply({ ...settings, rules: settings.rules.filter(row => row !== rule) })}>
           {t('danmaku:removeRule')}</button>
       </li>)}</ul>
-      <label>{t('danmaku:import')}<input type="file" accept=".json,application/json" onChange={event => {
+      <label className="danmaku-file"><Icon name="folder" size={17} />{t('danmaku:import')}<input type="file" accept=".json,application/json" onChange={event => {
         const file = event.target.files?.[0]; event.target.value = ''; if (file) void importSettings(file);
       }} /></label>
       <button type="button" className="secondary" onClick={exportSettings}>{t('danmaku:export')}</button>
