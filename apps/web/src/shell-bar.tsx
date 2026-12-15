@@ -2,7 +2,7 @@ import { breakpoints, tileColumns, type IconName } from '@mediamanager/design-to
 import type { ConnectionSlot, RegisteredPluginStatus } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
 import { createContext, useContext, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { FolioAppIcon, FolioSymbol } from './brand';
+import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { LocalShelves } from './local-shelves';
 import { sourceRank } from '@mediamanager/app-state/accounts';
@@ -508,10 +508,7 @@ export function StartHubView({
 
   return (
     <div className="mm-start-content">
-      <header className="mm-start-hero">
-        <FolioAppIcon size={48} />
-        <h1>{t(connected ? 'home:startHub' : 'home:welcome')}</h1>
-      </header>
+      <h1>{t(connected ? 'home:startHub' : 'home:welcome')}</h1>
 
       <section inert={busy} aria-busy={busy} className="mm-start-section" aria-label={t('home:contentSources')}>
         <div className="mm-start-section-head">
