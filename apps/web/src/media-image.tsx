@@ -10,6 +10,13 @@ import {
 
 export type MediaImageVariant = 'card' | 'backdrop' | 'avatar' | 'micro' | 'lightbox' | 'logo';
 type ImagePhase = 'loading' | 'cached' | 'loaded' | 'error';
+type LogoShape = 'tall' | 'square' | 'wide';
+
+function classifyLogo(width: number, height: number): LogoShape | undefined {
+  if (!width || !height) return undefined;
+  const ratio = width / height;
+  return ratio < 0.9 ? 'tall' : ratio <= 1.55 ? 'square' : 'wide';
+}
 
 export interface MediaImageProps {
   readonly src?: string;
@@ -49,18 +56,24 @@ export function MediaImage({
   onError,
 }: MediaImageProps) {
   const localRef = useRef<HTMLImageElement | null>(null);
-  const [record, setRecord] = useState<{ src?: string; phase: ImagePhase }>(() => ({ src, phase: 'loading' }));
+  const [record, setRecord] = useState<{ src?: string; phase: ImagePhase; logoShape?: LogoShape }>(() => ({ src, phase: 'loading' }));
   const phase: ImagePhase = record.src === src ? record.phase : 'loading';
+  const logoShape = variant === 'logo' && record.src === src ? record.logoShape : undefined;
 
   useLayoutEffect(() => {
     if (!src) return;
     const node = localRef.current;
     if (node && node.complete) {
       if (node.naturalWidth > 0) {
-        setRecord(prev => (prev.src === src && (prev.phase === 'cached' || prev.phase === 'loaded') ? prev : { src, phase: 'cached' }));
+        const nextShape = variant === 'logo' ? classifyLogo(node.naturalWidth, node.naturalHeight) : undefined;
+        setRecord(prev => (
+          prev.src === src && (prev.phase === 'cached' || prev.phase === 'loaded') && prev.logoShape === nextShape
+            ? prev
+            : { src, phase: 'cached', logoShape: nextShape }
+        ));
       }
     }
-  }, [src]);
+  }, [src, variant]);
 
   if (!src || phase === 'error') {
     return <>{fallback}</>;
@@ -82,8 +95,15 @@ export function MediaImage({
       className={'mm-img' + (className ? ' ' + className : '')}
       data-img-variant={variant}
       data-img-state={phase}
+      data-logo-shape={logoShape}
       onLoad={event => {
-        setRecord(prev => (prev.src === src && prev.phase === 'cached' ? prev : { src, phase: 'loaded' }));
+        const { naturalWidth, naturalHeight } = event.currentTarget;
+        const nextShape = variant === 'logo' ? classifyLogo(naturalWidth, naturalHeight) : undefined;
+        setRecord(prev => (
+          prev.src === src && prev.phase === 'cached' && prev.logoShape === nextShape
+            ? prev
+            : { src, phase: prev.src === src && prev.phase === 'cached' ? 'cached' : 'loaded', logoShape: nextShape }
+        ));
         onLoad?.(event);
       }}
       onError={() => {

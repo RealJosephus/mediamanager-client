@@ -313,7 +313,8 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(tickets.size, 2);
     assert.equal(profileChecks.length, 2);
   }
-  await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
+  await toggleStats(page);
+  await page.locator('.osd-title .episode-return').first().click();
   await page.locator('button.start:enabled').waitFor();
   assert.deepEqual(reports.filter(report => report.path.endsWith('/Stopped')).map(report => report.body.AudioStreamIndex), [1, 2]);
   if (external) {
@@ -327,7 +328,8 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream delivery' }).locator('+ dd').textContent(), 'Stream through server · server');
     assert.equal(issuerRequests, 3);
     assert.equal(streamRequests, previousReads);
-    await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
+    await toggleStats(page);
+    await page.locator('.osd-title .episode-return').first().click();
     await page.locator('button.start:enabled').waitFor();
     const sources = page.getByRole('button', { name: /^Sources \(1\)$/ });
     await sources.click();
@@ -341,7 +343,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(issuerRequests, 3);
     assert.equal(profileChecks.length, 2);
     assert.equal(streamRequests, previousReads);
-    await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
+    await page.locator('.osd-title .episode-return').first().click();
     await page.locator('button.start:enabled').waitFor();
   }
 });

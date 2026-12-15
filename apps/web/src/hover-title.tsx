@@ -2,7 +2,7 @@ import { useLayoutEffect, useState } from 'react';
 import { useDevicePreferences } from './device-preferences';
 
 // Only observe the title under the pointer, even on a large library shelf.
-export function HoverTitle({ as: Tag = 'bdi', className, children }: { as?: 'h1' | 'bdi' | 'small'; className?: string; children: string }) {
+export function HoverTitle({ as: Tag = 'bdi', className, children }: { as?: 'h1' | 'bdi' | 'small' | 'span'; className?: string; children: string }) {
   const [viewport, setViewport] = useState<HTMLElement>();
   const { reduced } = useDevicePreferences();
   useLayoutEffect(() => {

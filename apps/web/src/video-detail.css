@@ -171,7 +171,8 @@
 .detail-progress ::-webkit-progress-bar { background-color: transparent; }
 .detail-progress ::-webkit-progress-value { background: var(--mm-ink); }
 .detail-progress ::-moz-progress-bar { background: var(--mm-ink); }
-.detail-title img { width: auto; max-width: min(340px,100%); max-height: 120px; }
+.detail-title img { width: auto; max-width: min(340px,100%); max-height: 120px; object-fit: contain; }
+.detail-title img[data-logo-shape="tall"] { max-height: 152px; }
 .detail-sheet .detail-title h1 { font-size: clamp(24px, 2.8vw, 36px); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance;
   color: var(--mm-ink); outline: none; margin: 0; }
 .technical-badges, .detail-controls, .detail-start, .detail-options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--mm-space-sm); min-width: 0; }

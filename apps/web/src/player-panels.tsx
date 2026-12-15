@@ -42,7 +42,7 @@ type Group = keyof typeof icons;
 const order = Object.keys(icons) as Group[];
 type Props = Partial<Record<Group, ReactNode>> & {
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
-  returnToDetail?: boolean;
+  returnToDetail?: boolean; inlineDetail?: boolean;
   chapters?: readonly PlaybackChapter[]; time: number; seek?(seconds: number): void;
   logo?: string; episode?: string; onSyncPlay?(): void;
   renderEpisodes?(close: () => void): ReactNode;
@@ -260,7 +260,7 @@ export function PlayerPanels(props: Props) {
     <header className="player-strip native-header" ref={header} role="group" aria-label={title}>
       {exitImmersive ? <button className="panel-button" aria-label={t('library:musicBack')} title={t('player:exitImmersive')}
         aria-description={t('player:exitImmersive')} onClick={exitImmersive}><Icon name="back" size={24} /></button> : <>
-        {exitPlayback && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
+        {exitPlayback && !props.inlineDetail && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
           aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>}
       </>}
       <span className="osd-brand">
@@ -277,9 +277,11 @@ export function PlayerPanels(props: Props) {
       </div>
     </header>
     {transport && createPortal(<div className="osd-title">
-      <HoverTitle as="h1">{title}</HoverTitle>
-      {props.episode && (props.returnToDetail
-        ? <button className="episode-return" onClick={exitPlayback} aria-description={t('player:stop')}><HoverTitle>{props.episode}</HoverTitle></button>
+      {props.returnToDetail && exitPlayback
+        ? <h1><button type="button" className="episode-return" onClick={exitPlayback} aria-description={t('player:stop')}><HoverTitle as="span">{title}</HoverTitle></button></h1>
+        : <HoverTitle as="h1">{title}</HoverTitle>}
+      {props.episode && (props.returnToDetail && exitPlayback
+        ? <button type="button" className="episode-return" onClick={exitPlayback} aria-description={t('player:stop')}><HoverTitle>{props.episode}</HoverTitle></button>
         : <HoverTitle>{props.episode}</HoverTitle>)}
     </div>, transport.closest('.controls')!)}
     {transport && createPortal((['episodes', 'queue', 'quality', 'tracks', 'settings'] as const)

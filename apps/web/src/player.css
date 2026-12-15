@@ -380,13 +380,14 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
   font: inherit; line-height: inherit; text-shadow: inherit; text-align: start;
 }
 .stage:not(.inactive) .osd-title .episode-return { pointer-events: auto; }
-.osd-title .episode-return:is(:hover, :focus-visible) bdi { color: white; text-decoration: underline; text-underline-offset: .15em; }
+.osd-title .episode-return:is(:hover, :focus-visible) :is(bdi, .hover-title) { color: white; text-decoration: underline; text-underline-offset: .15em; }
 :not([data-short-picture]) > .controls:has(.timeline-heatmap:not(:empty)) .osd-title { bottom: calc(100% + 22px); }
-.controls:has(.timeline-scrubber[data-dragging=true], .seek-preview) .osd-title,
-:is(.stage,.native-stage):has(.timeline-scrubber[data-dragging=true], .seek-preview) > .skip-media-segment { visibility: hidden; }
+.controls:has(.timeline-scrubber[data-dragging=true]) .osd-title,
+:is(.stage,.native-stage):has(.timeline-scrubber[data-dragging=true]) > .skip-media-segment { visibility: hidden; }
 @media (any-hover: hover) {
   :is(.stage,.native-stage):not(.inactive) .osd-title .hover-title { pointer-events: auto; }
-  .controls:has(.mm-vol-group:hover) .osd-title { visibility: hidden; }
+  .controls:has(.mm-vol-group:hover, .timeline-scrubber:hover .seek-preview) .osd-title { visibility: hidden; }
+  :is(.stage,.native-stage):has(.timeline-scrubber:hover .seek-preview) > .skip-media-segment { visibility: hidden; }
 }
 .controls:has(.mm-vol-group :focus-visible, .mm-vol-group[data-volume-open]) .osd-title { visibility: hidden; }
 @container transport (width < 380px) {

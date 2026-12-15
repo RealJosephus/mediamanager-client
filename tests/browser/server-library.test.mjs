@@ -118,7 +118,11 @@ test('previews indexed library video with one bounded Range and leaves the pause
   const title = page.getByRole('button', { name: movie.Name, exact: true });
   await title.click();
   const start = page.getByRole('button', { name: 'Start playback', exact: true });
-  const stop = page.getByRole('button', { name: 'Stop playback', exact: true });
+  const stop = { async click() {
+    await page.mouse.move(0, 0);
+    await page.locator('.stage').hover({ position: { x: 24, y: 24 } });
+    await page.locator('.osd-title .episode-return').first().click();
+  } };
   const slider = page.getByRole('slider', { name: 'Seek', exact: true });
   const video = page.locator('.surface video');
   async function playAndPause(bufferUntil = 0) {
@@ -780,7 +784,7 @@ test('switches between movie versions with independent resume positions and chap
   await outputTone(page, 480);
   await slider.press('PageUp');
   await page.waitForFunction(() => document.querySelector('input[type=range]')?.getAttribute('aria-valuetext')?.includes('Intermission'));
-  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.locator('.osd-title .episode-return').first().click();
   await page.getByRole('button', { name: 'Resume playback' }).waitFor();
 
   await versionGroup.getByRole('button', { expanded: false }).click();
@@ -804,7 +808,7 @@ test('switches between movie versions with independent resume positions and chap
   const lastPlan = requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).at(-1).body;
   assert.equal(lastPlan.MediaSourceId, extendedId);
   assert.equal(lastPlan.StartTimeTicks, saved.get(extendedId));
-  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.locator('.osd-title .episode-return').first().click();
   await page.getByRole('button', { name: 'Resume playback' }).waitFor();
   assert.equal(requests.filter(r => r.url.pathname.endsWith('/Stopped')).length, 3);
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
@@ -1017,7 +1021,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/Stopped')).length, 1);
 
   await closePanel(page);
-  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.locator('.osd-title .episode-return').first().click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).or(page.getByRole('button', { name: 'Resume playback' })).first().waitFor();
   await page.waitForFunction(() => !window.AVPlayer || window.AVPlayer.Instances.length === 0);
 
@@ -1125,7 +1129,7 @@ for (const protocol of ['HLS', 'DASH']) for (const source of ['MediaManager', 'J
     await outputTone(page, 960);
     assert.equal(await recovery.count(), 0);
     assert.equal(requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).at(-1).body.EnableDirectPlay, false);
-    await page.getByRole('button', { name: 'Stop playback' }).click();
+    await page.locator('.osd-title .episode-return').first().click();
     await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
     const allStops = requests.filter(r => r.url.pathname.endsWith('/Stopped'));
     assert.deepEqual(allStops.map(r => r.body.PlayMethod), [
@@ -1271,7 +1275,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
 
   await chooseTrack(subtitles, 'Off');
   await closePanel(page);
-  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.locator('.osd-title .episode-return').first().click();
   const restart = page.getByRole('button', { name: /^(Start|Resume) playback$/ });
   try {
     await stopping.promise;
@@ -2025,7 +2029,7 @@ async function playFromLibrary(t, engine, format) {
     await slider.press('Home');
     await slider.press('PageUp');
     await page.waitForFunction(() => AVPlayer.Instances.some(player => Math.abs(Number(player.currentTime) - 20000) < 300));
-    await page.getByRole('button', { name: 'Stop playback' }).click();
+    await page.locator('.osd-title .episode-return').first().click();
     await resume.waitFor();
     await page.waitForFunction(() => AVPlayer.Instances.length === 0);
     assert.ok(Math.abs(saved / 10000000 - 20) < 0.3);
@@ -2107,7 +2111,9 @@ async function playFromLibrary(t, engine, format) {
   const box = await slider.boundingBox();
   await slider.click({ position: { x: box.width * .65, y: box.height / 2 } });
   await page.waitForFunction(() => document.querySelector('video')?.currentTime > 18);
-  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.mouse.move(0, 0);
+  await page.locator('.stage').hover({ position: { x: 24, y: 24 } });
+  await page.locator('.osd-title .episode-return').first().click();
   await resume.waitFor();
   await resumeMovie();
   await page.getByRole('button', { name: 'Back to movies' }).click();

@@ -99,7 +99,72 @@ function alignInlinePlayer(frame: HTMLElement) {
   const article = frame.closest<HTMLElement>('.library-detail');
   const toolbar = article?.querySelector<HTMLElement>('.library-detail-actions');
   if (!scroll || !article || !toolbar) return;
-  let start = 0, end = 0, first = true;
+  let start = 0, end = 0, origin = 0, glidePos = 0, first = true;
+  let timer: number | undefined;
+  let anim = 0;
+  let expectedTop: number | null = null;
+  let holding = false;
+
+  const setProgrammaticTop = (value: number) => {
+    expectedTop = value;
+    glidePos = value;
+    scroll.scrollTop = value;
+  };
+
+  const cancelGlide = () => {
+    if (!anim) return;
+    cancelAnimationFrame(anim);
+    anim = 0;
+    expectedTop = null;
+    origin = glidePos;
+  };
+
+  const snapImmediate = (target: number) => {
+    cancelGlide();
+    if (Math.abs(scroll.scrollTop - target) > 0.5) {
+      setProgrammaticTop(target);
+    }
+    origin = target;
+  };
+
+  const glide = (target: number) => {
+    cancelGlide();
+    const from = scroll.scrollTop;
+    const diff = target - from;
+    if (Math.abs(diff) <= 1) {
+      snapImmediate(target);
+      return;
+    }
+    if (document.documentElement.hasAttribute('data-reduced-motion') || Math.abs(diff) <= 3) {
+      snapImmediate(target);
+      return;
+    }
+    const t0 = performance.now();
+    const duration = Math.min(200, Math.max(120, Math.abs(diff) * 1.1));
+    glidePos = from;
+    const step = (now: number) => {
+      if (Math.abs(scroll.scrollTop - glidePos) > 1) {
+        anim = 0;
+        expectedTop = null;
+        origin = glidePos;
+        clearTimeout(timer);
+        if (!holding) timer = window.setTimeout(settle, 150);
+        return;
+      }
+      const p = Math.min(1, (now - t0) / duration);
+      const eased = 1 - (1 - p) * (1 - p) * (1 - p);
+      if (p < 1) {
+        setProgrammaticTop(Math.round(from + diff * eased));
+        anim = requestAnimationFrame(step);
+      } else {
+        setProgrammaticTop(target);
+        origin = target;
+        anim = 0;
+      }
+    };
+    anim = requestAnimationFrame(step);
+  };
+
   const measure = () => {
     const box = frame.getBoundingClientRect();
     if (!box.height) return;
@@ -111,17 +176,104 @@ function alignInlinePlayer(frame: HTMLElement) {
     end = Math.ceil(top + box.height - toolbar.offsetHeight);
     // Short descriptions still need enough room for the video to clear the sticky toolbar.
     article.style.minHeight = 'calc(var(--detail-height) + ' + end + 'px)';
-    if (atStart || atEnd) scroll.scrollTop = atStart ? start : end;
+    if (atStart || atEnd) snapImmediate(atStart ? start : end);
+    else if (first) origin = here;
     first = false;
   };
-  const settle = () => {
-    const here = scroll.scrollTop;
-    const target = Math.abs(here - start) < Math.abs(here - end) ? start : end;
-    const distance = Math.abs(here - target);
-    if (distance > 1 && distance < 30) scroll.scrollTop = target;
+
+  const pickTarget = (here: number): number | undefined => {
+    const span = Math.max(1, end - start);
+    const delta = here - origin;
+    if (Math.abs(delta) <= 1) return undefined;
+    const approach = Math.min(160, Math.floor(span * 0.36));
+    const overshoot = Math.min(130, Math.floor(span * 0.32));
+    const microLeave = Math.min(34, Math.floor(span * 0.14));
+
+    // Below the bottom anchor (Synopsis / Cast / Technical info): free-scroll downward,
+    // only catch a slight downward overshoot past `end` or an upward return close to `end`.
+    if (here > end) {
+      if (origin >= end - 6 && delta > 0) return undefined;
+      if (delta > 0 && origin < end - 6 && here - end <= overshoot) return end;
+      if (delta < 0 && here - end <= Math.min(112, approach)) return end;
+      return undefined;
+    }
+
+    // Above the top anchor (Title / Metadata peek area):
+    if (here < start) {
+      if (delta > 0 && start - here <= Math.max(approach, Math.round(start * 0.65))) return start;
+      if (delta < 0) {
+        // Coming up from inside/below the player: catch slight upward overshoot onto `start`.
+        if (origin > start + 24 && here > 12 && start - here <= Math.max(overshoot, Math.min(130, Math.round(start * 0.65)))) {
+          return start;
+        }
+        // Nudging slightly upward while already at `start`:
+        if (origin <= start + 24 && start - here < microLeave) return start;
+        if (here > 1 && here < 24) return 0;
+      }
+      return undefined;
+    }
+
+    // Inside the player span `[start, end]`:
+    const distStart = here - start;
+    const distEnd = end - here;
+    if (delta > 0) {
+      if (origin <= start + 8 && distStart < microLeave) return start;
+      if (distEnd <= approach) return end;
+      return undefined;
+    }
+    if (origin >= end - 8 && distEnd < microLeave) return end;
+    if (distStart <= approach) return start;
+    return undefined;
   };
-  let timer: number | undefined;
-  const delayed = () => { clearTimeout(timer); timer = window.setTimeout(settle, 140); };
+
+  const settle = () => {
+    clearTimeout(timer);
+    if (anim || holding) return;
+    const here = scroll.scrollTop;
+    const target = pickTarget(here);
+    if (target !== undefined && Math.abs(here - target) > 1) glide(target);
+    else origin = here;
+  };
+
+  const delayed = () => {
+    if (expectedTop !== null && Math.abs(scroll.scrollTop - expectedTop) <= 1) {
+      if (!anim) expectedTop = null;
+      return;
+    }
+    expectedTop = null;
+    if (anim) cancelGlide();
+    clearTimeout(timer);
+    if (!holding) timer = window.setTimeout(settle, 150);
+  };
+
+  const onUserInterrupt = () => {
+    clearTimeout(timer);
+    if (anim) cancelGlide();
+  };
+
+  const onTouchStart = () => {
+    holding = true;
+    onUserInterrupt();
+  };
+  const onTouchEnd = () => {
+    if (!holding) return;
+    holding = false;
+    delayed();
+  };
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.target === scroll) {
+      holding = true;
+      onUserInterrupt();
+    } else if (anim) {
+      cancelGlide();
+    }
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+      onUserInterrupt();
+    }
+  };
+
   const observer = new ResizeObserver(measure);
   observer.observe(frame);
   observer.observe(scroll);
@@ -129,11 +281,28 @@ function alignInlinePlayer(frame: HTMLElement) {
   const title = article.querySelector('.detail-title');
   if (title) observer.observe(title);
   measure();
+  scroll.addEventListener('wheel', onUserInterrupt, { passive: true });
+  scroll.addEventListener('touchstart', onTouchStart, { passive: true });
+  scroll.addEventListener('touchend', onTouchEnd, { passive: true });
+  scroll.addEventListener('touchcancel', onTouchEnd, { passive: true });
+  scroll.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointerup', onTouchEnd);
+  window.addEventListener('pointercancel', onTouchEnd);
+  scroll.addEventListener('keydown', onKeyDown);
+  scroll.addEventListener('scroll', delayed, { passive: true });
   if ('onscrollend' in window) scroll.addEventListener('scrollend', settle);
-  else scroll.addEventListener('scroll', delayed);
   return () => {
     observer.disconnect();
     clearTimeout(timer);
+    cancelGlide();
+    scroll.removeEventListener('wheel', onUserInterrupt);
+    scroll.removeEventListener('touchstart', onTouchStart);
+    scroll.removeEventListener('touchend', onTouchEnd);
+    scroll.removeEventListener('touchcancel', onTouchEnd);
+    scroll.removeEventListener('pointerdown', onPointerDown);
+    window.removeEventListener('pointerup', onTouchEnd);
+    window.removeEventListener('pointercancel', onTouchEnd);
+    scroll.removeEventListener('keydown', onKeyDown);
     scroll.removeEventListener('scroll', delayed);
     scroll.removeEventListener('scrollend', settle);
     article.style.removeProperty('min-height');
@@ -692,6 +861,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const panels = phase === 'playing' && player && !inHeadset && <PlayerPanels stage={stage} wake={wake}
     exitImmersive={immersive && !sharedScreen ? full : undefined}
     returnToDetail={!!sharedScreen && !group}
+    inlineDetail={!!sharedScreen && !group && !nativeActive && !immersive}
     exitPlayback={stopFromControls} title={episode && movie.seriesName || movie.title} chapters={chapters} time={state.time}
     episode={episode ? [episodeCode, movie.seriesName && !movie.spoilerHidden ? episodeTitle(movie, episodeCode) : ''].filter(Boolean).join(' - ') : undefined}
     logo={live || movie.spoilerHidden ? undefined : movie.logoUrl || seriesLogo}
