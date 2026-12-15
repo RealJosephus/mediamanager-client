@@ -38,6 +38,32 @@
   font: 14px/1.5 ui-monospace, monospace; color: inherit; background: var(--mm-surface-1); border: 1px solid var(--mm-hairline); border-radius: 10px; }
 .workspace .workspace-prompt { flex: 1 1 auto; min-height: 0; overflow-wrap: anywhere; }
 .workspace .workspace-prompt p { margin-block: 10px; }
+.workspace .workspace-prompt[open] { display: flex; flex-direction: column; width: min(94vw, 560px); padding: 22px; }
+.workspace-prompt .script-review { overflow: auto; overscroll-behavior: contain; line-height: 1.5; }
+.workspace-prompt .script-review > p:first-child { margin-block-start: 0; color: var(--mm-ink); font-size: 15px; }
+.script-review dl { margin-block: 16px; }
+.script-review dt { color: var(--mm-ink-secondary); font-size: 13px; margin-block-start: 10px; }
+.script-review dd { margin: 0; }
+.script-review summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-weight: 550; border-block-start: 1px solid var(--mm-hairline); }
+.script-review details[open] svg { transform: rotate(180deg); }
+.script-review pre { font-size: 12px; line-height: 1.6; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.workspace .workspace-prompt .workspace-actions { margin: 16px 0 0; gap: 10px; justify-content: flex-end; }
+.workspace .workspace-prompt .workspace-actions button { min-height: 44px; min-width: 100px; }
+.workspace .space-sheet form.script-import { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-block: 8px 0; }
+.script-import label { display: grid; gap: 8px; font-size: 13px; color: var(--mm-ink-secondary); }
+.workspace .script-import input { width: 100%; color: var(--mm-ink); height: 44px; font-size: 16px; }
+.workspace .script-import button { min-height: 44px; }
+.workspace .script-import > div { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.workspace .script-import > p { padding: 0; }
+.workspace .space-sheet:has(.script-import) .workspace-actions { margin-block: 10px 20px; }
+.workspace .space-sheet:has(.script-import) .workspace-actions button { flex: 1; min-height: 44px; }
+.workspace .space-sheet:has(.script-import) .workspace-row { border-block-start: 1px solid var(--mm-hairline); padding-block: 16px; gap: 8px; }
+.workspace .space-sheet:has(.script-import) .workspace-row > div { flex-basis: 100%; }
+@media (max-width: 639px), (pointer: coarse) {
+  .workspace .space-sheet:has(.script-import) button, .workspace .workspace-prompt .workspace-actions button { min-height: 44px; height: auto; }
+  .workspace .workspace-prompt .workspace-actions button { flex: 1; }
+  .workspace .space-sheet:has(.script-import) .workspace-row button { flex: 1 1 44%; min-width: 0; }
+}
 .workspace > .audio-options { margin: 0; padding: 6px 12px 10px; max-height: 36vh; overflow-y: auto; }
 .workspace > .audio-options summary { cursor: pointer; }
 .workspace > .audio-options p { max-width: 46ch; }

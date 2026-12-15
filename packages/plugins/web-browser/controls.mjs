@@ -139,7 +139,7 @@ export function controls(state, ui) {
   const editing = panel === 'edit' || panel === 'scriptEditor';
   const actions = tab && !tab.crashed && !editing ? [section(undefined, tr('returnToPage'))] : [];
   const forms = [], rows = [];
-  let title = '', empty;
+  let title = '', empty, scriptImport;
   if (panel === 'history' || panel === 'profiles') actions.push(section('privacy', tr('clearBrowsingData')));
   if (['context', 'profiles', 'privacy'].includes(panel)) actions.push(section('permissions', tr('sitePermissions')));
   if (panel === 'history' || panel === 'bookmarks') {
@@ -292,6 +292,8 @@ export function controls(state, ui) {
     case 'scripts': {
       title = tr('pageScripts') + ' · ' + profileName(profile);
       const profileId = activeProfileId;
+      scriptImport = { url: ui.scriptSource ?? '', finish: button('importedScript', tr('installComplete'), { profileId }) };
+      actions.push(button('open', 'Greasy Fork', { url: 'https://greasyfork.org/' }, { icon: 'external' }));
       actions.push(button('editScript', tr('addScript'), { profileId }));
       empty = tr('emptyScripts');
       for (const script of ui.scripts) {
@@ -300,6 +302,7 @@ export function controls(state, ui) {
           detail: [{ 'document-start': tr('documentStart'), 'document-end': tr('documentEnd'),
             'document-idle': tr('documentIdle') }[script.runAt] ?? script.runAt, ...script.matches].join(' · '), actions: [
             button('enableScript', enabled ? tr('disable') : tr('enable'), { profileId, id, enabled: !enabled }, { pressed: enabled }),
+            ...(script.sourceUrl ? [button('checkScript', tr('checkUpdate'), { profileId, id })] : []),
             button('editScript', tr('edit'), { profileId, id }),
             button('removeScript', tr('remove'), { profileId, id }, { confirmation: tr('removeScriptConfirm', { name, profile: profileName(profile) }) }),
           ] });
@@ -380,6 +383,6 @@ export function controls(state, ui) {
       empty = history.length ? tr('noMatchingVisits') : tr('emptyHistory');
       break;
   }
-  result.panel = { title, forms, actions, rows, empty };
+  result.panel = { title, forms, actions, rows, empty, scriptImport };
   return result;
 }

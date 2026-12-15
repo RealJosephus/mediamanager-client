@@ -127,7 +127,7 @@
   "runOnTab": "このタブで実行",
   "disable": "無効にする",
   "enable": "有効にする",
-  "addScript": "スクリプトを追加",
+  "addScript": "コードを貼り付け",
   "emptyScripts": "このプロファイルにユーザースクリプトを追加します。対象のページでのみ実行されます。",
   "addUserScript": "ユーザースクリプトを追加",
   "scriptPlaceholder": "UserScript メタデータブロックを含むスクリプトを貼り付け",
@@ -213,5 +213,7 @@
   "invalidBookmark": "タイトルとアドレスを入力してください",
   "downloadUnavailable": "ダウンロードできません",
   "unknownAction": "不明なブラウザー操作",
-  "workspaceClosed": "ワークスペースが閉じられました"
+  "workspaceClosed": "ワークスペースが閉じられました",
+  "installComplete": "スクリプトをインストールしました",
+  "checkUpdate": "更新を確認"
 }

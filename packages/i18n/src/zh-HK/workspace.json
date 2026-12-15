@@ -50,5 +50,17 @@
   "searchWith": "使用 {engine} 搜索",
   "from": "來自 {origin}",
   "target": "向 {origin} 發送 {method}",
-  "matchCount": "{count, number} 個匹配項"
+  "matchCount": "{count, number} 個匹配項",
+  "scriptUrl": "用戶腳本網址",
+  "reviewScript": "檢視腳本",
+  "scriptSource": "原始碼",
+  "scriptUpdate": "更新腳本？",
+  "applyScriptUpdate": "更新",
+  "invalidScriptUrl": "請輸入以 .user.js 結尾的 HTTPS 直接連結。",
+  "scriptUnavailable": "無法下載腳本，請檢查連結後再試。",
+  "scriptTooLarge": "腳本超過 1 MB 的限制。",
+  "scriptUnchanged": "已安裝此版本。",
+  "scriptUnsupported": "此腳本要求不支援的 API。",
+  "scriptFailed": "請檢查腳本的元數據、語法和相依項目。未儲存變更。",
+  "scriptLoading": "正在載入腳本…"
 }

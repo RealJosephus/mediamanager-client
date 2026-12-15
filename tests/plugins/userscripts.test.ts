@@ -112,6 +112,51 @@ test('match scopes honor host boundaries, path components, protocols, exclusions
   assert.equal(open('other', 'https://example.org/watch').realm.when, 'start');
 });
 
+test('remote scripts require review, preserve state on refresh and never install a failed download', async t => {
+  const source = 'https://update.greasyfork.org/scripts/12345/Example.user.js';
+  let code = program(['version 1.0', 'run-at document-start'], 'window.version = 1;');
+  let requests = 0, status = 200;
+  const f = fixture(async function* (request) {
+    requests++;
+    assert.equal(request.url, source);
+    assert.equal(request.approvedOrigin, 'https://update.greasyfork.org');
+    assert.deepEqual(request.headers, []);
+    yield { status, statusText: '', headers: [] };
+    const body = Buffer.from(code);
+    for (let i = 0; i < body.length; i += 1024) yield { data: body.subarray(i, i + 1024).toString('base64') };
+  });
+  t.after(() => f.lifetime.abort());
+  const { scripts } = await f.load();
+  const load = (url = source) => scripts.importFromUrl(url, f.lifetime.signal);
+  for (const invalid of ['http://example.org/a.user.js', 'https://user@example.org/a.user.js',
+    'https://example.org/a.user.js.html', source + '#other']) assert.equal(await load(invalid), 'invalid');
+  assert.equal(requests, 0);
+  f.services.confirm = async () => false;
+  assert.equal(await load(), 'cancelled');
+  assert.equal(scripts.list().length, 0);
+  f.services.confirm = async message => { f.prompts.push(message); return true; };
+  assert.equal(await load(), 'installed');
+  const item = scripts.list()[0]!;
+  assert.equal(item.sourceUrl, source);
+  assert.equal(f.prompts[0]?.install?.code, code);
+  assert.equal(await load(), 'unchanged');
+  await scripts.enable(item.id, false);
+  code = program(['version 1.1', 'run-at document-start'], 'window.version = 2;');
+  assert.equal(await load(), 'installed');
+  assert.equal(f.prompts.at(-1)?.install?.previous?.version, '1.0');
+  assert.equal(scripts.list().length, 1);
+  assert.equal(scripts.list()[0]?.enabled, false);
+  assert.equal(scripts.list()[0]?.id, item.id);
+  status = 302;
+  assert.equal(await load(), 'unavailable');
+  status = 200;
+  code = '<html>Not a script</html>';
+  assert.equal(await load(), 'failed');
+  code = 'x'.repeat(1024 * 1024 + 1);
+  assert.equal(await load(), 'tooLarge');
+  assert.equal((await f.load()).scripts.list()[0]?.version, '1.1');
+});
+
 test('dependencies and resources survive restart, failed updates are atomic and values follow the script', async t => {
   const f = fixture(async function* (request) {
     yield { status: 200, statusText: 'OK', headers: [['content-type', 'text/plain']] };

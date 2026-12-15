@@ -1097,6 +1097,7 @@ export interface WebEngineUserscriptRegistration {
 
 export interface WebEngineUserscript extends WebEngineUserscriptRegistration {
   id: string;
+  sourceUrl?: string;
   name: string;
   version?: string;
   enabled: boolean;
@@ -1156,7 +1157,7 @@ export interface WebEngineController {
   forgetDownload(profileId: string, id: string): Promise<void>;
   openTab(input: { profileId?: string; url: string; contentMode?: WebContentMode; originalPage?: boolean }): Promise<WebEngineTabViewport>;
   navigateTab(tabId: string, url: string): Promise<WebEngineTabViewport>;
-  readTab(tabId: string): Promise<{ view: WebEngineTabViewport; popups: readonly string[];
+  readTab(tabId: string): Promise<{ view: WebEngineTabViewport; popups: readonly string[]; scriptLink?: string;
     contextMenu?: { link?: string; media?: string } }>;
   controlTab(tabId: string, command: 'back' | 'forward' | 'reload' | 'stop' | 'find' | 'clearMatches', text?: string, backwards?: boolean): Promise<void>;
   closeTab(tabId: string): Promise<void>;
@@ -1288,6 +1289,7 @@ export interface WorkspaceControls {
   tools?: WorkspaceForm;
   panel?: {
     title: string;
+    scriptImport?: { url: string; finish: WorkspaceAction };
     actions: readonly WorkspaceAction[];
     forms?: readonly WorkspaceForm[];
     rows: readonly { key: string; title: string; detail?: string; depth?: number; actions: readonly WorkspaceAction[] }[];

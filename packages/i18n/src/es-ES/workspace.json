@@ -50,5 +50,17 @@
   "searchWith": "Buscar con {engine}",
   "from": "Desde {origin}",
   "target": "{method} a {origin}",
-  "matchCount": "{count, plural, one {# coincidencia} other {# coincidencias}}"
+  "matchCount": "{count, plural, one {# coincidencia} other {# coincidencias}}",
+  "scriptUrl": "URL del script de usuario",
+  "reviewScript": "Revisar script",
+  "scriptSource": "Código fuente",
+  "scriptUpdate": "¿Actualizar el script?",
+  "applyScriptUpdate": "Actualizar",
+  "invalidScriptUrl": "Introduce un enlace HTTPS directo terminado en .user.js.",
+  "scriptUnavailable": "Error de descarga. Comprueba el enlace directo y vuelve a intentarlo.",
+  "scriptTooLarge": "El script supera el límite de 1 MB.",
+  "scriptUnchanged": "Esta versión ya está instalada.",
+  "scriptUnsupported": "El script solicita una API no compatible.",
+  "scriptFailed": "Comprueba los metadatos, la sintaxis y las dependencias. No se guardaron los cambios.",
+  "scriptLoading": "Cargando script…"
 }

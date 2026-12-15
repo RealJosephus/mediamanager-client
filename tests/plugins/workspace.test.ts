@@ -611,6 +611,12 @@ test('the packaged workspace installs, pauses and revokes scripts within one pro
   const { session } = await packaged(transport);
   const first = await session.executeAction('go', { address: 'example.org' });
   const profileId = first.activeProfileId;
+  const link = 'https://update.greasyfork.org/scripts/12345/Example.user.js';
+  const offered = await session.executeAction('go', { address: link });
+  assert.equal(offered.controls?.panel?.scriptImport?.url, link);
+  assert.equal(offered.tabs[0]?.url, 'https://example.org/');
+  assert.equal(offered.activeTabId, first.activeTabId);
+  await session.executeAction('panel');
   await session.executeAction('panel', { name: 'scripts' });
   const editor = await session.executeAction('editScript', { profileId });
   assert.ok(editor.controls?.panel?.forms?.[0]?.fields[0]?.multiline);

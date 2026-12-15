@@ -127,7 +127,7 @@
   "runOnTab": "Run on this tab",
   "disable": "Disable",
   "enable": "Enable",
-  "addScript": "Add script",
+  "addScript": "Paste code",
   "emptyScripts": "Add a user script to this profile. Scripts only run on matching pages.",
   "addUserScript": "Add a user script",
   "scriptPlaceholder": "Paste a script including its UserScript metadata block",
@@ -213,5 +213,7 @@
   "invalidBookmark": "Enter a title and a web address",
   "downloadUnavailable": "Download unavailable",
   "unknownAction": "Unknown browser action",
-  "workspaceClosed": "Workspace closed"
+  "workspaceClosed": "Workspace closed",
+  "installComplete": "Script installed",
+  "checkUpdate": "Check for updates"
 }

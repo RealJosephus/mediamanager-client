@@ -47,11 +47,12 @@ function Action({ item, run, text, label, trigger, expanded }: {
   </button>;
 }
 
-export function Sheet({ title, children, close, suspended, error, guard, anchor, hideHeader, footer }: {
+export function Sheet({ title, children, close, suspended, error, guard, anchor, hideHeader, footer, back }: {
   title: string; children: ReactNode; close(): void; suspended: boolean; error?: string; guard?: boolean;
   anchor?: RefObject<HTMLElement | null>;
   hideHeader?: boolean;
   footer?: ReactNode;
+  back?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   const dirty = useRef(false), [discard, ask] = useState(false);
@@ -106,7 +107,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
     }}>
     {!hideHeader && <div className="choice-handle" data-handle="" aria-hidden="true" />}
     {!hideHeader && <header data-handle>
-      {guard && <button type="button" aria-label={localText('library:guideBack')} onClick={dismiss}><Icon name="back" /></button>}
+      {(guard || back) && <button type="button" aria-label={localText('library:guideBack')} onClick={dismiss}><Icon name="back" /></button>}
       <h2 id={id}>{title}</h2>
     </header>}
     {error && <p role="alert">{error}</p>}
@@ -556,7 +557,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
         <button onClick={leave}><Icon name="home" />{localText('workspace:returnHome')}</button>
       </div>}
     </Sheet>}
-    {manage && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={mobile ? undefined : anchor}
+    {manage && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={mobile ? undefined : anchor} back={!anchor || mobile}
       guard={chrome.activeSheet === 'script-editor' || chrome.activeSheet === 'bookmark-editor'} close={closePanel}>
       {switchingTabs ? <>
         <div className="space-grid">

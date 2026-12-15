@@ -127,7 +127,7 @@
   "runOnTab": "In diesem Tab ausführen",
   "disable": "Deaktivieren",
   "enable": "Aktivieren",
-  "addScript": "Skript hinzufügen",
+  "addScript": "Code einfügen",
   "emptyScripts": "Füge diesem Profil ein Benutzerskript hinzu. Es läuft nur auf passenden Seiten.",
   "addUserScript": "Benutzerskript hinzufügen",
   "scriptPlaceholder": "Skript mit UserScript-Metadatenblock einfügen",
@@ -213,5 +213,7 @@
   "invalidBookmark": "Titel und Webadresse eingeben",
   "downloadUnavailable": "Download nicht verfügbar",
   "unknownAction": "Unbekannte Browseraktion",
-  "workspaceClosed": "Arbeitsbereich geschlossen"
+  "workspaceClosed": "Arbeitsbereich geschlossen",
+  "installComplete": "Skript installiert",
+  "checkUpdate": "Nach Updates suchen"
 }

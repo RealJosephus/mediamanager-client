@@ -30,6 +30,59 @@ function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run:
       ? action.download.operation === 'play' ? localText('workspace:playFile') : action.download.operation === 'read' ? localText('workspace:readFile') : localText('workspace:deleteFile') : action.label}</button>);
 }
 
+function ScriptImport({ url, profile, finish, load, run }: {
+  url: string; profile: string; finish: WorkspaceAction; load: NonNullable<ActiveWorkspace['importUserscript']>; run: Execute;
+}) {
+  const [address, setAddress] = useState(url);
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const [pending, setPending] = useState(false);
+  const request = useRef<AbortController | undefined>(undefined);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setAddress(url);
+    setFeedback(undefined);
+    setPending(false);
+    if (url) input.current?.scrollIntoView({ block: 'nearest' });
+    return () => { request.current?.abort(); request.current = undefined; };
+  }, [url, profile]);
+  useLayoutEffect(() => {
+    if (input.current && document.activeElement !== input.current) input.current.scrollLeft = 0;
+  }, [address, pending]);
+  async function review() {
+    if (request.current || !address.trim()) return;
+    const operation = request.current = new AbortController();
+    setPending(true);
+    setFeedback(undefined);
+    try {
+      const state = await load(profile, address.trim(), operation.signal);
+      if (operation.signal.aborted || state === 'cancelled') return;
+      if (state === 'installed') {
+        await run(finish);
+        setAddress('');
+        setFeedback({ text: finish.label });
+      } else if (state === 'unchanged') setFeedback({ text: localText('workspace:scriptUnchanged') });
+      else setFeedback({ error: true, text: state === 'invalid' ? localText('workspace:invalidScriptUrl') :
+        state === 'unavailable' ? localText('workspace:scriptUnavailable') : state === 'tooLarge' ? localText('workspace:scriptTooLarge') :
+        state === 'unsupportedGrant' ? localText('workspace:scriptUnsupported') : localText('workspace:scriptFailed') });
+    } catch {
+      if (!operation.signal.aborted) setFeedback({ error: true, text: localText('workspace:scriptFailed') });
+    } finally {
+      if (request.current === operation) { request.current = undefined; setPending(false); }
+    }
+  }
+  return <form className="script-import" onSubmit={event => { event.preventDefault(); void review(); }}>
+    <label>{localText('workspace:scriptUrl')}
+      <input ref={input} dir="ltr" type="url" required autoComplete="off" autoCorrect="off" autoCapitalize="off"
+        spellCheck={false} readOnly={pending} placeholder="https://…/script.user.js" value={address}
+        onChange={event => { setAddress(event.target.value); setFeedback(undefined); }} />
+    </label>
+    {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+    {pending ? <div><span role="status">{localText('workspace:scriptLoading')}</span>
+      <button type="button" className="secondary" onClick={() => request.current?.abort()}>{localText('common:cancel')}</button></div> :
+      <button className="primary workspace-submit" type="submit" disabled={!address.trim()}>{localText('workspace:reviewScript')}</button>}
+  </form>;
+}
+
 function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
   const values = useRef<Record<string, string>>({});
   if (form.submit.id === 'bookmark') return <form className="bookmark-editor" autoComplete="off" onSubmit={event => {
@@ -312,6 +365,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   const panelActions = panel?.actions?.filter(action =>
     !chrome?.back || action.id !== chrome.back.id || action.label !== chrome.back.label);
   const panelBody = panel && <>
+    {panel.scriptImport && owner.current?.importUserscript && snapshot && <ScriptImport {...panel.scriptImport}
+      profile={snapshot.activeProfileId} load={owner.current.importUserscript} run={run} />}
     {!!panelActions?.length && <div className="workspace-actions"><Controls actions={panelActions} run={run} /></div>}
     {panel.forms?.map(form => <Fields key={form.key} form={form} run={run} />)}
     {panel.rows.map(row => <div key={row.key} className="workspace-row" style={{ paddingInlineStart: Math.min(row.depth ?? 0, 3) * 16 }}>
@@ -341,23 +396,33 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       void owner.current?.pageState?.(tabId, true).then(value => { if (value) setPage(value); });
     }}>{localText('workspace:continueMedia')}</button>}
     {question && !suspended && <Modal alert className="workspace-prompt" onCancel={() => question.answer(false)}
-      title={question.prompt.install ? localText('workspace:installScript') : localText('workspace:connectScript')}>
-      <p><bdi>{question.prompt.name}</bdi> · <bdi>{question.prompt.profile}</bdi></p>
+      title={question.prompt.install?.previous ? localText('workspace:scriptUpdate') :
+        question.prompt.install ? localText('workspace:installScript') : localText('workspace:connectScript')}>
+      <div className="script-review">
+      {question.prompt.install?.previous && <p><bdi>{question.prompt.install.previous.name} {question.prompt.install.previous.version}</bdi> →</p>}
+      <p><strong><bdi>{question.prompt.name} {question.prompt.install?.version}</bdi></strong> · <bdi>{question.prompt.profile}</bdi></p>
       {question.prompt.install && <>
+        {question.prompt.install.sourceUrl && <p><bdi dir="ltr">{question.prompt.install.sourceUrl}</bdi></p>}
         <p>{localText('workspace:scriptWarning')}</p>
-        <p>{localText('workspace:pages')} · {question.prompt.install.matches.join(', ')}</p>
-        <p>{localText('workspace:grants')} · {question.prompt.install.grants.join(', ') || localText('home:none')}</p>
-        <p>{localText('workspace:destinations')} · {question.prompt.install.connect.join(', ') || localText('home:none')}</p>
-        {question.prompt.install.resources.map((url, index) => <p key={index}>{localText('workspace:download')} · <bdi>{url}</bdi></p>)}
+        <dl>
+          <dt>{localText('workspace:pages')}</dt><dd><bdi>{question.prompt.install.matches.join(', ')}</bdi></dd>
+          <dt>{localText('workspace:grants')}</dt><dd><bdi>{question.prompt.install.grants.join(', ') || localText('home:none')}</bdi></dd>
+          <dt>{localText('workspace:destinations')}</dt><dd><bdi>{question.prompt.install.connect.join(', ') || localText('home:none')}</bdi></dd>
+          {!!question.prompt.install.resources.length && <><dt>{localText('workspace:download')}</dt>
+            <dd>{question.prompt.install.resources.map(url => <div key={url} dir="ltr">{url}</div>)}</dd></>}
+        </dl>
+        <details><summary>{localText('workspace:scriptSource')}<Icon name="down" size={16} /></summary><pre dir="ltr">{question.prompt.install.code}</pre></details>
       </>}
       {question.prompt.connection && <>
         <p>{localText('workspace:from', { origin: '\u2068' + question.prompt.connection.from + '\u2069' })}</p>
         <p>{localText('workspace:target', { method: question.prompt.connection.method, origin: '\u2068' + question.prompt.connection.to + '\u2069' })}</p>
         <p>{localText('workspace:scriptRequest')}</p>
       </>}
+      </div>
       <div className="workspace-actions">
-        <button autoFocus onClick={() => question.answer(false)}>{localText('workspace:deny')}</button>
-        <button onClick={() => question.answer(true)}>{question.prompt.install ? localText('workspace:install') : localText('workspace:allowSession')}</button>
+        <button className="secondary" autoFocus onClick={() => question.answer(false)}>{question.prompt.install ? localText('common:cancel') : localText('workspace:deny')}</button>
+        <button className="primary" onClick={() => question.answer(true)}>{question.prompt.install?.previous ? localText('workspace:applyScriptUpdate')
+          : question.prompt.install ? localText('workspace:install') : localText('workspace:allowSession')}</button>
       </div>
     </Modal>}
     {confirm && !question && <Modal alert title={confirm.action.confirmation ?? confirm.action.label} onCancel={() => setConfirm(undefined)}>

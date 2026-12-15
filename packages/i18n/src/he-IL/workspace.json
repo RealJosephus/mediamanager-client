@@ -50,5 +50,17 @@
   "searchWith": "חיפוש באמצעות {engine}",
   "from": "מאת {origin}",
   "target": "{method} אל {origin}",
-  "matchCount": "{count, plural, one {התאמה אחת} other {# התאמות}}"
+  "matchCount": "{count, plural, one {התאמה אחת} other {# התאמות}}",
+  "scriptUrl": "כתובת סקריפט משתמש",
+  "reviewScript": "בדיקת הסקריפט",
+  "scriptSource": "קוד מקור",
+  "scriptUpdate": "לעדכן את הסקריפט?",
+  "applyScriptUpdate": "עדכון",
+  "invalidScriptUrl": "יש להזין קישור HTTPS ישיר שמסתיים ב־.user.js.",
+  "scriptUnavailable": "ההורדה נכשלה. יש לבדוק את הקישור הישיר ולנסות שוב.",
+  "scriptTooLarge": "הסקריפט חורג ממגבלת 1 MB.",
+  "scriptUnchanged": "גרסה זו כבר מותקנת.",
+  "scriptUnsupported": "הסקריפט מבקש ממשק API שאינו נתמך.",
+  "scriptFailed": "יש לבדוק את המטא־נתונים, התחביר והתלויות. השינויים לא נשמרו.",
+  "scriptLoading": "הסקריפט נטען…"
 }

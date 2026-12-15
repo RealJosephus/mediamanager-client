@@ -179,6 +179,7 @@ private func siteOrigin(_ url: URL?) -> String? {
     weak var stage: WebStage?
     var requested: URL
     var popups: [String] = []
+    private var scriptLink: String?
     private var contextMenu: [String: String]?
     private var lastMenu: TimeInterval = 0
 
@@ -321,13 +322,14 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
 
     func snapshot() -> [String: Any] {
-        defer { popups.removeAll(); contextMenu = nil }
+        defer { popups.removeAll(); contextMenu = nil; scriptLink = nil }
         var state: [String: Any] = ["url": (webURL(view.url) ?? requested).absoluteString,
                 "title": String((view.title ?? "").prefix(512)), "loading": view.isLoading,
                 "canGoBack": view.canGoBack, "canGoForward": view.canGoForward,
                 "crashed": crashed, "popups": popups]
         if #available(iOS 16.0, *) { state["nativeFullscreen"] = !crashed && ownsDisplay }
         if let contextMenu { state["contextMenu"] = contextMenu }
+        if let scriptLink { state["scriptLink"] = scriptLink }
         if let findResult { state["matches"] = findResult }
         return state
     }
@@ -356,6 +358,13 @@ private func siteOrigin(_ url: URL?) -> String? {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if sites == nil, action.targetFrame?.isMainFrame == true,
+           let url = webURL(action.request.url), permits(url), url.scheme == "https",
+           url.path.lowercased().hasSuffix(".user.js") {
+            scriptLink = url.absoluteString
+            decisionHandler(.cancel)
+            return
+        }
         if action.shouldPerformDownload {
             decisionHandler(mayDownload(action.request.url) ? .download : .cancel)
             return

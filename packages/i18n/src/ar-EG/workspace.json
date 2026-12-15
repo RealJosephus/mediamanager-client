@@ -50,5 +50,17 @@
   "searchWith": "البحث باستخدام {engine}",
   "from": "من {origin}",
   "target": "{method} إلى {origin}",
-  "matchCount": "{count, plural, zero {لا تطابقات} one {تطابق واحد} two {تطابقان} few {# تطابقات} many {# تطابقًا} other {# تطابق}}"
+  "matchCount": "{count, plural, zero {لا تطابقات} one {تطابق واحد} two {تطابقان} few {# تطابقات} many {# تطابقًا} other {# تطابق}}",
+  "scriptUrl": "رابط البرنامج النصي",
+  "reviewScript": "مراجعة البرنامج النصي",
+  "scriptSource": "شفرة المصدر",
+  "scriptUpdate": "تحديث البرنامج النصي؟",
+  "applyScriptUpdate": "تحديث",
+  "invalidScriptUrl": "أدخل رابط HTTPS مباشرًا ينتهي بـ .user.js.",
+  "scriptUnavailable": "تعذر التنزيل. تحقق من الرابط المباشر وحاول مجددًا.",
+  "scriptTooLarge": "يتجاوز حجم البرنامج النصي 1 ميغابايت.",
+  "scriptUnchanged": "هذا الإصدار مثبت بالفعل.",
+  "scriptUnsupported": "يطلب البرنامج النصي واجهة برمجة غير مدعومة.",
+  "scriptFailed": "تحقق من البيانات الوصفية وبنية الشفرة والتبعيات. لم تُحفظ التغييرات.",
+  "scriptLoading": "جارٍ تحميل البرنامج النصي…"
 }

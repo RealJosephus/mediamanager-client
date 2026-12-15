@@ -127,7 +127,7 @@
   "runOnTab": "Exécuter sur cet onglet",
   "disable": "Désactiver",
   "enable": "Activer",
-  "addScript": "Ajouter un script",
+  "addScript": "Coller le code",
   "emptyScripts": "Ajoutez un script utilisateur à ce profil. Il ne s’exécute que sur les pages correspondantes.",
   "addUserScript": "Ajouter un script utilisateur",
   "scriptPlaceholder": "Collez le script avec son bloc de métadonnées UserScript",
@@ -213,5 +213,7 @@
   "invalidBookmark": "Saisissez un titre et une adresse web",
   "downloadUnavailable": "Téléchargement indisponible",
   "unknownAction": "Action de navigation inconnue",
-  "workspaceClosed": "Espace de travail fermé"
+  "workspaceClosed": "Espace de travail fermé",
+  "installComplete": "Script installé",
+  "checkUpdate": "Vérifier les mises à jour"
 }

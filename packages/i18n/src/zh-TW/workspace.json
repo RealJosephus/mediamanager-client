@@ -35,7 +35,7 @@
   "player": "播放器",
   "restoreFailed": "無法恢復頁面。",
   "continueMedia": "繼續播放",
-  "installScript": "安裝網頁尾本？",
+  "installScript": "安裝網頁指令碼？",
   "connectScript": "允許指令碼連線？",
   "scriptWarning": "此指令碼可以讀取和修改符合的網頁，包括已登入的頁面。請僅安裝你信任的程式碼。",
   "pages": "頁面",
@@ -50,5 +50,17 @@
   "searchWith": "使用 {engine} 搜尋",
   "from": "來自 {origin}",
   "target": "向 {origin} 傳送 {method}",
-  "matchCount": "{count, number} 個符合項"
+  "matchCount": "{count, number} 個符合項",
+  "scriptUrl": "使用者指令碼網址",
+  "reviewScript": "檢視指令碼",
+  "scriptSource": "原始碼",
+  "scriptUpdate": "更新指令碼？",
+  "applyScriptUpdate": "更新",
+  "invalidScriptUrl": "請輸入以 .user.js 結尾的 HTTPS 直接連結。",
+  "scriptUnavailable": "無法下載指令碼，請檢查連結後再試。",
+  "scriptTooLarge": "指令碼超過 1 MB 的限制。",
+  "scriptUnchanged": "已安裝此版本。",
+  "scriptUnsupported": "此指令碼要求不支援的 API。",
+  "scriptFailed": "請檢查指令碼的中繼資料、語法和相依項目。未儲存變更。",
+  "scriptLoading": "正在載入指令碼…"
 }

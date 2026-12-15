@@ -50,5 +50,17 @@
   "searchWith": "Search with {engine}",
   "from": "From {origin}",
   "target": "{method} to {origin}",
-  "matchCount": "{count, plural, one {# match} other {# matches}}"
+  "matchCount": "{count, plural, one {# match} other {# matches}}",
+  "scriptUrl": "Userscript URL",
+  "reviewScript": "Review script",
+  "scriptSource": "Source code",
+  "scriptUpdate": "Update script?",
+  "applyScriptUpdate": "Update",
+  "invalidScriptUrl": "Enter a direct HTTPS link ending in .user.js.",
+  "scriptUnavailable": "Could not download the script. Check the direct link and try again.",
+  "scriptTooLarge": "The script exceeds the 1 MB limit.",
+  "scriptUnchanged": "You already have this version.",
+  "scriptUnsupported": "This script requests an unsupported API.",
+  "scriptFailed": "Check the script metadata, syntax and dependencies. No changes were saved.",
+  "scriptLoading": "Loading script…"
 }

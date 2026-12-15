@@ -127,7 +127,7 @@
   "runOnTab": "이 탭에서 실행",
   "disable": "사용 중지",
   "enable": "사용",
-  "addScript": "스크립트 추가",
+  "addScript": "코드 붙여넣기",
   "emptyScripts": "이 프로필에 사용자 스크립트를 추가하세요. 일치하는 페이지에서만 실행됩니다.",
   "addUserScript": "사용자 스크립트 추가",
   "scriptPlaceholder": "UserScript 메타데이터 블록이 포함된 스크립트 붙여넣기",
@@ -213,5 +213,7 @@
   "invalidBookmark": "제목과 웹 주소를 입력하세요",
   "downloadUnavailable": "다운로드 불가",
   "unknownAction": "알 수 없는 브라우저 작업",
-  "workspaceClosed": "작업 공간이 닫혔습니다"
+  "workspaceClosed": "작업 공간이 닫혔습니다",
+  "installComplete": "스크립트 설치됨",
+  "checkUpdate": "업데이트 확인"
 }

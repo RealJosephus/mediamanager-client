@@ -127,7 +127,7 @@
   "runOnTab": "הפעלה בכרטיסייה זו",
   "disable": "השבתה",
   "enable": "הפעלה",
-  "addScript": "הוספת סקריפט",
+  "addScript": "הדבקת קוד",
   "emptyScripts": "הוספת סקריפט משתמש לפרופיל זה. הוא יופעל רק בדפים תואמים.",
   "addUserScript": "הוספת סקריפט משתמש",
   "scriptPlaceholder": "יש להדביק סקריפט כולל מקטע המטא־נתונים של UserScript",
@@ -213,5 +213,7 @@
   "invalidBookmark": "יש להזין כותרת וכתובת",
   "downloadUnavailable": "ההורדה אינה זמינה",
   "unknownAction": "פעולת דפדפן לא מוכרת",
-  "workspaceClosed": "סביבת העבודה נסגרה"
+  "workspaceClosed": "סביבת העבודה נסגרה",
+  "installComplete": "הסקריפט הותקן",
+  "checkUpdate": "בדיקת עדכונים"
 }

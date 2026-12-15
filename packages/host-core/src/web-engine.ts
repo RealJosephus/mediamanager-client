@@ -440,7 +440,8 @@ export async function createWebEngine(transport: WebEngineTransport) {
     },
     async readTab(tabId) {
       const old = tab(tabId);
-      const { popups, contextMenu, nativeFullscreen, ...state } = await transport.request<{
+      const { popups, contextMenu, nativeFullscreen, scriptLink, ...state } = await transport.request<{
+        scriptLink?: string;
         nativeFullscreen?: boolean;
         popups: string[]; contextMenu?: { link?: string; media?: string };
       } &
@@ -483,7 +484,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       if (state.crashed || state.loading || hits.get(tabId)?.page !== view.url) hits.delete(tabId);
       if (hit) hits.set(tabId, { page: view.url, urls: new Set([hit.link, hit.media].filter((url): url is string => !!url)) });
       return { view: { ...view }, popups: state.crashed ? [] : popups.map(target).filter(url => !policy || policy.accepts(url)),
-        contextMenu: hit };
+        scriptLink: !policy && owner && !state.crashed ? hitAddress(scriptLink) : undefined, contextMenu: hit };
     },
     async controlTab(tabId, command, text = '', backwards = false) {
       tab(tabId);
@@ -567,6 +568,10 @@ export async function createWebEngine(transport: WebEngineTransport) {
   }
   return {
     controller: Object.freeze(controller),
+    // Keep source downloads on the host side of the worker boundary. Only the
+    // visible import form can initiate the fetch, never a provider RPC.
+    importUserscript: !policy && transport.documentScripts ? async (profileId: string, url: string, signal: AbortSignal) =>
+      (await scripts(profileId)).importFromUrl(url, signal) : undefined,
     shaderPreferences,
     readerStorage,
     async downloadTarget(tabId: string, url: string) {

@@ -259,6 +259,17 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         }
 
         val pending = ArrayList<String>()
+        private var scriptLink: String? = null
+        private fun interceptNavigation(url: String): Boolean {
+            if (!permits(url)) return true
+            if (sites == null && url.startsWith("https://", ignoreCase = true) &&
+                Uri.parse(url).encodedPath?.endsWith(".user.js", ignoreCase = true) == true &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                scriptLink = url
+                return true
+            }
+            return false
+        }
         var contextMenu: JSONObject? = null
         private var findResult: JSONObject? = null
         private var pressSerial = 0L
@@ -414,9 +425,9 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             installMenu()
             view.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean =
-                    request.isForMainFrame && !permits(request.url.toString())
+                    request.isForMainFrame && interceptNavigation(request.url.toString())
                 @Deprecated("Compatibility with older WebView versions")
-                override fun shouldOverrideUrlLoading(web: WebView, url: String): Boolean = !permits(url)
+                override fun shouldOverrideUrlLoading(web: WebView, url: String): Boolean = interceptNavigation(url)
                 override fun shouldInterceptRequest(web: WebView, request: WebResourceRequest): WebResourceResponse? {
                     // This callback runs off the main thread. Never access a WebView property here.
                     val page = document
@@ -627,6 +638,8 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             put("canGoBack", !crashed && view.canGoBack())
             put("canGoForward", !crashed && view.canGoForward())
             put("popups", JSONArray(pending))
+            scriptLink?.let { put("scriptLink", it) }
+            scriptLink = null
             findResult?.let { put("matches", it) }
             contextMenu?.let { put("contextMenu", it) }
             contextMenu = null

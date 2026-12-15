@@ -50,5 +50,17 @@
   "searchWith": "{engine} 검색",
   "from": "보낸 곳 {origin}",
   "target": "{origin}에 {method}",
-  "matchCount": "일치 항목 {count, number}개"
+  "matchCount": "일치 항목 {count, number}개",
+  "scriptUrl": "사용자 스크립트 URL",
+  "reviewScript": "스크립트 검토",
+  "scriptSource": "소스 코드",
+  "scriptUpdate": "스크립트를 업데이트할까요?",
+  "applyScriptUpdate": "업데이트",
+  "invalidScriptUrl": ".user.js로 끝나는 HTTPS 직접 링크를 입력하세요.",
+  "scriptUnavailable": "스크립트를 다운로드할 수 없습니다. 직접 링크를 확인하세요.",
+  "scriptTooLarge": "스크립트가 1MB를 초과합니다.",
+  "scriptUnchanged": "이미 설치된 버전입니다.",
+  "scriptUnsupported": "지원되지 않는 API를 요청하는 스크립트입니다.",
+  "scriptFailed": "메타데이터, 구문 및 종속성을 확인하세요. 변경사항이 저장되지 않았습니다.",
+  "scriptLoading": "스크립트 불러오는 중…"
 }

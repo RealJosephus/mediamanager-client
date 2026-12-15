@@ -287,6 +287,7 @@ struct Events {
     title: String,
     loading: bool,
     popups: Vec<String>,
+    script_link: Option<String>,
     context_menu: Option<Value>,
     crashed: bool,
     requested_url: String,
@@ -329,6 +330,7 @@ impl Tab {
             "canGoForward": forward,
             "crashed": state.crashed,
             "popups": std::mem::take(&mut state.popups),
+            "scriptLink": state.script_link.take(),
             "contextMenu": state.context_menu.take(),
         }))
     }
@@ -543,6 +545,7 @@ impl SystemWebViewBackend {
         }
         let events = Rc::new(RefCell::new(Events::default()));
         let title = events.clone();
+        let script_links = events.clone();
         let popup = events.clone();
         let load = events.clone();
         let search = find::Search::default();
@@ -561,6 +564,15 @@ impl SystemWebViewBackend {
             .with_devtools(false)
             .with_navigation_handler(move |url| {
                 if !downloads::allowed(&url) || !within_site(&url, sites.as_deref()) {
+                    return false;
+                }
+                if sites.is_none()
+                    && let Ok(link) = Url::parse(&url)
+                    && link.scheme() == "https"
+                    && link.path().to_ascii_lowercase().ends_with(".user.js")
+                    && let Some(source) = permitted_url(&url)
+                {
+                    script_links.borrow_mut().script_link = Some(source);
                     return false;
                 }
                 navigating.navigate(&url, false);

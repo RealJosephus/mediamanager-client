@@ -127,7 +127,7 @@
   "runOnTab": "Ejecutar en esta pestaña",
   "disable": "Desactivar",
   "enable": "Activar",
-  "addScript": "Añadir script",
+  "addScript": "Pegar código",
   "emptyScripts": "Añade un script de usuario a este perfil. Solo se ejecuta en páginas coincidentes.",
   "addUserScript": "Añadir script de usuario",
   "scriptPlaceholder": "Pega un script con su bloque de metadatos UserScript",
@@ -213,5 +213,7 @@
   "invalidBookmark": "Introduce un título y una dirección web",
   "downloadUnavailable": "Descarga no disponible",
   "unknownAction": "Acción de navegador desconocida",
-  "workspaceClosed": "Espacio de trabajo cerrado"
+  "workspaceClosed": "Espacio de trabajo cerrado",
+  "installComplete": "Script instalado",
+  "checkUpdate": "Buscar actualizaciones"
 }

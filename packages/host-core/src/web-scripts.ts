@@ -4,7 +4,8 @@ import { documentRuntime } from './userscript-runtime.mjs';
 
 export interface ScriptPrompt {
   profile: string; name: string;
-  install?: { matches: readonly string[]; grants: readonly string[]; connect: readonly string[]; resources: string[] };
+  install?: { matches: readonly string[]; grants: readonly string[]; connect: readonly string[]; resources: string[];
+    code: string; sourceUrl?: string; version?: string; previous?: { name: string; version?: string } };
   connection?: { from: string; to: string; method: string };
 }
 export interface ScriptRequest {
@@ -20,7 +21,7 @@ export interface ScriptServices {
 }
 
 type Asset = { data: string; type: string };
-type Saved = { id: string; code: string; enabled: boolean; assets: Asset[]; values: Record<string, string> };
+type Saved = { id: string; sourceUrl?: string; code: string; enabled: boolean; assets: Asset[]; values: Record<string, string> };
 type Installed = { script: ScriptDefinition; saved: Saved; body: string };
 type Frame = { nonce: string; url: string; message?: string };
 type Command = { id: string; request: number; action: string; data: unknown };
@@ -71,9 +72,9 @@ function install(saved: Saved): Installed {
   return { saved, script, body };
 }
 
-function publicInfo({ script }: Installed): WebEngineUserscript {
+function publicInfo({ script, saved }: Installed): WebEngineUserscript {
   const { id, code, name, version, enabled, matches, grants, connectDomains, runAt } = script;
-  return { id, code, name, version, enabled, matches: [...matches], grants: [...grants], connectDomains: [...connectDomains], runAt };
+  return { id, code, name, version, enabled, sourceUrl: saved.sourceUrl, matches: [...matches], grants: [...grants], connectDomains: [...connectDomains], runAt };
 }
 
 function assemble(key: string, items: Installed[], exceptions: string[]) {
@@ -269,6 +270,28 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
     await send({ done: true });
   }
 
+  async function review(code: string, previous: Installed | undefined, sourceUrl: string | undefined, signal: AbortSignal) {
+    const next = describeScript(previous?.script.id ?? uuid(), code, true);
+    const allowed = await services.confirm({ name: next.name, profile: profile.label, install: {
+      code, sourceUrl, version: next.version,
+      previous: previous && { name: previous.script.name, version: previous.script.version },
+      matches: next.matches, grants: next.grants, connect: next.connectDomains, resources: next.resources.map(r => r.url),
+    } }, signal);
+    signal.throwIfAborted();
+    if (!allowed) return;
+    const assets = await download(next, { ...services, signal });
+    await serialize(async () => {
+      signal.throwIfAborted();
+      if (previous ? previous !== find(previous.script.id) : sourceUrl && installed.some(item => item.saved.sourceUrl === sourceUrl)) {
+        throw Error('Script changed during review');
+      }
+      const entry = install({ id: next.id, code, sourceUrl, enabled: previous?.script.enabled ?? true,
+        assets, values: previous?.saved.values ?? {} });
+      await replace(previous ? installed.map(row => row === previous ? entry : row) : [...installed, entry]);
+    });
+    return publicInfo(find(next.id));
+  }
+
   return {
     list: () => installed.map(publicInfo),
     activeScriptCount(url: string) {
@@ -282,22 +305,48 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
       return serialize(() => replace(installed, paused ? [...new Set([...exceptions, host])] : exceptions.filter(name => name !== host)));
     },
     async register({ code, id }: WebEngineUserscriptRegistration) {
-      if (id !== undefined) find(id);
-      const next = describeScript(id ?? uuid(), code, true);
-      const allowed = await services.confirm({ name: next.name, profile: profile.label, install: {
-        matches: next.matches, grants: next.grants, connect: next.connectDomains, resources: next.resources.map(r => r.url),
-      } }, services.signal);
-      services.signal.throwIfAborted();
-      if (!allowed) throw Error('Script installation cancelled');
-      const assets = await download(next, services);
-      await serialize(async () => {
-        const previous = id ? find(id) : undefined;
-        const entry = install({ id: next.id, code, enabled: previous?.script.enabled ?? true,
-          assets, values: previous?.saved.values ?? {} });
-        const items = previous ? installed.map(row => row === previous ? entry : row) : [...installed, entry];
-        await replace(items);
-      });
-      return publicInfo(find(next.id));
+      const result = await review(code, id === undefined ? undefined : find(id), undefined, services.signal);
+      if (!result) throw Error('Script installation cancelled');
+      return result;
+    },
+    async importFromUrl(address: string, operation: AbortSignal) {
+      const signal = AbortSignal.any([services.signal, operation]);
+      signal.throwIfAborted();
+      let url: URL;
+      try {
+        url = scriptUrl(address);
+        if (url.protocol !== 'https:' || !/\.user\.js$/i.test(url.pathname) || address.includes('#')) return 'invalid';
+      } catch { return 'invalid'; }
+      const previous = installed.find(item => item.saved.sourceUrl === url.href);
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      let length = 0, code = '', ok = false;
+      try {
+        for await (const event of services.http({ url: url.href, source: url.origin, approvedOrigin: url.origin,
+          connect: ['self'], method: 'GET', headers: [], timeoutMs: 30000 }, signal)) {
+          signal.throwIfAborted();
+          if ('status' in event) {
+            if (event.status !== 200 || ok) return 'unavailable';
+            ok = true;
+          } else {
+            if (!ok) return 'unavailable';
+            const chunk = bytes(event.data);
+            length += chunk.byteLength;
+            if (length > 1024 * 1024) return 'tooLarge';
+            code += decoder.decode(chunk, { stream: true });
+          }
+        }
+        code += decoder.decode();
+      } catch { signal.throwIfAborted(); return 'unavailable'; }
+      signal.throwIfAborted();
+      if (!ok) return 'unavailable';
+      if (previous?.saved.code === code) return 'unchanged';
+      try {
+        return await review(code, previous, url.href, signal) ? 'installed' : 'cancelled';
+      } catch (reason) {
+        signal.throwIfAborted();
+        if (reason instanceof Error && reason.message.startsWith('Unsupported script grant ')) return 'unsupportedGrant';
+        return 'failed';
+      }
     },
     enable(id: string, enabled: boolean) {
       return serialize(async () => {

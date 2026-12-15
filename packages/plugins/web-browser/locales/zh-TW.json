@@ -127,7 +127,7 @@
   "runOnTab": "在此標籤頁執行",
   "disable": "禁用",
   "enable": "啟用",
-  "addScript": "新增指令碼",
+  "addScript": "貼上程式碼",
   "emptyScripts": "向此資料新增使用者指令碼。指令碼只在符合的網頁上執行。",
   "addUserScript": "新增使用者指令碼",
   "scriptPlaceholder": "貼上包含 UserScript 中繼資料塊的指令碼",
@@ -213,5 +213,7 @@
   "invalidBookmark": "請輸入標題和網址",
   "downloadUnavailable": "下載不可用",
   "unknownAction": "未知瀏覽器操作",
-  "workspaceClosed": "工作區已關閉"
+  "workspaceClosed": "工作區已關閉",
+  "installComplete": "指令碼已安裝",
+  "checkUpdate": "檢查更新"
 }

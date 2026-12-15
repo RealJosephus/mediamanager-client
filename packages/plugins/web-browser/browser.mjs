@@ -42,7 +42,7 @@ export async function openWorkspace(_values, context) {
   let permissions = [];
   let layout = new Map();
   const contentMode = url => layout.get(new URL(url).hostname) ?? engine.defaultContentMode ?? 'desktop';
-  let scripts, extensions;
+  let scripts, extensions, scriptSource;
   let disposed = false;
   const live = new Set();
   const initialized = new Set();
@@ -60,11 +60,22 @@ export async function openWorkspace(_values, context) {
     cleared = false;
     sites = [];
     contextMenu = bookmarkTarget = undefined;
+    scriptSource = undefined;
     panel = next ?? (current()?.settings ? 'settings' : undefined);
     query = restore?.query ?? '';
     folder = restore?.folder ?? '';
     editId = undefined;
     finding = false;
+  }
+
+  function offerScript(url) {
+    if (!scripts || !url) return false;
+    const link = new URL(url);
+    if (link.protocol !== 'https:' || !/\.user\.js$/i.test(link.pathname)) return false;
+    link.hash = '';
+    show('scripts');
+    scriptSource = link.href;
+    return true;
   }
 
   async function attach(tab, url = tab.url) {
@@ -225,7 +236,7 @@ export async function openWorkspace(_values, context) {
   async function refresh() {
     const tab = current();
     if (!tab || !live.has(tab.tabId) || tab.crashed) return;
-    const { view, popups, contextMenu: hit } = await engine.readTab(tab.tabId);
+    const { view, popups, contextMenu: hit, scriptLink } = await engine.readTab(tab.tabId);
     const wasRedirect = tab.initial;
     const changed = tab.url !== view.url || tab.title !== view.title;
     Object.assign(tab, view);
@@ -272,12 +283,16 @@ export async function openWorkspace(_values, context) {
       if (changed || moved || tab.needsSave) { await save(); tab.needsSave = false; }
     } else if (changed) tab.needsSave = true;
     if (panel === 'context' && (tab.loading || contextMenu && tab.url !== contextMenu.page)) show();
+    if (!panel && offerScript(scriptLink)) return;
     if (hit && !panel && !popups.length) {
       show('context');
       contextMenu = { ...hit, page: tab.url };
     }
     if (!permissions.some(rule => rule.origin === new URL(tab.url).origin && !rule.popups)) {
-      for (const url of popups) await open(url, tab.tabId);
+      for (const url of popups) {
+        if (!panel && offerScript(url)) return;
+        if (!panel) await open(url, tab.tabId);
+      }
     }
   }
 
@@ -417,6 +432,18 @@ export async function openWorkspace(_values, context) {
         }
         break;
       }
+      case 'checkScript': {
+        if (!scripts || panel !== 'scripts' || data.profileId !== activeProfileId) throw workspaceMessage(tr('scriptsChanged'));
+        const script = scripts.find(item => item.id === data.id);
+        if (!script?.sourceUrl || !offerScript(script.sourceUrl)) throw workspaceMessage(tr('scriptsChanged'));
+        break;
+      }
+      case 'importedScript':
+        if (!scripts || data.profileId !== activeProfileId) throw workspaceMessage(tr('scriptsChanged'));
+        scripts = await engine.listUserscripts(activeProfileId);
+        await restartRenderers();
+        show('scripts');
+        break;
       case 'editScript':
         if (!scripts || panel !== 'scripts' || data.profileId !== activeProfileId) throw workspaceMessage(tr('scriptsChanged'));
         show('scriptEditor');
@@ -470,6 +497,7 @@ export async function openWorkspace(_values, context) {
       }
       case 'go': {
         const url = address(data.address, search, tr);
+        if (offerScript(url)) break;
         if (!tab || tab.settings) return open(url, pageId());
         if (tab.url === 'about:blank') {
           await attach(tab, url);
@@ -491,8 +519,11 @@ export async function openWorkspace(_values, context) {
         await save();
         break;
       }
-      case 'open': return open(data.url, pageId());
+      case 'open':
+        if (offerScript(data.url)) break;
+        return open(data.url, pageId());
       case 'background':
+        if (offerScript(data.url)) break;
         await open(data.url, pageId(), true);
         show();
         break;
@@ -617,7 +648,7 @@ export async function openWorkspace(_values, context) {
       preferences, settingsId: tabs.find(item => item.settings)?.tabId,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-      downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, extensions,
+      downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, extensions, scriptSource,
       filters: filters?.snapshot(), locale: context.locale, formatLocale: context.formatLocale, hourCycle: context.hourCycle }) };
   }
 

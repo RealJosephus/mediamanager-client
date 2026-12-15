@@ -127,7 +127,7 @@
   "runOnTab": "在此分頁運行",
   "disable": "禁用",
   "enable": "啓用",
-  "addScript": "添加腳本",
+  "addScript": "貼上程式碼",
   "emptyScripts": "向此資料添加用户腳本。腳本只在匹配的網頁上運行。",
   "addUserScript": "添加用户腳本",
   "scriptPlaceholder": "粘貼包含 UserScript 中繼資料塊的腳本",
@@ -213,5 +213,7 @@
   "invalidBookmark": "請輸入標題和網址",
   "downloadUnavailable": "下載不可用",
   "unknownAction": "未知瀏覽器操作",
-  "workspaceClosed": "工作區已關閉"
+  "workspaceClosed": "工作區已關閉",
+  "installComplete": "腳本已安裝",
+  "checkUpdate": "檢查更新"
 }

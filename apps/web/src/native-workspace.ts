@@ -196,6 +196,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
             }
           },
           downloadTarget: engine?.downloadTarget,
+          importUserscript: engine?.importUserscript,
           async resume() {
             if (!stage) throw Error('This stage has closed');
             await stage.resume();

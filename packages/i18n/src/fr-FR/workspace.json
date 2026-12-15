@@ -50,5 +50,17 @@
   "searchWith": "Rechercher avec {engine}",
   "from": "Depuis {origin}",
   "target": "{method} vers {origin}",
-  "matchCount": "{count, plural, one {# résultat} other {# résultats}}"
+  "matchCount": "{count, plural, one {# résultat} other {# résultats}}",
+  "scriptUrl": "URL du script utilisateur",
+  "reviewScript": "Examiner le script",
+  "scriptSource": "Code source",
+  "scriptUpdate": "Mettre à jour le script ?",
+  "applyScriptUpdate": "Mettre à jour",
+  "invalidScriptUrl": "Saisissez un lien HTTPS direct se terminant par .user.js.",
+  "scriptUnavailable": "Téléchargement impossible. Vérifiez le lien direct.",
+  "scriptTooLarge": "Le script dépasse la limite de 1 Mo.",
+  "scriptUnchanged": "Cette version est déjà installée.",
+  "scriptUnsupported": "Ce script demande une API non prise en charge.",
+  "scriptFailed": "Vérifiez les métadonnées, la syntaxe et les dépendances. Aucun changement enregistré.",
+  "scriptLoading": "Chargement du script…"
 }

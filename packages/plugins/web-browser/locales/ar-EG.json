@@ -127,7 +127,7 @@
   "runOnTab": "تشغيل في علامة التبويب هذه",
   "disable": "تعطيل",
   "enable": "تفعيل",
-  "addScript": "إضافة برنامج نصي",
+  "addScript": "لصق الكود",
   "emptyScripts": "أضف برنامجًا نصيًا لهذا الملف. لن يعمل إلا على الصفحات المطابقة.",
   "addUserScript": "إضافة برنامج نصي للمستخدم",
   "scriptPlaceholder": "الصق البرنامج النصي مع كتلة بيانات UserScript الوصفية",
@@ -213,5 +213,7 @@
   "invalidBookmark": "أدخل عنوانًا ورابطًا",
   "downloadUnavailable": "التنزيل غير متاح",
   "unknownAction": "إجراء متصفح غير معروف",
-  "workspaceClosed": "أُغلقت مساحة العمل"
+  "workspaceClosed": "أُغلقت مساحة العمل",
+  "installComplete": "تم تثبيت البرنامج النصي",
+  "checkUpdate": "البحث عن تحديثات"
 }
