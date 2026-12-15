@@ -50,6 +50,7 @@ export const messageFields = {
   'reader:chapter': ["index"],
   'reader:spread': ["end", "start", "total"],
   'reader:of': ["page", "total"],
+  'library:born': ["date"],
   'library:versionUnknown': ["name"],
   'library:endsAt': ["time"],
   'library:remaining': ["time"],

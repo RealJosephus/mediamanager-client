@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { EpisodeScreen, useEpisodeScreen } from './video-fullscreen';
 import { preparePlaybackAudio } from './browser-levels';
 import { loadPlaybackDecoder } from './file-player';
@@ -6,7 +6,7 @@ import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime } from '@mediamanager/i18n';
 import { describeTrack, displayTrack, editionFor, episodeTitle, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
   useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
-import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceTrackSummary, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
+import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceTrackSummary, SourceVideoArtwork, SourceVideoExtra, SourceVideoTerm } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail } from './catalog-rail';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
@@ -92,6 +92,7 @@ function DetailBackdrop({ item, season, series }: {
     <Artwork key={url} url={url} className="detail-backdrop" fallback={fallback} />, null);
 }
 
+type WorkTerm = SourceVideoTerm & { kind: 'genre' | 'studio' };
 
 export function Summary({ item, locale, hourCycle = 'auto', heading, settings, source, context, children, open, playing }: {
   playing?: boolean;
@@ -102,6 +103,8 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
   const [now, refresh] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => refresh(Date.now()), 30000); return () => clearInterval(timer); }, []);
   const movie = 'versions' in item ? item : undefined;
+  const [term, selectTerm] = useState<WorkTerm>();
+  const slotId = 'slotId' in item ? item.slotId : undefined;
   const duration = 'duration' in item && item.duration > 0 ? formatPlaybackTime(item.duration) : undefined;
   const remaining = movie && remainingTime(movie);
   const ends = movie && prefs.showFinish.value === 'true' ? finishTime(movie.duration, movie.position, locale, now, hourCycle) : undefined;
@@ -116,6 +119,12 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
   const returnLink = (label: ReactNode) => playing && screen
     ? <button className="detail-return" type="button" onClick={() => screen.stop.current?.()} aria-description={t('player:stop')}>{label}</button>
     : label;
+  function termButton(kind: WorkTerm['kind'], { name, id }: SourceVideoTerm) {
+    return open && slotId ?
+      <button type="button" className="detail-term" key={kind + ':' + name} data-detail-entry={kind + ':' + name} aria-haspopup="dialog"
+        aria-description={t(kind === 'studio' ? 'catalog:studios' : 'catalog:genres')}
+        onClick={() => selectTerm({ kind, name, id })}><bdi>{name}</bdi></button> : <bdi key={name}>{name}</bdi>;
+  }
   return <div className="detail-summary">
     <Artwork url={poster} className="detail-poster" />
     <div className="detail-body">
@@ -124,8 +133,13 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
         <h1 ref={heading} tabIndex={-1} lang={'titleLanguage' in item ? item.titleLanguage : undefined} dir="auto">
           {returnLink(<Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} alt={item.title} fallback={item.title} />)}
         </h1>
-        {!!info.length && <div className="detail-facts">{info.map((value, i) => <bdi key={i}>{value}</bdi>)}</div>}
-        {!!item.genres?.length && <div className="detail-genres">{item.genres.map((value, i) => <bdi key={i}>{value}</bdi>)}</div>}
+        {!!(info.length || item.studios?.length) && <div className="detail-facts">
+          {info.map((value, i) => <bdi key={i}>{value}</bdi>)}
+          {item.studios?.map(studio => termButton('studio', studio))}
+        </div>}
+        {!!item.genres?.length && <div className="detail-genres">
+          {item.genres.map(name => termButton('genre', item.genreItems?.find(entry => entry.name === name) ?? { name }))}
+        </div>}
         {!!badges.length && <div className="technical-badges">{badges.map(badge => <span key={badge} className="mm-spec-tag">{badge}</span>)}</div>}
         {movie && (remaining || ends) && <div className="detail-progress">
           {remaining && <><progress value={movie.position} max={movie.duration} aria-label={remaining} /><span>{remaining}</span></>}
@@ -135,6 +149,8 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
       {children}
       <Synopsis text={item.overview} language={'overviewLanguage' in item ? item.overviewLanguage : undefined} />
     </div>
+    {term && slotId && open && <WorksDialog source={source} slotId={slotId} itemId={item.id} term={term}
+      close={() => selectTerm(undefined)} open={open} />}
   </div>;
 }
 
@@ -272,14 +288,30 @@ export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal
 
 type Person = NonNullable<SourceCatalogDetail['people']>[number];
 
+function creditRole(t: ReturnType<typeof useMessages>, role?: string) {
+  const voice = role?.trim().match(/^(.+?)\s*\(voice\)$/i);
+  if (voice) return voice[1] + ' · ' + t('library:castVoice');
+  switch (role?.trim().toLowerCase()) {
+    case 'actor': return t('library:castActor');
+    case 'director': return t('library:castDirector');
+    case 'writer': return t('library:castWriter');
+    case 'producer': return t('library:castProducer');
+    case 'voice': case 'voiceactor': return t('library:castVoice');
+    case 'gueststar': return t('library:castGuest');
+    case 'composer': return t('library:castComposer');
+    default: return role;
+  }
+}
+
 export function CastList({ people, select }: { people?: readonly Person[]; select?(person: Person): void }) {
   const t = useMessages();
   if (!people?.length) return null;
   return <section className="extra-row cast"><h2>{t('library:people')}</h2><CatalogRail count={people.length}>
     {people.map((entry, index) => {
-      const person = <><Artwork url={entry.imageUrl} fallback={<Icon name="user" />} />
-        <bdi title={entry.name}>{entry.name}</bdi>{entry.role && <small dir="auto" title={entry.role}>{entry.role}</small>}</>;
-      return select ? <button onClick={() => select(entry)} key={index}>{person}</button> : <div key={index}>{person}</div>;
+      const role = creditRole(t, entry.role);
+      const person = <><Artwork lazy url={entry.imageUrl} fallback={<Icon name="user" />} />
+        <HoverTitle>{entry.name}</HoverTitle>{role && <HoverTitle as="small">{role}</HoverTitle>}</>;
+      return select ? <button aria-haspopup="dialog" data-detail-entry={'person:' + entry.id} onClick={() => select(entry)} key={index}>{person}</button> : <div key={index}>{person}</div>;
     })}
   </CatalogRail></section>;
 }
@@ -354,26 +386,204 @@ export function formatEpisodeTag(t: ReturnType<typeof useMessages>, item: { seas
   return '';
 }
 
+function PersonProfile({ person }: { person: NonNullable<ReturnType<typeof useExtra>['person']> }) {
+  const { formatLocale } = useDeviceFormats(), t = useMessages();
+  const time = Date.parse(person.birthDate?.slice(0, 10) ?? '');
+  const born = Number.isFinite(time) && time > Date.UTC(1500, 0) ? t('library:born', {
+    date: new Intl.DateTimeFormat(formatLocale, { dateStyle: 'medium', timeZone: 'UTC' }).format(time),
+  }) : undefined;
+  const facts = [born, person.birthplace].filter(Boolean).join(' · ');
+  return <>
+    {facts && <p className="person-facts" dir="auto">{facts}</p>}
+    {person.overview && <Synopsis text={person.overview} />}
+  </>;
+}
+
+type CreditPage = ReturnType<typeof useExtra>;
+
+function CreditMore({ page }: { page: CreditPage }) {
+  const t = useMessages(), next = useRef<number | undefined>(undefined);
+  const footer = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (next.current === undefined || page.busy) return;
+    const target = footer.current?.previousElementSibling?.querySelectorAll<HTMLButtonElement>('.card-link, .episode-link')[next.current];
+    if (target && target.getClientRects().length) {
+      target.scrollIntoView({ block: 'nearest' });
+      target.focus({ preventScroll: true });
+    }
+    next.current = undefined;
+  }, [page.entries.length, page.busy]);
+  return <div ref={footer} className="credits-footer">
+    {page.failed && <p role="alert">{t('library:requestError')}</p>}
+    {page.busy ? <p role="status">{t('library:loading')}</p> : page.more &&
+      <button type="button" className="secondary credits-more" onClick={() => {
+        next.current = page.entries.length;
+        page.load();
+      }}>{t(page.failed ? 'common:retry' : 'home:more')}<Icon name="down" size={16} /></button>}
+  </div>;
+}
+
+type CreditKind = 'movie' | 'series';
+
+function CreditGroup({ page, kind, choose, viewAll }: {
+  page: CreditPage; kind: CreditKind; choose: Open; viewAll?(kind: CreditKind, trigger: HTMLButtonElement): void;
+}) {
+  const t = useMessages(), { formatLocale } = useDeviceFormats();
+  const series = kind === 'series';
+  const works = page.entries.filter(entry => entry.kind === kind);
+  if (!works.length && !page.failed && !page.more && !page.busy) return null;
+  const count = page.more || page.busy ? page.total : works.length;
+  const label = <>{t(series ? 'library:shows' : 'library:movies')}
+    {count != null && count > 0 && !page.failed && <small>{formatMeasurement(count, formatLocale)}</small>}</>;
+  return <section className="credit-group">
+    <h3>{viewAll ? <button className="credit-all" type="button" onClick={event => viewAll(kind, event.currentTarget)}>
+      {label}<span>{t('library:viewAllCredits')}<Icon name="chevron-right" size={16} /></span>
+    </button> : label}</h3>
+    <ul className="credit-grid" data-preview={!!viewAll || undefined}>
+      {(viewAll ? works.slice(0, 6) : works).map(entry => {
+        const years = entry.year && entry.endYear && entry.endYear > entry.year ? entry.year + '–' + entry.endYear : entry.year;
+        return <li className="media-card" key={entry.id}>
+          <button type="button" className="card-link" disabled={entry.missing} onClick={event => choose(entry, event.currentTarget)}>
+            <span className="card-art">
+              <Artwork lazy url={entry.posterUrl ?? entry.thumbUrl} fallback={<Icon name={series ? 'tv' : 'film'} size={32} />} />
+              <CardFlag played={entry.played} />
+            </span>
+            <span className="card-caption"><HoverTitle>{entry.title}</HoverTitle>{years && <small>{years}</small>}</span>
+          </button>
+        </li>;
+      })}
+    </ul>
+    {(!viewAll || !works.length) && <CreditMore page={page} />}
+  </section>;
+}
+
+function useWorks(source: Source, slotId: string, id: string, domain: CreditKind, term?: WorkTerm) {
+  const filter = useMemo(() => term ? { name: term.name, id: term.id, domain } : domain, [domain, term]);
+  return useExtra(source.video, slotId, id, term?.kind ?? 'filmography', true, filter);
+}
+
+function WorksDialog({ source, slotId, itemId, person, term, open, close }: {
+  source: Source; slotId: string; itemId: string; open: Open; close(): void;
+} & ({ person: Person; term?: never } | { term: WorkTerm; person?: never })) {
+  const t = useMessages(), [show, setShow] = useState<SourceMediaCard>();
+  const id = person?.id ?? itemId;
+  const name = person ? person.name : term.name;
+  const movies = useWorks(source, slotId, id, 'movie', term);
+  const series = useWorks(source, slotId, id, 'series', term);
+  const selectedSeries = useMemo(() => show && { seriesId: show.id }, [show]);
+  const episodes = useExtra(source.video, slotId, id, 'filmography', !!show, selectedSeries);
+  const [category, setCategory] = useState<CreditKind>();
+  const header = useRef<HTMLElement>(null);
+  const positions = useRef(new Map<number, { top: number; button: HTMLButtonElement }>());
+  const depth = Number(!!category) + Number(!!show);
+  const blur = useVideoPreferences(source, false).spoilerBlur.value === 'true';
+  const rows = episodes.entries.filter(entry => entry.kind === 'episode');
+  const count = episodes.more || episodes.busy ? episodes.total : rows.length;
+  const loading = [movies, series].some(page => page.busy && !page.entries.length);
+  const empty = [movies, series].every(page => !page.entries.length && !page.failed && !page.more);
+  useLayoutEffect(() => {
+    const dialog = header.current?.closest('dialog');
+    if (!dialog) return;
+    const saved = positions.current.get(depth);
+    positions.current.delete(depth);
+    dialog.scrollTop = saved?.top ?? 0;
+    (saved?.button ?? header.current?.querySelector('button'))?.focus({ preventScroll: true });
+  }, [depth]);
+  function remember(button: HTMLButtonElement) {
+    positions.current.set(depth, { top: button.closest('dialog')!.scrollTop, button });
+  }
+  function viewAll(kind: CreditKind, trigger: HTMLButtonElement) {
+    remember(trigger);
+    setCategory(kind);
+  }
+  function choose(entry: SourceMediaCard, trigger: HTMLButtonElement) {
+    if (person && entry.kind === 'series') {
+      remember(trigger);
+      setShow(entry);
+    } else openWork(entry, trigger);
+  }
+  function openWork(entry: SourceMediaCard, trigger: HTMLButtonElement) {
+    close();
+    if (entry.id !== itemId) open(entry, trigger);
+  }
+  function back() {
+    if (show) setShow(undefined);
+    else if (category) setCategory(undefined);
+    else close();
+  }
+  return <Modal title={name} className={person ? 'person-modal' : 'person-modal term-modal'} hideTitle dismissOnBackdrop={close} onCancel={back}>
+    <header className="person-header" ref={header}>
+      <button className="secondary detail-action" aria-label={t('library:musicBack')} onClick={back}><Icon name="back" /></button>
+      {person && <span className="person-art"><Artwork url={person.imageUrl} fallback={<Icon name="user" size={32} />} /></span>}
+      <div><h2 dir="auto">{name}</h2>
+        {show ? <p>{t('library:episodeCredits')}</p> : person?.role && <p dir="auto">{creditRole(t, person.role)}</p>}
+      </div>
+    </header>
+    <div hidden={!!show || !!category}>
+      {movies.person && <PersonProfile person={movies.person} />}
+      {(term || !empty || loading) && <div className="filmography">
+        {loading ? <p role="status">{t('library:loading')}</p> : empty ? <p>{t('home:noResults')}</p> : <>
+          <CreditGroup kind="movie" page={movies} choose={choose} viewAll={viewAll} />
+          <CreditGroup kind="series" page={series} choose={choose} viewAll={viewAll} />
+        </>}
+      </div>}
+    </div>
+    {category && <div className="filmography" hidden={!!show}>
+      <CreditGroup kind={category} page={category === 'movie' ? movies : series} choose={choose} />
+    </div>}
+    {show && <section className="filmography">
+      <h3 className="credits-heading">
+        <button className="credit-all" type="button" onClick={event => openWork(show, event.currentTarget)}>
+          <bdi>{show.title}</bdi>
+          {count != null && !episodes.failed && <small>{t('library:episodeCount', { count })}</small>}
+          <span>{t('library:fullSeries')}<Icon name="chevron-right" size={16} /></span>
+        </button>
+      </h3>
+      <ul className="episode-list">
+        {rows.map((entry, index) => {
+          const number = entry.seasonNumber;
+          return <Fragment key={entry.id}>
+            {number !== undefined && number !== rows[index - 1]?.seasonNumber &&
+              <li className="credit-season"><h4>{number === 0 ? t('library:special') : t('library:seasonNumber', { number })}</h4></li>}
+            <Episode entry={{ ...entry, seriesName: show.title }} season={number} busy={false}
+              spoilerBlur={blur} open={button => openWork(entry, button)} />
+          </Fragment>;
+        })}
+      </ul>
+      <CreditMore page={episodes} />
+      {count === 0 && !episodes.failed && <p>{t('library:noEpisodeCredits')}</p>}
+    </section>}
+  </Modal>;
+}
+
 function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
   source: Source; slotId: string; id: string; kind: SourceVideoExtra; open: Open; title: string; optional?: boolean;
 }) {
   const t = useMessages(), page = useExtra(source.video, slotId, id, kind);
   if (!page.entries.length && (optional || !page.failed && !page.busy)) return null;
   return <section className="extra-row">
-    <h2>{title}</h2>
-    <CatalogRail count={page.entries.length}>
-      {page.entries.map((entry, i) => <button key={entry.id + i} disabled={entry.missing} onClick={event => open(entry, event.currentTarget)}>
-        <Artwork url={entry.thumbUrl ?? entry.posterUrl} fallback={<Icon name={entry.kind === 'track' ? 'music' : 'film'} />} />
-        <bdi>{entry.title}</bdi>
-      </button>)}
-    </CatalogRail>
-    {page.busy && <p role="status">{t('library:loading')}</p>}
-    {page.more && <button className="secondary" onClick={page.load}>{t(page.failed ? 'common:retry' : 'home:more')}</button>}
+      <div className="extra-heading">
+        <h2>{title}</h2>
+        {page.busy && <span role="status">{t('library:loading')}</span>}
+        {page.more && <button className="secondary" onClick={page.load}>{t(page.failed ? 'common:retry' : 'home:more')}</button>}
+      </div>
+      {page.failed && <p role="alert">{t('library:requestError')}</p>}
+      {!page.entries.length && !page.busy && !page.failed && page.total === 0 && <p>{t('home:noResults')}</p>}
+      {!!page.entries.length && <CatalogRail count={page.entries.length}>
+        {page.entries.map((entry, i) => {
+          const info = entry.kind === 'episode' ? [entry.seriesName, formatEpisodeTag(t, entry)].filter(Boolean).join(' · ') : entry.year;
+          return <button key={entry.id + i} disabled={entry.missing} onClick={event => open(entry, event.currentTarget)}>
+            <Artwork lazy url={entry.thumbUrl ?? entry.posterUrl} fallback={<Icon name={entry.kind === 'track' ? 'music' : 'film'} />} />
+            <HoverTitle>{entry.title}</HoverTitle>
+            {info && <HoverTitle as="small">{String(info)}</HoverTitle>}
+          </button>;
+        })}
+      </CatalogRail>}
   </section>;
 }
 
 export function Related({ source, item, open, enabled }: { source: Source; item: Item; open: Open; enabled: boolean }) {
-  const [person, select] = useState<{ id: string; name: string }>();
+  const [person, select] = useState<Person>();
   const slotId = item.slotId, t = useMessages();
   if (!slotId) return null;
   const props = { source, slotId, id: item.id, open };
@@ -385,12 +595,7 @@ export function Related({ source, item, open, enabled }: { source: Source; item:
     {!!item.featureCount && <MoreVideos {...props} kind="features" title={t('library:extras')} />}
     {enabled && <MoreVideos {...props} kind="themes" optional title={t('library:themes')} />}
     <CastList people={item.people} select={select} />
-    {person && <Modal title={person.name} onCancel={() => select(undefined)}>
-      <MoreVideos {...props} id={person.id} kind="filmography" title={t('library:filmography')} open={(entry, button) => {
-        select(undefined); open(entry, button);
-      }} />
-      <button className="secondary" onClick={() => select(undefined)}>{t('common:close')}</button>
-    </Modal>}
+    {person && <WorksDialog source={source} slotId={slotId} itemId={item.id} person={person} close={() => select(undefined)} open={open} />}
     {enabled && <MoreVideos {...props} kind="similar" optional title={t('library:similar')} />}
   </>;
 }

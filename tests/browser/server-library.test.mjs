@@ -1305,6 +1305,9 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const longOverview = 'The surprise arrival. ' + 'The crew returns to the station. '.repeat(24) + 'End of synopsis.';
   const user = 'a'.repeat(32), token = 'b'.repeat(32);
   const seriesId = '1'.repeat(32), s1Id = '2'.repeat(32), s2Id = '3'.repeat(32), ep1Id = '4'.repeat(32), ep2Id = '5'.repeat(32), ep3Id = '6'.repeat(32);
+  const personId = '7'.repeat(32), filmId = '8'.repeat(32);
+  const genreId = '9'.repeat(32), studioId = 'b'.repeat(32);
+  let creditKinds = ['Movie', 'Series', 'Episode'];
   const saved = new Map([[ep1Id, 0], [ep2Id, 40000000], [ep3Id, 0]]);
   const requests = [];
   let sessions = 0;
@@ -1354,12 +1357,33 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     }
     if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
     if (url.pathname === '/media/Users/' + user + '/Items') {
-      if (url.searchParams.get('IncludeItemTypes') === 'Series') {
+      if (url.searchParams.get('GenreIds') === genreId || url.searchParams.get('Genres') === 'Space & Time') {
+        const type = url.searchParams.get('IncludeItemTypes');
+        const works = type === 'Series' ? [{ Id: seriesId, Type: type, Name: 'Genre series' }] :
+          Array.from({ length: 7 }, (_, index) => ({ Id: (120 + index).toString().padStart(32, '0'), Type: type, Name: 'Film ' + index }));
+        json(200, { Items: works, TotalRecordCount: works.length });
+      } else if (url.searchParams.get('StudioIds') === studioId || url.searchParams.get('Studios') === 'A & B') {
+        const works = url.searchParams.get('IncludeItemTypes') === 'Movie' ? [{ Id: filmId, Type: 'Movie', Name: 'Studio film' }] : [];
+        json(200, { Items: works, TotalRecordCount: works.length });
+      } else if (url.searchParams.get('PersonIds') === personId) {
+        const type = url.searchParams.get('IncludeItemTypes');
+        const works = !creditKinds.includes(type) ? [] : type === 'Series' ? [{ Id: seriesId, Type: 'Series', Name: 'Starlight', ProductionYear: 2026 },
+          ...Array.from({ length: 6 }, (_, index) => ({ Id: (100 + index).toString().padStart(32, '0'), Type: 'Series', Name: 'Other ' + index }))]
+          : type === 'Movie' ? [{ Id: filmId, Type: 'Movie', Name: 'Moonlight', ProductionYear: 2025 }]
+          : type === 'Episode' && url.searchParams.get('ParentId') === seriesId ?
+            [{ Id: ep2Id, Type: 'Episode', Name: 'Drift', SeriesId: seriesId, ParentIndexNumber: 1, IndexNumber: 3, RunTimeTicks: 100000000 }] : [];
+        json(200, { Items: works, TotalRecordCount: works.length });
+      } else if (url.searchParams.get('IncludeItemTypes') === 'Series') {
         json(200, { Items: [{ Id: seriesId, Type: 'Series', Name: 'Starlight', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
       } else json(200, { Items: [], TotalRecordCount: 0, StartIndex: 0 });
+    } else if (url.pathname === '/media/Users/' + user + '/Items/' + personId) {
+      json(200, { Id: personId, Type: 'Person', Name: 'Taylor', Overview: 'Voice actor.' });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + seriesId) {
       json(200, { Id: seriesId, Type: 'Series', Name: 'Starlight', ProductionYear: 2026, Overview: 'Orbital chronicle.',
-        BackdropImageTags: ['series-art'] });
+        BackdropImageTags: ['series-art'],
+        Genres: ['Adventure', 'Space & Time'], GenreItems: [{ Id: genreId, Name: 'Adventure' }],
+        Studios: [{ Id: studioId, Name: 'Blue Planet' }, 'A & B', { Name: 'Blue Planet' }],
+        People: [{ Id: personId, Type: 'Actor', Name: 'Taylor', Role: 'Guide' }] });
     } else if (url.pathname === '/media/Shows/' + seriesId + '/Seasons') {
       json(200, { Items: [
         { Id: s1Id, Type: 'Season', Name: 'Season 1', IndexNumber: 1, BackdropImageTags: ['season-art'] },
@@ -1430,6 +1454,67 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   assert.ok(await seasonTwo.getByText('New orbit.').isVisible());
   assert.ok(await seasonTwo.evaluate(card => card.querySelector('.season-label').getBoundingClientRect().left >
     card.querySelector('.season-art').getBoundingClientRect().right));
+  const terms = page.locator('.detail-title');
+  assert.deepEqual(await terms.locator('.detail-genres button').allTextContents(), ['Adventure', 'Space & Time']);
+  assert.deepEqual(await terms.locator('.detail-facts button').allTextContents(), ['Blue Planet', 'A & B']);
+  for (const name of ['Adventure', 'Space & Time', 'Blue Planet', 'A & B']) {
+    const button = terms.getByRole('button', { name, exact: true });
+    assert.notEqual(await button.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+    await button.click();
+    const modal = page.getByRole('dialog', { name, exact: true });
+    const category = modal.locator('.credit-all:visible');
+    const studio = name === 'Blue Planet' || name === 'A & B';
+    await modal.getByText(studio ? 'Studio film' : 'Genre series').waitFor();
+    assert.deepEqual(await category.evaluateAll(buttons => buttons.map(item => item.firstChild.textContent)),
+      studio ? ['Movies'] : ['Movies', 'TV shows']);
+    assert.equal(await modal.locator('.card-link:visible').count(), studio ? 1 : 7);
+    await category.first().click();
+    assert.equal(await modal.locator('.card-link:visible').count(), studio ? 1 : 7);
+    await modal.getByText(studio ? 'Studio film' : 'Film 6').last().waitFor();
+    const back = modal.getByRole('button', { name: 'Back' });
+    await back.click();
+    assert.ok(await category.first().evaluate(node => node === document.activeElement));
+    await back.click();
+    assert.ok(await button.evaluate(node => node === document.activeElement));
+  }
+  await page.locator('.cast button').filter({ hasText: 'Taylor' }).click();
+  const actor = page.locator('.person-modal');
+  await actor.getByText('Voice actor.').waitFor();
+  const categories = actor.locator('.credit-all:visible');
+  await categories.nth(1).waitFor();
+  assert.deepEqual(await categories.evaluateAll(buttons => buttons.map(button => button.firstChild.textContent)), ['Movies', 'TV shows']);
+  const actorBack = actor.getByRole('button', { name: 'Back', exact: true });
+  assert.equal(await actor.getByRole('button', { name: 'Close' }).count(), 0);
+  assert.equal(await actor.locator('.credit-grid[data-preview] .card-link:visible').count(), 7);
+  assert.ok(await actor.getByText('Moonlight').isVisible());
+  await categories.first().click();
+  await actor.locator('.credit-grid:not([data-preview])').getByText('Moonlight').waitFor();
+  await actorBack.click();
+  await categories.nth(1).click();
+  assert.equal(await actor.locator('.credit-grid:not([data-preview]) .card-link').count(), 7);
+  const credit = actor.getByRole('button', { name: /Starlight/ });
+  await credit.click();
+  await actor.getByRole('button', { name: 'E3 · Drift 0:10', exact: true }).waitFor();
+  assert.equal(await actor.locator('.episode-link').count(), 1);
+  assert.ok(await actor.getByRole('button', { name: /View full series/ }).isVisible());
+  await actorBack.click();
+  await credit.waitFor();
+  assert.ok(await credit.evaluate(button => button === document.activeElement));
+  await page.keyboard.press('Escape');
+  assert.ok(await actor.getByText('Moonlight').isVisible());
+  await actorBack.click();
+  await actor.waitFor({ state: 'detached' });
+  for (const [kinds, labels] of [[['Series'], ['TV shows']], [['Movie'], ['Movies']], [[], []]]) {
+    creditKinds = kinds;
+    await page.locator('.cast button').filter({ hasText: 'Taylor' }).click();
+    await actor.getByText('Voice actor.').waitFor();
+    await actor.locator('[role=status]').waitFor({ state: 'hidden' });
+    assert.deepEqual(await categories.evaluateAll(buttons => buttons.map(button => button.firstChild.textContent)), labels);
+    if (!kinds.length) assert.equal(await actor.locator('.filmography').count(), 0);
+    await actorBack.click();
+  }
+  // The cast list above can scroll the show. Compare the same scroll position on all three levels.
+  await page.locator('.detail-scroll').evaluate(scroller => { scroller.scrollTop = 0; });
   const seriesArt = await page.locator('.detail-backdrop').elementHandle();
   const artBounds = await seriesArt.boundingBox();
   await seasonTwo.click();
