@@ -32,7 +32,7 @@ function glyphs(screenshot, mirrored = false) {
 }
 
 async function checkTemporalBlend(page, url) {
-  const [unmasked, start, middle, end, cleared] = await page.evaluate(async url => {
+  const [unmasked, start, middle, end, cleared, edge, late, interrupted, resumed] = await page.evaluate(async url => {
     const canvas = document.createElement('canvas');
     canvas.width = 96; canvas.height = 48;
     document.body.append(canvas);
@@ -67,7 +67,16 @@ async function checkTemporalBlend(page, url) {
       push('black', 1); push('red', 2);
       const start = await opacity(2), middle = await opacity(2.5), end = await opacity(3);
       renderer.postMessage({ type: 'mask-clear' });
-      return [original, start, middle, end, await opacity(3)];
+      const cleared = await opacity(3);
+      push('black', 3);
+      push('rgb(32,0,0)', 3.1);
+      const edge = await opacity(3.2);
+      // A late sample starts at the displayed opacity. A new sample cannot finish the previous fade abruptly.
+      push('red', 3.2);
+      const late = await opacity(3.25);
+      push('black', 3.24);
+      const interrupted = await opacity(3.25), resumed = await opacity(3.3);
+      return [original, start, middle, end, cleared, edge, late, interrupted, resumed];
     } finally { renderer.terminate(); canvas.remove(); }
   }, url);
   assert.ok(unmasked > 0);
@@ -75,6 +84,10 @@ async function checkTemporalBlend(page, url) {
   assert.ok(Math.abs(middle / unmasked - 0.5) < 0.015);
   assert.equal(end, 0);
   assert.equal(cleared, unmasked);
+  assert.ok(edge / unmasked > 0.94 && edge / unmasked < 0.99);
+  assert.ok(late / unmasked > 0.4 && late / unmasked < 0.6);
+  assert.ok(Math.abs((interrupted - late) / unmasked) < 0.015);
+  assert.ok(resumed > interrupted);
 }
 
 test('the packaged player masks only foreground glyphs with the local GPU model and releases it on disable', { timeout: 120_000 }, async t => {

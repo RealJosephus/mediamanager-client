@@ -120,7 +120,7 @@ export function createDanmakuRenderer(surface: Surface, preferGpu: boolean) {
         try {
           if (gl) {
             mask ??= createMaskCompositor(gl, update.image.width, update.image.height);
-            mask.push(update.image, update.pts, update.temporalAlpha);
+            mask.push(update.image, update.pts, update.temporalAlpha, mediaTime);
             maskRect = update.rect;
           }
         } finally { update.image.close(); }
