@@ -1309,6 +1309,26 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {source.current && <div inert={detail} aria-hidden={detail || undefined}>
         <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered} detailOpen={detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome && !startHubOpen} busy={busy} tools={tools}
           capsule={capsuleProps} discoveryNavigation={discoveryNavigation}
+          inlineSearch={section === 'movies' || section === 'shows' || section === 'books' || (standaloneDiscovery && section === 'home')}
+          onOpenFeed={feed => {
+            setStartHubOpen(false);
+            if (feed === 'resume' && hasPersonalFeed) browseMovies('', 0, true);
+            else if (feed === 'nextUp' && hasPersonalFeed) browseNextUp(0);
+            else if (feed === 'movies' && mediaSlots.length) browseMovies('', 0, false);
+            else if (feed === 'shows' && mediaSlots.length) browseShows('', 0);
+            else if (feed === 'music' && musicSlots.length) setMusicOpen(true);
+            else if (feed === 'books' && readerSlots.length) browseBooks(bookSearch);
+            else if (feed === 'photos' && photoSlots.length) setPhotosOpen(true);
+          }}
+          canOpenFeeds={{
+            resume: hasPersonalFeed && mediaSlots.length > 0,
+            nextUp: hasPersonalFeed && mediaSlots.length > 0,
+            movies: mediaSlots.length > 0,
+            shows: mediaSlots.length > 0,
+            music: musicSlots.length > 0,
+            books: readerSlots.length > 0,
+            photos: photoSlots.length > 0,
+          }}
           openCard={openCard} download={downloads} files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
             open: item => void run(active => active.call('openDownloadedFile', item), setLocalResult) } : undefined}
           spaces={spaces} live={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}

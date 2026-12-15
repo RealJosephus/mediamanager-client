@@ -21,9 +21,14 @@ import type { ConnectionSlot } from './library-source';
 import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 import './library-home.css';
 
+export type HomeFeedTarget = 'resume' | 'nextUp' | 'movies' | 'shows' | 'music' | 'books' | 'photos';
+
 type Props = Omit<CatalogActions, 'refresh' | 'sourceName'> & {
   home: LibraryHome; active: boolean; covered: boolean; tools: ReactNode; roomStatus?: ReactNode; spaces?: ReactNode; profile: string; count: number;
   capsule?: ScopeCapsuleProps; children?: ReactNode; discoveryNavigation?: ReactNode; detailOpen?: boolean;
+  inlineSearch?: boolean;
+  canOpenFeeds?: Partial<Record<HomeFeedTarget, boolean>>;
+  onOpenFeed?(feed: HomeFeedTarget): void;
   files?(): void; live?(): void; onHome(): void; retry(): void; sources(): void;
   manage(id: string): void; reconnect(slot: ConnectionSlot): void;
 };
@@ -83,19 +88,27 @@ const categoryIcon: Record<SourceLibraryKind, IconName> = {
 };
 type BrowseCategory = (route: CategoryRoute) => void;
 
-function HomeHeading({ title, edit, children }: { title: string; edit?: () => void; children?: ReactNode }) {
+function HomeHeading({ title, edit, onOpen, children }: { title: string; edit?: () => void; onOpen?: () => void; children?: ReactNode }) {
   const t = useMessages(), Heading = edit ? 'h1' : 'h2';
-  return <header className={edit ? 'home-title' : undefined}>
-    <Heading dir="auto" title={title}>{title}</Heading>
+  const clickable = !!onOpen && !edit;
+  return <header className={edit ? 'home-title' : clickable ? 'home-row-head' : undefined}>
+    <Heading dir="auto" title={title} data-clickable={clickable || undefined} onClick={clickable ? onOpen : undefined}>
+      <span className="home-row-title-text">{title}</span>
+      {clickable && <Icon name="chevron-right" size={17} />}
+    </Heading>
     {children}
+    {clickable && <button type="button" className="home-row-all"
+      aria-label={t('library:viewAllCredits') + ' · ' + title} onClick={onOpen}>
+      <span>{t('library:viewAllCredits')}</span><Icon name="chevron-right" size={15} />
+    </button>}
     {edit && <button className="home-customize" onClick={edit} title={t('home:customize')} aria-label={t('home:customize')}>
       <Icon name="settings" size={17} /><span>{t('home:customize')}</span>
     </button>}
   </header>;
 }
 
-function HomeStrip({ row, actions, home, browse, edit }: {
-  row: ReadyHomeRow; actions: CatalogActions; home: LibraryHome; browse: BrowseCategory; edit?: () => void;
+function HomeStrip({ row, actions, home, browse, openRow, edit }: {
+  row: ReadyHomeRow; actions: CatalogActions; home: LibraryHome; browse: BrowseCategory; openRow?: () => void; edit?: () => void;
 }) {
   const t = useMessages(), { section, entries } = row;
   const [picked, select] = useState('');
@@ -129,7 +142,7 @@ function HomeStrip({ row, actions, home, browse, edit }: {
   const columns = tiles && [0, breakpoints.medium, breakpoints.expanded].map(width => tileColumns(cards.length, width));
   return <section className="home-row" data-row-key={section.id} data-library-art={libraryArt || undefined} data-shelf={section.releaseCategory}>
     {section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> : <>
-      <HomeHeading title={title} edit={edit}>
+      <HomeHeading title={title} edit={edit} onOpen={section.kind !== 'libraries' ? openRow : undefined}>
         {sources.length > 1 && <ChoiceMenu<string> className="media-scope" label={t('library:sources')} hideLabel
           value={selected?.slot.slotId ?? ''} onChange={select}
           choices={[{ value: '', label: t('catalog:allLibraries') }, ...sources.map(({ slot }) => ({
@@ -149,8 +162,8 @@ function HomeStrip({ row, actions, home, browse, edit }: {
   </section>;
 }
 
-function HomeContent({ home, actions, hero, edit, open, manage, browse }: { home: LibraryHome; actions: CatalogActions; browse: BrowseCategory;
-  hero: boolean; edit(): void; open(): void; manage(id: string): void }) {
+function HomeContent({ home, actions, hero, edit, open, manage, browse, resolveRowAction }: { home: LibraryHome; actions: CatalogActions; browse: BrowseCategory;
+  hero: boolean; edit(): void; open(): void; manage(id: string): void; resolveRowAction(row: ReadyHomeRow): (() => void) | undefined }) {
   const { template, rows } = home, t = useMessages();
   const [preview, setPreview] = useState<CatalogCard>();
   const timer = useRef<number>(undefined);
@@ -178,7 +191,7 @@ function HomeContent({ home, actions, hero, edit, open, manage, browse }: { home
         <button className="secondary" onClick={() => manage(template.slot.slotId)}>{t('home:manage')}</button>}
     </div>}
     {visible.map(row => <HomeStrip key={row.sources[0]!.key} row={row} actions={withPreview}
-      home={home} browse={browse} edit={row === lead ? edit : undefined} />)}
+      home={home} browse={browse} openRow={resolveRowAction(row)} edit={row === lead ? edit : undefined} />)}
   </>;
 }
 
@@ -272,6 +285,60 @@ export function LibraryHomeScreen(props: Props) {
     push({ type: 'library', viewId: view.view.id, slotId: view.slot.slotId,
       ...(options?.tab && { tab: options.tab }), ...(options?.sort && { sort: options.sort }) });
   }
+  function resolveRowAction(row: ReadyHomeRow): (() => void) | undefined {
+    const { section, sources: rowSources } = row;
+    if (section.kind === 'libraries' || section.kind === 'information' || section.kind === 'downloads') return undefined;
+    if (section.kind === 'on-now' || section.kind === 'active-recordings') return live;
+    if (section.kind === 'resume-video') return props.canOpenFeeds?.resume && props.onOpenFeed ? () => props.onOpenFeed!('resume') : undefined;
+    if (section.kind === 'next-up') return props.canOpenFeeds?.nextUp && props.onOpenFeed ? () => props.onOpenFeed!('nextUp') : undefined;
+    if (section.kind === 'resume-audio') {
+      if (props.canOpenFeeds?.music && props.onOpenFeed) return () => props.onOpenFeed!('music');
+      const audioView = home.views.find(v => (v.view.kind === 'music' || v.view.kind === 'audiobooks') && rowSources.some(s => s.slot.slotId === v.slot.slotId));
+      return audioView ? () => openView(audioView) : undefined;
+    }
+    if (section.kind === 'resume-book') {
+      if (props.canOpenFeeds?.books && props.onOpenFeed) return () => props.onOpenFeed!('books');
+      const bookView = home.views.find(v => v.view.kind === 'books' && rowSources.some(s => s.slot.slotId === v.slot.slotId));
+      return bookView ? () => openView(bookView) : undefined;
+    }
+    if (section.kind === 'playlists') {
+      const firstSlot = rowSources[0]?.slot.slotId;
+      if (!merged && firstSlot && props.lists && 'push' in props.lists && typeof (props.lists as { push?: unknown }).push === 'function' && props.lists.available(firstSlot)) {
+        return () => (props.lists as unknown as { push(route: { slot: string }): void }).push({ slot: firstSlot });
+      }
+      const matches = home.views.filter(v => v.view.kind === 'playlists' && rowSources.some(s => s.slot.slotId === v.slot.slotId));
+      if (matches.length === 1) return () => openView(matches[0]!);
+      if (matches.length > 1) return () => browse({ type: 'category', kind: 'playlists' });
+      return undefined;
+    }
+    if (section.kind === 'collections') {
+      const matches = home.views.filter(v => v.view.kind === 'collections' && rowSources.some(s => s.slot.slotId === v.slot.slotId));
+      if (matches.length === 1) return () => openView(matches[0]!);
+      if (matches.length > 1) return () => browse({ type: 'category', kind: 'collections' });
+      const movieViews = home.views.filter(v => v.view.kind === 'movies' && rowSources.some(s => s.slot.slotId === v.slot.slotId));
+      if (movieViews.length === 1) return () => openView(movieViews[0]!, { tab: 'collections' });
+      if (merged && movieViews.length > 1) return () => browse({ type: 'category', kind: 'movies', tab: 'collections' });
+      return undefined;
+    }
+    const matchedViews = rowSources.flatMap(s => s.section.libraryId
+      ? home.views.filter(v => v.slot.slotId === s.slot.slotId && v.view.id === s.section.libraryId)
+      : []);
+    if (matchedViews.length === 1) return () => openView(matchedViews[0]!);
+    if (matchedViews.length > 1) {
+      const kinds = [...new Set(matchedViews.map(v => v.view.kind))];
+      const kind = kinds.length === 1 ? kinds[0]! : section.releaseCategory;
+      if (kind) return () => browse({ type: 'category', kind });
+      return () => openView(matchedViews[0]!);
+    }
+    if (section.releaseCategory) {
+      if (merged) return () => browse({ type: 'category', kind: section.releaseCategory! });
+      const byKind = home.views.filter(v => v.view.kind === section.releaseCategory && rowSources.some(s => s.slot.slotId === v.slot.slotId));
+      if (byKind.length === 1) return () => openView(byKind[0]!);
+      const feed = section.releaseCategory === 'series' ? 'shows' : 'movies';
+      if (props.canOpenFeeds?.[feed] && props.onOpenFeed) return () => props.onOpenFeed!(feed);
+    }
+    return undefined;
+  }
   const actions: CatalogActions = { ...props, sourceName: home.sourceName, refresh: home.refresh,
     showSourceBadges: home.sourceBadges.loaded && home.sourceBadges.value === 'true',
     libraryMenu(entry) {
@@ -359,7 +426,7 @@ export function LibraryHomeScreen(props: Props) {
             ref={libraryTrigger} aria-haspopup={docked ? undefined : 'dialog'} aria-expanded={drawer || docked}
             onClick={libraryButton}><Icon name="library" size={18} />{t('home:library')}</button>
         </>)}
-        {searchable && (active || props.capsule?.inStartHub) && <button aria-current={active && !props.capsule?.inStartHub && path.at(-1)?.type === 'search' ? 'page' : undefined}
+        {searchable && (active || props.capsule?.inStartHub || !props.inlineSearch) && <button aria-current={active && !props.capsule?.inStartHub && path.at(-1)?.type === 'search' ? 'page' : undefined}
           onClick={search}><Icon name="search" size={18} />{t('library:search')}</button>}
         {live && <button onClick={live}><Icon name="tv" size={18} />{t('library:liveTv')}</button>}
         {files && <button onClick={files}><Icon name="folder" size={18} />{t('home:files')}</button>}
@@ -390,7 +457,7 @@ export function LibraryHomeScreen(props: Props) {
     <div className="home-body" hidden={!active}>
       <RetainedPage active={foreground && (!path.length || sheet)}>
         <HomeContent key={home.key} home={home} actions={actions} hero={hero.value === 'true'} edit={() => edit({})}
-          open={libraryButton} manage={props.manage} browse={browse} />
+          open={libraryButton} manage={props.manage} browse={browse} resolveRowAction={resolveRowAction} />
       </RetainedPage>
       {sheet ? <CatalogSheet pages={pages} depth={path.length} visible={browsing} covered={!!props.detailOpen}
         home={home} actions={actions} back={pop} change={route => setPath([route])}
