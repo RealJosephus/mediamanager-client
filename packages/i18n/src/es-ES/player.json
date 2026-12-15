@@ -23,7 +23,7 @@
   "shaderPack": "Paquete de sombreadores",
   "applyShader": "Aplicar ajustes del sombreador",
   "shaderToneMap": "Los sombreadores muestran vídeo en SDR. Mientras estén activos, el vídeo HDR se convertirá a SDR.",
-  "allowSdr": "Permitir salida SDR",
+  "allowSdr": "Permitir la conversión de HDR a SDR",
   "shader": "Sombreador de vídeo",
   "shaderUnavailable": "Los sombreadores de vídeo no están disponibles en esta sesión.",
   "videoChanged": "Vídeo cambiado",

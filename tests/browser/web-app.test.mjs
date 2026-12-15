@@ -3186,7 +3186,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await button('Settings').click();
   const pictureSettings = settings.getByRole('button', { name: 'Video enhancement' });
   await pictureSettings.click();
-  const consent = page.getByRole('switch', { name: 'Allow SDR output' });
+  const consent = page.getByRole('switch', { name: 'Allow HDR to SDR conversion' });
   await consent.waitFor();
   assert.equal(await consent.getAttribute('aria-checked'), 'false');
   assert.equal(await page.evaluate(() => window.operations.some(call => call.text?.includes('"action":"probe"'))), false);

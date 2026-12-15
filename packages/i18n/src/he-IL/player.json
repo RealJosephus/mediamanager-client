@@ -23,7 +23,7 @@
   "shaderPack": "חבילת מצללים",
   "applyShader": "החלת הגדרות המצלל",
   "shaderToneMap": "מצללים מציגים וידאו ב־SDR. כשהם פעילים, וידאו HDR מומר ל־SDR.",
-  "allowSdr": "אישור פלט SDR",
+  "allowSdr": "לאפשר המרה מ־HDR ל־SDR",
   "shader": "מצלל וידאו",
   "shaderUnavailable": "מצללי וידאו אינם זמינים להפעלה זו.",
   "videoChanged": "הסרטון השתנה",

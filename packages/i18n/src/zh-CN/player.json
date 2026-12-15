@@ -23,7 +23,7 @@
   "shaderPack": "着色器包",
   "applyShader": "应用着色器设置",
   "shaderToneMap": "着色器采用 SDR 输出。启用时，HDR 视频将转为 SDR。",
-  "allowSdr": "允许 SDR 输出",
+  "allowSdr": "允许将 HDR 转为 SDR",
   "shader": "视频着色器",
   "shaderUnavailable": "本次播放无法使用视频着色器。",
   "videoChanged": "视频已切换",

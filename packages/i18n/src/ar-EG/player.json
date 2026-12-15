@@ -23,7 +23,7 @@
   "shaderPack": "حزمة المظللات",
   "applyShader": "تطبيق إعدادات المظلل",
   "shaderToneMap": "تعرض المظللات الفيديو بنطاق SDR. عند تفعيلها يُحوّل فيديو HDR إلى SDR.",
-  "allowSdr": "السماح بإخراج SDR",
+  "allowSdr": "السماح بتحويل HDR إلى SDR",
   "shader": "مظلل الفيديو",
   "shaderUnavailable": "مظللات الفيديو غير متاحة لجلسة التشغيل هذه.",
   "videoChanged": "تغيّر الفيديو",

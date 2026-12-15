@@ -23,7 +23,7 @@
   "shaderPack": "셰이더 팩",
   "applyShader": "셰이더 설정 적용",
   "shaderToneMap": "셰이더는 SDR로 표시합니다. 사용 중에는 HDR 영상이 SDR로 변환됩니다.",
-  "allowSdr": "SDR 출력 허용",
+  "allowSdr": "HDR에서 SDR로 변환 허용",
   "shader": "비디오 셰이더",
   "shaderUnavailable": "이번 재생에서는 비디오 셰이더를 사용할 수 없습니다.",
   "videoChanged": "영상이 변경됨",

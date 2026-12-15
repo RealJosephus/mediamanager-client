@@ -23,7 +23,7 @@
   "shaderPack": "Shader-Paket",
   "applyShader": "Shader-Einstellungen anwenden",
   "shaderToneMap": "Shader geben Video in SDR aus. Bei aktivem Shader wird HDR in SDR umgewandelt.",
-  "allowSdr": "SDR-Ausgabe zulassen",
+  "allowSdr": "Konvertierung von HDR in SDR erlauben",
   "shader": "Video-Shader",
   "shaderUnavailable": "Video-Shader sind für diese Wiedergabe nicht verfügbar.",
   "videoChanged": "Video gewechselt",

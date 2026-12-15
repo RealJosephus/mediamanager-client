@@ -77,7 +77,7 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
   await openPanel(page, 'effects');
   await page.locator('summary').filter({ hasText: /^Video shaders$/ }).click();
   await choose('Shader pack', 'Standard video shaders');
-  const allow = page.getByRole('switch', { name: 'Allow SDR output' });
+  const allow = page.getByRole('switch', { name: 'Allow HDR to SDR conversion' });
   await allow.waitFor();
   assert.equal(await page.getByRole('button', { name: 'Video shader Off', exact: true }).getAttribute('aria-disabled'), 'true');
   assert.equal(assets.length, 0);
