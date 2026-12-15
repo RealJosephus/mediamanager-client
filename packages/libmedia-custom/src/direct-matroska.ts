@@ -1,0 +1,98 @@
+import { byteWindow, createMatroskaLoader } from './cluster-window.ts';
+
+interface FetchInput {
+  open(info: { url: string; httpOptions: RequestInit }, range?: { from: number; to: number }): Promise<number>;
+  size(): Promise<bigint>;
+  seek(position: bigint): Promise<number>;
+  read(output: Uint8Array): Promise<number>;
+  stop(): Promise<void>;
+}
+export type FetchInputConstructor = new (options: { preload?: number; disableSegment?: boolean; retryCount: number }) => FetchInput;
+
+const segmentSize = 5 * 1024 * 1024;
+const indexSize = 64 * 1024;
+
+// Keep libmedia's HTTP handling (including redirects, CORS and retries). Each demuxer
+// has its own cursor, but opening the same MKV twice should only read its bytes once.
+export async function openDirectMatroska(url: string, FetchInput: FetchInputConstructor, owner: AbortSignal) {
+  owner.throwIfAborted();
+  const lifetime = new AbortController();
+  const signal = AbortSignal.any([owner, lifetime.signal]);
+  const info = { url, httpOptions: { credentials: 'omit', referrerPolicy: 'no-referrer' } } as const;
+  const first = new FetchInput({ preload: segmentSize, retryCount: 3 });
+  const segments = new Set<ReturnType<typeof segment>>();
+  const stop = (input: FetchInput) => { void input.stop().catch(() => {}); };
+  const close = () => lifetime.abort();
+  let opening = true;
+  signal.addEventListener('abort', () => {
+    if (opening) stop(first);
+    for (const part of segments) part.close();
+    segments.clear();
+  }, { once: true });
+  let size: number;
+  try {
+    size = await first.open(info) < 0 ? 0 : Number(await first.size());
+    signal.throwIfAborted();
+    if (!Number.isSafeInteger(size) || size <= 0 || await first.seek(0n) < 0) { close(); return; }
+    signal.throwIfAborted();
+  } catch (reason) { close(); throw reason; }
+
+  function segment(start: number, input = new FetchInput({ disableSegment: true, retryCount: 3 })) {
+    const limit = Math.min(size, start + segmentSize);
+    const bytes = new Uint8Array(limit - start);
+    const window = byteWindow(start, bytes);
+    window.end = start;
+    let pending: Promise<void> | undefined;
+    let closed = false;
+    function close() {
+      if (!closed) stop(input);
+      closed = true;
+    }
+    async function advance() {
+      if (window.end === start && input !== first && await input.open(info, { from: start, to: limit - 1 }) < 0)
+        throw Error('Cannot open Matroska range');
+      if (closed) throw Error('Matroska range closed');
+      const offset = window.end - start;
+      const count = await input.read(bytes.subarray(offset, offset + 64 * 1024));
+      if (count <= 0 || count > limit - window.end) throw Error('Incomplete Matroska range');
+      window.end += count;
+      if (window.end === limit) close();
+    }
+    return {
+      close,
+      contains(position: number) {
+        // A far forward seek must not download the unused part of a segment.
+        return start <= position && position < limit && position - window.end <= 256 * 1024;
+      },
+      async read(position: number, cursor: AbortSignal) {
+        while (position >= window.end) {
+          cursor.throwIfAborted();
+          pending ??= advance().finally(() => { pending = undefined; });
+          await pending;
+        }
+        return window;
+      },
+    };
+  }
+  segments.add(segment(0, first));
+  opening = false;
+
+  function readWindow(position: number, cursor: AbortSignal) {
+    let part = [...segments].find(range => range.contains(position));
+    if (part) segments.delete(part);
+    else {
+      if (segments.size === 3) {
+        const oldest = segments.values().next().value!;
+        oldest.close();
+        segments.delete(oldest);
+      }
+      // Tags and Cues often sit a few KiB apart at EOF. Keep the head stream
+      // alive while reading them so the return to the first Cluster is free.
+      const start = position >= size - indexSize ? Math.max(0, size - indexSize) : position;
+      part = segment(start);
+    }
+    segments.add(part);
+    return part.read(position, cursor);
+  }
+  return { createLoader: (Base: new () => object) => createMatroskaLoader(Base, size, signal, readWindow), close };
+}

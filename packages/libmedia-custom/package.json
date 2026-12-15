@@ -8,6 +8,7 @@
     "./chapters": "./src/chapters.ts",
     "./media-range": "./src/media-range.ts",
     "./cluster-window": "./src/cluster-window.ts",
+    "./direct-matroska": "./src/direct-matroska.ts",
     "./companion-audio": "./src/companion-audio.ts",
     "./hybrid-playback": "./src/hybrid-playback.ts",
     "./local-media": "./src/local-media.ts",

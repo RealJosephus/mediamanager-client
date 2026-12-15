@@ -39,6 +39,7 @@ export interface MediaLoadOptions {
   ext?: string;
   isLive?: boolean;
   nativeHlsUrl?: string;
+  ioLoaderOptions?: { retryCount: number };
   http?: { credentials: RequestCredentials; referrerPolicy: ReferrerPolicy };
   formatOptions?: { deferFontAttachments: boolean; collectCuePreviews?: boolean };
 }

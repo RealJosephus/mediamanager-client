@@ -14,6 +14,7 @@ import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-medi
 import { decodedPcmOutput, playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import { openMatroskaWindows, type SeekableMatroskaInput } from '@mediamanager/libmedia-custom/cluster-window';
+import { openDirectMatroska, type FetchInputConstructor } from '@mediamanager/libmedia-custom/direct-matroska';
 import type { MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { PlaybackStatistics } from './playback-statistics';
 import { engineNavigation } from './engine-navigation';
@@ -61,7 +62,7 @@ interface EngineConstructor {
   audioContext?: AudioContext;
   new(options: { container: HTMLElement; wasmBaseUrl: string; enableHardware?: boolean; enableWebCodecs?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
   Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string };
-  IOLoader?: { CustomIOLoader?: new () => object };
+  IOLoader?: { CustomIOLoader?: new () => object; FetchIOLoader?: FetchInputConstructor };
 }
 declare global { interface Window { AVPlayer?: EngineConstructor } }
 
@@ -430,8 +431,9 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       bufferedRange: media.cluster?.bufferedRange, previewRange: media.cluster?.previewRange,
       bufferedCue: player.bufferedCue.bind(player) };
   }
-  const decoderInput = (Engine: EngineConstructor) => media.cluster && Engine.IOLoader?.CustomIOLoader
-    ? media.cluster.createLoader(Engine.IOLoader.CustomIOLoader) : input;
+  let direct: Awaited<ReturnType<typeof openDirectMatroska>>;
+  const decoderInput = (Engine: EngineConstructor) => Engine.IOLoader?.CustomIOLoader
+    ? (media.cluster ?? direct)?.createLoader(Engine.IOLoader.CustomIOLoader) ?? input : input;
   const file = typeof input === 'string' ? undefined : input;
   const format = media.isHls || media.extension === 'm3u8' ? 'HLS' : media.extension === 'mpd' ? 'DASH'
     : media.extension?.toUpperCase() ?? 'AV';
@@ -442,6 +444,9 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         ext: media.extension,
         isLive: media.isLive ?? (media.isHls ? false : undefined),
         nativeHlsUrl: media.isHls ? input : undefined,
+        // A direct URL can redirect to a dead host. Give the library a chance to offer recovery.
+        ioLoaderOptions: media.playMethod === 'DirectPlay' && !media.isLive && !media.isHls && media.extension !== 'mpd'
+          ? { retryCount: 3 } : undefined,
         http: { credentials: 'omit', referrerPolicy: 'no-referrer' },
       }
     : undefined;
@@ -490,7 +495,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     const choices = prepared && engineCaptions(prepared.player, prepared.host);
     const volumes = new Map<EnginePlayer, number>();
     let opening = true;
-    const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: decoderInput(Engine), audio, libraryAudio: media.libraryAudio, loadOptions, signal,
+    const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: input, audio, libraryAudio: media.libraryAudio, loadOptions, signal,
       groupTransport: media.groupTransport, startAtMs,
       preparedVideo: prepared && { ...prepared, subtitles: Boolean(choices) },
       metadata: { title }, createPlayer: options => {
@@ -566,6 +571,14 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         if (typeof input === 'string' && !media.extension) throw new Error('unsupported');
         const Engine = await loadPlaybackDecoder();
         signal.throwIfAborted();
+        direct?.close();
+        direct = undefined;
+        if (typeof input === 'string' && matroska && media.playMethod === 'DirectPlay' && !media.cluster &&
+          !software && !media.isLive && !media.protectedContent && !adaptive && !failure && !retryMuxed &&
+          Engine.IOLoader?.CustomIOLoader && Engine.IOLoader.FetchIOLoader) {
+          direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal).catch(() => undefined);
+          signal.throwIfAborted();
+        }
         const { host, player } = await loadPlayer(Engine, failure === undefined ? undefined : () => false);
         let embeddedIndex: number | undefined, initialAudioId: number | undefined;
         try {
@@ -750,7 +763,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       if (selected.route === 'engine' && startAtMs === undefined && media.startTime && media.startTime > 0) await waitForMedia(session.seek(media.startTime), signal);
       signal.throwIfAborted();
     } catch (error) { await session.destroy(); throw error; }
+    if (direct) return { ...session, async destroy() { direct?.close(); await session.destroy(); } };
     if (!file) return session;
     return { ...session, async destroy() { try { await session.destroy(); } finally { URL.revokeObjectURL(url); } } };
-  } catch (error) { if (file) URL.revokeObjectURL(url); throw error; }
+  } catch (error) { direct?.close(); if (file) URL.revokeObjectURL(url); throw error; }
 }
