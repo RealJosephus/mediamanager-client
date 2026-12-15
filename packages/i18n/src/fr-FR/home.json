@@ -1,4 +1,5 @@
 {
+  "reduceMotion": "Réduire les animations",
   "sourceBadges": "Afficher les sources au survol ou à la sélection",
   "focusedSourceBadges": "Afficher les sources à la sélection",
   "movieOrder": "Tri des films",
@@ -102,7 +103,7 @@
   "sourcesAndPlugins": "Sources et extensions",
   "languageAndRegion": "Langue et région",
   "networkAndQuality": "Réseau et qualité",
-  "settingsLight": "Thème clair des paramètres",
+  "settingsLight": "Thème clair",
   "uiLanguage": "Langue de l’interface",
   "uiLanguageHint": "Règle les menus, les boutons et le sens de l’interface sans changer les pistes par défaut.",
   "formatLocale": "Format des dates, heures et nombres",

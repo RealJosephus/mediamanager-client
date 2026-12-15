@@ -1,4 +1,5 @@
 {
+  "reduceMotion": "Bewegung reduzieren",
   "sourceBadges": "Quellen beim Zeigen oder Auswählen einblenden",
   "focusedSourceBadges": "Quellen bei Auswahl einblenden",
   "movieOrder": "Filme sortieren",
@@ -102,7 +103,7 @@
   "sourcesAndPlugins": "Quellen und Plugins",
   "languageAndRegion": "Sprache und Region",
   "networkAndQuality": "Netzwerk und Qualität",
-  "settingsLight": "Helles Design für Einstellungen",
+  "settingsLight": "Helles Design",
   "uiLanguage": "Sprache der Oberfläche",
   "uiLanguageHint": "Steuert Menüs, Schaltflächen und Leserichtung. Die Spurvorgaben bleiben unverändert.",
   "formatLocale": "Datums-, Zeit- und Zahlenformat",

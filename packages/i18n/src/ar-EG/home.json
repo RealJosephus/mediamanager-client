@@ -1,4 +1,5 @@
 {
+  "reduceMotion": "تقليل الحركة",
   "sourceBadges": "إظهار شارات المصدر عند التمرير أو التحديد",
   "focusedSourceBadges": "إظهار شارات المصدر عند التحديد",
   "movieOrder": "ترتيب الأفلام",
@@ -102,7 +103,7 @@
   "sourcesAndPlugins": "المصادر والإضافات",
   "languageAndRegion": "اللغة والمنطقة",
   "networkAndQuality": "الشبكة والجودة",
-  "settingsLight": "مظهر فاتح للإعدادات",
+  "settingsLight": "المظهر الفاتح",
   "uiLanguage": "لغة الواجهة",
   "uiLanguageHint": "يضبط القوائم والأزرار واتجاه التخطيط دون تغيير المسارات الافتراضية.",
   "formatLocale": "تنسيق التاريخ والوقت والأرقام",

@@ -5,13 +5,31 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#0a0a0a">
+    <style>
+      html { background: #0a0a0a; }
+      html[data-theme="light"] { background: #f5f5f7; }
+      .mm-launch {
+        position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+        gap: 12px; color: #f5f5f7; font: 600 21px/1.3 system-ui, sans-serif; letter-spacing: -.025em;
+      }
+      .mm-launch::before { content: ''; width: 42px; height: 42px; background: url('./favicon.svg') center / contain no-repeat; }
+      html[data-theme="light"] .mm-launch { color: #151518; }
+    </style>
+    <script>
+      try {
+        if (localStorage.getItem('mediamanager.theme') === 'light') {
+          document.documentElement.dataset.theme = 'light';
+          document.querySelector('meta[name="theme-color"]').content = '#f5f5f7';
+        }
+      } catch {}
+    </script>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" sizes="any">
     <link rel="apple-touch-icon" href="./app-icon-180.png">
     <link rel="manifest" href="./manifest.webmanifest">
     <title>MediaManager</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="mm-launch" role="status">MediaManager</div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

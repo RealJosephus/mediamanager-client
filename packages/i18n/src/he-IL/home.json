@@ -1,4 +1,5 @@
 {
+  "reduceMotion": "הפחתת תנועה",
   "sourceBadges": "הצגת תגי מקור בריחוף או בבחירה",
   "focusedSourceBadges": "הצגת תגי מקור בבחירה",
   "movieOrder": "סדר הסרטים",
@@ -102,7 +103,7 @@
   "sourcesAndPlugins": "מקורות ותוספים",
   "languageAndRegion": "שפה ואזור",
   "networkAndQuality": "רשת ואיכות",
-  "settingsLight": "מראה בהיר להגדרות",
+  "settingsLight": "מראה בהיר",
   "uiLanguage": "שפת הממשק",
   "uiLanguageHint": "קובעת את שפת התפריטים והלחצנים ואת כיוון הפריסה בלי לשנות את ברירות המחדל לרצועות.",
   "formatLocale": "תבנית תאריך, שעה ומספרים",

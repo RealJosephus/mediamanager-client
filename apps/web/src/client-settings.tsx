@@ -7,6 +7,7 @@ import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@me
 import { useSearchScope, type SearchGroup } from '@mediamanager/app-state/search-scope';
 import { searchChoices } from './search-sources';
 import { useVideoPreferences } from '@mediamanager/app-state/video';
+import { useDevicePreferences } from './device-preferences';
 import type { IconName } from '@mediamanager/design-tokens';
 import {
   accountTrackSettings, resolveFormatLocale, supportedCollatorCatalog, supportedLocaleCatalog, supportedTrackLanguageCatalog,
@@ -24,7 +25,6 @@ import { AnchoredPopover, ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './s
 import { useDanmakuPreference } from './danmaku-preference';
 import { InstalledPlugins } from './installed-plugins';
 import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
-import { useWindowAppearance } from './window-appearance';
 import './client-settings.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -80,6 +80,7 @@ function SourceMenu({ slot, busy, error, rename, children }: {
 }
 
 export function ClientSettingsModal({
+  theme,
   capsule,
   source,
   home,
@@ -114,6 +115,7 @@ export function ClientSettingsModal({
   onTogglePlugin,
 }: {
   readonly capsule: ScopeCapsuleProps;
+  readonly theme: ReturnType<typeof usePreference<'settings_theme'>>;
   readonly source: Source;
   readonly home: LibraryHome;
   readonly localePrefs: ReturnType<typeof useLocalePreferences>;
@@ -161,14 +163,13 @@ export function ClientSettingsModal({
     narrow.addEventListener('change', resize);
     return () => narrow.removeEventListener('change', resize);
   }, []);
-  useEffect(() => {
-    if (addingSource) setTab('sources');
-  }, [addingSource]);
-  const settingsTheme = usePreference(source, 'settings_theme', 'dark');
-  useWindowAppearance(settingsTheme.value === 'light' ? 'administration' : 'canvas');
   const hero = usePreference(source, 'hero_enabled', 'false');
   const danmaku = useDanmakuPreference(source);
   const videoPrefs = useVideoPreferences(source, false);
+  useEffect(() => {
+    if (addingSource) setTab('sources');
+  }, [addingSource]);
+  const { motion } = useDevicePreferences();
   const searchScope = useSearchScope(source, slots, true, tab === 'sources', shell.workspaces);
   const [groupDraft, setGroupDraft] = useState<SearchGroup>();
   const [groupBusy, setGroupBusy] = useState(false);
@@ -257,7 +258,7 @@ export function ClientSettingsModal({
     <Modal
       title={t('library:sources')}
       hideTitle
-      polarity={settingsTheme.value === 'light' ? 'light' : 'dark'}
+      polarity={theme.value}
       className="mm-settings-modal"
       dismissOnBackdrop
       onCancel={() => { if (!busy) onClose(); }}
@@ -549,10 +550,20 @@ export function ClientSettingsModal({
                 />
                 <SettingSwitch
                   label={t('home:settingsLight')}
-                  checked={settingsTheme.value === 'light'}
-                  onChange={next => settingsTheme.update(next ? 'light' : 'dark')}
+                  checked={theme.value === 'light'}
+                  onChange={next => theme.update(next ? 'light' : 'dark')}
                 />
-                {(hero.failed || home.sourceBadges.failed || settingsTheme.failed || videoPrefs.poster.failed || videoPrefs.showFinish.failed
+                <ChoiceMenu<typeof motion.value>
+                  label={t('home:reduceMotion')}
+                  value={motion.value}
+                  choices={[
+                    { value: 'system', label: t('common:system') },
+                    { value: 'on', label: t('common:on') },
+                    { value: 'off', label: t('common:off') },
+                  ]}
+                  onChange={motion.update}
+                />
+                {(hero.failed || home.sourceBadges.failed || theme.failed || motion.failed || videoPrefs.poster.failed || videoPrefs.showFinish.failed
                   || videoPrefs.showMedia.failed || videoPrefs.spoilerBlur.failed || videoPrefs.cinema.failed || danmaku.failed) && (
                   <p role="alert">{t('common:preferenceError')}</p>
                 )}

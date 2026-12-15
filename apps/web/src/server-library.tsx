@@ -104,6 +104,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const t = useMessages();
   const source = useRef<Source | null>(null);
   const localePrefs = useLocalePreferences(source.current);
+  const theme = usePreference(source.current, 'settings_theme', 'dark');
+  useLayoutEffect(() => {
+    if (!theme.loaded || theme.failed) return;
+    document.documentElement.dataset.theme = theme.value;
+    // Let the start screen use the saved palette before the library worker is ready.
+    try { localStorage.setItem('mediamanager.theme', theme.value); } catch { /* Storage may be disabled. */ }
+  }, [theme.value, theme.loaded, theme.failed]);
   const discoveryOrder = usePreference(source.current, 'discovery_order', 'popular');
   const seriesOrder = usePreference(source.current, 'discovery_series_order', 'popular');
   const locales = useAppliedLocales(localePrefs.values);
@@ -173,6 +180,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: LibrarySeries; seasonId?: string;
     episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry }[]>([]);
   const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
+  const [restored, setRestored] = useState(false);
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
   const [invalidated, setInvalidated] = useState<ReadonlyMap<string, number>>(() => new Map());
   const noticeRevision = useRef(0);
@@ -351,6 +359,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       } finally {
         if (active && revision === request && initializing) {
           initializing = false;
+          setRestored(true);
           setBusy(false);
         }
       }
@@ -358,8 +367,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
     void readLibrary(false);
     worker.subscribe(() => { if (active) void readLibrary(true); });
+    const disconnected = new Set<string>();
     worker.subscribeRealtime(notice => {
-      if (!active || notice.type === 'disconnected') return;
+      if (!active) return;
+      if (notice.type === 'disconnected') { disconnected.add(notice.slotId); return; }
+      // Initial socket attachment is concurrent with the first catalog read. Only a reconnect missed updates.
+      if (notice.type === 'connected' && !disconnected.delete(notice.slotId)) return;
       const version = ++noticeRevision.current;
       if (notice.type === 'configuration-changed') {
         setRevision(value => value + 1);
@@ -1021,6 +1034,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   </form>;
 
   if (!keepLibrary) return null;
+  if (!restored || !error && (!theme.loaded || !localePrefs.uiLocale.loaded)) {
+    return <section className="server-library start-shell" aria-busy="true">
+      <div className="mm-launch" role="status">MediaManager</div>
+    </section>;
+  }
   const expanded = foreground && musicOpen && musicSlots.length > 0 && !musicPriority.occupied;
   const panel = foreground && secondary();
   const covered = !foreground || expanded || !!panel;
@@ -1522,6 +1540,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     </>}
     {!covered && sourcesOpen && source.current && (
       <ClientSettingsModal
+        theme={theme}
         capsule={connected ? capsuleProps : { scopeLabel: t('home:start'), inStartHub: atStart, onStartHub: showStart, onLocalMedia: files }}
         source={source.current}
         home={home}

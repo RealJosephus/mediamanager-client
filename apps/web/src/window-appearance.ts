@@ -95,9 +95,10 @@ export function connectWindowAppearance(apply?: (state: WindowState) => Promise<
     if (!alive) return;
     const { surface, hidden, orientation, edgeLocked }: Appearance =
       [...surfaces].at(-1) ?? { surface: 'canvas', hidden: false };
-    if (meta && meta.content !== colors[surface]) meta.content = colors[surface];
+    const palette = surface === 'canvas' && root.dataset.theme === 'light' ? 'administration' : surface;
+    if (meta && meta.content !== colors[palette]) meta.content = colors[palette];
     if (!apply) return;
-    const light = surface === 'light' || surface === 'sepia' || surface === 'administration';
+    const light = palette === 'light' || palette === 'sepia' || palette === 'administration';
     const state: WindowState = { enabled: !composing && !!backStack.top, light, hidden, rtl: root.dir === 'rtl', locale: root.lang };
     if (surface === 'video' && override) state.brightness = override.percent;
     if (orientation && hidden) state.orientation = orientation;
@@ -123,7 +124,7 @@ export function connectWindowAppearance(apply?: (state: WindowState) => Promise<
   const end = () => { composing = false; enqueue(); };
   const resume = () => { if (!document.hidden) { refreshInsets(); sent = ''; end(); } };
   const direction = new MutationObserver(enqueue);
-  direction.observe(root, { attributes: true, attributeFilter: ['dir', 'lang'] });
+  direction.observe(root, { attributes: true, attributeFilter: ['dir', 'lang', 'data-theme'] });
   const unsubscribe = backStack.subscribe(enqueue);
   window.addEventListener('host-insets-changed', insetsChanged);
   window.addEventListener('resize', refreshInsets);

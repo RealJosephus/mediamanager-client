@@ -1,4 +1,5 @@
 {
+  "reduceMotion": "視差効果を減らす",
   "sourceBadges": "ホバー時・選択時にソースバッジを表示",
   "focusedSourceBadges": "選択時にソースバッジを表示",
   "movieOrder": "映画の並び順",
@@ -102,7 +103,7 @@
   "sourcesAndPlugins": "ソースとプラグイン",
   "languageAndRegion": "言語と地域",
   "networkAndQuality": "ネットワークと画質",
-  "settingsLight": "設定画面をライトモードで表示",
+  "settingsLight": "ライトモード",
   "uiLanguage": "表示言語",
   "uiLanguageHint": "メニュー、ボタン、レイアウトの方向を設定します。既定のトラック設定は変わりません。",
   "formatLocale": "日付、時刻、数値の形式",

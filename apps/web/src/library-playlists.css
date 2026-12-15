@@ -1,12 +1,12 @@
 dialog.modal.media-list {
-  width: min(1040px, calc(100vw - 64px)); border: 0; border-radius: 20px; background: #141416;
+  width: min(1040px, calc(100vw - 64px)); border: 0; border-radius: 20px; background: var(--mm-surface-modal);
   max-height: min(92dvh, var(--visible-height, 100dvh)); padding: 0 var(--menu-inset) var(--panel-padding);
   scroll-padding-block-start: 78px; overflow-wrap: anywhere;
 }
 .media-list .list-tools, .media-list li, .media-list form, .media-list .member {
   display: flex; gap: .75rem; align-items: center;
 }
-.media-list p, .media-list small { color: #bcbcc1; }
+.media-list p, .media-list small { color: var(--mm-ink-secondary); }
 .media-list small { display: block; font-size: .875rem; }
 .media-list p { margin-block: 1rem; }
 .media-list .member, .media-list label { min-width: 0; flex: 1; text-align: start; }
@@ -16,12 +16,12 @@ dialog.modal.media-list {
 .media-list .list-tools { gap: 4px; }
 .media-list .list-tools > *, .media-list .member > svg { min-width: 44px; min-height: 44px; display: grid; place-items: center; border-radius: 50%; }
 .media-list .member > svg { padding: 10px; }
-.media-list li button:is(:hover, :focus-visible):enabled { background: #303034; }
+.media-list li button:is(:hover, :focus-visible):enabled { background: var(--mm-surface-3); }
 .media-list .list-tools button:first-child:not(:only-child) { transform: rotate(180deg); }
 .media-list .list-grip { user-select: none; touch-action: none; cursor: grab; }
 .media-list form { margin-block: 20px; align-items: flex-end; flex-wrap: wrap; }
 .media-list form label { min-width: min(100%, 16rem); }
-.media-list input { width: 100%; margin-top: 6px; height: 48px; background: #262628; padding-inline: 14px; border-radius: 10px; }
+.media-list input { width: 100%; margin-top: 6px; height: 48px; background: var(--mm-hairline); padding-inline: 14px; border-radius: 10px; }
 @media (max-width: 639px) {
   dialog.modal.media-list { width: 100%; max-width: none; height: var(--visible-height, 100dvh); max-height: none; border-radius: 0;
     padding: 0 var(--menu-inset) calc(var(--panel-padding) + var(--bar-bottom, env(safe-area-inset-bottom))); }

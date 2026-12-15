@@ -1,4 +1,5 @@
 {
+  "reduceMotion": "减少动态效果",
   "sourceBadges": "悬停或选中时显示来源角标",
   "focusedSourceBadges": "选中时显示来源角标",
   "movieOrder": "电影排序",
@@ -102,7 +103,7 @@
   "sourcesAndPlugins": "来源和插件",
   "languageAndRegion": "语言与地区",
   "networkAndQuality": "网络与画质",
-  "settingsLight": "设置页使用浅色外观",
+  "settingsLight": "浅色外观",
   "uiLanguage": "界面语言",
   "uiLanguageHint": "设置菜单、按钮和布局方向，不更改默认音轨和字幕。",
   "formatLocale": "日期、时间和数字格式",

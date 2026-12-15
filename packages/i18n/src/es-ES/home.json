@@ -1,4 +1,5 @@
 {
+  "reduceMotion": "Reducir movimiento",
   "sourceBadges": "Mostrar fuentes al pasar el cursor o seleccionar",
   "focusedSourceBadges": "Mostrar fuentes al seleccionar",
   "movieOrder": "Orden de películas",
@@ -102,7 +103,7 @@
   "sourcesAndPlugins": "Fuentes y complementos",
   "languageAndRegion": "Idioma y región",
   "networkAndQuality": "Red y calidad",
-  "settingsLight": "Tema claro en ajustes",
+  "settingsLight": "Tema claro",
   "uiLanguage": "Idioma de la interfaz",
   "uiLanguageHint": "Controla menús, botones y dirección del diseño sin cambiar las pistas predeterminadas.",
   "formatLocale": "Formato de fecha, hora y números",

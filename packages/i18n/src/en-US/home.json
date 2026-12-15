@@ -1,4 +1,5 @@
 {
+  "reduceMotion": "Reduce motion",
   "sourceBadges": "Show source badges on hover or focus",
   "focusedSourceBadges": "Show source badges on focus",
   "movieOrder": "Movie order",
@@ -102,7 +103,7 @@
   "sourcesAndPlugins": "Sources and plugins",
   "languageAndRegion": "Language and region",
   "networkAndQuality": "Network and quality",
-  "settingsLight": "Light settings appearance",
+  "settingsLight": "Light appearance",
   "uiLanguage": "Interface language",
   "uiLanguageHint": "Controls menus, buttons, and layout direction without changing media track defaults.",
   "formatLocale": "Date, time, and number format",

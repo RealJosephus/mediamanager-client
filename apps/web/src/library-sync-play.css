@@ -1,5 +1,5 @@
 .room-drawer {
-  background: #121212;
+  background: var(--mm-surface-1);
   color: var(--color-ink, #fff);
   width: min(100%, 524px);
   height: 100dvh;
@@ -18,7 +18,7 @@
   width: 100%; max-width: 100%; margin: 0; min-height: 100%;
   padding: 0 calc(var(--safe-right, 0px) + 18px) calc(var(--safe-bottom, 0px) + 24px) calc(var(--safe-left, 0px) + 18px);
 }
-.room-drawer .library-heading { position: sticky; top: 0; z-index: 3; background: #121212; gap: 12px;
+.room-drawer .library-heading { position: sticky; top: 0; z-index: 3; background: var(--mm-surface-1); gap: 12px;
   padding: calc(var(--safe-top, 0px) + 14px) 0 14px; border-bottom: 1px solid var(--color-line); }
 .room-drawer :is(h1, p) { overflow-wrap: anywhere; min-width: 0; }
 .room-drawer .library-heading h1 { font-size: 22px; }
@@ -31,7 +31,7 @@
 .room-drawer li { display: flex; flex-wrap: wrap; gap: var(--mm-space-sm); align-items: center; padding-block: var(--mm-space-xs); }
 .room-drawer li > button { border-radius: var(--tile-radius); padding: var(--mm-space-xs) var(--control-padding); min-height: var(--control-height); font-size: 14px; }
 .room-drawer li > button:first-child { flex: 1 1 170px; min-width: 0; text-align: start; overflow-wrap: anywhere; }
-.room-drawer .room-occurrence[aria-current] { background: white; color: black; }
+.room-drawer .room-occurrence[aria-current] { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
 .room-drawer .library-search { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .room-drawer .library-search label { flex: 1 1 190px; min-width: 0; }
 .room-drawer .library-search input { width: 100%; }
