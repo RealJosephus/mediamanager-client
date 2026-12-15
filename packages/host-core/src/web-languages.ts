@@ -18,7 +18,8 @@ export function webLanguages(storage: ScopedStorage, ui: string) {
   let preferred: string[] = [];
   let loaded: Promise<void> | undefined;
   async function load() {
-    try { preferred = canonical(JSON.parse(await storage.get(key) ?? '[]')); }
+    const saved = await storage.get(key);
+    try { preferred = canonical(JSON.parse(saved ?? '[]')); }
     catch { preferred = []; }
   }
   return async (next?: readonly string[]) => {

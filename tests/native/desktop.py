@@ -230,7 +230,7 @@ def exercise_workspace():
                                    ("web-browser", "default", "filter-subscriptions-v1",
                                     json.dumps({"adguard": {"body": rules, "updated": now}}), now))
                 connection.execute("INSERT INTO plugin_storage VALUES (?, ?, ?, ?, ?)",
-                                   ("@host", "web-preferences", "website-languages",
+                                   ("host-browser", "web-preferences", "website-languages",
                                     json.dumps(["en-GB", "en"]), now))
             command("xdotool", "key", "Return")
             wait_for("Workspace address form did not open", workspace_ready)

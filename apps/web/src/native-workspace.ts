@@ -115,7 +115,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
       if (reply.binary !== undefined || reply.redirected || !reply.body) throw Error('Expected a text resource');
       return new Response(reply.body, { status: reply.status });
     },
-    webPreferences: scopedStorage(host, '@host', 'web-preferences'),
+    webPreferences: scopedStorage(host, 'host-browser', 'web-preferences'),
     scopedStorage: (id: string, slot: string) => scopedStorage(host, id, slot) };
   const registry = createPluginRuntimeRegistry(entries.filter(entry => capabilities?.documentScripts ||
     !(entry.manifest as { webMatches?: unknown }).webMatches), options);
