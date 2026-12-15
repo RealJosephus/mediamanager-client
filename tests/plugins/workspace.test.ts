@@ -6,6 +6,7 @@ import { createScriptProfile } from '../../packages/host-core/src/web-scripts.ts
 import { compileViewportPolicy } from '../../packages/host-core/src/web-viewport.ts';
 import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
 import { portablePlugin } from '../../tools/portable-plugin.mjs';
+import { sitePlayerSource } from '../../tools/viewport-player.mjs';
 
 function environment(owner = 'web-browser') {
   const backend = createMemoryBackend();
@@ -165,7 +166,8 @@ test('a site runs without a browser plugin and cannot leave the declared origins
   await assert.rejects(registry.readPluginTextAsset(id, 'theater.js'), /forbidden/);
   await registry.setPluginEnabled(id, true);
   await assert.rejects(registry.readPluginTextAsset(id, 'site.mjs'), /forbidden/);
-  transport.viewportPolicy = await compileViewportPolicy(manifest.webMatches!, path => registry.readPluginTextAsset(id, path));
+  transport.viewportPolicy = await compileViewportPolicy(manifest.webMatches!, path => registry.readPluginTextAsset(id, path),
+    undefined, 'en-US', sitePlayerSource);
   transport.webExtensions = true;
   assert.equal((await createWebEngine(transport)).controller.webExtensions, undefined);
   controller = (await createWebEngine(transport)).controller;
@@ -1065,7 +1067,8 @@ test('site link declarations are bounded, site-specific and open the requested p
     }
     const { transport, storage, commands } = environment(id);
     transport.defaultContentMode = 'mobile';
-    transport.viewportPolicy = await compileViewportPolicy(manifest.webMatches!, async name => program.pageAssets.get(name)!.source);
+    transport.viewportPolicy = await compileViewportPolicy(manifest.webMatches!, async name => program.pageAssets.get(name)!.source,
+      undefined, 'en-US', sitePlayerSource);
     const { controller } = await createWebEngine(transport);
     const module: WorkspacePlugin = await import('data:text/javascript;base64,' + Buffer.from(program.code).toString('base64'));
     const registry = createPluginRuntimeRegistry([{ manifest, loadModule: async () => module }], {
@@ -1091,7 +1094,15 @@ test('phone site workspaces use the site player, independent profiles and opt-in
     let authenticated: boolean | undefined;
     transport.defaultContentMode = 'mobile';
     transport.viewportPolicy = await compileViewportPolicy(manifest.webMatches!,
-      async name => program.pageAssets.get(name)!.source, manifest.authProbe);
+      async name => program.pageAssets.get(name)!.source, manifest.authProbe, 'en-US', sitePlayerSource);
+    const adapter = manifest.webMatches!.find((rule: { playerAdapter?: string }) => rule.playerAdapter)?.playerAdapter;
+    assert.ok(adapter);
+    assert.doesNotMatch(program.pageAssets.get(adapter)!.source, /data-mm-osd|transport-row|playback-flash/);
+    assert.equal(transport.viewportPolicy.initialization.split(sitePlayerSource).length, 2);
+    await assert.rejects(compileViewportPolicy(manifest.webMatches!, async name => program.pageAssets.get(name)!.source),
+      /requires the core player/);
+    assert.equal(validatePluginManifest({ ...manifest, webMatches: manifest.webMatches!.map(
+      (rule: { playerAdapter?: string }) => ({ ...rule, playerAdapter: 'undeclared.js' })) }).valid, false);
     transport.request = async <T>(cmd: Record<string, unknown>) => {
       if (cmd.operation === 'authentication') return { authenticated } as T;
       if (cmd.operation === 'setFilterRules') return { ruleCount: cmd.text ? 12 : 0 } as T;

@@ -26,6 +26,7 @@ test('host packages and apps remain strictly protocol-neutral with zero hardcode
   const hostRoots = [
     join(repoRoot, 'packages', 'design-tokens', 'src'),
     join(repoRoot, 'packages', 'host-core', 'src'),
+    join(repoRoot, 'packages', 'host-core', 'osd'),
     join(repoRoot, 'packages', 'plugin-sdk', 'src'),
     join(repoRoot, 'packages', 'sqlite-engine', 'src'),
     join(repoRoot, 'packages', 'sqlite-engine', 'schema'),

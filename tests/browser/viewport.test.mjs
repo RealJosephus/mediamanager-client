@@ -4,6 +4,7 @@ import test from 'node:test';
 import { chromium, webkit } from 'playwright';
 import { compileViewportPolicy } from '../../packages/host-core/src/web-viewport.ts';
 import { portablePlugin } from '../../tools/portable-plugin.mjs';
+import { sitePlayerSource } from '../../tools/viewport-player.mjs';
 
 const program = await portablePlugin('packages/plugins/source-bilibili/manifest.json');
 const policy = await compileViewportPolicy(program.manifest.webMatches, async path => {
@@ -11,7 +12,7 @@ const policy = await compileViewportPolicy(program.manifest.webMatches, async pa
   const bytes = await readFile('apps/web/dist/' + file, 'utf8');
   assert.equal(bytes, source);
   return bytes;
-});
+}, undefined, 'en-US', sitePlayerSource);
 const video = '<div id="bilibili-player"><div class="bpx-player-container"><video muted></video></div></div>';
 const watch = 'https://www.bilibili.com/video/av123/';
 const button = '[data-mm-theater-toggle]';
@@ -22,7 +23,7 @@ for (const engine of [chromium, webkit]) {
     t.after(() => browser.close());
     const page = await browser.newPage();
     const localized = await compileViewportPolicy(program.manifest.webMatches,
-      async path => program.pageAssets.get(path).source, undefined, 'de-DE');
+      async path => program.pageAssets.get(path).source, undefined, 'de-DE', sitePlayerSource);
     await page.route('**/*', route => route.fulfill({ contentType: 'text/html',
       body: '<!doctype html><html lang="fr"><body>' + video + '</body></html>' }));
     await page.addInitScript({ content: localized.initialization });
@@ -32,6 +33,7 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await page.locator('html').getAttribute('lang'), 'fr');
     assert.equal(await page.evaluate(() => 'pluginLocale' in window), false);
     assert.equal(await page.evaluate(() => 'pluginPlayerMessages' in window), false);
+    assert.equal(await page.evaluate(() => 'pluginPlayer' in window || 'CorePlayer' in window), false);
   });
 
   test(engine.name() + ' keeps the original player and limits styling to matching top-level documents', { timeout: 45000 }, async t => {

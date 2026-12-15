@@ -85,7 +85,7 @@ export function displayed(node) {
   const style = getComputedStyle(node);
   return style.visibility === 'visible' && Number(style.opacity) > 0;
 }
-export function choices(nodes) {
+export function choices(nodes, selected) {
   const keys = new Set(), values = [];
   for (const target of nodes) {
     const title = text(target);
@@ -93,7 +93,7 @@ export function choices(nodes) {
     keys.add(title);
     values.push({ text: title, target, select: () => target.click(),
       disabled: target.disabled || target.getAttribute('aria-disabled') === 'true',
-      selected: target.matches('[aria-current=true],[aria-checked=true],[aria-selected=true],[selected],.selected,.active,.on,.bpx-state-active') });
+      selected: target.matches('[aria-current=true],[aria-checked=true],[aria-selected=true],[selected],.selected,.active,.on') || !!selected?.(target) });
   }
   return values;
 }
@@ -145,7 +145,12 @@ html [data-mm-theater-toggle]:focus-visible { outline: 2px solid transparent; ou
 
 // One top-level player owns theater state. Never move a video, duplicate it,
 // replace its source or copy a site's DOM into our controls.
+// A document can match multiple rules. Keep one observer, control tree and
+// set of gesture handlers throughout same-document navigation.
+let installed = false;
 export function installPlayer(site) {
+  if (installed) return;
+  installed = true;
   let player, video, route, active = false, original = false, controls, queued = false, interval;
   const encrypted = new WeakSet();
   const ancestors = new Set();

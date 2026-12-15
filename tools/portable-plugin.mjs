@@ -10,8 +10,6 @@ import { recordWebProgram, releaseInputs } from './release/vite-inputs.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const packages = resolve(root, 'packages/plugins');
 const sdk = resolve(root, 'packages/plugin-sdk/src');
-// Standalone browser helpers shared by the client and the isolated page programs.
-const osd = resolve(root, 'packages/host-core/osd');
 const exportsBySlot = {
   source: ['connectSource', 'restoreSource', 'beginDeviceSignIn'],
   danmaku: ['fetchDanmakuComments', 'findDanmakuMatches', 'filterDanmakuComments'],
@@ -29,14 +27,14 @@ function inside(base, path) {
 
 // Close the import graph before evaluating anything. No app, decoder, sibling provider,
 // npm or platform dependency may be pulled into a portable entry through a helper.
-async function dependencies(directory, entry, page = false) {
+async function dependencies(directory, entry) {
   const inputs = new Set();
   const standard = dirname(directory) === packages;
   async function visit(path) {
     if (inputs.has(path)) return;
     if (await realpath(path) !== path) throw Error('Plugin dependency cannot be a symbolic link: ' + path);
     const local = inside(directory, path) && /\.(?:m?js|json)$/i.test(path);
-    const shared = standard && (dirname(path) === packages || page && dirname(path) === osd) && path.endsWith('.mjs');
+    const shared = standard && dirname(path) === packages && path.endsWith('.mjs');
     const version = standard && path === resolve(root, 'package.json');
     if (!local && !shared && !version && !(inside(sdk, path) && path.endsWith('.ts'))) {
       throw Error('Plugin dependency outside its package: ' + path);
@@ -52,11 +50,7 @@ async function dependencies(directory, entry, page = false) {
           if (!ts.isStringLiteral(name) || !/^\.{1,2}\//.test(name.text) || /[\\?#]/.test(name.text)) {
             throw Error('Plugin imports must reference local files: ' + path);
           }
-          const dependency = resolve(dirname(path), name.text);
-          if (dirname(dependency) === osd && dirname(path) !== osd && dependency !== join(osd, 'site-player.mjs')) {
-            throw Error('A site adapter must use the shared player entry');
-          }
-          imports.push(dependency);
+          imports.push(resolve(dirname(path), name.text));
         }
       } else if (node.kind === ts.SyntaxKind.ImportKeyword || ts.isImportEqualsDeclaration(node) || ts.isMetaProperty(node)
         || ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)
@@ -66,9 +60,6 @@ async function dependencies(directory, entry, page = false) {
       ts.forEachChild(node, check);
     }
     check(source);
-    if (dirname(path) === osd && imports.some(id => dirname(id) !== osd)) {
-      throw Error('The player OSD must be self-contained: ' + path);
-    }
     for (const dependency of imports) await visit(dependency);
   }
   await visit(entry);
@@ -78,7 +69,7 @@ async function dependencies(directory, entry, page = false) {
 // Bundle imports *only* for the isolated page world. Neither the worker
 // entry, host SDK, network modules nor cross-provider assets can be included.
 async function pageProgram(manifest, directory, entry, worker) {
-  const inputs = await dependencies(directory, entry, manifest.id.startsWith('source-'));
+  const inputs = await dependencies(directory, entry);
   for (const id of inputs) {
     if (worker.has(id) || !/\.m?js$/.test(id) || inside(sdk, id)) throw Error('Invalid page dependency ' + id);
   }

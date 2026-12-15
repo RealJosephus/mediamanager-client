@@ -13,16 +13,18 @@ export interface ViewportPolicy {
 /** Compiled only for the owning workspace. Top-level navigation is restricted
  * to the HTTPS sites, while each asset has its own narrower path rules. */
 export async function compileViewportPolicy(rules: readonly WebViewportMatchRule[], read: (path: string) => Promise<string>,
-  authProbe?: WebAuthProbe, locale = 'en-US'): Promise<ViewportPolicy> {
+  authProbe?: WebAuthProbe, locale = 'en-US', playerSource?: string): Promise<ViewportPolicy> {
   const language = JSON.stringify(new Intl.Locale(locale).baseName);
-  const labels = JSON.stringify(playerMessages(locale));
   const hosts = new Set<string>();
-  const programs: { code: string; modes: WebViewportMatchRule['contentModes'] }[] = [];
+  const programs: { code: string; modes: WebViewportMatchRule['contentModes']; player: boolean }[] = [];
   for (const rule of rules) {
     const matches = rule.matches.map(pattern);
     for (const match of matches) {
       if (match.scheme !== 'https' || match.host === '*' || match.host.endsWith('.localhost')) throw Error('Expected a site hostname');
       hosts.add(match.host);
+    }
+    if (rule.playerAdapter !== undefined && (!playerSource || !rule.jsAssets?.includes(rule.playerAdapter))) {
+      throw Error('A site adapter requires the core player and a declared script');
     }
     const styles = await Promise.all((rule.cssAssets ?? []).map(read));
     const scripts = await Promise.all((rule.jsAssets ?? []).map(read));
@@ -37,17 +39,27 @@ export async function compileViewportPolicy(rules: readonly WebViewportMatchRule
       ' observer.observe(document, { childList: true });',
       '}',
     ].join('\n') : '';
-    const action = 'function(){\n' + css + '\n' + scripts.map(code =>
-      '(function(pluginLocale){\n' + code + '\n}).call(window,' + language + ');').join('\n') + '\n}';
-    programs.push({ modes: rule.contentModes, code: 'if (' + JSON.stringify(matches) + '.some(rule => matches(rule, address))) {'
+    const action = 'function(){\n' + css + '\n' + scripts.map((code, index) => {
+      const adapter = !!rule.playerAdapter && rule.jsAssets?.[index] === rule.playerAdapter;
+      return '(function(pluginLocale,pluginPlayer){\n' + code + '\n}).call(window,' + language +
+        (adapter ? ',getPlayer()' : '') + ');';
+    }).join('\n') + '\n}';
+    programs.push({ modes: rule.contentModes, player: !!rule.playerAdapter,
+      code: 'if (' + JSON.stringify(matches) + '.some(rule => matches(rule, address))) {'
       + (rule.runAt === 'document-end' ? 'document.addEventListener("DOMContentLoaded", ' + action + ', {once:true});'
         : '(' + action + ')();') + '}' });
   }
   if (!hosts.size) throw Error('Empty site policy');
-  const compile = (mode: Exclude<WebContentMode, 'auto'>) => '(function(matches){\n'
-    + 'if (window !== window.top || location.protocol !== "https:" || location.port) return;\n'
-    + 'const pluginPlayerMessages = ' + labels + ';\n'
-    + 'const address = new URL(location.href);\n' + programs.filter(item => !item.modes || item.modes.includes(mode)).map(item => item.code).join('\n') + '\n})(' + matchesPage.toString() + ');';
+  const compile = (mode: Exclude<WebContentMode, 'auto'>) => {
+    const active = programs.filter(item => !item.modes || item.modes.includes(mode));
+    const player = active.some(item => item.player)
+      ? 'let player; function getPlayer(){return player || (player = ' + playerSource +
+        '(' + language + ',' + JSON.stringify(playerMessages(locale)) + '));}\n' : '';
+    return '(function(matches){\n'
+      + 'if (window !== window.top || location.protocol !== "https:" || location.port) return;\n'
+      + player + 'const address = new URL(location.href);\n' + active.map(item => item.code).join('\n')
+      + '\n})(' + matchesPage.toString() + ');';
+  };
   const initialization = compile('desktop');
   const mobile = compile('mobile');
   const hybrid = compile('hybrid-watch');

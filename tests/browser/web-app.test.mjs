@@ -3445,6 +3445,7 @@ test('phone site toolbar hosts a single account-aware page without an address ba
 
 test('site controls keep the player, yield to an ad and perform a single seek on release under Trusted Types', { timeout: 50000 }, async t => {
   const { compileViewportPolicy } = await import('../../packages/host-core/src/web-viewport.ts');
+  const { sitePlayerSource } = await import('../../tools/viewport-player.mjs');
   const { portablePlugin } = await import('../../tools/portable-plugin.mjs');
   const work = await mkdtemp(join(tmpdir(), 'site-video-'));
   t.after(() => rm(work, { recursive: true, force: true }));
@@ -3465,7 +3466,8 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(4500);
     const program = await portablePlugin('packages/plugins/' + site + '/manifest.json');
-    const policy = await compileViewportPolicy(program.manifest.webMatches, async path => program.pageAssets.get(path).source);
+    const policy = await compileViewportPolicy(program.manifest.webMatches, async path => program.pageAssets.get(path).source,
+      undefined, 'en-US', sitePlayerSource);
     await page.addInitScript({ content: policy.initialization });
     await page.route('**/*', route => route.fulfill({ contentType: 'text/html',
       headers: { 'Content-Security-Policy': "require-trusted-types-for 'script'" },

@@ -1,4 +1,5 @@
-import { awaitItems, choices, displayed, installPlayer, list } from '../../host-core/osd/site-player.mjs';
+const { awaitItems, choices, displayed, installPlayer, list } = pluginPlayer;
+const selected = node => node.classList.contains('bpx-state-active');
 
 const interaction = '.bpx-player-dialog-wrap, .bpx-player-dialog-mask, .bpx-player-interactive-choice, ' +
   '.bpx-player-interactive-wrap .interact-choice, .bpx-player-ad-wrap, .bpx-player-ad-video, .bpx-player-paybar, ' +
@@ -41,10 +42,10 @@ installPlayer({
     return { target: input ?? target, selected: input ? input.checked : on != null ? on === 'true' :
       !target.matches('.off, .closed, .bpx-state-disabled, .bpx-state-off') };
   },
-  episodes: () => choices(list(document, parts)),
+  episodes: () => choices(list(document, parts), selected),
   native: (player, section) => player.querySelector(section === 'quality' ? settings : danmaku),
   async quality(player, active) {
-    const read = () => choices(list(player, quality));
+    const read = () => choices(list(player, quality), selected);
     const visible = read();
     if (visible.length) return visible;
     const button = player.querySelector(settings);

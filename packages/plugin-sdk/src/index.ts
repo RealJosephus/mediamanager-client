@@ -1331,6 +1331,8 @@ export interface WebViewportMatchRule {
   cssAssets?: readonly string[];
   /** Matched scripts receive pluginLocale as a lexical BCP 47 string, never a host or account object. */
   jsAssets?: readonly string[];
+  /** One declared script can register a site adapter with the document's core player. */
+  playerAdapter?: string;
   runAt?: 'document-start' | 'document-end';
 }
 
@@ -1789,6 +1791,10 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
         }
         if (rule.runAt !== undefined && rule.runAt !== 'document-start' && rule.runAt !== 'document-end') {
           errors.push(`Unsupported webMatches runAt: ${String(rule.runAt)}`);
+        }
+        if (rule.playerAdapter !== undefined && (typeof rule.playerAdapter !== 'string' ||
+            !Array.isArray(rule.jsAssets) || !rule.jsAssets.includes(rule.playerAdapter))) {
+          errors.push('webMatches playerAdapter must name a declared script in the same rule.');
         }
         for (const css of Array.isArray(rule.cssAssets) ? rule.cssAssets : rule.cssAssets !== undefined ? [null] : []) {
           if (typeof css !== 'string' || !isSafeRelativePath(css) || !CSS_ASSET_EXT.test(css)

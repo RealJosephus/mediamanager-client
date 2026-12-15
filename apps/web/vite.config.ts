@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import tailwind from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 import { rendererSource } from './viewport-renderer.mjs';
+import { sitePlayerSource } from '../../tools/viewport-player.mjs';
 import { feedbackStyles } from '@mediamanager/host-core/player-feedback';
 import { attachEngine, enginePath, offlineEngineFiles } from './engine-assets.mjs';
 import { videoPluginAssets } from './mask-assets.mjs';
@@ -64,7 +65,7 @@ export default defineConfig({
   }] },
   build: { license: { fileName: 'THIRD-PARTY-NOTICES.md' } },
   define: { __MM_ENGINE_PATH__: JSON.stringify(enginePath), __MM_PROGRAMS__: JSON.stringify(index),
-    __MM_FRAME_RENDERER__: JSON.stringify(rendererSource) },
+    __MM_SITE_PLAYER__: JSON.stringify(sitePlayerSource), __MM_FRAME_RENDERER__: JSON.stringify(rendererSource) },
   server: {
     headers: {
       'Cross-Origin-Resource-Policy': 'same-origin',

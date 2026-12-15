@@ -21,7 +21,8 @@
     {
       "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
       "cssAssets": ["player.css"],
-      "jsAssets": ["player.mjs"]
+      "jsAssets": ["player.mjs"],
+      "playerAdapter": "player.mjs"
     }
   ]
 }

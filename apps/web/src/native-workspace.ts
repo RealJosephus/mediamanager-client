@@ -16,6 +16,8 @@ import { discoverWorkspaces } from './plugin-loader';
 import { providerChannel } from './provider-channel';
 import type { WorkspaceStart } from './workspace-worker';
 
+declare const __MM_SITE_PLAYER__: string;
+
 function load(file: string): WorkspacePlugin['openWorkspace'] {
   return async (values, context) => {
     context.signal?.throwIfAborted();
@@ -150,7 +152,8 @@ export async function nativeWorkspaces(host: LibraryHost) {
         signal.throwIfAborted();
         const locale = resolvedUiLocale();
         const viewportPolicy = item.manifest.webMatches && await (await import('@mediamanager/host-core/web-viewport'))
-          .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name), item.manifest.authProbe, locale);
+          .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name),
+            item.manifest.authProbe, locale, __MM_SITE_PLAYER__);
         const video = stage && capabilities?.documentScripts && (await import('./viewport-frames')).viewportFrames(stage.exchange, signal, capabilities.webHeadset);
         signal.throwIfAborted();
         const media = stage && video ? viewportMedia(stage.exchange) : undefined;
