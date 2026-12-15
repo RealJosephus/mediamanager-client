@@ -42,7 +42,7 @@ for (const renewal of [false, true]) test(renewal
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -88,6 +88,7 @@ for (const renewal of [false, true]) test(renewal
         const r = args.request, url = new URL(r.url), path = url.pathname.slice('/media/'.length);
         if (url.origin !== location.origin || !url.pathname.startsWith('/media/')) throw Error('Unowned request');
         const reply = (data, status = 200) => ({ status, body: JSON.stringify(data), headers: [], redirected: false });
+        if (path === 'System/Info/Public') return reply({ ProductName: 'MediaManager' });
         if (path === 'Users/AuthenticateByName') return reply({ User: { Id: user, Name: 'Viewer' }, AccessToken: token });
         if (r.method === 'HEAD') return { status: 200, body: null, headers: [['x-stream-strip-mode', 'server']], redirected: false };
         if (!new Headers(r.headers).get('authorization')?.includes('Token="' + token + '"')) throw Error('Missing source authorization');

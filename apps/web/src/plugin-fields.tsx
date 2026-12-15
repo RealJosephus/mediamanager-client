@@ -1,5 +1,6 @@
 import { message as localText } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
+import { useEffect, useId, useState } from 'react';
 import { SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
 import { Icon } from './icon';
@@ -88,6 +89,26 @@ const rangeControls: FieldControls = {
   },
 };
 
-export function PluginFields({ ranges, ...props }: SchemaFieldsProps & { ranges?: boolean }) {
-  return <SchemaFields controls={ranges ? rangeControls : controls} {...props} />;
+const loginControls: FieldControls = {
+  ...controls,
+  Input(props) {
+    const t = useMessages(), id = useId(), [visible, reveal] = useState(false);
+    useEffect(() => { if (props.disabled) reveal(false); }, [props.disabled]);
+    if (props.field?.autocomplete !== 'current-password') return <controls.Input {...props} />;
+    const action = t(visible ? 'library:hidePassword' : 'library:showPassword');
+    return <div className="login-secret">
+      <label htmlFor={id}>{props.label}</label>
+      <input id={id} type={visible && !props.disabled ? 'text' : 'password'} required={props.field.required}
+        autoComplete="current-password" autoCapitalize="none" spellCheck={false} disabled={props.disabled}
+        value={props.value} onChange={event => props.change(event.currentTarget.value)} />
+      <button type="button" disabled={props.disabled} title={action} aria-controls={id}
+        onMouseDown={event => event.preventDefault()} onClick={() => reveal(!visible)}>
+        <Icon name={visible ? 'eye-off' : 'eye'} size={18} /><span className="sr-only">{action}</span>
+      </button>
+    </div>;
+  },
+};
+
+export function PluginFields({ ranges, login, ...props }: SchemaFieldsProps & { ranges?: boolean; login?: boolean }) {
+  return <SchemaFields controls={login ? loginControls : ranges ? rangeControls : controls} {...props} />;
 }

@@ -348,6 +348,7 @@ function BentoTileGrid({ items }: { readonly items: readonly BentoItem[] }) {
           } as CSSProperties}
         >
           <button type="button" className="mm-tile mm-bento-tile" aria-expanded={item.expanded}
+            aria-label={item.key === 'connect' ? item.title : undefined} aria-description={item.key === 'connect' ? item.subtitle : undefined}
             title={[item.title, item.subtitle].filter(Boolean).join(' · ')} onClick={item.onClick}>
             <span className="tile-icon-box">{item.rank ? <bdi dir="ltr" className="source-number">{item.rank}</bdi> : <Icon name={item.icon} size={18} />}</span>
             <span className="mm-bento-copy">
@@ -364,6 +365,7 @@ function BentoTileGrid({ items }: { readonly items: readonly BentoItem[] }) {
 
 export function StartHubView({
   connected,
+  products,
   localItems,
   busy,
   slots,
@@ -382,6 +384,7 @@ export function StartHubView({
   onOpenDownloads,
 }: {
   readonly connected: boolean;
+  readonly products?: string[];
   readonly localItems?: readonly LocalSearchItem[];
   readonly busy: boolean;
   readonly slots: readonly ConnectionSlot[];
@@ -451,10 +454,7 @@ export function StartHubView({
 
   const sourceTiles: BentoItem[] = [];
   if (!connected) {
-    sourceTiles.push({ key: 'connect', icon: 'library', title: t('library:library'), onClick: onConnect });
-    if (onTogglePlugins) sourceTiles.push({
-      key: 'plugins', icon: 'layers', title: t('library:managePlugins'), expanded: !!pluginsPanel, onClick: onTogglePlugins,
-    });
+    sourceTiles.push({ key: 'connect', icon: 'server', title: t('library:library'), subtitle: products?.join(' · '), onClick: onConnect });
   } else {
     if (catalogSlots.length > 1) {
       sourceTiles.push({
@@ -520,6 +520,11 @@ export function StartHubView({
         <section className="mm-start-section">
           <div className="mm-start-section-head">
             <h2>{t(connected ? 'home:contentSources' : 'library:connect')}</h2>
+            {!connected && onTogglePlugins && <div className="mm-start-actions">
+              <button type="button" className="secondary" aria-expanded={!!pluginsPanel} onClick={onTogglePlugins}>
+                <Icon name="layers" size={16} />{t('library:managePlugins')}<Icon name={pluginsPanel ? 'up' : 'down'} size={15} />
+              </button>
+            </div>}
             {connected && (
               <div className="mm-start-actions">
                 <button type="button" className="secondary" onClick={onConnect}>

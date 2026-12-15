@@ -1,5 +1,5 @@
 import { accountChoices, sourceLabels } from '@mediamanager/app-state/accounts';
-import { schemaError } from '@mediamanager/app-state/schema-fields';
+import { ServerLogin } from './server-login';
 import { pluginLabel } from '@mediamanager/i18n';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
@@ -20,11 +20,9 @@ import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state
 import { formatPlaybackTime, preferredTracks, type MessageKey } from '@mediamanager/i18n';
 import { useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
-import { pluginInputValues } from '@mediamanager/plugin-sdk';
-import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  createDeviceId, openLibrarySource,
+  type ConnectSlotRequest, openLibrarySource,
   type ConnectionSlot, type LibraryBook, type LibraryEpisode, type LibraryMovie, type LibraryNextUpPage, type LibraryPage,
   type LibrarySeries, type LibrarySeriesPage, type MergedBrowseResult, type MergedCatalogEntry,
   type RegisteredSourcePluginInfo, type WatchSyncDestination,
@@ -117,16 +115,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const videoPrefs = useVideoPreferences(source.current, false);
   const locale = locales.uiLocale;
   const release = useRef<((continueEpisode?: boolean) => Promise<boolean>) | null>(null);
-  const pendingDeviceId = useRef<string | undefined>(undefined);
   const deviceSignIn = useDeviceSignIn();
 
   const [installedSources, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const plugins = useMemo(() => installedSources.map(plugin => ({ ...plugin, name: pluginLabel(plugin) })),
     [installedSources, locales.resolvedLanguage]);
-  const [selectedPluginId, setSelectedPluginId] = useState<string>('');
-  const [fieldValues, setFieldValues] = useState<PluginFieldValues>({});
-  const [fieldError, setFieldError] = useState<string>();
-  const [sourceLabel, setSourceLabel] = useState('');
   const [pluginsPanelOpen, setPluginsPanelOpen] = useState(false);
   const [disablePlugin, setDisablePlugin] = useState<RegisteredSourcePluginInfo>();
 
@@ -138,7 +131,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [locks, setLocks] = useState<Pick<ConnectionOverview, 'locked' | 'protectedSlots'>>({});
   const [renewing, setRenewing] = useState<ProfileRenewal>();
-  const loginForm = useRef<HTMLFormElement>(null);
   const [notice, setNotice] = useState('');
   const [showForm, setShowForm] = useState(!!connectOnEntry || !quickStart);
   const [revision, setRevision] = useState(0);
@@ -191,7 +183,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const listHeading = useRef<HTMLHeadingElement>(null);
 
   const enabledPlugins = plugins.filter(plugin => plugin.enabled);
-  const selectedPlugin = enabledPlugins.find(plugin => plugin.id === selectedPluginId) ?? enabledPlugins[0];
   const connected = slots.length > 0;
   const keepLibrary = foreground || connected || standaloneSearch;
   const canSearchHere = !connected && !showForm && !busy &&
@@ -322,11 +313,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         hadConnections = saved.slots.length > 0;
         loaded = true;
         setPlugins(list);
-        const initial = list.find(plugin => plugin.enabled);
-        if (firstLoad && initial) {
-          setSelectedPluginId(initial.id);
-          setFieldValues(defaultValuesForSchema(initial.uiSchema));
-        }
         applyOverview(saved);
         if (restore) { returnHome(); setRevision(value => value + 1); }
         if (!saved.slots.some(slot => slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('music'))) setMusicOpen(false);
@@ -466,43 +452,17 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     else if (selected.current) (selected.current.isConnected ? selected.current : listHeading.current)?.focus();
   }, [movie?.id, movie?.slotId, metadataOnlyItem, showId, series?.slotId, book]);
 
-  function selectPlugin(nextId: string) {
-    setFieldError(undefined);
-    pendingDeviceId.current = undefined;
-    setSelectedPluginId(nextId);
-    const plugin = plugins.find(item => item.id === nextId);
-    setFieldValues(defaultValuesForSchema(plugin?.uiSchema));
-    setSourceLabel('');
-  }
-
   function reauthenticate(slot: ProfileRenewal) {
-    const plugin = plugins.find(item => item.id === slot.pluginId);
-    if (!plugin) return;
+    if (!enabledPlugins.some(item => item.id === slot.pluginId)) return;
     setError(undefined);
-    setFieldError(undefined);
-    setSelectedPluginId(plugin.id);
-    pendingDeviceId.current = slot.deviceId;
-    setFieldValues({ ...defaultValuesForSchema(plugin.uiSchema),
-      ...slot.address && { address: slot.address }, ...slot.username && { username: slot.username },
-      ...slot.isApiKeyAdmin && { loginMethod: 'api-key' } });
     setRenewing(slot);
-    setSourcesOpen(true); setAddingSource(true);
+    setAddingSource(true);
   }
-
-  useLayoutEffect(() => {
-    const form = loginForm.current;
-    if (!renewing || !form?.closest('dialog[open]')) return;
-    // A selector list would pick a prefilled address ahead of the credential.
-    const password = form.querySelector<HTMLInputElement>('input[type=password]:enabled');
-    (password ?? form.querySelector<HTMLInputElement>('input:enabled'))?.focus();
-  }, [renewing, sourcesOpen, addingSource]);
 
   function resetForm() {
     setRenewing(undefined);
-    setFieldError(undefined);
-    pendingDeviceId.current = undefined;
-    setFieldValues(defaultValuesForSchema(selectedPlugin?.uiSchema));
-    setSourceLabel('');
+    setPluginsPanelOpen(false);
+    setError(undefined);
   }
 
   function reset() {
@@ -511,7 +471,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setLiveOpen(false);
     setSlots([]); setLocks({}); setActiveSlotId(undefined); setMergedMode(false); setAddingSource(false); setSourcesOpen(false);
     setStartHubOpen(false);
-    setShowForm(true); setUnavailable([]); setPreferredSlotId(undefined); setNotice('');
+    setShowForm(!quickStart); setUnavailable([]); setPreferredSlotId(undefined); setNotice('');
     setSection('home'); setPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined); setMergedPage(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
     setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined); setMovie(undefined);
@@ -559,27 +519,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       applyOverview(slotList);
       returnHome();
       if (connected && !slotList.slots.length) reset();
-      const nextEnabled = nextList.filter(item => item.enabled);
-      if (!nextEnabled.some(item => item.id === selectedPluginId)) {
-        const fallback = nextEnabled[0];
-        setSelectedPluginId(fallback?.id ?? '');
-        setFieldValues(defaultValuesForSchema(fallback?.uiSchema));
-      }
     });
   }
 
-  function connectSource(withCode = false) {
-    if (!selectedPlugin) return;
-    const issue = withCode ? undefined : schemaError(selectedPlugin.uiSchema, fieldValues);
-    setFieldError(issue);
-    if (issue) return;
+  function connectSource(request: ConnectSlotRequest, withCode: boolean) {
     void run(async active => {
-      const request = {
-        pluginId: selectedPlugin.id, reauthenticateSlotId: renewing?.slotId,
-        values: pluginInputValues(selectedPlugin.uiSchema, fieldValues, false),
-        deviceId: pendingDeviceId.current ??= createDeviceId(),
-        serverName: renewing ? undefined : sourceLabel.trim() || undefined,
-      };
       const created = withCode ? await deviceSignIn.connect({
         beginDeviceSignIn: input => active.call('beginDeviceSignIn', input),
         pollDeviceSignIn: id => active.call('pollDeviceSignIn', id),
@@ -596,6 +540,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       if (!result) return;
       const { created, list } = result;
       resetForm();
+      setShowForm(false);
+      setStartHubOpen(false);
       setAddingSource(false);
       setSourcesOpen(created.isApiKeyAdmin);
       applyOverview(list);
@@ -983,12 +929,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   useBackAction('library', !foreground ? undefined : standaloneSearch ? () => setStandaloneSearch(false)
     : connected && startHubOpen ? () => setStartHubOpen(false)
     : connected && (hasPlayableSlot || standaloneDiscovery) && section !== 'home' ? returnHome
-    : !connected && (pluginsPanelOpen || showForm && quickStart) ? () => {
-      if (pluginsPanelOpen) setPluginsPanelOpen(false);
-      else if (!busy) { setShowForm(false); resetForm(); }
-    } : undefined);
+    : !connected && pluginsPanelOpen ? () => setPluginsPanelOpen(false) : undefined);
   useBackAction('confirmation', foreground && challenge ? () => deviceSignIn.cancel() : undefined);
-  const connectForm = challenge ? <section className="server-login" aria-label={t('library:deviceSignIn')}>
+  const codePanel = challenge && <section className="server-login" aria-label={t('library:deviceSignIn')}>
     <div className="mm-connect-qr-card">
       {deviceSignIn.image && challenge.qrUrl && (
         <img alt={t('library:deviceSignInQrAlt')} width="196" height="196" style={{ maxWidth: '100%', height: 'auto' }}
@@ -1005,33 +948,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </div>
     </div>
     <button type="button" className="secondary" autoFocus onClick={deviceSignIn.cancel}>{t('common:cancel')}</button>
-  </section> : !enabledPlugins.length ? <div>
+  </section>;
+  const connectForm = !enabledPlugins.length ? <div>
     <p>{t('library:noEnabledPlugins')}</p>
     {!pluginsPanelOpen && plugins.map(plugin => <button key={plugin.id} type="button" className="secondary"
       disabled={busy} onClick={() => togglePlugin(plugin.id, true)}>{plugin.name}</button>)}
-  </div> : <form ref={loginForm} className="server-login" onSubmit={event => {
-    event.preventDefault(); connectSource();
-  }}>
-    <ChoiceMenu<string> label={t('library:sourcePlugin')} value={selectedPlugin?.id} disabled={busy || !!renewing}
-      choices={enabledPlugins.map(plugin => ({
-        value: plugin.id,
-        label: plugin.playable ? plugin.name : `${plugin.name} · ${t('library:metadataOnlyBadge')}`,
-      }))}
-      onChange={selectPlugin} />
-    {selectedPlugin?.uiSchema && <PluginFields key={selectedPlugin.id} schema={selectedPlugin.uiSchema} locale={locale} scope={selectedPlugin.id}
-      values={fieldValues} change={(id, value) => { setFieldError(undefined); setFieldValues(prev => ({ ...prev, [id]: value })); }} busy={busy} />}
-    {fieldError && <p role="alert">{fieldError}</p>}
-    {renewing && <p dir="auto">{[renewing.serverName, renewing.username].filter(Boolean).join(' · ')}</p>}
-    {!renewing && <label>{t('library:sourceLabel')}<input dir="auto" autoComplete="off" disabled={busy}
-      value={sourceLabel} onChange={event => setSourceLabel(event.target.value)} /></label>}
-    <div className="library-detail-actions">
-      <button className="primary" disabled={busy}>{renewing ? t('home:reconnect') : connected ? t('library:addSource') : t('library:signIn')}</button>
-      {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && selectedPlugin?.capabilities.includes('deviceSignIn') && <button type="button" className="secondary" disabled={busy}
-        onClick={() => connectSource(true)}>{t('library:deviceSignIn')}</button>}
-      {connected && <button type="button" className="secondary" disabled={busy}
-        onClick={() => { setAddingSource(false); resetForm(); }}>{t('library:cancelAddSource')}</button>}
-    </div>
-  </form>;
+  </div> : <ServerLogin key={JSON.stringify([renewing?.slotId, enabledPlugins.map(p => p.id)])}
+    plugins={enabledPlugins} locale={locale} renewing={renewing} connected={connected} busy={busy} challenge={codePanel}
+    error={error && t(error)} clearError={() => setError(undefined)}
+    allowCode={!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId))}
+    detect={url => source.current!.call('detectSource', url)} connect={connectSource} />;
 
   if (!keepLibrary) return null;
   if (!restored || !error && (!theme.loaded || !localePrefs.uiLocale.loaded)) {
@@ -1260,7 +1186,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     onStartHub: () => { if (detail) returnHome(); setStartHubOpen(true); },
     onLocalMedia: files,
     onSelectScope: selectCapsuleScope,
-    onAddSource: () => { setStartHubOpen(false); resetForm(); setAddingSource(true); setSourcesOpen(true); },
+    onAddSource: () => { resetForm(); setAddingSource(true); },
     onOpenSettings: () => { setSourcesOpen(true); setAddingSource(false); resetForm(); },
   };
   function showStart() {
@@ -1271,10 +1197,19 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     resetForm();
     window.scrollTo(0, 0);
   }
-  const atStart = !showForm && !standaloneSearch;
+  const atStart = !standaloneSearch;
+  const connecting = connected ? addingSource : showForm;
+  const connectionTitle = t(renewing ? 'home:reconnect' : connected ? 'library:addSource' : 'library:connect');
+  function closeConnection() {
+    if (challenge) { deviceSignIn.cancel(); return; }
+    if (busy) return;
+    if (pluginsPanelOpen) { setPluginsPanelOpen(false); return; }
+    setShowForm(false); setAddingSource(false); resetForm();
+  }
   const configure = source.current ? () => setSourcesOpen(true) : undefined;
   return withMusic(<section className={'server-library' + (connected && !covered ? ' catalog-shell' : !connected ? ' start-shell' : '')} aria-busy={busy}>
-    {!connected && <div className={atStart ? 'mm-start-hub' : 'mm-start-page'}>
+    {!connected && <div className={atStart ? 'mm-start-hub' : 'mm-start-page'}
+      aria-hidden={connecting || sourcesOpen || undefined} inert={connecting || sourcesOpen}>
       <header className="mm-topbar start-bar">
         <BrandScopeCapsule scopeLabel={t('home:start')} inStartHub={atStart} onStartHub={showStart}
           onLocalMedia={files} onOpenSettings={configure} onAddSource={!busy && atStart ? () => setShowForm(true) : undefined} />
@@ -1287,7 +1222,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             <Icon name="search" size={17} /><span>{t('library:search')}</span></button>}
         </nav>
         <div className="mm-topbar-end">
-          {!busy && spaces}
+          {spaces}
           {configure && <button className="mm-pill-btn mm-pill-btn--icon" disabled={busy} onClick={configure}
             aria-label={t('home:settings')} title={t('home:settings')}><Icon name="settings" size={19} /></button>}
         </div>
@@ -1296,30 +1231,22 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <CatalogScreen route={{ type: 'search' }} home={home} pinned={false} foreground={foreground}
           back={() => setStandaloneSearch(false)} actions={{ localItems, source: source.current, openCard, busy,
             merged: false, refresh: home.refresh, sourceName: home.sourceName }} />
-      : !showForm ? <>
+      : <>
         <StartHubView
           connected={false}
+          products={enabledPlugins.flatMap(plugin => plugin.serverProduct ? [plugin.serverProduct] : [])}
           localItems={localItems}
-          busy={busy}
+          busy={busy && !connecting}
           slots={slots}
           preferredSlotId={preferredSlotId}
           fallbackQuickStart={quickStart}
-          pluginsPanel={pluginsPanelOpen ? pluginTogglePanel : undefined}
-          onConnect={() => setShowForm(true)}
+          pluginsPanel={!connecting && pluginsPanelOpen ? pluginTogglePanel : undefined}
+          onConnect={() => { resetForm(); setShowForm(true); }}
           onTogglePlugins={() => setPluginsPanelOpen(open => !open)}
           onSelectScope={selectCapsuleScope}
           onLocalMedia={files}
         />
-        {busy && <HomeSkeleton />}
-      </> : <div className="mm-connect-wizard">
-        <div className="library-heading">
-          <h1>{t('library:connect')}</h1>
-          <button type="button" className="secondary" disabled={busy} aria-expanded={pluginsPanelOpen}
-            onClick={() => setPluginsPanelOpen(open => !open)}>{t('library:managePlugins')}</button>
-        </div>
-        {pluginsPanelOpen && pluginTogglePanel}
-        {connectForm}
-      </div>}
+      </>}
     </div>}
     {connected && <>
       {source.current && <div inert={detail} aria-hidden={detail || undefined}>
@@ -1341,8 +1268,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                   busy={busy}
                   slots={slots}
                   preferredSlotId={preferredSlotId}
-                  onConnect={() => { setStartHubOpen(false); resetForm(); setAddingSource(true); setSourcesOpen(true); }}
-                  onOpenSettings={() => { setStartHubOpen(false); setSourcesOpen(true); setAddingSource(false); resetForm(); }}
+                  onConnect={capsuleProps.onAddSource!}
+                  onOpenSettings={capsuleProps.onOpenSettings}
                   onSelectScope={selectCapsuleScope}
                   onLocalMedia={files}
                   onOpenMusic={musicSlots.length ? () => { setStartHubOpen(false); setMusicOpen(true); } : undefined}
@@ -1555,15 +1482,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         profile={profile}
         groupSlots={groupSlots}
         busy={busy}
-        error={error}
-        addingSource={addingSource}
-        connectForm={connectForm}
+        error={connecting ? undefined : error}
         playback={playback}
         onClose={() => { setSourcesOpen(false); setAddingSource(false); resetForm(); }}
         onStartAddSource={() => {
           resetForm();
           if (connected) setAddingSource(true);
-          else { setSourcesOpen(false); setShowForm(true); }
+          else setShowForm(true);
         }}
         onSignOut={() => void run(async active => { await release.current?.(); await active.call('signOut'); }, reset)}
         onChangeScope={changeScope}
@@ -1581,7 +1506,24 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         onTogglePlugin={togglePlugin}
       />
     )}
-    {busy && !detail && <p role="status">{t('library:loading')}</p>}
-    {error && !detail && !sourcesOpen && <p role="alert" className="error">{t(error)}</p>}
+    {!covered && connecting && <Modal title={connectionTitle} hideTitle className="mm-connect-wizard"
+      dismissOnBackdrop onCancel={closeConnection}>
+      <header className="library-heading">
+        <h2>{connectionTitle}</h2>
+        {!connected && !challenge && <button type="button" className="secondary" disabled={busy} aria-expanded={pluginsPanelOpen}
+          onClick={() => setPluginsPanelOpen(open => !open)}>{t('library:managePlugins')}</button>}
+        <button type="button" className="login-back" disabled={busy && !challenge} onClick={closeConnection}
+          aria-label={t(pluginsPanelOpen || challenge ? 'library:musicBack' : 'common:close')}>
+          <Icon name={pluginsPanelOpen || challenge ? 'back' : 'close'} size={19} />
+        </button>
+      </header>
+      <div className="connection-body">
+        {pluginsPanelOpen && pluginTogglePanel}
+        {connectForm}
+        {!enabledPlugins.length && error && <p role="alert">{t(error)}</p>}
+      </div>
+    </Modal>}
+    {busy && !detail && !connecting && <p role="status">{t('library:loading')}</p>}
+    {error && !detail && !sourcesOpen && !connecting && <p role="alert" className="error">{t(error)}</p>}
   </section>);
 }

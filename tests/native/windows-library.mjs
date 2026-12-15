@@ -43,6 +43,7 @@ const api = createServer(async (req, res) => {
   const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   if (!url.pathname.startsWith('/library/')) return json(404, {});
   if (music.respond(path, url.searchParams, req, res, body)) return;
+  if (path === 'System/Info/Public') return json(200, { ProductName: 'MediaManager' });
   if (path === 'Users/AuthenticateByName' && body?.Username === 'Native tester' && body.Pw === 'test-passphrase') {
     return json(200, { User: { Id: userId, Name: 'Native tester', Policy: { IsAdministrator: true } }, AccessToken: token, ServerId: 'native-fixture' });
   }
@@ -263,10 +264,17 @@ async function launch(localFile) {
     ]);
     await page.locator('.native-stage .danmaku-overlay[data-renderer="libmpv"]').waitFor();
     assert.equal(await canvas.count(), 0);
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('seek', { seconds: 1 }));
+    await canvas.waitFor();
+    assert.ok(await canvas.evaluate(node => {
+      const pixels = node.getContext('2d').getImageData(0, 0, node.width, node.height).data;
+      return pixels.some((red, i) => i % 4 === 0 && red > 170 && pixels[i + 1] < 60 && pixels[i + 2] < 60);
+    }), 'Paused with controls visible, the unmasked comment is drawn on the canvas');
     await Promise.all([
       accepted('scene', message => message.cues.some(cue => cue.text === 'Native comment' && cue.color === 0xff0000)),
-      page.evaluate(() => window.__TAURI_INTERNALS__.invoke('seek', { seconds: 1 })),
+      page.evaluate(() => window.__TAURI_INTERNALS__.invoke('set_paused', { paused: false })),
     ]);
+    await canvas.waitFor({ state: 'detached' });
     await Promise.all([accepted('clear'), mask.click()]);
     await canvas.waitFor();
     console.log('The packaged WebView2 player selected the native mask, sent timed comments after a seek and restored its canvas.');

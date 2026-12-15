@@ -22,6 +22,7 @@ for (const engine of [chromium, webkit]) {
       if (!url.pathname.startsWith('/photo-server/')) return serve(request, response);
       const path = url.pathname.substring('/photo-server/'.length);
       const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+      if (path === 'System/Info/Public') return json(200, { ProductName: 'MediaManager' });
       if (path === 'Users/AuthenticateByName') return json(200, { User: { Id: ids.user, Name: 'Gallery viewer' }, AccessToken: token, ServerId: 'photo-fixture' });
       const image = /^Items\/([0-9]+)\/Images\/Primary$/.exec(path);
       if (image && url.searchParams.get('ApiKey') === token && [ids.album, ids.sunrise, ids.yard, ids.lake].includes(image[1])) {
@@ -56,7 +57,7 @@ for (const engine of [chromium, webkit]) {
     const origin = `http://127.0.0.1:${app.address().port}`;
     const browser = await engine.launch();
     t.after(() => browser.close());
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: 'en-US' });
     await page.goto(origin);
     await page.getByRole('button', { name: 'Media library' }).click();
     await page.getByLabel('Server URL').fill(`${origin}/photo-server`);

@@ -63,6 +63,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           const url = new URL(req.url, 'http://localhost'), route = url.pathname;
           const json = (body, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
           const empty = () => res.writeHead(204).end();
+          if (route === '/System/Info/Public') return json({ ProductName: 'MediaManager' });
           if (route === '/Users/AuthenticateByName') return json({ ServerId: 'film-server', AccessToken: token,
             User: { Id: user, Name: 'Alice', Policy: { SyncPlayAccess: 'CreateAndJoinGroups' } } });
           if (route === '/Videos/' + item + '/stream' && url.searchParams.get('ApiKey') === token) {
@@ -105,7 +106,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await server.listen();
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
   browser = await chromium.launch();
-  const context = await browser.newContext();
+  const context = await browser.newContext({ locale: 'en-US' });
   const open = async () => {
     const page = await context.newPage();
     page.on('pageerror', reason => t.diagnostic(reason.message));

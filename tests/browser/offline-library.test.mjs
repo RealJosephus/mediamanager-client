@@ -49,6 +49,7 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
       return res.writeHead(204).end();
     }
     const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/sub/System/Ping') return json('MediaManager');
     if (path === '/sub/Users/AuthenticateByName') return json({ AccessToken: 'offline-fixture-token',
       User: { Id: user, Name: 'Viewer', Policy: { EnableContentDownloading: true, SyncPlayAccess: 'None' } }, ServerId: 'offline-fixture' });
     if (!req.headers.authorization?.includes('Token="offline-fixture-token"')) return res.writeHead(401).end();
@@ -86,7 +87,7 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const context = await browser.newContext();
+  const context = await browser.newContext({ locale: 'en-US' });
   await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort());
   const button = (page, name) => page.getByRole('button', { name, exact: true });
   async function library() {

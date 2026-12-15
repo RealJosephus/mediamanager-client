@@ -1,4 +1,10 @@
 {
+  "autoDetect": "自動識別",
+  "detecting": "正在識別…",
+  "unrecognizedServer": "無法識別伺服器，請檢查網址或手動選擇來源。",
+  "moreOptions": "更多選項",
+  "showPassword": "顯示密碼",
+  "hidePassword": "隱藏密碼",
   "cast": "在其他裝置上播放",
   "castError": "無法發送請求。請檢查裝置後重試。",
   "castHelp": "請在電視上打開“來源”，為同一帳戶選擇“在此電視上接收”。",

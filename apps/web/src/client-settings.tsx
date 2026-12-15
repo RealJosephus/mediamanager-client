@@ -96,8 +96,6 @@ export function ClientSettingsModal({
   groupSlots,
   busy,
   error,
-  addingSource,
-  connectForm,
   playback,
   initialTab = 'sources',
   onClose,
@@ -130,8 +128,6 @@ export function ClientSettingsModal({
   readonly groupSlots: readonly ConnectionSlot[];
   readonly busy: boolean;
   readonly error?: LibraryMessage;
-  readonly addingSource: boolean;
-  readonly connectForm: ReactNode;
   readonly playback?: LibraryPlaybackBackend;
   readonly initialTab?: SettingsTabId;
   onClose(): void;
@@ -156,7 +152,7 @@ export function ClientSettingsModal({
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
-  }, [tab, addingSource]);
+  }, [tab]);
   useLayoutEffect(() => {
     const narrow = matchMedia('(max-width: 759px)');
     const resize = () => { if (!narrow.matches) setChoosing(false); };
@@ -166,9 +162,6 @@ export function ClientSettingsModal({
   const hero = usePreference(source, 'hero_enabled', 'false');
   const danmaku = useDanmakuPreference(source);
   const videoPrefs = useVideoPreferences(source, false);
-  useEffect(() => {
-    if (addingSource) setTab('sources');
-  }, [addingSource]);
   const { motion } = useDevicePreferences();
   const searchScope = useSearchScope(source, slots, true, tab === 'sources', shell.workspaces);
   const [groupDraft, setGroupDraft] = useState<SearchGroup>();
@@ -270,8 +263,8 @@ export function ClientSettingsModal({
           <span>{activeTabObj.headTitle}</span><Icon name="down" size={16} />
         </button>
         <button type="button" className="mm-settings-back" disabled={busy} onClick={onClose}
-          aria-label={t('library:musicBack')} title={t('library:musicBack')}>
-          <Icon name="back" size={20} /><span>{t('library:musicBack')}</span>
+          aria-label={t('common:close')} title={t('common:close')}>
+          <Icon name="close" size={20} />
         </button>
       </header>
       <div className="mm-settings-sheet">
@@ -285,7 +278,7 @@ export function ClientSettingsModal({
                 <div className="mm-settings-card-head">
                   <h4>{t('library:sources')}</h4>
                   <div className="mm-source-actions">
-                    <button type="button" className="primary" disabled={busy} onClick={onStartAddSource}>
+                    <button type="button" className="primary" aria-haspopup="dialog" disabled={busy} onClick={onStartAddSource}>
                       <Icon name="plus" size={16} />{t('library:addSource')}
                     </button>
                   </div>
@@ -303,8 +296,6 @@ export function ClientSettingsModal({
                     onChange={onChangeScope}
                   />
                 )}
-
-                {addingSource && connectForm}
 
                 {groupSlots.length > 0 && (
                   <div className="mm-source-actions">

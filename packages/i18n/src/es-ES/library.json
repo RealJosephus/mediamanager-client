@@ -1,4 +1,10 @@
 {
+  "autoDetect": "Detectar automáticamente",
+  "detecting": "Identificando…",
+  "unrecognizedServer": "No se pudo identificar el servidor. Comprueba la URL o elige la fuente manualmente.",
+  "moreOptions": "Más opciones",
+  "showPassword": "Mostrar contraseña",
+  "hidePassword": "Ocultar contraseña",
   "cast": "Reproducir en otro dispositivo",
   "castError": "No se pudo enviar la solicitud. Comprueba el dispositivo e inténtalo de nuevo.",
   "castHelp": "Abre Fuentes en el televisor y elige «Recibir en este televisor» en la misma cuenta.",

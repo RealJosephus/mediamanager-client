@@ -45,6 +45,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     for await (const part of request) parts.push(part);
     const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
     const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/media/System/Info/Public') return json(200, { ProductName: 'MediaManager' });
     if (path === '/media/Users/AuthenticateByName') return json(200, { User: { Id: userId, Name: 'Reader' }, AccessToken: token });
     const fileRoute = /^\/media\/Items\/([0-9]+)\/File$/.exec(path);
     const detailRoute = new RegExp('^/media/Users/' + userId + '/Items/([0-9]+)$').exec(path);
@@ -94,7 +95,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   const origin = 'http://127.0.0.1:' + server.address().port;
   const browser = await engine.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   page.setDefaultTimeout(15000);
   page.on('pageerror', error => t.diagnostic(error.stack));
   page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
@@ -330,7 +331,7 @@ test('local books use the same six decoders and restore a file position after a 
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 844 } });
   page.on('pageerror', error => t.diagnostic(error.stack));
   page.setDefaultTimeout(15000);
   await page.goto('http://127.0.0.1:' + server.address().port);

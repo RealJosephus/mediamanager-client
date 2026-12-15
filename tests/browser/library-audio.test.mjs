@@ -89,6 +89,7 @@ for (const split of [false, true]) test(split
     }
     if (!path.startsWith('/source/')) return app(req, res);
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/source/System/Info/Public') return json(200, { ProductName: 'MediaManager' });
     if (path === '/source/Users/AuthenticateByName') return json(200, { User: { Id: user, Policy: { EnableMediaPlayback: true } }, AccessToken: token });
     if (!req.headers.authorization?.includes(token) && url.searchParams.get('ApiKey') !== token) return json(403, {});
     if (path === '/source/Users/' + user + '/Items') return json(200, { Items: [movie], TotalRecordCount: 1 });
@@ -127,7 +128,7 @@ for (const split of [false, true]) test(split
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   const origin = 'http://127.0.0.1:' + server.address().port;
   await page.goto(origin);
   await page.getByRole('button', { name: 'Media library' }).click();

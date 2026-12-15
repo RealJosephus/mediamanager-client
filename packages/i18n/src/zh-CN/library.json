@@ -1,4 +1,10 @@
 {
+  "autoDetect": "自动识别",
+  "detecting": "正在识别…",
+  "unrecognizedServer": "未能识别服务器，请检查网址或手动选择来源。",
+  "moreOptions": "更多选项",
+  "showPassword": "显示密码",
+  "hidePassword": "隐藏密码",
   "cast": "在其他设备上播放",
   "castError": "无法发送请求。请检查设备后重试。",
   "castHelp": "请在电视上打开“来源”，为同一账号选择“在此电视上接收”。",

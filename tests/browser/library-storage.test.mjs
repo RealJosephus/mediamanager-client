@@ -57,6 +57,7 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
         return response.writeHead(request.method === 'POST' ? 204 : 205).end();
       }
       const auth = request.headers.authorization ?? '';
+      if (path === '/media/System/Info/Public') return json(200, { ProductName: 'MediaManager' });
       if (path === '/media/Users/AuthenticateByName' && request.method === 'POST') {
         const parts = [];
         for await (const part of request) parts.push(part);
@@ -84,7 +85,7 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
     const args = secure ? [] : ['--host-resolver-rules=MAP mediamanager-lan.test 127.0.0.1', '--no-proxy-server'];
     const browser = await engine.launch({ args });
     t.after(() => browser.close());
-    const context = await browser.newContext();
+    const context = await browser.newContext({ locale: 'en-US' });
     async function openLibrary(page) {
       await page.goto(origin);
       assert.equal(await page.evaluate(() => isSecureContext), secure);
@@ -139,7 +140,7 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
       return (await indexedDB.databases()).some(db => db.name === 'mediamanager-idb');
     }, backend === 'OPFS'), true);
     await reopened.getByRole('button', { name: 'Sign out', exact: true }).click();
-    await reopened.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    await reopened.getByRole('button', { name: 'Media library', exact: true }).waitFor();
     if (engine === chromium) {
       const deadline = Date.now() + 2000;
       while (providers().length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));

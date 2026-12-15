@@ -82,6 +82,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     for await (const part of request) parts.push(part);
     const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
     const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/media/System/Info/Public') return json(200, { ProductName: 'MediaManager' });
     if (path === '/media/Users/AuthenticateByName') return json(200, { User: { Id: user, Name: 'Viewer' }, AccessToken: token });
     const tokenHeader = request.headers['x-emby-token'] === token;
     if (path === '/media/Users/Me' && tokenHeader) return json(200, { Id: user, Policy: { EnableMediaPlayback: true } });
@@ -191,6 +192,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   if (external) {
     await page.getByRole('button', { name: /^Source plugin/ }).click();
     await page.getByRole('option', { name: provider + ' Server', exact: true }).click();
+    await page.locator('.login-options summary').click();
     const consent = page.getByRole('switch', { name: /operator-approved MKV proxy/ });
     assert.equal(await consent.getAttribute('aria-checked'), 'false');
     await consent.click();
@@ -332,7 +334,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     await page.getByText('Web MKV proxy', { exact: true }).click();
     await page.getByRole('button', { name: 'Turn off proxy' }).click();
     await page.getByRole('button', { name: 'Enable for this account' }).waitFor();
-    await page.getByRole('dialog', { name: 'Sources', exact: true }).getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Sources', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Start playback', exact: true }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
     await outputTone(page, 480);

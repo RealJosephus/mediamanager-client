@@ -1,0 +1,205 @@
+import type { ProfileRenewal } from '@mediamanager/app-state/profile-lock';
+import { schemaError, schemaText } from '@mediamanager/app-state/schema-fields';
+import { useMessages } from '@mediamanager/i18n/react';
+import { pluginInputValues, type UiFieldValue, type UiSchemaDocument } from '@mediamanager/plugin-sdk';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createDeviceId, type ConnectSlotRequest, type RegisteredSourcePluginInfo } from './library-source';
+import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
+import { ChoiceMenu } from './selection-controls';
+import { Icon } from './icon';
+
+type Plugin = RegisteredSourcePluginInfo;
+type Match = { id: string; address: string; serverName?: string };
+
+function serverAddress(input: string) {
+  const value = input.trim();
+  if (!value || /[\\?#\s]/.test(value)) return;
+  const address = /^https?:\/\//i.test(value) ? value : 'https://' + value;
+  if (!/^https?:\/\/[^/]/i.test(address) || value.includes('://') && address !== value) return;
+  try {
+    const url = new URL(address);
+    if (!url.username && !url.password && url.port !== '0') return address;
+  } catch { /* Report the issue next to the address field. */ }
+}
+
+function partition(schema: UiSchemaDocument, advanced: boolean) {
+  return { ...schema, sections: schema.sections.map(section => ({ ...section,
+    fields: section.fields.filter(field => field.id !== 'address' && (field.kind !== 'secret' && !field.autocomplete) === advanced),
+  })).filter(section => section.fields.length) };
+}
+
+export function ServerLogin({ plugins, locale, renewing, connected, busy, error, challenge, allowCode, clearError,
+  detect, connect }: {
+  plugins: Plugin[]; locale: string; renewing?: ProfileRenewal; connected: boolean; busy: boolean;
+  error?: string; challenge?: ReactNode; allowCode: boolean; clearError(): void;
+  detect(address: string): Promise<Match | undefined>; connect(request: ConnectSlotRequest, code: boolean): void;
+}) {
+  const t = useMessages(), id = useId();
+  const automatic = plugins.find(plugin => plugin.serverProduct);
+  const [manual, select] = useState(renewing?.pluginId ?? (automatic ? undefined : plugins[0]!.id));
+  const [result, identify] = useState<string>(), [checking, check] = useState(false);
+  const [serverName, setServerName] = useState<string>();
+  const [waiting, wait] = useState(false), [invalid, invalidate] = useState(false), [issue, report] = useState<string>();
+  const pending = useRef<{ address: string; request: Promise<Match | undefined> }>(undefined);
+  const plugin = plugins.find(item => item.id === (manual ?? result)) ?? automatic ?? plugins[0]!;
+  const [values, set] = useState<PluginFieldValues>(() => ({ ...defaultValuesForSchema(plugin.uiSchema),
+    ...renewing?.address && { address: renewing.address }, ...renewing?.username && { username: renewing.username },
+    ...renewing?.isApiKeyAdmin && { loginMethod: 'api-key' } }));
+  const [alias, rename] = useState('');
+  const device = useRef(renewing?.deviceId);
+  const form = useRef<HTMLFormElement>(null), address = useRef<HTMLInputElement>(null);
+  const advanced = useRef<HTMLDetailsElement>(null);
+  const locked = busy || waiting;
+  const schema = plugin.uiSchema;
+  const endpoint = plugin.serverProduct && schema?.sections.flatMap(section => section.fields).find(field => field.id === 'address');
+  const current = typeof values.address === 'string' ? values.address : '';
+  const failed = !manual && result === '';
+
+  useLayoutEffect(() => {
+    const node = form.current;
+    if (!node) return;
+    // Let the parent dialog acquire the top layer before choosing its initial field.
+    const frame = requestAnimationFrame(() => {
+      if (renewing) {
+        const field = node.querySelector<HTMLInputElement>('input[type=password]:enabled') ?? node.querySelector<HTMLInputElement>('input:enabled');
+        field?.focus();
+      } else if (matchMedia('(pointer: fine)').matches) address.current?.focus({ preventScroll: true });
+    });
+    return () => { cancelAnimationFrame(frame); pending.current = undefined; };
+  }, [renewing, challenge != null]);
+
+  function clear() { report(undefined); clearError(); }
+  function change(key: string, value: UiFieldValue) {
+    clear();
+    set(prev => ({ ...prev, [key]: value }));
+  }
+  function resetProbe() {
+    pending.current = undefined;
+    identify(undefined); check(false); invalidate(false); setServerName(undefined);
+  }
+  function changePlugin(next: string) {
+    const target = plugins.find(item => item.id === next) ?? automatic!;
+    resetProbe(); clear(); select(next || undefined);
+    device.current = undefined;
+    set({ ...defaultValuesForSchema(target.uiSchema), ...target.serverProduct && plugin.serverProduct && {
+      address: current, username: values.username ?? '', password: values.password ?? '',
+    } });
+    if (!next && current) void probe(current);
+  }
+  function probe(value: string) {
+    const url = serverAddress(value);
+    if (!url) { invalidate(true); return; }
+    if (pending.current?.address === url) return pending.current;
+    check(true);
+    const request = detect(url).catch(() => undefined);
+    const entry = pending.current = { address: url, request };
+    void request.then(found => {
+      if (pending.current !== entry) return;
+      identify(found?.id ?? ''); check(false);
+      setServerName(found?.serverName);
+      if (found && found.address !== url) {
+        entry.address = found.address;
+        change('address', found.address);
+      }
+      if (!found) pending.current = undefined;
+    });
+    return entry;
+  }
+  async function submit(code: boolean) {
+    if (locked) return;
+    clear();
+    let target = plugin;
+    let detectedName = serverName;
+    const url = endpoint ? serverAddress(current) : undefined;
+    if (endpoint && !url) { invalidate(true); address.current?.focus(); return; }
+    if (url && !manual && !result) {
+      const entry = probe(url)!;
+      wait(true);
+      const found = await entry.request;
+      wait(false);
+      if (!found || pending.current !== entry) return;
+      // Show a corrected API base before credentials are sent to it.
+      if (found.address !== url) { address.current?.focus(); return; }
+      const match = plugins.find(item => item.id === found.id);
+      if (!match || !form.current) return;
+      target = match;
+      detectedName = found.serverName;
+    }
+    const input = { ...defaultValuesForSchema(target.uiSchema), ...values, ...url && { address: url } };
+    const message = !code && schemaError(target.uiSchema, input);
+    if (message) {
+      report(message);
+      const field = form.current?.querySelector<HTMLInputElement>('input:invalid');
+      if (field && advanced.current?.contains(field)) advanced.current.open = true;
+      field?.focus();
+      return;
+    }
+    connect({ pluginId: target.id, reauthenticateSlotId: renewing?.slotId, deviceId: device.current ??= createDeviceId(),
+      detectedName, serverName: renewing ? undefined : alias.trim() || undefined, values: pluginInputValues(target.uiSchema, input, false) }, code);
+  }
+
+  if (challenge) return challenge;
+  const props = { locale, busy: locked, values: { ...defaultValuesForSchema(schema), ...values }, change,
+    scope: endpoint ? 'server' : plugin.id };
+  const extra = endpoint && schema ? partition(schema, true) : undefined;
+  const picker = <ChoiceMenu<string> label={t('library:sourcePlugin')} hideLabel={!!endpoint}
+    value={manual ?? ''} disabled={locked || !!renewing}
+    choices={[...automatic ? [{ value: '', label: t('library:autoDetect'),
+      triggerLabel: checking ? t('library:detecting') : result ? plugin.name : t('library:autoDetect') }] : [],
+      ...plugins.map(item => ({ value: item.id, label: item.playable ? item.name : item.name + ' · ' + t('library:metadataOnlyBadge') }))]}
+    onChange={changePlugin} />;
+  return <form ref={form} className="server-login connection-form" noValidate onSubmit={event => {
+    event.preventDefault(); void submit(false);
+  }}>
+    {endpoint ? <div className="server-address">
+      <div className="server-address-heading">
+        <label htmlFor={id}>{schemaText(schema, endpoint.labelKey, endpoint.label, locale)}</label>
+        <div className="server-detection" aria-live="polite" data-matched={!!result || undefined}>
+          {result && <Icon name="check" size={15} />}{picker}
+        </div>
+      </div>
+      <input id={id} ref={address} required type="url" inputMode="url" dir="ltr" spellCheck={false} autoComplete="url"
+        autoCapitalize="none" placeholder="https://media.example.com" enterKeyHint="next" value={current} disabled={locked}
+        aria-invalid={invalid || failed || undefined} aria-describedby={invalid || failed ? id + '-error' : undefined}
+        onChange={event => {
+          const value = event.currentTarget.value;
+          resetProbe(); clear();
+          if (!manual) set(prev => ({ address: value, username: prev.username ?? '', password: prev.password ?? '' }));
+          else change('address', value);
+          if (!manual && (event.nativeEvent as InputEvent).inputType === 'insertFromPaste' && serverAddress(value)) void probe(value);
+        }}
+        onBlur={() => {
+          if (!current || locked) return;
+          const url = serverAddress(current);
+          if (!url) { invalidate(true); return; }
+          if (current !== url) change('address', url);
+          if (!manual) void probe(url);
+        }}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          if (!serverAddress(current)) invalidate(true);
+          else form.current?.querySelector<HTMLInputElement>('.login-credentials input')?.focus();
+        }} />
+      {serverName && <div className="server-name" aria-live="polite"><Icon name="server" size={15} /><bdi>{serverName}</bdi></div>}
+      {(invalid || failed) && <p role="alert" id={id + '-error'}>{t(invalid ? 'library:addressError' : 'library:unrecognizedServer')}</p>}
+    </div> : picker}
+    {schema && <div className="login-credentials">
+      <PluginFields {...props} login schema={endpoint ? partition(schema, false) : schema} />
+    </div>}
+    {renewing && <p dir="auto">{[renewing.serverName, renewing.username].filter(Boolean).join(' · ')}</p>}
+    {(!renewing || !!extra?.sections.length) && <details ref={advanced} className="login-options">
+      <summary><Icon name="sliders" size={16} />{t('library:moreOptions')}<Icon name="down" size={16} /></summary>
+      {!renewing && <label>{t('library:sourceLabel')}<input dir="auto" autoComplete="off" disabled={locked}
+        value={alias} placeholder={serverName} onChange={event => rename(event.target.value)} /></label>}
+      {extra && (manual || result) && <PluginFields {...props} schema={extra} />}
+    </details>}
+    {(issue || error) && <p role="alert" className="login-error"><Icon name="warning" size={17} />{issue || error}</p>}
+    <div className="login-actions">
+      <button className="primary" disabled={locked}>{locked ? <span role="status">{t(waiting ? 'library:detecting' : 'library:connecting')}</span>
+        : t(renewing ? 'home:reconnect' : connected ? 'library:addSource' : 'library:signIn')}</button>
+      {allowCode && plugin.capabilities.includes('deviceSignIn') && <button type="button" className="secondary"
+        disabled={locked} onClick={() => void submit(true)}>{t('library:deviceSignIn')}</button>}
+    </div>
+  </form>;
+}

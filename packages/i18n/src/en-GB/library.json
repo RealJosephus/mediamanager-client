@@ -1,4 +1,10 @@
 {
+  "autoDetect": "Detect automatically",
+  "detecting": "Identifying server…",
+  "unrecognizedServer": "Couldn’t identify the server. Check the URL or choose a source manually.",
+  "moreOptions": "More options",
+  "showPassword": "Show password",
+  "hidePassword": "Hide password",
   "cast": "Play on another device",
   "castError": "Could not send this request. Check the device and try again.",
   "castHelp": "On your TV, open Sources and choose Receive on this TV for the same account.",

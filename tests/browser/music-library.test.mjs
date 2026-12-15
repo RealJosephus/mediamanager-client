@@ -24,6 +24,7 @@ for (const quality of [false, true]) test(quality
         vite.middlewares.use('/music-source', async (req, res) => {
           const url = new URL(req.url, 'http://localhost'), path = url.pathname, params = url.searchParams;
           const json = (body, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+          if (path === '/System/Info/Public') return json({ ProductName: 'MediaManager' });
           if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Listener' }, AccessToken: token, ServerId: 'music-server' });
           const chunks = [];
           for await (const chunk of req) chunks.push(chunk);
@@ -45,7 +46,7 @@ for (const quality of [false, true]) test(quality
   await server.listen();
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
   browser = await chromium.launch();
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   const mini = page.locator('.music-player.compact');
   const more = () => mini.getByRole('button', { name: /More actions for/ }).click();
   const errors = [];

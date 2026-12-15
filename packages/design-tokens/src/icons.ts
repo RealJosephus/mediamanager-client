@@ -80,6 +80,8 @@ export const icons = {
   expand: line('M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5'),
   shrink: line('M3 8h5V3m8 0v5h5M8 21v-5H3m18 0h-5v5'),
   check: line('m5 12 4 4 10-10'),
+  eye: line('M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z'),
+  'eye-off': line('M3 3l18 18M10 5.2q7-1 12 6.8l-2.6 3.5M6 7Q3 10 2 12q6.3 10.1 15 5M10 10a3 3 0 0 0 4 4'),
   down: line('m6 9 6 6 6-6'),
   up: line('m6 15 6-6 6 6'),
   film: line('M3 5h18v14H3zM7 5v14M17 5v14M3 9h4m-4 6h4m10-6h4m-4 6h4'),

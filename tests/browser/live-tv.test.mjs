@@ -31,6 +31,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
         requests.push({ path, method: req.method, body });
         const json = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+        if (path === 'System/Info/Public') return json({ ProductName: 'MediaManager' });
         if (path === 'Users/AuthenticateByName') return json({ User: { Id: user, Policy: { EnableLiveTvAccess: true,
           EnableLiveTvManagement: true } }, ServerId: 'live-guide', AccessToken: 'guide-token' });
         if (path === 'media/live.m3u8' || /^media\/part\d\d\.ts$/.test(path)) {
@@ -77,7 +78,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await app.listen();
     const origin = 'http://127.0.0.1:' + app.httpServer.address().port;
     browser = await chromium.launch({ args: ['--disable-background-networking', '--autoplay-policy=no-user-gesture-required'] });
-    const context = await browser.newContext({ serviceWorkers: 'block' });
+    const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
     await context.route(/^https?:/, route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
     page.setDefaultTimeout(20000);

@@ -1,4 +1,10 @@
 {
+  "autoDetect": "自動判別",
+  "detecting": "判別中…",
+  "unrecognizedServer": "サーバーを判別できません。URL を確認するか、ソースを選択してください。",
+  "moreOptions": "その他のオプション",
+  "showPassword": "パスワードを表示",
+  "hidePassword": "パスワードを隠す",
   "cast": "別の端末で再生",
   "castError": "リクエストを送信できません。端末を確認して再試行してください。",
   "castHelp": "テレビで「ソース」を開き、同じアカウントで「このテレビで受信」を選んでください。",

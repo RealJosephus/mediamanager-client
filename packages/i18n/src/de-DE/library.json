@@ -1,4 +1,10 @@
 {
+  "autoDetect": "Automatisch erkennen",
+  "detecting": "Erkennung läuft…",
+  "unrecognizedServer": "Server nicht erkannt. Prüfe die URL oder wähle die Quelle manuell aus.",
+  "moreOptions": "Weitere Optionen",
+  "showPassword": "Passwort anzeigen",
+  "hidePassword": "Passwort ausblenden",
   "cast": "Auf anderem Gerät abspielen",
   "castError": "Anfrage konnte nicht gesendet werden. Prüfe das Gerät und versuche es erneut.",
   "castHelp": "Öffne auf dem Fernseher „Quellen“ und wähle für dasselbe Konto „Auf diesem Fernseher empfangen“.",

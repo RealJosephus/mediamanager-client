@@ -1,4 +1,10 @@
 {
+  "autoDetect": "Détection automatique",
+  "detecting": "Identification…",
+  "unrecognizedServer": "Serveur non reconnu. Vérifiez l’URL ou sélectionnez la source manuellement.",
+  "moreOptions": "Plus d’options",
+  "showPassword": "Afficher le mot de passe",
+  "hidePassword": "Masquer le mot de passe",
   "cast": "Lire sur un autre appareil",
   "castError": "Envoi de la demande impossible. Vérifiez l’appareil et réessayez.",
   "castHelp": "Sur le téléviseur, ouvrez Sources et choisissez « Recevoir sur ce téléviseur » pour le même compte.",

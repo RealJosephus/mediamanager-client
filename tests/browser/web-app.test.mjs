@@ -231,7 +231,8 @@ test('the start bar keeps the source control still and reopens real local files 
     await page.locator('.mm-connect-wizard').waitFor();
     assert.deepEqual(await brand.boundingBox(), box);
     assert.equal(await page.locator('.mm-connect-wizard').getByRole('button', { name: 'Home', exact: true }).count(), 0);
-    await brand.locator('.mm-brand-capsule-home').click();
+    await page.locator('.mm-connect-wizard').getByRole('button', { name: 'Close', exact: true }).click();
+    await page.locator('.mm-connect-wizard').waitFor({ state: 'detached' });
     await start.waitFor();
     assert.deepEqual(await brand.boundingBox(), box);
   }

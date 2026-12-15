@@ -28,6 +28,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       if (!pathname.startsWith('/media/')) return app(request, response);
       const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
       const authorization = request.headers.authorization ?? '';
+      if (pathname === '/media/System/Info/Public') return json(200, { ProductName: 'MediaManager' });
       if (pathname === '/media/Users/AuthenticateByName') {
         request.resume();
         deviceId = /DeviceId="([^"]+)"/.exec(authorization)?.[1];
@@ -70,7 +71,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     });
     const lan = mode.startsWith('lan-');
     browser = await chromium.launch({ args: lan ? ['--host-resolver-rules=MAP mediamanager-lan.test 127.0.0.1', '--no-proxy-server'] : [] });
-    const context = await browser.newContext();
+    const context = await browser.newContext({ locale: 'en-US' });
     const origin = (lan ? 'http://mediamanager-lan.test:' : 'http://127.0.0.1:') + server.address().port;
 
     async function open(forceFallback) {
