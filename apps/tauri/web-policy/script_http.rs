@@ -130,10 +130,18 @@ fn build(client: &Client, request: Request) -> Result<reqwest::RequestBuilder, S
     Ok(outgoing)
 }
 
-async fn stream(request: reqwest::RequestBuilder, tx: &Sender<Reply>) -> Result<(), String> {
+async fn stream(
+    webview: &Webview,
+    request: reqwest::RequestBuilder,
+    tx: &Sender<Reply>,
+) -> Result<(), String> {
     // The shared HTTP client has redirect following disabled. A 3xx cannot
     // silently transfer an Authorization header or bypass an origin prompt.
-    let mut response = request.send().await.map_err(|_| "Script request failed")?;
+    let mut response = webview
+        .state::<super::library_http::LibraryHttp>()
+        .send(request, false)
+        .await
+        .map_err(|_| "Script request failed")?;
     let status = response.status();
     let headers: Vec<_> = response
         .headers()
@@ -185,8 +193,9 @@ pub(crate) async fn web_script_http(
             // One outstanding chunk. Leave the registry unlocked while the
             // consumer waits so a navigation can abort a stalled SSE read.
             let (tx, rx) = async_runtime::channel(1);
+            let view = webview.clone();
             let task = async_runtime::spawn(async move {
-                if let Err(e) = stream(outgoing, &tx).await {
+                if let Err(e) = stream(&view, outgoing, &tx).await {
                     let _ = tx.send(Err(e)).await;
                 }
             });

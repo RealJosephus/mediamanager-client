@@ -255,11 +255,8 @@ async fn receive(
         header::ACCEPT_ENCODING,
         HeaderValue::from_static("identity"),
     );
-    let client = webview
-        .state::<LibraryHttp>()
-        .download_client()
-        .map_err(|_| "request")?
-        .clone();
+    let http = webview.state::<LibraryHttp>();
+    let client = http.download_client().map_err(|_| "request")?.clone();
     let mut resume = task.validator.as_deref().filter(|_| task.bytes > 0);
     loop {
         let mut request = client.get(url.clone()).headers(headers.clone());
@@ -268,7 +265,7 @@ async fn receive(
                 .header(header::RANGE, format!("bytes={}-", task.bytes))
                 .header(header::IF_RANGE, tag);
         }
-        let response = request.send().await.map_err(|_| "request")?;
+        let response = http.send(request, true).await.map_err(|_| "request")?;
         let status = response.status().as_u16();
         let reply = response.headers();
         let tag = validator(

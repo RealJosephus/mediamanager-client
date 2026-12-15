@@ -4,8 +4,14 @@ use reqwest::{
     header::{HeaderName, HeaderValue, LOCATION},
 };
 use serde::{Deserialize, Serialize};
-use std::{sync::OnceLock, time::Duration};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tauri::{Manager, Runtime, Webview};
+
+#[path = "certificate.rs"]
+mod certificate;
 
 const MAX_REPLY: usize = 32 * 1024 * 1024;
 const MAX_BODY: usize = 1024 * 1024;
@@ -36,31 +42,90 @@ pub struct LibraryHttpReply {
 }
 
 #[derive(Default)]
-pub struct LibraryHttp(
-    OnceLock<Result<Client, String>>,
-    OnceLock<Result<Client, String>>,
-);
+pub struct LibraryHttp {
+    clients: Clients,
+    exceptions: certificate::Exceptions,
+}
+
+#[tauri::command]
+pub(crate) fn certificate_prompts(
+    webview: Webview,
+    channel: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<(), String> {
+    if webview.label() != "player" {
+        return Err("Invalid window".into());
+    }
+    webview.state::<LibraryHttp>().exceptions.register(channel)
+}
+
+#[tauri::command]
+pub(crate) fn certificate_decision(
+    webview: Webview,
+    id: String,
+    allow: bool,
+) -> Result<(), String> {
+    if webview.label() != "player" {
+        return Err("Invalid window".into());
+    }
+    webview.state::<LibraryHttp>().exceptions.answer(&id, allow)
+}
 
 impl LibraryHttp {
     pub(crate) fn client(&self) -> Result<&Client, String> {
-        Self::configured(&self.0, false)
+        self.clients.get(false)
     }
 
     pub(crate) fn download_client(&self) -> Result<&Client, String> {
-        Self::configured(&self.1, true)
+        self.clients.get(true)
     }
 
-    fn configured(
-        cache: &OnceLock<Result<Client, String>>,
+    pub(crate) async fn send(
+        &self,
+        builder: reqwest::RequestBuilder,
         streaming: bool,
-    ) -> Result<&Client, String> {
-        cache
+    ) -> Result<reqwest::Response, String> {
+        let request = builder.build().map_err(|_| "Invalid HTTP request")?;
+        let url = request.url();
+        let origin = url.origin().ascii_serialization();
+        let approved = self.exceptions.clients(&origin);
+        let clients = approved.as_deref().unwrap_or(&self.clients);
+        let attempt = request.try_clone().ok_or("Request cannot be repeated")?;
+        match clients.get(streaming)?.execute(attempt).await {
+            Ok(response) => Ok(response),
+            Err(error) => {
+                // Retry only a rejected TLS handshake, before HTTP headers or body could be sent.
+                let clients = self.exceptions.review(url, &error).await?;
+                clients
+                    .get(streaming)?
+                    .execute(request)
+                    .await
+                    .map_err(|_| "The request failed".into())
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Clients {
+    allowed: Option<certificate::Denial>,
+    cached: [OnceLock<Result<Client, String>>; 2],
+}
+
+impl Clients {
+    fn get(&self, streaming: bool) -> Result<&Client, String> {
+        self.cached[usize::from(streaming)]
             .get_or_init(|| {
-                let mut roots = rustls::RootCertStore::empty();
-                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+                static ROOTS: OnceLock<Arc<rustls::RootCertStore>> = OnceLock::new();
+                let roots = ROOTS.get_or_init(|| {
+                    let mut roots = rustls::RootCertStore::empty();
+                    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+                    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+                    Arc::new(roots)
+                });
+                let verifier = certificate::Verifier::new(roots.clone(), self.allowed.clone())?;
                 let tls = rustls::ClientConfig::builder()
-                    .with_root_certificates(roots)
+                    .dangerous()
+                    .with_custom_certificate_verifier(Arc::new(verifier))
                     .with_no_client_auth();
                 let builder = Client::builder()
                     .tls_backend_preconfigured(tls)
@@ -79,7 +144,9 @@ impl LibraryHttp {
             .as_ref()
             .map_err(Clone::clone)
     }
+}
 
+impl LibraryHttp {
     pub async fn execute<R: Runtime>(
         webview: Webview<R>,
         request: LibraryHttpRequest,
@@ -178,8 +245,8 @@ impl LibraryHttp {
             if let Some(ref body) = body {
                 outbound = outbound.body(body.clone());
             }
-            let mut response = outbound
-                .send()
+            let mut response = self
+                .send(outbound, false)
                 .await
                 .map_err(|_| "The source request failed")?;
             if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {

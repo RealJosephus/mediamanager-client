@@ -23,6 +23,8 @@ reqwest.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 webpki-roots.workspace = true
+sha2.workspace = true
+tokio.workspace = true
 mediamanager-native-playback = { path = "../playback" }
 mediamanager-storage = { path = "../storage", features = ["tauri-ipc"] }
 raw-window-handle = "=0.6.2"

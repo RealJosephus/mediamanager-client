@@ -588,6 +588,8 @@ fn main() {
             offline::library_offline,
             open_downloaded,
             library_http,
+            library_http::certificate_prompts,
+            library_http::certificate_decision,
             quality_network::quality_network,
             library_extractor,
             playback_status,

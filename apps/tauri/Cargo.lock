@@ -2063,8 +2063,10 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
+ "tokio",
  "uuid",
  "webkit2gtk",
  "webpki-roots",
@@ -2097,9 +2099,11 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-utils",
+ "tokio",
  "webpki-roots",
 ]
 

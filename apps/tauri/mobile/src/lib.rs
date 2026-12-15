@@ -498,6 +498,8 @@ pub fn run() {
             open_downloaded,
             quality_network,
             library_http,
+            library_http::certificate_prompts,
+            library_http::certificate_decision,
             choose_file,
             open_network,
             playback_status,

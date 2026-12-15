@@ -7,7 +7,9 @@ import { useDevicePreferences } from './device-preferences';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import type { CertificateChallenge } from '@mediamanager/host-core/web-engine';
+import { CertificatePrompt } from './certificate-prompt';
 import { Icon, Transport, useIdleControls } from './transport';
 import { PlayerIcon } from './icon';
 import { Brand } from './brand';
@@ -63,6 +65,28 @@ const nativeHost: LibraryHost = {
   },
 };
 function openNativeLibrary() { return openLibrarySource(nativeHost); }
+
+function ServerCertificatePrompts() {
+  const [queue, setQueue] = useState<CertificateChallenge[]>([]);
+  useEffect(() => {
+    let active = true;
+    try {
+      const channel = new Channel<CertificateChallenge | { id: string; closed: true }>();
+      channel.onmessage = event => {
+        if (!active) return;
+        setQueue(items => 'closed' in event ? items.filter(item => item.id !== event.id) : [...items, event]);
+      };
+      void invoke('certificate_prompts', { channel }).catch(() => {});
+    } catch { /* Older shells without channels keep strict certificate checks. */ }
+    return () => { active = false; };
+  }, []);
+  const challenge = queue[0];
+  if (!challenge) return null;
+  return <CertificatePrompt key={challenge.id} challenge={challenge} answer={async allow => {
+    await invoke('certificate_decision', { id: challenge.id, allow }).catch(() => {});
+    setQueue(items => items.filter(item => item.id !== challenge.id));
+  }} />;
+}
 
 export function NativePlayerApp() {
   const t = useMessages();
@@ -230,6 +254,7 @@ export function NativePlayerApp() {
     onOpenLocalStage: () => setLibraryOpen(false),
   };
   return <ShellActionsProvider value={nativeShellActions}>
+  <ServerCertificatePrompts />
   {photos.controls}
   <input type="file" ref={bookPicker} accept={readerExtensions} className="hidden" aria-label={t('home:bentoBooks')}
     onChange={({ currentTarget }) => {
