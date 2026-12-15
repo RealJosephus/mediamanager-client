@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import tailwind from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 import { rendererSource } from './viewport-renderer.mjs';
+import { feedbackStyles } from '@mediamanager/plugin-sdk/player-feedback';
 import { attachEngine, enginePath, offlineEngineFiles } from './engine-assets.mjs';
 import { videoPluginAssets } from './mask-assets.mjs';
 import { publicAssets } from './public-assets.mjs';
@@ -71,7 +72,13 @@ export default defineConfig({
       'Referrer-Policy': 'no-referrer',
     },
   },
-  plugins: [tailwind(), ...releaseInputs(), { name: 'local-player-engine', configureServer: attachEngine, configurePreviewServer: attachEngine }, {
+  plugins: [tailwind(), ...releaseInputs(), {
+    // Native WebViews can require a nonce for inline styles. Include the
+    // shared transport in the app's normal, same-origin stylesheet bundle.
+    name: 'player-feedback-css',
+    resolveId(id) { if (id === 'virtual:player-feedback.css') return '\0' + id; },
+    load(id) { if (id === '\0virtual:player-feedback.css') return feedbackStyles; },
+  }, { name: 'local-player-engine', configureServer: attachEngine, configurePreviewServer: attachEngine }, {
     name: 'local-media-assets',
     async configureServer(server) {
       const files = await localAssets();

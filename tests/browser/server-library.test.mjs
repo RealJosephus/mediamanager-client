@@ -1766,10 +1766,15 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     assert.ok(await lock.evaluate(button => {
       const bounds = button.getBoundingClientRect();
       const stage = button.closest('.stage');
-      return bounds.top >= stage.querySelector('.player-strip').getBoundingClientRect().bottom &&
-        bounds.bottom <= stage.querySelector('.timeline-row').getBoundingClientRect().top &&
-        button.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
-    }), 'Lock is between the toolbar and timeline at ' + width);
+      if (!button.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))) return false;
+      const timeline = stage.querySelector('.timeline-row').getBoundingClientRect();
+      if (stage.hasAttribute('data-low-picture')) {
+        const play = stage.querySelector('.transport-play').getBoundingClientRect();
+        return bounds.top >= timeline.bottom && Math.abs(bounds.top - play.top) < 1 &&
+          (bounds.right <= play.left || bounds.left >= play.right) && bounds.right <= stage.getBoundingClientRect().right;
+      }
+      return bounds.top >= stage.querySelector('.player-strip').getBoundingClientRect().bottom && bounds.bottom <= timeline.top;
+    }), 'Lock is reachable above the timeline or docked beside playback on short pictures at ' + width);
     await lock.tap();
     await page.getByRole('button', { name: 'Unlock controls' }).tap();
   }

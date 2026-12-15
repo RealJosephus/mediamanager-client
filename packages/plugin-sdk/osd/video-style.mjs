@@ -48,7 +48,7 @@ ${feedbackStyles}
 .tip { position: absolute; bottom: 46px; width: 102px; padding: 4px 8px; background: #171719; border-radius: 20px;
   pointer-events: none; font-size: 12px; text-align: center; white-space: nowrap; }
 .transport-feedback { max-width: 88%; white-space: normal; text-align: center; }
-.controls:has(.tip:not([hidden]), .mm-vol-group:hover, .mm-vol-group :focus-visible) .osd-title { visibility: hidden; }
+.controls:has(.tip:not([hidden]), .mm-vol-group[data-volume-open], .mm-vol-group :focus-visible) .osd-title { visibility: hidden; }
 @media (prefers-reduced-motion:no-preference) {
   .playback-flash { animation-name: playback-flash, playback-expand; }
   .timeline-rail, .timeline-handle { transition: transform 140ms ease-out; }

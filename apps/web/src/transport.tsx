@@ -98,7 +98,7 @@ export function useIdleControls(playingTitle: string | null | undefined) {
 
 import { PlayerIcon as Icon } from './icon';
 import { boostCycle, rateLabel, skipButton, skipSeconds, transportView } from '@mediamanager/plugin-sdk/player-osd';
-import { feedbackStyles } from '@mediamanager/plugin-sdk/player-feedback';
+import 'virtual:player-feedback.css';
 export { Icon } from './icon';
 
 export interface TransportState {
@@ -348,7 +348,6 @@ export function Transport(props: TransportProps) {
   const backLabel = t('player:backSeconds', { value: skipSeconds });
   const forwardLabel = t('player:forwardSeconds', { value: skipSeconds });
   return <>
-    <style href="mm-player-feedback" precedence="player">{feedbackStyles}</style>
     {pictureLight < 100 && <div className="picture-dimmer" aria-hidden="true" style={{ opacity: (100 - pictureLight) * .0085 }} />}
     {level && <div className="gesture-level" data-kind={level.kind} data-active={level.active || undefined}
       role="meter" aria-valuenow={level.value} aria-hidden={!level.active}

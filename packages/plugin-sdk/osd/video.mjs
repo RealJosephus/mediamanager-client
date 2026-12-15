@@ -127,6 +127,7 @@ export function mountControls(player, video, adapter) {
   };
   function hide() {
     if (section || seekId !== undefined || pending) return;
+    sound.removeAttribute('data-volume-open');
     if (shadow.activeElement && overlay.contains(shadow.activeElement)) shadow.activeElement.blur();
     stage.setAttribute('data-idle', '');
     overlay.inert = true;
@@ -299,7 +300,28 @@ export function mountControls(player, video, adapter) {
   const tip = element('div', timeline, 'tip');
   tip.hidden = true;
   const sound = element('div', null, 'mm-vol-group');
-  const mute = button(sound, tr('Mute'), () => { video.muted = !video.muted; }, 'sound', 'mute');
+  let touchVolume = false;
+  const mute = button(sound, tr('Mute'), () => {
+    if (touchVolume) {
+      touchVolume = false;
+      const open = sound.hasAttribute('data-volume-open');
+      sound.setAttribute('data-volume-open', '');
+      if (!open && !video.muted && video.volume) return;
+    }
+    if (!video.volume) { video.volume = 1; video.muted = false; }
+    else video.muted = !video.muted;
+  }, 'sound', 'mute');
+  listen(mute, 'pointerdown', event => { touchVolume = event.pointerType !== 'mouse'; });
+  listen(mute, 'keydown', () => { touchVolume = false; });
+  listen(sound, 'pointerenter', event => {
+    if (event.pointerType === 'mouse') sound.setAttribute('data-volume-open', '');
+  });
+  listen(sound, 'pointerleave', event => {
+    if (event.pointerType === 'mouse') sound.removeAttribute('data-volume-open');
+  });
+  listen(stage, 'pointerdown', event => {
+    if (!sound.contains(event.target)) sound.removeAttribute('data-volume-open');
+  }, { capture: true });
   const column = element('div', sound, 'mm-vol-wrap');
   const percent = element('span', column, 'mm-vol-pct');
   const volume = element('input', column, 'level-volume');
