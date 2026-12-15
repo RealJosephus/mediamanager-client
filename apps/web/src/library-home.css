@@ -446,7 +446,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 dialog.anchored-popover.card-menu { padding: 0; }
 .anchored-popover.card-menu[open] .anchored-popover-head {
   justify-content: start; min-height: 72px; padding: 0; gap: var(--mm-space-md);
-  margin-block-end: var(--menu-padding); border-block-end: 1px solid var(--mm-hairline);
+  margin-block-end: var(--mm-space-md); border-block-end: 1px solid var(--mm-hairline);
 }
 .card-menu .anchored-popover-head > span:last-child {
   padding-block: var(--mm-space-sm); padding-inline-end: var(--mm-space-md);

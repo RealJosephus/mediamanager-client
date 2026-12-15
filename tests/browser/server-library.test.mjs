@@ -3201,7 +3201,9 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.ok(await page.locator('.card-menu-thumb').evaluate(thumb => {
     const box = thumb.getBoundingClientRect(), head = thumb.parentElement.getBoundingClientRect();
     const text = thumb.nextElementSibling.getBoundingClientRect();
-    return box.top === head.top && box.left === head.left && head.bottom - box.bottom <= 1 && text.left - box.right >= 12;
+    const first = thumb.closest('dialog').querySelector('.mm-scope-item').getBoundingClientRect();
+    return box.top === head.top && box.left === head.left && head.bottom - box.bottom <= 1 &&
+      text.left - box.right >= 12 && first.top - head.bottom >= 12;
   }), 'The thumbnail fills the leading edge and leaves space for the title');
   assert.ok(await menuItem.evaluate(node => {
     const style = getComputedStyle(node);
