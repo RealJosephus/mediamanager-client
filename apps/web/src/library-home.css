@@ -443,8 +443,13 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .card-actions svg { position: relative; }
 .card-actions:is(:focus-visible,[aria-expanded=true]) { color: var(--mm-ink); }
 .card-actions:is(:focus-visible,[aria-expanded=true])::before { background: var(--mm-surface-3); }
-.card-menu .anchored-popover-head {
-  justify-content: start; padding-block: 10px; margin-block-end: var(--menu-padding); border-bottom: 1px solid var(--mm-hairline);
+dialog.anchored-popover.card-menu { padding: 0; }
+.anchored-popover.card-menu[open] .anchored-popover-head {
+  justify-content: start; min-height: 72px; padding: 0; gap: var(--mm-space-md);
+  margin-block-end: var(--menu-padding); border-block-end: 1px solid var(--mm-hairline);
+}
+.card-menu .anchored-popover-head > span:last-child {
+  padding-block: var(--mm-space-sm); padding-inline-end: var(--mm-space-md);
 }
 @media (pointer: fine) {
   .card-menu .mm-scope-item { min-height: 34px; font-size: 13.5px; }
@@ -453,22 +458,18 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   position: relative;
   display: grid;
   place-items: center;
-  width: 34px;
-  aspect-ratio: 2 / 3;
-  border-radius: 6px;
+  width: 48px;
+  align-self: stretch;
   flex: none;
   overflow: hidden;
   background: var(--mm-surface-2);
-  border: 1px solid var(--mm-hairline);
   color: var(--mm-ink-secondary);
 }
 .card-menu-thumb[data-thumb-shape="landscape"] {
-  width: 88px;
-  aspect-ratio: 16 / 9;
+  width: 35%;
 }
 .card-menu-thumb[data-thumb-shape="square"] {
-  width: 48px;
-  aspect-ratio: 1;
+  width: 72px;
 }
 .card-menu-thumb img {
   position: absolute;
