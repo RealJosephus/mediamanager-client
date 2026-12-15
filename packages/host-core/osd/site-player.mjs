@@ -148,7 +148,7 @@ html [data-mm-theater-toggle]:focus-visible { outline: 2px solid transparent; ou
 // A document can match multiple rules. Keep one observer, control tree and
 // set of gesture handlers throughout same-document navigation.
 let installed = false;
-export function installPlayer(site) {
+export function installPlayer(site, mountTransport) {
   if (installed) return;
   installed = true;
   let player, video, route, active = false, original = false, controls, queued = false, interval;
@@ -267,7 +267,7 @@ export function installPlayer(site) {
       controls = undefined;
     }
     if (eligible && !controls) {
-      controls = mountControls(player, video, pageControls(site, player, theater, originalPage));
+      controls = mountControls(player, video, pageControls(site, player, theater, originalPage), mountTransport);
     }
     controls?.updateHeatmap();
     if (blocked || eligible) toggle.remove();

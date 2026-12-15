@@ -11,9 +11,10 @@ export const skin = `
   --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
   --mm-surface-modal: #141416; --mm-ink: #f5f5f7; --mm-outline-subtle: #ffffff50; --mm-hairline: #ffffff20; }
 .stage, button { user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
-.surface, .shade, .overlay, .cover { position: absolute; inset: 0; }
+.surface, .picture-dimmer, .overlay, .cover { position: absolute; inset: 0; }
 .surface { pointer-events: auto; touch-action: none; -webkit-touch-callout: none; }
-.shade { background: black; opacity: 0; }
+.picture-dimmer { background: black; pointer-events: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .player-strip { position: absolute; z-index: 1; inset: var(--safe-top) var(--safe-right) auto var(--safe-left);
   padding: 12px; display: flex; align-items: center; background: linear-gradient(180deg,#000a,transparent); }
 .player-tools { margin-inline-start: auto; }
@@ -27,7 +28,7 @@ export const skin = `
 .stage[data-idle] { cursor: none; }
 .stage[data-idle] .overlay { opacity: 0; }
 .stage[data-idle] .overlay * { pointer-events: none; }
-.stage[data-locked] .controls, .stage[data-locked] .player-strip { display: none; }
+.stage[data-controls-locked] .controls, .stage[data-controls-locked] .player-strip { display: none; }
 button, .timeline-scrubber, .opacity { pointer-events: auto; touch-action: manipulation; cursor: pointer; }
 button { min-width: 44px; min-height: 44px; padding: 8px; border: 0; border-radius: 22px; background: transparent;
   color: inherit; font: inherit; display: inline-flex; gap: 8px; align-items: center; justify-content: center; }
@@ -45,15 +46,18 @@ ${feedbackStyles}
 .timeline-heatmap svg, .timeline-heatmap canvas { position: absolute; top: 0; width: 100%; height: 100%; }
 .timeline-heatmap path { fill: #ffffff3d; stroke: white; stroke-width: 1.15; vector-effect: non-scaling-stroke; }
 .timeline-rail { background: linear-gradient(var(--timeline-direction, to right), #ffffff80 var(--cached), #ffffff55 var(--cached)); }
-.tip { position: absolute; bottom: 46px; width: 102px; padding: 4px 8px; background: #171719; border-radius: 20px;
+.seek-preview { position: absolute; bottom: 46px; left: clamp(42px, var(--preview-x), calc(100% - 42px));
+  transform: translateX(-50%); padding: 4px 12px; background: #171719; border-radius: 20px;
   pointer-events: none; font-size: 12px; text-align: center; white-space: nowrap; }
+.seek-preview[data-touch] { bottom: 68px; }
+.level-error { position: absolute; bottom: 100%; padding: 6px 12px; background: #141416; border-radius: 8px; }
 .transport-feedback { max-width: 88%; white-space: normal; text-align: center; }
-.controls:has(.tip:not([hidden]), .mm-vol-group[data-volume-open], .mm-vol-group :focus-visible) .osd-title { visibility: hidden; }
+.controls:has(.seek-preview, .mm-vol-group[data-volume-open], .mm-vol-group :focus-visible) .osd-title { visibility: hidden; }
 @media (prefers-reduced-motion:no-preference) {
   .playback-flash { animation-name: playback-flash, playback-expand; }
   .timeline-rail, .timeline-handle { transition: transform 140ms ease-out; }
 }
-.stage:has(.gesture-level[data-active]) .overlay { opacity: 0; }
+.stage:has(.gesture-level[data-active]) :is(.player-strip, .controls) { opacity: 0; }
 .cover { pointer-events: auto; }
 aside {
   left: var(--menu-x); top: var(--menu-top); bottom: var(--menu-bottom);

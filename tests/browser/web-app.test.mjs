@@ -3489,7 +3489,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     });
     const slider = layer.getByRole('slider', { name: 'Playback position' });
     await slider.waitFor();
-    const heatmap = slider.locator('.heatmap');
+    const heatmap = layer.locator('.timeline-scrubber .timeline-heatmap');
     assert.equal(await heatmap.locator('svg,canvas').count(), 0);
     // Both sites can attach a graph after the controls have been mounted.
     await page.evaluate(bili => {
@@ -3538,7 +3538,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2, box.y + 20);
     assert.equal(await page.evaluate(() => movie.currentTime), 0);
-    assert.equal(await layer.locator('.tip').isVisible(), true);
+    await layer.locator('.seek-preview').waitFor();
     await page.mouse.up();
     await page.waitForFunction(() => window.seekCount === 1 && !movie.seeking);
     assert.equal(await page.evaluate(() => movie.paused), true);
@@ -3556,6 +3556,13 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await page.mouse.up();
     await cancel.waitFor({ state: 'hidden' });
     assert.equal(await page.evaluate(() => window.seekCount), 2);
+    await slider.press('5');
+    await page.waitForFunction(() => Math.abs(movie.currentTime - 30) < .3 && !movie.seeking);
+    await slider.press('Shift+ArrowLeft');
+    await page.waitForFunction(() => Math.abs(movie.currentTime - 27) < .3 && !movie.seeking);
+    await slider.press('Shift+ArrowRight');
+    await slider.press('ArrowRight');
+    await page.waitForFunction(() => Math.abs(movie.currentTime - 35) < .3 && !movie.seeking);
     await button('Unmute').hover();
     const level = layer.getByRole('slider', { name: 'Volume' });
     assert.equal(await level.getAttribute('aria-orientation'), 'vertical');

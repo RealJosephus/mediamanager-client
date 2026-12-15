@@ -3,6 +3,6 @@
 const locale = typeof pluginLocale === 'string' ? pluginLocale : 'en-US';
 export function tr(key, args) {
   const text = pluginPlayerMessages[key] ?? key;
-  return args ? text.replace(/\{(value|position|duration)\}/g, (token, key) => args[key] ?? token) : text;
+  return args ? text.replace(/\{(value|position|duration|chapter)\}/g, (token, key) => args[key] ?? token) : text;
 }
 export const pageDirection = ['ar', 'he'].includes(locale.split('-')[0]) ? 'rtl' : 'ltr';

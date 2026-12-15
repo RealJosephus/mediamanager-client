@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./player-osd": "./osd/controls.mjs",
     "./player-feedback": "./osd/feedback.mjs",
+    "./viewport-adapter": "./osd/site-player.mjs",
     "./picture-gestures": "./osd/picture-gestures.mjs",
     "./playback-filters": "./src/playback-filters.ts",
     "./source-runtime": "./src/source-runtime.ts",

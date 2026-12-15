@@ -18,7 +18,7 @@ export const transportStyles = `
 .locked-actions, .transport-feedback { position: absolute; z-index: 4; background: #0a0a0ae6; color: #e5e5ea; border-radius: 24px; }
 .locked-actions {
   inset-inline-start: max(24px, var(--safe-left)); inset-block-end: max(20px, var(--safe-bottom));
-  background: #ffffff24; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  background: #101013c9; box-shadow: inset 0 0 0 1px #ffffff26; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
 }
 .locked-actions button { min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 24px; border-radius: inherit; color: #fff; font-weight: 550; text-shadow: 0 1px 5px #000b; }
 :is(.stage,.native-stage) { --title-room: 40px; --float-bottom: calc(110px + var(--title-room)); --skip-bottom: 100px; --float-edge: 24px; }
@@ -41,7 +41,7 @@ export const transportStyles = `
 [data-low-picture] .transport-row .transport-lock { position: static; background-color: rgb(18 18 21 / 54%); }
 [data-low-picture] .osd-title, [data-short-picture]:not(:has(.transport-lock:not([hidden]))) .osd-title { inset-inline-start: 14px; }
 [data-minimal-picture] .osd-title,
-[data-low-picture]:has(> .playback-flash:not([hidden]), > .transport-feedback:not([hidden])) .osd-title { visibility: hidden; }
+[data-low-picture]:has(.playback-flash:not([hidden]), .transport-feedback:not([hidden])) .osd-title { visibility: hidden; }
 @container transport (width < 400px) {
   [data-low-picture] .transport-row:has(.transport-lock:not([hidden])):has(.picture-in-picture) .mm-vol-group { display: none; }
 }
@@ -174,7 +174,7 @@ export const transportStyles = `
 .timeline-rail:dir(rtl)::before { transform-origin: right center; }
 .timeline-handle { position: absolute; inset-inline-start: clamp(0px, calc(var(--percent) - 7px), calc(100% - 14px));
   top: 11px; height: 14px; width: 14px; background: #fff; border-radius: 50%; transform: scale(.65); box-shadow: 0 1px 5px #0005; }
-.timeline-scrubber:has(input:focus-visible) .timeline-handle, .timeline-scrubber:focus-visible .timeline-handle {
+.timeline-scrubber:has(input:focus-visible:not([data-pointer-focus])) .timeline-handle {
   box-shadow: 0 0 0 2px #151517, 0 0 0 4px #fff;
 }
 .timeline-scrubber:not([data-disabled]):is(:hover, :focus-within, [data-dragging]) .timeline-rail { transform: scaleY(1); }

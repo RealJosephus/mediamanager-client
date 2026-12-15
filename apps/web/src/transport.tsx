@@ -1,11 +1,16 @@
 import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import { ChoiceMenu, rangeFillStyle } from './selection-controls';
+import { rateLabel } from '@mediamanager/host-core/player-osd';
+import { ChoiceMenu } from './selection-controls';
 import { overlayFadeMs, useIdleOverlay } from '@mediamanager/app-state/idle-overlay';
-import { TimelineScrubber, seekTarget, type TimelineProps } from './timeline-scrubber';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useTransportGestures } from './transport-gestures';
-import { createElement, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { watchMatroskaPreviews } from '@mediamanager/libmedia-custom/matroska-preview';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FilePlayback } from './file-player';
+import { CorePlayer, type TransportProps } from './core-player';
+import { brightnessControl } from './window-appearance';
+import 'virtual:player-feedback.css';
+export { Icon } from './icon';
+export type { TransportState, TransportProps } from './core-player';
 
 export function PlaybackOpening({ cancel }: { cancel?: () => void }) {
   const t = useMessages();
@@ -96,32 +101,6 @@ export function useIdleControls(playingTitle: string | null | undefined) {
   return { stage, inactive: hidden || inactive, wake: show, hide };
 }
 
-import { PlayerIcon as Icon } from './icon';
-import { boostCycle, holdDelay, rateLabel, skipButton, skipSeconds, transportView } from '@mediamanager/host-core/player-osd';
-import 'virtual:player-feedback.css';
-export { Icon } from './icon';
-
-export interface TransportState {
-  time: number;
-  duration: number;
-  seekable?: boolean;
-  paused: boolean;
-  ended: boolean;
-}
-
-export interface TransportProps extends TimelineProps {
-  hide(): void;
-  levels?: LevelController;
-  state: TransportState;
-  immersive: boolean;
-  wake(): void;
-  onToggle(): void;
-  onFull(): void;
-  onStop(): void;
-  onNext?(): void;
-  onPip?(): void;
-}
-
 export function PlaybackOutput({ player, onError }: {
   player: Pick<FilePlayback, 'systemFullscreen' | 'pictureInPicture'>;
   onError(reason: unknown): void;
@@ -132,183 +111,6 @@ export function PlaybackOutput({ player, onError }: {
   return <fieldset className="audio-options"><legend>{t('player:output')}</legend>
     {systemFullscreen && <button onClick={() => void systemFullscreen().catch(onError)}>{t('player:systemFullscreen')}</button>}
   </fieldset>;
-}
-
-function useTransportKeys({ state, settings, levels, mediaId, video, chapters, onToggle, onSeek, onSkipBack: skipBack, onStop, onFull, wake }: TransportProps) {
-  const toolbar = useRef<HTMLDivElement>(null);
-  const pending = useRef<{ source: TransportProps['mediaId'] | TransportProps['video']; at: number; target: number; expires: number } | null>(null);
-  const space = useRef<{ timer: number; release?: () => void } | undefined>(undefined);
-  const endSpace = useEffectEvent((toggle: boolean) => {
-    const press = space.current;
-    if (!press) return;
-    space.current = undefined;
-    window.clearTimeout(press.timer);
-    if (press.release) press.release();
-    else if (toggle) onToggle();
-  });
-  const held = useEffectEvent(() => {
-    const press = space.current;
-    if (press && !state.paused && !state.ended && !document.hidden) {
-      press.release = levels?.hold();
-      wake();
-    }
-  });
-  useEffect(() => {
-    const cancel = () => endSpace(false);
-    const release = (event: KeyboardEvent) => {
-      if (event.key !== ' ' || !space.current) return;
-      event.preventDefault();
-      endSpace(!event.isComposing && !document.hidden && document.hasFocus());
-    };
-    window.addEventListener('keyup', release, true);
-    window.addEventListener('blur', cancel);
-    window.addEventListener('pagehide', cancel);
-    document.addEventListener('visibilitychange', cancel);
-    document.addEventListener('focusin', cancel);
-    return () => {
-      cancel();
-      window.removeEventListener('keyup', release, true);
-      window.removeEventListener('blur', cancel);
-      window.removeEventListener('pagehide', cancel);
-      document.removeEventListener('visibilitychange', cancel);
-      document.removeEventListener('focusin', cancel);
-    };
-  }, [levels, mediaId, video]);
-  const keydown = useEffectEvent((event: KeyboardEvent) => {
-    const controls = toolbar.current, stage = controls?.parentElement;
-    if (!controls || !stage || stage.hasAttribute('data-controls-locked') || stage.closest('[inert], [hidden]') || document.hidden ||
-      event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
-      [...document.querySelectorAll('dialog[open], [aria-modal="true"], [role="listbox"], [data-player-drawer="open"]')]
-        .some(layer => !layer.contains(stage))) return;
-    const target = event.target;
-    if (target instanceof Element && target !== document.body && target !== document.documentElement) {
-      if (!stage.contains(target) || target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="slider"], summary, a')) return;
-      if (target.closest('button, [role="button"], [role="switch"]') && (event.key === ' ' || !controls.contains(target) && !target.closest('.player-tools'))) return;
-    }
-    const key = event.key.toLowerCase();
-    const source = mediaId ?? video;
-    const { duration, time, paused, ended } = state;
-    const consume = () => { event.preventDefault(); wake(); };
-    switch (key) {
-      case 'c':
-      case 'd':
-      case 'i':
-        if (!event.repeat && !stage.dispatchEvent(new CustomEvent('player-action', { detail: key, cancelable: true }))) consume();
-        return;
-      case 'arrowup':
-      case 'arrowdown': {
-        const value = levels?.read();
-        if (!levels || value?.volume === undefined) return;
-        consume();
-        void levels.volume((value.muted ? 0 : value.volume) + (key === 'arrowup' ? 5 : -5));
-        return;
-      }
-      case 'm':
-        if (levels?.read().muted === undefined) return;
-        consume();
-        if (!event.repeat) void levels.toggleMute();
-        return;
-      case '[':
-      case ']':
-        if (levels?.read().rate === undefined) return;
-        consume();
-        void levels.stepRate(key === '[' ? -0.5 : 0.5);
-        return;
-      case ' ':
-        consume();
-        if (event.repeat || space.current) return;
-        if (paused || ended || levels?.read().rate === undefined) onToggle();
-        else space.current = { timer: window.setTimeout(() => held(), holdDelay) };
-        return;
-      case 'k':
-      case 'mediaplaypause':
-      case 'mediaplay':
-      case 'mediapause':
-        consume();
-        if (event.repeat || (key === 'mediaplay' && !paused && !ended) || (key === 'mediapause' && (paused || ended))) return;
-        onToggle(); return;
-      case 'f':
-      case 'mediastop':
-        consume();
-        if (!event.repeat) (key === 'f' ? onFull : onStop)();
-        return;
-    }
-    if (state.seekable === false || !Number.isFinite(duration) || duration <= 0 || !Number.isFinite(time)) return;
-    const previous = pending.current, now = performance.now();
-    const base = previous && source === previous.source && previous.expires > now &&
-      (Math.abs(time - previous.at) < 1 || Math.abs(time - previous.target) < 0.1) ? previous.target : time;
-    const next = seekTarget(key, base, duration, chapters, getComputedStyle(controls).direction === 'rtl', event.shiftKey, settings);
-    if (next === undefined) return;
-    consume();
-    pending.current = { source, at: time, target: next, expires: now + 1000 };
-    onSeek(next);
-    if (next < base && ['arrowleft', 'arrowright', 'j'].includes(key)) skipBack?.(base - next);
-  });
-  useLayoutEffect(() => {
-    const cancel = () => { pending.current = null; };
-    const handler = (event: KeyboardEvent) => keydown(event);
-    window.addEventListener('keydown', handler);
-    window.addEventListener('pointerdown', cancel, true);
-    window.addEventListener('focusin', cancel);
-    return () => {
-      window.removeEventListener('keydown', handler);
-      window.removeEventListener('pointerdown', cancel, true);
-      window.removeEventListener('focusin', cancel);
-    };
-  }, []);
-  return toolbar;
-}
-
-function LevelControls({ controller }: { controller?: LevelController }) {
-  const t = useMessages(), { volume, muted, failed } = usePlaybackLevels(controller);
-  const speaker = useRef<HTMLSpanElement>(null);
-  const touched = useRef(false);
-  const [expanded, setExpanded] = useState(false);
-  useLayoutEffect(() => {
-    if (!expanded) return;
-    const listeners = new AbortController();
-    const closeOutside = (event: Event) => {
-      if (!speaker.current?.contains(event.target as Node)) setExpanded(false);
-    };
-    document.addEventListener('pointerdown', closeOutside, { capture: true, signal: listeners.signal });
-    document.addEventListener('focusin', closeOutside, { signal: listeners.signal });
-    document.addEventListener('keydown', event => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setExpanded(false); }
-    }, { capture: true, signal: listeners.signal });
-    return () => listeners.abort();
-  }, [expanded]);
-  useLayoutEffect(() => { setExpanded(false); }, [controller]);
-  const silent = !!muted || volume === 0;
-  const effectiveVolume = muted ? 0 : (volume ?? 0);
-  const muteLabel = t(silent ? 'player:unmute' : 'player:mute');
-  return <>
-    {controller && (muted !== undefined || volume !== undefined) && <span className="mm-vol-group" ref={speaker} data-volume-open={expanded || undefined}>
-      <button aria-label={muteLabel} aria-keyshortcuts="M"
-        onPointerDown={event => { touched.current = event.pointerType !== 'mouse'; }}
-        onClick={event => {
-          if (touched.current && event.detail && volume !== undefined) {
-            setExpanded(true);
-            if (!expanded && !silent) return;
-          }
-          void controller.toggleMute();
-        }}>
-        <Icon name={silent ? 'mute' : 'volume'} size={24} />
-      </button>
-      {volume !== undefined && <span className="mm-vol-wrap">
-        <span className="mm-vol-pct" aria-hidden="true">{effectiveVolume}</span>
-        <input className="level-volume" type="range" min={0} max={100} step={1} aria-orientation="vertical"
-          value={effectiveVolume} style={rangeFillStyle(effectiveVolume, 0, 100)}
-          aria-label={t('player:volume')} aria-valuetext={String(effectiveVolume) + '%'}
-          onKeyDown={event => {
-            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-            event.preventDefault();
-            void controller.volume(effectiveVolume + (event.key === 'ArrowUp' ? 5 : -5));
-          }}
-          onChange={event => void controller.volume(event.currentTarget.valueAsNumber)} />
-      </span>}
-    </span>}
-    {failed && <span className="level-error" role="alert">{t('player:levelFailed')}</span>}
-  </>;
 }
 
 function RateControl({ controller }: { controller?: LevelController }) {
@@ -322,70 +124,10 @@ function RateControl({ controller }: { controller?: LevelController }) {
 }
 
 export function Transport(props: TransportProps) {
-  const { state, immersive, onFull } = props;
-  const source = props.mediaId ?? props.video;
-  const requested = useRef<{ source: typeof source; paused: boolean } | null>(null);
-  const [flash, setFlash] = useState<'play' | 'pause'>();
-  const onToggle = () => {
-    requested.current = { source, paused: !state.paused && !state.ended };
-    props.onToggle();
-  };
-  // Only confirm a user command once the decoder has actually changed state.
-  useLayoutEffect(() => {
-    const action = requested.current;
-    requested.current = null;
-    setFlash(action && action.source === source && !state.ended && action.paused === state.paused
-      ? state.paused ? 'pause' : 'play' : undefined);
-  }, [source, state.paused, state.ended]);
-  const commands = { ...props, onToggle };
-  const toolbar = useTransportKeys(commands);
-  const { locked, lock, unlock, hint, swipe, level, pictureLight, skip } = useTransportGestures(toolbar, commands);
-  const { boosting, rate } = usePlaybackLevels(props.levels);
   const t = useMessages();
-  const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
-  const canSeek = state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0;
-  const nextChapter = canSeek && props.chapters?.find(chapter => chapter.start > state.time && chapter.start <= state.duration);
-  const backLabel = t('player:backSeconds', { value: skipSeconds });
-  const forwardLabel = t('player:forwardSeconds', { value: skipSeconds });
-  return <>
-    {pictureLight < 100 && <div className="picture-dimmer" aria-hidden="true" style={{ opacity: (100 - pictureLight) * .0085 }} />}
-    {level && <div className="gesture-level" data-kind={level.kind} data-active={level.active || undefined}
-      role="meter" aria-valuenow={level.value} aria-hidden={!level.active}
-      aria-label={t(level.kind === 'brightness' ? 'player:brightness' : 'player:volume')}>
-      <span style={{ '--level': level.value + '%' } as React.CSSProperties} />
-      <Icon name={level.kind === 'brightness' ? 'sun' : level.value ? 'volume' : 'mute'} />
-    </div>}
-    {flash && <div key={flash} className="playback-flash" data-action={flash} hidden={locked || !!hint}
-      aria-hidden="true" onAnimationEnd={() => setFlash(undefined)}><Icon name={flash} size={48} /></div>}
-    {hint && <output className="transport-feedback" dir="auto">{hint}</output>}
-    {swipe && <div className="seek-cancel" data-active={swipe.cancel || undefined} style={{ height: swipe.zone }}>
-      <span>{t(swipe.cancel ? 'player:releaseToCancel' : 'player:swipeUpToCancel')}</span>
-    </div>}
-    {boosting && rate && !locked && !state.paused && !state.ended &&
-      <output className="playback-boost" style={{ '--boost-cycle': boostCycle(rate) } as React.CSSProperties}>
-        <span>{t('player:speedBoost')}</span><b className="sr-only"> {rateLabel(rate)}</b>
-      </output>}
-    {!locked && <div className="center-transport" role="group" aria-label={t('player:mediaPlayer')}>
-      {canSeek && skipButton(createElement, false, backLabel, skip)}
-      <button className="picture-play" aria-label={t(state.ended ? 'player:replayVideo' : state.paused ? 'player:playVideo' : 'player:pauseVideo')} onClick={onToggle}>
-        <Icon name={state.paused || state.ended ? 'play' : 'pause'} size={32} /></button>
-      {canSeek && skipButton(createElement, true, forwardLabel, skip)}
-    </div>}
-    {locked && <div className="locked-actions">
-      <button onClick={unlock}><Icon name="unlock" size={20} />{t('player:unlockControls')}</button>
-    </div>}
-    {transportView(createElement, {
-      ref: toolbar, canSeek, skip, backLabel, forwardLabel, playLabel, toggle: onToggle,
-      playIcon: <Icon name={state.paused || state.ended ? 'play' : 'pause'} size={27} />,
-      timeline: <TimelineScrubber {...props} swipeTime={swipe?.cancel ? state.time : swipe?.seconds} />,
-      next: props.onNext ? <button className="next-episode" aria-label={t('library:nextEpisode')} title={t('library:nextEpisode')}
-        onClick={props.onNext}><Icon name="next" size={23} /></button> : nextChapter && <button className="next-chapter" aria-label={t('player:nextChapter')} title={t('player:nextChapter')}
-        aria-keyshortcuts="PageUp" onClick={() => props.onSeek(nextChapter.start)}><Icon name="next" /></button>,
-      levels: <LevelControls controller={props.levels} />, rate: <RateControl controller={props.levels} />,
-      lock: navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')} title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={20} /></button>,
-      pip: props.onPip && <button className="picture-in-picture" title={t('player:pictureInPicture')} aria-label={t('player:pictureInPicture')}
-        onClick={props.onPip}><Icon name="pip" size={24} /></button>,
-      fullscreen: <button title={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} aria-keyshortcuts="F" aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>,
-    })}
-  </>;
+  const source = props.mediaId ?? props.video;
+  const brightness = useMemo(() => brightnessControl(), [source]);
+  useLayoutEffect(() => () => brightness.release(), [brightness]);
+  return <CorePlayer {...props} t={t} brightness={brightness} previewLoader={watchMatroskaPreviews}
+    rateControl={<RateControl controller={props.levels} />} />;
 }

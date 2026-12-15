@@ -75,6 +75,7 @@ export function boostCycle(rate) {
 
 // Shared by the client and the isolated site players. Cut-outs use even-odd fill.
 export const osdPaths = {
+  next: 'M6 4.5a1 1 0 0 1 1.6-.8l10 7.5a1 1 0 0 1 0 1.6l-10 7.5A1 1 0 0 1 6 19.5ZM19 4h2.5v16H19Z',
   sun: 'M17.5 12a5.5 5.5 0 1 1-11 0 5.5 5.5 0 1 1 11 0ZM11 1h2v3h-2ZM11 20h2v3h-2ZM1 11h3v2H1ZM20 11h3v2h-3ZM3.5 5 5 3.5l2 2L5.5 7ZM17 18.5l1.5-1.5 2 2-1.5 1.5ZM3.5 19l2-2L7 18.5l-2 2ZM17 5.5l2-2L20.5 5l-2 2Z',
   play: 'M6 4.5a1.4 1.4 0 0 1 2.1-1.2l12.2 7.5a1.4 1.4 0 0 1 0 2.4L8.1 20.7A1.4 1.4 0 0 1 6 19.5Z',
   pause: 'M5 5a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1ZM14.5 5a1 1 0 0 1 1-1H18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-2.5a1 1 0 0 1-1-1Z',
@@ -101,30 +102,4 @@ export const osdPaths = {
 
 export function rateLabel(value) {
   return (Number.isInteger(value) ? value.toFixed(1) : String(value)) + 'x';
-}
-
-// The same transport tree is rendered by React in the app and by a small
-// DOM factory in a page without React or access to the host. Slots are nodes,
-// never HTML from a source. The decoder owns the current play and seek state.
-export function skipButton(h, forward, label, skip) {
-  return h('button', { type: 'button', className: 'transport-skip', 'data-direction': forward ? 'forward' : 'back',
-    'aria-label': label, title: label, onClick: () => skip(forward ? skipSeconds : -skipSeconds) },
-  h('svg', { viewBox: '0 0 32 32', width: 30, height: 30, fill: 'currentColor', 'aria-hidden': true },
-    h('path', { d: 'M17 1 9.5 6 17 11V7.5a9.5 9.5 0 1 1-9.17 5.57l-2.45-1.13A12.2 12.2 0 1 0 17 4.8Z' }),
-    h('text', { x: 16, y: 21.5, textAnchor: 'middle', fontSize: 12, fontWeight: 750 }, skipSeconds)));
-}
-
-export function transportView(h, slots) {
-  const { playLabel, canSeek, skip } = slots;
-  return h('div', { className: 'controls', ref: slots.ref },
-    slots.title,
-    h('div', { className: 'timeline-row' }, slots.time, slots.timeline),
-    h('div', { className: 'transport-row' },
-      canSeek && skipButton(h, false, slots.backLabel, skip),
-      h('button', { type: 'button', className: 'transport-play', title: playLabel, 'aria-label': playLabel,
-        'aria-keyshortcuts': 'Space K MediaPlayPause', onClick: slots.toggle }, slots.playIcon),
-      canSeek && skipButton(h, true, slots.forwardLabel, skip),
-      slots.next, slots.levels,
-      h('span', { className: 'transport-spacer' }),
-      slots.rate, h('span', { className: 'transport-menus' }), slots.lock, slots.pip, slots.theater, slots.fullscreen));
 }

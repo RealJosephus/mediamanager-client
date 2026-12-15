@@ -1,11 +1,10 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { pictureGestures } from '@mediamanager/host-core/picture-gestures';
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import type { TransportProps } from './transport';
-import { brightnessControl } from './window-appearance';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import type { CorePlayerProps } from './core-player';
 import { skipFeedback, skipTarget } from '@mediamanager/host-core/player-osd';
 
-const valid = ({ state }: TransportProps) => state.seekable !== false && Number.isFinite(state.duration) &&
+const valid = ({ state }: CorePlayerProps) => state.seekable !== false && Number.isFinite(state.duration) &&
   state.duration > 0 && Number.isFinite(state.time);
 function picture(stage: HTMLElement, event: Event) {
   if (stage.closest('[hidden], [inert]') || document.hidden) return false;
@@ -13,7 +12,7 @@ function picture(stage: HTMLElement, event: Event) {
   return target === stage || target instanceof Element && target.closest('.surface')?.parentElement === stage;
 }
 
-export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, props: TransportProps) {
+export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, props: CorePlayerProps) {
   const latest = useRef(props);
   const [level, setLevel] = useState<{ kind: 'volume' | 'brightness'; value: number; active: boolean }>();
   const [locked, setLocked] = useState(false);
@@ -23,18 +22,25 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
   const skipButton = useRef<((seconds: number) => void) | null>(null);
   const source = props.mediaId ?? props.video;
   const unlock = () => { setLocked(false); latest.current.wake(); };
-  useBackAction('drawer', locked ? unlock : undefined);
+  const { embedded, brightness } = props;
+  useBackAction('drawer', !embedded && locked ? unlock : undefined);
   useLayoutEffect(() => { latest.current = props; });
   useLayoutEffect(() => { setLocked(false); setPictureLight(100); }, [source]);
   const light = useRef(100);
   useLayoutEffect(() => { light.current = pictureLight; }, [pictureLight]);
-  const brightness = useMemo(() => brightnessControl(), [source]);
-  useLayoutEffect(() => () => brightness.release(), [brightness]);
   useLayoutEffect(() => {
-    const stage = toolbar.current?.parentElement;
+    const stage = toolbar.current?.closest<HTMLElement>('.stage, .native-stage');
     if (!stage) return;
     stage.toggleAttribute('data-controls-locked', locked);
-    if (locked) return () => stage.removeAttribute('data-controls-locked');
+    embedded?.lock(locked ? unlock : undefined);
+    if (locked) {
+      const reveal = () => latest.current.wake();
+      stage.addEventListener('pointerdown', reveal);
+      return () => {
+        stage.removeEventListener('pointerdown', reveal);
+        stage.removeAttribute('data-controls-locked');
+      };
+    }
     const events = new AbortController();
     const { signal } = events;
     let step: ReturnType<typeof skipTarget> | undefined;
@@ -60,10 +66,11 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       if (target < base) current.onSkipBack?.(base - target);
     }
     skipButton.current = skip;
-    pictureGestures(stage, {
-      accepts: event => picture(stage, event),
-      blocked: () => !!stage.querySelector('[data-player-drawer=open], dialog[open]'),
-      visible: () => !stage.classList.contains('inactive'),
+    pictureGestures(embedded?.surface ?? stage, {
+      isolated: !!embedded,
+      accepts: event => embedded ? event.composedPath().includes(embedded.surface) : picture(stage, event),
+      blocked: () => !!embedded?.busy() || !!stage.querySelector('[data-player-drawer=open], dialog[open]'),
+      visible: () => !stage.classList.contains('inactive') && !stage.hasAttribute('data-idle'),
       wake: () => latest.current.wake(),
       hide: () => latest.current.hide(),
       toggle: () => latest.current.onToggle(),
@@ -81,19 +88,19 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
         if (!state.paused && !state.ended) return levels?.hold();
       },
       readLevel(kind) {
-        if (kind === 'brightness') return brightness.read() ?? light.current;
+        if (kind === 'brightness') return brightness?.read() ?? light.current;
         const levels = latest.current.levels?.read();
         return levels?.volume === undefined ? undefined : levels.muted ? 0 : levels.volume;
       },
       level(kind, value) {
         if (kind === 'volume') void latest.current.levels?.volume(value);
-        else if (brightness.read() === undefined) setPictureLight(value);
+        else if (!brightness || brightness.read() === undefined) setPictureLight(value);
         else brightness.write(value);
         setLevel({ kind, value, active: true });
       },
       endLevel: hideLevel, hint: feedback, swipe: setSwipe,
     }, signal);
     return () => { skipButton.current = null; events.abort(); };
-  }, [toolbar, source, props.levels, locked, brightness]);
+  }, [toolbar, source, props.levels, locked, brightness, embedded]);
   return { locked, lock: () => setLocked(true), unlock, hint, swipe, level, pictureLight, skip: (seconds: number) => skipButton.current?.(seconds) };
 }

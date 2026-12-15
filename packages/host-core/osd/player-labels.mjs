@@ -29,6 +29,14 @@ const resources = {
 
 // Pass only the current locale and the labels used by the isolated renderer.
 const keys = {
+  'common:play': 'sitePlay',
+  'common:pause': 'sitePause',
+  'common:replay': 'replayVideo',
+  'player:volume': 'siteVolume',
+  'player:brightness': 'siteBrightness',
+  'player:seek': 'sitePosition',
+  'player:enterImmersive': 'siteFullscreen',
+  'player:exitImmersive': 'siteExitFullscreen',
   backSeconds: 'backSeconds',
   forwardSeconds: 'forwardSeconds',
   elapsed: 'seekPosition',
@@ -83,5 +91,9 @@ const keys = {
 
 export function playerMessages(locale) {
   const [selected] = localeTables(resources, locale);
-  return Object.fromEntries(Object.entries(keys).map(([key, id]) => [key, selected[id] ?? enUS[id]]));
+  const messages = Object.fromEntries(Object.entries(keys).map(([key, id]) => [key, selected[id] ?? enUS[id]]));
+  for (const id of ['seekPosition', 'seekChapterPosition', 'seekTimeKeys', 'seekChapterKeys', 'levelFailed', 'nextChapter',
+    'playbackSpeed', 'speedBoost', 'mute', 'unmute', 'backSeconds', 'forwardSeconds', 'lockControls', 'unlockControls',
+    'pictureInPicture', 'releaseToCancel', 'swipeUpToCancel']) messages['player:' + id] = selected[id] ?? enUS[id];
+  return messages;
 }
