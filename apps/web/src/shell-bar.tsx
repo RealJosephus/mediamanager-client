@@ -43,7 +43,7 @@ export function useShellActions(): ShellActionsContextValue {
 }
 
 export function FileActions({ library, stream, toggle, folder, files }: {
-  library: boolean; stream(): void; toggle(): void; folder?(): void; files?(): void;
+  library: boolean; stream?(): void; toggle(): void; folder?(): void; files?(): void;
 }) {
   const t = useMessages();
   const action = (label: string, icon: IconName, click: () => void) =>
@@ -51,7 +51,7 @@ export function FileActions({ library, stream, toggle, folder, files }: {
       <Icon name={icon} size={17} /><span>{label}</span>
     </button>;
   return <div className="file-actions">
-    {action(t('home:openNetworkUrl'), 'link', stream)}
+    {stream && action(t('home:openNetworkUrl'), 'link', stream)}
     {action(t(library ? 'player:localPlayback' : 'library:library'), library ? 'play' : 'library', toggle)}
     {folder && action(t('player:openFolder'), 'folder', folder)}
     {files && action(t('player:openFiles'), 'plus', files)}

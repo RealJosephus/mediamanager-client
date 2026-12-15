@@ -788,6 +788,10 @@
   }
 }
 
+@media (max-width: 479px) {
+  .mm-bento-cell { --cols: 1; }
+}
+
 [data-reduced-motion] .mm-start-content .mm-bento-tile:is(:hover, :active) { transform: none; }
 
 .mm-bento-tile { height: 100%; text-align: start; }

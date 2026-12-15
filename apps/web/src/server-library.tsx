@@ -91,6 +91,7 @@ interface ServerLibraryProps {
   localItems?: readonly import('./search-sources').LocalSearchItem[];
   foreground?: boolean;
   connectOnEntry?: boolean;
+  openStartHub?: number;
   quickStart?: ReactNode;
   files?(): void;
   spaces?: ReactNode;
@@ -105,7 +106,7 @@ export function ServerLibrary(props: ServerLibraryProps = {}) {
 }
 
 function LibrarySession({ openSource = openLibrarySource, playback, quickStart, files, localItems, spaces, connectOnEntry,
-  foreground = true, suspend }: ServerLibraryProps & { suspend(): void }) {
+  openStartHub, foreground = true, suspend }: ServerLibraryProps & { suspend(): void }) {
   const t = useMessages();
   const source = useRef<Source | null>(null);
   const localePrefs = useLocalePreferences(source.current);
@@ -145,6 +146,19 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [addingSource, setAddingSource] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [startHubOpen, setStartHubOpen] = useState(false);
+  const lastStartHubSignal = useRef(openStartHub ?? 0);
+  useEffect(() => {
+    if (!openStartHub || openStartHub === lastStartHubSignal.current) return;
+    lastStartHubSignal.current = openStartHub;
+    setLiveOpen(false);
+    setPhotosOpen(false);
+    setMusicOpen(false);
+    setBook(undefined);
+    setDownloadSlotId(undefined);
+    setAdminSlotId(undefined);
+    setSection('home');
+    setStartHubOpen(true);
+  }, [openStartHub]);
   const [standaloneSearch, setStandaloneSearch] = useState(false);
   const shell = useShellActions();
   const [adminSlotId, setAdminSlotId] = useState<string>();

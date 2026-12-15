@@ -54,6 +54,7 @@ function PlayerApp() {
   const session = useRef<FilePlayback | null>(null), operation = useRef<AbortController | null>(null);
   const selection = useRef(0);
   const [connectOnEntry, setConnectOnEntry] = useState(false);
+  const [startHubNonce, setStartHubNonce] = useState(0);
   const [reading, setReading] = useState<File>();
   const [books, setBooks] = useState<File[]>([]);
   const [libraryOpen, setLibraryOpen] = useState(true);
@@ -333,10 +334,11 @@ function PlayerApp() {
         scopeLabel={libraryOpen ? t('home:start') : t('home:localMedia')}
         inStartHub={libraryOpen && !connectOnEntry}
         inLocalMedia={!libraryOpen}
-        onStartHub={() => { void stop(); setConnectOnEntry(false); setLibraryOpen(true); }}
+        onStartHub={() => { void stop(); setConnectOnEntry(false); setStartHubNonce(n => n + 1); setLibraryOpen(true); }}
         onLocalMedia={() => setLibraryOpen(false)}
       />
-      <FileActions library={libraryOpen} stream={() => setStreamModalOpen(true)}
+      <FileActions library={libraryOpen}
+        stream={(file || networkStream) && !libraryOpen ? () => setStreamModalOpen(true) : undefined}
         folder={(file || networkStream) && !libraryOpen ? () => folder.current?.click() : undefined}
         files={(file || networkStream) && !libraryOpen ? () => picker.current?.click() : undefined}
         toggle={() => {
@@ -373,7 +375,7 @@ function PlayerApp() {
         <button className="secondary" aria-label={t('common:close')} onClick={() => explain([])}><Icon name="close" /></button>
       </section>}
       {reading && <LocalReader file={reading} back={() => setReading(undefined)} />}
-      <ServerLibrary foreground={libraryOpen && !reading} connectOnEntry={connectOnEntry} files={() => setLibraryOpen(false)}
+      <ServerLibrary foreground={libraryOpen && !reading} connectOnEntry={connectOnEntry} openStartHub={startHubNonce} files={() => setLibraryOpen(false)}
         localItems={[...titles.map(({ file }, i) => ({ key: 'media-' + i, file, title: file.webkitRelativePath || file.name,
             group: localAudio(file) ? 'songs' as const : 'videos' as const, open: () => { select(i); setLibraryOpen(false); } })),
           ...books.map((book, i) => ({ key: 'book-' + i, file: book, title: book.webkitRelativePath || book.name,
@@ -396,8 +398,8 @@ function PlayerApp() {
         <div className="empty-symbol"><Icon name="film" /></div>
         <h1>{t('player:localPlayback')}</h1>
         <p>{t('player:dropMedia')}</p>
-        <button className="primary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:chooseFiles')}</button>
-        <button className="secondary folder-action" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
+        <button className="primary" onClick={() => picker.current?.click()}><Icon name="film" />{t('player:chooseFiles')}</button>
+        <button className="secondary folder-action" onClick={() => folder.current?.click()}><Icon name="folder" />{t('player:openFolder')}</button>
         <button className="secondary folder-action" onClick={() => setStreamModalOpen(true)}><Icon name="link" />{t('home:openNetworkUrl')}</button>
         {error && <p role="alert" className="error">{error}</p>}
       </section>}
