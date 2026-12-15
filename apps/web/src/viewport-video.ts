@@ -15,7 +15,7 @@ export interface FrameStatus {
 
 export type FrameCommand = { document: string; media: number } & (
   SpatialCommand | { action: 'probe' } | { action: 'stop'; job: string } | { action: 'prepare'; job: string } |
-  { action: 'append'; job: string; part: string } | { action: 'start'; job: string }
+  { action: 'append'; job: string; part: string } | { action: 'start'; job: string; allowSdr: boolean }
 );
 
 // Compiled as one freestanding, non-module script. Only the engine evaluates
@@ -101,7 +101,7 @@ export default function viewportVideo() {
       ? 'unavailable' : 'available';
     if (status.video !== 'available') stopShader();
   }
-  function start(video: HTMLVideoElement) {
+  function start(video: HTMLVideoElement, allowSdr: boolean) {
     const { plan, assets }: { plan: ShaderPlan; assets: [string, string][] } = JSON.parse(program);
     program = '';
     const lifetime = new AbortController();
@@ -112,7 +112,7 @@ export default function viewportVideo() {
       lifetime.abort();
       status.state = 'failed';
     }
-    void presentShader(video, undefined, plan, lifetime.signal, failed, new Map(assets)).then(() => {
+    void presentShader(video, undefined, plan, lifetime.signal, failed, allowSdr, new Map(assets)).then(() => {
       if (!lifetime.signal.aborted) status.state = 'ready';
     }, failed);
   }
@@ -137,7 +137,7 @@ export default function viewportVideo() {
       } else if (command.action !== 'probe' && command.job === status.job) {
         if (command.action === 'stop') stopShader();
         else if (status.state === 'buffering') {
-          if (command.action === 'start') start(input);
+          if (command.action === 'start') start(input, command.allowSdr === true);
           else if (program.length + command.part.length <= 16 * 1024 * 1024) program += command.part;
           else stopShader();
         }

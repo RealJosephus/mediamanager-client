@@ -98,7 +98,7 @@
   "certificateFingerprint": "憑證指紋（SHA-256）",
   "certificateContinue": "接受風險並繼續",
   "pictureEnhancement": "畫面增強",
-  "pictureScope": "適用於此設定檔中支援的網頁影片。啟用效果時，HDR 會轉為 SDR。受保護的影片保留原始畫面。",
+  "pictureScope": "關閉時，此設定檔中的效果僅套用至 SDR 影片。受保護的影片一律保留原始畫面。",
   "pagePrint": "列印",
   "pageCapture": "網頁截圖",
   "developerTools": "開發人員工具",

@@ -2,8 +2,20 @@ import { supportsShaderTier, type ShaderPlan } from '@mediamanager/host-core/vid
 import { compileShaderGraph } from './video-shader-gpu';
 import { hasMediaKeys, videoAdapter } from './video-shader-target';
 
+// Inspect the decoded frame, never the display's HDR capabilities. A stream
+// may change transfer functions without replacing its media element.
+export function isSdrFrame(video: HTMLVideoElement) {
+  try {
+    const frame = new VideoFrame(video);
+    try {
+      const transfer = frame.colorSpace.transfer;
+      return transfer === 'bt709' || transfer === 'smpte170m' || transfer === 'iec61966-2-1';
+    } finally { frame.close(); }
+  } catch { return false; }
+}
+
 export async function presentShader(input: HTMLVideoElement | HTMLCanvasElement, frameNumber: (() => number) | undefined,
-  plan: ShaderPlan, signal: AbortSignal, failed: () => void, packaged?: ReadonlyMap<string, string>) {
+  plan: ShaderPlan, signal: AbortSignal, failed: () => void, allowSdr: boolean, packaged?: ReadonlyMap<string, string>) {
   const video = input instanceof HTMLVideoElement ? input : undefined;
   const { adapter, tier } = await videoAdapter();
   signal.throwIfAborted();
@@ -99,6 +111,11 @@ export async function presentShader(input: HTMLVideoElement | HTMLCanvasElement,
       if (closed) return;
       if (!input.isConnected || (video && hasMediaKeys(video))) { fail(); return; }
       if (video && (video.seeking || video.readyState < 2)) return;
+      if (video && !allowSdr && !isSdrFrame(video)) {
+        generation++;
+        canvas.hidden = cues.hidden = true;
+        return;
+      }
       if (drawing) { needsFrame = true; return; }
       try {
         const w = video?.videoWidth ?? input.width, h = video?.videoHeight ?? input.height;

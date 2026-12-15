@@ -44,9 +44,9 @@ export interface ViewportShaderSettings {
 
 const shaderKey = '@host/video-shaders';
 function shaderSettings(value?: Partial<ViewportShaderSettings> | null): ViewportShaderSettings {
-  if (value?.allowSdr === true && typeof value.provider === 'string' && typeof value.preset === 'string'
+  if (typeof value?.allowSdr === 'boolean' && typeof value.provider === 'string' && typeof value.preset === 'string'
       && value.values && typeof value.values === 'object' && !Array.isArray(value.values)) {
-    return { allowSdr: true, provider: value.provider, preset: value.preset, values: value.values };
+    return { allowSdr: value.allowSdr, provider: value.provider, preset: value.provider ? value.preset : '', values: value.values };
   }
   return { allowSdr: false, provider: '', preset: '', values: {} };
 }
@@ -254,14 +254,14 @@ export async function createWebEngine(transport: WebEngineTransport) {
       async write(value: ViewportShaderSettings) {
         current();
         const unique = shaderSettings(value);
-        if (!unique.allowSdr) {
+        if (!unique.preset) {
           revoked.add(profileId);
           for (const [id, view] of tabs) if (view.profileId === profileId) transport.frames?.close(id);
         }
         const text = JSON.stringify(unique);
         if (text.length > 65536) throw Error('Shader settings too large');
         const pending = (profileWrites.get(profileId) ?? Promise.resolve()).then(async () => {
-          if (unique.allowSdr) await current().set(shaderKey, text);
+          if (unique.allowSdr || unique.provider) await current().set(shaderKey, text);
           else await current().delete(shaderKey);
           current();
         });
@@ -269,7 +269,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         profileWrites.set(profileId, complete);
         try {
           await pending;
-          if (unique.allowSdr && complete === profileWrites.get(profileId)) revoked.delete(profileId);
+          if (complete === profileWrites.get(profileId)) revoked.delete(profileId);
         } finally {
           if (complete === profileWrites.get(profileId)) profileWrites.delete(profileId);
         }
@@ -591,7 +591,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       if (view.loading || view.crashed) throw Error('Viewport unavailable');
       if (target !== 'none') {
         const settings = await shaderPreferences(view.profileId).read();
-        if (!settings.allowSdr || revoked.has(view.profileId)) throw Error('SDR output requires consent');
+        if (!settings.preset || revoked.has(view.profileId)) throw Error('Frame processing requires a selected preset and user consent');
         const latest = tab(id);
         if (latest.loading || latest.crashed || latest.url !== view.url) throw Error('Viewport changed');
       }

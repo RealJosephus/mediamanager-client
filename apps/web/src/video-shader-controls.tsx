@@ -84,13 +84,9 @@ function ShaderSettings({ target, scope, host }: { target: ShaderTarget; scope: 
       {values !== applied && <button type="submit" className="secondary" disabled={!!schemaInputError(schema, values)}>{localText('player:applyShader')}</button>}
     </form>}
     {provider && plans.length > 0 && <>
-      {target.backend === 'webgpu' && <>
-        <p>{localText('player:shaderToneMap')}</p>
-        <SettingSwitch label={localText('player:allowSdr')} checked={allowSdr} onChange={value => {
-          setSelected(undefined); setAllowSdr(value);
-        }} />
-      </>}
-      <ChoiceMenu label={localText('player:shader')} value={selected?.id ?? ''} disabled={target.backend === 'webgpu' && !allowSdr}
+      {target.backend === 'webgpu' && <SettingSwitch label={localText('player:allowSdr')} checked={allowSdr}
+        description={localText('player:shaderToneMap')} onChange={setAllowSdr} />}
+      <ChoiceMenu label={localText('player:shader')} value={selected?.id ?? ''}
         choices={[off, ...plans.map(p => ({ value: p.id, label: pluginLabel(p) }))]}
         onChange={id => { setError(false); setSelected(plans.find(p => p.id === id)); }} />
     </>}
@@ -120,10 +116,10 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
   const [plans, list] = useState<ShaderPlan[]>([]);
   const [error, fail] = useState(false);
   const job = useRef<AbortController>(undefined);
-  const enabled = !!settings?.allowSdr, provider = settings?.provider ?? '';
+  const allowSdr = !!settings?.allowSdr, provider = settings?.provider ?? '';
   const usable = !suspended && !tab.crashed && !tab.loading && video?.status === 'available';
-  const needTarget = usable && enabled && (open || !!settings?.preset);
-  const configure = !!embedded && enabled && !suspended;
+  const needTarget = usable && !!settings?.preset && !embedded;
+  const configure = !suspended && (!!embedded || open && usable && !needTarget);
   const schema = catalog?.providers.find(item => item.id === provider)?.uiSchema;
 
   useEffect(() => {
@@ -137,7 +133,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
 
   async function commit(value: ViewportShaderSettings) {
     job.current?.abort();
-    if (!value.allowSdr) { frame?.release(); update(value); }
+    if (!value.preset) { frame?.release(); update(value); }
     save(true);
     fail(false);
     try {
@@ -191,16 +187,16 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
 
   const selected = plans.find(plan => plan.id === settings?.preset && plan.pluginId === provider);
   useEffect(() => {
-    if (!enabled || !frame || !selected || frame.target.lifetime?.aborted || !needTarget || saving || storageError) return;
+    if (!frame || !selected || frame.target.lifetime?.aborted || !needTarget || saving || storageError) return;
     const controller = job.current = new AbortController();
     const failed = () => {
       if (controller.signal.aborted || frame.target.lifetime?.aborted) return;
       controller.abort();
       fail(true);
     };
-    void frame.target.apply(selected, true, controller.signal, failed).catch(failed);
+    void frame.target.apply(selected, allowSdr, controller.signal, failed).catch(failed);
     return () => controller.abort();
-  }, [frame, enabled, selected, needTarget, saving, storageError]);
+  }, [frame, allowSdr, selected, needTarget, saving, storageError]);
 
   if (!open) return null;
   const off = { value: '', label: localText('common:off') };
@@ -208,12 +204,12 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
   const controls = <>
       {!embedded && !usable && !spatial && <p role="status">{video?.status === 'protected' ? localText('player:protectedVideo') :
         localText('player:enhancementUnavailable')}</p>}
-      <SettingSwitch label={localText('player:allowSdr')} checked={enabled} disabled={saving || !settings || !embedded && !usable && !spatial && !enabled}
+      <SettingSwitch label={localText('player:allowSdr')} checked={allowSdr} disabled={saving || !settings || !embedded && !usable && !spatial && !allowSdr}
         description={embedded ? localText('workspace:pictureScope') : spatial ? localText('player:shaderHeadsetSdr') :
           localText('player:shaderProfileSdr')}
-        onChange={allowSdr => void commit({ allowSdr, provider: '', preset: '', values: {} })} />
+        onChange={value => { if (settings) void commit({ ...settings, allowSdr: value }); }} />
       {storageError && <p role="alert">{localText('player:profileError')}</p>}
-      {(usable || embedded) && enabled && catalog && settings && <>
+      {(usable || embedded) && catalog && settings && <>
         <ChoiceMenu label={localText('player:shaderPack')} disabled={saving} value={provider}
           choices={[off, ...catalog.providers.map(item => ({ value: item.id, label: pluginLabel(item) }))]}
           onChange={id => void commit({ ...settings, provider: id, preset: '',
@@ -234,7 +230,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
       </>}
       {failed && <p role="status">{localText(embedded ? 'player:shaderFailure' : 'player:enhancementOff')}</p>}
       {(storageError || failed) && <button disabled={saving} onClick={() => retry(count => count + 1)}>{localText('common:retry')}</button>}
-      {spatial && enabled && !storageError && (settings?.preset && usable ?
+      {spatial && allowSdr && !storageError && (settings?.preset && usable ?
         <p>{localText('player:shaderHeadsetHint')}</p> :
         <HeadsetOptions key={video.mediaKey} viewport host={owner.host} scope={profileId} title={localText('player:webVideo')} loading={saving}
           displayAspect={spatial.width / spatial.height} hasSubtitles spatialDepthAvailable={owner.webDepth}

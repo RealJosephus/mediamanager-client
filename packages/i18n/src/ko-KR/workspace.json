@@ -98,7 +98,7 @@
   "certificateFingerprint": "인증서 지문(SHA-256)",
   "certificateContinue": "위험을 감수하고 계속",
   "pictureEnhancement": "화질 개선",
-  "pictureScope": "이 프로필에서 지원되는 웹 동영상에 적용됩니다. 효과가 켜져 있으면 HDR을 SDR로 변환합니다. 보호된 동영상은 원본으로 표시합니다.",
+  "pictureScope": "끄면 이 프로필에서는 SDR 영상에만 효과를 적용합니다. 보호된 영상은 항상 원본으로 재생됩니다.",
   "pagePrint": "인쇄",
   "pageCapture": "스크린샷 찍기",
   "developerTools": "개발자 도구",

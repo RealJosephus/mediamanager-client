@@ -98,7 +98,7 @@
   "certificateFingerprint": "Certificate fingerprint (SHA-256)",
   "certificateContinue": "Accept risk and continue",
   "pictureEnhancement": "Video enhancement",
-  "pictureScope": "Applies to compatible web videos in this profile. Active effects convert HDR to SDR. Protected videos keep their original picture.",
+  "pictureScope": "When off, effects apply only to SDR videos in this profile. Protected videos always keep their original picture.",
   "pagePrint": "Print",
   "pageCapture": "Take screenshot",
   "developerTools": "Developer tools",

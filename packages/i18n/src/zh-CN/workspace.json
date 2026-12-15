@@ -98,7 +98,7 @@
   "certificateFingerprint": "证书指纹（SHA-256）",
   "certificateContinue": "了解风险，仍然继续",
   "pictureEnhancement": "画面增强",
-  "pictureScope": "对当前配置中支持的网页视频生效。启用效果时，HDR 会转为 SDR。受保护的视频保留原画。",
+  "pictureScope": "关闭时，当前配置的画面增强仅用于 SDR 视频。受保护的视频始终保留原画。",
   "pagePrint": "打印",
   "pageCapture": "网页截图",
   "developerTools": "开发者工具",

@@ -979,6 +979,9 @@ test('frame consent is a host-only profile setting and cannot survive profile de
   assert.equal((await reopened.shaderPreferences('default').read()).allowSdr, false);
   await assert.rejects(reopened.shaderPreferences(secret).read(), /closed/);
   await normal.write({ ...choice, allowSdr: false });
+  assert.deepEqual(await normal.read(), { ...choice, allowSdr: false });
+  assert.equal((await video()).active, true);
+  await normal.write({ ...choice, allowSdr: false, preset: '' });
   assert.equal(active.size, 0);
   await assert.rejects(video(), /consent/);
   await normal.write(choice);

@@ -79,10 +79,10 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
   await choose('Shader pack', 'Standard video shaders');
   const allow = page.getByRole('switch', { name: 'Allow HDR to SDR conversion' });
   await allow.waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Video shader Off', exact: true }).getAttribute('aria-disabled'), 'true');
+  assert.equal(await allow.getAttribute('aria-checked'), 'false');
+  assert.ok(await page.getByRole('button', { name: 'Video shader Off', exact: true }).isEnabled());
   assert.equal(assets.length, 0);
   assert.equal(await output.count(), 0);
-  await allow.click();
   await choose('Video shader', 'AMD FSR 1.0');
   await output.waitFor({ state: 'visible' });
   assert.deepEqual(await output.evaluate(el => [el.width, el.height]), [256, 144]);
@@ -177,18 +177,26 @@ test('a separate site renders its original MSE video with no frame transport, st
   await host.evaluate(async plan => {
     const target = videoService.target('owned');
     await target.tier();
-    window.render = () => target.apply(plan, true, new AbortController().signal, () => { window.failed = true; });
-    try { await target.apply(plan, false, new AbortController().signal, () => {}); }
-    catch { window.denied = true; }
+    window.render = () => target.apply(plan, false, new AbortController().signal, () => { window.failed = true; });
     await render();
   }, plan);
-  assert.equal(await host.evaluate(() => window.denied), true);
   await output.waitFor({ state: 'visible', timeout: 10000 });
   assert.deepEqual(await output.evaluate(el => [el.width, el.height]), [256, 144]);
   assert.deepEqual(await video.boundingBox(), await output.boundingBox());
   const difference = delta(original, await video.screenshot());
   assert.ok(difference > 0.4 && difference < 20, 'Viewport FSR / direct difference ' + difference);
   assert.equal((await inspect()).target, 'webgpu-canvas');
+  await video.evaluate(el => {
+    window.RealFrame = window.VideoFrame;
+    window.VideoFrame = class { colorSpace = { transfer: 'pq' }; close() {} };
+    el.dispatchEvent(new Event('resize'));
+  });
+  await output.waitFor({ state: 'hidden' });
+  await video.evaluate(el => {
+    window.VideoFrame = window.RealFrame;
+    el.dispatchEvent(new Event('resize'));
+  });
+  await output.waitFor({ state: 'visible' });
   await video.evaluate(el => new Promise(resolve => {
     el.addEventListener('seeked', () => resolve(), { once: true });
     el.currentTime = 6;

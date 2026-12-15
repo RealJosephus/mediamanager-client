@@ -49,12 +49,11 @@ export function webShaderTarget(source: HTMLVideoElement | HTMLCanvasElement | H
   return {
     backend: 'webgpu', lifetime, tier: async () => (await videoAdapter()).tier,
     async apply(plan, allowSdr, signal, failed) {
-      if (!allowSdr) throw new Error('SDR output requires consent');
       const active = AbortSignal.any([signal, lifetime]);
       active.throwIfAborted();
       const { presentShader } = await import('./video-shader-presenter');
       active.throwIfAborted();
-      if (!(source instanceof HTMLDivElement)) return presentShader(source, frameNumber, plan, active, failed);
+      if (!(source instanceof HTMLDivElement)) return presentShader(source, frameNumber, plan, active, failed, allowSdr);
 
       // libmedia may create its surface after play() resolves, or replace it
       // while switching renderers. Only the decoder's current surface is input.
@@ -68,7 +67,7 @@ export function webShaderTarget(source: HTMLVideoElement | HTMLCanvasElement | H
         if (next) {
           rendering = new AbortController();
           const current = AbortSignal.any([active, rendering.signal]);
-          void presentShader(next, frameNumber, plan, current, failed).catch(() => { if (!current.aborted) failed(); });
+          void presentShader(next, frameNumber, plan, current, failed, allowSdr).catch(() => { if (!current.aborted) failed(); });
         }
       }
       const observer = new MutationObserver(attach);

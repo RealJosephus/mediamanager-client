@@ -69,7 +69,6 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
         throw Error('WebGPU unavailable');
       },
       async apply(plan, allowSdr, signal, failed) {
-        if (!allowSdr) throw Error('SDR output requires consent');
         const active = AbortSignal.any([signal, abort.signal]);
         const data = await packagedGraph(plan, active);
         const job = crypto.randomUUID();
@@ -95,7 +94,7 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
           for (let offset = 0; offset < data.length; offset += 65536) {
             await command({ action: 'append', document, media, job, part: data.slice(offset, offset + 65536) });
           }
-          await command({ action: 'start', document, media, job });
+          await command({ action: 'start', document, media, job, allowSdr });
           active.throwIfAborted();
           owner.check = check;
         } catch (reason) { stop(); throw reason; }

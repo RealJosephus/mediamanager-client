@@ -3244,6 +3244,10 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await pictureSettings.click();
   await button('Video shader AMD FSR 1.0').waitFor();
   await consent.click();
+  await page.getByRole('switch', { name: 'Allow HDR to SDR conversion', checked: false }).waitFor();
+  await button('Video shader AMD FSR 1.0').waitFor();
+  await button('Shader pack Standard video shaders').click();
+  await page.getByRole('option', { name: 'Off', exact: true }).click();
   await page.waitForFunction(() => !window.shader.job);
   await page.waitForFunction(() => !window.saved.has(JSON.stringify([
     'web-browser', 'web-default', '@host/video-shaders',

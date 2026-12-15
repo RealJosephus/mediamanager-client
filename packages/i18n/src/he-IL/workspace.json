@@ -98,7 +98,7 @@
   "certificateFingerprint": "טביעת אצבע של התעודה (SHA-256)",
   "certificateContinue": "קבלת הסיכון והמשך",
   "pictureEnhancement": "שיפור וידאו",
-  "pictureScope": "חל על סרטוני אינטרנט נתמכים בפרופיל זה. הפעלת אפקטים ממירה HDR ל־SDR. סרטונים מוגנים מוצגים ללא שינוי.",
+  "pictureScope": "כשהאפשרות כבויה האפקטים בפרופיל חלים רק על סרטוני SDR. סרטונים מוגנים תמיד שומרים על התמונה המקורית.",
   "pagePrint": "הדפסה",
   "pageCapture": "צילום מסך",
   "developerTools": "כלים למפתחים",
