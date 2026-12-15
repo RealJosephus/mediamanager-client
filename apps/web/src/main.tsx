@@ -50,7 +50,7 @@ function PlayerApp() {
   const { automatic } = useDevicePreferences();
   const picker = useRef<HTMLInputElement>(null), surface = useRef<HTMLDivElement>(null);
   const folder = useRef<HTMLInputElement>(null);
-  const musicPicker = useRef<HTMLInputElement>(null), bookPicker = useRef<HTMLInputElement>(null);
+  const musicPicker = useRef<HTMLInputElement>(null), bookPicker = useRef<HTMLInputElement>(null), videoPicker = useRef<HTMLInputElement>(null);
   const session = useRef<FilePlayback | null>(null), operation = useRef<AbortController | null>(null);
   const selection = useRef(0);
   const [connectOnEntry, setConnectOnEntry] = useState(false);
@@ -311,6 +311,7 @@ function PlayerApp() {
     activeLocalLabel: activeMediaName ?? undefined,
     localError: error || undefined,
     onChooseFiles: () => picker.current?.click(),
+    onChooseVideos: () => videoPicker.current?.click(),
     onChooseMusic: () => musicPicker.current?.click(),
     onChooseBooks: () => bookPicker.current?.click(),
     onChoosePhotos: photos.open,
@@ -344,6 +345,8 @@ function PlayerApp() {
         }} />
     </header>
     {photos.controls}
+    <input ref={videoPicker} type="file" multiple accept="video/*,.mkv,.avi,.flv,.m2ts,.ssif,.ts,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml" className="hidden"
+      aria-label={t('home:bentoLocalVideo')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input ref={musicPicker} type="file" multiple accept="audio/*,.mka,.m4b,.dts,.truehd,.flac,.ac3,.eac3,.oga,.ogg,.opus,.alac,.aiff" className="hidden"
       aria-label={t('player:audioFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input ref={bookPicker} type="file" multiple accept={readerExtensions} className="hidden"

@@ -96,9 +96,9 @@
   "bentoBooks": "الكتب والقصص المصورة",
   "bentoPhotos": "الصور",
   "bentoDownloads": "التنزيلات دون اتصال",
-  "contentSources": "المصادر ومساحات العمل",
+  "contentSources": "خوادم الوسائط",
   "aggregationGroups": "مجموعات المصادر",
-  "scopeSwitcher": "تبديل المصدر أو مساحة العمل",
+  "scopeSwitcher": "تبديل خادم الوسائط أو المدخل",
   "quickActions": "إجراءات سريعة",
   "sourcesAndPlugins": "المصادر والإضافات",
   "languageAndRegion": "اللغة والمنطقة",
@@ -131,5 +131,13 @@
   "cjkKr": "هانجا وهانغول كوريان (ko-KR)",
   "spoilerBlur": "تمويه ملخصات الحلقات غير المشاهدة",
   "spoilerBlurHint": "اضغط على الملخّص المموّه في التفاصيل لإظهاره في مكانه.",
-  "clickToReveal": "اضغط لعرض الملخّص"
+  "clickToReveal": "اضغط لعرض الملخّص",
+  "welcomeSubtitle": "اتصل بخادم وسائط لمزامنة مكتبتك وتقدم المشاهدة، أو شغّل الملفات المحلية مباشرة على هذا الجهاز.",
+  "onlineSites": "المواقع والمتصفح",
+  "localPlaybackHub": "التشغيل والقراءة محليًا",
+  "localFilterHint": "فتح حسب نوع الوسائط",
+  "connectServerTitle": "الاتصال بخادم وسائط",
+  "connectServerLead": "مزامنة الأفلام والمسلسلات وتقدم المشاهدة والمسارات والموسيقى والألبومات.",
+  "connectServerCta": "اتصال",
+  "serverLibraries": "مكتبات الخادم"
 }

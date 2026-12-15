@@ -1266,8 +1266,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <BrandScopeCapsule scopeLabel={t('home:start')} inStartHub={atStart} onStartHub={showStart}
           onLocalMedia={files} onOpenSettings={configure} onAddSource={!busy && atStart ? () => setShowForm(true) : undefined} />
         <nav aria-label={t('home:navigation')}>
-          {files && <button className="mm-pill-btn" aria-label={t('player:localPlayback')} title={t('player:localPlayback')} onClick={files}>
-            <Icon name="folder" size={17} /><span>{t('home:localMedia')}</span></button>}
+          {files && (
+            <button className="mm-pill-btn" aria-label={t('player:localPlayback')} title={t('player:localPlayback')} onClick={files}>
+              <Icon name="play" size={16} />
+              <span>{shell.activeLocalLabel || t('player:localPlayback')}</span>
+            </button>
+          )}
           {canSearchHere && <button className="mm-pill-btn" aria-current={standaloneSearch ? 'page' : undefined}
             aria-label={t('library:search')} title={t('library:search')} onClick={() => standaloneSearch
               ? document.querySelector<HTMLInputElement>('.catalog-search input')?.focus() : setStandaloneSearch(true)}>
@@ -1319,11 +1323,14 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                   localItems={localItems}
                   busy={busy}
                   slots={slots}
+                  activeSlotId={activeSlotId}
+                  mergedMode={mergedMode}
                   preferredSlotId={preferredSlotId}
                   onConnect={capsuleProps.onAddSource!}
                   onOpenSettings={capsuleProps.onOpenSettings}
                   onSelectScope={selectCapsuleScope}
                   onLocalMedia={files}
+                  onOpenLiveTv={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}
                   onOpenMusic={musicSlots.length ? () => { setStartHubOpen(false); setMusicOpen(true); } : undefined}
                   onOpenBooks={readerSlots.length ? () => { setStartHubOpen(false); browseBooks(bookSearch); } : undefined}
                   onOpenPhotos={photoSlots.length ? () => { setStartHubOpen(false); setPhotosOpen(true); } : undefined}

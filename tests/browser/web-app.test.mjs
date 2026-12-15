@@ -290,17 +290,20 @@ test('the start bar keeps the source control still and reopens real local files 
     assert.ok(await start.locator('.mm-bento-title').evaluateAll(nodes =>
       nodes.every(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)));
     if (width === 354) {
-      const actions = await start.locator('.mm-start-header .mm-start-actions button').evaluateAll(nodes =>
+      const actions = await start.locator('.mm-local-hub-actions button').evaluateAll(nodes =>
         nodes.map(node => node.getBoundingClientRect()));
       assert.equal(actions.length, 3);
-      assert.ok(actions.every(box => box.y === actions[0].y && box.height >= 44 && box.right <= width));
-      const icons = await start.locator('.mm-start-header .mm-start-actions button svg').evaluateAll(nodes =>
+      assert.ok(actions.every(box => box.height >= 44 && box.right <= width));
+      const icons = await start.locator('.mm-local-hub-actions button svg').evaluateAll(nodes =>
         nodes.map(node => node.getBoundingClientRect()));
       assert.equal(icons.length, actions.length);
-      assert.ok(icons.every(icon => icon.width >= 20 && icon.y === icons[0].y));
+      assert.ok(icons.every(icon => icon.width >= 15));
       const tile = start.getByRole('button', { name: 'Media library' });
-      assert.equal((await tile.boundingBox()).height, 48);
-      assert.equal((await tile.locator('.tile-icon-box').boundingBox()).height, 32);
+      const connectBox = await tile.boundingBox();
+      const localBox = await start.locator('.mm-local-hub-card').boundingBox();
+      assert.ok(connectBox.height >= 64);
+      assert.ok(connectBox.y + connectBox.height <= localBox.y);
+      assert.equal((await tile.locator('.tile-icon-box').boundingBox()).height, 40);
     }
     await start.getByRole('button', { name: 'Media library' }).click();
     await page.locator('.mm-connect-wizard').waitFor();

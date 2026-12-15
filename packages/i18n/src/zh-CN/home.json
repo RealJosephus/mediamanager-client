@@ -96,9 +96,9 @@
   "bentoBooks": "图书与漫画",
   "bentoPhotos": "照片",
   "bentoDownloads": "离线下载",
-  "contentSources": "来源和工作区",
+  "contentSources": "媒体服务器",
   "aggregationGroups": "来源分组",
-  "scopeSwitcher": "切换来源或工作区",
+  "scopeSwitcher": "切换媒体服务器或入口",
   "quickActions": "快捷操作",
   "sourcesAndPlugins": "来源和插件",
   "languageAndRegion": "语言与地区",
@@ -131,5 +131,13 @@
   "cjkKr": "韩文汉字与谚文（ko-KR）",
   "spoilerBlur": "模糊未播放单集的简介",
   "spoilerBlurHint": "点击详情中的模糊简介即可原地显示内容。",
-  "clickToReveal": "点击显示简介"
+  "clickToReveal": "点击显示简介",
+  "welcomeSubtitle": "连接媒体服务器同步海报墙与播放进度，或直接播放与阅读本机文件。",
+  "onlineSites": "在线站点与浏览器",
+  "localPlaybackHub": "本机播放与阅读",
+  "localFilterHint": "按类型选择本机文件",
+  "connectServerTitle": "连接媒体服务器",
+  "connectServerLead": "同步影视海报墙、多版本音轨字幕、观看进度、音乐与相册。",
+  "connectServerCta": "立即连接",
+  "serverLibraries": "媒体分馆"
 }

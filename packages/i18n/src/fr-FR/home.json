@@ -96,7 +96,7 @@
   "bentoBooks": "Livres et BD",
   "bentoPhotos": "Photos",
   "bentoDownloads": "Téléchargements hors ligne",
-  "contentSources": "Sources et espaces de travail",
+  "contentSources": "Serveurs multimédias",
   "aggregationGroups": "Groupes de sources",
   "scopeSwitcher": "Changer de source ou d’espace de travail",
   "quickActions": "Actions rapides",
@@ -131,5 +131,13 @@
   "cjkKr": "Hanja et hangeul coréens (ko-KR)",
   "spoilerBlur": "Flouter les résumés des épisodes non vus",
   "spoilerBlurHint": "Cliquez sur le résumé flouté dans les détails pour l’afficher.",
-  "clickToReveal": "Cliquer pour afficher le résumé"
+  "clickToReveal": "Cliquer pour afficher le résumé",
+  "welcomeSubtitle": "Connectez un serveur multimédia pour synchroniser votre médiathèque, ou lisez des fichiers locaux sur cet appareil.",
+  "onlineSites": "Sites en ligne et navigateur",
+  "localPlaybackHub": "Lecture locale et livres",
+  "localFilterHint": "Ouvrir par type de média",
+  "connectServerTitle": "Connecter un serveur multimédia",
+  "connectServerLead": "Synchronisez films, séries, progression, pistes multi-versions, musique et albums.",
+  "connectServerCta": "Connecter",
+  "serverLibraries": "Bibliothèques du serveur"
 }

@@ -96,7 +96,7 @@
   "bentoBooks": "Bücher und Comics",
   "bentoPhotos": "Fotos",
   "bentoDownloads": "Offline-Downloads",
-  "contentSources": "Quellen und Arbeitsbereiche",
+  "contentSources": "Medienserver",
   "aggregationGroups": "Quellengruppen",
   "scopeSwitcher": "Quelle oder Arbeitsbereich wechseln",
   "quickActions": "Schnellaktionen",
@@ -131,5 +131,13 @@
   "cjkKr": "Koreanisch · Hanja und Hangul (ko-KR)",
   "spoilerBlur": "Inhalte ungesehener Folgen weichzeichnen",
   "spoilerBlurHint": "Klicke in den Details auf einen unscharfen Text, um ihn einzublenden.",
-  "clickToReveal": "Zum Anzeigen anklicken"
+  "clickToReveal": "Zum Anzeigen anklicken",
+  "welcomeSubtitle": "Verbinden Sie einen Medienserver für Ihre synchronisierte Mediathek oder öffnen Sie lokale Dateien auf diesem Gerät.",
+  "onlineSites": "Webseiten & Browser",
+  "localPlaybackHub": "Lokale Wiedergabe & Lesen",
+  "localFilterHint": "Nach Medientyp öffnen",
+  "connectServerTitle": "Medienserver verbinden",
+  "connectServerLead": "Filme, Serien, Wiedergabefortschritt, Versionen, Musik und Alben synchronisieren.",
+  "connectServerCta": "Verbinden",
+  "serverLibraries": "Server-Mediatheken"
 }

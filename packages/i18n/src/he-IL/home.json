@@ -96,9 +96,9 @@
   "bentoBooks": "ספרים וקומיקס",
   "bentoPhotos": "תמונות",
   "bentoDownloads": "הורדות לשימוש לא מקוון",
-  "contentSources": "מקורות וסביבות עבודה",
+  "contentSources": "שרתי מדיה",
   "aggregationGroups": "קבוצות מקורות",
-  "scopeSwitcher": "החלפת מקור או סביבת עבודה",
+  "scopeSwitcher": "החלפת שרת מדיה או תצוגה",
   "quickActions": "פעולות מהירות",
   "sourcesAndPlugins": "מקורות ותוספים",
   "languageAndRegion": "שפה ואזור",
@@ -131,5 +131,13 @@
   "cjkKr": "האנג׳ה והאנגול בקוריאנית (ko-KR)",
   "spoilerBlur": "טשטוש תקצירי פרקים שלא נצפו",
   "spoilerBlurHint": "לחיצה על התקציר המטושטש בפרטים תחשוף אותו במקום.",
-  "clickToReveal": "לחיצה לחשיפת התקציר"
+  "clickToReveal": "לחיצה לחשיפת התקציר",
+  "welcomeSubtitle": "התחברו לשרת מדיה לסנכרון הספרייה והתקדמות הצפייה, או נגנו וקראו קבצים מקומיים במכשיר זה.",
+  "onlineSites": "אתרים מקוונים ודפדפן",
+  "localPlaybackHub": "ניגון וקריאה מקומיים",
+  "localFilterHint": "פתיחה לפי סוג מדיה",
+  "connectServerTitle": "התחברות לשרת מדיה",
+  "connectServerLead": "סנכרון סרטים, סדרות, התקדמות צפייה, גרסאות, מוזיקה ואלבומים.",
+  "connectServerCta": "התחברות",
+  "serverLibraries": "ספריות השרת"
 }

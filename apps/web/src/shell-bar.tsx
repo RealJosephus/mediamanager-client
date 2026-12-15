@@ -21,6 +21,7 @@ export interface ShellActionsContextValue {
   readonly workspaces?: readonly RegisteredPluginStatus[];
   readonly extraQuickActions?: ReactNode;
   onChooseFiles?(): void;
+  onChooseVideos?(): void;
   onChooseMusic?(): void;
   onChooseBooks?(): void;
   onChoosePhotos?(): void;
@@ -167,7 +168,7 @@ export function BrandScopeCapsule({
             {inLocalMedia && <span className="mm-scope-check"><Icon name="check" size={16} /></span>}
           </button>
         )}
-        {!!enabledWorkspaces.length && <div className="mm-scope-group-label">{t('home:spaces')}</div>}
+        {!!enabledWorkspaces.length && <div className="mm-scope-group-label">{t('home:onlineSites')}</div>}
         {enabledWorkspaces.map(entry => (
           <button
             key={entry.id}
@@ -330,15 +331,16 @@ interface BentoItem {
   readonly title: string;
   readonly subtitle?: string;
   readonly expanded?: boolean;
+  readonly active?: boolean;
   readonly rank?: string;
   onClick(): void;
 }
 
-function BentoTileGrid({ items }: { readonly items: readonly BentoItem[] }) {
+function BentoTileGrid({ items, className }: { readonly items: readonly BentoItem[]; readonly className?: string }) {
   if (!items.length) return null;
   const cols = [0, breakpoints.medium, breakpoints.expanded].map(width => tileColumns(items.length, width));
   return (
-    <div className="mm-bento-grid">
+    <div className={'mm-bento-grid' + (className ? ' ' + className : '')}>
       {items.map((item, i) => (
         <div
           key={item.key}
@@ -350,6 +352,7 @@ function BentoTileGrid({ items }: { readonly items: readonly BentoItem[] }) {
           } as CSSProperties}
         >
           <button type="button" className="mm-tile mm-bento-tile" aria-expanded={item.expanded}
+            data-active={item.active ? 'true' : undefined}
             aria-label={item.key === 'connect' ? item.title : undefined} aria-description={item.key === 'connect' ? item.subtitle : undefined}
             title={[item.title, item.subtitle].filter(Boolean).join(' · ')} onClick={item.onClick}>
             <span className="tile-icon-box">{item.rank ? <bdi dir="ltr" className="source-number">{item.rank}</bdi> : <Icon name={item.icon} size={18} />}</span>
@@ -371,6 +374,8 @@ export function StartHubView({
   localItems,
   busy,
   slots,
+  activeSlotId,
+  mergedMode,
   preferredSlotId,
   fallbackQuickStart,
   pluginsPanel,
@@ -380,6 +385,7 @@ export function StartHubView({
   onOpenSettings,
   onSelectScope,
   onLocalMedia,
+  onOpenLiveTv,
   onOpenMusic,
   onOpenBooks,
   onOpenPhotos,
@@ -390,6 +396,8 @@ export function StartHubView({
   readonly localItems?: readonly LocalSearchItem[];
   readonly busy: boolean;
   readonly slots: readonly ConnectionSlot[];
+  readonly activeSlotId?: string;
+  readonly mergedMode?: boolean;
   readonly preferredSlotId?: string;
   readonly fallbackQuickStart?: ReactNode;
   readonly pluginsPanel?: ReactNode;
@@ -399,6 +407,7 @@ export function StartHubView({
   onOpenSettings?(): void;
   onSelectScope(value: string): void;
   onLocalMedia?(): void;
+  onOpenLiveTv?(): void;
   onOpenMusic?(): void;
   onOpenBooks?(): void;
   onOpenPhotos?(): void;
@@ -410,60 +419,58 @@ export function StartHubView({
   const catalogSlots = slots.filter(slot => !slot.isApiKeyAdmin);
   const enabledWorkspaces = (shell.workspaces ?? []).filter(entry => entry.enabled);
 
-  const featureTiles: BentoItem[] = [
+  const localFilterTiles: Array<{ key: string; icon: IconName; title: string; onClick(): void }> = [
     {
       key: 'local-videos',
       icon: 'film',
       title: t('home:bentoLocalVideo'),
-      subtitle: shell.activeLocalLabel,
-      onClick: () => (onLocalMedia ?? shell.onOpenLocalStage ?? shell.onChooseFiles)?.(),
+      onClick: () => (shell.onChooseVideos ?? shell.onChooseFiles ?? onLocalMedia ?? shell.onOpenLocalStage)?.(),
     },
     {
       key: 'music',
       icon: 'music',
       title: t('home:bentoMusic'),
-      onClick: () => (onOpenMusic ?? shell.onChooseMusic)?.(),
+      onClick: () => (shell.onChooseMusic ?? onOpenMusic)?.(),
     },
     {
       key: 'books',
       icon: 'book-open',
       title: t('home:bentoBooks'),
-      onClick: () => (onOpenBooks ?? shell.onChooseBooks)?.(),
+      onClick: () => (shell.onChooseBooks ?? onOpenBooks)?.(),
     },
     {
       key: 'photos',
       icon: 'photo',
       title: t('home:bentoPhotos'),
-      onClick: () => (onOpenPhotos ?? shell.onChoosePhotos)?.(),
+      onClick: () => (shell.onChoosePhotos ?? onOpenPhotos)?.(),
     },
   ];
-  for (const workspace of enabledWorkspaces) {
-    featureTiles.push({
-      key: 'ws-' + workspace.id,
-      icon: workspace.manifest.webMatches ? 'online-video' : 'globe',
-      title: workspace.name,
-      onClick: () => shell.onOpenWorkspace?.(workspace.id),
-    });
-  }
-  if (onOpenDownloads) {
-    featureTiles.push({
-      key: 'downloads',
-      icon: 'download',
-      title: t('home:bentoDownloads'),
-      onClick: onOpenDownloads,
-    });
+
+  const workspaceTiles: BentoItem[] = enabledWorkspaces.map(workspace => ({
+    key: 'ws-' + workspace.id,
+    icon: workspace.manifest.webMatches ? 'online-video' : 'globe',
+    title: workspace.name,
+    onClick: () => shell.onOpenWorkspace?.(workspace.id),
+  }));
+
+  const serverLibraries: Array<{ key: string; icon: IconName; label: string; onClick(): void }> = [];
+  if (connected) {
+    if (onOpenLiveTv) serverLibraries.push({ key: 'live', icon: 'live', label: t('library:liveTv'), onClick: onOpenLiveTv });
+    if (onOpenMusic) serverLibraries.push({ key: 'srv-music', icon: 'music', label: t('library:music'), onClick: onOpenMusic });
+    if (onOpenBooks) serverLibraries.push({ key: 'srv-books', icon: 'book-open', label: t('library:books'), onClick: onOpenBooks });
+    if (onOpenPhotos) serverLibraries.push({ key: 'srv-photos', icon: 'photo', label: t('home:bentoPhotos'), onClick: onOpenPhotos });
+    if (onOpenDownloads) serverLibraries.push({ key: 'downloads', icon: 'download', label: t('home:bentoDownloads'), onClick: onOpenDownloads });
   }
 
   const sourceTiles: BentoItem[] = [];
-  if (!connected) {
-    sourceTiles.push({ key: 'connect', icon: 'server', title: t('library:library'), subtitle: products?.join(' · '), onClick: onConnect });
-  } else {
+  if (connected) {
     if (catalogSlots.length > 1) {
       sourceTiles.push({
         key: 'all-sources',
         icon: 'layers',
         title: t('library:allSources'),
         subtitle: catalogSlots.map(slot => slot.serverName).join(' / '),
+        active: !!mergedMode,
         onClick: () => onSelectScope('__merged__'),
       });
     }
@@ -479,54 +486,37 @@ export function StartHubView({
         icon: slot.isApiKeyAdmin ? 'key' : 'server',
         title: slot.serverName,
         subtitle: subtitle || undefined,
+        active: !mergedMode && activeSlotId === slot.slotId,
         onClick: () => onSelectScope(slot.slotId),
       });
     }
   }
 
+  const leadSubtitle = connected
+    ? slots.map(slot => slot.serverName).join(' · ')
+    : t('home:welcomeSubtitle');
+
   return (
     <div className="mm-start-content">
-      <section className="mm-start-section">
-        <div className="mm-start-header">
-          <div className="mm-start-brand-lead">
-            <FolioAppIcon size={44} />
-            <h1>{t(connected ? 'home:start' : 'home:welcome')}</h1>
-          </div>
-          {hasShellQuickOpen && (
-            <div className="mm-start-actions">
-              {shell.onChooseFiles && (
-                <button type="button" className="primary" onClick={shell.onChooseFiles}>
-                  <Icon name="film" size={16} />{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}
-                </button>
-              )}
-              {shell.onOpenFolder && (
-                <button type="button" className="secondary" onClick={shell.onOpenFolder}>
-                  <Icon name="folder" size={16} />{t('player:openFolder')}
-                </button>
-              )}
-              {shell.onOpenStreamModal && (
-                <button type="button" className="secondary" onClick={shell.onOpenStreamModal}>
-                  <Icon name="link" size={16} />{t('home:openNetworkUrl')}
-                </button>
-              )}
-              {shell.extraQuickActions}
-            </div>
-          )}
+      <header className="mm-start-hero">
+        <FolioAppIcon size={48} />
+        <div className="mm-start-hero-copy">
+          <h1>{t(connected ? 'home:startHub' : 'home:welcome')}</h1>
+          {leadSubtitle && <p className="mm-start-subtitle"><bdi>{leadSubtitle}</bdi></p>}
         </div>
-        {!hasShellQuickOpen && fallbackQuickStart}
-        {(localError ?? shell.localError) && <p role="alert" className="error">{localError ?? shell.localError}</p>}
-        <BentoTileGrid items={featureTiles} />
-      </section>
+      </header>
 
       {!busy && (
-        <section className="mm-start-section">
+        <section className="mm-start-section" aria-label={t('home:contentSources')}>
           <div className="mm-start-section-head">
-            <h2>{t(connected ? 'home:contentSources' : 'library:connect')}</h2>
-            {!connected && onTogglePlugins && <div className="mm-start-actions">
-              <button type="button" className="secondary" aria-expanded={!!pluginsPanel} onClick={onTogglePlugins}>
-                <Icon name="layers" size={16} />{t('library:managePlugins')}<Icon name={pluginsPanel ? 'up' : 'down'} size={15} />
-              </button>
-            </div>}
+            <h2>{t('home:contentSources')}</h2>
+            {!connected && onTogglePlugins && (
+              <div className="mm-start-actions">
+                <button type="button" className="secondary" aria-expanded={!!pluginsPanel} onClick={onTogglePlugins}>
+                  <Icon name="layers" size={16} />{t('library:managePlugins')}<Icon name={pluginsPanel ? 'up' : 'down'} size={14} />
+                </button>
+              </div>
+            )}
             {connected && (
               <div className="mm-start-actions">
                 <button type="button" className="secondary" onClick={onConnect}>
@@ -540,11 +530,127 @@ export function StartHubView({
               </div>
             )}
           </div>
-          <BentoTileGrid items={sourceTiles} />
-          {pluginsPanel}
+
+          {!connected ? (
+            <button
+              type="button"
+              className="mm-connect-hero-card"
+              aria-label={t('library:library')}
+              aria-description={products?.join(' · ')}
+              onClick={onConnect}
+            >
+              <span className="tile-icon-box mm-connect-hero-icon">
+                <Icon name="server" size={22} />
+              </span>
+              <span className="mm-connect-hero-copy">
+                <span className="mm-connect-hero-head">
+                  <span className="mm-connect-hero-title">{t('home:connectServerTitle')}</span>
+                  {!!products?.length && (
+                    <span className="mm-protocol-pills" aria-hidden="true">
+                      {products.map(product => <span key={product} className="mm-protocol-pill"><bdi>{product}</bdi></span>)}
+                    </span>
+                  )}
+                </span>
+                <span className="mm-connect-hero-lead">{t('home:connectServerLead')}</span>
+              </span>
+              <span className="mm-connect-hero-cta" aria-hidden="true">
+                <span>{t('home:connectServerCta')}</span>
+                <Icon name="chevron-right" size={14} />
+              </span>
+            </button>
+          ) : (
+            <>
+              <BentoTileGrid items={sourceTiles} className="mm-server-bento" />
+              {serverLibraries.length > 0 && (
+                <div className="mm-server-libraries" role="group" aria-label={t('home:serverLibraries')}>
+                  <span className="mm-server-libraries-label">{t('home:serverLibraries')}</span>
+                  <div className="mm-server-libraries-pills">
+                    {serverLibraries.map(item => (
+                      <button key={item.key} type="button" className="secondary mm-server-lib-pill" onClick={item.onClick}>
+                        <Icon name={item.icon} size={15} />
+                        <span>{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+          {pluginsPanel && <div className="mm-start-plugins-card">{pluginsPanel}</div>}
         </section>
       )}
-      {!!localItems?.length && <LocalShelves items={localItems} />}
+
+      {workspaceTiles.length > 0 && (
+        <section className="mm-start-section" aria-label={t('home:onlineSites')}>
+          <div className="mm-start-section-head">
+            <h2>{t('home:onlineSites')}</h2>
+          </div>
+          <BentoTileGrid items={workspaceTiles} />
+        </section>
+      )}
+
+      <section className="mm-start-section" aria-label={t('home:localPlaybackHub')}>
+        <div className="mm-start-section-head">
+          <h2>{t('home:localPlaybackHub')}</h2>
+        </div>
+        {hasShellQuickOpen ? (
+          <div className="mm-local-hub-card">
+            <div className="mm-local-hub-top">
+              <div className="mm-local-hub-lead">
+                <span className="tile-icon-box mm-local-hub-icon" aria-hidden="true">
+                  <Icon name="folder" size={19} />
+                </span>
+                <div className="mm-local-hub-copy">
+                  <strong>{t('home:quick')}</strong>
+                  <span>{t('player:dropMedia')}</span>
+                </div>
+              </div>
+              <div className="mm-start-actions mm-local-hub-actions">
+                {shell.activeLocalLabel && (onLocalMedia ?? shell.onOpenLocalStage) && (
+                  <button type="button" className="primary" onClick={() => (onLocalMedia ?? shell.onOpenLocalStage)?.()} dir="auto">
+                    <Icon name="play" size={15} />
+                    <bdi>{shell.activeLocalLabel}</bdi>
+                  </button>
+                )}
+                {shell.onChooseFiles && (
+                  <button type="button" className={shell.activeLocalLabel ? 'secondary' : 'secondary mm-local-primary-btn'} onClick={shell.onChooseFiles}>
+                    <Icon name="film" size={16} />{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}
+                  </button>
+                )}
+                {shell.onOpenFolder && (
+                  <button type="button" className="secondary" onClick={shell.onOpenFolder}>
+                    <Icon name="folder" size={16} />{t('player:openFolder')}
+                  </button>
+                )}
+                {shell.onOpenStreamModal && (
+                  <button type="button" className="secondary" onClick={shell.onOpenStreamModal}>
+                    <Icon name="link" size={16} />{t('home:openNetworkUrl')}
+                  </button>
+                )}
+                {shell.extraQuickActions}
+              </div>
+            </div>
+            {(localError ?? shell.localError) && <p role="alert" className="error mm-local-hub-error">{localError ?? shell.localError}</p>}
+            <div className="mm-local-hub-filters">
+              <span className="mm-local-filter-label">{t('home:localFilterHint')}</span>
+              <div className="mm-local-chip-row">
+                {localFilterTiles.map(item => (
+                  <button key={item.key} type="button" className="mm-bento-tile mm-local-chip" onClick={item.onClick}>
+                    <Icon name={item.icon} size={15} />
+                    <span className="mm-bento-title"><bdi>{item.title}</bdi></span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            {fallbackQuickStart}
+            {(localError ?? shell.localError) && <p role="alert" className="error">{localError ?? shell.localError}</p>}
+          </>
+        )}
+        {!!localItems?.length && <LocalShelves items={localItems} />}
+      </section>
     </div>
   );
 }
