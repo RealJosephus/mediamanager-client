@@ -4,7 +4,10 @@ import type { SourcePreparedStream } from '@mediamanager/plugin-sdk';
 // never expose a server reason phrase, request headers or the media URL.
 export function mediaFailureCode(reason: unknown) {
   const raw = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : '';
-  return /(?:^|: )(media-(?:http-[45]\d\d|open|format|audio-output|video-output|decoder))$/.exec(raw)?.[1];
+  if (reason instanceof Error && reason.cause === 'media-decoder-load') return 'media-decoder-load';
+  if (reason instanceof Error && /^(?:WebAssembly\.Memory(?:\(\))?: )?(?:out of memory|could not allocate memory)\b/i.test(raw))
+    return 'media-memory';
+  return /(?:^|: )(media-(?:http-[45]\d\d|open|format|audio-output|video-output|decoder(?:-load)?|memory))$/.exec(raw)?.[1];
 }
 
 export type LocalRecovery = 'software' | 'stereo' | 'hls';

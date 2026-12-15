@@ -72,7 +72,11 @@ export function loadPlaybackDecoder() {
   return loading ??= new Promise<EngineConstructor>((resolve, reject) => {
     const script = document.createElement('script');
     script.src = new URL('avplayer/avplayer.js', engineBase).href;
-    const failed = () => { loading = undefined; script.remove(); reject(Error(t('player:decoderUnavailable'))); };
+    const failed = () => {
+      loading = undefined;
+      script.remove();
+      reject(Error(t('player:decoderUnavailable'), { cause: 'media-decoder-load' }));
+    };
     script.onload = () => window.AVPlayer ? resolve(window.AVPlayer) : failed();
     script.onerror = failed;
     document.head.append(script);

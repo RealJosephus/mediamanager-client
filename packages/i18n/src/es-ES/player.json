@@ -127,6 +127,7 @@
   "firstFrameTimeout": "El navegador no mostró el primer fotograma a tiempo.",
   "hybridUnavailable": "El navegador no pudo iniciar la reproducción separada de vídeo y audio.",
   "decoderUnavailable": "No se pudo cargar el paquete del decodificador.",
+  "memoryUnavailable": "No hay suficiente memoria para reproducir el vídeo. Cierra otras pestañas e inténtalo de nuevo.",
   "audioUnavailable": "No se pudo abrir el flujo de audio predeterminado.",
   "audioSourceOpenFailed": "No se pudo abrir la fuente de audio {name}.",
   "invalidSubtitleHeader": "Falta la cabecera del script de subtítulos con estilo.",

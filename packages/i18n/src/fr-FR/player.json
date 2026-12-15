@@ -127,6 +127,7 @@
   "firstFrameTimeout": "Le navigateur n’a pas affiché la première image à temps.",
   "hybridUnavailable": "Le navigateur n’a pas pu démarrer la lecture séparée de l’audio et de la vidéo.",
   "decoderUnavailable": "Impossible de charger le décodeur.",
+  "memoryUnavailable": "La mémoire disponible est insuffisante pour la lecture. Fermez d’autres onglets et réessayez.",
   "audioUnavailable": "Impossible d’ouvrir le flux audio par défaut.",
   "audioSourceOpenFailed": "Impossible d’ouvrir la source audio {name}.",
   "invalidSubtitleHeader": "L’en-tête du script manque dans la piste de sous-titres stylisés.",

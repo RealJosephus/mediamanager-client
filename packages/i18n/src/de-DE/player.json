@@ -127,6 +127,7 @@
   "firstFrameTimeout": "Der Browser hat das erste Videobild nicht rechtzeitig angezeigt.",
   "hybridUnavailable": "Der Browser konnte die getrennte Video- und Audiowiedergabe nicht starten.",
   "decoderUnavailable": "Das Decoderpaket konnte nicht geladen werden.",
+  "memoryUnavailable": "Für die Wiedergabe ist zu wenig Speicher verfügbar. Schließen Sie andere Tabs und versuchen Sie es erneut.",
   "audioUnavailable": "Der Standard-Audiostream konnte nicht geöffnet werden.",
   "audioSourceOpenFailed": "Audioquelle {name} konnte nicht geöffnet werden.",
   "invalidSubtitleHeader": "Der formatierten Untertitelspur fehlt der Skriptkopf.",

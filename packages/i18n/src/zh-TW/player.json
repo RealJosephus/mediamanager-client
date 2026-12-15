@@ -127,6 +127,7 @@
   "firstFrameTimeout": "瀏覽器未能及時顯示影片首幀。",
   "hybridUnavailable": "瀏覽器無法啟動音影片分離播放。",
   "decoderUnavailable": "無法載入解碼器包。",
+  "memoryUnavailable": "播放器可用記憶體不足。請關閉其他分頁後再試。",
   "audioUnavailable": "無法開啟預設音訊流。",
   "audioSourceOpenFailed": "無法開啟音訊來源 {name}。",
   "invalidSubtitleHeader": "特效字幕軌缺少指令碼頭。",

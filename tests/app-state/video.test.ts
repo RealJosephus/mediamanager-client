@@ -37,6 +37,10 @@ test('playback errors separate server refusals from decoder failures without exp
   assert.deepEqual(playbackFailure('plugin rejected: media-http-503'), { status: '503' });
   assert.equal(playbackFailure('media-http-200'), 'library:playError');
   assert.equal(playbackFailure('media-video-output'), 'diagnostics:videoFailed');
+  assert.equal(playbackFailure(new RangeError('WebAssembly.Memory(): Out of memory')), 'player:memoryUnavailable');
+  assert.equal(playbackFailure(new Error('Out of memory')), 'player:memoryUnavailable');
+  assert.equal(playbackFailure(new Error('Failed to load', { cause: 'media-decoder-load' })), 'player:decoderUnavailable');
+  assert.equal(playbackFailure(new Error('https://example.test/memory')), 'library:playError');
   assert.equal(playbackFailure('media-format'), 'library:unsupported');
   assert.equal(playbackFailure(new Error('forbidden')), 'library:forbidden');
   assert.equal(playbackFailure(new Error('unauthorized')), 'library:expired');

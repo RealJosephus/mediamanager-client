@@ -49,7 +49,8 @@ export { mediaFailureCode } from './playback-recovery.ts';
 
 type PlaybackFailure = 'library:expired' | 'library:forbidden' | 'library:playbackLimit' | 'library:tunerBusy'
   | 'library:unsupported' | 'diagnostics:streamExpired' | 'diagnostics:networkFailed' | 'diagnostics:audioFailed'
-  | 'diagnostics:videoFailed' | 'player:decoderFailed' | 'library:livePlaybackError' | 'library:playError' | { status: string };
+  | 'diagnostics:videoFailed' | 'player:decoderFailed' | 'player:memoryUnavailable' | 'player:decoderUnavailable'
+  | 'library:livePlaybackError' | 'library:playError' | { status: string };
 export function playbackFailure(reason: unknown, live = false): PlaybackFailure {
   const code = mediaFailureCode(reason) ?? (reason instanceof Error ? reason.message : reason);
   if (typeof code === 'string' && /^media-http-[45]\d\d$/.test(code)) return { status: code.slice(-3) };
@@ -63,6 +64,8 @@ export function playbackFailure(reason: unknown, live = false): PlaybackFailure 
     case 'media-open': case 'request': return 'diagnostics:networkFailed';
     case 'media-audio-output': return 'diagnostics:audioFailed';
     case 'media-video-output': return 'diagnostics:videoFailed';
+    case 'media-memory': return 'player:memoryUnavailable';
+    case 'media-decoder-load': return 'player:decoderUnavailable';
     case 'media-decoder': return 'player:decoderFailed';
     default: return live ? 'library:livePlaybackError' : 'library:playError';
   }

@@ -127,6 +127,7 @@
   "firstFrameTimeout": "浏览器未能及时显示视频首帧。",
   "hybridUnavailable": "浏览器无法启动音视频分离播放。",
   "decoderUnavailable": "无法加载解码器包。",
+  "memoryUnavailable": "播放器可用内存不足。请关闭其他标签页后重试。",
   "audioUnavailable": "无法打开默认音频流。",
   "audioSourceOpenFailed": "无法打开音频来源 {name}。",
   "invalidSubtitleHeader": "特效字幕轨缺少脚本头。",

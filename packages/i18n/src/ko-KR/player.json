@@ -127,6 +127,7 @@
   "firstFrameTimeout": "브라우저가 첫 프레임을 제때 표시하지 못했습니다.",
   "hybridUnavailable": "브라우저에서 영상과 음성 분리 재생을 시작하지 못했습니다.",
   "decoderUnavailable": "디코더 패키지를 불러오지 못했습니다.",
+  "memoryUnavailable": "재생에 필요한 메모리가 부족합니다. 다른 탭을 닫고 다시 시도하세요.",
   "audioUnavailable": "기본 오디오 스트림을 열지 못했습니다.",
   "audioSourceOpenFailed": "오디오 소스 {name}을 열지 못했습니다.",
   "invalidSubtitleHeader": "스타일 자막 트랙에 스크립트 헤더가 없습니다.",

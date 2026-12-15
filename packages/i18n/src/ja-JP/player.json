@@ -127,6 +127,7 @@
   "firstFrameTimeout": "ブラウザーが最初の映像フレームを時間内に表示できませんでした。",
   "hybridUnavailable": "ブラウザーで映像と音声の分離再生を開始できませんでした。",
   "decoderUnavailable": "デコーダーパッケージを読み込めませんでした。",
+  "memoryUnavailable": "再生に必要なメモリが不足しています。他のタブを閉じてからもう一度お試しください。",
   "audioUnavailable": "既定の音声ストリームを開けませんでした。",
   "audioSourceOpenFailed": "音声ソース {name} を開けませんでした。",
   "invalidSubtitleHeader": "スタイル付き字幕にスクリプトヘッダーがありません。",
