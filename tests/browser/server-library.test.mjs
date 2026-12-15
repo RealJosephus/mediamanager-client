@@ -3143,6 +3143,10 @@ test('the installed plugin panel persists explicit choices for every playback ca
   await open();
   await control(names[0], 'On demand').waitFor();
   await control(names[1], 'Off').waitFor();
+  assert.equal(await page.getByLabel('Server URL', { exact: true }).isVisible(), false);
+  await page.getByRole('dialog').getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByLabel('Server URL', { exact: true }).waitFor();
+  assert.ok(await page.getByRole('button', { name: 'Plugins', exact: true }).evaluate(button => button.matches(':focus')));
 });
 
 test('restores a filtered home, browses the selected library and renews an expired identity without deleting it', { timeout: 90000 }, async t => {

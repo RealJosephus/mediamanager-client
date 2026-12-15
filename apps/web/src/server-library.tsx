@@ -142,6 +142,14 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [renewing, setRenewing] = useState<ProfileRenewal>();
   const [notice, setNotice] = useState('');
   const [showForm, setShowForm] = useState(!!connectOnEntry || !quickStart);
+  const pluginTrigger = useRef<HTMLButtonElement>(null);
+  const connectionBack = useRef<HTMLButtonElement>(null);
+  const pluginPage = useRef(false);
+  useLayoutEffect(() => {
+    if (showForm && pluginsPanelOpen) connectionBack.current?.focus({ preventScroll: true });
+    else if (pluginPage.current) pluginTrigger.current?.focus({ preventScroll: true });
+    pluginPage.current = showForm && pluginsPanelOpen;
+  }, [showForm, pluginsPanelOpen]);
   const [revision, setRevision] = useState(0);
   const [autoplay, setAutoplay] = useState(false);
   const [addingSource, setAddingSource] = useState(false);
@@ -986,7 +994,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const showMergedList = !!mergedPage && mergedView;
 
   const pluginTogglePanel = plugins.length > 0 && <section className="mm-settings-card plugin-panel" aria-label={t('library:installedPlugins')}>
-    <h4>{t('library:installedPlugins')}</h4>
+    {!showForm && <h4>{t('library:installedPlugins')}</h4>}
     {source.current && <InstalledPlugins source={source.current} plugins={plugins} busy={busy} toggle={togglePlugin} />}
   </section>;
 
@@ -1283,7 +1291,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }
   const atStart = !standaloneSearch;
   const connecting = connected ? addingSource : showForm;
-  const connectionTitle = t(renewing ? 'home:reconnect' : connected ? 'library:addSource' : 'library:connect');
+  const connectionTitle = t(pluginsPanelOpen ? 'library:installedPlugins' : renewing ? 'home:reconnect' : 'library:addSource');
   function closeConnection() {
     if (challenge) { deviceSignIn.cancel(); return; }
     if (busy) return;
@@ -1665,17 +1673,15 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     {!covered && connecting && <Modal title={connectionTitle} hideTitle className="mm-connect-wizard"
       dismissOnBackdrop onCancel={closeConnection}>
       <header className="library-heading">
+        <button ref={connectionBack} type="button" className="login-back" disabled={busy && !challenge}
+          onClick={closeConnection} aria-label={t('library:musicBack')}><Icon name="back" size={20} /></button>
         <h2>{connectionTitle}</h2>
-        {!connected && !challenge && <button type="button" className="secondary" disabled={busy} aria-expanded={pluginsPanelOpen}
-          onClick={() => setPluginsPanelOpen(open => !open)}>{t('library:managePlugins')}</button>}
-        <button type="button" className="login-back" disabled={busy && !challenge} onClick={closeConnection}
-          aria-label={t(pluginsPanelOpen || challenge ? 'library:musicBack' : 'common:close')}>
-          <Icon name={pluginsPanelOpen || challenge ? 'back' : 'close'} size={19} />
-        </button>
+        {!connected && !challenge && !pluginsPanelOpen && <button type="button" ref={pluginTrigger} className="secondary" disabled={busy}
+          onClick={() => setPluginsPanelOpen(true)}>{t('library:managePlugins')}</button>}
       </header>
       <div className="connection-body">
         {pluginsPanelOpen && pluginTogglePanel}
-        {connectForm}
+        <div hidden={pluginsPanelOpen}>{connectForm}</div>
         {!enabledPlugins.length && error && <p role="alert">{t(error)}</p>}
       </div>
     </Modal>}
