@@ -6,6 +6,8 @@ import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode, type RefObject } from 'react';
 import { PlayerIcon as Icon } from './icon';
+import { useDevicePreferences } from './device-preferences';
+import { ChoiceMenu } from './selection-controls';
 import { createPortal } from 'react-dom';
 import { anchorPanel } from './anchored-panel';
 import './player-panels.css';
@@ -61,6 +63,8 @@ function ChapterList({ chapters, time, jump }: {
 export function PlayerPanels(props: Props) {
   const { stage, title, exitPlayback, exitImmersive, files, wake, chapters, seek, time } = props;
   const t = useMessages();
+  const { direction } = useDevicePreferences();
+  const canRotate = navigator.maxTouchPoints > 0 && ('__TAURI_INTERNALS__' in window || 'lock' in (screen.orientation ?? {}));
   const labels = { cast: t('library:cast'), room: t('library:syncPlay'), tracks: t('player:audioAndSubtitles'), comments: t('danmaku:title'), effects: t('player:effects'),
     headset: t('vr:headsetPlayback'), quality: t('library:quality'), queue: t('player:queue'), episodes: t('player:selectEpisode'),
     chapterList: t('player:chapters'), settings: t('player:playbackSettings') };
@@ -300,6 +304,15 @@ export function PlayerPanels(props: Props) {
           <button key={item} data-go={item} onClick={() => open(item)}><Icon name={icons[item]} size={20} /><span>{labels[item]}</span>
             {values[item] && <bdi title={values[item]} aria-hidden="true">{values[item]}</bdi>}
             <Icon name="chevron-right" size={16} /></button>)}</div>}
+        {group === 'settings' && active === 'settings' && canRotate && <div className="track-group">
+          <ChoiceMenu label={t('player:screenDirection')} hideLabel inlineLabel={t('player:screenDirection')}
+            value={direction.value} onChange={direction.update} choices={[
+              { value: 'auto', label: t('common:automatic') },
+              { value: 'landscape', label: t('player:landscape') },
+              { value: 'portrait', label: t('player:portrait') },
+            ]} />
+          {direction.failed && <p role="alert">{t('common:preferenceError')}</p>}
+        </div>}
         {group === 'episodes' && episodePanel}
         {group === 'queue' && props.renderQueue?.(close)}
         {group === 'chapterList' && seek && !!chapters?.length && <ChapterList chapters={chapters} time={time}

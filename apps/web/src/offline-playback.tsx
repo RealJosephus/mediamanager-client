@@ -1,6 +1,7 @@
 import { PlayerPanels } from './player-panels';
-import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
-import { useVideoFullscreen } from './video-fullscreen';
+import { hostSafeArea, useWindowAppearance } from './window-appearance';
+import { useVideoDirection, useVideoFullscreen } from './video-fullscreen';
+import { useDevicePreferences } from './device-preferences';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
@@ -91,6 +92,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
     return () => clearInterval(timer);
   }, [player]);
 
+  const { automatic } = useDevicePreferences();
   async function start() {
     if (active.current || !surface.current || !stage.current) return;
     preparePlaybackAudio();
@@ -98,6 +100,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
     active.current = attempt;
     const { signal } = attempt.controller;
     setOpening(true); setError('');
+    if (automatic.value === 'true') enterOnPlay();
     try {
       let player: LibraryPlayer;
       if (file && prepared?.file === file) {
@@ -115,6 +118,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
     } catch (reason) {
       if (!signal.aborted) {
         setError(reason instanceof DOMException && reason.name === 'NotAllowedError' ? t('library:tapToPlay') : t('library:playError'));
+        setImmersive(false);
         stop();
       }
     } finally { if (!signal.aborted || !active.current) setOpening(false); }
@@ -125,8 +129,8 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
   }
   const native = !file && playback?.nativeSurface && (opening || !!player);
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
-  useWindowAppearance(native || immersive ? 'video' : undefined, immersive, videoOrientation(player?.nativeDisplay?.displayAspect));
-  const full = useVideoFullscreen(stage, player, immersive, setImmersive);
+  useWindowAppearance(native || immersive ? 'video' : undefined, immersive, useVideoDirection(player?.nativeDisplay?.displayAspect));
+  const { toggle: full, enterOnPlay } = useVideoFullscreen(stage, player, immersive, setImmersive);
   const chapters = item.spoilerHidden ? undefined : item.chapters.length ? item.chapters : player?.chapters;
   const panels = player && <PlayerPanels stage={stage} wake={wake} title={item.title} chapters={chapters}
     exitImmersive={immersive ? full : undefined}

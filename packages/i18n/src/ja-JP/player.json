@@ -1,4 +1,8 @@
 {
+  "autoFullscreen": "全画面で再生を開始",
+  "screenDirection": "全画面の向き",
+  "landscape": "横向き",
+  "portrait": "縦向き",
   "subtitleUnavailable": "字幕を利用できません",
   "unsupportedFile": "非対応のファイル",
   "filterProvider": "フィルター提供元",

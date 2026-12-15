@@ -1,7 +1,7 @@
 import { PlayerPanels } from './player-panels';
 import { connectWindowAppearance, useWindowAppearance } from './window-appearance';
 import { useVideoFullscreen } from './video-fullscreen';
-import { DevicePreferences } from './device-preferences';
+import { DevicePreferences, useDevicePreferences } from './device-preferences';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { connectBackNavigation } from './back-navigation';
 import { connectGamepadNavigation } from './gamepad-navigation';
@@ -47,6 +47,7 @@ function resumeState(player: FilePlayback) {
 
 function PlayerApp() {
   const t = useMessages();
+  const { automatic } = useDevicePreferences();
   const picker = useRef<HTMLInputElement>(null), surface = useRef<HTMLDivElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const musicPicker = useRef<HTMLInputElement>(null), bookPicker = useRef<HTMLInputElement>(null);
@@ -181,6 +182,7 @@ function PlayerApp() {
     preparePlaybackAudio();
     const controller = new AbortController();
     operation.current = controller; setError(''); setPhase('opening');
+    if (!resume && phase === 'idle' && automatic.value === 'true' && !(file && localAudio(file))) enterOnPlay();
     try {
       const stream = !file && networkStream ? await resolveDirectStream(networkStream, controller.signal).catch(() => undefined) : undefined;
       controller.signal.throwIfAborted();
@@ -298,7 +300,7 @@ function PlayerApp() {
     try { await change(); if (session.current === player) setState(player.state()); }
     catch (reason) { if (session.current === player) setError(String(reason)); }
   }
-  const full = useVideoFullscreen(stage, session.current, immersive, setImmersive);
+  const { toggle: full, enterOnPlay } = useVideoFullscreen(stage, session.current, immersive, setImmersive);
   useEffect(() => {
     if (!libraryOpen && !reading && !file && networkStream && phase === 'idle' && !error) {
       void start();

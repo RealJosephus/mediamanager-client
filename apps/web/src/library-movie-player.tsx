@@ -2,8 +2,8 @@ import { message as localText } from '@mediamanager/i18n';
 import { PlayerPanels } from './player-panels';
 import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediamanager/app-state/rewind-subtitles';
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
-import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
-import { EpisodeScreen, useVideoFullscreen } from './video-fullscreen';
+import { hostSafeArea, useWindowAppearance } from './window-appearance';
+import { EpisodeScreen, useVideoDirection, useVideoFullscreen } from './video-fullscreen';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
@@ -612,8 +612,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const inHeadset = !!player?.nativeDisplay?.immersiveActive;
   const nativeActive = playback.nativeSurface && phase !== 'idle';
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
-  useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive, videoOrientation(player?.nativeDisplay?.displayAspect));
-  const full = useVideoFullscreen(stage, player, immersive, setImmersive, screen?.system);
+  useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive, useVideoDirection(player?.nativeDisplay?.displayAspect));
+  const { toggle: full } = useVideoFullscreen(stage, player, immersive, setImmersive, screen?.system);
   useLayoutEffect(() => {
     if (sharedScreen && player) player.setImmersive(immersive);
   }, [player, immersive, sharedScreen]);

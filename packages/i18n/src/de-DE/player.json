@@ -1,4 +1,8 @@
 {
+  "autoFullscreen": "Wiedergabe im Vollbild starten",
+  "screenDirection": "Vollbildausrichtung",
+  "landscape": "Querformat",
+  "portrait": "Hochformat",
   "subtitleUnavailable": "Untertitel nicht verfügbar",
   "unsupportedFile": "Nicht unterstützte Datei",
   "filterProvider": "Filteranbieter",

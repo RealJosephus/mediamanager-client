@@ -1,4 +1,8 @@
 {
+  "autoFullscreen": "Start playback in fullscreen",
+  "screenDirection": "Fullscreen orientation",
+  "landscape": "Landscape",
+  "portrait": "Portrait",
   "subtitleUnavailable": "Subtitle unavailable",
   "unsupportedFile": "Unsupported file",
   "filterProvider": "Filter provider",

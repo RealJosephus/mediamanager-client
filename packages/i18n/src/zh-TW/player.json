@@ -1,4 +1,8 @@
 {
+  "autoFullscreen": "自動全螢幕播放",
+  "screenDirection": "全螢幕方向",
+  "landscape": "橫向",
+  "portrait": "直向",
   "subtitleUnavailable": "字幕不可用",
   "unsupportedFile": "不支援的檔案",
   "filterProvider": "濾鏡提供方",

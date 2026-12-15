@@ -1,4 +1,8 @@
 {
+  "autoFullscreen": "بدء التشغيل بملء الشاشة",
+  "screenDirection": "اتجاه ملء الشاشة",
+  "landscape": "أفقي",
+  "portrait": "رأسي",
   "subtitleUnavailable": "الترجمة غير متاحة",
   "unsupportedFile": "ملف غير مدعوم",
   "filterProvider": "موفّر المرشحات",

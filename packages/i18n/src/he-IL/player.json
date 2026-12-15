@@ -1,4 +1,8 @@
 {
+  "autoFullscreen": "הפעלת וידאו במסך מלא",
+  "screenDirection": "כיוון מסך מלא",
+  "landscape": "לרוחב",
+  "portrait": "לאורך",
   "subtitleUnavailable": "הכתוביות אינן זמינות",
   "unsupportedFile": "קובץ לא נתמך",
   "filterProvider": "ספק מסננים",

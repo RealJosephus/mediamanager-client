@@ -1,4 +1,8 @@
 {
+  "autoFullscreen": "Iniciar en pantalla completa",
+  "screenDirection": "Orientación de pantalla",
+  "landscape": "Horizontal",
+  "portrait": "Vertical",
   "subtitleUnavailable": "Subtítulos no disponibles",
   "unsupportedFile": "Archivo no compatible",
   "filterProvider": "Proveedor de filtros",

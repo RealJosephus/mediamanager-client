@@ -162,7 +162,7 @@ export function ClientSettingsModal({
   const hero = usePreference(source, 'hero_enabled', 'false');
   const danmaku = useDanmakuPreference(source);
   const videoPrefs = useVideoPreferences(source, false);
-  const { motion } = useDevicePreferences();
+  const { automatic, motion } = useDevicePreferences();
   const searchScope = useSearchScope(source, slots, true, tab === 'sources', shell.workspaces);
   const [groupDraft, setGroupDraft] = useState<SearchGroup>();
   const [groupBusy, setGroupBusy] = useState(false);
@@ -535,6 +535,11 @@ export function ClientSettingsModal({
                   onChange={next => danmaku.update(next ? 'true' : 'false')}
                 />
                 <SettingSwitch
+                  label={t('player:autoFullscreen')}
+                  checked={automatic.value === 'true'}
+                  onChange={next => automatic.update(next ? 'true' : 'false')}
+                />
+                <SettingSwitch
                   label={t('library:cinema')}
                   checked={videoPrefs.cinema.value === 'true'}
                   onChange={next => videoPrefs.cinema.update(next ? 'true' : 'false')}
@@ -554,7 +559,7 @@ export function ClientSettingsModal({
                   ]}
                   onChange={motion.update}
                 />
-                {(hero.failed || home.sourceBadges.failed || theme.failed || motion.failed || videoPrefs.poster.failed || videoPrefs.showFinish.failed
+                {(hero.failed || home.sourceBadges.failed || theme.failed || automatic.failed || motion.failed || videoPrefs.poster.failed || videoPrefs.showFinish.failed
                   || videoPrefs.showMedia.failed || videoPrefs.spoilerBlur.failed || videoPrefs.cinema.failed || danmaku.failed) && (
                   <p role="alert">{t('common:preferenceError')}</p>
                 )}

@@ -1,7 +1,9 @@
 import { headsetNotice, message as localText, pluginLabel } from '@mediamanager/i18n';
 import { PlayerPanels } from './player-panels';
 import { maximumPlaybackRate, playbackLevels } from '@mediamanager/app-state/playback-levels';
-import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
+import { hostSafeArea, useWindowAppearance } from './window-appearance';
+import { useVideoDirection } from './video-fullscreen';
+import { useDevicePreferences } from './device-preferences';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -142,6 +144,15 @@ export function NativePlayerApp() {
     try { await panelCommand<Status>('fullscreen', { enabled }); setImmersive(enabled); }
     catch { setError(localText('diagnostics:fullscreenFailed')); }
   }, []);
+  const { automatic } = useDevicePreferences();
+  const openedVideo = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!state.title) { openedVideo.current = undefined; return; }
+    if (!state.displayAspect || state.headsetPanel || workspaceVisible || libraryOpen !== false) return;
+    if (openedVideo.current === state.title) return;
+    openedVideo.current = state.title;
+    if (automatic.value === 'true' && !immersive) void full(true);
+  }, [state.title, state.displayAspect, state.headsetPanel, workspaceVisible, libraryOpen, automatic.value, immersive, full]);
   useBackAction('files', libraryOpen === false && !workspace ? () => enterLibrary(false) : undefined);
   async function stopOrReturn() {
     if (!download) return command('stop');
@@ -159,7 +170,7 @@ export function NativePlayerApp() {
   useBackAction('stage', download || !libraryOpen && state.title && !workspace ? stopOrReturn : undefined);
   useBackAction('immersive', immersive ? () => full(false) : undefined);
   const safeArea = hostSafeArea(state.safeAreaPixels);
-  useWindowAppearance(download || !libraryOpen && !workspace && state.title ? 'video' : undefined, immersive, videoOrientation(state.displayAspect));
+  useWindowAppearance(download || !libraryOpen && !workspace && state.title ? 'video' : undefined, immersive, useVideoDirection(state.displayAspect));
   async function enterLibrary(connect = true) {
     setSwitching(true);
     try {

@@ -1,4 +1,8 @@
 {
+  "autoFullscreen": "Démarrer en plein écran",
+  "screenDirection": "Orientation en plein écran",
+  "landscape": "Paysage",
+  "portrait": "Portrait",
   "subtitleUnavailable": "Sous-titres indisponibles",
   "unsupportedFile": "Fichier non pris en charge",
   "filterProvider": "Fournisseur de filtres",

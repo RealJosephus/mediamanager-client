@@ -1,4 +1,8 @@
 {
+  "autoFullscreen": "전체 화면으로 재생 시작",
+  "screenDirection": "전체 화면 방향",
+  "landscape": "가로",
+  "portrait": "세로",
   "subtitleUnavailable": "자막을 사용할 수 없음",
   "unsupportedFile": "지원되지 않는 파일",
   "filterProvider": "필터 제공자",

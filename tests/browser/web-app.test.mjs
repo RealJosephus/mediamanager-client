@@ -124,7 +124,7 @@ test('gamepad wakes before activation, previews mirrored seeks, and keeps focus 
   assert.equal(await page.locator('html[data-gamepad]').count(), 0);
 });
 
-test('phone settings keep the source capsule fixed and dismiss only the active menu on Back', async t => {
+test('phone settings center over the start screen and dismiss only the active menu on Back', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
@@ -135,11 +135,12 @@ test('phone settings keep the source capsule fixed and dismiss only the active m
   const start = page.locator('.mm-start-hub');
   const opener = start.getByRole('button', { name: 'Settings', exact: true });
   await opener.waitFor();
-  const brand = await start.locator('.mm-brand-capsule').boundingBox();
   await opener.tap();
   const settings = page.locator('.mm-settings-modal');
-  assert.deepEqual(await settings.locator('.mm-brand-capsule').boundingBox(), brand);
-  assert.equal(await settings.getByRole('button', { name: 'Close', exact: true }).count(), 0);
+  const phone = await settings.boundingBox();
+  assert.ok(phone.x > 0 && phone.y > 0 && Math.abs(phone.x * 2 + phone.width - 354) < 1 && Math.abs(phone.y * 2 + phone.height - 740) < 1);
+  await settings.locator('.mm-brand-capsule').waitFor();
+  assert.equal(await settings.getByRole('button', { name: 'Close', exact: true }).count(), 1);
   const switches = settings.getByRole('switch');
   await switches.nth(1).waitFor();
   const first = await switches.first().boundingBox(), second = await switches.nth(1).boundingBox();
@@ -190,9 +191,83 @@ test('phone settings keep the source capsule fixed and dismiss only the active m
   await page.setViewportSize({ width: 980, height: 600 });
   await settings.locator('.anchored-popover').waitFor({ state: 'detached' });
   await menu.locator('[aria-current=page]').filter({ hasText: 'Language and region' }).waitFor();
-  await settings.getByRole('button', { name: 'Back', exact: true }).click();
+  const bounds = await settings.boundingBox();
+  assert.ok(bounds.x > 0 && bounds.y > 0 && bounds.width < 980 && bounds.height < 600);
+  await menu.getByRole('button', { name: 'Display and playback' }).click();
+  const appearance = settings.getByRole('switch', { name: 'Light appearance' });
+  const automatic = settings.getByRole('switch', { name: 'Start playback in fullscreen' });
+  assert.equal(await automatic.getAttribute('aria-checked'), 'false');
+  await automatic.click();
+  const motion = settings.getByRole('button', { name: /^Reduce motion / });
+  const expectReduced = expected => page.waitForFunction(value =>
+    document.documentElement.hasAttribute('data-reduced-motion') === value &&
+    (getComputedStyle(document.documentElement).getPropertyValue('--mm-motion-card').trim() === '80ms linear') === value, expected);
+  const setMotion = async name => {
+    await motion.click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expectReduced(true);
+  await setMotion('Off');
+  await expectReduced(false);
+  assert.ok(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches));
+  await appearance.click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  await settings.getByRole('button', { name: 'Close', exact: true }).click();
   await settings.waitFor({ state: 'detached' });
   await opener.waitFor();
+  const palette = () => page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    return [style.colorScheme, style.getPropertyValue('--mm-btn-primary-bg').trim().toLowerCase(),
+      document.querySelector('meta[name=theme-color]').content.toLowerCase()];
+  });
+  assert.deepEqual(await palette(), ['light', '#1d1d1f', '#f5f5f7']);
+  await page.reload();
+  await opener.click();
+  await menu.getByRole('button', { name: 'Display and playback' }).click();
+  await page.locator('[role=switch][aria-checked=true]').filter({ hasText: 'Light appearance' }).waitFor();
+  assert.equal(await automatic.getAttribute('aria-checked'), 'true');
+  assert.match(await motion.innerText(), /Off/);
+  await expectReduced(false);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await setMotion('On');
+  await expectReduced(true);
+  await setMotion('Follow system');
+  await expectReduced(false);
+  assert.deepEqual(await palette(), ['light', '#1d1d1f', '#f5f5f7']);
+  await appearance.click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  assert.deepEqual(await palette(), ['dark', '#ffffff', '#0a0a0a']);
+});
+
+test('the start bar keeps page width stable when menus lock a classic scrollbar', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1250, height: 800 } });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const start = page.locator('.mm-start-hub');
+  await start.waitFor();
+  await start.locator('.home-skeleton').waitFor({ state: 'hidden' });
+  const layout = () => start.evaluate(node => [document.body.clientWidth, node.getBoundingClientRect().x,
+    node.querySelector('.mm-start-actions').getBoundingClientRect().right]);
+  for (const long of [false, true]) {
+    if (long) await page.addStyleTag({ content: 'body { min-height: 180vh }' });
+    const initial = await layout();
+    if (long) assert.ok(initial[0] < 1250);
+    else assert.equal(initial[0], 1250);
+    for (const opener of [page.locator('.mm-brand-capsule-peer:visible'),
+      start.getByRole('button', { name: 'Settings', exact: true }), start.getByRole('button', { name: 'Media library' })]) {
+      await opener.click();
+      await page.locator('dialog[open]').first().waitFor();
+      assert.deepEqual(await layout(), initial);
+      await page.keyboard.press('Escape');
+      await page.locator('dialog[open]').first().waitFor({ state: 'detached' });
+      assert.deepEqual(await layout(), initial);
+    }
+  }
 });
 
 test('the start bar keeps the source control still and reopens real local files from the correct shelf', async t => {
@@ -968,6 +1043,61 @@ test('native web video orientation follows the active video even before a DOM fu
   assert.equal((await media.inspect('film')).orientation, undefined);
 });
 
+test('touch fullscreen on an Apple tablet adjusts the decoded audio behind MSE video', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', hasTouch: true, viewport: { width: 1080, height: 830 },
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15' });
+  const directory = await mkdtemp(join(tmpdir(), 'mm-touch-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const movie = join(directory, 'tone.mkv');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x90:r=15:d=25',
+    '-f', 'lavfi', '-i', 'sine=frequency=480:duration=25', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', movie]);
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const control = name => page.getByRole('button', { name, exact: true });
+  await page.getByLabel('Media files').setInputFiles(movie);
+  await control('Start playback').tap();
+  await control('Enter immersive view').tap();
+  await page.waitForFunction(() => document.fullscreenElement && window.AVPlayer?.Instances.some(p => p.getAudioOutputNode()));
+  assert.ok(await page.evaluate(() => window.AVPlayer.Instances.some(p => p.getPlaybackPaths().videoDecoder === 'MSE')));
+  const amplitude = () => page.evaluate(async () => {
+    const output = window.AVPlayer.Instances.map(p => p.getAudioOutputNode()).find(Boolean);
+    const meter = output.context.createAnalyser();
+    meter.fftSize = 4096;
+    output.connect(meter);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      const samples = new Float32Array(meter.fftSize);
+      meter.getFloatTimeDomainData(samples);
+      return Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+    } finally { output.disconnect(meter); }
+  });
+  await outputTone(page, 480);
+  const before = await amplitude();
+  assert.ok(before > .01);
+  await page.locator('.mm-vol-group button').tap();
+  const volume = page.locator('.mm-vol-group[data-volume-open] .mm-vol-pct');
+  assert.equal(await volume.innerText(), '100');
+  assert.ok(await volume.evaluate(label => label.getBoundingClientRect().height <= parseFloat(getComputedStyle(label).lineHeight) + 1));
+  const session = await page.context().newCDPSession(page);
+  const drag = async x => {
+    for (const [type, y] of [['touchStart', 270], ['touchMove', 446], ['touchEnd', 0]]) {
+      await session.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x, y }] : [] });
+    }
+  };
+  await drag(810);
+  await page.waitForFunction(() => document.querySelector('.level-volume').value === '58');
+  await outputTone(page, 480);
+  const ratio = await amplitude() / before;
+  assert.ok(Math.abs(ratio - .58) < .08, 'Measured audio amplitude ratio ' + ratio);
+  await drag(210);
+  await page.locator('.stage .picture-dimmer').waitFor();
+  assert.ok(await page.evaluate(() => document.fullscreenElement?.contains(document.querySelector('.stage .controls'))));
+});
+
 test('touch fullscreen follows video dimensions and releases orientation on system and player exits', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -1007,6 +1137,25 @@ test('touch fullscreen follows video dimensions and releases orientation on syst
     await control('Stop playback').tap();
   }
   assert.deepEqual(await page.evaluate(() => window.rotations), ['landscape', 'release', 'portrait', 'release', 'portrait', 'release']);
+  await page.evaluate(() => localStorage.setItem('mediamanager.autoFullscreen', 'true'));
+  await page.reload();
+  const buffer = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x90:r=8:d=16',
+    '-c:v', 'libvpx', '-f', 'webm', '-']);
+  await page.getByLabel('Media files').setInputFiles({ name: 'automatic.webm', mimeType: 'video/webm', buffer });
+  await control('Start playback').tap();
+  await page.waitForFunction(() => document.fullscreenElement === document.querySelector('.stage') && window.rotations.at(-1) === 'landscape');
+  await control('Pause').tap();
+  await openPanel(page, 'settings');
+  for (const [label, expected] of [['Portrait', 'portrait'], ['Landscape', 'landscape'], ['Automatic', 'auto']]) {
+    await page.getByRole('button', { name: /Fullscreen orientation/ }).tap();
+    await page.getByRole('option', { name: label, exact: true }).tap();
+    await page.waitForFunction(mode => localStorage.getItem('mediamanager.fullscreenOrientation') === mode &&
+      window.rotations.at(-1) === (mode === 'auto' ? 'landscape' : mode), expected);
+  }
+  await closePanel(page);
+  await control('Exit immersive view').tap();
+  await page.waitForFunction(() => !document.fullscreenElement && window.rotations.at(-1) === 'release');
+  await control('Stop playback').tap();
 });
 
 test('a paused software picture follows rotation and keeps plain captions above the controls', { timeout: 60000 }, async t => {
@@ -1016,6 +1165,11 @@ test('a paused software picture follows rotation and keeps plain captions above 
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ locale: 'en-US', hasTouch: true, viewport: { width: 390, height: 844 } });
+  // Keep the software rotation test on the fallback path even when Chromium supports AVC in MSE.
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(window, 'MediaSource');
+    Reflect.deleteProperty(window, 'ManagedMediaSource');
+  });
   const errors = [];
   page.on('pageerror', error => errors.push(error));
   await page.goto('http://127.0.0.1:' + server.address().port);

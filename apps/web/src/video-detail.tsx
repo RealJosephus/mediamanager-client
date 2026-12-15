@@ -1,5 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { EpisodeScreen, useEpisodeScreen } from './video-fullscreen';
+import { preparePlaybackAudio } from './browser-levels';
+import { loadPlaybackDecoder } from './file-player';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime } from '@mediamanager/i18n';
 import { describeTrack, displayTrack, editionFor, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
@@ -10,6 +12,7 @@ import { CatalogRail } from './catalog-rail';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { ChoiceMenu } from './selection-controls';
 import { Modal, useModal } from './modal';
+import { useDevicePreferences } from './device-preferences';
 import { Icon } from './icon';
 import './video-detail.css';
 
@@ -311,6 +314,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   renderEpisodes?(close: (resumeCurrent: boolean) => void): ReactNode;
 }) {
   const cinema = useVideoPreferences(source, false).cinema;
+  const { automatic } = useDevicePreferences();
   const [sequence, play] = useState<Sequence>(), [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ stage: string; retry(): void; position: number }>();
   const t = useMessages(), request = useRef(0), once = useRef(false);
@@ -332,6 +336,10 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   }, [release, active, setScreenActive]);
 
   async function begin(at: number, mode: 'all' | 'main' | 'skip' = 'all', next?: { steps: VideoStep[]; index: number }) {
+    preparePlaybackAudio();
+    // Overlap engine startup with playback negotiation only once playback is requested.
+    if (!playback && !movie.protectedContent && editionFor(movie)?.container?.toLowerCase() === 'mkv')
+      void loadPlaybackDecoder().catch(() => {});
     const serial = ++request.current;
     setBusy(true); setProblem(undefined);
     try {
@@ -340,6 +348,10 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
       const index = next?.index ?? 0;
       const playing = await resolveVideoStep(source.video, movie, steps[index]!);
       if (serial !== request.current) return;
+      if (!next && automatic.value === 'true' && screen && !screen.active) {
+        screen.setActive(true);
+        screen.system.enter(true);
+      }
       active(true);
       play({ playing, steps, index, serial: ++generation.current });
     } catch (reason) {

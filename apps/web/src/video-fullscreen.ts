@@ -1,6 +1,7 @@
 import { createContext, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { LibraryPlayer } from './library-movie-player';
 import { videoOrientation } from './window-appearance';
+import { useDevicePreferences } from './device-preferences';
 
 type Direction = 'landscape' | 'portrait';
 type MobileOrientation = ScreenOrientation & { lock?(direction: Direction): Promise<void> };
@@ -23,10 +24,10 @@ function useSystemFullscreen(stage: RefObject<HTMLElement | null>, active: boole
       if (document.fullscreenElement === node) void document.exitFullscreen().catch(() => {});
     };
   }, [active, stage]);
-  function enter() {
+  function enter(automatic = false) {
     const node = stage.current;
-    if (!node || '__TAURI_INTERNALS__' in window || !navigator.maxTouchPoints ||
-      !document.fullscreenEnabled || document.fullscreenElement) return;
+    if (!node || '__TAURI_INTERNALS__' in window || (!automatic && !navigator.maxTouchPoints) ||
+      !document.fullscreenEnabled || document.fullscreenElement || navigator.userActivation?.isActive === false) return;
     pending.current = node.requestFullscreen({ navigationUI: 'hide' }).then(() => {
       if (document.fullscreenElement === node && !pending.current) {
         void document.exitFullscreen().catch(() => {});
@@ -39,11 +40,17 @@ function useSystemFullscreen(stage: RefObject<HTMLElement | null>, active: boole
 // Keep the browser's fullscreen element mounted while a new episode replaces the decoder.
 export function useEpisodeScreen() {
   const host = useRef<HTMLDivElement>(null);
+  const stop = useRef<(() => void) | null>(null);
   const [active, setActive] = useState(false);
   const system = useSystemFullscreen(host, active, () => setActive(false));
-  return { host, active, setActive, system };
+  return { host, stop, active, setActive, system };
 }
 export const EpisodeScreen = createContext<ReturnType<typeof useEpisodeScreen> | undefined>(undefined);
+
+export function useVideoDirection(aspect?: number) {
+  const { direction } = useDevicePreferences();
+  return direction.value === 'auto' ? videoOrientation(aspect) : { orientation: direction.value };
+}
 
 // On WebViews the native presentation owns both system bars and rotation.
 export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player: LibraryPlayer | null | undefined,
@@ -53,6 +60,12 @@ export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player:
     setActive(false);
   });
   const { pending, enter } = shared ?? local;
+  const { direction } = useDevicePreferences();
+  const preferred = direction.value;
+
+  useLayoutEffect(() => {
+    if (!shared && active && player) player.setImmersive(true);
+  }, [player, active, shared]);
 
   useLayoutEffect(() => {
     const node = stage.current;
@@ -85,7 +98,7 @@ export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player:
           node.style.setProperty('--video-aspect', String(Math.max(9 / 16, Math.min(16 / 9, ratio))));
         }
         if (!orientation?.lock) return;
-        const next = videoOrientation(ratio).orientation;
+        const next = preferred === 'auto' ? videoOrientation(ratio).orientation : preferred;
         if (next === requested) return;
         if (!next) { release(); return; }
         requested = next;
@@ -114,12 +127,18 @@ export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player:
       node.style.removeProperty('--video-aspect');
       release();
     };
-  }, [active, player, player?.video, stage, pending]);
+  }, [active, player, player?.video, stage, pending, preferred]);
 
-  return () => {
+  function toggle() {
     if (!player) return;
-    if (!shared) player.setImmersive(!active);
+    if (!shared && active) player.setImmersive(false);
     setActive(!active);
     if (!active) enter();
-  };
+  }
+  function enterOnPlay() {
+    if (active) return;
+    setActive(true);
+    enter(true);
+  }
+  return { toggle, enterOnPlay };
 }

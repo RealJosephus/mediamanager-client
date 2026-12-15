@@ -1,4 +1,8 @@
 {
+  "autoFullscreen": "自动全屏播放",
+  "screenDirection": "全屏方向",
+  "landscape": "横屏",
+  "portrait": "竖屏",
   "subtitleUnavailable": "字幕不可用",
   "unsupportedFile": "不支持的文件",
   "filterProvider": "滤镜提供方",
