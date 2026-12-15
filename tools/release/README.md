@@ -12,7 +12,7 @@ toolchain and all four WASM variants. Each selected build runs the full packagin
 
 | Target | Product |
 | --- | --- |
-| Web/PWA | Static Vite distribution, service worker, patched AVPlayer and four variants of every shipped decoder and playback utility |
+| Web/PWA | Static Vite distribution, service worker, AVPlayer from the libmedia fork and four variants of every shipped decoder and playback utility |
 | Windows x86-64 | MSVC Tauri executable, resources and its MinGW/UCRT playback DLL closure |
 | Linux x86-64 | Portable directory with launcher, resources and the built shared libraries. The host supplies the GTK, WebKit and other system libraries listed in the dynamic-link report |
 | macOS arm64 | Tauri application bundle with relocated frameworks, MoltenVK and ad hoc signature |
@@ -61,6 +61,9 @@ reports. The Web codec jobs compile from pinned inputs and retain their actual
 configuration and module inspections. For upstream-distributed binaries, the bundle
 retains the exact package input, available source and build recipes, and metadata read
 from the binary. An upstream recipe alone does not establish a compiler invocation.
+The Web release records the resolved libmedia commit in `sources.libmedia.commit`
+in `build-manifest.json`. The [rebuild script](rebuild.sh) reuses that commit even
+if the [configured branch](../../packages/libmedia-custom/engine.json) has advanced.
 The libmedia snapshot includes the upstream locks and differences for its vendored
 common, cheap and SoundTouch sources. The standalone player build records its
 effective npm lock and omits the separate template compiler from the distribution.
