@@ -98,5 +98,12 @@
   "certificateFingerprint": "Fingerabdruck des Zertifikats (SHA-256)",
   "certificateContinue": "Risiko akzeptieren und fortfahren",
   "pictureEnhancement": "Videoverbesserung",
-  "pictureScope": "Für unterstützte Webvideos in diesem Profil. Aktive Effekte wandeln HDR in SDR um. Geschützte Videos bleiben unverändert."
+  "pictureScope": "Für unterstützte Webvideos in diesem Profil. Aktive Effekte wandeln HDR in SDR um. Geschützte Videos bleiben unverändert.",
+  "pagePrint": "Drucken",
+  "pageCapture": "Screenshot aufnehmen",
+  "developerTools": "Entwicklertools",
+  "saveImage": "Bild speichern",
+  "privateMode": "Inkognito",
+  "closePrivate": "Inkognitofenster schließen",
+  "privateNotice": "Am Ende der privaten Sitzung werden Verlauf, Cookies und Websitedaten gelöscht. Downloads bleiben erhalten. Websites und Netzbetreiber können deine Aktivitäten weiterhin sehen."
 }

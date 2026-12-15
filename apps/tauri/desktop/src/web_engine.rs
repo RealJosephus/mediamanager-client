@@ -10,6 +10,7 @@ mod find;
 mod fullscreen;
 mod headers;
 mod menu;
+mod tools;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -83,6 +84,13 @@ pub(super) struct Bounds {
 )]
 pub(super) enum Request {
     Capabilities,
+    PrivateWindow,
+    ClosePrivateWindow,
+    PageTool {
+        tab_id: String,
+        url: String,
+        tool: tools::PageTool,
+    },
     #[cfg(target_os = "macos")]
     Extensions {
         profile: Profile,
@@ -598,7 +606,9 @@ impl SystemWebViewBackend {
         let builder = WebViewBuilder::new_with_web_context(&mut slot.context)
             .with_visible(false)
             .with_focused(false)
-            .with_devtools(false)
+            .with_devtools(
+                site_hosts.is_none() && self.scope.as_deref() == Some("web-browser::default"),
+            )
             .with_navigation_handler(move |url| {
                 if !downloads::allowed(&url) || !within_site(&url, sites.as_deref()) {
                     return false;
@@ -1022,19 +1032,45 @@ impl SystemWebViewBackend {
     ) -> Reply {
         use Request::*;
         match request {
-            Capabilities if !named_stores() => {
-                return Ok(
-                    json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": false, "documentScripts": true}),
-                );
-            }
             Capabilities => {
                 #[cfg(target_os = "macos")]
                 let extensions = extensions::available();
                 #[cfg(not(target_os = "macos"))]
                 let extensions = false;
                 return Ok(
-                    json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": data::capabilities(), "webExtensions": extensions}),
+                    json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": named_stores().then(data::capabilities), "webExtensions": extensions,
+                        "pageTools": ["print", "screenshot", "devtools"], "privateWindows": true, "privateWindow": tools::private_window()}),
                 );
+            }
+            PrivateWindow => {
+                if self.scope.as_deref() != Some("web-browser::default") {
+                    return Err("Browser unavailable".into());
+                }
+                tools::open_private_window()?;
+            }
+            ClosePrivateWindow => {
+                if !tools::private_window() {
+                    return Err("Not a private window".into());
+                }
+                self.reset();
+                window.close().map_err(error)?;
+            }
+            PageTool { tab_id, url, tool } => {
+                if self.visible.as_ref() != Some(&tab_id)
+                    || self.covered
+                    || self.scope.as_deref() != Some("web-browser::default")
+                {
+                    return Err("Page no longer visible".into());
+                }
+                let tab = self.tab(&tab_id)?;
+                if tab.events.borrow().crashed
+                    || tab.certificate.snapshot().is_some()
+                    || tab.view.url().ok().and_then(|u| permitted_url(&u)) != permitted_url(&url)
+                    || permitted_url(&url).is_none()
+                {
+                    return Err("Page changed".into());
+                }
+                tools::perform(&tab.view, tool, tx)?;
             }
             #[cfg(target_os = "macos")]
             Extensions {
@@ -1422,6 +1458,7 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
                 let deferred = matches!(
                     request,
                     Request::WebDataSites { .. }
+                        | Request::PageTool { .. }
                         | Request::Authentication { .. }
                         | Request::ScriptExchange { .. }
                         | Request::ClearWebData { .. }

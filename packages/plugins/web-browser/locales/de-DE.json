@@ -64,7 +64,7 @@
   "extensions": "Erweiterungen",
   "sitePermissions": "Websiteberechtigungen",
   "clearBrowsingData": "Browserdaten löschen",
-  "newPrivateProfile": "Neues privates Profil",
+  "newPrivateProfile": "Neues Inkognitofenster",
   "restore": "Wiederherstellen",
   "view": "Ansicht",
   "previousMatch": "Vorheriger Treffer",
@@ -96,7 +96,7 @@
   "media": "Bild oder Medium",
   "openHere": "Hier öffnen",
   "openBackground": "In Hintergrundtab öffnen",
-  "openPrivate": "In privatem Profil öffnen",
+  "openPrivate": "Im Inkognitomodus öffnen",
   "bookmark": "Lesezeichen setzen",
   "copyAddress": "Adresse kopieren",
   "downloadLink": "Link herunterladen",
@@ -216,5 +216,6 @@
   "checkUpdate": "Nach Updates suchen",
   "languages": "Sprachen",
   "recentlyClosed": "Kürzlich geschlossen",
-  "restoreAll": "Alle Tabs wiederherstellen ({count})"
+  "restoreAll": "Alle Tabs wiederherstellen ({count})",
+  "exitPrivate": "Inkognitositzung beenden"
 }

@@ -64,7 +64,7 @@
   "extensions": "확장 프로그램",
   "sitePermissions": "사이트 권한",
   "clearBrowsingData": "인터넷 사용 기록 삭제",
-  "newPrivateProfile": "새 비공개 프로필",
+  "newPrivateProfile": "새 시크릿 창",
   "restore": "복원",
   "view": "보기",
   "previousMatch": "이전 일치 항목",
@@ -96,7 +96,7 @@
   "media": "이미지 또는 미디어",
   "openHere": "여기에서 열기",
   "openBackground": "백그라운드 탭에서 열기",
-  "openPrivate": "비공개 프로필로 열기",
+  "openPrivate": "시크릿 모드에서 열기",
   "bookmark": "북마크 추가",
   "copyAddress": "주소 복사",
   "downloadLink": "링크 다운로드",
@@ -216,5 +216,6 @@
   "checkUpdate": "업데이트 확인",
   "languages": "언어",
   "recentlyClosed": "최근에 닫은 탭",
-  "restoreAll": "모든 탭 복원({count})"
+  "restoreAll": "모든 탭 복원({count})",
+  "exitPrivate": "시크릿 세션 종료"
 }

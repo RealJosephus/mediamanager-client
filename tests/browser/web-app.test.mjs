@@ -2973,7 +2973,11 @@ test('native workspace covers a playing tab and restores its downloads after an 
       if (method !== 'web_engine') throw Error('Unsupported ' + method);
       entries.push(r);
       switch (r.operation) {
-        case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true, downloadTargets: 'http', webHeadset: true };
+        case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true, downloadTargets: 'http', webHeadset: true,
+          pageTools: ['print', 'screenshot', 'devtools'] };
+        case 'pageTool': return r.tool === 'screenshot' ? {
+          png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        } : {};
         case 'webHeadset': return;
         case 'downloadFiles': return { items: r.ids.map(id => id === book.id ? book : { id, fileName: 'Sample.mp4', receivedBytes: 1200, playableInClient: true }) };
         case 'readBookRange': {
@@ -3141,6 +3145,15 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.keyboard.press('Escape');
   await find.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.operations.filter(call => call.operation === 'clearMatches').length), 1);
+  await page.keyboard.press('F12');
+  await page.waitForFunction(() => window.operations.some(call => call.operation === 'pageTool' && call.tool === 'devtools'));
+  await page.keyboard.press('Control+p');
+  await page.waitForFunction(() => window.operations.some(call => call.operation === 'pageTool' && call.tool === 'print'));
+  await button('More').click();
+  await button('Take screenshot').click();
+  await page.locator('.page-capture img').evaluate(image => image.decode());
+  await page.keyboard.press('Escape');
+  await page.locator('.page-capture').waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1024, height: 800 });
   await page.getByRole('tab', { name: 'The current page' }).waitFor();
   assert.equal(await page.locator('.browser-profile button').innerText(), '');
@@ -3257,7 +3270,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.ok(addressBox.width >= 120 && addressBox.x >= 0 && addressBox.x + addressBox.width <= 250, JSON.stringify(addressBox));
   assert.ok(await page.locator('.space-bar').evaluate(bar => bar.scrollWidth <= bar.clientWidth));
   await button('More').click();
-  assert.equal(await button('New private profile').count(), 0);
+  assert.equal(await button('New incognito window').count(), 0);
   const more = page.getByRole('dialog');
   await more.getByRole('button', { name: 'Ad blocking' }).waitFor();
   assert.equal(await more.getByRole('switch', { name: 'Block ads on this site' }).count(), 0);

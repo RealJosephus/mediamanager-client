@@ -17,6 +17,7 @@ import { providerChannel } from './provider-channel';
 import type { WorkspaceStart } from './workspace-worker';
 
 declare const __MM_SITE_PLAYER__: string;
+export type PageTool = 'print' | 'screenshot' | 'devtools';
 
 function load(file: string): WorkspacePlugin['openWorkspace'] {
   return async (values, context) => {
@@ -73,7 +74,7 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
       worker.postMessage({ port: port2, program: new URL(file, document.baseURI).href, metadata: { deviceId, locale, appVersion, formatLocale, hourCycle }, values,
         canFetch: !!context.fetch,
         engine: engine && { backend: engine.backend, defaultContentMode: engine.defaultContentMode, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-          dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
+          privateWindow: engine.privateWindow, dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
           methods: [...methods.keys()] },
       } satisfies WorkspaceStart, [port2]);
     } catch (reason) { close(); throw reason; }
@@ -103,7 +104,8 @@ function scopedStorage(host: LibraryHost, pluginId: string, slotId: string): Sco
 export async function nativeWorkspaces(host: LibraryHost) {
   const entries = discoverWorkspaces(load);
   if (!entries.length) return;
-  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean; webExtensions?: boolean; webHeadset?: boolean; webDepth?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
+  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; privateWindow?: boolean; privateWindows?: boolean;
+    pageTools?: PageTool[]; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean; webExtensions?: boolean; webHeadset?: boolean; webDepth?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
     fetchSource: (base: string, pluginId: string): SourceFetch => async input => {
@@ -128,6 +130,8 @@ export async function nativeWorkspaces(host: LibraryHost) {
   }
   return {
     list,
+    privateWindow: capabilities?.privateWindow === true,
+    closePrivateWindow: () => invoke<void>('web_engine', { request: { operation: 'closePrivateWindow' } }),
     async enable(pluginId: string, enabled: boolean) {
       if (!list().some(item => item.id === pluginId)) throw Error('Unknown workspace');
       await host.storage({ operation: 'setPluginEnabled', pluginId, enabled });
@@ -172,6 +176,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           namedProfiles: capabilities.namedProfiles,
           webExtensions: capabilities.webExtensions,
           privateProfiles: capabilities.privateProfiles,
+          privateWindow: capabilities.privateWindow,
           downloadTargets: capabilities.downloadTargets,
           dataRemoval: capabilities.dataRemoval,
           documentScripts: capabilities.documentScripts ? async (profile, store) => {
@@ -192,13 +197,31 @@ export async function nativeWorkspaces(host: LibraryHost) {
         await activation.setPluginEnabled(pluginId, true);
         session = await activation.openWorkspace(pluginId, initialMedia ? { initialMedia } : {});
         signal.throwIfAborted();
+        let visible: string | undefined;
         return {
           session,
+          newPrivateWindow: stage && capabilities?.privateWindows && pluginId === 'web-browser' ?
+            () => stage.request<void>({ operation: 'privateWindow' }) : undefined,
+          pageTools: pluginId === 'web-browser' ? capabilities?.pageTools : undefined,
+          async pageTool(tool: PageTool, tabId: string, url: string) {
+            if (!stage || pluginId !== 'web-browser' || !capabilities?.pageTools?.includes(tool)) throw Error('Unavailable');
+            // Wait for the menu to release the child surface. A native view
+            // can still be hidden while its overlay is being dismissed.
+            const end = performance.now() + 2500;
+            do {
+              await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+              signal.throwIfAborted();
+            } while (visible !== tabId && performance.now() < end);
+            if (visible !== tabId) throw Error('Page changed');
+            return stage.request<{ png?: string }>({ operation: 'pageTool', tool, tabId, url });
+          },
           async present(next: WebPresentation) {
             if (!engine) return;
+            visible = undefined;
             const update = () => engine.present(next.tabId, next.bounds, next.occluded);
             if (media) await media.present(next, update);
             else await update();
+            if (!next.occluded) visible = next.tabId;
           },
           pageState: media?.inspect,
           async pageBack(state: PagePresentation) {

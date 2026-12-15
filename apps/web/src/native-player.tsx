@@ -91,6 +91,7 @@ export function NativePlayerApp() {
   const [workspacePlugins, setEntries] = useState<ReturnType<WorkspaceCatalog['list']>>([]);
   const entries = useMemo(() => workspacePlugins.map(item => ({ ...item, name: pluginLabel(item.manifest) })), [workspacePlugins, t]);
   const [workspace, setWorkspace] = useState<{ id: string; initialMedia?: string }>();
+  const [workspacesReady, ready] = useState(false);
   function openWorkspace(id: string, initialMedia?: string) { setWorkspace({ id, initialMedia }); }
   const [download, setDownload] = useState<{ resume(): Promise<void> }>();
   const [reading, setReading] = useState<File | DownloadBook>();
@@ -99,8 +100,11 @@ export function NativePlayerApp() {
   useEffect(() => {
     let active = true;
     void nativeWorkspaces(nativeHost).then(result => {
-      if (active && result) { setCatalog(result); setEntries(result.list()); }
-    }, () => { if (active) setError(localText('workspace:openFailed')); });
+      if (active && result) {
+        setCatalog(result); setEntries(result.list());
+        if (result.privateWindow) { setLibraryOpen(false); setWorkspace({ id: 'web-browser' }); }
+      }
+    }, () => { if (active) setError(localText('workspace:openFailed')); }).finally(() => { if (active) ready(true); });
     return () => { active = false; };
   }, []);
   useEffect(() => { if (!state.title) setImmersive(false); }, [state.title]);
@@ -184,7 +188,7 @@ export function NativePlayerApp() {
   }
   const photos = useLocalPhotos(setError);
   const bookPicker = useRef<HTMLInputElement>(null);
-  if (libraryOpen === undefined) return <main className="native-stage" aria-busy="true"><Brand /></main>;
+  if (libraryOpen === undefined || !workspacesReady) return <main className="native-stage" aria-busy="true"><Brand /></main>;
   const libraryActive = libraryOpen && !workspace && !reading;
   const returnTitle = download ? error ? t('home:retry') : t('library:backToDownloads') : t('library:library');
   const returnButton = <button className={state.title ? 'panel-button' : 'secondary'} aria-label={returnTitle} title={returnTitle}
@@ -239,7 +243,7 @@ export function NativePlayerApp() {
     } catch { setError(localText('diagnostics:networkFailed')); }
     finally { setSwitching(false); }
   }} />
-  <main className="app native-library" hidden={!libraryActive} inert={!libraryActive} style={libraryActive ? safeArea : { display: 'none' }}>
+  {!catalog?.privateWindow && <main className="app native-library" hidden={!libraryActive} inert={!libraryActive} style={libraryActive ? safeArea : { display: 'none' }}>
     <header className="top mm-topbar" data-shell="true">
       <BrandScopeCapsule
         scopeLabel={t('home:start')}
@@ -258,10 +262,13 @@ export function NativePlayerApp() {
         <BookPicker select={setReading} disabled={switching} />
         {error && <p role="alert" className="error">{error}</p>}
       </section>} />
-  </main>
+  </main>}
   {workspace && catalog && <BackScope active={workspaceVisible}><WorkspaceStage catalog={catalog} pluginId={workspace.id} initialMedia={workspace.initialMedia} style={safeArea}
     suspended={!!download || !!reading} onRead={setReading} onPlay={resume => { setError(''); setDownload({ resume }); }}
-    onLeave={() => setWorkspace(undefined)} /></BackScope>}
+    onLeave={() => {
+      if (catalog.privateWindow) void catalog.closePrivateWindow();
+      else setWorkspace(undefined);
+    }} /></BackScope>}
   {reading && <LocalReader host={nativeHost} file={reading} back={() => setReading(undefined)} />}
   {!reading && (download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>

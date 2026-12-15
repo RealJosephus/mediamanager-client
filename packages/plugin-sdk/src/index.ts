@@ -1170,6 +1170,7 @@ export interface WebEngineController {
   readonly backend: WebEngineBackendKind;
   readonly namedProfiles: boolean;
   readonly privateProfiles: boolean;
+  readonly privateWindow?: boolean;
   readonly dataRemoval?: WebDataRemoval;
   readonly downloadTargets?: 'http' | 'same-origin';
   setSitePermissions(profileId: string, rules: readonly WebSitePermissions[]): Promise<void>;
@@ -1251,7 +1252,7 @@ export const workspaceIconIds = [
   'home', 'back', 'forward', 'reload', 'stop', 'search', 'close', 'plus', 'tabs', 'bookmark', 'bookmark-filled',
   'history', 'reopen', 'download', 'find', 'shield', 'shield-off', 'script', 'desktop', 'mobile', 'theater', 'shader',
   'vr-headset', 'user', 'incognito', 'trash', 'settings', 'more', 'external', 'lock', 'unlock', 'warning',
-  'play', 'book-open', 'copy', 'folder', 'filter', 'globe',
+  'play', 'book-open', 'copy', 'folder', 'filter', 'globe', 'print', 'camera', 'devtools',
 ] as const;
 export type WorkspaceIconId = typeof workspaceIconIds[number];
 

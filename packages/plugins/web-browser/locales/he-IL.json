@@ -64,7 +64,7 @@
   "extensions": "הרחבות",
   "sitePermissions": "הרשאות אתרים",
   "clearBrowsingData": "ניקוי נתוני גלישה",
-  "newPrivateProfile": "פרופיל פרטי חדש",
+  "newPrivateProfile": "חלון חדש לגלישה בסתר",
   "restore": "שחזור",
   "view": "תצוגה",
   "previousMatch": "ההתאמה הקודמת",
@@ -96,7 +96,7 @@
   "media": "תמונה או מדיה",
   "openHere": "פתיחה כאן",
   "openBackground": "פתיחה בכרטיסייה ברקע",
-  "openPrivate": "פתיחה בפרופיל פרטי",
+  "openPrivate": "פתיחה בגלישה בסתר",
   "bookmark": "הוספה לסימניות",
   "copyAddress": "העתקת הכתובת",
   "downloadLink": "הורדת קישור",
@@ -216,5 +216,6 @@
   "checkUpdate": "בדיקת עדכונים",
   "languages": "שפות",
   "recentlyClosed": "נסגרו לאחרונה",
-  "restoreAll": "שחזור כל הלשוניות ({count})"
+  "restoreAll": "שחזור כל הלשוניות ({count})",
+  "exitPrivate": "סיום גלישה בסתר"
 }

@@ -64,7 +64,7 @@
   "extensions": "Extensiones",
   "sitePermissions": "Permisos de sitios",
   "clearBrowsingData": "Borrar datos de navegación",
-  "newPrivateProfile": "Nuevo perfil privado",
+  "newPrivateProfile": "Nueva ventana de incógnito",
   "restore": "Restaurar",
   "view": "Vista",
   "previousMatch": "Coincidencia anterior",
@@ -96,7 +96,7 @@
   "media": "Imagen o medio",
   "openHere": "Abrir aquí",
   "openBackground": "Abrir en pestaña en segundo plano",
-  "openPrivate": "Abrir en perfil privado",
+  "openPrivate": "Abrir en modo incógnito",
   "bookmark": "Añadir marcador",
   "copyAddress": "Copiar dirección",
   "downloadLink": "Descargar enlace",
@@ -216,5 +216,6 @@
   "checkUpdate": "Buscar actualizaciones",
   "languages": "Idiomas",
   "recentlyClosed": "Cerradas recientemente",
-  "restoreAll": "Restaurar todas las pestañas ({count})"
+  "restoreAll": "Restaurar todas las pestañas ({count})",
+  "exitPrivate": "Finalizar sesión de incógnito"
 }

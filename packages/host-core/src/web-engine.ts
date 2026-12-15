@@ -19,6 +19,7 @@ export interface WebEngineTransport {
   clear(slotId: string): Promise<void>;
   namedProfiles: boolean;
   privateProfiles?: boolean;
+  privateWindow?: boolean;
   webExtensions?: boolean;
   defaultContentMode?: 'mobile' | 'desktop';
   downloadTargets?: WebEngineController['downloadTargets'];
@@ -93,7 +94,7 @@ export function bindWebEngine(engine: HostWebEngine, signal: AbortSignal,
   }, { once: true });
   const granted: WebEngineController = {
     defaultContentMode: engine.defaultContentMode,
-    backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
+    backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles, privateWindow: engine.privateWindow,
     dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
     setSitePermissions: (...args) => grant(() => engine.setSitePermissions(...args)),
     listWebDataSites: id => grant(() => engine.listWebDataSites(id)),
@@ -310,6 +311,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
     defaultContentMode: transport.defaultContentMode ?? 'desktop',
     namedProfiles: transport.namedProfiles,
     privateProfiles: transport.privateProfiles === true,
+    privateWindow: transport.privateWindow,
     dataRemoval: removal,
     downloadTargets: policy ? undefined : transport.downloadTargets,
     async setSitePermissions(profileId, rules) {

@@ -84,7 +84,8 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         fun capabilities(): JSObject {
             return JSObject().apply {
                 put("namedProfiles", multipleProfiles)
-                put("privateProfiles", false)
+                put("privateProfiles", multipleProfiles)
+                put("pageTools", JSONArray().put("print").put("screenshot"))
                 put("downloadTargets", "http")
                 put("documentScripts", WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 // Legacy WebViews expose only the process default store. Never
@@ -121,6 +122,25 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
     }
 
     private val tabs = mutableMapOf<String, Tab>()
+    private val temporary = mutableSetOf<String>()
+    init {
+        // AndroidX partitions can have on-disk caches. Retire orphaned
+        // private stores after an abrupt process exit, never regular stores.
+        if (multipleProfiles) {
+            val store = ProfileStore.getInstance()
+            store.allProfileNames.filter { it.matches(Regex("mm-private-[0-9a-f]{64}")) }
+                .forEach { runCatching { store.deleteProfile(it) } }
+        }
+    }
+
+    private fun register(info: JSONObject): String {
+        val id = info.getString("id")
+        if (info.getBoolean("ephemeral")) {
+            require(multipleProfiles && token.matches(id))
+            temporary.add(id)
+        } else require(id !in temporary)
+        return id
+    }
     private val popups = mutableSetOf<WebView>()
     private val transfers = mutableMapOf<String, WebTransfers>()
     private data class Permission(val popups: Boolean, val downloads: Boolean)
@@ -132,7 +152,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
     }
 
     private fun permissions(request: JSONObject) {
-        val profile = request.getJSONObject("profile").getString("id")
+        val profile = register(request.getJSONObject("profile"))
         partition(profile)
         val rules = request.getJSONArray("permissions")
         val next = mutableMapOf<String, Permission>()
@@ -170,7 +190,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
     private fun partition(profile: String): String {
         require(profile == "default" || (multipleProfiles && token.matches(profile)))
         val digest = MessageDigest.getInstance("SHA-256").digest((scope + "\u0000" + profile).toByteArray())
-        return "mm-" + digest.joinToString("") { "%02x".format(it) }
+        return (if (profile in temporary) "mm-private-" else "mm-") + digest.joinToString("") { "%02x".format(it) }
     }
 
     private fun files(profile: String) = transfers.getOrPut(profile) {
@@ -215,13 +235,13 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         check(multipleProfiles) { "Cannot erase a shared WebView store" }
         val info = request.getJSONObject("profile")
         val kind = request.getString("kind")
-        require(request.isNull("hours") && !info.getBoolean("ephemeral"))
+        require(request.isNull("hours"))
         val site = if (request.isNull("site")) null else request.getString("site")
         require(site == null || allowed(site))
         require((kind == "all" && dataDeletion) || (kind == "cookies" && site == null))
         // A temporary view also covers a profile whose tabs are hibernated. A
         // ProfileStore.getProfile lookup would keep that partition in memory.
-        val view = isolated(info.getString("id"))
+        val view = isolated(register(info))
         val complete = Runnable { destroy(view); done() }
         try {
             val owner = WebViewCompat.getProfile(view)
@@ -704,6 +724,8 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         popups.clear()
         transfers.values.forEach { it.shutdown() }
         transfers.clear()
+        temporary.forEach { id -> runCatching { ProfileStore.getInstance().deleteProfile(partition(id)) } }
+        temporary.clear()
         permissions.clear()
         filtering = false
         filterExceptions.clear()
@@ -774,9 +796,9 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             "open" -> {
                 val info = data.getJSONObject("profile")
                 val url = data.getString("url")
-                require(allowed(url) && token.matches(key) && !tabs.containsKey(key) && !info.getBoolean("ephemeral"))
+                require(allowed(url) && token.matches(key) && !tabs.containsKey(key))
                 val sites = data.optJSONArray("siteHosts")?.let { list -> List(list.length()) { list.getString(it) } }
-                val item = Tab(info.getString("id"), url, sites, data.optString("contentMode", "auto"),
+                val item = Tab(register(info), url, sites, data.optString("contentMode", "auto"),
                     data.optJSONObject("authProbe"), data.optString("acceptLanguage", ""))
                 try {
                     require(item.permits(url))
@@ -788,6 +810,31 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             }
             "read" -> return tabs.getValue(key).snapshot()
             "certificateDecision" -> tab().resolveCertificate(data.getString("id"), data.getBoolean("allow"))
+            "pageTool" -> {
+                val web = tab().view
+                check(scope == "web-browser::default" && visible == key && web.isShown &&
+                    !tab().loading && web.url == data.getString("url"))
+                when (data.getString("tool")) {
+                    "print" -> {
+                        val manager = host.getSystemService(android.content.Context.PRINT_SERVICE) as android.print.PrintManager
+                        val name = web.title?.take(100)?.takeIf { it.isNotBlank() } ?: Uri.parse(data.getString("url")).host.orEmpty()
+                        manager.print(name, web.createPrintDocumentAdapter(name), null)
+                    }
+                    "screenshot" -> {
+                        require(web.width > 0 && web.height > 0 && web.width.toLong() * web.height <= 16777216)
+                        val image = Bitmap.createBitmap(web.width, web.height, Bitmap.Config.ARGB_8888)
+                        try {
+                            val canvas = android.graphics.Canvas(image)
+                            canvas.translate(-web.scrollX.toFloat(), -web.scrollY.toFloat())
+                            web.draw(canvas)
+                            val bytes = java.io.ByteArrayOutputStream()
+                            check(image.compress(Bitmap.CompressFormat.PNG, 100, bytes) && bytes.size() <= 32 * 1024 * 1024)
+                            response.put("png", android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP))
+                        } finally { image.recycle() }
+                    }
+                    else -> error("Invalid page tool")
+                }
+            }
             "authentication" -> return tab().authentication()
             "exitFullscreen" -> if (visible == key) tab().exitFullscreen()
             "navigate" -> {
@@ -816,6 +863,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 tabs.filterValues { it.profile == profile }.keys.toList().forEach(::close)
                 transfers.remove(profile)?.shutdown()
                 ProfileStore.getInstance().deleteProfile(name)
+                temporary.remove(profile)
                 permissions.remove(profile)
                 filterExceptions.remove(profile)
                 closed.add(profile)

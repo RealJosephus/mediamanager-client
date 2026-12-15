@@ -37,8 +37,8 @@ export function controls(state, ui) {
     { icon: saved ? 'bookmark-filled' : 'bookmark', pressed: !!saved, shortcut: 'Ctrl+D' });
   const scriptCount = tab?.activeScriptCount ?? 0;
   const profileTitle = label => profile.builtInDefault ? label : label + ' · ' + profileName(profile);
-  const profileAction = { ...section('profiles', profileTitle(tr('profiles'))),
-    icon: profile.ephemeral ? 'incognito' : 'user' };
+  const profileAction = ui.privateWindow ? button('exitPrivate', tr('exitPrivate'), { profileId: activeProfileId }, { icon: 'incognito' }) :
+    { ...section('profiles', profileTitle(tr('profiles'))), icon: profile.ephemeral ? 'incognito' : 'user' };
   const scriptToggle = tab && ui.scripts?.some(item => item.enabled) && button('toggleScripts', tab.scriptsPaused ? tr('resumeScripts') : tr('pauseScripts'),
     { tabId: tab.tabId, site }, { icon: 'script', input: 'switch', pressed: !tab.scriptsPaused, badge: scriptCount });
   const filterToggle = tab && !!ui.filters?.count && button('toggleFilter', tr('blockSiteAds'),
@@ -99,19 +99,20 @@ export function controls(state, ui) {
     primaryActions: [back, forward, reload, tabsAction],
     overflowSections: [
       { label: tr('browse'), actions: [newTab, reopenTab,
-        ui.privateProfiles && button('createProfile', tr('newPrivateProfile'), { ephemeral: true }, { icon: 'incognito', shortcut: 'Ctrl+Shift+N' }),
+        ui.privateProfiles && !profile.ephemeral && button('createProfile', tr('newPrivateProfile'), { ephemeral: true }, { icon: 'incognito', shortcut: 'Ctrl+Shift+N' }),
+        profile.ephemeral && button('exitPrivate', tr('exitPrivate'), { profileId: activeProfileId }, { icon: 'incognito', shortcut: 'Ctrl+Shift+W' }),
       ].filter(Boolean) },
       { label: tr('bookmarks'), actions: [bookmark, bookmarksAction, preferences.bar,
         { ...section('history', tr('history')), icon: 'history', shortcut: 'Ctrl+H' }, downloadsAction].filter(Boolean) },
       { label: tr('page'), actions: [find, shader, ...layouts, tab && { ...section('context', tr('pageActions')), icon: 'external' }].filter(Boolean) },
       { label: tr('manage'), actions: manage },
-      { label: tr('settings'), actions: [profileAction, settings] },
+      { label: tr('settings'), actions: ui.privateWindow ? [settings] : [profileAction, settings] },
     ],
     tabs: tabs.map(item => ({ tabId: item.tabId, label: tabLabel(item), depth: 0,
       status: item.crashed ? 'crashed' : item.sleeping ? 'sleeping' : item.loading ? 'loading' : item.tabId === activeTabId ? 'active' : 'ready',
       select: button('select', item.crashed ? tr('restore') : tr('view'), { tabId: item.tabId }, { pressed: item.tabId === activeTabId }),
-      close: button('close', tr('closeTab'), { tabId: item.tabId }, { icon: 'close', disabled: !tab && !ui.settingsId && tabs.length === 1 }) })),
-    find, bookmark, siteActions, profile: profile.builtInDefault ? profileAction : { ...profileAction, label: profileName(profile) },
+      close: button('close', tr('closeTab'), { tabId: item.tabId }, { icon: 'close', disabled: !profile.ephemeral && !tab && !ui.settingsId && tabs.length === 1 }) })),
+    find, bookmark, siteActions, profile: ui.privateWindow ? undefined : profile.builtInDefault ? profileAction : { ...profileAction, label: profileName(profile) },
     newTab, reopenTab, recentlyClosed, back: backAction,
     mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: !!tab.video.spatial, action: shader },
     activeSheet: ({ context: 'context-menu', filters: 'shields', edit: 'bookmark-editor', scriptEditor: 'script-editor' })[panel] ?? panel,
@@ -333,7 +334,7 @@ export function controls(state, ui) {
     }
     case 'permissions': {
       title = profileTitle(tr('sitePermissions'));
-      actions.push(section('profiles', tr('profiles')));
+      if (!ui.privateWindow) actions.push(section('profiles', tr('profiles')));
       const current = tab && new URL(tab.url).origin;
       const origins = new Set([...(current ? [current] : []), ...ui.permissions.map(rule => rule.origin)]);
       for (const origin of origins) {
@@ -351,7 +352,7 @@ export function controls(state, ui) {
     }
     case 'privacy': {
       title = profileTitle(ui.cleared ? tr('siteDataCleared') : tr('clearBrowsingData'));
-      actions.push(section('profiles', tr('profiles')));
+      if (!ui.privateWindow) actions.push(section('profiles', tr('profiles')));
       const recent = [[tr('lastHour'), { hours: 1 }], [tr('lastDay'), { hours: 24 }], [tr('lastWeek'), { hours: 168 }]];
       const ranges = [[tr('allTime'), {}], ...recent];
       rows.push({ key: 'history', title: tr('browsingHistory'), detail: tr('keepTabsAndBookmarks'),

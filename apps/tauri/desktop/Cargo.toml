@@ -29,7 +29,7 @@ raw-window-handle = "=0.6.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "=2.13.0", features = ["custom-protocol", "macos-private-api"] }
-wry = { version = "=0.58.2", default-features = false, features = ["os-webview"] }
+wry = { version = "=0.58.2", default-features = false, features = ["os-webview", "devtools"] }
 uuid = { version = "=1.29.3", features = ["v4"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -44,5 +44,5 @@ objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.39.1"
-windows = { version = "=0.62.2", features = ["Networking_Connectivity", "Win32_System_WinRT"] }
+windows = { version = "=0.62.2", features = ["Networking_Connectivity", "Win32_System_WinRT", "Win32_System_Com", "Win32_UI_Shell"] }
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }

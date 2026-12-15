@@ -64,7 +64,7 @@
   "extensions": "拡張機能",
   "sitePermissions": "サイトの権限",
   "clearBrowsingData": "閲覧データを消去",
-  "newPrivateProfile": "新しいプライベートプロファイル",
+  "newPrivateProfile": "新しいシークレット ウィンドウ",
   "restore": "復元",
   "view": "表示",
   "previousMatch": "前の一致",
@@ -96,7 +96,7 @@
   "media": "画像またはメディア",
   "openHere": "ここで開く",
   "openBackground": "バックグラウンドタブで開く",
-  "openPrivate": "プライベートプロファイルで開く",
+  "openPrivate": "シークレット モードで開く",
   "bookmark": "ブックマークに追加",
   "copyAddress": "アドレスをコピー",
   "downloadLink": "リンク先をダウンロード",
@@ -216,5 +216,6 @@
   "checkUpdate": "更新を確認",
   "languages": "言語",
   "recentlyClosed": "最近閉じたタブ",
-  "restoreAll": "すべてのタブを復元（{count}）"
+  "restoreAll": "すべてのタブを復元（{count}）",
+  "exitPrivate": "シークレット セッションを終了"
 }

@@ -122,6 +122,7 @@ export async function openWorkspace(_values, context) {
 
   async function switchProfile(profileId, openingLink = false) {
     const profile = profiles.find(p => p.profileId === profileId);
+    if (engine.privateWindow && !profile?.ephemeral) throw workspaceMessage(tr('profileUnavailable'));
     if (!profile || (!profile.ephemeral && !profile.builtInDefault && !engine.namedProfiles)) throw workspaceMessage(tr('profileUnavailable'));
     const [session, items, visits, files, remembered, modes, stored] = await Promise.all([
       read(profileId, 'session', {}), read(profileId, 'bookmarks', []), read(profileId, 'history', []), read(profileId, 'downloads', []),
@@ -235,6 +236,9 @@ export async function openWorkspace(_values, context) {
   async function close(tabId) {
     const index = tabs.findIndex(t => t.tabId === tabId);
     if (index < 0) return;
+    if (tabs.length === 1 && !engine.privateWindow && profiles.find(p => p.profileId === activeProfileId)?.ephemeral) {
+      return act('exitPrivate', { profileId: activeProfileId });
+    }
     if (tabs.length === 1 && !current()?.settings && current()?.url === 'about:blank') { show(); return; }
     if (live.has(tabId)) { await engine.closeTab(tabId); live.delete(tabId); }
     const [removed] = tabs.splice(index, 1);
@@ -589,10 +593,15 @@ export async function openWorkspace(_values, context) {
         if (panel) show();
         if (finding) return clearFind(tab);
         finding = true;
+        if (tab.lastFind) {
+          findText = tab.lastFind;
+          await engine.controlTab(tab.tabId, 'find', findText, !!data.backwards);
+        }
         break;
       case 'match':
         if (data.text != null) findText = data.text;
         if (!finding) throw workspaceMessage(tr('findBarClosed'));
+        tab.lastFind = findText;
         if (findText) await engine.controlTab(tab.tabId, 'find', findText, !!data.backwards);
         else { await engine.controlTab(tab.tabId, 'clearMatches'); tab.matches = undefined; }
         break;
@@ -605,6 +614,14 @@ export async function openWorkspace(_values, context) {
         if (data.id !== activeProfileId) await switchProfile(data.id);
         else show();
         break;
+      case 'exitPrivate': {
+        if (engine.privateWindow || data.profileId !== activeProfileId ||
+            !profiles.some(item => item.profileId === activeProfileId && item.ephemeral)) throw workspaceMessage(tr('profileChanged'));
+        await switchProfile('default');
+        await engine.deleteProfile(data.profileId);
+        profiles = await engine.listProfiles();
+        break;
+      }
       case 'createProfile': {
         const label = data.label?.trim() || (data.ephemeral ? 'Private' : '');
         const profile = await engine.ensureProfile(id(), { label, ephemeral: !!data.ephemeral });
@@ -726,12 +743,17 @@ export async function openWorkspace(_values, context) {
     return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, closedTabs,
       preferences, languages, settingsId: tabs.find(item => item.settings)?.tabId,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
-      engines: choices(), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
+      engines: choices(), namedProfiles: engine.namedProfiles && !engine.privateWindow, privateProfiles: engine.privateProfiles,
+      privateWindow: engine.privateWindow,
       downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, extensions, scriptSource,
       filters: filters?.snapshot(), locale: context.locale, formatLocale: context.formatLocale, hourCycle: context.hourCycle }) };
   }
 
-  await switchProfile('default');
+  if (engine.privateWindow) {
+    const profile = await engine.ensureProfile(id(), { ephemeral: true, label: tr('private') });
+    profiles = [profile];
+    await switchProfile(profile.profileId);
+  } else await switchProfile('default');
   return {
     async getSnapshot() {
       if (disposed) throw workspaceMessage(tr('workspaceClosed'));

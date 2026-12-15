@@ -64,7 +64,7 @@
   "extensions": "擴展程式",
   "sitePermissions": "網站權限",
   "clearBrowsingData": "清除瀏覽數據",
-  "newPrivateProfile": "新建無痕資料",
+  "newPrivateProfile": "新增無痕視窗",
   "restore": "恢復",
   "view": "視圖",
   "previousMatch": "上一個匹配項",
@@ -96,7 +96,7 @@
   "media": "圖片或媒體",
   "openHere": "在此打開",
   "openBackground": "在後台分頁打開",
-  "openPrivate": "在無痕資料中打開",
+  "openPrivate": "以無痕模式開啟",
   "bookmark": "添加書籤",
   "copyAddress": "複製網址",
   "downloadLink": "下載連結",
@@ -216,5 +216,6 @@
   "checkUpdate": "檢查更新",
   "languages": "語言",
   "recentlyClosed": "最近關閉",
-  "restoreAll": "還原所有分頁（{count}）"
+  "restoreAll": "還原所有分頁（{count}）",
+  "exitPrivate": "結束無痕瀏覽"
 }

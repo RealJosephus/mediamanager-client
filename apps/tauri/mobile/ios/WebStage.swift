@@ -10,6 +10,7 @@ struct WebStageRequest: Decodable {
     let permissions: [Permission]?
     struct Bounds: Decodable { let x, y, width, height: UInt32 }
     let operation: String
+    let tool: String?
     let scope, profileId, id, tabId, url, text: String?
     let kind, site: String?
     let extensionLabels: [String: String]?
@@ -478,11 +479,12 @@ private func siteOrigin(_ url: URL?) -> String? {
 
 @MainActor final class WebStage: NSObject, WKDownloadDelegate {
     static var capabilities: [String: Any] {
-        if !supportsStores { return ["namedProfiles": false, "privateProfiles": true, "documentScripts": true, "downloadTargets": "http"] }
+        if !supportsStores { return ["namedProfiles": false, "privateProfiles": true, "documentScripts": true, "downloadTargets": "http", "pageTools": ["print", "screenshot"]] }
         let kinds = ["all", "cookies", "storage", "cache"]
         let extensions: Bool
         if #available(iOS 18.4, *) { extensions = true } else { extensions = false }
         return ["namedProfiles": supportsStores, "privateProfiles": true, "documentScripts": true, "webExtensions": extensions, "downloadTargets": "http",
+                "pageTools": ["print", "screenshot"],
                 "dataRemoval": ["kinds": kinds, "recent": kinds, "bySite": kinds, "siteScope": "record"] as [String: Any]]
     }
     static var supportsStores: Bool {
@@ -745,6 +747,35 @@ private func siteOrigin(_ url: URL?) -> String? {
             return
         case "certificateDecision":
             try tab(key).resolveCertificate(id: request.id, allow: request.allow == true)
+        case "pageTool":
+            let item = try tab(key)
+            let page = item.view
+            guard scope == "web-browser::default", visible == key, !item.crashed, !page.isLoading,
+                  !page.isHidden, page.url?.absoluteString == request.url else {
+                throw NativePlaybackError("Page changed")
+            }
+            if request.tool == "screenshot" {
+                page.takeSnapshot(with: nil) { image, _ in
+                    guard let data = image?.pngData(), data.count <= 32 * 1024 * 1024 else {
+                        completion(.failure(NativePlaybackError("Screenshot unavailable")))
+                        return
+                    }
+                    completion(.success(["png": data.base64EncodedString()]))
+                }
+                return
+            }
+            guard request.tool == "print", UIPrintInteractionController.isPrintingAvailable else {
+                throw NativePlaybackError("Printing unavailable")
+            }
+            let printer = UIPrintInteractionController.shared
+            let info = UIPrintInfo(dictionary: nil)
+            info.jobName = page.title ?? page.url?.host ?? "MediaManager"
+            printer.printInfo = info
+            printer.printFormatter = page.viewPrintFormatter()
+            let anchor = CGRect(x: page.bounds.midX, y: page.bounds.minY, width: 1, height: 1)
+            guard printer.present(from: anchor, in: page, animated: true, completionHandler: nil) else {
+                throw NativePlaybackError("Printing unavailable")
+            }
         case "navigate":
             guard let url = webURL(URL(string: request.url ?? "")) else { throw NativePlaybackError("Invalid URL") }
             let item = try tab(key)

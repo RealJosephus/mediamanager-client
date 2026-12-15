@@ -286,6 +286,14 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   }, [suspended]);
   const run: Execute = (action, data) => {
     if (action.disabled) return;
+    if (catalog.privateWindow && (action.id === 'exitPrivate' || (action.id === 'close' && snapshot?.tabs.length === 1))) {
+      void leave();
+      return;
+    }
+    if (action.id === 'createProfile' && action.payload?.ephemeral && owner.current?.newPrivateWindow) {
+      void owner.current.newPrivateWindow().catch(() => setError(localText('workspace:actionFailed')));
+      return;
+    }
     if (action.copyAddress) {
       try {
         const url = new URL(action.copyAddress);
@@ -400,6 +408,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   return <main className="workspace" data-page-fullscreen={fullscreen || undefined} hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}>
     {snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={() => void leave()}
       panelBody={panelBody} error={error} suspended={suspended} viewport={viewport}
+      pageTools={owner.current?.pageTools} invokeTool={owner.current?.pageTool} privateWindow={catalog.privateWindow}
       openShader={() => openShaders(tabId)} videoSettings={preferences ? videoSettings : undefined} /> :
       <>
         <header>

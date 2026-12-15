@@ -580,6 +580,24 @@ test('a context menu uses the last trusted hit once and cannot promote privilege
   await session.dispose();
 });
 
+test('a separate incognito window never opens the normal session or writes navigation into it', async () => {
+  const { transport, pages, storage } = environment();
+  const regular = await packaged(transport);
+  await regular.session.executeAction('go', { address: 'https://movie.example/' });
+  await regular.session.dispose();
+  const before = await storage('web-default').get('session');
+  const { session } = await packaged({ ...transport, privateWindow: true });
+  const blank = await session.getSnapshot();
+  assert.equal(pages.size, 0);
+  assert.deepEqual(blank.profiles.map(row => row.ephemeral), [true]);
+  assert.equal(blank.tabs[0]!.url, 'about:blank');
+  await session.executeAction('go', { address: 'https://private.example/' });
+  await assert.rejects(session.executeAction('profile', { id: 'default' }));
+  await session.dispose();
+  assert.equal(await storage('web-default').get('session'), before);
+  assert.deepEqual(await storage('web-' + blank.activeProfileId).listKeys(), []);
+});
+
 test('private profiles remain in memory and deletion removes the native partition and its scoped data', async () => {
   const { transport, backend, commands, storage } = environment();
   const { session } = await packaged(transport);

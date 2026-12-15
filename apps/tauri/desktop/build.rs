@@ -20,6 +20,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/web_engine/menu.m");
         println!("cargo:rerun-if-changed=src/web_engine/filters.m");
         println!("cargo:rerun-if-changed=src/web_engine/certificates.m");
+        println!("cargo:rerun-if-changed=src/web_engine/tools.m");
         println!("cargo:rerun-if-changed=../mobile/ios/WebExtensions");
         cc::Build::new()
             .file("src/metal_surface.m")
@@ -28,6 +29,7 @@ fn main() {
             .file("src/web_engine/menu.m")
             .file("src/web_engine/filters.m")
             .file("src/web_engine/certificates.m")
+            .file("src/web_engine/tools.m")
             .file("../mobile/ios/WebExtensions/MMWebExtensions.m")
             .flag("-fblocks")
             .flag("-fobjc-arc")

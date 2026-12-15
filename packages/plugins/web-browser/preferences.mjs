@@ -49,7 +49,7 @@ export function browserPreferences(ui, tr, profileId, engines, manage) {
         { label: tr('homePage'), field: { value: values.home, placeholder: tr('newTab'), submit: set('home', undefined, tr('save')) } },
         select('homeButton', tr('homeButton'), [tr('hidden'), tr('beforeBack'), tr('afterReload')]),
         link('profiles'), link('downloads'),
-      ] },
+      ].filter(Boolean) },
       { label: tr('search'), icon: 'search', items: [
         { label: tr('searchEngine'), choices: engines },
         toggle('suggestions', tr('addressSuggestions')),

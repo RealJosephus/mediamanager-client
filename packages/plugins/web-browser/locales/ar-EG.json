@@ -64,7 +64,7 @@
   "extensions": "الإضافات",
   "sitePermissions": "أذونات المواقع",
   "clearBrowsingData": "محو بيانات التصفح",
-  "newPrivateProfile": "ملف شخصي خاص جديد",
+  "newPrivateProfile": "نافذة جديدة للتصفح المتخفي",
   "restore": "استعادة",
   "view": "العرض",
   "previousMatch": "التطابق السابق",
@@ -96,7 +96,7 @@
   "media": "صورة أو وسائط",
   "openHere": "فتح هنا",
   "openBackground": "فتح في علامة تبويب بالخلفية",
-  "openPrivate": "فتح في ملف شخصي خاص",
+  "openPrivate": "فتح في وضع التصفح المتخفي",
   "bookmark": "إضافة إشارة مرجعية",
   "copyAddress": "نسخ العنوان",
   "downloadLink": "تنزيل الرابط",
@@ -216,5 +216,6 @@
   "checkUpdate": "البحث عن تحديثات",
   "languages": "اللغات",
   "recentlyClosed": "المغلقة مؤخرًا",
-  "restoreAll": "استعادة كل علامات التبويب ({count})"
+  "restoreAll": "استعادة كل علامات التبويب ({count})",
+  "exitPrivate": "إنهاء جلسة التصفح المتخفي"
 }

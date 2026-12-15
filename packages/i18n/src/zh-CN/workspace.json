@@ -98,5 +98,12 @@
   "certificateFingerprint": "证书指纹（SHA-256）",
   "certificateContinue": "了解风险，仍然继续",
   "pictureEnhancement": "画面增强",
-  "pictureScope": "对当前配置中支持的网页视频生效。启用效果时，HDR 会转为 SDR。受保护的视频保留原画。"
+  "pictureScope": "对当前配置中支持的网页视频生效。启用效果时，HDR 会转为 SDR。受保护的视频保留原画。",
+  "pagePrint": "打印",
+  "pageCapture": "网页截图",
+  "developerTools": "开发者工具",
+  "saveImage": "保存图片",
+  "privateMode": "无痕浏览",
+  "closePrivate": "关闭无痕窗口",
+  "privateNotice": "结束无痕会话时会清除本次的浏览记录、Cookie 和网站数据。已下载的文件会保留。网站和网络运营商仍可能看到你的活动。"
 }

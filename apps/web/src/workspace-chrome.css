@@ -71,6 +71,13 @@
 .workspace .browser-tabs .space-action { width: 26px; height: 26px; flex: none; }
 .workspace .browser-tabs .space-action svg { width: 13px; height: 13px; }
 .browser-tab-end { margin-inline-start: auto; display: flex; align-items: center; flex: none; gap: 6px; }
+.browser-private { display: inline-flex; align-items: center; flex: none; gap: 7px; color: var(--mm-ink-secondary); font-size: 13px; }
+.browser-tab-end .browser-private { background: var(--mm-surface-2); padding: 7px 12px; border-radius: 999px; }
+.workspace .space-start .private-notice { width: min(100%, 480px); text-align: center; margin: 20px auto; font-size: 14px; line-height: 1.55; color: var(--mm-ink-secondary); }
+.workspace .page-capture[open] { width: min(90vw, 840px); }
+.page-capture img { display: block; width: 100%; max-height: 58dvh; object-fit: contain; background: var(--mm-canvas); border-radius: 10px; }
+.page-capture > div { margin-block-start: 16px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.page-capture p { margin-block-start: 10px; color: var(--mm-ink-secondary); }
 .workspace .browser-tab-end .browser-reopen[aria-expanded=true] { background: var(--mm-surface-3); }
 .workspace .space-grid .recent-split { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; }
 .workspace .space-grid .recent-split > button:last-child { min-width: 46px; gap: 4px; justify-content: center; font-variant-numeric: tabular-nums; color: var(--mm-ink-secondary); }

@@ -449,6 +449,8 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
     for arg in std::env::args_os().skip(1) {
         if arg == "--software-gpu" {
             software = true;
+        } else if arg == "--private-browser" {
+            continue;
         } else if file.is_none() {
             file = Some(PathBuf::from(arg));
         } else {

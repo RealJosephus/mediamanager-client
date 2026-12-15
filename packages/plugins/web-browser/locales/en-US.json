@@ -64,7 +64,7 @@
   "extensions": "Extensions",
   "sitePermissions": "Site permissions",
   "clearBrowsingData": "Clear browsing data",
-  "newPrivateProfile": "New private profile",
+  "newPrivateProfile": "New incognito window",
   "restore": "Restore",
   "view": "View",
   "previousMatch": "Previous match",
@@ -96,7 +96,7 @@
   "media": "Image or media",
   "openHere": "Open here",
   "openBackground": "Open in background tab",
-  "openPrivate": "Open in private profile",
+  "openPrivate": "Open in incognito mode",
   "bookmark": "Bookmark",
   "copyAddress": "Copy address",
   "downloadLink": "Download link",
@@ -216,5 +216,6 @@
   "checkUpdate": "Check for updates",
   "languages": "Languages",
   "recentlyClosed": "Recently closed",
-  "restoreAll": "Restore all tabs ({count})"
+  "restoreAll": "Restore all tabs ({count})",
+  "exitPrivate": "End incognito session"
 }

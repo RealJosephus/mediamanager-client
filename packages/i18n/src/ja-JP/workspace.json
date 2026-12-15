@@ -98,5 +98,12 @@
   "certificateFingerprint": "証明書のフィンガープリント（SHA-256）",
   "certificateContinue": "危険性を理解して続行",
   "pictureEnhancement": "映像補正",
-  "pictureScope": "このプロファイルの対応ウェブ動画に適用します。効果を有効にすると HDR が SDR に変換されます。保護された動画は元の画質で再生されます。"
+  "pictureScope": "このプロファイルの対応ウェブ動画に適用します。効果を有効にすると HDR が SDR に変換されます。保護された動画は元の画質で再生されます。",
+  "pagePrint": "印刷",
+  "pageCapture": "スクリーンショットを撮る",
+  "developerTools": "デベロッパー ツール",
+  "saveImage": "画像を保存",
+  "privateMode": "シークレット",
+  "closePrivate": "シークレット ウィンドウを閉じる",
+  "privateNotice": "終了時にこのセッションの履歴、Cookie、サイトデータを消去します。ダウンロードしたファイルは残ります。サイトやネットワーク管理者には閲覧内容が見える場合があります。"
 }

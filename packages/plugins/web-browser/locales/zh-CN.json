@@ -64,7 +64,7 @@
   "extensions": "扩展程序",
   "sitePermissions": "网站权限",
   "clearBrowsingData": "清除浏览数据",
-  "newPrivateProfile": "新建无痕浏览配置",
+  "newPrivateProfile": "新建无痕窗口",
   "restore": "恢复",
   "view": "视图",
   "previousMatch": "上一个匹配项",
@@ -216,5 +216,6 @@
   "checkUpdate": "检查更新",
   "languages": "语言",
   "recentlyClosed": "最近关闭",
-  "restoreAll": "恢复全部标签页（{count}）"
+  "restoreAll": "恢复全部标签页（{count}）",
+  "exitPrivate": "结束无痕浏览"
 }

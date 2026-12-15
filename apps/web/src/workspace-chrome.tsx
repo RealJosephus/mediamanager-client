@@ -8,6 +8,8 @@ import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { ChoiceMenu } from './selection-controls';
 import { BrowserSettings } from './browser-settings';
+import { PageScreenshot } from './page-screenshot';
+import type { ActiveWorkspace } from './native-workspace';
 import { Modal, useModal, usePullDown } from './modal';
 import { visibleHeight } from './window-appearance';
 import { anchorPanel } from './anchored-panel';
@@ -252,6 +254,17 @@ function FindBar({ chrome, form, run }: { chrome: WorkspaceChrome; form: Workspa
     clearTimeout(timer.current);
     if (query.trim()) void run(previous ? { ...bar.previous, disabled: false } : form.submit, { [field.name]: query });
   }
+  useEffect(() => {
+    const advance = (event: KeyboardEvent) => {
+      if (event.isComposing || event.altKey || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+      const mod = event.ctrlKey || event.metaKey;
+      if (event.key === 'F3' && !mod || mod && event.key.toLowerCase() === 'g') {
+        event.preventDefault(); input.current?.focus(); find(event.shiftKey);
+      }
+    };
+    window.addEventListener('keydown', advance);
+    return () => window.removeEventListener('keydown', advance);
+  });
   return <form className="space-find" onSubmit={event => { event.preventDefault(); find(false); }}>
     <Icon name="find" />
     <input required ref={input} maxLength={4096} aria-label={field.label} placeholder={field.label} value={query} autoComplete="off"
@@ -272,7 +285,9 @@ function FindBar({ chrome, form, run }: { chrome: WorkspaceChrome; form: Workspa
   </form>;
 }
 
-export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, error, suspended, openShader, viewport, videoSettings }: {
+export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, error, suspended, openShader, viewport, videoSettings,
+  pageTools, invokeTool, privateWindow }: {
+  pageTools?: ActiveWorkspace['pageTools']; invokeTool?: ActiveWorkspace['pageTool']; privateWindow?: boolean;
   snapshot: WorkspaceSnapshot; chrome: WorkspaceChrome; run: Execute; leave(): void; panelBody?: ReactNode; error?: string;
   suspended: boolean; openShader(): void; viewport: RefObject<HTMLDivElement | null>; videoSettings?: ReactNode;
 }) {
@@ -298,6 +313,19 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const page = snapshot.tabs.find(item => item.tabId === snapshot.activeTabId);
   const insecure = page?.certificateWarning;
   const profile = snapshot.profiles.find(item => item.profileId === snapshot.activeProfileId);
+  const [capture, setCapture] = useState<string>();
+  const [toolFailure, setToolFailure] = useState(false);
+  const working = useRef(false);
+  const activeTab = useRef(page?.tabId);
+  useLayoutEffect(() => {
+    activeTab.current = page?.tabId; setCapture(undefined); setToolFailure(false);
+  }, [page?.tabId]);
+  const tools: WorkspaceAction[] = isBrowser && page && !page.loading && !page.crashed && page.url !== 'about:blank'
+    ? (pageTools ?? []).map(tool => ({
+      id: tool, icon: tool === 'screenshot' ? 'camera' : tool,
+      label: localText(tool === 'print' ? 'workspace:pagePrint' : tool === 'screenshot' ? 'workspace:pageCapture' : 'workspace:developerTools'),
+      shortcut: tool === 'print' ? 'Ctrl+P' : tool === 'screenshot' ? 'Ctrl+Shift+S' : 'F12',
+    })) : [];
   const prefs = chrome.preferences;
   const settings = !!prefs?.settingsId && snapshot.activeTabId === prefs.settingsId;
   const [section, selectSection] = useState(0);
@@ -349,6 +377,20 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const closePanel = () => { if (chrome.back) void run(chrome.back); else leave(); };
   const action: Execute = (item, data) => {
     stopEditing();
+    const tool = tools.includes(item) && pageTools?.find(name => name === item.id);
+    if (tool && invokeTool && page) {
+      if (working.current) return;
+      working.current = true;
+      setToolFailure(false);
+      void invokeTool(tool, page.tabId, page.url).then(result => {
+        if (tool === 'screenshot' && activeTab.current === page.tabId) {
+          if (!result?.png?.startsWith('iVBORw0KGgo') || result.png.length > 45 * 1024 * 1024) throw Error('Invalid screenshot');
+          setCapture(result.png);
+        }
+      }).catch(() => { if (activeTab.current === page.tabId) setToolFailure(true); })
+        .finally(() => { working.current = false; });
+      return;
+    }
     if (item.id === chrome.mediaAccessory?.action.id) { openShader(); return; }
     return run(item, data);
   };
@@ -380,8 +422,9 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const anchor = switchingTabs && tabButton ? tabMenu :
     chrome.activeSheet === 'profiles' && tabs && chrome.profile ? profileMenu :
     ['history', 'downloads', 'profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
-  const home = <button className="space-home" type="button" aria-label={localText('workspace:returnHome')}
-    title={localText('workspace:returnHome')} onClick={leave}><FolioSymbol size={20} /></button>;
+  const homeLabel = localText(privateWindow ? 'workspace:closePrivate' : 'workspace:returnHome');
+  const home = <button className="space-home" type="button" aria-label={homeLabel}
+    title={homeLabel} onClick={leave}>{privateWindow ? <Icon name="incognito" /> : <FolioSymbol size={20} />}</button>;
   const openHome = mobile ? home : <div className="space-home--capsule mm-brand-capsule">
     {home}<span className="mm-brand-capsule-sep" aria-hidden="true" />
     {tabs && tabButton ? <button ref={tabMenu} className="space-home-scope" type="button" title={tabButton.label} aria-label={tabButton.label}
@@ -400,6 +443,16 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
           document.querySelector('dialog[open]:not(.space-sheet)')) return;
       const key = event.key.toLowerCase(), mod = event.metaKey || event.ctrlKey;
       const editing = event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true]');
+      if (isBrowser && !manage && !event.altKey) {
+        const command = tools.find(item => item.id === (key === 'f12' && !mod || mod && event.shiftKey && key === 'i' ? 'devtools'
+          : mod && !event.shiftKey && key === 'p' ? 'print' : mod && event.shiftKey && key === 's' ? 'screenshot' : ''));
+        if (command) { event.preventDefault(); void action(command); return; }
+        if (chrome.find && !chrome.findBar?.open && (key === 'f3' && !mod || mod && key === 'g')) {
+          event.preventDefault();
+          void action({ ...chrome.find, payload: { ...chrome.find.payload, backwards: event.shiftKey } });
+          return;
+        }
+      }
       if (isBrowser && !manage && prefs && (mod && !event.altKey || !mod && event.altKey)) {
         const chord = (mod ? 'ctrl+' : 'alt+') + (event.shiftKey ? 'shift+' : '') + key;
         const command = [prefs.home, ...chrome.overflowSections.flatMap(group => group.actions)]
@@ -457,6 +510,10 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const editor = ui.primary?.fields[0] && <AddressEditor key={ui.primary.key} chrome={chrome} snapshot={snapshot}
     form={ui.primary} run={run} done={stopEditing} inline={inline && !start} error={inline ? error : undefined} />;
   return <>
+    {capture && !suspended && <PageScreenshot png={capture} close={() => setCapture(undefined)} />}
+    {toolFailure && !suspended && <Modal alert title={localText('workspace:actionFailed')} onCancel={() => setToolFailure(false)}>
+      <button autoFocus className="primary" onClick={() => setToolFailure(false)}>{localText('common:close')}</button>
+    </Modal>}
     {tabs && <div className="browser-tab-bar">
       {openHome}
       <div className="browser-tabs" role="tablist" aria-label={localText('workspace:openTabs')} ref={tabList}>
@@ -487,6 +544,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       </div>
       {chrome.newTab && <Action item={chrome.newTab} run={action} />}
       <div className="browser-tab-end">
+      {privateWindow && <span className="browser-private"><Icon name="incognito" size={17} />{localText('workspace:privateMode')}</span>}
       {chrome.reopenTab && !chrome.reopenTab.disabled && <button className="browser-reopen" type="button" ref={reopenButton}
         aria-label={chrome.reopenTab.label} aria-haspopup={recent ? 'dialog' : undefined} aria-expanded={recent ? overlay === 'recent' : undefined}
         title={chrome.reopenTab.label + (chrome.reopenTab.shortcut ? ' (' + chrome.reopenTab.shortcut + ')' : '')}
@@ -545,6 +603,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       </button>)}
       {secondary && chrome.bookmark && <Action item={chrome.bookmark} run={action} />}
       {secondary && chrome.siteActions?.map(item => <Action key={item.id} item={item} run={action} />)}
+      {profile?.ephemeral && !tabs && <span className="browser-private" title={localText('workspace:privateMode')}>
+        <Icon name="incognito" size={18} /><span className="sr-only">{localText('workspace:privateMode')}</span></span>}
       {tabButton && !tabs && <Action item={tabButton} trigger={tabMenu} expanded={chrome.activeSheet === 'tabs'} run={action} />}
       {(!internal || !tabs) && overflow}
     </div>
@@ -557,7 +617,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
     </nav>}
     {chrome.findBar?.open && ui.tools && <FindBar chrome={chrome} form={ui.tools} run={run} key={ui.tools.key} />}
     {settings && prefs ? <BrowserSettings preferences={prefs} selected={section} select={selectSection} run={run} videoSettings={videoSettings} /> :
-      start ? <div className="space-start"><h1 className="sr-only">{ui.panel?.title}</h1>{editor}</div> :
+      start ? <div className="space-start"><h1 className="sr-only">{ui.panel?.title}</h1>{editor}
+        {profile?.ephemeral && <p className="private-notice">{localText('workspace:privateNotice')}</p>}</div> :
       recovery ? <div className="space-start recovery"><h2>{ui.panel?.title}</h2>{panelBody}</div> :
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}
     {overlay === 'address' && !start && <Sheet hideHeader title={meta ? localText('workspace:addressSearch') : chrome.title} close={() => show(undefined)}
@@ -570,7 +631,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       {collapsed.some(item => !item.disabled) && <div className="space-grid">{collapsed.filter(item => !item.disabled)
         .map(item => <Action key={item.icon} item={item} run={action} text />)}</div>}
       {chrome.overflowSections.map(group => {
-        const items = group.actions.filter(item => item !== settingsAction && !(isBrowser && item.disabled && !item.disabledReason) &&
+        const items = group.actions.flatMap(item => item.id === chrome.find?.id ? [item, ...tools] : [item]).filter(item => item !== settingsAction && !(isBrowser && item.disabled && !item.disabledReason) &&
           !(tabs && chrome.profile && item.payload?.name === 'profiles'));
         return items.length > 0 && <section key={group.label} aria-label={group.label}>
           <div className="space-grid">{items.map((item, index) => item.id === chrome.reopenTab?.id && recent ?
@@ -581,7 +642,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
             </div> : <Action key={index} item={item} text run={action} />)}</div>
         </section>;
       })}
-      {!homeInBar && <div className="space-grid">
+      {!homeInBar && !privateWindow && <div className="space-grid">
         <button onClick={leave}><Icon name="home" />{localText('workspace:returnHome')}</button>
       </div>}
     </Sheet>}
