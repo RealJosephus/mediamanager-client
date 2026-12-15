@@ -191,20 +191,19 @@ class Page(BaseHTTPRequestHandler):
         self.wfile.write(html)
 
 
-def workspace_ready():
+def workspace_ready(typed=False):
     x, y, w, h = geometry()
     screen = ImageGrab.grab()
-    # Locate the 44px submit circle next to the address field. The title and
-    # vertical inset above the form depend on window height and font metrics.
-    right = x + w // 2 + min(360, w // 2 - 16)
+    # The empty omnibox has no submit icon. Match its full-height input first,
+    # then require the inset arrow that appears only after entering a URL.
+    right = x + w // 2 + min(340, w // 2 - (16 if w < 640 or h <= 500 else 20))
     run = 0
     for row in range(y + 64, y + min(h, 300)):
-        # Sample off centre so the dark arrow does not interrupt the circle.
-        bright = min(screen.getpixel((right - 11, row))[:3]) > 200
         field = all(16 <= channel <= 48 for fraction in (0.50, 0.75)
                     for channel in screen.getpixel((x + int(w * fraction), row))[:3])
-        run = run + 1 if bright and field else 0
-        if run >= 30:
+        bright = min(screen.getpixel((right - 13, row))[:3]) > 200
+        run = run + 1 if field and bright == typed else 0
+        if run >= (22 if typed else 38):
             return True
     return False
 
@@ -221,6 +220,7 @@ def exercise_workspace():
             wait_for("Workspace address form did not open", workspace_ready)
             command("xdotool", "key", "ctrl+l")
             command("xdotool", "type", "--clearmodifiers", "--delay", "32", f"http://127.0.0.1:{server.server_port}/start")
+            wait_for("Entering an address did not reveal the submit button", lambda: workspace_ready(typed=True))
             command("xdotool", "key", "Return")
             wait_for("Isolated WebKitGTK page did not render", green_pixel)
             command("xdotool", "windowsize", "--sync", window, "860", "510")
