@@ -322,6 +322,7 @@
   "endsAt": "סיום בשעה {time}",
   "remaining": "נותר {time}",
   "favorite": "מועדף",
+  "unfavorite": "הסרה מהמועדפים",
   "special": "פרק מיוחד",
   "noHistory": "עדיין אין היסטוריית צפייה.",
   "externalTrailer": "פתיחת הקדימון בדפדפן",

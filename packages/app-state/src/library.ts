@@ -18,7 +18,7 @@ import {
   type SourceCatalogDetail, type SourceDirectAudioProfile,
   type SourceDownloadRequest,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
-  type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceNextUpPage,
+  type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceMediaCard, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type SourceVideoExtra, type SourceVideoFilter, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
@@ -583,6 +583,23 @@ export function createLibraryHub(
     return runtime;
   }
 
+  async function changeFavorite(slotId: string | undefined, item: LibraryMovie | Pick<SourceMediaCard, 'id' | 'kind' | 'versionId'>, favorite: boolean) {
+    const runtime = requirePlayable(slotId);
+    const { slot, session } = runtime;
+    if (!isPersonalMediaSlot(slot) || !session.setFavorite) throw new Error('forbidden');
+    const video = 'type' in item || item.kind === 'movie' || item.kind === 'episode';
+    const targets = watchSync && video ? await watchTargets(slot) : [];
+    // Only cross-source video sync needs a resolved edition and provider IDs.
+    const movie = 'type' in item ? item : targets.length ? await session.details?.(item.id, item.versionId) : undefined;
+    if (requirePlayable(slot.slotId) !== runtime) throw new Error('configuration-changed');
+    await session.setFavorite(item.id, favorite);
+    if (movie && watchSync && targets.length) {
+      const mutation = watchMutation(slot, item.id, movie.versionId, movie, movie.position, movie.played === true);
+      await watchSync.recordFavorite({ ...mutation, favorite }, targets, { defer: true });
+      flushWatchQueue();
+    }
+  }
+
   function liveSession(slotId: string, write = false) {
     const runtime = requirePlayable(slotId);
     if (!isPersonalMediaSlot(runtime.slot) || !runtime.slot.capabilities.includes('liveTvDvr')
@@ -1047,6 +1064,9 @@ export function createLibraryHub(
       const session = requirePlayable(slotId).session;
       if (!session.setPlayed) throw new Error('unsupported');
       await session.setPlayed(itemId, played);
+    },
+    setCardFavorite(slotId: string, card: Pick<SourceMediaCard, 'id' | 'kind' | 'versionId'>, favorite: boolean) {
+      return changeFavorite(slotId, card, favorite);
     },
     async hideFromResume(slotId: string, itemId: string, hidden: boolean) {
       const session = requirePlayable(slotId).session;
@@ -1754,14 +1774,7 @@ export function createLibraryHub(
     },
 
     async setFavorite(movie: LibraryMovie, favorite: boolean): Promise<LibraryMovie> {
-      const { slot, session } = requirePlayable(movie.slotId);
-      if (!isPersonalMediaSlot(slot) || !session.setFavorite) throw new Error('forbidden');
-      await session.setFavorite(movie.id, favorite);
-      if (watchSync) {
-        const mutation = watchMutation(slot, movie.id, movie.versionId, movie, movie.position, movie.played === true);
-        await watchSync.recordFavorite({ ...mutation, favorite }, await watchTargets(slot), { defer: true });
-        flushWatchQueue();
-      }
+      await changeFavorite(movie.slotId, movie, favorite);
       return { ...movie, favorite };
     },
 

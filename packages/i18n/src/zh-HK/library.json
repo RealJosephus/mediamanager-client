@@ -322,6 +322,7 @@
   "endsAt": "預計 {time} 結束",
   "remaining": "剩餘 {time}",
   "favorite": "收藏",
+  "unfavorite": "取消收藏",
   "special": "特別篇",
   "noHistory": "暫無觀看記錄。",
   "externalTrailer": "在瀏覽器中打開預告片",

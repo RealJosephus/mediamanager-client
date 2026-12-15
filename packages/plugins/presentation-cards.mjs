@@ -179,8 +179,9 @@ export function mediaCard(row, options) {
   const kind = options.kind ?? (Object.hasOwn(cardKinds, row.Type) ? cardKinds[row.Type] : row.IsFolder ? 'folder' : undefined);
   if (!kind || kind === 'photo' && row.MediaType && String(row.MediaType).toLowerCase() !== 'photo') return;
   const played = row.UserData?.Played, hide = !!options.hideSpoilers && kind === 'episode' && played !== true;
-  const wide = image(root, row.ParentThumbItemId, 'Thumb', row.ParentThumbImageTag, 960)
-    ?? image(root, row.ParentBackdropItemId, 'Backdrop', row.ParentBackdropImageTags?.[0], 960)
+  const parentThumb = image(root, row.ParentThumbItemId, 'Thumb', row.ParentThumbImageTag, 960);
+  const parentBackdrop = image(root, row.ParentBackdropItemId, 'Backdrop', row.ParentBackdropImageTags?.[0], 1600);
+  const wide = parentThumb ?? parentBackdrop
     ?? image(root, row.SeriesId, 'Primary', row.SeriesPrimaryImageTag, 560);
   const own = hide ? undefined : image(root, id, 'Primary', row.ImageTags?.Primary, 560);
   const backdrop = hide ? undefined : image(root, id, 'Backdrop', row.BackdropImageTags?.[0], 1600);
@@ -189,7 +190,8 @@ export function mediaCard(row, options) {
   const missing = row.IsMissing === true || row.LocationType === 'Virtual';
   const activity = row.UserData?.LastPlayedDate ?? row.DatePlayed;
   const name = typeof row.Name === 'string' && row.Name.trim() ? row.Name : undefined;
-  const episodeNumber = integer(row.IndexNumber), seasonNumber = integer(row.ParentIndexNumber);
+  const episodeNumber = kind === 'season' ? undefined : integer(row.IndexNumber);
+  const seasonNumber = integer(kind === 'season' ? row.IndexNumber : row.ParentIndexNumber);
   if (!name && (kind !== 'episode' || episodeNumber === undefined)) return;
   const seriesId = optionalId(row.SeriesId);
   return {
@@ -208,7 +210,7 @@ export function mediaCard(row, options) {
     unplayedCount: integer(row.UserData?.UnplayedItemCount), played: typeof played === 'boolean' ? played : undefined,
     favorite: typeof row.UserData?.IsFavorite === 'boolean' ? row.UserData.IsFavorite : undefined,
     posterUrl: own ?? wide, thumbUrl: kind === 'episode' && !options.episodeImages ? wide ?? thumb : thumb ?? wide,
-    backdropUrl: backdrop ?? wide, logoUrl: hide ? undefined : image(root, id, 'Logo', row.ImageTags?.Logo, 800),
+    backdropUrl: backdrop ?? parentBackdrop ?? parentThumb, logoUrl: hide ? undefined : image(root, id, 'Logo', row.ImageTags?.Logo, 800),
     spoilerHidden: hide, missing, providerIds: cardIdentity(kind, row.ProviderIds, options.providerIds?.(row.ProviderIds)),
     episodeOrder: kind === 'series' ? episodeOrder(row) : undefined,
     playable: !missing && !row.IsFolder && (video || ['track', 'audiobook', 'channel'].includes(kind)),

@@ -322,6 +322,7 @@
   "endsAt": "Termina a las {time}",
   "remaining": "Queda {time}",
   "favorite": "Favorito",
+  "unfavorite": "Quitar de favoritos",
   "special": "Especial",
   "noHistory": "Aún no hay historial de visualización.",
   "externalTrailer": "Abrir tráiler en el navegador",

@@ -154,6 +154,7 @@ async function execute(command: LibraryRequest) {
     case 'editHome': return hub.editHome(...command.args);
     case 'updatePresentation': return hub.updatePresentation(...command.args);
     case 'setPlayed': return hub.setPlayed(...command.args);
+    case 'setCardFavorite': return hub.setCardFavorite(...command.args);
     case 'hideFromResume': return hub.hideFromResume(...command.args);
     case 'liveChannels': return hub.liveChannels(...command.args);
     case 'livePrograms': return hub.livePrograms(...command.args);

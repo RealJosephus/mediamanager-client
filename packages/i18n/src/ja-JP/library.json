@@ -322,6 +322,7 @@
   "endsAt": "{time} に終了",
   "remaining": "残り {time}",
   "favorite": "お気に入り",
+  "unfavorite": "お気に入りから削除",
   "special": "スペシャル",
   "noHistory": "視聴履歴はまだありません。",
   "externalTrailer": "ブラウザーで予告編を開く",

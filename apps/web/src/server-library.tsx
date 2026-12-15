@@ -9,10 +9,11 @@ import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@medi
 import { accessibleMediaSlots } from '@mediamanager/host-core';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { Icon } from './transport';
+import { HoverTitle } from './hover-title';
 import { Modal } from './modal';
 import { DevicePlayback } from './device-playback';
-import { resumeAt } from '@mediamanager/app-state/video';
-import { LibraryHomeScreen, HomeSkeleton } from './library-home';
+import { episodeTitle, resumeAt } from '@mediamanager/app-state/video';
+import { LibraryHomeScreen } from './library-home';
 import { DiscoveryCard, DiscoveryDetails, DiscoveryHome, DiscoveryOrder } from './library-discovery';
 import { CatalogScreen, DiscoveryGrid } from './library-catalog';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
@@ -1089,7 +1090,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
               {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="book-open" size={28} />}
             </span>
             <span className="mm-discovery-caption">
-              <span className="mm-discovery-title" dir="auto">{entry.title}</span>
+              <HoverTitle className="mm-discovery-title">{entry.title}</HoverTitle>
             </span>
           </button>
         </li>)}</DiscoveryGrid> : <p>{t('library:noBooks')}</p>}
@@ -1122,7 +1123,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
               {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
             </span>
             <span className="mm-discovery-caption">
-              <span className="mm-discovery-title" dir="auto">{entry.title}</span>
+              <HoverTitle className="mm-discovery-title">{entry.title}</HoverTitle>
               {sub && <>{' '}<span className="mm-discovery-sub">{sub}</span></>}
             </span>
           </button>
@@ -1140,7 +1141,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="tv" size={28} />}
           </span>
           <span className="mm-discovery-caption">
-            <span className="mm-discovery-title" dir="auto">{entry.title}</span>
+            <HoverTitle className="mm-discovery-title">{entry.title}</HoverTitle>
             {entry.year !== undefined && <>{' '}<span className="mm-discovery-sub">{entry.year}</span></>}
           </span>
         </button>
@@ -1149,8 +1150,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         onClick={() => browseShows(seriesSearch, seriesPage.next!)}>{t('library:loadMoreShows')}</button>}
       {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <DiscoveryGrid landscape>{nextUpPage.entries.map(entry => {
         const code = formatEpisodeTag(t, entry);
-        const subtitle = [entry.seriesName, code, entry.title].filter(Boolean).join(' · ');
-        const timeText = entry.position > 0 ? formatPlaybackTime(entry.position) : entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
+        const subtitle = [entry.seriesName, code, episodeTitle(entry, code)].filter(Boolean).join(' · ');
+        const timeText = entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
         const progress = entry.duration > 0 && entry.position > 0
           ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
         return <li key={entry.id}>
@@ -1164,7 +1165,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
               {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
             </span>
             <span className="mm-discovery-caption">
-              <span className="mm-discovery-title" dir="auto">{subtitle}</span>
+              <HoverTitle className="mm-discovery-title">{subtitle}</HoverTitle>
               {timeText && <>{' '}<span className="mm-discovery-sub">{timeText}</span></>}
             </span>
           </button>

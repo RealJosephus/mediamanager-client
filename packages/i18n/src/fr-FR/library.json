@@ -322,6 +322,7 @@
   "endsAt": "Fin à {time}",
   "remaining": "Temps restant : {time}",
   "favorite": "Favori",
+  "unfavorite": "Retirer des favoris",
   "special": "Épisode spécial",
   "noHistory": "Aucun historique de visionnage.",
   "externalTrailer": "Ouvrir la bande-annonce dans le navigateur",

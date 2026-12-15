@@ -322,6 +322,7 @@
   "endsAt": "{time}에 종료",
   "remaining": "{time} 남음",
   "favorite": "즐겨찾기",
+  "unfavorite": "즐겨찾기에서 삭제",
   "special": "특별편",
   "noHistory": "아직 시청 기록이 없습니다.",
   "externalTrailer": "브라우저에서 예고편 열기",

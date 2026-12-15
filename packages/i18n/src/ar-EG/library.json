@@ -322,6 +322,7 @@
   "endsAt": "ينتهي في {time}",
   "remaining": "المتبقي {time}",
   "favorite": "مفضّل",
+  "unfavorite": "إزالة من المفضلة",
   "special": "حلقة خاصة",
   "noHistory": "لا يوجد سجل مشاهدة بعد.",
   "externalTrailer": "فتح الإعلان الترويجي في المتصفح",
