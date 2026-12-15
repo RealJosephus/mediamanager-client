@@ -35,6 +35,7 @@ const keys = {
   'player:volume': 'siteVolume',
   'player:brightness': 'siteBrightness',
   'player:seek': 'sitePosition',
+  'player:siteBack': 'siteBack',
   'player:enterImmersive': 'siteFullscreen',
   'player:exitImmersive': 'siteExitFullscreen',
   backSeconds: 'backSeconds',

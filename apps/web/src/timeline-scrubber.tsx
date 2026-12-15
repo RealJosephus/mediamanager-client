@@ -212,7 +212,7 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
   useLayoutEffect(() => {
     const input = slider.current;
     if (!input) return;
-    function gamepad(event: Event) {
+    const gamepad = (event: Event) => {
       if (!canSeek || pointer.current) return;
       const { detail: action } = event as CustomEvent<PadAction>;
       if (action === 'left' || action === 'right') {
@@ -233,7 +233,7 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
           if (next < current) onSkipBack?.(current - next);
         }
       }
-    }
+    };
     input.addEventListener('gamepad-action', gamepad);
     return () => input.removeEventListener('gamepad-action', gamepad);
   });

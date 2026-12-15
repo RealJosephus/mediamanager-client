@@ -25,7 +25,7 @@ for (const name of Object.keys(chunk.modules)) {
       /\/host-core\/osd\/[\w-]+\.mjs$/.test(id) ||
       /\/app-state\/src\/(playback-levels|back-stack|timeline)\.ts$/.test(id) ||
       /\/libmedia-custom\/src\/chapters\.ts$/.test(id) ||
-      /\/apps\/web\/src\/(viewport-player|core-player|transport-gestures|timeline-scrubber|played-frames)\.tsx?$/.test(id)) continue;
+      /\/apps\/web\/src\/(viewport-player|core-player|player-rate|transport-gestures|timeline-scrubber|played-frames)\.tsx?$/.test(id)) continue;
   throw Error('Unexpected dependency in the isolated player: ' + id);
 }
 export const sitePlayerSource = '((pluginLocale, pluginPlayerMessages) => {\n' + chunk.code + '\nreturn CorePlayer;\n})';

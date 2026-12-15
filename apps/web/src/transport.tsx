@@ -1,6 +1,3 @@
-import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import { rateLabel } from '@mediamanager/host-core/player-osd';
-import { ChoiceMenu } from './selection-controls';
 import { overlayFadeMs, useIdleOverlay } from '@mediamanager/app-state/idle-overlay';
 import { useMessages } from '@mediamanager/i18n/react';
 import { watchMatroskaPreviews } from '@mediamanager/libmedia-custom/matroska-preview';
@@ -113,21 +110,10 @@ export function PlaybackOutput({ player, onError }: {
   </fieldset>;
 }
 
-function RateControl({ controller }: { controller?: LevelController }) {
-  const t = useMessages();
-  const { rate } = usePlaybackLevels(controller);
-  return <>
-    {controller && rate !== undefined && <ChoiceMenu<number> hideLabel label={t('player:playbackSpeed')} value={rate} placeholder={rateLabel(rate)}
-      choices={rateSteps(controller.maximum).reverse().map(value => ({ value, label: rateLabel(value) }))}
-      onChange={rate => void controller.update({ rate })} />}
-  </>;
-}
-
 export function Transport(props: TransportProps) {
   const t = useMessages();
   const source = props.mediaId ?? props.video;
   const brightness = useMemo(() => brightnessControl(), [source]);
   useLayoutEffect(() => () => brightness.release(), [brightness]);
-  return <CorePlayer {...props} t={t} brightness={brightness} previewLoader={watchMatroskaPreviews}
-    rateControl={<RateControl controller={props.levels} />} />;
+  return <CorePlayer {...props} t={t} brightness={brightness} previewLoader={watchMatroskaPreviews} />;
 }

@@ -40,7 +40,6 @@ button svg { width: 24px; height: 24px; flex: none; }
 .stage button:enabled:focus-visible { color: #0a0a0a; background-color: #fff; }
 [dir=rtl] [data-glyph=back] svg, [dir=rtl] [data-opens] svg { transform: scaleX(-1); }
 ${feedbackStyles}
-.transport-row > .choice-trigger { width: auto; min-width: 56px; padding-inline: 8px; font-weight: 650; }
 [aria-pressed=true].theater { background-color: #454549; }
 .timeline-scrubber { touch-action: none; }
 .timeline-heatmap svg, .timeline-heatmap canvas { position: absolute; top: 0; width: 100%; height: 100%; }
@@ -58,7 +57,7 @@ ${feedbackStyles}
   .timeline-rail, .timeline-handle { transition: transform 140ms ease-out; }
 }
 .stage:has(.gesture-level[data-active]) :is(.player-strip, .controls) { opacity: 0; }
-.cover { pointer-events: auto; }
+.cover { pointer-events: auto; z-index: 6; }
 aside {
   left: var(--menu-x); top: var(--menu-top); bottom: var(--menu-bottom);
   position: absolute; width: min(calc(100% - 28px),var(--width,288px));
@@ -67,13 +66,11 @@ aside {
   box-shadow: 0 12px 32px #0006; outline: none;
   -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px); display:flex; flex-direction:column;
 }
-aside[data-menu=speed] { --width: 172px; }
 aside[data-menu=quality] { --width: 248px; }
 .heading { flex: none; font-size: 15px; font-weight: 600; padding-inline-end: 8px; }
 .heading button { border-radius: 10px; }
 .heading svg { width: 19px; height: 19px; }
 .heading span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-aside[data-menu=speed]:not([data-submenu]) .heading { display: none; }
 .items { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .items > button { border-radius: 10px; width: 100%; text-align: start; justify-content: space-between; padding-inline: 12px; overflow-wrap: anywhere; }
 .items > button svg { width: 17px; height: 17px; }
@@ -94,7 +91,6 @@ aside[data-menu=speed]:not([data-submenu]) .heading { display: none; }
   .overlay[inert] { opacity: 0; }
   .cover { display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); place-items: center; padding: 8px; background: #0005; }
   aside { position: relative; inset: auto; width: min(100%, 324px); max-height: 100%; min-height: 0; }
-  aside[data-menu=speed]:not([data-submenu]) .heading { display: flex; }
   .items > button { min-height: 40px; }
   .heading button { min-height: 40px; min-width: 40px; }
 }

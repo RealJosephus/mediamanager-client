@@ -315,11 +315,6 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
   :is(.stage,.native-stage):has(.timeline-scrubber:hover .seek-preview) > .skip-media-segment { visibility: hidden; }
 }
 .controls:has(.mm-vol-group :focus-visible, .mm-vol-group[data-volume-open]) .osd-title { visibility: hidden; }
-.transport-row .choice-menu { flex: none; min-width: 0; width: auto; }
-.transport-row .choice-trigger { justify-content: center; min-width: 56px; min-height: 44px; padding: 0 8px; color: white;
-  border: 0; border-radius: 999px; background: transparent; font-size: 15px; font-variant-numeric: tabular-nums; }
-.transport-row .choice-trigger span { text-align: center; font-weight: 650; }
-.transport-row .choice-trigger svg { display: none; }
 .level-error { position: absolute; inset-block-end: 100%; inset-inline: 4px; background: var(--mm-status-err-bg); color: var(--mm-status-err-fg); padding: 6px; border-radius: 6px; }
 :where(html:not([data-reduced-motion])) :is(.stage,.native-stage).inactive :is(.controls,.center-transport),
 :where(html:not([data-reduced-motion])) .book-reader.inactive > :is(.library-heading, .reader-controls) { transition: opacity var(--overlay-fade, 500ms) ease-in-out; }

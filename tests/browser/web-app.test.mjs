@@ -1240,6 +1240,8 @@ test('a paused software picture follows rotation and keeps plain captions above 
     assert.ok(positions.every(([x, y], i) => x === positions[0][0] && (!i || y > positions[i - 1][1])));
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(() => document.activeElement.textContent), '3.5x');
+    assert.ok(await speeds.getByRole('option', { name: '3.5x' }).evaluate(node =>
+      getComputedStyle(node).outlineOffset === '-2px' && getComputedStyle(node).outlineColor === 'rgba(0, 0, 0, 0)'));
     await page.keyboard.press('Escape');
     await speeds.waitFor({ state: 'detached' });
   }
@@ -3569,11 +3571,14 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await level.press('End');
     await level.press('ArrowDown');
     assert.equal(await page.evaluate(() => movie.volume), .95);
-    await button('Playback speed').click();
-    assert.equal(await layer.locator('.items button').count(), 8);
-    assert.equal(await layer.locator('.items button').first().textContent(), '4.0x');
-    assert.equal(await layer.locator('.items button').last().textContent(), '0.5x');
-    await button('1.5x').click();
+    const speed = layer.getByRole('button', { name: /^Playback speed / });
+    const speeds = layer.getByRole('listbox', { name: 'Playback speed' });
+    await speed.click();
+    const rates = speeds.getByRole('option');
+    assert.equal(await rates.count(), 8);
+    assert.equal(await rates.first().textContent(), '4.0x');
+    assert.equal(await rates.last().textContent(), '0.5x');
+    await speeds.getByRole('option', { name: '1.5x' }).click();
     await button('Play').click();
     await layer.locator('.playback-flash').waitFor();
     await page.mouse.move(330, 160);
@@ -3585,8 +3590,8 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await button('Pause').click();
     await layer.locator('.playback-flash').waitFor();
     await layer.locator('.playback-flash').waitFor({ state: 'detached' });
-    await button('Playback speed').click();
-    await button('4.0x').click();
+    await speed.click();
+    await speeds.getByRole('option', { name: '4.0x' }).click();
     assert.equal(await page.evaluate(() => movie.playbackRate), 4);
     await page.evaluate(() => graph.remove());
     await graph.first().waitFor({ state: 'detached' });
@@ -3641,7 +3646,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await button('Video options').press('Enter');
     await button('Playback speed').press('Enter');
     await layer.getByRole('dialog', { name: 'Playback speed' }).waitFor();
-    assert.ok(await button('4.0x').evaluate(row => row.matches(':focus') && row.ariaPressed === 'true'));
+    assert.ok(await speeds.getByRole('option', { name: '4.0x', selected: true }).evaluate(row => row.matches(':focus')));
     await page.keyboard.press('Escape');
     assert.ok(await button('Playback speed').evaluate(row => row.matches(':focus')));
     await page.keyboard.press('Escape');

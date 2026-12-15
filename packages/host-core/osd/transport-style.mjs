@@ -94,6 +94,38 @@ export const transportStyles = `
   color: #fff; box-sizing: border-box;
 }
 .transport-row > .transport-lock { background-color: #0a0a0ad9; }
+.transport-row > button.choice-trigger {
+  width: auto; min-width: 56px; padding-inline: 8px; font-size: 15px; font-weight: 650;
+  font-variant-numeric: tabular-nums; justify-content: center;
+}
+.player-rate {
+  position: fixed; inset: auto; margin: 0; padding: 7px; border: 1px solid #ffffff20; border-radius: 16px;
+  box-sizing: border-box; background: #141416fa; color: #f5f5f7; box-shadow: 0 12px 32px #0006; outline: none;
+  max-width: none; max-height: none; pointer-events: auto; text-align: start; font: 500 15px/1.35 system-ui,sans-serif;
+}
+.player-rate[open] { display: flex; flex-direction: column; }
+.player-rate::backdrop { background: transparent; }
+.player-rate[data-sheet]::backdrop { background: #0006; }
+.player-rate [role=listbox] {
+  position: relative; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #ffffff40 transparent;
+  overscroll-behavior: contain; flex: 1 1 auto; min-height: 0;
+}
+.player-rate .rate-heading { display: none; }
+.player-rate[data-sheet] .rate-heading { display: flex; align-items: center; gap: 6px; height: 40px; font-weight: 650; }
+.player-rate button {
+  display: flex; flex: none; align-items: center; justify-content: space-between;
+  width: 100%; padding: 0 12px; height: 44px; min-height: 44px; border-radius: 9px;
+  border: none; outline: none; font: inherit; font-variant-numeric: tabular-nums; color: inherit; background: transparent;
+}
+.player-rate button svg { width: 18px; height: 18px; }
+.player-rate .rate-heading button { min-width: 40px; min-height: 40px; width: 40px; height: 40px; padding: 0; justify-content: center; }
+.player-rate:dir(rtl) .rate-heading svg { transform: scaleX(-1); }
+.player-rate button[aria-selected=true] { background: #ffffff15; font-weight: 650; }
+@media (hover: hover) { .player-rate button:hover { background: #ffffff25; } }
+.player-rate button:enabled:is(:focus-visible,[data-gamepad] :focus) {
+  outline: 2px solid transparent; outline-offset: -2px; background: #fff; color: #101013; box-shadow: none;
+}
+@media (forced-colors: active) { .player-rate button:enabled:focus-visible { outline-color: Highlight; } }
 :is(.player-strip.native-header,.transport-row) :is(.panel-button,.choice-trigger,button):is(:hover, :focus-visible, [aria-expanded=true]):not([role=option]) {
   background-color: rgb(68 68 74 / 88%);
 }

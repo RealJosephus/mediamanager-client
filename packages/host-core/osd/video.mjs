@@ -1,6 +1,5 @@
 import { skin } from './video-style.mjs';
-import { formatPlaybackTime as clock, maximumPlaybackRate, osdPaths, panelAtBottom,
-  playerLayout, rateLabel, rateSteps, sizePlayer } from './controls.mjs';
+import { formatPlaybackTime as clock, osdPaths, panelAtBottom, playerLayout, sizePlayer } from './controls.mjs';
 
 const paths = {
   ...osdPaths, sound: osdPaths.volume, muted: osdPaths.mute, captions: osdPaths.subtitles, queue: osdPaths['list-tree'],
@@ -75,19 +74,20 @@ export function mountControls(player, video, adapter, mountTransport) {
   const items = element('div', sheet, 'items');
   let unlock, idle, message, dismissTimer, focus, pending, sequence = 0;
   let section = '', parentOption, restoreStyle;
+  let dismissRate, rateFromOptions = false;
   const visible = () => !stage.hasAttribute('data-idle');
   let tabbing = false;
   const seekable = () => Number.isFinite(video.duration) && video.duration > 0 && !!video.seekable?.length && !adapter.live();
   const full = () => document.fullscreenElement ?? document.webkitFullscreenElement;
   const fullPlayer = () => !!full() && (full() === player || full().contains(player));
   const updateLayer = () => {
-    root.toggleAttribute('data-mm-control-drawer', !!section);
+    root.toggleAttribute('data-mm-control-drawer', !!section || !!dismissRate);
     root.toggleAttribute('data-mm-locked', !!unlock);
     player.toggleAttribute('data-mm-controls-visible', visible() && !unlock);
   };
   const dragging = () => !!overlay.querySelector('[data-dragging=true], .level-volume:active');
   function hide() {
-    if (section || dragging() || pending) return;
+    if (section || dismissRate || dragging() || pending) return;
     if (shadow.activeElement && overlay.contains(shadow.activeElement)) shadow.activeElement.blur();
     stage.setAttribute('data-idle', '');
     overlay.inert = true;
@@ -126,6 +126,7 @@ export function mountControls(player, video, adapter, mountTransport) {
     wake();
   }
   function back() {
+    if (dismissRate) { dismissRate(); return true; }
     if (unlock) { unlock(); return true; }
     if (parentOption) {
       const restore = parentOption;
@@ -202,10 +203,21 @@ export function mountControls(player, video, adapter, mountTransport) {
   function pictureInPicture() {
     void video.requestPictureInPicture().catch(() => { if (!signal.aborted) hint(tr('playHint'), 2000); });
   }
+  function rateMenu(dismiss, changed) {
+    dismissRate = dismiss;
+    if (!dismiss && rateFromOptions) {
+      rateFromOptions = false;
+      if (!changed) {
+        open('options');
+        items.querySelector('[data-opens="speed"]')?.focus({ preventScroll: true });
+      } else more.focus({ preventScroll: true });
+    }
+    wake();
+  }
   const transport = mountTransport(overlay, video, {
-    tr, title: adapter.title, embedded: { surface, busy: () => !!section || dragging(), back, lock },
+    tr, title: adapter.title, embedded: { surface, busy: () => !!section || !!dismissRate || dragging(), back, lock, rateMenu },
     toggle, seek, wake, hide, fullscreen, fullPlayer, seekable, pictureInPicture, theater,
-    pending: () => !!pending, speed: () => open('speed'), stop: () => { if (!video.paused) video.pause(); },
+    pending: () => !!pending, stop: () => { if (!video.paused) video.pause(); },
   });
   overlay.prepend(top);
   const bottom = overlay.querySelector('.controls');
@@ -314,7 +326,7 @@ export function mountControls(player, video, adapter, mountTransport) {
   }
   function placeMenu() {
     if (!section) return;
-    const trigger = !parentOption && ({ speed: bottom.querySelector('.choice-trigger'), comments: captions, queue })[section];
+    const trigger = !parentOption && ({ comments: captions, queue })[section];
     const target = trigger?.offsetWidth ? trigger : more;
     const anchor = target.getBoundingClientRect();
     const bounds = stage.getBoundingClientRect();
@@ -325,6 +337,12 @@ export function mountControls(player, video, adapter, mountTransport) {
     sheet.style.setProperty('--menu-top', above ? 'auto' : anchor.bottom - bounds.top + 8 + 'px');
   }
   function open(next) {
+    if (next === 'speed') {
+      rateFromOptions = true;
+      close(true);
+      bottom.querySelector('.choice-trigger')?.click();
+      return;
+    }
     const keyboard = shadow.activeElement?.matches(':focus-visible');
     if (!section) focus = shadow.activeElement;
     parentOption = section === 'options' ? next : undefined;
@@ -333,7 +351,7 @@ export function mountControls(player, video, adapter, mountTransport) {
     items.replaceChildren();
     curtain.hidden = false;
     name.textContent = ({ options: tr('options'), quality: tr('quality'), queue: tr('queue'),
-      comments: adapter.commentLabel, speed: tr('speed') })[next];
+      comments: adapter.commentLabel })[next];
     sheet.setAttribute('aria-label', name.textContent);
     wake();
     sheet.toggleAttribute('data-submenu', !!parentOption);
@@ -350,12 +368,7 @@ export function mountControls(player, video, adapter, mountTransport) {
       if (!bottom.querySelector('.mm-vol-group')?.offsetWidth) option(video.muted ? tr('unmute') : tr('mute'), () => { void transport.mute(); close(true); });
       option(tr('originalControls'), original);
     } else if (next === 'quality') void quality(request, keyboard);
-    else if (next === 'speed') {
-      for (const speed of rateSteps(maximumPlaybackRate).reverse()) option(rateLabel(speed), () => {
-        void transport.rate(speed);
-        close(true);
-      }, video.playbackRate === speed);
-    } else if (next === 'comments') comments();
+    else if (next === 'comments') comments();
     else {
       const rows = adapter.episodes();
       for (const track of Array.from(video.textTracks ?? [])) if (track.kind === 'chapters') {

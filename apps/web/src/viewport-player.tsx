@@ -1,5 +1,5 @@
 import { playbackLevels } from '@mediamanager/app-state/playback-levels';
-import { maximumPlaybackRate, rateLabel } from '@mediamanager/host-core/player-osd';
+import { maximumPlaybackRate } from '@mediamanager/host-core/player-osd';
 import { installPlayer as attach } from '@mediamanager/host-core/viewport-adapter';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -27,7 +27,6 @@ interface DocumentAdapter {
   pending(): boolean;
   pictureInPicture(): void;
   theater: { active(): boolean; set(active: boolean): void };
-  speed(): void;
   stop(): void;
 }
 
@@ -56,12 +55,10 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
     root.render(<CorePlayer t={tr} embedded={adapter.embedded} mediaId="document" levels={levels}
       state={{ time, duration: video.duration, seekable, paused: video.paused, ended: video.ended }}
       title={title && <div className="osd-title"><h1 dir="auto">{title}</h1></div>}
-      liveLabel={tr('live')} bufferedUntil={bufferedUntil}
+      liveLabel={seekable ? undefined : tr('live')} bufferedUntil={bufferedUntil}
       onSeek={adapter.seek} onToggle={adapter.toggle} onFull={adapter.fullscreen} onStop={adapter.stop}
       onPip={pip ? adapter.pictureInPicture : undefined} immersive={adapter.fullPlayer()}
       fullscreenPending={adapter.pending()} wake={adapter.wake} hide={adapter.hide}
-      rateControl={seekable && <button className="choice-trigger" aria-haspopup="dialog" type="button"
-        aria-label={tr('speed')} title={tr('speed')} onClick={adapter.speed}>{rateLabel(video.playbackRate)}</button>}
       theater={<button className="theater" aria-pressed={theater.active()} type="button"
         aria-label={tr('theater')} title={tr('theater')} onClick={() => theater.set(!theater.active())}>
         <svg viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd" aria-hidden="true">
@@ -73,7 +70,6 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
   flushSync(render);
   return {
     render, remove: () => root.unmount(),
-    rate: (rate: number) => levels.update({ rate }),
     mute: () => levels.toggleMute(),
   };
 }

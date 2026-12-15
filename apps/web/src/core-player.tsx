@@ -4,6 +4,7 @@ import type { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { TimelineScrubber, seekTarget, type TimelineProps } from './timeline-scrubber';
 import { useTransportGestures } from './transport-gestures';
+import { PlayerRate, type RateMenuChange } from './player-rate';
 
 type Messages = ReturnType<typeof useMessages>;
 function Icon({ name, size = 20 }: { name: keyof typeof osdPaths; size?: number }) {
@@ -38,7 +39,6 @@ export interface TransportProps extends TimelineProps {
 export interface CorePlayerProps extends TransportProps {
   t: Messages;
   title?: ReactNode;
-  rateControl?: ReactNode;
   theater?: ReactNode;
   fullscreenPending?: boolean;
   brightness?: { read(): number | undefined; write(percent: number): void };
@@ -47,6 +47,7 @@ export interface CorePlayerProps extends TransportProps {
     busy(): boolean;
     back(): boolean;
     lock(unlock?: () => void): void;
+    rateMenu: RateMenuChange;
   };
 }
 
@@ -94,6 +95,7 @@ function useTransportKeys({ embedded, state, settings, levels, mediaId, video, c
     const controls = toolbar.current, stage = controls?.closest('.stage, .native-stage');
     if (!controls || !stage || stage.closest('[inert], [hidden]') || document.hidden ||
       event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (stage.querySelector('.player-rate[open]')) return;
     if (embedded && event.key === 'Escape' && embedded.back()) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -105,7 +107,9 @@ function useTransportKeys({ embedded, state, settings, levels, mediaId, video, c
     const target = event.composedPath()[0];
     if (target instanceof Element && target !== document.body && target !== document.documentElement) {
       if (!stage.contains(target) || target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="slider"], summary, a')) return;
-      if (target.closest('button, [role="button"], [role="switch"]') && (event.key === ' ' || !controls.contains(target) && !target.closest('.player-tools'))) return;
+      if (target.closest('button, [role="button"], [role="switch"]') && (event.key === ' ' ||
+          target.closest('.choice-trigger') && ['ArrowDown', 'ArrowUp'].includes(event.key) ||
+          !controls.contains(target) && !target.closest('.player-tools'))) return;
     }
     const key = event.key.toLowerCase();
     const source = mediaId ?? video;
@@ -322,7 +326,8 @@ export function CorePlayer(props: CorePlayerProps) {
             aria-keyshortcuts="PageUp" onClick={() => props.onSeek(nextChapter.start)}><Icon name="next" /></button>}
         <LevelControls controller={props.levels} t={t} />
         <span className="transport-spacer" />
-        {props.rateControl}
+        {props.levels && !props.liveLabel && <PlayerRate controller={props.levels} label={t('player:playbackSpeed')}
+          back={t('player:siteBack')} onMenu={props.embedded?.rateMenu} />}
         <span className="transport-menus" />
         {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')}
           title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={20} /></button>}
