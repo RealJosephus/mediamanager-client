@@ -445,8 +445,12 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .card-actions:is(:focus-visible,[aria-expanded=true])::before { background: var(--mm-surface-3); }
 dialog.anchored-popover.card-menu { padding: 0; }
 .anchored-popover.card-menu[open] .anchored-popover-head {
-  justify-content: start; min-height: 72px; padding: 0; gap: var(--mm-space-md);
-  margin-block-end: var(--mm-space-md); border-block-end: 1px solid var(--mm-hairline);
+  position: relative; justify-content: start; min-height: 72px; padding: 0; gap: var(--mm-space-md);
+  margin-block-end: calc(2 * var(--mm-space-sm) + 1px);
+}
+.card-menu .anchored-popover-head::after {
+  content: ""; position: absolute; inset-inline: var(--menu-padding); inset-block-start: calc(100% + var(--mm-space-sm));
+  height: 1px; background: var(--mm-hairline);
 }
 .card-menu .anchored-popover-head > span:last-child {
   padding-block: var(--mm-space-sm); padding-inline-end: var(--mm-space-md);
@@ -460,6 +464,7 @@ dialog.anchored-popover.card-menu { padding: 0; }
   place-items: center;
   width: 48px;
   align-self: stretch;
+  border-end-end-radius: var(--mm-radius-md);
   flex: none;
   overflow: hidden;
   background: var(--mm-surface-2);
