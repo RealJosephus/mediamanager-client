@@ -19,9 +19,7 @@ export interface ShellActionsContextValue {
   readonly activeLocalLabel?: string;
   readonly localError?: string;
   readonly workspaces?: readonly RegisteredPluginStatus[];
-  readonly extraQuickActions?: ReactNode;
   onChooseFiles?(): void;
-  onChooseVideos?(): void;
   onChooseMusic?(): void;
   onChooseBooks?(): void;
   onChoosePhotos?(): void;
@@ -100,6 +98,7 @@ export function BrandScopeCapsule({
   const peerRef = useRef<HTMLButtonElement>(null);
   const catalogSlots = slots.filter(slot => !slot.isApiKeyAdmin);
   const enabledWorkspaces = (shell.workspaces ?? []).filter(entry => entry.enabled);
+  const localStage = (!inStartHub || shell.isNative || shell.activeLocalLabel) && (onLocalMedia ?? shell.onOpenLocalStage);
 
   function act(fn?: () => void) {
     setOpen(false);
@@ -161,12 +160,12 @@ export function BrandScopeCapsule({
           </span>
           {inStartHub && <span className="mm-scope-check"><Icon name="check" size={16} /></span>}
         </button>
-        {(onLocalMedia || shell.onOpenLocalStage) && (
+        {localStage && (
           <button
             type="button"
             className="mm-scope-item"
             data-active={inLocalMedia ? 'true' : undefined}
-            onClick={() => act(onLocalMedia ?? shell.onOpenLocalStage)}
+            onClick={() => act(localStage)}
           >
             <Icon name="folder" size={18} />
             <span className="mm-scope-item-text">
@@ -233,32 +232,8 @@ export function BrandScopeCapsule({
           })}
         </>}
 
-        {(shell.onChooseFiles || shell.onOpenFolder || shell.onOpenStreamModal || onAddSource || onOpenSettings) && <>
+        {(onAddSource || onOpenSettings) && <>
           <div className="mm-scope-divider" role="separator" />
-          {shell.onChooseFiles && (
-            <button type="button" className="mm-scope-item" onClick={() => act(shell.onChooseFiles)}>
-              <Icon name="film" size={18} />
-              <span className="mm-scope-item-text">
-                <span className="mm-scope-item-title">{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}</span>
-              </span>
-            </button>
-          )}
-          {shell.onOpenFolder && (
-            <button type="button" className="mm-scope-item" onClick={() => act(shell.onOpenFolder)}>
-              <Icon name="folder" size={18} />
-              <span className="mm-scope-item-text">
-                <span className="mm-scope-item-title">{t('player:openFolder')}</span>
-              </span>
-            </button>
-          )}
-          {shell.onOpenStreamModal && (
-            <button type="button" className="mm-scope-item" onClick={() => act(shell.onOpenStreamModal)}>
-              <Icon name="link" size={18} />
-              <span className="mm-scope-item-text">
-                <span className="mm-scope-item-title">{t('home:openNetworkUrl')}</span>
-              </span>
-            </button>
-          )}
           {onAddSource && (
             <button type="button" className="mm-scope-item" onClick={() => act(onAddSource)}>
               <Icon name="plus" size={18} />
@@ -382,6 +357,37 @@ function BentoTileGrid({ items, className }: { readonly items: readonly BentoIte
   );
 }
 
+function LocalFileButton() {
+  const shell = useShellActions(), t = useMessages();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const file = <button type="button" className="secondary" onClick={shell.onChooseFiles}>
+    <Icon name="file" size={16} />{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}
+  </button>;
+  if (!shell.isNative) return file;
+  // The host opens playable media directly. Books and photos use system document pickers.
+  const options = [
+    { title: t('home:bentoMusic'), icon: 'music', pick: shell.onChooseMusic },
+    { title: t('home:bentoBooks'), icon: 'book-open', pick: shell.onChooseBooks },
+    { title: t('home:bentoPhotos'), icon: 'photo', pick: shell.onChoosePhotos },
+  ] as const;
+  const label = t('home:localFilterHint');
+  return <div className="mm-local-file-group">
+    {file}
+    <button type="button" className="secondary" ref={trigger} title={label} aria-label={label}
+      aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+      <Icon name="down" size={16} />
+    </button>
+    {open && <AnchoredPopover title={label} trigger={trigger} hideHeader sheetOnCompact={false} align="end" width={252}
+      onClose={() => setOpen(false)}>
+      {options.map(({ title, icon, pick }) => pick && <button type="button" className="mm-scope-item" key={icon}
+        onClick={() => { setOpen(false); pick(); }}>
+        <Icon name={icon} size={17} />{title}
+      </button>)}
+    </AnchoredPopover>}
+  </div>;
+}
+
 export function StartHubView({
   connected,
   products,
@@ -432,33 +438,6 @@ export function StartHubView({
   const hasShellQuickOpen = Boolean(shell.onChooseFiles || shell.onOpenFolder || shell.onOpenStreamModal);
   const catalogSlots = slots.filter(slot => !slot.isApiKeyAdmin);
   const enabledWorkspaces = (shell.workspaces ?? []).filter(entry => entry.enabled);
-
-  const localFilterTiles: Array<{ key: string; icon: IconName; title: string; onClick(): void }> = [
-    {
-      key: 'local-videos',
-      icon: 'film',
-      title: t('home:bentoLocalVideo'),
-      onClick: () => (shell.onChooseVideos ?? shell.onChooseFiles ?? onLocalMedia ?? shell.onOpenLocalStage)?.(),
-    },
-    {
-      key: 'music',
-      icon: 'music',
-      title: t('home:bentoMusic'),
-      onClick: () => (shell.onChooseMusic ?? onOpenMusic)?.(),
-    },
-    {
-      key: 'books',
-      icon: 'book-open',
-      title: t('home:bentoBooks'),
-      onClick: () => (shell.onChooseBooks ?? onOpenBooks)?.(),
-    },
-    {
-      key: 'photos',
-      icon: 'photo',
-      title: t('home:bentoPhotos'),
-      onClick: () => (shell.onChoosePhotos ?? onOpenPhotos)?.(),
-    },
-  ];
 
   const workspaceTiles: BentoItem[] = enabledWorkspaces.map(workspace => ({
     key: 'ws-' + workspace.id,
@@ -588,9 +567,9 @@ export function StartHubView({
         </section>
       )}
 
-      <section className="mm-start-section" aria-label={t('home:localPlaybackHub')}>
+      <section className="mm-start-section" aria-label={t('home:localMedia')}>
         <div className="mm-start-section-head">
-          <h2>{t('home:localPlaybackHub')}</h2>
+          <h2>{t('home:localMedia')}</h2>
         </div>
         {hasShellQuickOpen ? (
           <div className="mm-local-hub-card">
@@ -601,11 +580,7 @@ export function StartHubView({
                   <bdi>{shell.activeLocalLabel}</bdi>
                 </button>
               )}
-              {shell.onChooseFiles && (
-                <button type="button" className={shell.activeLocalLabel ? 'secondary' : 'secondary mm-local-primary-btn'} onClick={shell.onChooseFiles}>
-                  <Icon name="film" size={16} />{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}
-                </button>
-              )}
+              {shell.onChooseFiles && <LocalFileButton />}
               {shell.onOpenFolder && (
                 <button type="button" className="secondary" onClick={shell.onOpenFolder}>
                   <Icon name="folder" size={16} />{t('player:openFolder')}
@@ -616,17 +591,8 @@ export function StartHubView({
                   <Icon name="link" size={16} />{t('home:openNetworkUrl')}
                 </button>
               )}
-              {shell.extraQuickActions}
             </div>
             {(localError ?? shell.localError) && <p role="alert" className="error mm-local-hub-error">{localError ?? shell.localError}</p>}
-            <div className="mm-local-hub-filters" role="group" aria-label={t('home:localFilterHint')}>
-              {localFilterTiles.map(item => (
-                <button key={item.key} type="button" className="mm-bento-tile mm-local-chip" onClick={item.onClick}>
-                  <Icon name={item.icon} size={15} />
-                  <span className="mm-bento-title"><bdi>{item.title}</bdi></span>
-                </button>
-              ))}
-            </div>
           </div>
         ) : (
           <>

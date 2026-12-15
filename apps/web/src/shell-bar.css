@@ -570,76 +570,17 @@
   box-shadow: inset 0 0 0 1px var(--mm-outline-subtle);
 }
 
-/* Unified Single-Card Local Playback & Reading Panel */
-.mm-local-hub-card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px;
-  border-radius: var(--mm-radius-lg, 16px);
-  border: 1px solid var(--mm-hairline);
-  background: var(--mm-surface-1);
-}
-:is([data-theme="light"], [data-polarity="light"]) .mm-local-hub-card {
-  box-shadow: 0 1px 3px rgb(0 0 0 / 4%);
-}
-
+.mm-local-hub-card { display: grid; gap: var(--mm-space-sm); }
 .mm-local-hub-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: stretch; }
 .mm-local-hub-actions > button { min-width: 0; overflow-wrap: anywhere; }
 .mm-local-hub-actions bdi { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-.mm-local-hub-actions button.mm-local-primary-btn {
-  color: var(--mm-ink);
-  background-color: var(--mm-surface-3);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 18%, var(--mm-hairline));
-}
 .mm-local-hub-actions, .mm-local-hub-actions bdi { min-width: 0; }
-.mm-local-hub-actions svg, .mm-local-chip svg, .mm-server-lib-pill svg { flex: none; }
-.mm-local-hub-actions button.mm-local-primary-btn:is(:hover, :focus-visible) {
-  background-color: color-mix(in srgb, var(--mm-ink) 14%, var(--mm-surface-3));
-  box-shadow: inset 0 0 0 1px var(--mm-outline-subtle);
-}
-
-.mm-local-hub-error {
-  margin: 0;
-}
-
-.mm-local-hub-filters {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--mm-space-sm);
-  padding-top: var(--mm-space-md);
-  border-top: 1px solid var(--mm-hairline);
-}
-
-.mm-local-chip {
-  min-width: 0;
-  justify-content: center;
-  text-align: center;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--control-height);
-  padding: 4px 12px;
-  border-radius: var(--control-radius);
-  border: 1px solid var(--mm-hairline);
-  background: transparent;
-  color: var(--mm-ink-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  transition: color var(--mm-motion-press), background-color var(--mm-motion-press), border-color var(--mm-motion-press), transform var(--mm-motion-press);
-}
-
-.mm-local-chip .mm-bento-title {
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.mm-local-chip:is(:hover, :focus-visible) {
-  color: var(--mm-ink);
-  background: var(--mm-surface-2);
-  border-color: var(--mm-outline-subtle);
-}
+.mm-local-hub-actions svg, .mm-server-lib-pill svg { flex: none; }
+.mm-local-hub-error { margin: 0; }
+.mm-local-file-group { display: flex; min-width: 0; }
+.mm-local-file-group > button:first-child { flex: 1; border-start-end-radius: 0; border-end-end-radius: 0; }
+.mm-local-file-group > button:nth-child(2) { width: var(--tap-target); padding: 0; margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }
+.mm-local-file-group > button:focus { outline-offset: -2px; z-index: 1; }
 
 /* Balanced Equal-Column Bento Tile Grid */
 .mm-bento-grid {
@@ -661,7 +602,7 @@
 
 @media (max-width: 759px) {
   .mm-server-libraries { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .mm-local-hub-filters, .mm-server-libraries-pills {
+  .mm-server-libraries-pills {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -672,7 +613,7 @@
     min-width: 0;
     border-radius: var(--control-radius);
   }
-  .mm-server-lib-pill, .mm-local-chip { padding-inline: var(--mm-space-sm); }
+  .mm-server-lib-pill { padding-inline: var(--mm-space-sm); }
   .mm-server-lib-pill span { min-width: 0; }
   .mm-local-hub-actions {
     grid-auto-flow: row;
@@ -684,7 +625,9 @@
     gap: var(--mm-space-xs);
     padding-inline: var(--mm-space-sm);
   }
-  .mm-local-hub-actions > button:last-child:nth-child(odd of button) { grid-column: 1 / -1; }
+  .mm-local-hub-actions > .primary, .mm-local-hub-actions > .mm-local-file-group,
+  .mm-local-hub-actions > button:last-child:nth-child(odd of .secondary) { grid-column: 1 / -1; }
+  .mm-local-file-group > button { --face-edge: 0px; }
 }
 
 @media (max-width: 639px) {
@@ -704,7 +647,6 @@
     grid-column: 1 / -1;
     height: var(--tap-target);
   }
-  .mm-local-hub-card { padding: 14px; gap: 12px; }
 }
 
 @media (max-width: 479px) {

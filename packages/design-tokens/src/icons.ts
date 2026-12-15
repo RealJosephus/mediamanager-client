@@ -77,6 +77,7 @@ export const icons = {
   'book-open': line('M2 5q5-2 10 1 5-3 10-1v14q-5-2-10 1-5-3-10-1Zm10 1v14'),
   copy: line('M8 8h13v13H8ZM3 16V3h13'),
   folder: line('M3 5h6l2 2h10v12H3ZM3 10h18'),
+  file: line('M5 3h9l5 5v13H5ZM14 3v5h5'),
   filter: line('M3 5h18l-7 8v6l-4 2v-8Z'),
   expand: line('M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5'),
   shrink: line('M3 8h5V3m8 0v5h5M8 21v-5H3m18 0h-5v5'),

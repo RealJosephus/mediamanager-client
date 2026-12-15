@@ -1292,7 +1292,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <BrandScopeCapsule scopeLabel={t('home:start')} inStartHub={atStart} onStartHub={showStart}
           onLocalMedia={files} onOpenSettings={configure} onAddSource={!busy && atStart ? () => setShowForm(true) : undefined} />
         <nav aria-label={t('home:navigation')}>
-          {files && (
+          {files && !atStart && (
             <button className="mm-pill-btn" aria-label={t('player:localPlayback')} title={t('player:localPlayback')} onClick={files}>
               <Icon name="play" size={16} />
               <span>{shell.activeLocalLabel || t('player:localPlayback')}</span>

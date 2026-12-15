@@ -219,7 +219,6 @@ export function NativePlayerApp() {
     onChoosePhotos: photos.open,
     onOpenStreamModal: () => setStreamModalOpen(true),
     onOpenLocalStage: () => setLibraryOpen(false),
-    extraQuickActions: <BookPicker select={setReading} disabled={switching} />,
   };
   return <ShellActionsProvider value={nativeShellActions}>
   {photos.controls}

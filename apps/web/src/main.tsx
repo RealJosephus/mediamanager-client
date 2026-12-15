@@ -50,7 +50,6 @@ function PlayerApp() {
   const { automatic } = useDevicePreferences();
   const picker = useRef<HTMLInputElement>(null), surface = useRef<HTMLDivElement>(null);
   const folder = useRef<HTMLInputElement>(null);
-  const musicPicker = useRef<HTMLInputElement>(null), bookPicker = useRef<HTMLInputElement>(null), videoPicker = useRef<HTMLInputElement>(null);
   const session = useRef<FilePlayback | null>(null), operation = useRef<AbortController | null>(null);
   const selection = useRef(0);
   const [connectOnEntry, setConnectOnEntry] = useState(false);
@@ -312,10 +311,6 @@ function PlayerApp() {
     activeLocalLabel: activeMediaName ?? undefined,
     localError: error || undefined,
     onChooseFiles: () => picker.current?.click(),
-    onChooseVideos: () => videoPicker.current?.click(),
-    onChooseMusic: () => musicPicker.current?.click(),
-    onChooseBooks: () => bookPicker.current?.click(),
-    onChoosePhotos: photos.open,
     onOpenFolder: () => folder.current?.click(),
     onOpenStreamModal: () => setStreamModalOpen(true),
     onOpenLocalStage: () => setLibraryOpen(false),
@@ -347,13 +342,7 @@ function PlayerApp() {
         }} />
     </header>
     {photos.controls}
-    <input ref={videoPicker} type="file" multiple accept="video/*,.mkv,.avi,.flv,.m2ts,.ssif,.ts,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml" className="hidden"
-      aria-label={t('home:bentoLocalVideo')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
-    <input ref={musicPicker} type="file" multiple accept="audio/*,.mka,.m4b,.dts,.truehd,.flac,.ac3,.eac3,.oga,.ogg,.opus,.alac,.aiff" className="hidden"
-      aria-label={t('player:audioFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
-    <input ref={bookPicker} type="file" multiple accept={readerExtensions} className="hidden"
-      aria-label={t('reader:file')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
-    <input ref={picker} type="file" multiple accept={readerExtensions + ',' + photoTypes + ",video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ssif,.ts,.dts,.truehd,.aac,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml"} className="hidden"
+    <input ref={picker} type="file" multiple accept={readerExtensions + ',' + photoTypes + ",video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ssif,.ts,.dts,.truehd,.aac,.flac,.ac3,.eac3,.alac,.aiff,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml"} className="hidden"
       aria-label={t('player:mediaFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
@@ -398,7 +387,7 @@ function PlayerApp() {
         <div className="empty-symbol"><Icon name="film" /></div>
         <h1>{t('player:localPlayback')}</h1>
         <div className="mm-start-actions mm-local-hub-actions">
-          <button className="primary" onClick={() => picker.current?.click()}><Icon name="film" size={16} />{t('player:chooseFiles')}</button>
+          <button className="primary" onClick={() => picker.current?.click()}><Icon name="file" size={16} />{t('player:chooseFiles')}</button>
           <button className="secondary" onClick={() => folder.current?.click()}><Icon name="folder" size={16} />{t('player:openFolder')}</button>
           <button className="secondary" onClick={() => setStreamModalOpen(true)}><Icon name="link" size={16} />{t('home:openNetworkUrl')}</button>
         </div>

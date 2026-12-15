@@ -2179,7 +2179,7 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Media library', exact: true }).click();
   assert.equal(await page.getByLabel('Password').inputValue(), '');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Local playback' }).click();
+  assert.equal(await page.getByRole('button', { name: 'Local playback' }).count(), 0);
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 

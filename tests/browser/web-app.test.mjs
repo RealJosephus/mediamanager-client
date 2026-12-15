@@ -300,6 +300,8 @@ test('the start bar keeps the source control still and reopens real local files 
   const brand = page.locator('.mm-topbar:visible .mm-brand-capsule');
   await start.getByRole('button', { name: 'Media library' }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Open stream URL' }).count(), 1);
+  assert.equal(await start.getByRole('button', { name: 'Local playback' }).count(), 0);
+  assert.equal(await start.getByRole('region', { name: 'Local media' }).getByRole('button').count(), 3);
   assert.equal(await start.locator('.local-shelf').count(), 0);
   for (const width of [320, 354, 820, 1280]) {
     await page.setViewportSize({ width, height: 760 });
@@ -319,13 +321,10 @@ test('the start bar keeps the source control still and reopens real local files 
       const tile = start.getByRole('button', { name: 'Media library' });
       const connectBox = await tile.boundingBox();
       const localBox = await start.locator('.mm-local-hub-card').boundingBox();
-      const chips = await start.locator('.mm-local-chip').evaluateAll(nodes =>
-        nodes.map(node => node.getBoundingClientRect()));
-      assert.equal(chips.length, 4);
-      assert.equal(chips[0].y, chips[1].y);
-      assert.equal(chips[2].y, chips[3].y);
-      assert.equal(chips[0].x, chips[2].x);
-      assert.ok(chips.every(box => box.height >= 44 && box.x >= localBox.x && box.right <= localBox.x + localBox.width));
+      assert.equal(actions[0].y, actions[1].y);
+      assert.equal(actions[2].x, actions[0].x);
+      assert.equal(actions[2].width, localBox.width);
+      assert.ok(actions.every(box => box.x >= localBox.x && box.right <= localBox.x + localBox.width));
       assert.ok(connectBox.height >= 64);
       assert.ok(connectBox.y + connectBox.height <= localBox.y);
       assert.equal((await tile.locator('.tile-icon-box').boundingBox()).height, 40);
@@ -462,15 +461,13 @@ test('opens local albums, releases object URLs and finds individual photos witho
     URL.revokeObjectURL = url => { active.delete(url); revoke(url); };
   });
   await page.goto('http://127.0.0.1:' + server.address().port);
-  const tile = name => page.locator('.mm-start-hub .mm-bento-tile').filter({ hasText: name });
-  for (const [title, type] of [['Music and audiobooks', 'audio/*'], ['Books and comics', '.epub']]) {
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), tile(title).click()]);
-    assert.ok((await chooser.element().getAttribute('accept')).includes(type));
-    await chooser.setFiles([]);
-  }
-  const [pictures] = await Promise.all([page.waitForEvent('filechooser'), tile('Photos').click()]);
+  const choose = page.getByRole('button', { name: 'Choose files' });
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), choose.click()]);
+  const formats = (await chooser.element().getAttribute('accept')).split(',');
+  for (const type of ['audio/*', '.flac', '.epub', 'video/*', 'image/jpeg', '.srt']) assert.ok(formats.includes(type));
+  await chooser.setFiles([]);
+  const [pictures] = await Promise.all([page.waitForEvent('filechooser'), choose.click()]);
   assert.ok(pictures.isMultiple());
-  assert.equal((await pictures.element().getAttribute('accept')).includes('video/'), false);
   const image = new PNG({ width: 17, height: 11 });
   image.data.fill(255);
   const buffer = PNG.sync.write(image);
@@ -543,8 +540,8 @@ test('Arabic albums mirror keys, gamepad, swipes and the photo information panel
   const page = await browser.newPage({ locale: 'ar-EG', viewport: { width: 900, height: 720 } });
   await page.addInitScript(attachController);
   await page.goto('http://127.0.0.1:' + server.address().port);
-  const tile = page.locator('html[lang="ar-EG"][dir="rtl"] .mm-start-hub .mm-bento-tile').filter({ hasText: arabic.bentoPhotos });
-  const [pictures] = await Promise.all([page.waitForEvent('filechooser'), tile.click()]);
+  const choose = page.locator('html[lang="ar-EG"][dir="rtl"] .mm-start-hub').getByRole('button', { name: arabicPlayer.chooseFiles });
+  const [pictures] = await Promise.all([page.waitForEvent('filechooser'), choose.click()]);
   const image = new PNG({ width: 17, height: 11 });
   image.data.fill(255);
   const buffer = PNG.sync.write(image);
@@ -3229,7 +3226,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await button('Spaces').waitFor();
   assert.deepEqual(await lifecycle(), ['begin', 'open', 'playDownload', 'stop', 'shutdown']);
   await page.setViewportSize({ width: 660, height: 425 });
-  await button('Local playback').click();
+  await button('Switch source or workspace').click();
+  await button('Local media').click();
   const shortcut = page.locator('.native-header').getByRole('button', { name: 'Browser', exact: true });
   await shortcut.waitFor();
   assert.equal(await shortcut.evaluate(node => node === document.activeElement), true);
@@ -3290,11 +3288,14 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   });
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native&mobile');
   const button = name => page.getByRole('button', { name, exact: true });
-  const localTile = title => page.locator('.mm-start-hub .mm-bento-tile').filter({ hasText: title });
-  await localTile('Music and audiobooks').click();
+  const pick = async title => {
+    await button('Open by media type').click();
+    await page.getByRole('dialog', { name: 'Open by media type' }).getByRole('button', { name: title }).click();
+  };
+  await pick('Music and audiobooks');
   await page.waitForFunction(() => window.nativePicker?.audioOnly === true);
   for (const [title, type] of [['Books and comics', '.epub'], ['Photos', 'image/jpeg']]) {
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), localTile(title).click()]);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), pick(title)]);
     assert.ok((await chooser.element().getAttribute('accept')).includes(type));
     await chooser.setFiles([]);
   }

@@ -134,7 +134,6 @@
   "clickToReveal": "押してあらすじを表示",
   "welcomeSubtitle": "メディアサーバーに接続してライブラリを同期するか、端末内のファイルを直接再生・閲覧できます。",
   "onlineSites": "オンラインサイトとブラウザー",
-  "localPlaybackHub": "端末内の再生と読書",
   "localFilterHint": "種類ごとにファイルを選択",
   "connectServerTitle": "メディアサーバーに接続",
   "connectServerLead": "映画や番組、視聴履歴、複数バージョン・字幕、音楽、アルバムを同期します。",
