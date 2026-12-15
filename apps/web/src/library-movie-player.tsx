@@ -93,6 +93,53 @@ type PlayerError = ReturnType<typeof playbackFailure> | 'library:reportError' | 
   | 'library:outputError' | 'library:liveTapToPlay';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
 
+// Only the two edges of the inline player are scroll targets. Keep small wheel steps free elsewhere.
+function alignInlinePlayer(frame: HTMLElement) {
+  const scroll = frame.closest<HTMLElement>('.detail-scroll');
+  const article = frame.closest<HTMLElement>('.library-detail');
+  const toolbar = article?.querySelector<HTMLElement>('.library-detail-actions');
+  if (!scroll || !article || !toolbar) return;
+  let start = 0, end = 0, first = true;
+  const measure = () => {
+    const box = frame.getBoundingClientRect();
+    if (!box.height) return;
+    const here = scroll.scrollTop;
+    const atStart = first || Math.abs(here - start) < 2;
+    const atEnd = !first && Math.abs(here - end) < 2;
+    const top = here + box.top - scroll.getBoundingClientRect().top;
+    start = Math.max(0, Math.round(top - parseFloat(getComputedStyle(scroll).scrollPaddingBlockStart)));
+    end = Math.ceil(top + box.height - toolbar.offsetHeight);
+    // Short descriptions still need enough room for the video to clear the sticky toolbar.
+    article.style.minHeight = 'calc(var(--detail-height) + ' + end + 'px)';
+    if (atStart || atEnd) scroll.scrollTop = atStart ? start : end;
+    first = false;
+  };
+  const settle = () => {
+    const here = scroll.scrollTop;
+    const target = Math.abs(here - start) < Math.abs(here - end) ? start : end;
+    const distance = Math.abs(here - target);
+    if (distance > 1 && distance < 30) scroll.scrollTop = target;
+  };
+  let timer: number | undefined;
+  const delayed = () => { clearTimeout(timer); timer = window.setTimeout(settle, 140); };
+  const observer = new ResizeObserver(measure);
+  observer.observe(frame);
+  observer.observe(scroll);
+  observer.observe(toolbar);
+  const title = article.querySelector('.detail-title');
+  if (title) observer.observe(title);
+  measure();
+  if ('onscrollend' in window) scroll.addEventListener('scrollend', settle);
+  else scroll.addEventListener('scroll', delayed);
+  return () => {
+    observer.disconnect();
+    clearTimeout(timer);
+    scroll.removeEventListener('scroll', delayed);
+    scroll.removeEventListener('scrollend', settle);
+    article.style.removeProperty('min-height');
+  };
+}
+
 function selectedStream(tracks: { tracks: readonly { id: number; index?: number }[]; selected(): number }, indices: readonly number[]) {
   const list = tracks.tracks, id = tracks.selected();
   const ordinal = list.findIndex(track => track.id === id);
@@ -313,10 +360,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       await stop(time).catch(() => {});
       if (mounted.current && !attempt.current) setPhase('idle');
     }
-    if (!group && !allowBusy && frame.closest('.detail-sheet')) {
-      frame.focus({ preventScroll: true });
-      frame.scrollIntoView({ block: 'nearest' });
-    }
+    if (!group && !allowBusy && frame.closest('.detail-sheet')) frame.focus({ preventScroll: true });
     const restore = active.resume ?? options.restore;
     if (!restore) { setAudioDelay(0); setSubtitleDelay(0); }
     try {
@@ -622,6 +666,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   useLayoutEffect(() => {
     if (sharedScreen && player) player.setImmersive(immersive);
   }, [player, immersive, sharedScreen]);
+  useLayoutEffect(() => {
+    const frame = stage.current;
+    if (!immersive && !nativeActive && !group && frame) return alignInlinePlayer(frame);
+  }, [immersive, nativeActive, group, stage]);
   const rendition = player?.renditions;
   const negotiated = rendition?.videoQualityIds ? rendition.current() : stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}

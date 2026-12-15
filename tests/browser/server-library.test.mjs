@@ -1503,6 +1503,25 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const pause = page.getByRole('button', { name: 'Pause', exact: true });
   await pause.waitFor();
   await outputTone(page, 480);
+  const playerEdge = edge => page.locator('.detail-scroll').evaluate((node, edge) => {
+    const toolbar = node.querySelector('.library-detail-actions').getBoundingClientRect();
+    return node.querySelector('.detail-playing .stage').getBoundingClientRect()[edge] - toolbar.bottom;
+  }, edge);
+  assert.ok(Math.abs((await playerEdge('top')) - 8) <= 1);
+  assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Starlight', 'Next episode']);
+  await backdrop('season-art');
+  const stageHeight = (await page.locator('.detail-playing .stage').boundingBox()).height;
+  const move = delta => page.locator('.detail-scroll').evaluate((node, delta) => node.scrollBy(0, delta), delta);
+  await move(stageHeight / 2);
+  await page.waitForTimeout(200);
+  assert.ok(Math.abs((await playerEdge('top')) - 8 + stageHeight / 2) <= 2);
+  await move(stageHeight / 2);
+  await page.waitForFunction(() => document.querySelector('.detail-playing .stage').getBoundingClientRect().bottom <=
+    document.querySelector('.library-detail-actions').getBoundingClientRect().bottom + 1);
+  assert.ok(Math.abs(await playerEdge('bottom')) <= 1);
+  await move(-stageHeight);
+  await page.waitForFunction(() => Math.abs(document.querySelector('.detail-playing .stage').getBoundingClientRect().top -
+    document.querySelector('.library-detail-actions').getBoundingClientRect().bottom - 8) <= 1);
 
   await page.getByRole('button', { name: 'Enter immersive view' }).tap();
   await page.waitForFunction(() => document.fullscreenElement?.contains(document.querySelector('.stage')));
