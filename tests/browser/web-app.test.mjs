@@ -1551,6 +1551,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
         time: 12, duration: 60, paused: true, ended: false, headsetPanel: true, immersiveAvailable: true, safeAreaPixels: window.hostInsets };
       if (command === 'playback_statistics') {
         window.statsReads++;
+        if (window.holdStats) await new Promise(resolve => { window.releaseStats = resolve; });
         return { output: 'gpu-next', headsetCompute: window.statsReads > 1 ? 'Example GPU, FP16 arithmetic yes' : undefined };
       }
       if (command === 'save_headset_layout') {
@@ -1592,6 +1593,13 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   await page.getByText('Headset compute', { exact: true }).waitFor();
   await page.getByText('Example GPU, FP16 arithmetic yes', { exact: true }).waitFor();
   await statistics.tap();
+  // Reopening must not show the last sample while a fresh reading is in flight.
+  await page.evaluate(() => { window.holdStats = true; });
+  await statistics.tap();
+  await page.waitForFunction(() => !!window.releaseStats);
+  assert.equal(await page.locator('.playback-stats dd').count(), 0);
+  await statistics.tap();
+  const readsAtClose = await page.evaluate(() => { window.holdStats = false; window.releaseStats(); return window.statsReads; });
   await openPanel(page, 'headset');
   const conversion = page.getByRole('switch', { name: 'Convert 2D to 3D with ZipDepth Spatial Depth' });
   assert.equal(await conversion.getAttribute('aria-checked'), 'false');
@@ -1670,6 +1678,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   const args = await page.evaluate(() => window.headsetRequest);
   assert.equal(args.controlLabels.recenter, 'Recenter');
   assert.equal(args.controlLabels.backTen, '−10 s');
+  assert.equal(await page.evaluate(() => window.statsReads), readsAtClose);
   assert.equal(await conversion.count(), 0);
   assert.equal(args.depth, undefined);
   assert.equal(args.projection, 'cylinder'); assert.equal(args.packing, 'half-sbs');

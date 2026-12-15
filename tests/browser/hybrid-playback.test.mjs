@@ -220,6 +220,34 @@ test('keeps native video aligned to independently decoded audio across pause, se
     assert.equal(properties.get('kIsPlatformVideoDecoder'), 'true');
   }
   assert.ok(decoders.some(([path, status]) => path.includes(`/${codec}-`) && status === 200));
+  await t.test('a stalled video open never starts the independent soundtrack and can be cancelled', async () => {
+    const result = await page.evaluate(async () => {
+      const { openHybridPlayback } = await import('/modules/hybrid-playback.ts');
+      const container = document.querySelector('#player');
+      const started = Promise.withResolvers();
+      let audioStarts = 0, destroyed = 0;
+      const session = await openHybridPlayback({ container, video: 'movie.mp4',
+        audio: { directoryKey: 'fixture', pathKey: 'fixture/audio.mka', input: 'audio.mka' },
+        createPlayer() {
+          return {
+            async load() {}, getDuration: () => 18000n,
+            getStreams: () => [{ id: 1, index: 0, mediaType: 'Audio', metadata: {}, codecparProxy: { chLayout: {} } }],
+            getSelectedAudioStreamId: () => -1,
+            async play({ video }) {
+              if (video) { started.resolve(); return new Promise(() => {}); }
+              audioStarts++;
+            },
+            async pause() {}, async destroy() { destroyed++; },
+          };
+        } });
+      const opening = session.play(1).then(() => false, () => true);
+      await started.promise;
+      await new Promise(resolve => setTimeout(resolve, 50));
+      await session.destroy();
+      return { cancelled: await opening, audioStarts, destroyed, children: container.children.length };
+    });
+    assert.deepEqual(result, { cancelled: true, audioStarts: 0, destroyed: 2, children: 0 });
+  });
   await t.test('holds the companion clock when a video segment stalls and respects a manual pause', async () => {
     execFileSync('ffmpeg', ['-loglevel', 'error', '-i', 'video.mp4', '-c', 'copy', '-f', 'hls', '-hls_time', '1',
       '-hls_list_size', '0', '-hls_segment_type', 'fmp4', '-hls_segment_filename', 'part%d.m4s', 'movie.m3u8'], { cwd: dir });
@@ -287,6 +315,52 @@ test('keeps native video aligned to independently decoded audio across pause, se
       await page.evaluate(async () => { await window.bufferTest?.session.destroy(); delete window.bufferTest; });
     }
     assert.ok(await page.evaluate(() => !document.querySelector('#player').children.length && AVPlayer.Instances.length === 0));
+  });
+  await t.test('PCM refills ahead of playback after a late decoder reply and a drained pause', async () => {
+    const probe = await browser.newPage();
+    try {
+      await probe.goto(`http://127.0.0.1:${server.address().port}/`);
+      const observed = await probe.evaluate(async encoded => {
+        const player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin,
+          enableAudioWorklet: false, enableWebCodecs: false, enableAudioOutputClock: true, checkUseMSE: () => false });
+        await player.load(new File([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], 'audio.mka'));
+        const start = AudioBufferSourceNode.prototype.start;
+        const starts = [];
+        let finishingFirst = false, reused = false;
+        AudioBufferSourceNode.prototype.start = function (...args) {
+          if (finishingFirst) reused = true;
+          starts.push({ lead: args[0] - this.context.currentTime, duration: this.buffer.duration });
+          if (starts.length === 1) {
+            // End the first block before the decoder can reply with the second.
+            queueMicrotask(() => {
+              finishingFirst = true;
+              this.dispatchEvent(new Event('ended'));
+              finishingFirst = false;
+            });
+            return;
+          }
+          return start.apply(this, args);
+        };
+        async function replenished() {
+          const until = performance.now() + 2000;
+          while (performance.now() < until) {
+            if (starts.some(({ lead, duration }) => lead > 1.25 * duration)) return true;
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          return false;
+        }
+        try {
+          await player.play({ audio: true, video: false, subtitle: false });
+          const filled = await replenished();
+          await player.pause();
+          await new Promise(resolve => setTimeout(resolve, 350));
+          starts.length = 0;
+          await player.play();
+          return { filled, resumed: await replenished(), reused };
+        } finally { await player.destroy(); }
+      }, audio.toString('base64'));
+      assert.deepEqual(observed, { filled: true, resumed: true, reused: false });
+    } finally { await probe.close(); }
   });
   assert.deepEqual(errors, []);
 });

@@ -38,17 +38,30 @@ interface StreamSummary {
   rendition?: string;
 }
 
-export function StatisticsPanel({ read, source, stream }: { read: () => PlaybackStatistics | Promise<PlaybackStatistics>; source?: string; stream?: StreamSummary }) {
+interface StatisticsProps {
+  read(): PlaybackStatistics | Promise<PlaybackStatistics>;
+  source?: string;
+  stream?: StreamSummary;
+}
+
+export function StatisticsPanel(props: StatisticsProps) {
   const t = useMessages();
-  const { formatLocale } = useDeviceFormats();
-  const metric = (value: number, precision?: number) => formatMeasurement(value, formatLocale, precision);
   const [open, setOpen] = useState(false);
   const stage = usePanelStage();
   usePlayerAction('i', () => setOpen(value => !value));
+  return <>
+    <SettingSwitch label={t('player:statistics')} checked={open} onChange={setOpen} />
+    {open && stage?.current && createPortal(<PlaybackMetrics {...props} />, stage.current)}
+  </>;
+}
+
+function PlaybackMetrics({ read, source, stream }: StatisticsProps) {
+  const t = useMessages();
+  const { formatLocale } = useDeviceFormats();
+  const metric = (value: number, precision?: number) => formatMeasurement(value, formatLocale, precision);
   const [stats, setStats] = useState<PlaybackStatistics>();
   const [error, setError] = useState('');
   useEffect(() => {
-    if (!open) return;
     let active = true;
     let timer: number;
     async function update() {
@@ -60,7 +73,7 @@ export function StatisticsPanel({ read, source, stream }: { read: () => Playback
     }
     void update();
     return () => { active = false; clearTimeout(timer); };
-  }, [open, read]);
+  }, [read]);
   const rows: [string, string | number | undefined][] = stats ? [
     [localText('player:slot'), diagnosticId(stream?.slotId)], [localText('player:mediaSourceId'), diagnosticId(stream?.mediaSourceId)],
     [t('library:quality'), stream?.quality], [localText('player:rendition'), stream?.rendition],
@@ -79,11 +92,8 @@ export function StatisticsPanel({ read, source, stream }: { read: () => Playback
     [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + metric(stats.syncErrorMs, 2) })],
     ...streamMetrics(stats.streamStripStats, formatLocale),
   ] : [];
-  return <>
-    <SettingSwitch label={t('player:statistics')} checked={open} onChange={setOpen} />
-    {open && stage?.current && createPortal(<div className="player-diagnostics playback-stats" aria-label={t('player:statistics')}>
-      {error ? <p role="status">{t('player:stateUnavailable')}</p> : <dl>{rows.filter(([, value]) => value != null && value !== '').map(([name, value]) =>
-        <div key={name}><dt>{name}</dt><dd>{typeof value === 'number' ? metric(value) : value}</dd></div>)}</dl>}
-    </div>, stage.current)}
-  </>;
+  return <div className="player-diagnostics playback-stats" aria-label={t('player:statistics')}>
+    {error ? <p role="status">{t('player:stateUnavailable')}</p> : <dl>{rows.filter(([, value]) => value != null && value !== '').map(([name, value]) =>
+      <div key={name}><dt>{name}</dt><dd>{typeof value === 'number' ? metric(value) : value}</dd></div>)}</dl>}
+  </div>;
 }

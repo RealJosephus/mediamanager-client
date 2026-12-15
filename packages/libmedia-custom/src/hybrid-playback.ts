@@ -9,6 +9,13 @@ interface AudioOutputTimestamp {
   decoderClock?: boolean;
 }
 
+// A remuxed VOD still has its original timeline. WebKit can expose the
+// fragmented MP4's unknown duration as a finite UINT32_MAX milliseconds.
+export function hybridDuration(container: number, element?: number) {
+  if (Number.isFinite(container) && container > 0) return container;
+  return element !== undefined && element > 0 && element < 0xffffffff / 1000 ? element : 0;
+}
+
 // A rapid reversal can leave samples from both earlier positions in the DAC.
 // Bound both sides of the new clock until the first post-seek sample arrives.
 export function seekClock(target: number, started: number, rate = 1) {
@@ -39,7 +46,7 @@ export interface PresentationSample {
 }
 
 type VideoSurface = Pick<HTMLVideoElement, 'requestVideoFrameCallback' | 'cancelVideoFrameCallback' |
-  'playbackRate' | 'paused' | 'seeking' | 'currentTime' | 'buffered'> & {
+  'playbackRate' | 'paused' | 'seeking' | 'currentTime' | 'buffered'> & Partial<Pick<EventTarget, 'addEventListener' | 'removeEventListener'>> & {
     ownerDocument?: { defaultView: { performance: Pick<Performance, 'now'> } | null };
   };
 
@@ -53,7 +60,6 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
   observe?: (sample: PresentationSample) => void) {
   let normalRate = video.playbackRate;
   const timeline = video.ownerDocument?.defaultView?.performance;
-  let syncErrorMs: number | undefined;
   let delay = 0, average = 0, frameOffset = 0, previousDisplay = -Infinity, previousSeek = -Infinity, previousRateChange = -Infinity;
   let active = true;
   let missingClockFrames = 0;
@@ -61,23 +67,46 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
   let highRateFrameDuration = 0;
   let lastPictureTime = NaN, lastPictureCount = NaN, previousResidual = 0, pairedResidual = 0;
   let lastDrift = NaN, growingIntervals = 0;
+  let lastFrame = -Infinity;
   let callback = video.requestVideoFrameCallback(frame);
+  video.addEventListener?.('timeupdate', onTimeUpdate);
+
+  // The element clock can keep advancing while the compositor stops
+  // delivering frames. Reuse its progress events, without a polling loop.
+  function onTimeUpdate() {
+    if (!active || video.paused || video.seeking || !timeline) return;
+    const now = timeline.now();
+    if (now - lastFrame >= 150) adjust(now);
+  }
 
   function frame(now: number, metadata: VideoFrameCallbackMetadata) {
     if (!active) return;
     callback = video.requestVideoFrameCallback(frame);
-    const { expectedDisplayTime, mediaTime } = metadata;
-    const audio = readAudio();
-    if (!audio || video.paused || video.seeking || Math.abs(expectedDisplayTime - audio.performanceTime) > 250) {
-      syncErrorMs = undefined;
-      missingClockFrames++;
+    lastFrame = now;
+    adjust(now, metadata);
+  }
+
+  function adjust(now: number, metadata?: VideoFrameCallbackMetadata) {
+    const inactive = video.paused || video.seeking;
+    const audio = inactive ? null : readAudio();
+    const clockReadTime = timeline?.now() ?? now;
+    const elementTime = video.currentTime;
+    // Some WebKit sessions deliver callbacks with zero PTS and a display
+    // timestamp outside the page's timeline. Use a single live clock pair
+    // instead of treating a missing frame timestamp as a seek back to zero.
+    const useElement = !metadata || !Number.isFinite(metadata.expectedDisplayTime) || !Number.isFinite(metadata.mediaTime)
+      || metadata.expectedDisplayTime < 0 || (metadata.mediaTime === 0 && elementTime > 0.25);
+    const expectedDisplayTime = useElement ? clockReadTime : metadata.expectedDisplayTime;
+    const mediaTime = useElement ? elementTime : metadata.mediaTime;
+    if (!audio || Math.abs(expectedDisplayTime - audio.performanceTime) > 250) {
+      if (observe) missingClockFrames++;
       previousAgreement = 0;
       previousResidual = pairedResidual = 0;
       lastPictureTime = NaN;
       lastDrift = NaN;
       growingIntervals = 0;
       // One unavailable output timestamp should not undo a fine adjustment or restart the phase estimate.
-      if (video.paused || video.seeking || expectedDisplayTime - previousDisplay > 100 || Math.abs(video.playbackRate - normalRate) > 0.03) {
+      if (inactive || expectedDisplayTime - previousDisplay > 100 || Math.abs(video.playbackRate - normalRate) > 0.03) {
         previousDisplay = -Infinity;
         if (video.playbackRate !== normalRate) video.playbackRate = normalRate;
       }
@@ -86,19 +115,16 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     const audioTime = audio.mediaTime + normalRate * (expectedDisplayTime - audio.performanceTime) / 1000;
     const target = audioTime + delay;
     const drift = mediaTime - target;
-    syncErrorMs = drift * 1000;
     const elapsed = Math.max(0, expectedDisplayTime - previousDisplay);
     const previousRate = video.playbackRate;
     // The rendering timestamp can precede this callback's actual media clock read by several refreshes.
-    const clockReadTime = timeline?.now() ?? now;
-    const elementTime = video.currentTime;
     const videoClock = elementTime + previousRate * (expectedDisplayTime - clockReadTime) / 1000;
     const clockDrift = videoClock - target;
     const offset = mediaTime - videoClock;
     // The media clock advances continuously. A repeated or dropped frame changes its presented PTS by whole frames.
     // Track the normal presentation offset slowly so that one late frame cannot accelerate an on-time clock.
     const continuous = Number.isFinite(offset) && Math.abs(offset) < 0.1;
-    const pictures = metadata.presentedFrames - lastPictureCount;
+    const pictures = (metadata?.presentedFrames ?? NaN) - lastPictureCount;
     const pictureDuration = (mediaTime - lastPictureTime) / pictures;
     const agreement = continuous ? sharedDrift(clockDrift, drift) : 0;
     const phaseJump = mediaTime - lastPictureTime - elapsed / 1000;
@@ -116,7 +142,7 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     const pair = sharedDrift(previousResidual, currentResidual);
     const sustained = sharedDrift(pairedResidual, pair);
     previousResidual = currentResidual; pairedResidual = pair;
-    lastPictureTime = mediaTime; lastPictureCount = metadata.presentedFrames;
+    lastPictureTime = mediaTime; lastPictureCount = metadata?.presentedFrames ?? NaN;
     if (crossed) {
       frameOffset = agreement - clockDrift;
       average = agreement;
@@ -182,7 +208,10 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     }
     // Use fine corrections near lock and recover quickly from transport discontinuities.
     const error = Math.abs(controlDrift);
-    const correction = error < 0.002 ? 0 : Math.sign(controlDrift) * Math.min(0.35, 2 * error + 5 * Math.max(0, error - 0.012));
+    // Element-only timing includes Web Audio render-quantum jitter. Avoid
+    // repeatedly resetting the media pipeline for a few milliseconds of noise.
+    const correction = error < (useElement ? 0.006 : 0.002) ? 0
+      : Math.sign(controlDrift) * Math.min(0.35, 2 * error + 5 * Math.max(0, error - 0.012));
     const rate = Math.max(0.25, normalRate - correction);
     const interval = useConfirmed ? 32 : 80;
     const releaseTrim = holdRate && (previousRate - normalRate) * consecutiveDrift > 0;
@@ -190,15 +219,16 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
       video.playbackRate = rate;
       previousRateChange = clockReadTime;
     }
-    observe?.({ videoTime: mediaTime, audioTime, driftMs: syncErrorMs, clockDriftMs: clockDrift * 1000,
+    if (!observe) return;
+    observe({ videoTime: mediaTime, audioTime, driftMs: drift * 1000, clockDriftMs: clockDrift * 1000,
       controlDriftMs: controlDrift * 1000, displayTime: expectedDisplayTime,
-      callbackTime: now, clockReadTime, elementTime, submittedTime: metadata.presentationTime, presentedFrames: metadata.presentedFrames,
-      decodeSeconds: metadata.processingDuration, outputMediaTime: audio.mediaTime,
+      callbackTime: now, clockReadTime, elementTime, submittedTime: metadata?.presentationTime ?? now, presentedFrames: metadata?.presentedFrames ?? 0,
+      decodeSeconds: metadata?.processingDuration, outputMediaTime: audio.mediaTime,
       outputPerformanceTime: audio.performanceTime, playbackRate: previousRate, correctionSeek, missingClockFrames });
     missingClockFrames = 0;
   }
   return {
-    getSyncErrorMs: () => syncErrorMs,
+    getSyncErrorMs: () => Number.isFinite(lastDrift) ? lastDrift * 1000 : undefined,
     setPlaybackRate(rate: number) {
       if (!Number.isFinite(rate) || rate < 0.5 || rate > 4) throw new RangeError('Invalid playback rate');
       video.playbackRate = rate;
@@ -206,7 +236,6 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
       lastPictureTime = lastDrift = NaN;
       previousDisplay = previousRateChange = -Infinity;
       average = frameOffset = previousAgreement = previousResidual = pairedResidual = growingIntervals = highRateFrameDuration = 0;
-      syncErrorMs = undefined;
     },
     setAudioDelay(milliseconds: number) {
       if (!Number.isFinite(milliseconds)) throw new RangeError('Audio delay must be finite');
@@ -216,6 +245,7 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     destroy() {
       if (!active) return;
       active = false;
+      video.removeEventListener?.('timeupdate', onTimeUpdate);
       video.cancelVideoFrameCallback(callback);
       video.playbackRate = normalRate;
     },
@@ -223,6 +253,9 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
 }
 
 interface HybridPlayer<T> extends CompanionPlayer<T> {
+  isSuspended?(): boolean;
+  resume?(): Promise<void>;
+  getPlaybackPaths?(): { videoDecoder?: string; audioDecoder?: string; videoRenderer?: string };
   getVolume?(): number;
   setVolume?(volume: number, force?: boolean): void;
   setPlaybackRate?(rate: number): void;
@@ -340,9 +373,12 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       if (startAtMs !== undefined) await waitForMedia(player.seek(startAtMs), signal);
       return entry;
     }
-    await both(preparedVideo ? Promise.resolve() : waitForMedia(native.load(video, { ...loadOptions, formatOptions: { deferFontAttachments: true } }), signal),
+    async function prepareVideo() {
+      if (!preparedVideo) await waitForMedia(native.load(video, { ...loadOptions, formatOptions: { deferFontAttachments: true } }), signal);
+      if (startAtMs !== undefined) await waitForMedia(native.seek(startAtMs), signal);
+    }
+    await both(prepareVideo(),
       libraryAudio ? Promise.resolve() : loadAudio(audio, loadOptions?.ext).then(entry => { current = entry; }));
-    if (startAtMs !== undefined) await waitForMedia(native.seek(startAtMs), signal);
     const tracks = libraryAudio ? libraryAudio.flatMap(group => group.tracks.map(track => ({ ...track, id: track.index })))
       : current!.session.tracks;
     async function resolveAudio(id: number) {
@@ -369,11 +405,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       void enqueue(updateBuffering).catch(error => container.dispatchEvent(new CustomEvent('playbackerror', { detail: error })));
     }
     let containerDuration = Number(native.getDuration()) / 1000;
-    const duration = () => {
-      const elementDuration = videoHost.querySelector('video')?.duration;
-      return elementDuration !== undefined && Number.isFinite(elementDuration) && elementDuration > 0
-        ? elementDuration : containerDuration;
-    };
+    const duration = () => hybridDuration(containerDuration, videoHost.querySelector('video')?.duration);
     const readAudio = () => {
       if (seeking) return null;
       // The pinned stretch pipeline omits per-span DAC timestamps while changing tempo.
@@ -501,7 +533,14 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       tracks,
       chapters: engineChapters(native.getChapters?.()),
       getVideoStreams: () => native.getStreams(),
+      getPlaybackPaths() {
+        const video = native.getPlaybackPaths?.();
+        return { videoDecoder: video?.videoDecoder, videoRenderer: video?.videoRenderer,
+          audioDecoder: current?.player.getPlaybackPaths?.().audioDecoder };
+      },
       getPcmOutput: () => current && decodedPcmOutput(current.player),
+      isSuspended: () => current?.player.isSuspended?.() ?? false,
+      resume: async () => { await current?.player.resume?.(); },
       getVolume: () => current?.player.getVolume?.(),
       setVolume(volume: number) {
         return enqueue(async () => {
@@ -541,12 +580,26 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
           presentation!.activate();
           try {
             if (videoHost.querySelector('video')?.ended) await seekTracks(0);
-            await both(native.play({ video: true, audio: false, subtitle: preparedVideo?.subtitles ?? false, preferMSE: true }), (async () => {
+            const videoStart = native.play({ video: true, audio: false, subtitle: preparedVideo?.subtitles ?? false, preferMSE: true });
+            const startAudio = async () => {
               const alreadyStarted = entry.player.getSelectedAudioStreamId() !== -1;
               await entry.session.select(streamId);
               if (alreadyStarted && !audioHeld) await entry.player.play();
-            })());
-            if (!sync) attachVideo();
+            };
+            // A stalled MSE open must not leave the independent soundtrack
+            // running alone. Keep both demuxers prepared in parallel.
+            if (!sync) {
+              const opening = AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]);
+              await waitForMedia(videoStart, opening);
+              attachVideo();
+              const video = surface!;
+              await waitForVideoPicture(video, opening);
+              // Keep the first picture still while the audio decoder warms up.
+              video.pause();
+              await startAudio();
+              opening.throwIfAborted();
+              await waitForMedia(video.play(), opening);
+            } else await both(videoStart, startAudio());
             playing = true;
             await updateBuffering();
             selectedId = id;

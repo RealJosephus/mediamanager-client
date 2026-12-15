@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { seekClock, synchronizeHybridVideo, type PresentationSample } from '../../packages/libmedia-custom/src/hybrid-playback.ts';
+import { hybridDuration, seekClock, synchronizeHybridVideo, type PresentationSample } from '../../packages/libmedia-custom/src/hybrid-playback.ts';
+
+test('hybrid playback uses the original duration when the remuxed element reports an open timeline', () => {
+  for (const reported of [NaN, Infinity, undefined, 0xffffffff / 1000, 0, 4]) {
+    assert.equal(hybridDuration(1500.25, reported), 1500.25);
+  }
+  assert.equal(hybridDuration(0, 0xffffffff / 1000), 0);
+  assert.equal(hybridDuration(0, 32.25), 32.25);
+});
 
 test('a reversed seek rejects queued audio on both sides of the new clock', () => {
   const forward = seekClock(12, 1000);
@@ -79,6 +87,77 @@ test('uses display and DAC timestamps, handles signed delays and releases the vi
   sync.destroy();
   sync.destroy();
   assert.equal(next, undefined);
+});
+
+test('missing video timestamps use the current element clock and still correct late PCM after a seek', () => {
+  let next: VideoFrameRequestCallback | undefined, readTime = 12400000, audioTime = 14.9;
+  const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 15,
+    ownerDocument: { defaultView: { performance: { now: () => readTime } } },
+    buffered: { length: 1, start: () => 0, end: () => 100 },
+    requestVideoFrameCallback(cb: VideoFrameRequestCallback) { next = cb; return 1; }, cancelVideoFrameCallback() {} };
+  const sync = synchronizeHybridVideo(video, () => ({ performanceTime: readTime, mediaTime: audioTime }));
+  const frame = () => next!(readTime - 10, { expectedDisplayTime: -12400000, mediaTime: 0, presentedFrames: 0 } as VideoFrameCallbackMetadata);
+  frame();
+  assert.ok(Math.abs(sync.getSyncErrorMs()! - 100) < 0.01);
+  assert.ok(video.playbackRate < 1);
+  video.seeking = true;
+  frame();
+  assert.equal(sync.getSyncErrorMs(), undefined);
+  video.seeking = false;
+  readTime += 500;
+  video.currentTime = 70;
+  audioTime = 69.65;
+  frame();
+  assert.equal(video.currentTime, audioTime);
+  readTime += 100;
+  video.currentTime = audioTime = 69.75;
+  frame();
+  assert.equal(sync.getSyncErrorMs(), 0);
+  sync.destroy();
+});
+
+test('element clock jitter does not change tempo and missing video callbacks cannot freeze sync', () => {
+  const events = new EventTarget();
+  let next: VideoFrameRequestCallback | undefined, now = 1000, reads = 0, rate = 1, writes = 0;
+  const video = Object.assign(events, {
+    paused: false, seeking: false, currentTime: 1,
+    ownerDocument: { defaultView: { performance: { now: () => now } } },
+    buffered: { length: 1, start: () => 0, end: () => 10 },
+    requestVideoFrameCallback(cb: VideoFrameRequestCallback) { next = cb; return 1; }, cancelVideoFrameCallback() {},
+    playbackRate: 1,
+  });
+  Object.defineProperty(video, 'playbackRate', { get: () => rate, set: value => { writes++; rate = value; } });
+  const sync = synchronizeHybridVideo(video, () => {
+    reads++;
+    return { performanceTime: now, mediaTime: now / 1000 };
+  });
+  for (let i = 0; i < 120; i++) {
+    now += 1000 / 60;
+    video.currentTime = (now + 3 + 2 * Math.sin(i / 6)) / 1000;
+    next!(now, { expectedDisplayTime: -10000, mediaTime: 0 } as VideoFrameCallbackMetadata);
+    events.dispatchEvent(new Event('timeupdate'));
+  }
+  assert.equal(writes, 0);
+  assert.equal(reads, 120);
+  for (let i = 0; i < 10; i++) assert.ok(Number.isFinite(sync.getSyncErrorMs()));
+  assert.equal(reads, 120);
+  now += 250;
+  video.currentTime = now / 1000 + .045;
+  events.dispatchEvent(new Event('timeupdate'));
+  assert.equal(reads, 121);
+  assert.ok(rate < 1);
+  for (const state of ['paused', 'seeking'] as const) {
+    video[state] = true;
+    next!(now, { expectedDisplayTime: now, mediaTime: video.currentTime } as VideoFrameCallbackMetadata);
+    assert.equal(sync.getSyncErrorMs(), undefined);
+    assert.equal(reads, 121);
+    video[state] = false;
+  }
+  sync.destroy();
+  now += 500;
+  events.dispatchEvent(new Event('timeupdate'));
+  assert.equal(reads, 121);
+  assert.equal(rate, 1);
 });
 
 test('never seeks the media element into an evicted range during drift correction', () => {
