@@ -4,14 +4,26 @@ import { isIconName } from '@mediamanager/design-tokens';
 import { workspaceIconIds, type WorkspaceAction, type WorkspaceChrome, type WorkspaceForm,
   type WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { FolioAppIcon, FolioSymbol } from './brand';
+import { FolioSymbol } from './brand';
 import { Icon } from './icon';
+import { ChoiceMenu } from './selection-controls';
 import { Modal, useModal, usePullDown } from './modal';
 import { visibleHeight } from './window-appearance';
 import { anchorPanel } from './anchored-panel';
 import './workspace-chrome.css';
 
 export type Execute = (action: WorkspaceAction, data?: Record<string, string>) => void | Promise<boolean>;
+
+// Bundled provider marks from Mozilla's search-config-icons. Never fetch favicons for typed addresses.
+const searchIcons = new Map([
+  ['DuckDuckGo', new URL('./search-icons/ddg.svg', import.meta.url).href],
+  ['Google', new URL('./search-icons/google.ico', import.meta.url).href],
+  ['Bing', new URL('./search-icons/bing.ico', import.meta.url).href],
+]);
+function engineIcon(engine: string) {
+  const src = searchIcons.get(engine);
+  return src ? <img alt="" width={20} height={20} src={src} draggable={false} /> : <Icon name="search" size={18} />;
+}
 
 function Action({ item, run, text, label, trigger, expanded }: {
   item: WorkspaceAction; run: Execute; text?: boolean; label?: string; trigger?: RefObject<HTMLButtonElement | null>; expanded?: boolean;
@@ -24,7 +36,7 @@ function Action({ item, run, text, label, trigger, expanded }: {
     data-emphasis={item.emphasis || undefined} data-danger={item.danger || undefined} aria-description={item.disabledReason} data-symbol={icon}
     role={toggle ? item.input : undefined} aria-checked={toggle ? item.pressed : undefined}
     aria-pressed={!toggle ? item.pressed : undefined} disabled={item.disabled} onClick={() => void run(item)}>
-    {icon && <Icon name={icon} />}
+    {icon && (icon !== 'tabs' || item.badge === undefined) && <Icon name={icon} />}
     {item.badge !== undefined && <span className="space-badge" aria-hidden="true">{item.badge}</span>}
     {(text || !icon) && <span>{name}</span>}
     {text && item.input === 'switch' && <span className="switch-track" aria-hidden="true" />}
@@ -77,7 +89,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
   }, [suspended, anchor]);
   return <dialog ref={ref} aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
     aria-modal="true" className="space-sheet"
-    {...gesture} onClickCapture={event => {
+    {...(hideHeader ? {} : gesture)} data-address-editor={hideHeader || undefined} onClickCapture={event => {
       if (guard && dirty.current && (event.target as Element).closest('[data-dismiss]')) {
         event.preventDefault(); event.stopPropagation(); ask(true);
       }
@@ -88,7 +100,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
       const rect = event.currentTarget.getBoundingClientRect();
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
     }}>
-    <div className="choice-handle" data-handle="" aria-hidden="true" />
+    {!hideHeader && <div className="choice-handle" data-handle="" aria-hidden="true" />}
     {!hideHeader && <header data-handle>
       <h2 id={id}>{title}</h2>
       {guard && <button onClick={dismiss}>{localText('common:cancel')}</button>}
@@ -108,24 +120,42 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
   const input = useRef<HTMLInputElement>(null), list = useId();
   const [highlight, setHighlight] = useState<string>();
   const [value, set] = useState(meta?.fullUrl ?? field.value ?? '');
-  const [folder, selectFolder] = useState(''), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
+  const [folder, selectFolder] = useState(''), [busy, setBusy] = useState(false);
   const query = value.trim().toLocaleLowerCase();
   const folders = [...new Set(snapshot.bookmarks.map(row => row.folder).filter((value): value is string => !!value))].sort();
   const matches = (entry: { title: string; url: string }) => !query ||
     (entry.title + ' ' + entry.url).toLocaleLowerCase().includes(query);
   const bookmarks = snapshot.bookmarks.filter(row => (!folder || folder === row.folder) && matches(row));
-  const history = folder ? [] : snapshot.history.filter(matches);
+  const seen = new Set(bookmarks.map(row => row.url));
+  const history = folder ? [] : snapshot.history.filter(row => {
+    if (seen.has(row.url) || !matches(row)) return false;
+    seen.add(row.url);
+    return true;
+  });
   const results = [...bookmarks, ...history];
   const active = highlight === undefined ? -1 : results.findIndex(row => row.id === highlight);
   const label = meta ? localText('workspace:address') : field.label;
+  const shortcuts = chrome.activeSheet === 'new' && !query ? snapshot.controls?.panel?.actions.filter(item => item.icon) : undefined;
   useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, []);
   useLayoutEffect(() => {
     if (active >= 0) document.getElementById(list + '-' + active)?.scrollIntoView({ block: 'nearest' });
   }, [active, list]);
   const replace = (text: string) => {
     if (input.current) input.current.value = text;
-    set(text); setFailed(false); setHighlight(undefined);
+    set(text); setHighlight(undefined);
   };
+  function chooseEngine(name: string) {
+    const item = meta?.engines.find(action => action.label === name);
+    if (!item || item.disabled) return;
+    const field = input.current;
+    const start = field?.selectionStart, end = field?.selectionEnd;
+    if (!item.pressed) void run(item);
+    requestAnimationFrame(() => {
+      if (!field?.isConnected) return;
+      field.focus({ preventScroll: true });
+      if (start != null && end != null) field.setSelectionRange(start, end);
+    });
+  }
   async function submit(text: string) {
     if (busy || !text.trim()) return;
     setBusy(true);
@@ -139,8 +169,15 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
       event.preventDefault();
       void submit(results[active]?.url ?? String(new FormData(event.currentTarget).get(field.name) ?? ''));
     }} autoComplete="off">
-      <input ref={input} name={field.name} autoFocus inputMode={matchMedia('(pointer: coarse)').matches ? meta ? 'url' : 'search' : undefined} type="text" enterKeyHint="go" dir={meta ? 'ltr' : 'auto'}
-        defaultValue={meta?.fullUrl ?? field.value ?? ''} aria-label={label} placeholder={label} disabled={busy} data-address={!!meta}
+      {chrome.activeSheet !== 'new' && !inline && <button className="address-back" type="button" onClick={done}
+        aria-label={localText('library:guideBack')}><Icon name="back" /></button>}
+      <div className="address-field">
+      {meta?.engines.length ? <ChoiceMenu className="address-engine" hideLabel iconOnly label={localText('workspace:engine')}
+        value={meta.searchEngine} renderIcon={engineIcon} disabled={busy}
+        choices={meta.engines.map(item => ({ label: item.label, value: item.label, disabled: item.disabled }))}
+        onChange={chooseEngine} /> : <Icon name="search" size={18} />}
+      <input ref={input} name={field.name} autoFocus inputMode={matchMedia('(pointer: coarse)').matches ? meta ? 'url' : 'search' : undefined} type="text" enterKeyHint={meta ? 'go' : 'search'} dir={meta ? 'ltr' : 'auto'}
+        defaultValue={meta?.fullUrl ?? field.value ?? ''} aria-label={label} placeholder={localText(meta ? 'workspace:addressHint' : 'workspace:siteSearch')} disabled={busy} data-address={!!meta}
         autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} required
         aria-controls={results.length ? list : undefined} aria-autocomplete="list"
         aria-activedescendant={active >= 0 ? list + '-' + active : undefined}
@@ -154,30 +191,19 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
           const next = event.key === 'ArrowDown' ? active + 1 : active < 0 ? results.length - 1 : active - 1;
           setHighlight(results[next]?.id);
         }}
-        onInput={event => { set(event.currentTarget.value); setFailed(false); setHighlight(undefined); }} />
-      {value && <button className="address-clear" type="button" aria-label={localText('catalog:clear')}
+        onInput={event => { set(event.currentTarget.value); setHighlight(undefined); }} />
+      {value && <button className="address-clear" type="button" disabled={busy} aria-label={localText('catalog:clear')}
         onClick={() => { replace(''); input.current?.focus(); }}><Icon name="close" size={18} /></button>}
-      <button className="workspace-submit" aria-label={form.submit.label} title={form.submit.label} type="submit" disabled={busy}>
-        <Icon name="forward" size={19} /></button>
+      {!!value.trim() && (!meta || value !== meta.fullUrl || active >= 0) && <button className="workspace-submit" aria-label={form.submit.label} title={form.submit.label} type="submit" disabled={busy}>
+        <Icon name="forward" size={19} /></button>}
+      </div>
     </form>
-    <div className="address-suggestions">
+    {meta && <span className="sr-only" role="status">{localText('workspace:searchWith', { engine: meta.searchEngine })}</span>}
+    {!!shortcuts?.length && <div className="address-shortcuts">
+      {shortcuts.map(item => <Action key={item.icon} item={item} run={run} text />)}
+    </div>}
+    {(!!error || !!folders.length || !!results.length) && <div className="address-suggestions">
     {error && <p role="alert">{error}</p>}
-    <div className="address-options">
-      {meta && <>
-        <span className="sr-only" role="status">{localText('workspace:searchWith', { engine: meta.searchEngine })}</span>
-        <div role="radiogroup" aria-label={localText('workspace:engine')} className="space-options">
-          {meta.engines.map(action => <Action key={action.label} item={action} text run={run} />)}
-        </div>
-      </>}
-      <button type="button" disabled={busy} onClick={async () => {
-        try {
-          const text = await navigator.clipboard.readText();
-          if (!input.current) return;
-          replace(text); await submit(text);
-        } catch { setFailed(true); }
-      }}>{localText('workspace:pasteGo')}</button>
-    </div>
-    {failed && <p role="alert">{localText('workspace:clipboard')}</p>}
     {folders.length > 0 && <div className="space-options" aria-label={localText('workspace:folders')}>
       {['', ...folders].map(name => <button key={name} aria-pressed={folder === name}
         onClick={() => { setHighlight(undefined); selectFolder(name); }}>{name || localText('workspace:allFolders')}</button>)}
@@ -191,7 +217,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
         </button>)}
       </div> : null)}
     </div>}
-    </div>
+    </div>}
   </div>;
 }
 
@@ -426,7 +452,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       data-start={start || undefined} aria-hidden={start && !!tabs || undefined} data-loading={!!page?.loading}>
       {!mobile && !tabs && openHome}
       {start && !tabs && mobile && openHome}
-      {start && <span className="space-new-title">{chrome.title}</span>}
+      {start && !tabs && <span className="space-new-title">{ui.panel?.title}</span>}
       {!start && primary.filter(item => item !== tabButton && item.icon !== 'shader').map((item, index) =>
         mobile && item.icon === 'back' && item.disabled && !chrome.back ? <span key={index}>{openHome}</span> :
           <Action key={index} item={item.icon === 'back' && item.disabled && chrome.back ?
@@ -462,7 +488,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       {(!start || !tabs) && overflow}
     </div>
     {chrome.findBar?.open && ui.tools && <FindBar chrome={chrome} form={ui.tools} run={run} key={ui.tools.key} />}
-    {start ? <div className="space-start"><h1><FolioAppIcon size={44} />{ui.panel?.title}</h1>{editor}</div> :
+    {start ? <div className="space-start"><h1 className="sr-only">{ui.panel?.title}</h1>{editor}</div> :
       recovery ? <div className="space-start recovery"><h2>{ui.panel?.title}</h2>{panelBody}</div> :
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}
     {overlay === 'address' && !start && <Sheet hideHeader title={meta ? localText('workspace:addressSearch') : chrome.title} close={() => show(undefined)}

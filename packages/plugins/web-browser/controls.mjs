@@ -139,7 +139,9 @@ export function controls(state, ui) {
   switch (panel) {
     case 'new':
       title = profile.ephemeral ? tr('Private tab') : tr('New tab');
-      for (const name of ui.engines) actions.push(button('searchEngine', name, { name }, { pressed: name === ui.search }));
+      actions.push({ ...section('bookmarks', tr('Bookmarks')), icon: 'bookmark' },
+        { ...section('history', tr('History')), icon: 'history' },
+        { ...section('downloads', tr('Downloads')), icon: 'download' });
       for (const row of bookmarks.slice(0, 10)) rows.push({ key: row.id, title: row.title, detail: row.url, actions: [open(row.url)] });
       empty = tr('Search with {engine} or enter a web address above.', { engine: ui.search });
       break;

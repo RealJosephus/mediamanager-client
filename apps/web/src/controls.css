@@ -65,7 +65,7 @@
    extends vertically, so add its inset to the outer vertical radius only.
    The two radii at the painted edge are then equal at every input density. */
 :where(.primary, .secondary, .choice-trigger, .choice-panel footer button,
-  .scope-chips > button, .detail-term, .address-options button, .delay-stepper input) {
+  .scope-chips > button, .detail-term, .delay-stepper input) {
   --face-edge: var(--control-edge);
   min-height: var(--control-height);
   padding: var(--mm-space-xs) var(--control-padding);

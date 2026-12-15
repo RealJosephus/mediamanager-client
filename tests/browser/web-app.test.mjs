@@ -3018,6 +3018,23 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.getByRole('dialog', { name: 'Spaces' }).getByRole('button', { name: 'Browser', exact: true }).click();
   const address = page.getByRole('textbox', { name: 'Search or enter an address' });
   await address.waitFor();
+  assert.equal(await page.locator('.space-start .workspace-submit').count(), 0);
+  assert.equal(await page.locator('.space-start h1 svg, .address-options').count(), 0);
+  const engine = name => button('Search engine ' + name);
+  const newTabEngine = engine('DuckDuckGo');
+  await newTabEngine.locator('img').evaluate(image => image.decode());
+  assert.ok(await newTabEngine.evaluate(button => !!button.closest('.address-field')?.querySelector('input')));
+  await address.fill('live concert');
+  await address.evaluate(input => input.setSelectionRange(2, 4));
+  await newTabEngine.click();
+  const engines = page.getByRole('listbox', { name: 'Search engine' });
+  assert.deepEqual(await engines.getByRole('option').allInnerTexts(), ['DuckDuckGo', 'Google', 'Bing']);
+  await engines.locator('img').evaluateAll(images => Promise.all(images.map(image => image.decode())));
+  await engines.getByRole('option', { name: 'Google' }).click();
+  await engine('Google').waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches('.address-field input'));
+  assert.deepEqual(await address.evaluate(input => [input.value, input.selectionStart, input.selectionEnd]), ['live concert', 2, 4]);
+  assert.equal(await page.evaluate(() => window.operations.some(call => call.operation === 'open')), false);
   assert.equal(await page.locator('.space-start .workspace-submit').evaluate(button =>
     getComputedStyle(button).backgroundColor), 'rgb(255, 255, 255)');
   assert.equal(await button('Edit address').count(), 0);
@@ -3052,8 +3069,9 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await omnibox.getByRole('alert').waitFor();
   assert.equal(await omnibox.getByRole('alert').innerText(), 'Use an HTTP or HTTPS address without credentials');
   await button('Clear').click();
-  await omnibox.getByRole('radio', { name: 'Bing' }).click();
-  await omnibox.getByRole('radio', { name: 'Bing', checked: true }).waitFor();
+  await engine('Google').click();
+  await engines.getByRole('option', { name: 'Bing' }).click();
+  await engine('Bing').waitFor();
   assert.equal(await omnibox.getByRole('status').textContent(), 'Search with Bing');
   assert.equal(await omnibox.getByRole('heading', { name: 'Address and search' }).count(), 0);
   await omnibox.getByText('The current page').first().waitFor();
@@ -3083,6 +3101,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+t');
   await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
+  await engine('Bing').waitFor();
   const switcherButton = await button('Tabs (2)').boundingBox();
   await button('Tabs (2)').click();
   const switcher = page.getByRole('dialog', { name: 'Open tabs' });

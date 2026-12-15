@@ -60,6 +60,8 @@ interface MenuProps<T extends Value> {
   hideLabel?: boolean;
   inlineLabel?: string;
   triggerIcon?: IconName;
+  renderIcon?(value: T): ReactNode;
+  iconOnly?: boolean;
   placeholder?: string;
   className?: string;
   choices: readonly ChoiceOption<T>[];
@@ -102,7 +104,7 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
     {props.shortLabel && !hideLabel && <span aria-hidden="true">{props.shortLabel}</span>}
     <span className={hideLabel || props.shortLabel ? 'sr-only' : undefined} id={id + '-label'}>{label}</span>
     <button ref={trigger} type="button" className="choice-trigger" aria-haspopup="listbox" aria-expanded={!!opening}
-      aria-description={props.description} title={hideLabel && triggerIcon ? [label, summary].filter(Boolean).join(' · ') : undefined}
+      aria-description={props.description} title={hideLabel && (triggerIcon || props.iconOnly) ? [label, summary].filter(Boolean).join(' · ') : undefined}
       aria-controls={opening ? id : undefined} aria-labelledby={id + '-label ' + id + '-value'}
       aria-disabled={unavailable || undefined} tabIndex={unavailable ? -1 : 0} disabled={!choices.length}
       onPointerDown={event => { pointer.current = event.pointerType; }}
@@ -113,8 +115,9 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
         }
       }}>
       {triggerIcon && <TriggerIcon name={triggerIcon} size={15} />}
+      {!props.multiple && props.value !== undefined && props.renderIcon?.(props.value)}
       {props.inlineLabel && <span className="choice-kind" aria-hidden="true">{props.inlineLabel}</span>}
-      <span id={id + '-value'} dir="auto">{summary || placeholder || t('common:choose')}</span>
+      <span id={id + '-value'} className={props.iconOnly ? 'sr-only' : undefined} dir="auto">{summary || placeholder || t('common:choose')}</span>
       <Icon name={props.inlineLabel ? 'chevron-right' : 'down'} size={16} />
     </button>
     {opening && !unavailable && <ChoicePanel id={id} source={props} trigger={trigger} opening={opening}
@@ -256,6 +259,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
             <span className="choice-option-lead">
               {item.badge && <bdi dir="ltr" className="source-number" aria-hidden="true">{item.badge}</bdi>}
               {item.icon && <Icon name={item.icon} size={16} />}
+              {source.renderIcon?.(item.value)}
               <span className="choice-option-main">
                 <span dir="auto">{item.label}</span>
                 {item.subtitle && <small className="choice-option-sub" dir="auto">{item.subtitle}</small>}

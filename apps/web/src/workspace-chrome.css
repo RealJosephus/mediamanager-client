@@ -3,11 +3,11 @@
 }
 .space-bar, .browser-tab-bar, .workspace .space-find { height: var(--mm-bar-top, 48px); padding: 0 8px; background: var(--mm-canvas); }
 .workspace .space-bar { position: relative; gap: 4px; border-bottom: 1px solid var(--mm-hairline); }
-.workspace .space-bar button, .workspace .space-find button, .workspace .browser-tab-bar button, .space-sheet > header button {
+.workspace .space-bar button:not(:where(.address-editor *)), .workspace .space-find button, .workspace .browser-tab-bar button, .space-sheet > header button {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   background: transparent; padding: 0; width: 38px; height: 38px; min-height: 0; border-radius: 9999px; color: var(--color-ink);
 }
-.workspace .space-bar button:hover:enabled, .workspace .browser-tab-bar button:hover:enabled, .workspace .space-find button:hover:enabled {
+.workspace .space-bar button:hover:enabled:not(:where(.address-editor *)), .workspace .browser-tab-bar button:hover:enabled, .workspace .space-find button:hover:enabled {
   background: var(--mm-surface-3);
 }
 .workspace .space-home--capsule { width: 171px; flex: none; margin-inline-end: 2px; }
@@ -42,6 +42,11 @@
 .space-badge {
   position: absolute; top: 2px; inset-inline-end: 2px; font-size: 11px; line-height: 16px; height: 16px;
   padding-inline: 4px; background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); border-radius: 8px; font-variant-numeric: tabular-nums;
+}
+.space-action[data-symbol=tabs] .space-badge {
+  position: static; display: grid; place-items: center; min-width: 20px; height: 20px; padding-inline: 2px;
+  font-size: 11px; line-height: 1; font-weight: 650; color: inherit; background: none;
+  border: 1.6px solid currentColor; border-radius: 5px;
 }
 @keyframes space-loading { from { opacity: .38; transform: scaleX(.24); } to { opacity: 1; transform: scaleX(.95); } }
 :where(html:not([data-reduced-motion])) .space-bar[data-loading=true]::after { transform-origin: left center; animation: space-loading 1.2s ease-in-out infinite alternate; }
@@ -85,45 +90,73 @@
 .workspace .space-find input { margin-inline: 6px; height: 32px; border-radius: 9999px; background: var(--mm-surface-2); border: 1px solid var(--mm-hairline); }
 .space-find [role=status] { font-variant-numeric: tabular-nums; color: var(--mm-ink-secondary); font-size: 12.5px; }
 .space-find button:first-of-type svg { transform: rotate(180deg); }
-.workspace .space-start { min-height: 0; flex: 1; overflow-y: auto; padding: 24px 20px; background: var(--mm-canvas); }
-.workspace .space-start > h1 {
-  display: flex; align-items: center; gap: 14px; font-size: 22px; line-height: 1.25;
-  letter-spacing: -.025em; margin: clamp(0px, 12dvh - 48px, 100px) auto 22px; max-width: 720px;
+.workspace .space-start {
+  min-height: 0; flex: 1; overflow-y: auto; padding: clamp(24px, 14dvh, 156px) 20px 24px; background: var(--mm-canvas);
 }
-.workspace .space-start .address-editor { max-width: 720px; }
-.workspace .space-start .address-editor form { background: var(--mm-canvas); }
-.workspace .space-start .address-editor input { height: var(--tap-target); }
+.workspace .space-start .address-editor { max-width: 680px; }
+.address-shortcuts { display: flex; justify-content: center; gap: 4px; margin-block: 18px; }
+.workspace .address-shortcuts .space-action {
+  display: flex; flex: 0 1 124px; flex-direction: column; align-items: center; min-width: 0; gap: 9px;
+  padding: 8px 2px; border-radius: var(--mm-radius-md); font-size: 13px; font-weight: 500;
+  white-space: normal; overflow-wrap: anywhere; color: var(--mm-ink-secondary); background: transparent;
+}
+.workspace .address-shortcuts .space-action svg {
+  width: 44px; height: 44px; padding: 12px; color: var(--mm-ink); background: var(--mm-surface-2); border-radius: 50%;
+}
+.workspace .address-shortcuts .space-action:is(:hover:enabled, :focus-visible, [data-gamepad] :focus) { color: var(--mm-ink); }
+.workspace .address-shortcuts .space-action:is(:focus-visible, [data-gamepad] :focus) { outline-color: transparent; }
+.workspace .address-shortcuts .space-action:is(:focus-visible, [data-gamepad] :focus) svg {
+  background-color: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg);
+}
 @media (max-width: 639px), (max-height: 500px) {
-  .workspace .space-start > h1 { margin-top: 0; font-size: 20px; }
-  .workspace .space-start { padding-inline: 16px; }
+  .workspace .space-start { padding: 16px; }
 }
 .workspace .space-start.recovery { padding: clamp(24px, 10vw, 104px) max(16px, (100% - 460px) / 2); }
 .workspace .space-start.recovery p { line-height: 1.55; }
 .workspace .address-editor { max-width: 820px; min-width: 0; margin-inline: auto; }
-.workspace .address-editor form { flex-wrap: nowrap; margin: 0; padding-block-end: var(--mm-space-sm); position: sticky; inset-block-start: 0; background: inherit; z-index: 1; }
-.workspace .address-editor input { height: 42px; padding-inline: 14px; font-size: 16px; border-radius: 9999px; background: var(--mm-surface-2); border: 1px solid var(--mm-hairline); }
-.workspace .address-editor button, .workspace .space-sheet button { min-height: var(--control-height); min-width: var(--tap-target); white-space: normal; }
-.address-editor form button, .space-options button, .space-sheet button, .address-options {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px; overflow-wrap: anywhere;
+.workspace .address-editor form {
+  flex-wrap: nowrap; margin: 0; padding-block: 4px; position: sticky; inset-block-start: 0; z-index: 1;
+  background: var(--mm-canvas);
+}
+.workspace .address-field {
+  --field-size: 46px; display: flex; align-items: center; flex: 1; min-width: 0; height: var(--field-size);
+  border-radius: 9999px; background: var(--mm-surface-2); box-shadow: inset 0 0 0 1px var(--mm-hairline);
+}
+.workspace .address-field:has(input:focus) { box-shadow: inset 0 0 0 1.5px var(--mm-outline-subtle); }
+.workspace .address-field > .icon { flex: none; margin-inline: 14px 8px; color: var(--mm-ink-secondary); }
+.workspace .address-field input {
+  height: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; font-size: 16px;
+}
+.workspace .address-field input:last-child { padding-inline-end: 14px; }
+.workspace .address-field input::placeholder { text-overflow: ellipsis; }
+.workspace .space-sheet button { min-height: var(--control-height); min-width: var(--tap-target); white-space: normal; }
+.workspace .address-engine { flex: none; }
+.workspace .address-engine .choice-trigger {
+  height: var(--field-size); min-height: 0; min-width: 0; gap: 2px; padding: 0; padding-inline: 12px 6px;
+  border-radius: 999px; background: transparent; border: 3px solid transparent; background-clip: padding-box; color: var(--mm-ink-secondary);
+}
+.address-engine .choice-trigger .icon { width: 14px; }
+.address-engine img { display: block; flex: none; }
+.workspace .address-editor :is(.address-clear, .workspace-submit, .address-back) {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: 0; min-width: 0;
+  width: 44px; height: 44px; padding: 0; border: 5px solid transparent; border-radius: 50%; background: transparent;
+  background-clip: padding-box; color: var(--mm-ink-secondary);
 }
 .workspace .address-editor .workspace-submit {
-  width: 44px; height: 44px; padding: 0; border-radius: 50%; color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg);
+  color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); margin-inline-end: 1px;
 }
-.workspace .address-editor .workspace-submit:hover { background: var(--mm-btn-primary-hover); }
-.workspace .address-editor .address-clear { width: 44px; padding: 0; border-radius: 50%; margin-inline-start: -50px; }
-.workspace .address-editor input { padding-inline: 16px 46px; }
-.workspace .address-editor .address-options {
-  display: flex; justify-content: space-between; gap: var(--mm-space-sm); flex-wrap: wrap; font-size: 13px;
+.workspace .address-editor .workspace-submit:hover { background-color: var(--mm-btn-primary-hover); }
+.workspace .address-editor .workspace-submit:focus-visible { outline-offset: -9px; outline-color: currentColor; }
+.workspace .address-editor :is(.choice-trigger, .address-clear, .address-back):is(:hover:enabled, [aria-expanded=true]) { background-color: var(--mm-surface-3); }
+.workspace .address-editor :is(.choice-trigger, .address-clear, .address-back):enabled:is(:focus-visible, [data-gamepad] :focus) {
+  color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); outline: 2px solid transparent; outline-offset: -2px;
 }
-.workspace .address-editor .address-options .space-options { margin: 0; gap: var(--mm-space-xs); }
-.workspace .address-editor .space-options button, .workspace .address-editor .address-options > button {
-  padding-inline: var(--mm-space-md);
-}
-.workspace .address-editor .address-options > button { background: transparent; padding-inline: 0; margin-inline-start: auto; }
-.workspace .address-editor .address-options > button:hover { text-decoration: underline; }
 .workspace .address-matches button > span { min-width: 0; }
-.workspace .address-matches button[aria-selected=true] { background: var(--mm-surface-3); }
-.workspace .address-editor .address-matches button { border-radius: 10px; padding: 10px 12px; }
+.workspace .address-editor .address-matches button { border-radius: var(--control-radius); padding: 9px 12px; text-align: start; }
+.workspace .address-editor .address-matches button:is([aria-selected=true], :focus-visible, [data-gamepad] :focus) {
+  color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); outline: 2px solid transparent; outline-offset: -2px;
+}
+.address-matches button:is([aria-selected=true], :focus-visible, [data-gamepad] :focus) small { color: inherit; }
 @media (max-width: 639px), (pointer: coarse) {
   .workspace .address-editor .space-options button { padding-inline: var(--mm-space-sm); font-size: 13px; }
   .workspace .space-find { padding-inline: 6px; }
@@ -132,7 +165,6 @@
   .space-find [role=status] { max-width: 24vw; line-height: 1.15; font-size: 12px; }
   .workspace .space-find button { width: 44px; height: 44px; }
 }
-.workspace .address-editor form button[type=button] { background: transparent; }
 .workspace .address-matches { margin-block-start: var(--panel-padding); }
 .workspace .address-matches button {
   display: flex; align-items: center; justify-content: start; text-align: start; gap: 14px;
@@ -154,11 +186,14 @@
 .workspace .space-sheet[data-anchored]::backdrop { background: transparent; }
 .workspace .address-editor.inline { position: relative; z-index: 3; flex: 1; max-width: none; margin: 0; }
 .workspace .address-editor.inline form { padding: 0; background: transparent; align-items: center; }
-.workspace .address-editor.inline .workspace-submit { min-height: 32px; min-width: 32px; width: 32px; height: 32px; }
-.workspace .address-editor.inline .address-clear { min-height: 32px; min-width: 32px; width: 32px; height: 32px; margin-inline-start: -42px; }
-.workspace .address-editor.inline .address-suggestions button { min-width: 0; }
+.workspace .address-editor.inline .address-field { --field-size: 34px; }
+.workspace .address-editor.inline :is(.workspace-submit, .address-clear) { width: 32px; height: 32px; border-width: 3px; }
+.workspace .address-editor.inline .address-engine .choice-trigger { padding-inline: 7px 4px; }
+.workspace .address-editor.inline .address-engine .choice-trigger img { width: 17px; height: 17px; }
 .workspace .address-editor.inline .address-suggestions { max-height: min(500px, calc(var(--visible-height, 100dvh) - 116px)); }
-.workspace .address-editor.inline input { height: 34px; border-radius: 9999px; background: var(--mm-surface-2); border: 1px solid var(--mm-outline-subtle); font-size: 13.5px; }
+.workspace .address-editor.inline input { font-size: 13.5px; }
+.workspace .address-editor.inline .address-matches:first-child { margin-block-start: 0; }
+.workspace .address-editor.inline:has(.choice-panel[open]) .address-suggestions { visibility: hidden; }
 .workspace .address-editor.inline .address-suggestions { position: absolute; inset: calc(100% + 8px) 0 auto; padding: 14px;
   background: var(--mm-surface-modal); border: 1px solid var(--mm-hairline); border-radius: 16px; box-shadow: var(--mm-shadow-elevated); overflow: auto; overscroll-behavior: contain; }
 .workspace .address-suggestions button { width: auto; gap: 8px; padding-inline: 10px; }
@@ -220,7 +255,7 @@
 }
 @media (max-width: 639px) {
   .workspace .space-bar { padding: 0 4px; }
-  .workspace .space-bar button:not(.address-capsule) { width: 44px; height: 44px; }
+  .workspace .space-bar button:not(.address-capsule, :where(.address-editor *)) { width: 44px; height: 44px; }
   .workspace .space-bar button.address-capsule::after { content: ''; position: absolute; inset: -6px 0; }
   .workspace .space-bar[data-mode=site-workspace] { height: 48px; }
   .space-bar[data-loading=true]::after { inset-block: 0 auto; }
@@ -229,8 +264,19 @@
 }
 @media (max-width: 360px) {
   .workspace .space-find > svg { display: none; }
-  .workspace .space-find { padding-inline: 0; }
 }
+.workspace .space-sheet[data-address-editor] {
+  inset-inline: 0; width: min(100%, 720px); height: fit-content; margin: 0 auto; max-height: var(--extent);
+  border: 0; border-bottom: 1px solid var(--mm-hairline); border-radius: 0 0 var(--mm-radius-lg) var(--mm-radius-lg);
+  padding-top: max(env(safe-area-inset-top), var(--host-top, 0px));
+}
+.workspace .space-sheet[data-address-editor] > [data-scroll] { padding: 2px 8px 6px; }
+.workspace .space-sheet[data-address-editor] .address-editor form { background: var(--mm-surface-modal); gap: 2px; }
+.workspace .space-sheet[data-address-editor] .address-field { background: var(--mm-surface-3); }
+.workspace .space-sheet[data-address-editor] .address-matches { margin: 10px 0; }
+.workspace .space-sheet[data-address-editor] .address-matches h3 { margin: 0 12px 4px; }
+.workspace .space-sheet[data-address-editor] .address-matches button { gap: 10px; }
+.workspace .space-sheet[data-address-editor] .address-back { margin-inline-start: -4px; }
 
 .space-shaders { display: grid; gap: 16px; }
 .workspace .space-shaders .setting-switch { justify-content: space-between; width: 100%; }
