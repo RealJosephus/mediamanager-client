@@ -55,7 +55,7 @@ function ClearBrowsingData({ panel, run }: { panel: Panel; run: Execute }) {
     select([...selected.filter(keep), key]);
   }
   return <div className="browser-data">
-    <ChoiceMenu label={range} value={hours} onChange={setHours} choices={ranges} />
+    <ChoiceMenu<number> label={range} value={hours} onChange={setHours} choices={ranges} />
     <div className="browser-data-list">
       {options.map(row => <button type="button" key={row.key} role="checkbox" aria-label={row.title}
         aria-description={row.detail} aria-checked={row.checked} disabled={row.disabled} onClick={() => toggle(row.key)}>
