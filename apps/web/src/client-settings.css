@@ -23,8 +23,30 @@
   border-radius: var(--mm-radius-sm);
 }
 :is(.mm-settings-card, .server-login) .choice-menu .choice-trigger:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--mm-ink); }
-:is(.mm-settings-card, .server-login) .choice-trigger:is(:hover, :focus-visible)::before {
-  background-color: color-mix(in srgb, currentColor 5%, transparent);
+@media (hover: hover) {
+  :is(.mm-settings-card, .server-login) .choice-trigger:hover:not(:focus-visible)::before {
+    background-color: color-mix(in srgb, currentColor 5%, transparent);
+  }
+}
+.mm-settings-card .choice-menu .choice-trigger {
+  padding-inline: var(--mm-space-sm); margin-inline-end: calc(-1 * var(--mm-space-sm));
+  border-radius: var(--control-radius);
+}
+.mm-settings-modal .mm-settings-card .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
+.mm-settings-modal .mm-settings-head .mm-settings-section:is(:focus-visible, [data-gamepad] :focus),
+.mm-settings-modal .mm-source-heading .mm-source-more:is(:focus-visible, [data-gamepad] :focus),
+.mm-settings-modal .mm-source-item summary:is(:focus-visible, [data-gamepad] :focus),
+.mm-settings-modal .mm-settings-card button.secondary:is(:focus-visible, [data-gamepad] :focus) {
+  background-color: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); box-shadow: none;
+  outline: 2px solid transparent; outline-offset: -2px;
+}
+.mm-settings-head .mm-settings-section:is(:focus-visible, [data-gamepad] :focus) svg { color: inherit; }
+.mm-settings-modal .mm-settings-card button.primary:is(:focus-visible, [data-gamepad] :focus) {
+  background-color: var(--mm-surface-3); color: var(--mm-ink);
+  box-shadow: inset 0 0 0 2px var(--mm-focus-ring); outline: 2px solid transparent; outline-offset: -2px;
+}
+@media (hover: hover) {
+  .mm-source-item summary:hover:not(:focus-visible) { background-color: color-mix(in srgb, currentColor 5%, transparent); }
 }
 
 /* Keep the library visible around the sheet, with its own scroll position. */
@@ -60,7 +82,7 @@ dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
   font-weight: 550;
 }
 @media (hover: hover) {
-  .mm-settings-section:hover { background: var(--mm-surface-3); }
+  .mm-settings-section:hover { background-color: var(--mm-surface-3); }
 }
 .mm-settings-modal :is(.primary, .secondary) {
   gap: var(--mm-space-xs);
@@ -293,6 +315,7 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
   justify-content: space-between;
   min-height: var(--control-height);
   gap: var(--mm-space-xs);
+  margin-inline: calc(-1 * var(--mm-space-sm)); padding-inline: var(--mm-space-sm); border-radius: var(--control-radius);
   cursor: pointer;
 }
 .mm-source-item summary::-webkit-details-marker { display: none; }
@@ -516,16 +539,18 @@ dialog.modal.mm-connect-wizard[open] { display: flex; flex-direction: column; }
   .mm-settings-sheet > .mm-settings-sidebar, .mm-settings-head h3 { display: none; }
   .mm-settings-body { padding-block-start: 0; }
   .mm-settings-section {
-    display: inline-flex; padding-inline: var(--mm-space-md); border-radius: var(--control-radius);
+    display: inline-flex; padding-inline: var(--mm-space-md);
+    border-block: var(--icon-edge) solid transparent; background-clip: padding-box;
+    border-radius: var(--control-radius) / calc(var(--control-radius) + var(--icon-edge));
     font-size: 17px; font-weight: 600; letter-spacing: -.015em;
   }
   .mm-settings-section span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .mm-settings-section svg { color: var(--mm-ink-secondary); }
   .mm-settings-pane { flex: 1; }
-  .mm-settings-sidebar { padding: 0; border: 0; gap: 0; background: transparent; }
+  .mm-settings-sidebar { padding: 0; border: 0; background: transparent; }
   .mm-settings-sidebar-title { display: none; }
   .mm-settings-tab { min-height: var(--tap-target); }
-  .mm-settings-section[aria-expanded=true] { background: var(--mm-surface-3); }
+  .mm-settings-section[aria-expanded=true] { background-color: var(--mm-surface-3); }
   .mm-settings-sidebar-foot { padding-top: 4px; margin-top: 4px; gap: 0; }
 }
 @media (max-width: 599px) {

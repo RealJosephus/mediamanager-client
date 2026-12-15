@@ -314,7 +314,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 .space-options > button:is(:focus-visible, [data-gamepad] :focus),
 .mm-settings-sidebar .mm-settings-tab:is(:focus-visible, [data-gamepad] :focus),
 .library-drawer :is(button, summary):is(:focus-visible, [data-gamepad] :focus),
-:is(.mm-topbar, .home-bar) :is(.mm-brand-capsule-home, .mm-brand-capsule-peer, .mm-pill-btn):is(:focus-visible, [data-gamepad] :focus):not(dialog *) {
+.mm-topbar :is(.mm-brand-capsule-home, .mm-brand-capsule-peer, .mm-pill-btn):is(:focus-visible, [data-gamepad] :focus) {
   color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg);
   outline: 2px solid transparent; outline-offset: -2px;
 }

@@ -169,6 +169,7 @@ export function ClientSettingsModal({
   const [trackSyncBusy, setTrackSyncBusy] = useState(false);
 
   const catalogs = slots.filter(slot => !slot.isApiKeyAdmin);
+  const watchRooms = accountChoices(groupSlots);
   const catalogLabels = sourceLabels(catalogs, resolveFormatLocale(localePrefs.formatLocale.value));
   const hasMultipleSlots = catalogs.length > 1;
   const adminSlots = slots.filter(slot => !unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin'));
@@ -296,27 +297,10 @@ export function ClientSettingsModal({
                   />
                 )}
 
-                {groupSlots.length > 0 && (
-                  <div className="mm-source-actions">
-                    {accountChoices(groupSlots).map(({ value, label }) => (
-                      <button
-                        key={value}
-                        type="button"
-                        className="secondary"
-                        disabled={busy}
-                        onClick={() => onOpenSyncPlay(value)}
-                      >
-                        <Icon name="people" size={16} />
-                        {t('library:syncPlay')}
-                        {groupSlots.length > 1 && ' · ' + label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
                 <ol className="mm-source-list">
                   {slots.map((slot, index) => {
                     const watchDestination = watchDestinations.find(choice => choice.originSlotId === slot.slotId);
+                    const room = watchRooms.find(choice => choice.value === slot.slotId);
                     return (
                       <li key={slot.slotId} className="mm-source-item">
                         <div className="mm-source-heading">
@@ -351,6 +335,11 @@ export function ClientSettingsModal({
                           </SourceMenu>
                         </div>
                         <div className="source-actions mm-source-actions">
+                          {room && <button type="button" className="secondary" disabled={busy}
+                            aria-label={watchRooms.length > 1 ? t('library:syncPlay') + ' · ' + room.label : undefined}
+                            onClick={() => onOpenSyncPlay(slot.slotId)}>
+                            <Icon name="people" size={16} />{t('library:syncPlay')}
+                          </button>}
                           {slot.capabilities.includes('profileLock') && (!unavailable.includes(slot.slotId) || profile.isLocked(slot.slotId)) &&
                             <button type="button" className="secondary" disabled={busy} onClick={() => profile.open(slot)}>
                               {t(profile.isLocked(slot.slotId) ? 'library:unlockProfile' : profile.enabled(slot.slotId)
