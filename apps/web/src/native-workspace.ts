@@ -1,4 +1,4 @@
-import { resolvedUiLocale } from '@mediamanager/i18n';
+import { message, resolvedUiLocale } from '@mediamanager/i18n';
 import { deviceFormats } from '@mediamanager/i18n/react';
 import { bookFormat, bookPreferences } from '@mediamanager/app-state/reading';
 import { invoke } from '@tauri-apps/api/core';
@@ -171,7 +171,9 @@ export async function nativeWorkspaces(host: LibraryHost) {
           documentScripts: capabilities.documentScripts ? async (profile, store) => {
             const { createScriptProfile } = await import('@mediamanager/host-core/web-scripts');
             signal.throwIfAborted();
-            return createScriptProfile(profile, store, { signal, confirm, http: scriptHttp, exchange: stage.exchange });
+            const label = profile.builtInDefault ? message('home:default') :
+              profile.ephemeral ? message('workspace:scriptPrivateProfile') : profile.label;
+            return createScriptProfile({ ...profile, label }, store, { signal, confirm, http: scriptHttp, exchange: stage.exchange });
           } : undefined,
           storage: slot => scopedStorage(host, pluginId, slot),
           async clear(slotId) { await host.storage({ operation: 'clearScope', pluginId, slotId }); },
@@ -200,6 +202,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           },
           downloadTarget: engine?.downloadTarget,
           importUserscript: engine?.importUserscript,
+          scriptCommands: engine?.scriptCommands,
           async resume() {
             if (!stage) throw Error('This stage has closed');
             await stage.resume();

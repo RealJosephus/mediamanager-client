@@ -59,8 +59,12 @@
   "invalidScriptUrl": "請輸入以 .user.js 結尾的 HTTPS 直接連結。",
   "scriptUnavailable": "無法下載腳本，請檢查連結後再試。",
   "scriptTooLarge": "腳本超過 1 MB 的限制。",
-  "scriptUnchanged": "已安裝此版本。",
+  "scriptUnchanged": "暫無新版本。",
   "scriptUnsupported": "此腳本要求不支援的 API。",
   "scriptFailed": "請檢查腳本的元數據、語法和相依項目。未儲存變更。",
-  "scriptLoading": "正在載入腳本…"
+  "scriptLoading": "正在載入腳本…",
+  "scriptConflict": "腳本名稱、命名空間或來源與已安裝的腳本不符。已保留原有腳本。",
+  "scriptCommands": "此頁面的腳本指令",
+  "scriptCommandExpired": "此指令在目前的頁面已無法使用。",
+  "scriptPrivateProfile": "私密"
 }

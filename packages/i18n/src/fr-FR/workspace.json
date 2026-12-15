@@ -59,8 +59,12 @@
   "invalidScriptUrl": "Saisissez un lien HTTPS direct se terminant par .user.js.",
   "scriptUnavailable": "Téléchargement impossible. Vérifiez le lien direct.",
   "scriptTooLarge": "Le script dépasse la limite de 1 Mo.",
-  "scriptUnchanged": "Cette version est déjà installée.",
+  "scriptUnchanged": "Aucune version plus récente disponible.",
   "scriptUnsupported": "Ce script demande une API non prise en charge.",
   "scriptFailed": "Vérifiez les métadonnées, la syntaxe et les dépendances. Aucun changement enregistré.",
-  "scriptLoading": "Chargement du script…"
+  "scriptLoading": "Chargement du script…",
+  "scriptConflict": "Le nom, l’espace de noms ou la source du script diffère. Le script installé a été conservé.",
+  "scriptCommands": "Commandes de script sur cette page",
+  "scriptCommandExpired": "Cette commande n’est plus disponible sur cette page.",
+  "scriptPrivateProfile": "Privé"
 }

@@ -59,8 +59,12 @@
   "invalidScriptUrl": "Einen direkten HTTPS-Link mit der Endung .user.js eingeben.",
   "scriptUnavailable": "Download fehlgeschlagen. Den direkten Link prüfen und erneut versuchen.",
   "scriptTooLarge": "Das Skript ist größer als 1 MB.",
-  "scriptUnchanged": "Diese Version ist bereits installiert.",
+  "scriptUnchanged": "Keine neuere Version verfügbar.",
   "scriptUnsupported": "Dieses Skript benötigt eine nicht unterstützte API.",
   "scriptFailed": "Metadaten, Syntax und Abhängigkeiten prüfen. Änderungen wurden nicht gespeichert.",
-  "scriptLoading": "Skript wird geladen…"
+  "scriptLoading": "Skript wird geladen…",
+  "scriptConflict": "Name, Namensraum oder Quelle weichen vom installierten Skript ab. Das Skript wurde beibehalten.",
+  "scriptCommands": "Skriptbefehle auf dieser Seite",
+  "scriptCommandExpired": "Dieser Befehl ist auf der Seite nicht mehr verfügbar.",
+  "scriptPrivateProfile": "Privat"
 }

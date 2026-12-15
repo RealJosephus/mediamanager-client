@@ -1,5 +1,5 @@
 import type { ScopedStorage, WebEngineProfile, WebEngineUserscript, WebEngineUserscriptRegistration } from '@mediamanager/plugin-sdk';
-import { allowsConnection, describeScript, matchesPage, scriptUrl, validateBody, type ScriptDefinition } from './userscript-metadata.ts';
+import { allowsConnection, describeScript, matchesPage, newerVersion, scriptUrl, validateBody, type ScriptDefinition } from './userscript-metadata.ts';
 import { documentRuntime } from './userscript-runtime.mjs';
 
 export interface ScriptPrompt {
@@ -25,7 +25,8 @@ type Saved = { id: string; sourceUrl?: string; code: string; enabled: boolean; a
 type Installed = { script: ScriptDefinition; saved: Saved; body: string };
 type Frame = { nonce: string; url: string; message?: string };
 type Command = { id: string; request: number; action: string; data: unknown };
-type Channel = { close(): void; changed(id: string, key: string, value: string | null): void };
+type MenuCommand = { token: string; id: string; name: string; label: string; run(): boolean };
+type Channel = { close(): void; changed(id: string, key: string, value: string | null): void; commands(url: string): MenuCommand[] };
 const uuid = () => crypto.randomUUID().replaceAll('-', '');
 const catalogKey = 'userscripts-v1';
 
@@ -80,7 +81,7 @@ function publicInfo({ script, saved }: Installed): WebEngineUserscript {
 function assemble(key: string, items: Installed[], exceptions: string[]) {
   // Programs are arguments, never nested in the scope of the message queue.
   const definitions = items.map(({ script, saved }) => ({
-    id: script.id, name: script.name, version: script.version, values: saved.values, runAt: script.runAt,
+    id: script.id, name: script.name, namespace: script.namespace, version: script.version, values: saved.values, runAt: script.runAt,
     grants: script.grants, include: script.include, exclude: script.exclude,
     resources: script.resources.flatMap(({ name }, index) => name ? [{ name, ...saved.assets[index] }] : []),
   }));
@@ -116,8 +117,10 @@ function startChannel(tabId: string, key: string, installed: Installed[], servic
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false, exchanging = false, documentId = '';
   const running = new Map<number, AbortController>();
+  const menus = new Map<string, MenuCommand & { page: string }>();
   const queue: { frame: object; received(): void }[] = [];
   function reset() {
+    menus.clear();
     for (const item of running.values()) item.abort();
     running.clear();
     for (const item of queue.splice(0)) item.received();
@@ -147,6 +150,23 @@ function startChannel(tabId: string, key: string, installed: Installed[], servic
     const page = scriptUrl(address);
     if (!item || !Number.isSafeInteger(command.request) || running.has(command.request)
       || !item.script.include.some(rule => matchesPage(rule, page)) || item.script.exclude.some(rule => matchesPage(rule, page))) return;
+    if (command.action === 'menu') {
+      const { key, label } = command.data as { key: string; label: string | null };
+      const method = label === null ? 'unregisterMenuCommand' : 'registerMenuCommand';
+      const { grants, id, name } = item.script;
+      if ((!grants.includes('GM_' + method) && !grants.includes('GM.' + method)) ||
+        typeof key !== 'string' || !key || key.length > 160) return;
+      const index = JSON.stringify([id, key]);
+      if (label === null) { menus.delete(index); return; }
+      if ((!menus.has(index) && menus.size >= 32) || typeof label !== 'string' || !label.trim() || label.length > 160) return;
+      const token = uuid(), generation = command.request;
+      menus.set(index, { id, name, token, page: page.href, label, run() {
+        if (closed || !documentId || menus.get(index)?.token !== token || queue.length >= 256) return false;
+        void deliver({ id, menu: key, generation });
+        return true;
+      } });
+      return;
+    }
     if (command.action === 'abort') {
       if (typeof command.data === 'number') running.get(command.data)?.abort();
       return;
@@ -193,7 +213,12 @@ function startChannel(tabId: string, key: string, installed: Installed[], servic
 
   services.signal.addEventListener('abort', close, { once: true });
   schedule(0);
-  return { close, changed(id, key, value) { if (documentId) void deliver({ id, change: { key, value } }); } };
+  return { close, changed(id, key, value) { if (documentId) void deliver({ id, change: { key, value } }); },
+    commands(url) {
+      if (!menus.size) return [];
+      const address = scriptUrl(url).href;
+      return [...menus.values()].filter(menu => menu.page === address);
+    } };
 }
 
 export async function createScriptProfile(profile: WebEngineProfile, storage: ScopedStorage, services: ScriptServices) {
@@ -228,7 +253,7 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
     approvals.clear();
   }
 
-  async function handle(item: Installed, command: Command, page: URL, signal: AbortSignal, send: (frame: object) => Promise<void>) {
+  async function handle(tabId: string, item: Installed, command: Command, page: URL, signal: AbortSignal, send: (frame: object) => Promise<void>) {
     const { script } = item;
     if (exceptions.includes(page.hostname) || !script.enabled) throw Error('Scripts paused');
     if (command.action === 'write') {
@@ -248,7 +273,7 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
         item.saved.values = values;
         try { await save(installed, exceptions); }
         catch (reason) { item.saved.values = previous; throw reason; }
-        for (const channel of channels.values()) channel.changed(script.id, key, value);
+        for (const [tab, channel] of channels) if (tab !== tabId) channel.changed(script.id, key, value);
       });
       return send({ done: true });
     }
@@ -270,8 +295,12 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
     await send({ done: true });
   }
 
-  async function review(code: string, previous: Installed | undefined, sourceUrl: string | undefined, signal: AbortSignal) {
-    const next = describeScript(previous?.script.id ?? uuid(), code, true);
+  function sameIdentity(a: ScriptDefinition, b: ScriptDefinition) {
+    return a.name === b.name && a.namespace === b.namespace;
+  }
+  const duplicate = (next: ScriptDefinition) => installed.some(row => row.saved.sourceUrl && sameIdentity(row.script, next));
+  async function review(code: string, previous: Installed | undefined, sourceUrl: string | undefined, signal: AbortSignal,
+    next = describeScript(previous?.script.id ?? uuid(), code, true)) {
     const allowed = await services.confirm({ name: next.name, profile: profile.label, install: {
       code, sourceUrl, version: next.version,
       previous: previous && { name: previous.script.name, version: previous.script.version },
@@ -282,7 +311,7 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
     const assets = await download(next, { ...services, signal });
     await serialize(async () => {
       signal.throwIfAborted();
-      if (previous ? previous !== find(previous.script.id) : sourceUrl && installed.some(item => item.saved.sourceUrl === sourceUrl)) {
+      if (previous ? previous !== find(previous.script.id) : sourceUrl && (duplicate(next) || installed.some(item => item.saved.sourceUrl === sourceUrl))) {
         throw Error('Script changed during review');
       }
       const entry = install({ id: next.id, code, sourceUrl, enabled: previous?.script.enabled ?? true,
@@ -294,6 +323,7 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
 
   return {
     list: () => installed.map(publicInfo),
+    commands: (tabId: string, url: string) => channels.get(tabId)?.commands(url) ?? [],
     activeScriptCount(url: string) {
       const page = new URL(url);
       if (exceptions.includes(page.hostname)) return 0;
@@ -341,7 +371,10 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
       if (!ok) return 'unavailable';
       if (previous?.saved.code === code) return 'unchanged';
       try {
-        return await review(code, previous, url.href, signal) ? 'installed' : 'cancelled';
+        const next = describeScript(previous?.script.id ?? uuid(), code, true);
+        if (previous ? !sameIdentity(previous.script, next) : duplicate(next)) return 'conflict';
+        if (previous && !newerVersion(previous.script.version, next.version)) return 'unchanged';
+        return await review(code, previous, url.href, signal, next) ? 'installed' : 'cancelled';
       } catch (reason) {
         signal.throwIfAborted();
         if (reason instanceof Error && reason.message.startsWith('Unsupported script grant ')) return 'unsupportedGrant';
@@ -368,8 +401,9 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
       const initialization = assemble(key, items, exceptions);
       return { initialization, start() {
         services.signal.throwIfAborted();
-        if (items.some(item => item.script.grants.some(g => /(?:[Vv]alue|[Rr]equest)/.test(g)))) {
-          channels.set(tabId, startChannel(tabId, key, items, services, handle, () => { channels.delete(tabId); }));
+        channels.get(tabId)?.close();
+        if (items.some(item => item.script.grants.some(g => /(?:[Vv]alue|[Rr]equest|MenuCommand)/.test(g)))) {
+          channels.set(tabId, startChannel(tabId, key, items, services, handle.bind(null, tabId), () => { channels.delete(tabId); }));
         }
       } };
     },

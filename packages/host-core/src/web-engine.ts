@@ -572,6 +572,19 @@ export async function createWebEngine(transport: WebEngineTransport) {
     // visible import form can initiate the fetch, never a provider RPC.
     importUserscript: !policy && transport.documentScripts ? async (profileId: string, url: string, signal: AbortSignal) =>
       (await scripts(profileId)).importFromUrl(url, signal) : undefined,
+    // Keep callbacks in the host. A workspace worker cannot invoke or persist
+    // a command, or substitute a different label for the script's command.
+    scriptCommands: !policy && transport.documentScripts ? (profileId: string, tabId: string) => {
+      const current = () => {
+        const view = tabs.get(tabId);
+        if (!view || view.profileId !== profileId || view.loading || view.crashed || view.scriptsPaused ||
+            !/^https?:\/\//i.test(view.url)) return [];
+        return scriptProfiles.get(profileId)?.commands(tabId, view.url) ?? [];
+      };
+      return current().map(({ name, label, token }) => ({
+        name, label, token, run: () => current().find(item => item.token === token)?.run() ?? false,
+      }));
+    } : undefined,
     shaderPreferences,
     readerStorage,
     async downloadTarget(tabId: string, url: string) {

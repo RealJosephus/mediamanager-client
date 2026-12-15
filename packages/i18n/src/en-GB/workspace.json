@@ -59,8 +59,12 @@
   "invalidScriptUrl": "Enter a direct HTTPS link ending in .user.js.",
   "scriptUnavailable": "Could not download the script. Check the direct link and try again.",
   "scriptTooLarge": "The script exceeds the 1 MB limit.",
-  "scriptUnchanged": "You already have this version.",
+  "scriptUnchanged": "No newer version is available.",
   "scriptUnsupported": "This script requests an unsupported API.",
   "scriptFailed": "Check the script metadata, syntax and dependencies. No changes were saved.",
-  "scriptLoading": "Loading script…"
+  "scriptLoading": "Loading script…",
+  "scriptConflict": "The script name, namespace or source differs from the installed script. Nothing was replaced.",
+  "scriptCommands": "Script commands on this page",
+  "scriptCommandExpired": "This command is no longer available on this page.",
+  "scriptPrivateProfile": "Private"
 }

@@ -59,8 +59,12 @@
   "invalidScriptUrl": "请输入以 .user.js 结尾的 HTTPS 直链。",
   "scriptUnavailable": "无法下载脚本，请检查直链后重试。",
   "scriptTooLarge": "脚本超过 1 MB 的大小限制。",
-  "scriptUnchanged": "当前已是该版本。",
+  "scriptUnchanged": "暂无新版本。",
   "scriptUnsupported": "此脚本请求了暂不支持的 API。",
   "scriptFailed": "请检查脚本元数据、语法和依赖项。未保存任何更改。",
-  "scriptLoading": "正在加载脚本…"
+  "scriptLoading": "正在加载脚本…",
+  "scriptConflict": "脚本名称、命名空间或来源与已安装的脚本不一致。已保留原脚本。",
+  "scriptCommands": "当前页面的脚本命令",
+  "scriptCommandExpired": "此命令在当前页面已不可用。",
+  "scriptPrivateProfile": "无痕"
 }

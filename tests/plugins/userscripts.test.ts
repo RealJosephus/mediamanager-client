@@ -4,7 +4,7 @@ import { createContext, runInContext } from 'node:vm';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { createScriptProfile, type ScriptPrompt, type ScriptRequest, type ScriptServices } from '../../packages/host-core/src/web-scripts.ts';
-import { describeScript, matchesPage, pattern } from '../../packages/host-core/src/userscript-metadata.ts';
+import { describeScript, matchesPage, newerVersion, pattern } from '../../packages/host-core/src/userscript-metadata.ts';
 
 const id = 'a'.repeat(32);
 const profile = { profileId: 'default', label: 'Default', ephemeral: false };
@@ -112,6 +112,73 @@ test('match scopes honor host boundaries, path components, protocols, exclusions
   assert.equal(open('other', 'https://example.org/watch').realm.when, 'start');
 });
 
+test('menu commands and value listeners follow the owning document and distinguish remote writes', async t => {
+  const f = fixture();
+  t.after(() => f.lifetime.abort());
+  const { scripts, open } = await f.load();
+  const saved = await scripts.register({ code: program(['run-at document-start', 'grant GM_registerMenuCommand',
+    'grant GM_unregisterMenuCommand', 'grant GM_addValueChangeListener', 'grant GM_removeValueChangeListener',
+    'grant GM_setValue', 'grant GM.deleteValue'], [
+    'window.changes = [];',
+    'const id = GM_addValueChangeListener("cc", (...args) => changes.push(args));',
+    'window.stopListening = () => GM_removeValueChangeListener(id);',
+    'window.clear = () => GM.deleteValue("cc");',
+    'const key = GM_registerMenuCommand("Show captions", () => {',
+    '  GM_setValue("cc", true); GM_setValue("cc", true); GM_unregisterMenuCommand(key);',
+    '});',
+  ].join('\n')) });
+  const first = open('one'), second = open('two');
+  await until(() => scripts.commands('one', page).length === 1 && scripts.commands('two', page).length === 1);
+  assert.equal(scripts.commands('one', 'https://other.example.org/watch').length, 0);
+  const action = scripts.commands('one', page)[0]!;
+  const other = scripts.commands('two', page)[0]!;
+  assert.equal(action.label, 'Show captions');
+  assert.equal(action.id, saved.id);
+  assert.notEqual(action.token, other.token);
+  assert.ok(action.run());
+  await until(() => second.realm.changes.length === 1 && scripts.commands('one', page).length === 0);
+  assert.deepEqual(Array.from(first.realm.changes[0]), ['cc', undefined, true, false]);
+  assert.deepEqual(Array.from(second.realm.changes[0]), ['cc', undefined, true, true]);
+  assert.equal(action.run(), false);
+  first.realm.stopListening();
+  await second.realm.clear();
+  assert.deepEqual(Array.from(second.realm.changes[1]), ['cc', true, undefined, false]);
+  assert.equal(first.realm.changes.length, 1);
+  await scripts.pause('player.example.org', true);
+  assert.equal(other.run(), false);
+});
+
+test('promise menu registrations replace an existing ID without reviving old callbacks', async t => {
+  const f = fixture();
+  t.after(() => f.lifetime.abort());
+  const { scripts, open } = await f.load();
+  await scripts.register({ code: program(['run-at document-start', 'grant GM.registerMenuCommand', 'grant GM.unregisterMenuCommand'],
+    'GM.registerMenuCommand("First", () => window.old = true, {id: "test"});' +
+    'window.update = () => GM.registerMenuCommand("Next", () => GM.unregisterMenuCommand("test"), {id: "test"});') });
+  const doc = open('one');
+  await until(() => scripts.commands('one', page)[0]?.label === 'First');
+  const first = scripts.commands('one', page)[0]!;
+  await doc.realm.update();
+  await until(() => scripts.commands('one', page)[0]?.label === 'Next');
+  assert.equal(first.run(), false);
+  const next = scripts.commands('one', page)[0]!;
+  assert.ok(next.run());
+  await until(() => scripts.commands('one', page).length === 0);
+  assert.equal(doc.realm.old, undefined);
+  open('one');
+  assert.equal(next.run(), false);
+});
+
+test('userscript version checks handle numeric components, prereleases and missing versions', () => {
+  assert.ok(newerVersion('1.9', '1.10'));
+  assert.ok(newerVersion('1.10-beta.9', '1.10-beta.10'));
+  assert.ok(newerVersion('1.10-rc.1', '1.10'));
+  assert.ok(!newerVersion('1.10', '1.10-rc.1'));
+  assert.ok(!newerVersion('1.10', '1.10.0'));
+  assert.ok(!newerVersion('1.10', undefined));
+  assert.ok(newerVersion(undefined, undefined));
+});
+
 test('remote scripts require review, preserve state on refresh and never install a failed download', async t => {
   const source = 'https://update.greasyfork.org/scripts/12345/Example.user.js';
   let code = program(['version 1.0', 'run-at document-start'], 'window.version = 1;');
@@ -147,6 +214,13 @@ test('remote scripts require review, preserve state on refresh and never install
   assert.equal(scripts.list().length, 1);
   assert.equal(scripts.list()[0]?.enabled, false);
   assert.equal(scripts.list()[0]?.id, item.id);
+  code = program(['version 1.0'], 'window.version = 0;');
+  assert.equal(await load(), 'unchanged');
+  code = program(['namespace other', 'version 2.0'], 'window.version = 3;');
+  assert.equal(await load(), 'conflict');
+  code = program(['version 2.0'], '').replace('@name Test script', '@name Other');
+  assert.equal(await load(), 'conflict');
+  assert.equal(f.prompts.length, 2);
   status = 302;
   assert.equal(await load(), 'unavailable');
   status = 200;

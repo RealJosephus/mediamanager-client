@@ -301,7 +301,7 @@ export function controls(state, ui) {
         rows.push({ key: id, title: version ? name + ' · ' + version : name,
           detail: [{ 'document-start': tr('documentStart'), 'document-end': tr('documentEnd'),
             'document-idle': tr('documentIdle') }[script.runAt] ?? script.runAt, ...script.matches].join(' · '), actions: [
-            button('enableScript', enabled ? tr('disable') : tr('enable'), { profileId, id, enabled: !enabled }, { pressed: enabled }),
+            button('enableScript', enabled ? tr('disable') : tr('enable'), { profileId, id, enabled: !enabled }),
             ...(script.sourceUrl ? [button('checkScript', tr('checkUpdate'), { profileId, id })] : []),
             button('editScript', tr('edit'), { profileId, id }),
             button('removeScript', tr('remove'), { profileId, id }, { confirmation: tr('removeScriptConfirm', { name, profile: profileName(profile) }) }),

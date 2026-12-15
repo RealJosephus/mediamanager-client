@@ -59,8 +59,12 @@
   "invalidScriptUrl": ".user.js로 끝나는 HTTPS 직접 링크를 입력하세요.",
   "scriptUnavailable": "스크립트를 다운로드할 수 없습니다. 직접 링크를 확인하세요.",
   "scriptTooLarge": "스크립트가 1MB를 초과합니다.",
-  "scriptUnchanged": "이미 설치된 버전입니다.",
+  "scriptUnchanged": "새 버전이 없습니다.",
   "scriptUnsupported": "지원되지 않는 API를 요청하는 스크립트입니다.",
   "scriptFailed": "메타데이터, 구문 및 종속성을 확인하세요. 변경사항이 저장되지 않았습니다.",
-  "scriptLoading": "스크립트 불러오는 중…"
+  "scriptLoading": "스크립트 불러오는 중…",
+  "scriptConflict": "이름, 네임스페이스 또는 출처가 달라 기존 스크립트를 유지했습니다.",
+  "scriptCommands": "이 페이지의 스크립트 명령",
+  "scriptCommandExpired": "이 페이지에서 더 이상 이 명령을 사용할 수 없습니다.",
+  "scriptPrivateProfile": "비공개"
 }

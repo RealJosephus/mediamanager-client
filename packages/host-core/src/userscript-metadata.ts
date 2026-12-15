@@ -4,11 +4,38 @@ import type { WebEngineUserscript } from '@mediamanager/plugin-sdk';
 export type Pattern = { scheme: string; host: string; path: string };
 export type Resource = { name?: string; url: string };
 export type ScriptDefinition = WebEngineUserscript & {
-  include: Pattern[]; exclude: Pattern[]; resources: Resource[];
+  include: Pattern[]; exclude: Pattern[]; resources: Resource[]; namespace: string;
 };
 const grants = new Set(['none', 'unsafeWindow', 'GM_info', 'GM.info', 'GM_xmlhttpRequest', 'GM.xmlHttpRequest',
-  ...['getResourceText', 'getResourceURL', 'getResourceUrl', 'addStyle', 'listValues', 'getValue', 'setValue', 'deleteValue']
+  ...['getResourceText', 'getResourceURL', 'getResourceUrl', 'addStyle', 'listValues', 'getValue', 'setValue', 'deleteValue',
+    'registerMenuCommand', 'unregisterMenuCommand', 'addValueChangeListener', 'removeValueChangeListener', 'log']
     .flatMap(method => ['GM_' + method, 'GM.' + method])]);
+
+// Script versions often use dates or arbitrarily long numeric components.
+// Compare digits as strings to keep their precision. Release > prerelease.
+export function newerVersion(previous: string | undefined, candidate: string | undefined) {
+  if (!previous) return true;
+  if (!candidate || candidate === previous) return false;
+  function split(version: string) {
+    const text = version.toLowerCase().split('+')[0]!.replace(/^v(?=\d)/, '');
+    const [, main = '', tail = ''] = /^([\d.]*)(.*)$/.exec(text)!;
+    return { main: main.split('.'), tail: tail.match(/\d+|[^\d.-]+/g) ?? [] };
+  }
+  function compare(a: string[], b: string[], pad: string) {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const x = (a[i] || pad).replace(/^0+(?=\d)/, ''), y = (b[i] || pad).replace(/^0+(?=\d)/, '');
+      if (x === y) continue;
+      if (/^\d+$/.test(x) && /^\d+$/.test(y) && x.length !== y.length) return x.length - y.length;
+      return x < y ? -1 : 1;
+    }
+    return 0;
+  }
+  const old = split(previous), next = split(candidate);
+  const diff = compare(next.main, old.main, '0');
+  if (diff) return diff > 0;
+  if (!next.tail.length || !old.tail.length) return old.tail.length > 0;
+  return compare(next.tail, old.tail, '') > 0;
+}
 
 function domain(raw: string) {
   if (raw === '*') return raw;
@@ -90,6 +117,8 @@ export function describeScript(id: string, code: string, enabled: boolean): Scri
   }
   const get = (key: string) => fields.get(key) ?? [];
   const name = get('name')[0];
+  const namespace = get('namespace')[0] ?? '', version = get('version')[0];
+  if (namespace.length > 2048 || (version?.length ?? 0) > 160) throw Error('Invalid script identity');
   const matches = [...get('match'), ...get('include')];
   if (!name || name.length > 160 || !matches.length) throw Error('Supply @name and at least one @match');
   const runAt = get('run-at')[0] ?? 'document-end';
@@ -111,7 +140,7 @@ export function describeScript(id: string, code: string, enabled: boolean): Scri
     item.url = url.href;
   }
   validateBody(code);
-  return { id, code, enabled, name, version: get('version')[0], matches, grants: requested, runAt, resources,
+  return { id, code, enabled, name, namespace, version, matches, grants: requested, runAt, resources,
     include: matches.map(pattern), exclude: [...get('exclude'), ...get('exclude-match')].map(pattern),
     connectDomains: get('connect').map(domain) };
 }

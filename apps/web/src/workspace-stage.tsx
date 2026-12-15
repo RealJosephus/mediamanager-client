@@ -63,6 +63,7 @@ function ScriptImport({ url, profile, finish, load, run }: {
       } else if (state === 'unchanged') setFeedback({ text: localText('workspace:scriptUnchanged') });
       else setFeedback({ error: true, text: state === 'invalid' ? localText('workspace:invalidScriptUrl') :
         state === 'unavailable' ? localText('workspace:scriptUnavailable') : state === 'tooLarge' ? localText('workspace:scriptTooLarge') :
+        state === 'conflict' ? localText('workspace:scriptConflict') :
         state === 'unsupportedGrant' ? localText('workspace:scriptUnsupported') : localText('workspace:scriptFailed') });
     } catch {
       if (!operation.signal.aborted) setFeedback({ error: true, text: localText('workspace:scriptFailed') });
@@ -79,7 +80,7 @@ function ScriptImport({ url, profile, finish, load, run }: {
     {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
     {pending ? <div><span role="status">{localText('workspace:scriptLoading')}</span>
       <button type="button" className="secondary" onClick={() => request.current?.abort()}>{localText('common:cancel')}</button></div> :
-      <button className="primary workspace-submit" type="submit" disabled={!address.trim()}>{localText('workspace:reviewScript')}</button>}
+      !!address.trim() && <button className="primary workspace-submit" type="submit">{localText('workspace:reviewScript')}</button>}
   </form>;
 }
 
@@ -364,7 +365,16 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   } : undefined);
   const panelActions = panel?.actions?.filter(action =>
     !chrome?.back || action.id !== chrome.back.id || action.label !== chrome.back.label);
+  const commands = panel?.scriptImport && tabId && snapshot && !tab?.sleeping && !suspended
+    ? owner.current?.scriptCommands?.(snapshot.activeProfileId, tabId) : undefined;
   const panelBody = panel && <>
+    {!!commands?.length && <section className="script-commands">
+      <h3>{localText('workspace:scriptCommands')}</h3>
+      {commands.map(command => <button type="button" key={command.token} onClick={() => {
+        if (!command.run()) { setError(localText('workspace:scriptCommandExpired')); refresh.current(); return; }
+        if (chrome?.back) run(chrome.back);
+      }}><bdi>{command.label}</bdi><bdi>{command.name}</bdi></button>)}
+    </section>}
     {panel.scriptImport && owner.current?.importUserscript && snapshot && <ScriptImport {...panel.scriptImport}
       profile={snapshot.activeProfileId} load={owner.current.importUserscript} run={run} />}
     {!!panelActions?.length && <div className="workspace-actions"><Controls actions={panelActions} run={run} /></div>}

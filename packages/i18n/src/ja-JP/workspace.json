@@ -59,8 +59,12 @@
   "invalidScriptUrl": ".user.js で終わる HTTPS の直接リンクを入力してください。",
   "scriptUnavailable": "ダウンロードできません。直接リンクを確認してください。",
   "scriptTooLarge": "スクリプトの上限は 1 MB です。",
-  "scriptUnchanged": "このバージョンはインストール済みです。",
+  "scriptUnchanged": "新しいバージョンはありません。",
   "scriptUnsupported": "このスクリプトは未対応の API を要求しています。",
   "scriptFailed": "メタデータ、構文、依存関係を確認してください。変更は保存されませんでした。",
-  "scriptLoading": "スクリプトを読み込み中…"
+  "scriptLoading": "スクリプトを読み込み中…",
+  "scriptConflict": "スクリプト名、名前空間、配布元のいずれかが一致しないため、インストール済みのスクリプトを保持しました。",
+  "scriptCommands": "このページのスクリプトコマンド",
+  "scriptCommandExpired": "このコマンドは現在のページで使用できなくなりました。",
+  "scriptPrivateProfile": "プライベート"
 }

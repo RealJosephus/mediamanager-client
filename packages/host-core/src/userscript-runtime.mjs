@@ -14,7 +14,7 @@ export function documentRuntime(definitions, programs, exceptions, matchesPage) 
     for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
     return bytes;
   };
-  const callbacks = create(null), changes = create(null);
+  const callbacks = create(null), changes = create(null), menus = create(null);
   const outgoing = create(null);
   let head = 0, tail = 0, sequence = 0, size = 0;
   const send = (id, action, data, onMessage) => {
@@ -124,21 +124,52 @@ export function documentRuntime(definitions, programs, exceptions, matchesPage) 
   }
 
   function prepare(definition, run) {
-    const { id, grants, runAt, resources, name, version } = definition;
+    const { id, grants, runAt, resources, name, namespace, version } = definition;
     if (!definition.include.some(pattern => matchesPage(pattern, page))
       || definition.exclude.some(pattern => matchesPage(pattern, page))) return;
     const store = assign(create(null), definition.values);
-    changes[id] = data => {
+    const listeners = create(null), commands = menus[id] = create(null);
+    let listenerId = 0;
+    function registerMenuCommand(caption, callback, options) {
+      const label = String(caption).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').trim();
+      const key = String(options?.id ?? label);
+      if (!key || key.length > 160 || !label || label.length > 160 || typeof callback !== 'function') {
+        throw Error('Invalid menu command');
+      }
+      commands[key] = { callback, generation: send(id, 'menu', { key, label }) };
+      return key;
+    }
+    function unregisterMenuCommand(key) {
+      key = String(key);
+      if (!commands[key]) return;
+      send(id, 'menu', { key, label: null });
+      delete commands[key];
+    }
+    function addValueChangeListener(key, callback) {
+      if (typeof key !== 'string' || !key || typeof callback !== 'function') throw Error('Invalid value listener');
+      listeners[++listenerId] = { key, callback };
+      return listenerId;
+    }
+    const removeValueChangeListener = token => { delete listeners[token]; };
+    const read = (key, fallback) => typeof store[key] === 'string' ? parse(store[key]) : fallback;
+    changes[id] = (data, remote = false) => {
+      const before = store[data.key] ?? null;
+      if (before === data.value) return;
       if (data.value == null) delete store[data.key];
       else store[data.key] = data.value;
+      for (const token of keys(listeners)) {
+        const entry = listeners[token];
+        if (entry?.key === data.key) invoke(() => entry.callback(data.key,
+          before === null ? undefined : parse(before), data.value === null ? undefined : parse(data.value), remote));
+      }
     };
     const resource = key => {
       const file = resources.find(item => item.name === key);
       if (!file) throw Error('Unknown script resource');
       return file;
     };
-    const info = freeze({ script: freeze({ name, version, runAt, grants }), scriptHandler: 'MediaManager' });
-    const read = (key, fallback) => typeof store[key] === 'string' ? parse(store[key]) : fallback;
+    const info = freeze({ script: freeze({ name, namespace, version, runAt, grants }), scriptHandler: 'MediaManager' });
+    const log = console.log.bind(console);
     const write = (key, value, async) => {
       if (typeof key !== 'string' || !key || key.length > 256 || value === undefined) throw Error('Invalid script value');
       const data = { key, value };
@@ -164,6 +195,8 @@ export function documentRuntime(definitions, programs, exceptions, matchesPage) 
       GM_getResourceURL: url, GM_getResourceUrl: url, GM_listValues: () => keys(store), GM_getValue: read,
       GM_setValue: (key, value) => write(key, stringify(value), false), GM_deleteValue: key => write(key, null, false),
       GM_xmlhttpRequest: details => xhr(id, details, false),
+      GM_registerMenuCommand: registerMenuCommand, GM_unregisterMenuCommand: unregisterMenuCommand, GM_log: log,
+      GM_addValueChangeListener: addValueChangeListener, GM_removeValueChangeListener: removeValueChangeListener,
     };
     const modern = {
       info, addStyle: async value => addStyle(value), getResourceText: async key => text(key),
@@ -171,6 +204,10 @@ export function documentRuntime(definitions, programs, exceptions, matchesPage) 
       listValues: async () => keys(store), getValue: async (key, fallback) => read(key, fallback),
       setValue: (key, value) => write(key, stringify(value), true), deleteValue: key => write(key, null, true),
       xmlHttpRequest: details => xhr(id, details, true),
+      registerMenuCommand: async (...args) => registerMenuCommand(...args),
+      unregisterMenuCommand: async key => unregisterMenuCommand(key), log,
+      addValueChangeListener: async (...args) => addValueChangeListener(...args),
+      removeValueChangeListener: async token => removeValueChangeListener(token),
     };
     const GM = create(null);
     const params = grants.filter(grant => grant !== 'none' && !grant.startsWith('GM.')).map(grant => api[grant]);
@@ -193,8 +230,14 @@ export function documentRuntime(definitions, programs, exceptions, matchesPage) 
     if (forDocument === nonce) {
       for (let i = 0; i < replies.length; i++) {
         const message = replies[i];
-        if (message.change) invoke(changes[message.id], message.change);
-        else invoke(callbacks[message.request], message);
+        if (message.menu) {
+          const entry = menus[message.id]?.[message.menu];
+          if (entry && entry.generation === message.generation) invoke(entry.callback, { type: 'click' });
+        } else if (message.change) invoke(() => changes[message.id]?.(message.change, true));
+        else {
+          invoke(callbacks[message.request], message);
+          if (message.done || message.error) delete callbacks[message.request];
+        }
       }
     }
     const frame = assign(create(null), { nonce, url: address });
