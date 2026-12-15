@@ -1,7 +1,7 @@
 import type { LevelController } from '@mediamanager/app-state/playback-levels';
 import { serverStreamFallback } from '@mediamanager/app-state/video';
 import { confirmHls } from './direct-stream';
-import { browserLevels } from './browser-levels';
+import { adoptPreparedAudioContext, appleTouchBrowser, browserLevels } from './browser-levels';
 import { mediaLanguageName, mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { createRenditions, separateVideoRenditions, type Renditions, type VideoVariant } from '@mediamanager/app-state/renditions';
 import { attachVideoTextTracks, openWebPlayback, type NativePlaybackSource } from '@mediamanager/libmedia-custom/native-playback';
@@ -46,7 +46,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
     bandwidth: number; videoPacketQueueLength: number; videoEncodeFramerate: number };
   getVideoList(): Promise<{ list: VideoVariant[]; selectedIndex: number }>;
   selectVideo(index: number, smooth: boolean, waitForPresentation: boolean): Promise<void>;
-  getHybridAudioStreamId(): number;
+  getHybridAudioStreamId(preferIndependent?: boolean): number;
   readonly currentTime: bigint;
   on(event: string, handler: () => void): void;
   getSelectedSubtitleStreamId(): number;
@@ -58,6 +58,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   delegateAss(enabled: boolean): void;
 }
 interface EngineConstructor {
+  audioContext?: AudioContext;
   new(options: { container: HTMLElement; wasmBaseUrl: string; enableHardware?: boolean; enableWebCodecs?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
   Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string };
   IOLoader?: { CustomIOLoader?: new () => object };
@@ -450,6 +451,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     return { url, label, language, onError: readFailed };
   });
   async function loadPlayer(Engine: EngineConstructor, checkUseMSE?: () => boolean) {
+    adoptPreparedAudioContext(Engine);
     const externalSubtitles = [];
     for (const { url, label, language, onError: readFailed } of textTracks) {
       const source = await url().catch(readFailed);
@@ -478,6 +480,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   }
   async function playHybrid(Engine: EngineConstructor, audio: AssociatedAudioFile<EngineInput>,
     prepared?: { host: HTMLDivElement; player: EnginePlayer; audioIndex?: number }): Promise<FilePlayback> {
+    adoptPreparedAudioContext(Engine);
     const choices = prepared && engineCaptions(prepared.player, prepared.host);
     const volumes = new Map<EnginePlayer, number>();
     let opening = true;
@@ -553,7 +556,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     const selected = await openWebPlayback({ container: surface, presentationContainer: stage, signal,
       preferManifestEngine,
       native: !software && native ? { ...native, url, metadata: { title }, textTracks } : undefined,
-      openEngine: async function openEngine(failure?: string): Promise<FilePlayback> {
+      openEngine: async function openEngine(failure?: string, retryMuxed = false): Promise<FilePlayback> {
         if (typeof input === 'string' && !media.extension) throw new Error('unsupported');
         const Engine = await loadPlaybackDecoder();
         signal.throwIfAborted();
@@ -563,8 +566,10 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           if (media.audioIndex !== undefined) {
             initialAudioId = player.getStreams().find(stream => stream.mediaType === 'Audio' && stream.index === media.audioIndex)?.id;
           }
-          if (!software && failure === undefined && !media.isLive && !media.isHls && media.extension !== 'mpd' && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
-            const id = player.getHybridAudioStreamId();
+          if (!retryMuxed && !software && failure === undefined && !media.isLive && !media.isHls && media.extension !== 'mpd' && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
+            // iPad Safari can play MSE audio directly to the system mixer even
+            // after connecting a MediaElementAudioSourceNode. Control PCM instead.
+            const id = player.getHybridAudioStreamId(appleTouchBrowser() && !media.protectedContent);
             if (id !== -1) embeddedIndex = initialAudioId !== undefined ? media.audioIndex : player.getStreams().find(stream => stream.id === id)?.index;
           }
         } catch (error) {
@@ -577,6 +582,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
               { host, player, audioIndex: embeddedIndex });
           } catch (reason) {
             signal.throwIfAborted();
+            if (appleTouchBrowser()) return openEngine(undefined, true);
             return openEngine(file ? String(reason) : t('player:hybridUnavailable'));
           }
         }

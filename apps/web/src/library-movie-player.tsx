@@ -20,6 +20,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { probeBrowserPlaybackTypes } from './playback-probe';
 import { playNetworkMovie, type FilePlayback, type NetworkMovie } from './file-player';
+import { preparePlaybackAudio } from './browser-levels';
 import type { NativePlaybackStatus } from './native-library-playback';
 import { HeadsetOptions } from './headset-options';
 import type { SavedHeadsetLayout } from './headset-layout';
@@ -261,6 +262,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   async function start(options: StartOptions = {}, allowBusy = false): Promise<void> {
     const container = surface.current, frame = stage.current;
     if (!container || !frame || (!allowBusy && phase !== 'idle')) return;
+    preparePlaybackAudio();
     const active: Attempt = attempt.current ?? { controller: new AbortController(), recovery: new PlaybackRecovery() };
     attempt.current = active;
     const signal = active.controller.signal;

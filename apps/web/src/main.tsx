@@ -14,6 +14,7 @@ import { inspectLocalSelection, localAudio, localPhoto, type UnmatchedFile } fro
 import { droppedFiles } from './dropped-files';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { loadPlaybackDecoder, playFile, playNetworkMovie, type FilePlayback } from './file-player';
+import { preparePlaybackAudio } from './browser-levels';
 import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
@@ -176,6 +177,7 @@ function PlayerApp() {
     if (!file && !networkStream) return;
     if (file && prepared?.file !== file) return;
     if (operation.current) return;
+    preparePlaybackAudio();
     const controller = new AbortController();
     operation.current = controller; setError(''); setPhase('opening');
     try {

@@ -9,6 +9,7 @@ import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { playFile } from './file-player';
+import { preparePlaybackAudio } from './browser-levels';
 import type { LibraryPlayer, LibraryPlaybackBackend } from './library-movie-player';
 import type { openLibrarySource } from './library-source';
 import type { DownloadItem } from './offline-media';
@@ -92,6 +93,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
 
   async function start() {
     if (active.current || !surface.current || !stage.current) return;
+    preparePlaybackAudio();
     const attempt = { controller: new AbortController(), player: undefined as LibraryPlayer | undefined };
     active.current = attempt;
     const { signal } = attempt.controller;
