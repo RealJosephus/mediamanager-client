@@ -439,7 +439,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   color: var(--mm-status-err-fg);
 }
 .choice-panel[data-sheet=true] .choice-list button { min-height: 48px; }
-.choice-panel .choice-list button:is(:hover:enabled, :focus) { outline-offset: -2px; outline-color: var(--mm-ink); background: var(--mm-surface-3); }
+.choice-panel .choice-list button:focus { outline-offset: -2px; background: var(--mm-surface-3); }
 .choice-panel footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: var(--mm-space-sm); padding: var(--menu-padding) var(--menu-inset); }
 .choice-panel footer .primary { color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); }
 
@@ -487,10 +487,14 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   min-height: var(--tap-target);
   font-size: 14px;
 }
-.anchored-popover-item:hover:enabled,
-.anchored-popover-item:is(:focus-visible, [data-gamepad] :focus) {
+:is(.anchored-popover-item, .mm-scope-item):is(:focus-visible, [data-gamepad] :focus) {
   background: var(--mm-surface-3);
-  outline-offset: -2px;
+  outline: 2px solid var(--mm-focus-ring); outline-offset: -2px;
+}
+@media (hover: hover) {
+  :where(html:not([data-gamepad])) :is(.anchored-popover-item, .mm-scope-item, .choice-list button):hover:enabled:not(:where(dialog:has(:focus-visible) :not(:focus))) {
+    background: var(--mm-surface-3);
+  }
 }
 .anchored-popover-item[aria-current="true"],
 .anchored-popover-item[data-active="true"] {

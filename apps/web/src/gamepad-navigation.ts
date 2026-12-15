@@ -127,7 +127,7 @@ export function connectGamepadNavigation() {
     document.documentElement.removeAttribute('data-gamepad');
   }
   function mouse(event: PointerEvent) {
-    if (event.pointerType === 'mouse' && (event.movementX || event.movementY)) pointer();
+    if (event.pointerType === 'mouse' && document.documentElement.hasAttribute('data-gamepad')) pointer();
   }
   function poll(now: number) {
     frame = 0;

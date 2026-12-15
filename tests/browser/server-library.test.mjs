@@ -3204,7 +3204,6 @@ test('restores a filtered home, browses the selected library and renews an expir
   }), 'The first menu action keeps its focus ring inside the scrolling body');
   await pressPad(1);
   assert.equal(await track.locator('.card-link:focus').count(), 1);
-  await page.mouse.move(8, 8);
   await page.mouse.move(10, 10);
   await track.evaluate(strip => { strip.scrollLeft = 0; });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -3248,7 +3247,15 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(reads.some(url => url.pathname.endsWith('/Latest')), false);
   await button('More actions for A rainy afternoon').click();
   assert.equal(await button('Remove from Continue Watching').count(), 0);
+  const menuRows = page.locator('.card-menu[open] .mm-scope-item');
+  await menuRows.nth(1).hover();
+  assert.ok(await menuRows.nth(1).evaluate(node => node.matches(':focus')));
+  await page.keyboard.press('ArrowUp');
+  assert.ok(await menuRows.first().evaluate(node => node.matches(':focus-visible')));
+  assert.notEqual(await menuRows.first().evaluate(node => getComputedStyle(node).backgroundColor),
+    await menuRows.nth(1).evaluate(node => getComputedStyle(node).backgroundColor));
   await page.keyboard.press('Escape');
+  assert.ok(await button('More actions for A rainy afternoon').evaluate(node => node.matches(':focus')));
   await releases.locator('h2').click();
   const gridCard = page.locator('.catalog-grid .card-link');
   await gridCard.waitFor();

@@ -276,16 +276,8 @@
 }
 
 .mm-scope-item:active,
-.mm-scope-item:is(:focus-visible, [data-gamepad] :focus),
 .mm-scope-item[data-active="true"] {
   background: var(--mm-surface-3, #242426);
-}
-.mm-scope-item:is(:focus-visible, [data-gamepad] :focus) {
-  outline: 2px solid var(--mm-focus-ring);
-  outline-offset: -2px;
-}
-@media (hover: hover) {
-  .mm-scope-item:hover { background: var(--mm-surface-3, #242426); }
 }
 
 .mm-scope-item-text {

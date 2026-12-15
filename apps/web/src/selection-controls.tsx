@@ -3,13 +3,25 @@ import { breakpoints, type IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import {
   Fragment, useId, useLayoutEffect, useRef, useState,
-  type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject,
+  type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react';
 import { anchorPanel, observePanelSize } from './anchored-panel';
 import { Icon, PlayerIcon } from './icon';
 import { useModal, usePullDown } from './modal';
 
 type Value = string | number;
+
+// Keep Enter on the row the mouse actually moved to. A stationary pointer
+// must not take focus back when the keyboard scrolls a menu underneath it.
+function followMenuPointer(event: PointerEvent<HTMLElement>) {
+  if (event.pointerType !== 'mouse' || event.buttons) return;
+  const selector = 'button:is(.mm-scope-item,.anchored-popover-item,[role=option]):enabled';
+  const item = (event.target as Element).closest<HTMLButtonElement>(selector);
+  const active = event.currentTarget.ownerDocument.activeElement;
+  if (item && active !== item && active?.matches(selector) && event.currentTarget.contains(active)) {
+    item.focus({ preventScroll: true });
+  }
+}
 
 export interface ChoiceOption<T extends Value> {
   readonly value: T;
@@ -160,6 +172,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   usePanelPlacement(dialog, trigger, opening.touch);
   useLayoutEffect(() => {
     const row = list.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]');
+    if (row?.matches(':focus:hover')) return;
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [current]);
@@ -210,7 +223,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
     <div className="choice-handle" data-handle="" aria-hidden="true" />
     <div className="choice-heading" data-handle=""><span>{label}</span></div>
     <div ref={list} id={id} role="listbox" aria-multiselectable={source.multiple || undefined} data-scroll=""
-      aria-label={label} className="choice-list" onKeyDown={move}
+      aria-label={label} className="choice-list" onKeyDown={move} onPointerMove={followMenuPointer}
       onScroll={event => { event.currentTarget.dataset.scrolled = String(event.currentTarget.scrollTop > 0); }}>
       {choices.map((item, idx) => {
         const showGroup = item.group && item.group !== lastGroup;
@@ -219,7 +232,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
           {item.dividerBefore && idx > 0 && !showGroup && <div className="choice-divider" role="separator" aria-hidden="true" />}
           {showGroup && <div className="choice-group-label" role="presentation">{item.group}</div>}
           <button type="button" role="option" tabIndex={current === item.value ? 0 : -1}
-            onFocus={() => { if (document.documentElement.hasAttribute('data-gamepad')) focus(item.value); }}
+            onFocus={() => focus(item.value)}
             aria-selected={selected(item.value)} disabled={item.disabled} aria-disabled={item.disabled || undefined}
             data-danger={item.danger || undefined} aria-description={item.badge}
             onClick={() => choose(item.value)}>
@@ -348,7 +361,7 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, an
     }}>
     <div className="choice-handle" data-handle="" aria-hidden="true" />
     {!hideHeader && <header className="anchored-popover-head" id={id} data-handle="">{header ?? <span>{title}</span>}</header>}
-    <div className="anchored-popover-body" data-scroll="">{children}</div>
+    <div className="anchored-popover-body" data-scroll="" onPointerMove={followMenuPointer}>{children}</div>
     {footer && <footer>{footer}</footer>}
   </dialog>;
 }

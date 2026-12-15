@@ -267,19 +267,19 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
       <AnchoredPopover
         title={title}
         header={<>
-          <span className="card-menu-thumb" data-thumb-shape={lib ? 'landscape' : shape} aria-hidden="true">
+          <span className="card-menu-thumb" data-thumb-shape={lib || shape === 'banner' ? 'landscape' : shape} aria-hidden="true">
             <MediaImage variant="micro" decoding="sync" src={broken === url ? undefined : url} onError={() => setBroken(url)}
               fallback={<Icon size={18} name={lib ? libraryKindIcon[lib.view.kind] : card.kind === 'library' ? 'library'
                 : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />} />
           </span>
-          <span><bdi>{title}</bdi>{menuContext && <small dir="auto">{menuContext}</small>}</span>
+          <span><bdi title={title}>{title}</bdi>{menuContext && <small dir="auto" title={String(menuContext)}>{menuContext}</small>}</span>
         </>}
         className="card-menu"
         centerCompact
         point={point}
         trigger={point ? trigger : moreTrigger}
         align="end"
-        width={260}
+        width={304}
         maxHeight={560}
         onClose={() => { if (!saving) setDialog(undefined); }}
       >
