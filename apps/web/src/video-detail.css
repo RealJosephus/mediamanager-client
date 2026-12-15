@@ -53,7 +53,7 @@
 .detail-sheet .library-detail { padding: 0 var(--side) calc(32px + var(--bottom)); }
 .detail-sheet .library-detail-actions { position: sticky; inset-block-start: 0; z-index: 4; min-height: calc(60px + var(--top));
   padding: calc(var(--top) + 8px) var(--side) 8px; padding-inline-end: calc(var(--side) + 180px); margin-inline: calc(-1 * var(--side));
-  background: linear-gradient(color-mix(in srgb, var(--mm-canvas) 81%, transparent), color-mix(in srgb, var(--mm-canvas) 50%, transparent) 56%, transparent); }
+  background: linear-gradient(color-mix(in srgb, var(--mm-surface-modal) 84%, transparent), color-mix(in srgb, var(--mm-surface-modal) 52%, transparent) 58%, transparent); }
 .detail-scroll[data-scrolled] .library-detail-actions { background: var(--mm-surface-modal); }
 .detail-back[data-parent] { min-width: 0; }
 .detail-back[data-parent] > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -70,7 +70,8 @@
 .detail-sheet :is(.library-detail-actions, .detail-tools) button.secondary { --face-edge: var(--icon-edge); min-height: var(--tap-target); }
 .detail-sheet :is(.library-detail-actions, .detail-tools) button.secondary:not(:hover, :focus-visible) { background-color: transparent; }
 .detail-sheet .detail-scroll:has(.detail-backdrop) button.secondary:is(.detail-back, .detail-series, .detail-next, .profile-pill):not(:hover, :focus-visible) {
-  background-color: color-mix(in srgb, var(--mm-canvas) 66%, transparent);
+  background-color: color-mix(in srgb, var(--mm-surface-modal) 72%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 10%, transparent);
 }
 .detail-summary {
   display: flex; align-items: flex-start; gap: var(--mm-space-xl);
@@ -83,17 +84,43 @@
 .detail-scroll > .detail-backdrop { z-index: -2; object-fit: cover; object-position: center 26%; }
 .detail-scroll:has(> .detail-backdrop)::before {
   content: ""; z-index: -1;
-  background: linear-gradient(0deg, var(--mm-surface-modal) 1%, color-mix(in srgb, var(--mm-surface-modal) 76%, transparent) 34%, color-mix(in srgb, var(--mm-surface-modal) 38%, transparent) 86%, color-mix(in srgb, var(--mm-surface-modal) 20%, transparent)),
-    linear-gradient(var(--scrim, 90deg), color-mix(in srgb, var(--mm-surface-modal) 27%, transparent), color-mix(in srgb, var(--mm-surface-modal) 60%, transparent) 32%, color-mix(in srgb, var(--mm-surface-modal) 40%, transparent) 70%, transparent);
+  background:
+    linear-gradient(0deg,
+      var(--mm-surface-modal) 0%,
+      var(--mm-surface-modal) 5%,
+      color-mix(in srgb, var(--mm-surface-modal) 94%, transparent) 16%,
+      color-mix(in srgb, var(--mm-surface-modal) 78%, transparent) 38%,
+      color-mix(in srgb, var(--mm-surface-modal) 44%, transparent) 78%,
+      color-mix(in srgb, var(--mm-surface-modal) 24%, transparent) 100%),
+    linear-gradient(var(--scrim, 90deg),
+      color-mix(in srgb, var(--mm-surface-modal) 30%, transparent),
+      color-mix(in srgb, var(--mm-surface-modal) 62%, transparent) 32%,
+      color-mix(in srgb, var(--mm-surface-modal) 42%, transparent) 70%,
+      transparent);
+}
+:is([data-theme="light"], [data-polarity="light"]) .detail-scroll:has(> .detail-backdrop)::before {
+  background:
+    linear-gradient(0deg,
+      var(--mm-surface-modal) 0%,
+      var(--mm-surface-modal) 7%,
+      color-mix(in srgb, var(--mm-surface-modal) 96%, transparent) 20%,
+      color-mix(in srgb, var(--mm-surface-modal) 84%, transparent) 45%,
+      color-mix(in srgb, var(--mm-surface-modal) 58%, transparent) 80%,
+      color-mix(in srgb, var(--mm-surface-modal) 38%, transparent) 100%),
+    linear-gradient(var(--scrim, 90deg),
+      color-mix(in srgb, var(--mm-surface-modal) 44%, transparent),
+      color-mix(in srgb, var(--mm-surface-modal) 74%, transparent) 36%,
+      color-mix(in srgb, var(--mm-surface-modal) 52%, transparent) 72%,
+      color-mix(in srgb, var(--mm-surface-modal) 24%, transparent));
 }
 [dir=rtl] .detail-scroll { --scrim: 270deg; }
 .detail-poster {
   flex: none; width: clamp(150px, 24%, 232px); height: auto; max-height: 440px; aspect-ratio: auto 2 / 3; object-fit: contain;
-  border-radius: var(--mm-radius-md); box-shadow: 0 8px 28px rgb(0 0 0 / .26);
+  background: var(--mm-surface-2); border-radius: var(--mm-radius-md); box-shadow: 0 8px 28px rgb(0 0 0 / .26);
 }
 .detail-summary:has(.detail-playing) .detail-poster { display: none; }
-.detail-scroll:has(.stage[data-immersive], .native-library-playback) > .detail-backdrop,
-.detail-scroll:has(.stage[data-immersive], .native-library-playback)::before { display: none; }
+.detail-scroll:has(.detail-playing, .stage[data-immersive], .native-library-playback) > .detail-backdrop,
+.detail-scroll:has(.detail-playing, .stage[data-immersive], .native-library-playback)::before { display: none; }
 .detail-body { flex: 1; min-width: 0; }
 .detail-summary:has(.detail-poster) .detail-body { align-self: center; }
 .detail-title { min-width: 0; display: grid; gap: var(--mm-space-sm); color: var(--mm-ink); font-size: 14px; margin-block-end: var(--panel-gap); }
@@ -110,13 +137,18 @@
 .detail-genres:has(button) { column-gap: var(--mm-space-sm); }
 .detail-facts:has(button), .detail-genres:has(button) { row-gap: max(0px, var(--mm-space-sm) - 2 * var(--control-edge)); }
 .detail-facts:has(button) + .detail-genres:has(button) { margin-block-start: calc(-2 * var(--control-edge)); }
+.detail-facts:has(button) { column-gap: var(--mm-space-sm); }
 .detail-term {
   max-width: 100%; padding-inline: var(--mm-space-md); color: var(--mm-ink);
   background-color: color-mix(in srgb, var(--mm-ink) 9%, var(--mm-surface-modal) 76%);
-  transition: background-color var(--mm-motion-press); overflow-wrap: anywhere;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 14%, transparent);
+  transition: background-color var(--mm-motion-press), box-shadow var(--mm-motion-press); overflow-wrap: anywhere;
 }
 @media (hover: hover) {
-  .detail-term:hover { background-color: color-mix(in srgb, var(--mm-ink) 16%, var(--mm-surface-modal)); }
+  .detail-term:hover {
+    background-color: color-mix(in srgb, var(--mm-ink) 16%, var(--mm-surface-modal));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 26%, transparent);
+  }
 }
 .detail-term:focus-visible { outline: 2px solid var(--mm-ink); outline-offset: 1px; }
 .detail-term:active { background-color: color-mix(in srgb, var(--mm-ink) 24%, var(--mm-surface-modal)); }
@@ -313,7 +345,10 @@
   scroll-snap-align: start; flex: 0 0 min(41vw, 200px); display: grid; align-content: start; gap: 6px;
   text-align: start; min-width: 0; border-radius: var(--mm-radius-md);
 }
-.extra-row .rail-track :is(img, .icon) { width: 100%; border-radius: 8px; aspect-ratio: 16 / 9; object-fit: cover; }
+.extra-row .rail-track :is(img, .icon) {
+  width: 100%; border-radius: 8px; aspect-ratio: 16 / 9; object-fit: cover;
+  background: var(--mm-surface-2); border: 1px solid var(--mm-hairline);
+}
 .extra-row .rail-track .icon { padding: 18%; height: auto; background: var(--mm-surface-3); }
 .extra-row.cast .rail-track > * {
   justify-items: center; flex-basis: clamp(88px, 23vw, 116px); gap: var(--mm-space-xs); font-size: 14px;
@@ -359,7 +394,7 @@
     --reveal: max(clamp(22px, 5.5dvh, 48px), calc(max(env(safe-area-inset-top, 0px), var(--host-top, 0px)) + 12px));
     --top: 0px;
     --side: max(16px, env(safe-area-inset-left), env(safe-area-inset-right), var(--host-left, 0px), var(--host-right, 0px));
-    inset-block: auto 0; width: 100%; height: calc(100dvh - var(--reveal)); max-height: none;
+    inset-block: auto 0; width: 100vw; max-width: 100vw; height: calc(100dvh - var(--reveal)); max-height: none;
     border: 0; border-radius: 20px 20px 0 0;
   }
   .media-sheet:not(:has(.stage[data-immersive], .native-library-playback, [data-episode-full]))::backdrop {
@@ -377,7 +412,7 @@
   .category-scroll .catalog-tools > span { font-size: 13px; }
   .category-scroll .catalog-tabs { margin-block-end: var(--mm-space-xs); }
   .detail-sheet { --side: max(16px, env(safe-area-inset-left), env(safe-area-inset-right), var(--host-left, 0px), var(--host-right, 0px));
-    width: 100%; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
+    width: 100vw; max-width: 100vw; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
   .detail-scroll { --detail-height: 100dvh; --art-height: min(68vw, 39dvh); }
   .detail-playing > .stage:not([data-immersive]) {
     width: calc(100% + 2 * var(--side)); margin-inline: calc(-1 * var(--side));
@@ -405,7 +440,12 @@
     padding-block-start: max(calc(74px + var(--top)), calc(var(--art-height) - 50px));
   }
   .detail-scroll:has(> .detail-backdrop)::before {
-    background: linear-gradient(0deg, var(--mm-surface-modal) 0%, color-mix(in srgb, var(--mm-surface-modal) 80%, transparent) 52px, transparent min(160px, 70%));
+    background: linear-gradient(0deg,
+      var(--mm-surface-modal) 0%,
+      var(--mm-surface-modal) 8%,
+      color-mix(in srgb, var(--mm-surface-modal) 86%, transparent) 64px,
+      color-mix(in srgb, var(--mm-surface-modal) 34%, transparent) min(180px, 76%),
+      transparent);
   }
   .detail-title { gap: 6px; font-size: 13px; }
   .detail-genres:has(button) { column-gap: 6px; }
@@ -451,7 +491,13 @@
 .detail-options:empty { display: none; }
 .detail-options > .library-version { flex: 0 1 auto; }
 .detail-options .choice-menu { max-width: 100%; min-width: 0; }
-.detail-options .choice-trigger { width: 100%; min-width: 0; }
+.detail-options .choice-trigger {
+  width: 100%; min-width: 0;
+  box-shadow: inset 0 0 0 1px var(--mm-hairline);
+}
+@media (min-width: 640px) {
+  .detail-tracks .choice-trigger { min-width: 140px; }
+}
 .detail-options .library-version .choice-menu { width: 100%; }
 .detail-tracks { display: flex; align-items: center; gap: var(--mm-space-sm); min-width: 0; max-width: 100%; }
 .detail-tracks .choice-menu { flex: 1 1 auto; }
