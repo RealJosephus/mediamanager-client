@@ -15,7 +15,8 @@ type Value = string | number;
 // must not take focus back when the keyboard scrolls a menu underneath it.
 function followMenuPointer(event: PointerEvent<HTMLElement>) {
   if (event.pointerType !== 'mouse' || event.buttons) return;
-  const selector = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,[role=option]):enabled';
+  const selector = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,[role=option],' +
+    '.scope-filter-actions button,.search-filter-options button,.alphabet-grid button):enabled';
   const item = (event.target as Element).closest<HTMLButtonElement>(selector);
   const active = event.currentTarget.ownerDocument.activeElement;
   if (item && active !== item && active?.matches(selector) && event.currentTarget.contains(active)) {

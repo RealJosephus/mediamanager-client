@@ -3304,6 +3304,11 @@ test('restores a filtered home, browses the selected library and renews an expir
   const catalogViewport = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 600 });
   assert.ok(await page.locator('.catalog-sort .choice-trigger span').evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.locator('.catalog-sort .choice-trigger').press('Tab');
+  assert.ok(await button('Descending').evaluate(node => {
+    const style = getComputedStyle(node);
+    return node.matches(':focus-visible') && parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) <= 0;
+  }));
   const filters = page.getByRole('dialog', { name: 'Filters' });
   await button('Filters').click();
   const filterBack = filters.getByRole('button', { name: 'Back' });
@@ -3315,10 +3320,22 @@ test('restores a filtered home, browses the selected library and renews an expir
     return year.left === rating.left && year.right === rating.right && node.scrollWidth <= node.clientWidth &&
       buttons.length === 3 && buttons.every(button => button.top === buttons[0].top && button.height >= 44);
   }));
+  await filters.getByRole('button', { name: 'Watch status All' }).press('Tab');
+  const favorite = filters.getByRole('switch', { name: 'Favorites', exact: true });
+  assert.ok(await favorite.evaluate(node => node.matches(':focus-visible') && getComputedStyle(node).outlineStyle === 'none' &&
+    getComputedStyle(node.querySelector('.switch-track')).outlineStyle === 'solid'));
+  await favorite.press('Space');
+  await favorite.hover();
+  assert.ok(await favorite.evaluate(async node => {
+    await Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished));
+    const track = node.querySelector('.switch-track');
+    return node.ariaChecked === 'true' && getComputedStyle(track).backgroundColor !== getComputedStyle(track, '::before').backgroundColor;
+  }));
   const year = filters.getByRole('spinbutton');
   await year.fill('2024');
   await filters.getByRole('button', { name: 'Clear filters' }).press('Enter');
   assert.equal(await year.inputValue(), '');
+  assert.equal(await favorite.getAttribute('aria-checked'), 'false');
   assert.ok(await filters.getByRole('button', { name: 'Apply' }).evaluate(node => node.matches(':focus')));
   await year.fill('2023');
   await filterBack.click();

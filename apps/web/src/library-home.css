@@ -24,7 +24,6 @@
 .scope-chips > button { display: inline-flex; flex: none; max-width: 100%; gap: var(--mm-space-xs); align-items: center;
   padding-inline: var(--mm-space-md); color: var(--mm-ink-secondary); background-color: var(--mm-surface-1);
   transition: transform var(--mm-motion-press), opacity var(--mm-motion-press); }
-.scope-chips > button:focus-visible { outline-offset: -3px; }
 .scope-chips bdi { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .scope-chips svg { flex: none; }
 .scope-chips > button:active { background-color: var(--mm-surface-3); }
@@ -92,6 +91,14 @@
 .home-bar > nav button::after { content: ""; position: absolute; inset: -5px 0; }
 .home-bar > nav button:is(:hover, :focus-visible, [aria-current=page]) { color: var(--mm-ink, #fff); }
 .home-bar > nav button[aria-current=page]::before { inset-block-end: -7px; width: min(68%, 28px); border-radius: 2px 2px 0 0; }
+.home-bar > nav button:is(:focus-visible, [data-gamepad] :focus) {
+  isolation: isolate; color: var(--mm-btn-primary-fg); outline: 2px solid transparent; outline-offset: -2px;
+}
+.home-bar > nav button:is(:focus-visible, [data-gamepad] :focus)::before { visibility: hidden; }
+.home-bar > nav button:is(:focus-visible, [data-gamepad] :focus)::after {
+  z-index: -1; background: var(--mm-btn-primary-bg); border-radius: var(--control-radius) / calc(var(--control-radius) + 5px);
+  background-clip: padding-box; border-block: 5px solid transparent;
+}
 .home-customize:hover,
 .row-arrows button:hover { color: var(--mm-ink); background: var(--mm-surface-3); }
 .profile-pill { max-width: min(210px, 23vw); }
@@ -445,8 +452,8 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .card-actions::after { content: ""; position: absolute; inset: -4px; }
 .card-actions::before { content: ""; position: absolute; width: 28px; height: 28px; border-radius: 50%; }
 .card-actions svg { position: relative; }
-.card-actions:is(:focus-visible,[aria-expanded=true]) { color: var(--mm-ink); }
-.card-actions:is(:focus-visible,[aria-expanded=true])::before { background: var(--mm-surface-3); }
+.card-actions[aria-expanded=true] { color: var(--mm-ink); }
+.card-actions[aria-expanded=true]::before { background: var(--mm-surface-3); }
 dialog.anchored-popover.card-menu { padding: 0; }
 .anchored-popover.card-menu[open] .anchored-popover-head {
   position: relative; justify-content: start; min-height: 72px; padding: 0; gap: var(--mm-space-md);
@@ -531,9 +538,13 @@ dialog.anchored-popover.card-menu { padding: 0; }
 /* Use the space beside the year so narrow posters keep the entire title line. */
 .media-card[data-shape=poster]:has(.card-actions) .card-caption { padding-inline-end: 0; }
 .media-card[data-shape=poster]:has(.card-actions) .card-caption small { padding-inline-end: 36px; }
-.media-card[data-shape=poster] .card-actions { bottom: 0; padding-block-start: 10px; }
-.media-card[data-shape=poster] .card-actions::before { transform: translateY(5px); }
+.media-card[data-shape=poster] .card-actions { bottom: -4px; padding-block-start: 6px; }
+.media-card[data-shape=poster] .card-actions::before { width: 24px; height: 24px; transform: translateY(3px); }
 .media-card[data-shape=poster] .card-actions svg { transform: rotate(90deg); }
+.media-card .card-actions:is(:focus-visible, [data-gamepad] :focus) {
+  color: var(--mm-btn-primary-fg); outline: 2px solid transparent; outline-offset: -2px;
+}
+.media-card .card-actions:is(:focus-visible, [data-gamepad] :focus)::before { background: var(--mm-btn-primary-bg); }
 .media-card[data-compact=true]:has(.card-actions) .card-link.mm-tile { padding-inline-end: 42px; }
 .media-card[data-compact=true]:has(.card-actions) .card-caption { padding-inline-end: 0; }
 .media-card[data-compact=true] .card-actions { top: 50%; bottom: auto; inset-inline-end: 4px; transform: translateY(-50%); }
@@ -629,6 +640,10 @@ dialog.catalog-filter-modal[open] {
 }
 .catalog-heading { justify-content: start; margin-block: var(--mm-space-xs); }
 .catalog-heading > .mm-icon-button { margin-inline-start: calc(-1 * var(--mm-space-md)); }
+:is(.catalog-heading, .library-page-head) > button.mm-icon-button {
+  border: var(--icon-edge) solid transparent; background-clip: padding-box;
+  border-radius: calc(var(--control-radius) + var(--icon-edge));
+}
 .catalog-heading h1 { min-width: 0; overflow-wrap: anywhere; }
 .folder-path, .folder-path span { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .folder-path { margin-block: -10px 12px; flex-wrap: wrap; font-size: .875rem; }
@@ -658,6 +673,22 @@ dialog.catalog-filter-modal[open] {
 .catalog-heading:has(.catalog-summary) h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .catalog-sort > button[aria-pressed=false] .icon { scale: 1 -1; }
 .catalog-tools .choice-trigger { font-size: 14px; }
+/* Light the painted face only. The transparent touch target can extend beyond it. */
+.catalog-view :is(.catalog-sort, .catalog-tools, .catalog-heading, .scope-row, .scope-chips, .catalog-summary) > button:is(:focus-visible, [data-gamepad] :focus),
+:is(.catalog-view, .home-settings) .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
+.library-page-head .mm-icon-button:enabled:is(:focus-visible, [data-gamepad] :focus),
+.search-filter .scope-filter-actions button:is(:focus-visible, [data-gamepad] :focus) {
+  background-color: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg);
+  outline: 2px solid transparent; outline-offset: -2px;
+}
+.catalog-view :is(.catalog-filter-footer, .search-filter footer) button:is(:focus-visible, [data-gamepad] :focus) {
+  color: var(--mm-ink); background: var(--mm-surface-3);
+  outline: 2px solid var(--mm-focus-ring); outline-offset: -2px;
+}
+.catalog-tools > button:is(:focus-visible, [data-gamepad] :focus) .filter-count {
+  background: var(--mm-btn-primary-fg); color: var(--mm-btn-primary-bg);
+  box-shadow: 0 0 0 1px var(--mm-btn-primary-bg);
+}
 .catalog-grid { display: grid; gap: var(--grid-gap); grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); scroll-margin-block-start: 120px; }
 .catalog-grid > div { min-width: 0; content-visibility: auto; overflow-clip-margin: 12px; contain-intrinsic-block-size: auto 260px; }
 .catalog-grid > [data-card] { container: catalog-card / inline-size; }
@@ -694,7 +725,7 @@ dialog.catalog-filter-modal[open] {
 }
 :is(.scope-adjust, .search-type-trigger) bdi { font-size: 13px; font-variant-numeric: tabular-nums; }
 :is(.scope-adjust, .search-type-trigger):is(:active, [aria-expanded=true]) {
-  color: var(--mm-ink); background: var(--mm-surface-3);
+  color: var(--mm-ink); background-color: var(--mm-surface-3);
 }
 /* Both search filters share the menu inset, selection grid and fixed actions. */
 dialog.anchored-popover.search-filter { padding: 0; }
@@ -720,11 +751,11 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   content: ""; position: absolute; inset-inline-start: 0; top: 50%; transform: translateY(-50%);
   width: 1px; height: 16px; background: color-mix(in srgb, var(--mm-ink) 24%, transparent); pointer-events: none;
 }
-.scope-filter-actions button:focus-visible { outline-offset: -2px; }
 @media (hover: hover) {
-  .scope-chips > button:hover, .search-filter-options button:hover { background: var(--mm-surface-3); }
-  :is(.scope-adjust, .search-type-trigger):hover { color: var(--mm-ink); background: var(--mm-surface-3); }
-  .scope-filter-actions button:hover { background: color-mix(in srgb, var(--mm-ink) 8%, transparent); }
+  .scope-chips > button:hover { background-color: var(--mm-surface-3); }
+  :is(.scope-adjust, .search-type-trigger):hover { color: var(--mm-ink); background-color: var(--mm-surface-3); }
+  :where(html:not([data-gamepad])) :is(.search-filter-options, .alphabet-grid) button:hover:not(:where(dialog:has(:focus-visible) :not(:focus)), [aria-pressed=true]) { background-color: var(--mm-surface-3); }
+  :where(html:not([data-gamepad])) .scope-filter-actions button:hover:not(:where(dialog:has(:focus-visible) :not(:focus))) { background-color: color-mix(in srgb, var(--mm-ink) 8%, transparent); }
 }
 .scope-filter-actions button:active { background: color-mix(in srgb, var(--mm-ink) 14%, transparent); }
 .search-filter-options {
@@ -737,7 +768,16 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   padding: var(--mm-space-xs); font-size: 14px; font-weight: 500; line-height: 1.4; text-align: start;
   border-radius: var(--control-radius); overflow-wrap: anywhere;
 }
-.search-filter-options button:is(:active, :focus-visible) { background: var(--mm-surface-3); }
+.search-filter-options button:active { background: var(--mm-surface-3); }
+.search-filter-options button:is(:focus-visible, [data-gamepad] :focus) {
+  color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg);
+  outline: 2px solid transparent; outline-offset: -2px;
+}
+.search-filter-options button:is(:focus-visible, [data-gamepad] :focus) .source-number { color: inherit; }
+.search-filter-options button:is(:focus-visible, [data-gamepad] :focus) .search-check { border-color: currentColor; }
+.search-filter-options [aria-checked=true]:is(:focus-visible, [data-gamepad] :focus) .search-check {
+  border-color: var(--mm-btn-primary-fg); color: var(--mm-btn-primary-bg); background: var(--mm-btn-primary-fg);
+}
 .search-check {
   display: grid; place-items: center; flex: none; width: 18px; height: 18px;
   border: 1.5px solid var(--mm-ink-secondary); border-radius: 5px;
@@ -777,10 +817,16 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   bottom: calc(36px + var(--bar-bottom)); display: grid; gap: 0; z-index: 4; width: 28px;
   padding: 4px 2px; border-radius: 9999px; background: color-mix(in srgb, var(--mm-surface-1) 88%, transparent); border: 1px solid var(--mm-hairline, #262628); }
 .catalog-alphabet button { font-size: 11px; font-weight: 650; border-radius: 9999px; color: var(--color-secondary-ink); }
-.catalog-alphabet button:is(:hover, [aria-pressed=true]) { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
+.catalog-alphabet button[aria-pressed=true] { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
+@media (hover: hover) {
+  .catalog-alphabet button:hover:not([aria-pressed=true]) { color: var(--mm-ink); background: var(--mm-surface-3); }
+}
 .alphabet-grid { display: grid; gap: 4px; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); }
 .alphabet-grid button[aria-pressed=true] { color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg); }
 .alphabet-grid button { min-height: 44px; background: var(--mm-surface-2); border-radius: var(--mm-radius-md); }
+:is(.catalog-alphabet, .alphabet-grid) button:is(:focus-visible, [data-gamepad] :focus) {
+  outline: 2px solid currentColor; outline-offset: -2px;
+}
 @media (max-width: 1279px) {
   .home-bar > nav button { padding-inline: 10px; }
 }
@@ -791,7 +837,9 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
     background: color-mix(in srgb, var(--mm-canvas) 97%, transparent); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); z-index: 41; gap: 0; margin: 0; }
   .home-bar > nav button { flex: 1 1 0; min-width: 0; font-size: 11px; padding: 0; flex-direction: column; gap: 3px; border-radius: 0; height: 100%; }
   .home-bar > nav button::after { content: none; }
-  .home-bar > nav button:focus { outline-offset: -3px; }
+  .home-bar > nav button:is(:focus-visible, [data-gamepad] :focus)::after {
+    content: ""; inset: 4px; border: 0; border-radius: var(--control-radius);
+  }
   .home-bar > nav button[aria-current=page]::before { inset-block-start: 0; inset-block-end: auto; }
   .home-strip { --basis: 152px; }
   .catalog-alphabet { bottom: calc(64px + var(--bar-bottom)); }

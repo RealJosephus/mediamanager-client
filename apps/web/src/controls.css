@@ -276,7 +276,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   font-size: var(--control-font); font-weight: 500; white-space: nowrap;
   color: var(--mm-ink-secondary); background: transparent;
 }
-.catalog-tabs > button:is(:hover, :focus-visible) { color: var(--mm-ink); outline-offset: -2px; }
+.catalog-tabs > button:hover { color: var(--mm-ink); }
 .catalog-tabs > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page], [aria-selected=true]) {
   color: var(--mm-ink); font-weight: 600;
 }
@@ -285,6 +285,14 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   content: ""; position: absolute; inset-block-end: 1px; inset-inline: 0; margin-inline: auto;
   width: min(60%, 30px); height: 2px; border-radius: 2px; background: currentColor;
 }
+.catalog-tabs > button:is(:focus-visible, [data-gamepad] :focus) {
+  isolation: isolate; color: var(--mm-btn-primary-fg); outline: 2px solid transparent; outline-offset: -2px;
+}
+.catalog-tabs > button:is(:focus-visible, [data-gamepad] :focus)::before {
+  content: ""; position: absolute; z-index: -1; inset: var(--icon-edge) 0;
+  background: var(--mm-btn-primary-bg); border-radius: var(--control-radius);
+}
+.catalog-tabs > button:is(:focus-visible, [data-gamepad] :focus)::after { visibility: hidden; }
 .space-options > button {
   flex: none; padding-inline: var(--mm-space-md); white-space: nowrap;
   background-color: transparent; color: var(--mm-ink-secondary);
@@ -296,9 +304,11 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   background-color: var(--mm-surface-3); color: var(--mm-ink); font-weight: 600;
 }
 
-:is(.mm-topbar, .home-bar) button:focus-visible:not(dialog *) {
-  outline-offset: 2px;
+:is(.mm-topbar, .home-bar) :is(.mm-brand-capsule-home, .mm-brand-capsule-peer, .mm-pill-btn):is(:focus-visible, [data-gamepad] :focus):not(dialog *) {
+  color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg);
+  outline: 2px solid transparent; outline-offset: -2px;
 }
+.mm-brand-capsule-peer:is(:focus-visible, [data-gamepad] :focus) .mm-brand-capsule-chevron { color: inherit; }
 
 .modal, .choice-panel, .anchored-popover {
   position: fixed;
@@ -512,6 +522,11 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 .schema-number button.secondary { display: grid; padding: 0; place-items: center; min-width: var(--tap-target); min-height: var(--tap-target); }
 .setting-switch { width: 100%; min-height: var(--control-height); padding: 0; text-align: start; }
 .setting-switch small { display: block; color: var(--mm-ink-secondary); }
+/* The whole label is clickable. Keyboard and controller focus belongs to the switch. */
+button.setting-switch:is(:focus-visible, [data-gamepad] :focus) { outline: none; }
+.setting-switch:is(:focus-visible, [data-gamepad] :focus) > .switch-track {
+  outline: 2px solid var(--mm-focus-ring); outline-offset: 2px;
+}
 .switch-track {
   --switch-width: 38px;
   --switch-height: 22px;
@@ -536,7 +551,9 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   box-shadow: 0 1px 2px rgb(0 0 0 / .28);
   transition: transform var(--mm-motion-press), background-color var(--mm-motion-press);
 }
-[role=switch]:not(:disabled):hover .switch-track::before { background: var(--mm-ink); }
+@media (hover: hover) {
+  [role=switch]:enabled:hover .switch-track { border-color: var(--mm-ink-secondary); }
+}
 [role=switch][aria-checked=true] .switch-track {
   background: var(--mm-ink);
   border-color: var(--mm-ink);
