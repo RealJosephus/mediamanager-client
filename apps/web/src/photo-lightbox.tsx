@@ -5,6 +5,7 @@ import { inlineStep } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { Icon } from './icon';
+import { MediaImage } from './media-image';
 import { useModal } from './modal';
 import './photo-lightbox.css';
 
@@ -159,7 +160,7 @@ export function PhotoLightbox({ feed, first, close }: {
     <div ref={scene} tabIndex={0} className="photo-scene" role="group" aria-label={t('player:photoControls')} data-zoomed={zoomed}
       onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
       {broken ? <p role="alert">{t('player:photoUnavailable')}</p> : photo ?
-        <img ref={image} key={slide?.key} src={photo.imageUrl} alt={photo.title} draggable={false} referrerPolicy="no-referrer"
+        <MediaImage variant="lightbox" imgRef={image} key={slide?.key} src={photo.imageUrl} alt={photo.title}
           style={{ transform: 'translate(' + transform.x + 'px, ' + transform.y + 'px) scale(' + transform.scale + ')' }}
           onError={() => viewer.mark(true)} onLoad={({ currentTarget }) => viewer.mark(false, currentTarget.naturalWidth, currentTarget.naturalHeight)} /> : <p role="status">{t('library:loading')}</p>}
     </div>

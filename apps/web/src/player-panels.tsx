@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
   type ReactNode, type RefObject } from 'react';
 import { PlayerIcon as Icon } from './icon';
 import { HoverTitle } from './hover-title';
+import { MediaImage } from './media-image';
 import { useDevicePreferences } from './device-preferences';
 import { ChoiceMenu } from './selection-controls';
 import { createPortal } from 'react-dom';
@@ -263,8 +264,7 @@ export function PlayerPanels(props: Props) {
           aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>}
       </>}
       <span className="osd-brand">
-        {props.logo && props.logo !== failedLogo && <img alt="" src={props.logo} decoding="async" referrerPolicy="no-referrer"
-          onError={() => setFailedLogo(props.logo)} />}
+        {props.logo && props.logo !== failedLogo && <MediaImage variant="logo" src={props.logo} onError={() => setFailedLogo(props.logo)} />}
       </span>
       {!transport && <h1 title={title} dir="auto">{title}</h1>}
       {!exitImmersive && props.leading}

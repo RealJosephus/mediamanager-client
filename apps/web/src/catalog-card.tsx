@@ -15,6 +15,7 @@ import { FolioSymbol } from './brand';
 import { CardFlag } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { Icon } from './icon';
+import { MediaImage } from './media-image';
 import { Modal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { openLibrarySource } from './library-source';
@@ -221,11 +222,10 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
       }}
       onPointerUp={cancelPress} onPointerCancel={cancelPress} onClick={() => activate('open')}>
       {!compact && <span className="card-art">
-        {mixedResults && url && broken !== url && <img className="card-backdrop" alt="" src={url} draggable={false}
-          loading="lazy" decoding="async" referrerPolicy="no-referrer" />}
-        {url && broken !== url ? <img src={url} loading="lazy" decoding="async" alt="" referrerPolicy="no-referrer" draggable={false}
-          onError={() => setBroken(url)} /> : <Icon size={32} name={card.kind === 'library' ? 'library'
-            : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />}
+        {mixedResults && url && broken !== url && <MediaImage variant="card" lazy className="card-backdrop" src={url} />}
+        <MediaImage variant="card" lazy src={broken === url ? undefined : url} onError={() => setBroken(url)}
+          fallback={<Icon size={32} name={card.kind === 'library' ? 'library'
+            : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />} />
         {badge && <SourceBadge badge={badge} />}
         <CardFlag played={progress > 0 ? undefined : card.played} unplayedCount={unplayed} />
         {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
@@ -265,7 +265,11 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
       <AnchoredPopover
         title={title}
         header={<>
-          {url && broken !== url && <img src={url} alt="" decoding="sync" referrerPolicy="no-referrer" onError={() => setBroken(url)} />}
+          <span className="card-menu-thumb" data-thumb-shape={lib ? 'landscape' : shape} aria-hidden="true">
+            <MediaImage variant="micro" decoding="sync" src={broken === url ? undefined : url} onError={() => setBroken(url)}
+              fallback={<Icon size={18} name={lib ? libraryKindIcon[lib.view.kind] : card.kind === 'library' ? 'library'
+                : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />} />
+          </span>
           <span><bdi>{title}</bdi>{menuContext && <small dir="auto">{menuContext}</small>}</span>
         </>}
         className="card-menu"

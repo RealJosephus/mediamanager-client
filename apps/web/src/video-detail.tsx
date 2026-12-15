@@ -13,6 +13,7 @@ import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie
 import { ChoiceMenu } from './selection-controls';
 import { CardFlag } from './card-flag';
 import { HoverTitle } from './hover-title';
+import { MediaImage, type MediaImageVariant } from './media-image';
 import { Modal, useModal } from './modal';
 import { useDevicePreferences } from './device-preferences';
 import { Icon } from './icon';
@@ -70,12 +71,10 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
   </dialog>;
 }
 
-function Artwork({ url, alt = '', className, fallback, lazy }: {
-  url?: string; alt?: string; className?: string; fallback?: ReactNode; lazy?: boolean;
+function Artwork({ url, alt = '', className, frameClassName, variant = 'card', fallback, lazy }: {
+  url?: string; alt?: string; className?: string; frameClassName?: string; variant?: MediaImageVariant; fallback?: ReactNode; lazy?: boolean;
 }) {
-  const [failed, fail] = useState<string>();
-  return url && failed !== url ? <img className={className} alt={alt} src={url} referrerPolicy="no-referrer" decoding="async" loading={lazy ? 'lazy' : undefined}
-    onError={() => fail(url)} /> : <>{fallback}</>;
+  return <MediaImage src={url} alt={alt} className={className} frameClassName={frameClassName} variant={variant} lazy={lazy} fallback={fallback} />;
 }
 
 function DetailBackdrop({ item, season, series }: {
@@ -89,7 +88,7 @@ function DetailBackdrop({ item, season, series }: {
   const candidates = [inherited ? undefined : item.backdropUrl, season?.backdropUrl, series?.backdropUrl, item.backdropUrl, ...thumbs];
   const urls = [...new Set(candidates.filter((url): url is string => !!url))];
   return urls.reduceRight<ReactNode>((fallback, url) =>
-    <Artwork key={url} url={url} className="detail-backdrop" fallback={fallback} />, null);
+    <Artwork key={url} url={url} variant="backdrop" className="detail-backdrop" fallback={fallback} />, null);
 }
 
 type WorkTerm = SourceVideoTerm & { kind: 'genre' | 'studio' };
@@ -126,12 +125,12 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
         onClick={() => selectTerm({ kind, name, id })}><bdi>{name}</bdi></button> : <bdi key={name}>{name}</bdi>;
   }
   return <div className="detail-summary">
-    <Artwork url={poster} className="detail-poster" />
+    <Artwork url={poster} variant="card" frameClassName="detail-poster-frame" className="detail-poster" />
     <div className="detail-body">
       <header className="detail-title">
         {context && <p className="library-context" dir="auto">{returnLink(context)}</p>}
         <h1 ref={heading} tabIndex={-1} lang={'titleLanguage' in item ? item.titleLanguage : undefined} dir="auto">
-          {returnLink(<Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} alt={item.title} fallback={item.title} />)}
+          {returnLink(<Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} variant="logo" alt={item.title} fallback={item.title} />)}
         </h1>
         {!!(info.length || item.studios?.length) && <div className="detail-facts">
           {info.map((value, i) => <bdi key={i}>{value}</bdi>)}
@@ -309,7 +308,7 @@ export function CastList({ people, select }: { people?: readonly Person[]; selec
   return <section className="extra-row cast"><h2>{t('library:people')}</h2><CatalogRail count={people.length}>
     {people.map((entry, index) => {
       const role = creditRole(t, entry.role);
-      const person = <><Artwork lazy url={entry.imageUrl} fallback={<Icon name="user" />} />
+      const person = <><span className="cast-avatar"><Artwork lazy variant="avatar" url={entry.imageUrl} fallback={<Icon name="user" size={28} />} /></span>
         <HoverTitle>{entry.name}</HoverTitle>{role && <HoverTitle as="small">{role}</HoverTitle>}</>;
       return select ? <button aria-haspopup="dialog" data-detail-entry={'person:' + entry.id} onClick={() => select(entry)} key={index}>{person}</button> : <div key={index}>{person}</div>;
     })}
@@ -514,7 +513,7 @@ function WorksDialog({ source, slotId, itemId, person, term, open, close }: {
   return <Modal title={name} className={person ? 'person-modal' : 'person-modal term-modal'} hideTitle dismissOnBackdrop={close} onCancel={back}>
     <header className="person-header" ref={header}>
       <button className="secondary detail-action" aria-label={t('library:musicBack')} onClick={back}><Icon name="back" /></button>
-      {person && <span className="person-art"><Artwork url={person.imageUrl} fallback={<Icon name="user" size={32} />} /></span>}
+      {person && <span className="person-art"><Artwork variant="avatar" url={person.imageUrl} fallback={<Icon name="user" size={32} />} /></span>}
       <div><h2 dir="auto">{name}</h2>
         {show ? <p>{t('library:episodeCredits')}</p> : person?.role && <p dir="auto">{creditRole(t, person.role)}</p>}
       </div>
@@ -573,7 +572,9 @@ function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
         {page.entries.map((entry, i) => {
           const info = entry.kind === 'episode' ? [entry.seriesName, formatEpisodeTag(t, entry)].filter(Boolean).join(' · ') : entry.year;
           return <button key={entry.id + i} disabled={entry.missing} onClick={event => open(entry, event.currentTarget)}>
-            <Artwork lazy url={entry.thumbUrl ?? entry.posterUrl} fallback={<Icon name={entry.kind === 'track' ? 'music' : 'film'} />} />
+            <span className="extra-thumb">
+              <Artwork lazy variant="card" url={entry.thumbUrl ?? entry.posterUrl} fallback={<Icon name={entry.kind === 'track' ? 'music' : 'film'} />} />
+            </span>
             <HoverTitle>{entry.title}</HoverTitle>
             {info && <HoverTitle as="small">{String(info)}</HoverTitle>}
           </button>;

@@ -5,6 +5,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { LibraryHeading } from './library-heading';
 import { Icon } from './icon';
+import { MediaImage } from './media-image';
 import { useCallback, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
@@ -53,8 +54,9 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
           if (entry.kind === 'photo') gallery.select(entry.id);
           else { setDraft(''); gallery.openAlbum(entry); }
         }}>
-          <span className="library-photo-thumbnail">{entry.thumbnailUrl
-            ? <img loading="lazy" src={entry.thumbnailUrl} alt="" referrerPolicy="no-referrer" /> : <Icon name={entry.kind === 'album' ? 'folder' : 'photo'} />}</span>
+          <span className="library-photo-thumbnail">
+            <MediaImage variant="card" lazy src={entry.thumbnailUrl} fallback={<Icon name={entry.kind === 'album' ? 'folder' : 'photo'} />} />
+          </span>
           <span className="photo-caption">
             {entry.kind === 'album' && <Icon name="folder" size={16} />}
             <bdi>{entry.title}</bdi>

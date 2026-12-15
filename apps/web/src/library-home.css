@@ -385,11 +385,36 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 @media (pointer: fine) {
   .card-menu .mm-scope-item { min-height: 34px; font-size: 13.5px; }
 }
-.card-menu .anchored-popover-head img {
-  width: 42px; height: 48px; object-fit: cover; border-radius: 6px; flex: none;
-  background: var(--mm-surface-2); border: 1px solid var(--mm-hairline);
+.card-menu-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 54px;
+  border-radius: 6px;
+  flex: none;
+  overflow: hidden;
+  background: var(--mm-surface-2);
+  border: 1px solid var(--mm-hairline);
+  color: var(--mm-ink-secondary);
 }
-.media-card[data-shape=landscape] .card-menu .anchored-popover-head img { width: 64px; height: 40px; }
+.card-menu-thumb[data-thumb-shape="landscape"],
+.media-card[data-shape="landscape"] .card-menu .card-menu-thumb {
+  width: 64px;
+  height: 36px;
+}
+.card-menu-thumb[data-thumb-shape="square"],
+.media-card[data-shape="square"] .card-menu .card-menu-thumb {
+  width: 44px;
+  height: 44px;
+}
+.card-menu-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .card-menu .anchored-popover-head span { display: grid; min-width: 0; gap: 3px; white-space: normal; }
 .card-menu .anchored-popover-head :is(bdi, small) {
   overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere;

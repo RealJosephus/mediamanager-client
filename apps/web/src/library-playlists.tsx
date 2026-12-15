@@ -5,6 +5,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceListMember } from '@mediamanager/plugin-sdk';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { Icon } from './icon';
+import { MediaImage } from './media-image';
 import { Modal } from './modal';
 import { LibraryHeading } from './library-heading';
 import './library-playlists.css';
@@ -95,7 +96,7 @@ export function LibraryPlaylists(props: ListProps) {
             return <li key={JSON.stringify([index, member.entryId, card.id])} data-member={index} data-target={target === index || undefined}>
               <button className="member" data-slide={card.kind === 'photo' ? index : undefined} disabled={disabled || card.missing} onClick={() => state.activate(member)}>
                 <span>{index + 1}</span>
-                {image && <img loading="lazy" src={image} alt="" referrerPolicy="no-referrer" />}
+                {image && <span className="playlist-thumb"><MediaImage variant="micro" lazy src={image} fallback={<Icon name="film" size={16} />} /></span>}
                 <span><bdi>{card.title}</bdi>
                   <small>{[card.seriesName, card.year, card.duration > 0 && formatPlaybackTime(card.duration),
                     card.played && t('library:watched'), card.missing && t('library:missing')].filter(Boolean).join(' · ')}</small>

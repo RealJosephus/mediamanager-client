@@ -9,6 +9,7 @@ import type { LibraryEpisode, LibraryMovie, openLibrarySource } from './library-
 import { bindRailDrag } from './catalog-rail';
 import { CardFlag } from './card-flag';
 import { HoverTitle } from './hover-title';
+import { MediaImage } from './media-image';
 
 type Props = {
   current: LibraryMovie;
@@ -26,8 +27,7 @@ function EpisodePlay({ item, name, busy, play, showTime = true }: {
   const [failed, setFailed] = useState(false);
   const image = !item.spoilerHidden && (item.thumbUrl ?? item.backdropUrl ?? item.posterUrl);
   return <button className="episode-still" aria-label={t('common:play') + ' · ' + name} disabled={busy || item.missing} onClick={play}>
-    {image && !failed && <img src={image} alt="" draggable={false} decoding="async" loading="lazy"
-      referrerPolicy="no-referrer" onError={() => setFailed(true)} />}
+    <MediaImage variant="card" lazy src={image && !failed ? image : undefined} onError={() => setFailed(true)} />
     {!item.missing && <span className="episode-play play-disc"><Icon name="play" size={16} /></span>}
     {showTime && item.duration > 0 && <time>{formatPlaybackTime(item.duration)}</time>}
     {item.position > 0 && item.duration > 0 && <span className="episode-progress"
@@ -66,9 +66,7 @@ function Seasons({ items, selected, choose }: {
       {items.map(item => <li key={item.value}>
         <button aria-current={selected === item.value || undefined} onClick={() => choose(item.value)}>
           {artwork && <span className="season-poster" aria-hidden="true">
-            <Icon name="film" size={18} />
-            {item.season?.posterUrl && <img src={item.season.posterUrl} alt="" draggable={false} loading="lazy"
-              decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}
+            <MediaImage variant="card" lazy src={item.season?.posterUrl} fallback={<Icon name="film" size={18} />} />
             <CardFlag played={item.season?.played} unplayedCount={item.season?.unplayedCount} />
           </span>}
           <span><strong dir="auto">{item.label}</strong>{item.subtitle && <small>{item.subtitle}</small>}</span>

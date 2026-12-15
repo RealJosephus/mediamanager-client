@@ -9,6 +9,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { IconButton, LibraryHeading } from './library-heading';
 import { Icon } from './icon';
+import { MediaImage } from './media-image';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { MusicActions } from './music-mini-player';
 import { LibraryMusicPlayer } from './library-music-player';
@@ -73,7 +74,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
       <LibraryHeading heading={heading}
         title={listening.readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
         subtitle={!listening.readingLyrics ? route.album?.artist : undefined}
-        cover={cover && !listening.readingLyrics && <img className="music-cover" src={cover} alt="" referrerPolicy="no-referrer" />}
+        cover={cover && !listening.readingLyrics && <span className="music-cover-frame"><MediaImage variant="micro" className="music-cover" src={cover} fallback={<Icon name="music" size={20} />} /></span>}
         action={current && !nested ? { run: back, label: t('library:minimizePlayer'), icon: 'down' } : { run: back, label: t('library:musicBack') }}>
         {!listening.readingLyrics && slots.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:activeSource')}
           value={library.slot.slotId} choices={accountChoices(slots)} onChange={library.chooseSource} />}
@@ -138,8 +139,10 @@ function MusicCatalog({ library, lists }: { lists: ReturnType<typeof useListNavi
         <div className="music-row">
           <button className="music-item" aria-current={queueId !== undefined && queueId === current?.key || undefined}
             onClick={() => library.open(item)}>
-            {item.posterUrl && <img className={'music-cover ' + item.kind} src={item.posterUrl}
-              loading="lazy" referrerPolicy="no-referrer" alt="" />}
+            {item.posterUrl && <span className={'music-cover-frame' + (item.kind === 'artist' ? ' artist' : '')}>
+              <MediaImage variant={item.kind === 'artist' ? 'avatar' : 'micro'} lazy className={'music-cover ' + item.kind} src={item.posterUrl}
+                fallback={<Icon name={item.kind === 'artist' ? 'user' : 'music'} size={18} />} />
+            </span>}
             {item.kind === 'track' && route.album && item.trackNumber !== undefined && <span className="music-number">{item.trackNumber}</span>}
             <span><strong dir="auto">{item.title}</strong><small dir="auto">{detail.filter(Boolean).join(' · ')}</small></span>
           </button>

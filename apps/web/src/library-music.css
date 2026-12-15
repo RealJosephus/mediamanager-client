@@ -1,7 +1,21 @@
 .music-library .library-search, .music-library .library-detail-actions, .music-library > p { margin-block: var(--panel-gap); }
 .music-library .library-detail-actions .primary { display: inline-flex; align-items: center; gap: var(--mm-space-sm); }
 .music-library .library-detail-actions .choice-menu { margin-inline-end: auto; }
-.music-cover { flex: none; width: 3rem; height: 3rem; object-fit: cover; border-radius: .75rem; background: var(--mm-surface-1); border: 1px solid var(--mm-hairline); }
+.music-cover-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 3rem;
+  height: 3rem;
+  overflow: hidden;
+  border-radius: .75rem;
+  background: var(--mm-surface-1);
+  border: 1px solid var(--mm-hairline);
+  color: var(--mm-ink-secondary);
+}
+.music-cover-frame.artist { border-radius: 50%; }
+.music-cover { flex: none; width: 100%; height: 100%; object-fit: cover; display: block; }
 .music-cover.artist { border-radius: 50%; }
 .music-list { margin-block: var(--panel-padding); border-radius: var(--panel-radius); overflow: hidden; background: var(--mm-surface-1); }
 .music-list h2 { margin: 0; padding: var(--panel-gap) var(--panel-padding) var(--mm-space-xs); font-weight: 600; font-size: 15px; color: var(--color-secondary-ink); }
@@ -23,6 +37,7 @@
 .mm-listening-header { display: flex; align-items: center; gap: var(--mm-space-sm); min-width: 0; }
 .mm-listening-header .mm-icon-button { margin-inline-end: calc(-1 * var(--mm-space-sm)); }
 .mm-listening-cover {
+  position: relative;
   width: 44px; height: 44px; border-radius: var(--control-radius); flex: none; overflow: hidden;
   background: var(--mm-surface-2); border: 1px solid var(--mm-hairline); display: grid; place-items: center; color: var(--mm-ink-secondary);
 }
@@ -99,6 +114,7 @@
   text-align: start; border-radius: 9999px; background: transparent; color: inherit;
 }
 .mm-mini-player-cover {
+  position: relative;
   width: 38px; height: 38px; border-radius: 10px; flex: none; overflow: hidden;
   background: var(--mm-surface-1); border: 1px solid var(--mm-hairline); display: grid; place-items: center; color: var(--mm-ink-secondary);
 }

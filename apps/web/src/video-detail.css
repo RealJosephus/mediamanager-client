@@ -114,15 +114,29 @@
       color-mix(in srgb, var(--mm-surface-modal) 24%, transparent));
 }
 [dir=rtl] .detail-scroll { --scrim: 270deg; }
-.detail-poster {
-  flex: none; width: clamp(150px, 24%, 232px); height: auto; max-height: 440px; aspect-ratio: auto 2 / 3; object-fit: contain;
-  background: var(--mm-surface-2); border-radius: var(--mm-radius-md); box-shadow: 0 8px 28px rgb(0 0 0 / .26);
+.detail-poster-frame {
+  position: relative;
+  flex: none;
+  width: clamp(150px, 24%, 232px);
+  aspect-ratio: 2 / 3;
+  max-height: 440px;
+  overflow: hidden;
+  background: var(--mm-surface-2);
+  border-radius: var(--mm-radius-md);
+  border: 1px solid var(--mm-hairline);
+  box-shadow: 0 8px 28px rgb(0 0 0 / .26);
 }
-.detail-summary:has(.detail-playing) .detail-poster { display: none; }
+.detail-poster {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.detail-summary:has(.detail-playing) .detail-poster-frame { display: none; }
 .detail-scroll:has(.detail-playing, .stage[data-immersive], .native-library-playback) > .detail-backdrop,
 .detail-scroll:has(.detail-playing, .stage[data-immersive], .native-library-playback)::before { display: none; }
 .detail-body { flex: 1; min-width: 0; }
-.detail-summary:has(.detail-poster) .detail-body { align-self: center; }
+.detail-summary:has(.detail-poster-frame) .detail-body { align-self: center; }
 .detail-title { min-width: 0; display: grid; gap: var(--mm-space-sm); color: var(--mm-ink); font-size: 14px; margin-block-end: var(--panel-gap); }
 .detail-title .library-context { margin: 0; color: var(--mm-ink); }
 .detail-title .detail-return {
@@ -296,7 +310,7 @@
 .modal.term-modal { scroll-padding-block-start: 88px; }
 .person-modal .person-header h2 { margin: 0; font-size: 1.25rem; line-height: 1.3; }
 .person-header p, .person-facts { font-size: .875rem; color: var(--mm-ink-secondary); margin-block-start: 4px; }
-.person-art { display: grid; place-items: center; flex: none; width: 64px; height: 80px; background: var(--mm-surface-3); border-radius: var(--mm-radius-md); overflow: hidden; }
+.person-art { position: relative; display: grid; place-items: center; flex: none; width: 64px; height: 80px; background: var(--mm-surface-3); border-radius: var(--mm-radius-md); overflow: hidden; }
 .person-art img { width: 64px; height: 80px; object-fit: cover; object-position: center 26%; }
 .person-modal .detail-synopsis { margin-block-start: 10px; }
 .person-modal .detail-synopsis p, .person-facts { text-wrap: pretty; }
@@ -345,15 +359,48 @@
   scroll-snap-align: start; flex: 0 0 min(41vw, 200px); display: grid; align-content: start; gap: 6px;
   text-align: start; min-width: 0; border-radius: var(--mm-radius-md);
 }
-.extra-row .rail-track :is(img, .icon) {
-  width: 100%; border-radius: 8px; aspect-ratio: 16 / 9; object-fit: cover;
-  background: var(--mm-surface-2); border: 1px solid var(--mm-hairline);
+.extra-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--mm-surface-2);
+  border: 1px solid var(--mm-hairline);
+  color: var(--mm-ink-secondary);
 }
-.extra-row .rail-track .icon { padding: 18%; height: auto; background: var(--mm-surface-3); }
+.extra-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .extra-row.cast .rail-track > * {
   justify-items: center; flex-basis: clamp(88px, 23vw, 116px); gap: var(--mm-space-xs); font-size: 14px;
 }
-.extra-row.cast .rail-track :is(img, .icon) { width: min(100%, 104px); aspect-ratio: 1; border-radius: 50%; object-position: center 30%; }
+.cast-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(100%, 104px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--mm-surface-2);
+  border: 1px solid var(--mm-hairline);
+  color: var(--mm-ink-secondary);
+}
+.cast-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 28%;
+}
 .extra-row.cast bdi, .extra-row.cast small { max-width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .trailer-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-xs) var(--panel-padding); margin-block: var(--panel-padding); }
 .trailer-links h2 { font-size: 16px; }
@@ -427,14 +474,14 @@
   .detail-next > span { display: none; }
   .detail-next > svg { display: block; }
   .detail-sheet .library-detail-actions { padding-inline-end: calc(var(--side) + var(--tap-target) + 6px); }
-  .detail-poster { display: none; }
-  .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster):not(:has(.detail-playing)) {
+  .detail-poster-frame { display: none; }
+  .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) {
     display: grid; grid-template-columns: minmax(84px, 30%) minmax(0, 1fr);
     gap: var(--panel-gap); align-items: center;
   }
-  .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:not(:has(.detail-playing)) .detail-poster { display: block; width: 100%; }
-  .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster):not(:has(.detail-playing)) .detail-body { display: contents; }
-  .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster):not(:has(.detail-playing)) .detail-body > :not(.detail-title) { grid-column: 1 / -1; }
+  .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:not(:has(.detail-playing)) .detail-poster-frame { display: block; width: 100%; }
+  .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) .detail-body { display: contents; }
+  .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) .detail-body > :not(.detail-title) { grid-column: 1 / -1; }
   .detail-summary { padding-block-start: calc(68px + var(--top)); }
   .detail-scroll:has(> .detail-backdrop) .detail-summary {
     padding-block-start: max(calc(74px + var(--top)), calc(var(--art-height) - 50px));
@@ -474,7 +521,7 @@
 }
 @media (max-height: 480px) {
   .detail-sheet .detail-scroll .detail-summary { padding-block-start: calc(64px + var(--top)); }
-  .detail-summary .detail-poster { width: 140px; }
+  .detail-summary .detail-poster-frame { width: 140px; }
   .detail-scroll:has(> .detail-backdrop)::before { background: linear-gradient(color-mix(in srgb, var(--mm-surface-modal) 60%, transparent), var(--mm-surface-modal)); }
 }
 @media (max-width: 639px) {

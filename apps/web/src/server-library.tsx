@@ -10,6 +10,7 @@ import { accessibleMediaSlots } from '@mediamanager/host-core';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { Icon } from './transport';
 import { HoverTitle } from './hover-title';
+import { MediaImage } from './media-image';
 import { Modal } from './modal';
 import { DevicePlayback } from './device-playback';
 import { episodeTitle, resumeAt } from '@mediamanager/app-state/video';
@@ -1138,7 +1139,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             void run(active => active.call('bookManifest', entry.id, bookPage.slotId), setBook);
           }}>
             <span className="mm-discovery-art">
-              {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="book-open" size={28} />}
+              <MediaImage variant="card" lazy src={entry.posterUrl} fallback={<Icon name="book-open" size={28} />} />
             </span>
             <span className="mm-discovery-caption">
               <HoverTitle className="mm-discovery-title">{entry.title}</HoverTitle>
@@ -1170,7 +1171,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
           }}>
             <span className="mm-discovery-art">
-              {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
+              <MediaImage variant="card" lazy src={entry.posterUrl} fallback={<Icon name="film" size={28} />} />
               {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
             </span>
             <span className="mm-discovery-caption">
@@ -1189,7 +1190,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           openSeries(entry.id, activeSlotId);
         }}>
           <span className="mm-discovery-art">
-            {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="tv" size={28} />}
+            <MediaImage variant="card" lazy src={entry.posterUrl} fallback={<Icon name="tv" size={28} />} />
           </span>
           <span className="mm-discovery-caption">
             <HoverTitle className="mm-discovery-title">{entry.title}</HoverTitle>
@@ -1212,7 +1213,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
           }}>
             <span className="mm-discovery-art">
-              {entry.posterUrl ? <img src={entry.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="film" size={28} />}
+              <MediaImage variant="card" lazy src={entry.posterUrl} fallback={<Icon name="film" size={28} />} />
               {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
             </span>
             <span className="mm-discovery-caption">

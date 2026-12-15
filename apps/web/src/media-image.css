@@ -1,0 +1,219 @@
+/* Category-tailored image loading placeholders & reveal choreography */
+
+img.mm-img[data-img-state="loading"] {
+  opacity: 0;
+}
+
+img.mm-img[data-img-state="cached"] {
+  opacity: 1;
+  transition: none;
+  animation: none;
+}
+
+/* 1. Card surfaces (2:3 posters, 16:9 stills, 1:1 album/photo cells) & skeleton rails:
+      Low-contrast angled silk glide that unmounts immediately once loaded (0% idle GPU). */
+:root {
+  --mm-sheen-peak: rgba(255, 255, 255, 0.058);
+  --mm-sheen-mid: rgba(255, 255, 255, 0.024);
+  --mm-ambient-halo: rgba(255, 255, 255, 0.075);
+}
+
+:is([data-theme="light"], [data-polarity="light"], [data-theme="sepia"], [data-polarity="sepia"]) {
+  --mm-sheen-peak: rgba(29, 29, 31, 0.065);
+  --mm-sheen-mid: rgba(29, 29, 31, 0.026);
+  --mm-ambient-halo: rgba(29, 29, 31, 0.065);
+}
+
+:is(
+  .card-art,
+  .mm-discovery-art,
+  .season-art,
+  .episode-image,
+  .episode-still,
+  .season-poster,
+  .library-photo-thumbnail,
+  .extra-thumb,
+  .detail-poster-frame
+):has(> img.mm-img[data-img-state="loading"])::before,
+.home-skeleton .card-art::before,
+.home-skeleton .skeleton-title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image: linear-gradient(
+    108deg,
+    transparent 20%,
+    var(--mm-sheen-mid) 38%,
+    var(--mm-sheen-peak) 50%,
+    var(--mm-sheen-mid) 62%,
+    transparent 80%
+  );
+  background-size: 240% 100%;
+  animation: mm-sheen-glide 1.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.home-skeleton .card-art,
+.home-skeleton .skeleton-title {
+  position: relative;
+  overflow: hidden;
+}
+
+.home-skeleton .skeleton-title::after {
+  width: min(112px, 30%);
+  height: 16px;
+  inset-block: auto;
+  border-radius: 5px;
+}
+
+/* Hide static fallback icons behind an actively loading image inside shared frames */
+:is(.season-poster, .card-art, .mm-discovery-art):has(> img.mm-img[data-img-state="loading"]) > svg.icon {
+  opacity: 0;
+}
+
+img.mm-img[data-img-variant="card"][data-img-state="loaded"] {
+  animation: mm-img-fade-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* 2. Large atmospheric backdrops & hero spotlights:
+      Slow radial stage glow beneath the scrim—never harsh diagonal stripes behind typography. */
+.detail-scroll:not([data-episode-full]):has(> img.detail-backdrop[data-img-state="loading"]):not(:has(> img.detail-backdrop[data-img-state="cached"], > img.detail-backdrop[data-img-state="loaded"]))::after,
+.home-spotlight:has(> img.spotlight-art[data-img-state="loading"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  height: var(--art-height, 100%);
+  z-index: -2;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 76% 62% at 58% 24%,
+    var(--mm-ambient-halo),
+    transparent 74%
+  );
+  animation: mm-backdrop-breathe 2.6s ease-in-out infinite alternate;
+}
+
+img.mm-img[data-img-variant="backdrop"][data-img-state="loaded"] {
+  animation: mm-img-fade-in 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 3. Circular portraits & cast/artist avatars:
+      Concentric studio-halo radial pulse + subtle optical scale settle on reveal. */
+:is(.cast-avatar, .person-art, .music-cover-frame.artist):has(> img.mm-img[data-img-state="loading"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 36%,
+    var(--mm-sheen-peak) 0%,
+    var(--mm-sheen-mid) 54%,
+    transparent 100%
+  );
+  animation: mm-avatar-pulse 1.9s ease-in-out infinite;
+}
+
+img.mm-img[data-img-variant="avatar"][data-img-state="loaded"] {
+  animation: mm-avatar-reveal 250ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* 4. Compact micro-thumbnails (context menu header, mini-player, music & playlist rows):
+      Calm tonal surface breathing without busy stripes, fast 180ms reveal. */
+:is(
+  .card-menu-thumb,
+  .mm-mini-player-cover,
+  .mm-listening-cover,
+  .music-cover-frame:not(.artist),
+  .playlist-thumb
+):has(> img.mm-img[data-img-state="loading"]) {
+  animation: mm-micro-breathe 1.5s ease-in-out infinite;
+}
+
+img.mm-img[data-img-variant="micro"][data-img-state="loaded"] {
+  animation: mm-img-fade-in 180ms ease-out both;
+}
+
+/* 5. Full-screen darkroom photo lightbox (#000 video-void):
+      Keep pure black darkroom canvas; show delayed (140ms) thin optical aperture ring only on slow network fetches. */
+.photo-scene:has(> img.mm-img[data-img-state="loading"])::after {
+  content: "";
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1.75px solid rgba(229, 229, 234, 0.16);
+  border-top-color: rgba(229, 229, 234, 0.82);
+  pointer-events: none;
+  opacity: 0;
+  animation:
+    mm-lightbox-ring-appear 160ms ease-out 140ms forwards,
+    mm-lightbox-ring-spin 0.85s linear 140ms infinite;
+}
+
+img.mm-img[data-img-variant="lightbox"][data-img-state="loaded"] {
+  animation: mm-img-fade-in 220ms ease-out both;
+}
+
+/* 6. Transparent ClearLogo & OSD brand emblems:
+      Zero background rectangle—pure alpha reveal only. */
+img.mm-img[data-img-variant="logo"][data-img-state="loaded"] {
+  animation: mm-img-fade-in 220ms ease-out both;
+}
+
+@keyframes mm-sheen-glide {
+  from { background-position: 135% 0; }
+  to { background-position: -65% 0; }
+}
+
+@keyframes mm-backdrop-breathe {
+  from { opacity: 0.42; }
+  to { opacity: 1; }
+}
+
+@keyframes mm-avatar-pulse {
+  0%, 100% { opacity: 0.38; }
+  50% { opacity: 1; }
+}
+
+@keyframes mm-micro-breathe {
+  0%, 100% { background-color: var(--mm-surface-2); }
+  50% { background-color: color-mix(in srgb, var(--mm-ink) 8%, var(--mm-surface-2)); }
+}
+
+@keyframes mm-img-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes mm-avatar-reveal {
+  from { opacity: 0; scale: 0.965; }
+  to { opacity: 1; scale: 1; }
+}
+
+@keyframes mm-lightbox-ring-appear {
+  to { opacity: 1; }
+}
+
+@keyframes mm-lightbox-ring-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Honor app reduced-motion state (DevicePreferences mirrors OS prefers-reduced-motion unless overridden) */
+[data-reduced-motion] :is(
+  .card-art, .mm-discovery-art, .season-art, .episode-image, .episode-still,
+  .season-poster, .library-photo-thumbnail, .extra-thumb, .detail-poster-frame,
+  .cast-avatar, .person-art, .music-cover-frame
+)::before,
+[data-reduced-motion] .home-skeleton :is(.card-art::before, .skeleton-title::after),
+[data-reduced-motion] .detail-scroll::after,
+[data-reduced-motion] .home-spotlight::before,
+[data-reduced-motion] :is(.card-menu-thumb, .mm-mini-player-cover, .mm-listening-cover, .music-cover-frame, .playlist-thumb) {
+  animation: none !important;
+}
+
+[data-reduced-motion] img.mm-img[data-img-state="loaded"] {
+  animation: mm-img-fade-in 110ms linear both;
+}

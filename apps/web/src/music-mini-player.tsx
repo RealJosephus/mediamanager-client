@@ -5,6 +5,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type PointerEvent, type Ref } from 'react';
 import { Icon } from './icon';
 import { IconButton } from './library-heading';
+import { MediaImage } from './media-image';
 import { computeMiniPlayerArchPath } from './mini-player-arc';
 import { AnchoredPopover } from './selection-controls';
 
@@ -95,7 +96,7 @@ export function MiniPlayer({ track, time, duration, seek, restoreButton, restore
     <button className="music-playing-title mm-mini-player-lead" ref={restoreButton} onClick={restore}
       title={t('library:nowPlaying') + ' · ' + track.title}>
       <span className="mm-mini-player-cover" aria-hidden="true">
-        {track.posterUrl ? <img src={track.posterUrl} alt="" referrerPolicy="no-referrer" /> : <Icon name="music" size={18} />}
+        <MediaImage variant="micro" src={track.posterUrl} fallback={<Icon name="music" size={18} />} />
       </span>
       <span className="mm-mini-player-meta">
         <strong className="mm-mini-player-title" dir="auto">{track.title}</strong>

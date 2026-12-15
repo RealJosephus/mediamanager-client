@@ -15,6 +15,7 @@ import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from '.
 import { folderPath, type CategoryRoute } from '@mediamanager/app-state/catalog';
 import { HomeSettings, type HomeSettingsPanel } from './home-settings';
 import { Icon } from './icon';
+import { MediaImage } from './media-image';
 import { AnchoredPopover, ChoiceMenu } from './selection-controls';
 import type { ConnectionSlot } from './library-source';
 import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
@@ -57,7 +58,7 @@ function Spotlight({ items, actions, preview }: { items: CatalogCard[]; actions:
     const dx = event.clientX - start.x, dy = event.clientY - start.y;
     if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.5) step((dx < 0) !== (document.dir === 'rtl') ? 1 : -1);
   }}>
-    {background && <img className="spotlight-art" src={background} alt="" referrerPolicy="no-referrer" />}
+    {background && <MediaImage variant="backdrop" className="spotlight-art" src={background} />}
     <div className="spotlight-content">
       <h2 dir="auto">{card.title}</h2>
       {card.overview && <p dir="auto">{card.overview}</p>}

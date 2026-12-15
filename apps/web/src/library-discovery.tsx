@@ -9,6 +9,7 @@ import { CatalogRail } from './catalog-rail';
 import { SourceBadge } from './catalog-card';
 import { Icon } from './icon';
 import { LibrarySearchFields } from './library-search';
+import { MediaImage } from './media-image';
 import { CastList, Episode, SeasonHeading, Seasons, Summary, TrailerLinks } from './video-detail';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -25,8 +26,8 @@ export function DiscoveryCard({ entry, busy, open, rail, sources, showBadge }: A
     .filter(Boolean).join(' · ');
   return <button className={rail ? 'card-link' : 'mm-discovery-card'} disabled={busy} aria-description={badge?.title} onClick={event => open(entry, event.currentTarget)}>
     <span className={rail ? 'card-art' : 'mm-discovery-art'}>
-      {entry.posterUrl && entry.posterUrl !== broken ? <img src={entry.posterUrl} alt="" loading="lazy"
-        referrerPolicy="no-referrer" onError={() => fail(entry.posterUrl)} /> : <Icon name={entry.domain === 'movie' ? 'film' : 'tv'} size={28} />}
+      <MediaImage variant="card" lazy src={entry.posterUrl === broken ? undefined : entry.posterUrl}
+        onError={() => fail(entry.posterUrl)} fallback={<Icon name={entry.domain === 'movie' ? 'film' : 'tv'} size={28} />} />
       {badge && <SourceBadge badge={badge} />}
     </span>
     <span className={rail ? 'card-caption' : 'mm-discovery-caption'}>

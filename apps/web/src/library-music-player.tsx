@@ -17,6 +17,7 @@ import { shaderLifetime } from './video-shader-target';
 import type { FilterTarget } from '@mediamanager/host-core/playback-filters';
 import { AnchoredPopover, ChoiceMenu, rangeFillStyle } from './selection-controls';
 import { IconButton } from './library-heading';
+import { MediaImage } from './media-image';
 import { MiniPlayer } from './music-mini-player';
 import { Icon } from './transport';
 
@@ -339,7 +340,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
   const expandedTitle = (
     <div className="mm-listening-header">
       <span className="mm-listening-cover" aria-hidden="true">
-        {entry.track.posterUrl ? <img src={entry.track.posterUrl} alt="" referrerPolicy="no-referrer" /> : <Icon name="music" size={24} />}
+        <MediaImage variant="micro" src={entry.track.posterUrl} fallback={<Icon name="music" size={24} />} />
       </span>
       <div className="mm-listening-meta">
         <strong dir="auto" title={entry.track.title}>{entry.track.title}</strong>

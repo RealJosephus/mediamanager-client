@@ -1,3 +1,5 @@
+@import "./media-image.css";
+
 :root:has(dialog[open]) { overflow: hidden; }
 :root[data-preserve-gutter]:has(dialog[open]):not(:has(:fullscreen, .stage[data-immersive], .native-library-playback, .photo-lightbox[open])) {
   scrollbar-gutter: stable;
