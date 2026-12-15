@@ -338,7 +338,8 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, an
       event.preventDefault(); event.stopPropagation();
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
         (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
-      buttons[next]?.focus();
+      buttons[next]?.focus({ preventScroll: true });
+      buttons[next]?.scrollIntoView({ block: 'nearest' });
     }}
     onClick={event => {
       if (event.target !== event.currentTarget) return;

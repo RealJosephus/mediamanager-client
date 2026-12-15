@@ -1524,7 +1524,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await seasonTwo.click();
   await page.getByRole('heading', { name: 'Season 2' }).waitFor();
   assert.equal(await seasonGrid.count(), 0);
-  assert.equal(await page.locator('.detail-back').innerText(), 'Starlight');
+  assert.equal(await page.locator('.detail-season-picker').innerText(), 'Starlight');
   assert.ok(!(await page.locator('.season-heading').innerText()).includes('Starlight'));
   const backdrop = tag => page.waitForFunction(tag => {
     const image = document.querySelector('.detail-backdrop');
@@ -1544,7 +1544,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await synopsis.waitFor();
   assert.equal(await synopsis.evaluate(node => getComputedStyle(node).filter), 'none');
   await synopsis.click();
-  await page.locator('.library-context').filter({ hasText: /^E1$/ }).waitFor();
+  await page.locator('.detail-episode-picker').filter({ hasText: /^E1$/ }).waitFor();
   await backdrop('episode-art');
   assert.deepEqual(await page.locator('.detail-backdrop').boundingBox(), artBounds, 'New artwork uses the same crop');
   await page.keyboard.press('Escape');
@@ -1570,11 +1570,11 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   assert.equal(await partial.locator('.episode-image time').innerText(), '0:10');
   assert.equal(await partial.locator('.card-progress').evaluate(node => node.style.width), '40%');
   await page.getByRole('button', { name: 'E1–2 · Launch 0:10', exact: true }).click();
-  await page.locator('.library-context').filter({ hasText: /^E1–2$/ }).waitFor();
+  await page.locator('.detail-episode-picker').filter({ hasText: /^E1–2$/ }).waitFor();
   await backdrop('season-art');
   const episodeNav = page.locator('.library-detail-actions[data-episode]');
   await episodeNav.locator('.detail-next').waitFor();
-  assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Starlight', 'Next episode']);
+  assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Season 1', 'Starlight', 'E1–2', '']);
   const initialViewport = page.viewportSize();
   for (const width of [320, 360, 640, initialViewport.width]) {
     await page.setViewportSize({ width, height: 780 });
@@ -1597,7 +1597,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     return node.querySelector('.detail-playing .stage').getBoundingClientRect()[edge] - toolbar.bottom;
   }, edge);
   assert.ok(Math.abs((await playerEdge('top')) - 8) <= 1);
-  assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Starlight', 'Next episode']);
+  assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Season 1', 'Starlight', 'E1–2', '']);
   await backdrop('season-art');
   const stageHeight = (await page.locator('.detail-playing .stage').boundingBox()).height;
   const move = delta => page.locator('.detail-scroll').evaluate((node, delta) => node.scrollBy(0, delta), delta);
@@ -1750,7 +1750,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await pause.waitFor();
   assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/Stopped')).length, 0);
   await page.locator('.transport-row').getByRole('button', { name: 'Next episode' }).tap();
-  await page.locator('.library-context').filter({ hasText: /^E3$/ }).waitFor();
+  await page.locator('.detail-episode-picker').filter({ hasText: /^E3$/ }).waitFor({ state: 'attached' });
   await page.locator('.osd-title').getByText('S1:E3 - Drift').waitFor();
   await pause.waitFor();
   await outputTone(page, 960);
@@ -1789,7 +1789,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await nextCard.click();
   await page.locator('.detail-next').click();
   await page.locator('.detail-back').filter({ hasText: 'Season 2' }).waitFor();
-  assert.equal(await page.locator('.library-context').innerText(), 'E1');
+  assert.equal(await page.locator('.detail-episode-picker').innerText(), 'E1');
   assert.equal(await page.locator('.stage:visible').count(), 0);
   await page.mouse.click(4, 4);
   await page.locator('.detail-sheet').waitFor({ state: 'detached' });
@@ -1802,7 +1802,13 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.locator('.detail-series').filter({ hasText: 'Starlight' }).click();
   await seasonTwo.click();
   await page.locator('.episode-link').first().click();
-  await page.locator('.library-context').filter({ hasText: /^E1$/ }).waitFor();
+  await page.locator('.detail-episode-picker').filter({ hasText: /^E1$/ }).waitFor();
+  await page.locator('.detail-season-picker').click();
+  await page.locator('.season-episode-popover').getByRole('button', { name: /Season 2/ }).click();
+  await page.getByRole('heading', { name: 'Season 2' }).waitFor();
+  await page.locator('.detail-season-picker').filter({ hasText: 'Starlight' }).click();
+  await page.locator('.season-episode-popover').getByRole('button', { name: /Season 1/ }).click();
+  await page.getByRole('heading', { name: 'Season 1' }).waitFor();
   await page.mouse.click(4, 4);
   await page.locator('.detail-sheet').waitFor({ state: 'detached' });
   await nextCard.waitFor();

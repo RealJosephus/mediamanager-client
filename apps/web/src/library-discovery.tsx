@@ -10,7 +10,7 @@ import { SourceBadge } from './catalog-card';
 import { Icon } from './icon';
 import { LibrarySearchFields } from './library-search';
 import { MediaImage } from './media-image';
-import { CastList, Episode, SeasonHeading, Seasons, Summary, TrailerLinks } from './video-detail';
+import { CastList, Episode, SeasonHeading, Seasons, SeriesSeasonSplitNav, Summary, TrailerLinks } from './video-detail';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type Domain = MergedCatalogEntry['domain'];
@@ -126,8 +126,15 @@ export function DiscoveryDetails({ entry, source, locale, heading, seasonId, sel
   const backLabel = season ? item.title : label;
   return <article className="library-detail">
     <div className="library-detail-actions">
-      <button className="secondary detail-back" data-parent={!!season || undefined} title={backLabel} disabled={busy} onClick={() => season ? select() : back()}>
-        <Icon name="back" /><span>{backLabel}</span></button>
+      {season ? <SeriesSeasonSplitNav
+        seriesTitle={item.title}
+        seasons={item.seasons ?? []}
+        currentSeasonId={season.id}
+        busy={busy}
+        onBack={() => select()}
+        selectSeason={target => select(target.id)}
+      /> : <button className="secondary detail-back" title={backLabel} disabled={busy} onClick={() => back()}>
+        <Icon name="back" /><span>{backLabel}</span></button>}
     </div>
     {season ? <>
       <SeasonHeading series={item} season={season} heading={heading} />

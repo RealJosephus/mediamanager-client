@@ -43,8 +43,14 @@
   --art-height: min(44vw, 440px);
   --detail-height: calc(92dvh - 2px);
   --detail-anchor: calc(68px + var(--top));
+  --detail-pill-bg: var(--mm-surface-2);
+  --detail-pill-border: color-mix(in srgb, var(--mm-ink) 11%, transparent);
   max-height: var(--detail-height); overflow-y: auto; overscroll-behavior: contain;
   scroll-padding-block-start: var(--detail-anchor);
+}
+.detail-scroll:has(> .detail-backdrop):not([data-scrolled], :has(.detail-playing, .stage[data-immersive], .native-library-playback)) {
+  --detail-pill-bg: color-mix(in srgb, var(--mm-surface-2) 88%, transparent);
+  --detail-pill-border: color-mix(in srgb, var(--mm-ink) 13%, transparent);
 }
 .detail-playing > .stage:not([data-immersive]) {
   width: 100%; max-height: max(168px, calc(var(--detail-height) - var(--detail-anchor) - var(--bottom) - 10px));
@@ -56,23 +62,140 @@
   background: linear-gradient(color-mix(in srgb, var(--mm-surface-modal) 84%, transparent), color-mix(in srgb, var(--mm-surface-modal) 52%, transparent) 58%, transparent); }
 .detail-scroll[data-scrolled] .library-detail-actions { background: var(--mm-surface-modal); }
 .detail-back[data-parent] { min-width: 0; }
-.detail-back[data-parent] > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.detail-back[data-parent] > svg { flex: none; }
+.detail-sheet .library-detail-actions .detail-back:not([data-parent]) span {
+  position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
+}
+.detail-sheet .library-detail-actions button.detail-back:not([data-parent]) {
+  width: var(--tap-target); padding: 0; justify-content: center; flex: none;
+}
+.detail-back[data-parent] > span, .detail-season-picker > span, .detail-episode-picker > span {
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.detail-back[data-parent] > svg, .detail-next > svg { flex: none; }
 .detail-sheet .library-detail-actions[data-episode] { flex-wrap: nowrap; }
-.library-detail-actions[data-episode] .detail-back { flex: none; max-width: 44%; }
-.detail-series { min-width: 0; }
+.detail-split-pill {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.detail-parent-split { max-width: 100%; }
+.library-detail-actions[data-episode] .detail-parent-split { max-width: 44%; }
+.detail-episode-split { flex: none; }
+.detail-split-pill::before {
+  content: "";
+  position: absolute;
+  inset: var(--icon-edge) 0;
+  z-index: -1;
+  border-radius: var(--control-radius);
+  background-color: var(--detail-pill-bg);
+  box-shadow: inset 0 0 0 1px var(--detail-pill-border);
+  pointer-events: none;
+}
+.detail-split-pill > button.secondary { position: relative; }
+.detail-parent-split > .detail-back,
+.detail-episode-split > .detail-next {
+  flex: none;
+  width: var(--tap-target);
+  min-width: 40px;
+  padding-inline: 0;
+  justify-content: center;
+}
+.detail-parent-split > .detail-season-picker {
+  min-width: 40px;
+  padding-inline: 10px 12px;
+}
+.detail-episode-split > .detail-episode-picker {
+  min-width: 40px;
+  padding-inline: 12px 10px;
+  white-space: nowrap;
+}
+.detail-episode-split > .detail-episode-picker:only-child {
+  padding-inline: 12px;
+}
+.detail-split-pill > button:first-child:not(:only-child) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.detail-split-pill > button:last-child:not(:only-child) {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.detail-split-pill > button:last-child:not(:only-child)::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 14px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--mm-ink) 24%, transparent);
+  transition: opacity var(--mm-motion-press);
+  pointer-events: none;
+}
+.detail-split-pill:has(> button:is(:hover, :focus-visible, [aria-expanded=true])) > button:last-child::before {
+  opacity: 0;
+}
+.detail-series { min-width: 40px; }
 .detail-next { flex: none; white-space: nowrap; }
-.detail-next > svg { display: none; }
 .detail-tools { height: 0; position: sticky; inset-block-start: 0; z-index: 5; margin-inline-start: auto; width: fit-content; }
 .detail-tools > button { margin: calc(var(--top) + 8px) var(--side) 0; max-width: 174px; }
-.detail-sheet .secondary { background-color: color-mix(in srgb, var(--mm-surface-3) 92%, transparent); max-width: 100%; }
-.detail-sheet button.secondary:is(:hover, :focus-visible, [aria-pressed=true]) { background-color: var(--mm-outline-subtle); }
-.detail-sheet :is(.library-detail-actions, .detail-tools) button.secondary { --face-edge: var(--icon-edge); min-height: var(--tap-target); }
-.detail-sheet :is(.library-detail-actions, .detail-tools) button.secondary:not(:hover, :focus-visible) { background-color: transparent; }
-.detail-sheet .detail-scroll:has(.detail-backdrop) button.secondary:is(.detail-back, .detail-series, .detail-next, .profile-pill):not(:hover, :focus-visible) {
-  background-color: color-mix(in srgb, var(--mm-surface-modal) 72%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 10%, transparent);
+.detail-sheet .secondary { background-color: color-mix(in srgb, var(--mm-surface-3) 94%, var(--mm-surface-modal)); max-width: 100%; }
+.detail-sheet button.secondary:is(:hover, :focus-visible, [aria-pressed=true], [aria-expanded=true]) {
+  background-color: var(--mm-surface-3);
 }
+.detail-sheet :is(.library-detail-actions, .detail-tools) button.secondary { --face-edge: var(--icon-edge); min-height: var(--tap-target); }
+.detail-sheet :is(.library-detail-actions, .detail-tools) > button.secondary:not(:hover, :focus-visible, [aria-expanded=true]) {
+  background-color: var(--detail-pill-bg);
+  box-shadow: inset 0 0 0 1px var(--detail-pill-border);
+}
+.detail-sheet :is(.library-detail-actions, .detail-tools) > button.secondary:is(:hover, :focus-visible, [aria-expanded=true]) {
+  background-color: var(--mm-surface-3);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 20%, transparent);
+}
+.detail-sheet .detail-split-pill > button.secondary:not(:hover, :focus-visible, [aria-expanded=true]) {
+  background-color: transparent;
+  box-shadow: none;
+}
+.detail-sheet .detail-split-pill > button.secondary:is(:hover, :focus-visible, [aria-expanded=true]) {
+  background-color: var(--mm-surface-3);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 20%, transparent);
+}
+dialog.anchored-popover.season-episode-popover { padding: 6px; }
+dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding: 0; scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent; }
+.season-episode-list { display: grid; gap: 2px; }
+.season-episode-item {
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px;
+  width: 100%; min-width: 0; min-height: 36px; padding: 6px 10px;
+  border-radius: var(--control-radius); text-align: start; font-size: 13.5px; line-height: 1.35;
+  color: var(--mm-ink); transition: background-color var(--mm-motion-press), color var(--mm-motion-press), box-shadow var(--mm-motion-press);
+}
+.season-episode-item[data-played] {
+  background-color: color-mix(in srgb, var(--mm-ink) 5%, var(--mm-surface-modal));
+  --season-ep-hover: color-mix(in srgb, var(--mm-ink) 12%, var(--mm-surface-modal));
+}
+.season-episode-item:is(:hover:enabled, :focus-visible) {
+  background-color: var(--season-ep-hover, var(--mm-surface-3));
+}
+.season-episode-item:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 26%, transparent);
+}
+.season-episode-item[aria-current="true"] {
+  background-color: color-mix(in srgb, var(--mm-ink) 13%, var(--mm-surface-2));
+  font-weight: 600;
+}
+.season-ep-code {
+  flex: none; color: var(--mm-ink-secondary); font-variant-numeric: tabular-nums; font-size: 12.5px; font-weight: 500;
+}
+.season-episode-item[aria-current="true"] .season-ep-code { color: var(--mm-ink); font-weight: 600; }
+.season-ep-title {
+  flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.season-episode-status { margin: 0; padding: 10px 12px; color: var(--mm-ink-secondary); font-size: 13px; text-align: center; }
 .detail-summary {
   display: flex; align-items: flex-start; gap: var(--mm-space-xl);
   margin: calc(-60px - var(--top)) calc(-1 * var(--side)) var(--panel-padding);
@@ -512,14 +635,16 @@
     width: calc(100% + 2 * var(--side)); margin-inline: calc(-1 * var(--side));
   }
   .detail-tools bdi, .detail-tools .icon:last-child { display: none; }
-  .detail-sheet .library-detail-actions .detail-back:not([data-parent]) span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-  .detail-sheet :is(.library-detail-actions button.detail-back:not([data-parent]), .detail-tools button.profile-pill) {
+  .detail-sheet .detail-tools button.profile-pill {
     width: var(--tap-target); padding: 0; justify-content: center;
   }
   .detail-sheet .library-detail-actions :is(.detail-back[data-parent], .detail-series) { padding-inline: 8px; gap: 6px; }
-  .detail-sheet .library-detail-actions .detail-next { width: var(--tap-target); padding: 0; }
-  .detail-next > span { display: none; }
-  .detail-next > svg { display: block; }
+  .detail-sheet .library-detail-actions button.detail-back[data-compact-back] { width: var(--tap-target); padding: 0; justify-content: center; flex: none; }
+  .detail-sheet .library-detail-actions .detail-split-pill > .detail-back,
+  .detail-sheet .library-detail-actions .detail-split-pill > .detail-next { width: 40px; padding-inline: 0; }
+  .detail-sheet .library-detail-actions .detail-split-pill > :is(.detail-season-picker, .detail-episode-picker) { padding-inline: 8px; }
+  .detail-sheet .library-detail-actions[data-episode] { gap: 6px; }
+  .detail-sheet .library-detail-actions button.detail-next[data-compact-next] { width: var(--tap-target); min-width: 40px; padding: 0; justify-content: center; }
   .detail-sheet .library-detail-actions { padding-inline-end: calc(var(--side) + var(--tap-target) + 6px); }
   .detail-poster-frame { display: none; }
   .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) {

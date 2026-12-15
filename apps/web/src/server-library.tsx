@@ -37,7 +37,7 @@ import type { LibraryPlaybackBackend } from './library-movie-player';
 import { detailSeasons, flatSeries, editionFor, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
-import { DetailSheet, EditionPlayer, Episode, formatEpisodeTag, SeasonHeading, seasonLabel, Seasons, Related, Summary, TechnicalInfo, TrackPicker } from './video-detail';
+import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, formatEpisodeTag, SeasonHeading, seasonLabel, Seasons, SeasonSplitBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields } from './library-search';
@@ -797,7 +797,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     return () => { current = false; };
   }, [movie, followingEpisode, loadEpisodes]);
   const knownNext = nextAfter?.movie === movie ? nextAfter?.result : undefined;
-  const canAdvance = !!(followingEpisode || knownNext);
+  const nextEpisodeItem = followingEpisode ?? knownNext?.next;
+  const canAdvance = !!nextEpisodeItem;
+  const nextEpisodeTag = nextEpisodeItem ? formatEpisodeTag(t,
+    nextEpisodeItem.seasonNumber !== undefined && nextEpisodeItem.seasonNumber !== movie?.seasonNumber
+      ? nextEpisodeItem
+      : { episodeNumber: nextEpisodeItem.episodeNumber, episodeNumberEnd: nextEpisodeItem.episodeNumberEnd }) : '';
+  const nextEpisodeTitle = nextEpisodeTag ? t('library:nextEpisode') + ' · ' + nextEpisodeTag : t('library:nextEpisode');
   const detailSlot = slots.find(slot => slot.slotId === (movie?.slotId ?? series?.slotId));
   const openSyncPlay = movie?.slotId && !movie.missing && groupSlots.some(slot => slot.slotId === movie.slotId)
     ? () => void run(async () => { await release.current?.(); return movie.slotId!; }, group ? sync.resume : sync.open) : undefined;
@@ -998,6 +1004,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     allowCode={!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId))}
     detect={url => source.current!.call('detectSource', url)} connect={connectSource} />;
 
+  const compactEpisodeNav = useCompactEpisodeNav();
   const seasons = useMemo(() => series ? detailSeasons(series, episodes) : [], [series, episodes]);
   if (!keepLibrary) return null;
   if (!restored || !error && (!theme.loaded || !localePrefs.uiLocale.loaded)) {
@@ -1407,10 +1414,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         busy={busy} back={() => { setError(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined); }} />}
       {series && !movie && source.current && <article className="library-detail" key={JSON.stringify([series.slotId, series.id])}>
         <div className="library-detail-actions">
-          <button className="secondary detail-back" data-parent={!!season || undefined} disabled={busy} title={seriesParent} onClick={() => {
-            if (season) { showSeries(); return; }
+          {season ? <SeriesSeasonSplitNav
+            seriesTitle={series.title}
+            seasons={seasons}
+            currentSeasonId={season.id}
+            busy={busy}
+            onBack={() => showSeries()}
+            selectSeason={target => selectSeason(target.id)}
+          /> : <button className="secondary detail-back" disabled={busy} title={seriesParent} onClick={() => {
             if (!popRelated()) dismissDetail();
-          }}><Icon name="back" /><span>{seriesParent}</span></button>
+          }}><Icon name="back" /><span>{seriesParent}</span></button>}
         </div>
         {season ? <>
           <SeasonHeading series={series} season={season} count={seasonRows?.length} heading={seriesTitle}>
@@ -1465,14 +1478,44 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </article>}
       {movie && source.current && <article className="library-detail" key={movie.slotId + ':' + movie.id}>
         <div className="library-detail-actions" data-episode={hasParent || undefined}>
-          <button className="secondary detail-back" data-parent={hasParent || undefined} disabled={busy} title={movieParent} onClick={() => {
-            if (hasParent) openEpisodeParent(movie, 'season');
-            else if (!popRelated()) dismissDetail();
-          }}><Icon name="back" /><span>{movieParent}</span></button>
+          {hasParent ? <SeasonSplitBackNav
+            label={movieParent}
+            current={movie}
+            compact={compactEpisodeNav}
+            initialContext={series && episodes ? { detail: series, seasonId: flatSeries(series) ? undefined : seasonId, episodes } : undefined}
+            load={loadEpisodes}
+            busy={busy}
+            onBack={() => openEpisodeParent(movie, 'season')}
+            selectSeason={(show, targetSeason) => {
+              void run(async active => {
+                await release.current?.();
+                return targetSeason.rows ?? await active.call('seasonEpisodes', show.id, flatSeries(show) ? undefined : targetSeason.id, movie.slotId);
+              }, list => {
+                setAutoplay(false);
+                setMovie(undefined);
+                setSeries(show);
+                setSeasonId(targetSeason.id);
+                setEpisodes(list);
+              });
+            }}
+          /> : <button className="secondary detail-back" disabled={busy} title={movieParent} onClick={() => {
+            if (!popRelated()) dismissDetail();
+          }}><Icon name="back" /><span>{movieParent}</span></button>}
           {seriesName && <button type="button" className="secondary detail-series" disabled={busy}
             onClick={() => openEpisodeParent(movie, 'series')}><HoverTitle>{seriesName}</HoverTitle></button>}
-          {canAdvance && !(playing && group) && <button className="secondary detail-next" aria-label={t('library:nextEpisode')} disabled={busy}
-            onClick={() => advance(undefined, playing)}><Icon name="next" size={18} /><span>{t('library:nextEpisode')}</span></button>}
+          {hasParent ? <EpisodeSplitNextNav
+            label={episodeContext || t('library:episodes')}
+            current={movie}
+            compact={compactEpisodeNav}
+            canAdvance={canAdvance && !(playing && group)}
+            nextTitle={nextEpisodeTitle}
+            initialContext={series && episodes ? { detail: series, seasonId: flatSeries(series) ? undefined : seasonId, episodes } : undefined}
+            load={loadEpisodes}
+            busy={busy}
+            onNext={() => advance(undefined, playing)}
+            selectEpisode={selection => advance(selection, playing)}
+          /> : canAdvance && !(playing && group) && <button className="secondary detail-next" data-compact-next aria-label={t('library:nextEpisode')} title={nextEpisodeTitle} disabled={busy}
+            onClick={() => advance(undefined, playing)}><Icon name="next" size={18} /></button>}
         </div>
         <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display} versionRecovery={versionMenu(true)}
           seriesLogo={movie.type === 'episode' ? series?.logoUrl : undefined}
@@ -1493,7 +1536,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           }}>
           {(action, activeSource) => (
             <Summary item={movie} open={related} source={activeSource} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
-              context={episodeContext} playing={playing && !group}>
+              context={hasParent && !compactEpisodeNav ? '' : episodeContext} playing={playing && !group}>
               <div className="detail-controls">
                 {action}
                 {playing && movie.overview && <h2 className="playing-synopsis-heading">{t('library:synopsis')}</h2>}
