@@ -246,7 +246,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   </dialog>;
 }
 
-export function AnchoredPopover({ title, header, footer, hideHeader, trigger, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, className = '', visible = true, onClose, children }: {
+export function AnchoredPopover({ title, header, footer, hideHeader, trigger, anchor, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, className = '', visible = true, onClose, children }: {
   title: string;
   header?: ReactNode;
   footer?: ReactNode;
@@ -255,6 +255,7 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, po
   visible?: boolean;
   hideHeader?: boolean;
   trigger: RefObject<HTMLElement | null>;
+  anchor?: RefObject<HTMLElement | null>;
   align?: 'start' | 'end';
   width?: number;
   maxHeight?: number;
@@ -271,7 +272,7 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, po
   useModal(dialog, trigger, visible);
   useLayoutEffect(() => {
     const node = dialog.current;
-    const anchor = trigger.current;
+    const target = (anchor ?? trigger).current;
     if (!visible || !node) return;
     let releaseAnchor: (() => void) | undefined;
     function sync() {
@@ -285,7 +286,7 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, po
       const y = viewport?.offsetTop ?? 0;
       const sheet = sheetOnCompact && vw < breakpoints.medium;
       node!.dataset.sheet = String(sheet);
-      if (sheet || !anchor) {
+      if (sheet || !target) {
         const w = centerCompact ? Math.min(vw - 32, Math.max(336, width)) : vw;
         node!.dataset.side = centerCompact ? 'center' : 'sheet';
         node!.style.width = w + 'px';
@@ -293,7 +294,7 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, po
         node!.style.maxHeight = Math.floor(vh * 0.8) + 'px';
         node!.style.top = (y + (vh - node!.offsetHeight) / (centerCompact ? 2 : 1)) + 'px';
       } else {
-        releaseAnchor = anchorPanel(node!, anchor, { width, height: maxHeight, align, point });
+        releaseAnchor = anchorPanel(node!, target, { width, height: maxHeight, align, point });
       }
     }
     const observer = new ResizeObserver(() => {
@@ -316,7 +317,7 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, po
       window.removeEventListener('host-insets-changed', sync);
       window.visualViewport?.removeEventListener('resize', sync);
     };
-  }, [trigger, point, align, width, maxHeight, sheetOnCompact, centerCompact, visible]);
+  }, [trigger, anchor, point, align, width, maxHeight, sheetOnCompact, centerCompact, visible]);
 
   return <dialog onToggle={event => event.stopPropagation()} ref={dialog} aria-modal="true"
     aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}

@@ -93,6 +93,7 @@ export function BrandScopeCapsule({
   const t = useMessages();
   const shell = useShellActions();
   const [open, setOpen] = useState(false);
+  const capsuleRef = useRef<HTMLDivElement>(null);
   const peerRef = useRef<HTMLButtonElement>(null);
   const catalogSlots = slots.filter(slot => !slot.isApiKeyAdmin);
   const enabledWorkspaces = (shell.workspaces ?? []).filter(entry => entry.enabled);
@@ -104,7 +105,7 @@ export function BrandScopeCapsule({
   }
 
   return <>
-    <div className="mm-brand-capsule">
+    <div ref={capsuleRef} className="mm-brand-capsule">
       <button
         type="button"
         className="mm-brand-capsule-home"
@@ -135,6 +136,7 @@ export function BrandScopeCapsule({
       title={t('home:scopeSwitcher')}
       hideHeader
       trigger={peerRef}
+      anchor={capsuleRef}
       onClose={() => setOpen(false)}
       width={308}
     >
