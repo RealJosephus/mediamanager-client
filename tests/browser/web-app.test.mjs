@@ -3237,9 +3237,9 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await button('Video shader AMD FSR 1.0').waitFor();
   await consent.click();
   await page.waitForFunction(() => !window.shader.job);
-  await page.waitForFunction(() => !JSON.parse(window.saved.get(JSON.stringify([
+  await page.waitForFunction(() => !window.saved.has(JSON.stringify([
     'web-browser', 'web-default', '@host/video-shaders',
-  ]))).allowSdr);
+  ])));
   await page.keyboard.press('Control+w');
   await consent.waitFor({ state: 'detached' });
   await page.evaluate(() => { window.shader.spatial = { width: 7680, height: 4320 }; window.shader.video = 'unavailable'; });
@@ -3450,7 +3450,8 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   assert.equal(box.y, 0);
   assert.ok((800 - box.height) / 800 > .92);
   assert.equal(await button('Edit address').count(), 0);
-  assert.equal(await bar.getByRole('button').count(), 4);
+  assert.equal(await bar.getByRole('button').count(), 3);
+  assert.equal(await bar.locator('[data-symbol="shader"]').count(), 0);
   const last = op => page.evaluate(op => window.operations.filter(r => r.operation === op).at(-1), op);
   assert.equal((await last('open')).url, 'https://m.youtube.com/');
   await button('More').click();
