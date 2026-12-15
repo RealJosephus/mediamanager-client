@@ -57,7 +57,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
   useLayoutEffect(() => {
     const node = ref.current!, display = window.visualViewport;
     if (!suspended) {
-      const field = node.querySelector<HTMLInputElement | HTMLTextAreaElement>('input[autofocus], textarea[autofocus], .address-editor input');
+      const field = node.querySelector<HTMLInputElement | HTMLTextAreaElement>('input[autofocus], textarea[autofocus], .address-editor input, .bookmark-editor input');
       field?.focus(); field?.select();
     }
     if (anchor?.current && !suspended) {
@@ -102,8 +102,8 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
     }}>
     {!hideHeader && <div className="choice-handle" data-handle="" aria-hidden="true" />}
     {!hideHeader && <header data-handle>
+      {guard && <button type="button" aria-label={localText('library:guideBack')} onClick={dismiss}><Icon name="back" /></button>}
       <h2 id={id}>{title}</h2>
-      {guard && <button onClick={dismiss}>{localText('common:cancel')}</button>}
     </header>}
     {error && <p role="alert">{error}</p>}
     <div data-scroll>{children}</div>

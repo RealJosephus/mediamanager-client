@@ -55,6 +55,32 @@ async function packaged(transport: WebEngineTransport, fetch?: SourceFetch, loca
   return { registry, session: await registry.openWorkspace(id), id };
 }
 
+test('bookmark edits return to the page or the original filtered folder and reject invalid addresses', async () => {
+  const { transport } = environment();
+  const { session, registry } = await packaged(transport);
+  try {
+    const url = 'https://example.org/a';
+    await session.executeAction('go', { address: url });
+    await session.executeAction('edit');
+    await assert.rejects(session.executeAction('bookmark', { title: 'Film', url: 'bad' }), /web address/);
+    const saved = await session.executeAction('bookmark', { title: 'Film', url, folder: 'Cinema' });
+    assert.equal(saved.controls?.panel, undefined);
+    const id = saved.bookmarks[0]!.id;
+    await session.executeAction('panel', { name: 'bookmarks' });
+    await session.executeAction('folder', { name: 'Cinema' });
+    await session.executeAction('filter', { query: 'Film' });
+    const edit = await session.executeAction('edit', { id });
+    assert.equal(edit.controls?.chrome?.back?.label, 'Back to bookmarks');
+    const edited = await session.executeAction('bookmark', { title: 'Film 2', url, folder: 'Cinema' });
+    assert.equal(edited.searchQuery, 'Film');
+    assert.equal(edited.controls?.panel?.rows[0]?.title, 'Film 2');
+    assert.ok(edited.controls?.panel?.actions.some(action => action.label === 'Cinema' && action.pressed));
+    const removed = await session.executeAction('removeBookmark', { id });
+    assert.equal(removed.bookmarks.length, 0);
+    assert.ok(!removed.controls?.panel?.actions.some(action => action.id === 'folder'));
+  } finally { await registry.disposeAll(); }
+});
+
 test('the packaged workspace localizes its own actions without translating profile names or interpolating their content', async () => {
   const { transport } = environment();
   const { session, registry } = await packaged(transport, undefined, 'es-AR');

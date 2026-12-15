@@ -203,7 +203,12 @@
   touch-action: none; user-select: none;
 }
 .workspace .space-sheet > header h2 { font-size: 17px; font-weight: 600; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.workspace .space-sheet > header button { margin-inline-start: auto; background: transparent; padding-inline: var(--mm-space-sm); }
+.workspace .space-sheet > header button { margin-inline-start: -8px; background: transparent; padding-inline: var(--mm-space-sm); }
+.workspace .space-sheet form.bookmark-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-block: 4px; }
+.bookmark-editor label { display: grid; gap: 7px; color: var(--mm-ink-secondary); font-size: 13px; font-weight: 500; }
+.workspace .bookmark-editor input { width: 100%; color: var(--mm-ink); height: 44px; font-size: 15px; font-weight: 400; }
+.workspace .bookmark-editor button { min-height: 44px; min-width: 100px; justify-self: end; }
+@media (max-width: 639px) { .workspace .bookmark-editor button { justify-self: stretch; } }
 .space-sheet > [data-scroll] { overflow-y: auto; min-height: 0; padding: var(--menu-padding) var(--menu-inset); overscroll-behavior: contain; }
 .workspace .space-sheet[data-sheet=true] {
   margin-block-start: auto; width: 100%; height: fit-content; max-height: calc(.85 * var(--extent));

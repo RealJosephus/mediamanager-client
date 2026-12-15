@@ -37,7 +37,7 @@ export async function openWorkspace(_values, context) {
   let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '', finding = false, findText = '';
   let tabs = [], closedTabs = [], bookmarks = [], history = [], downloads = [], search = 'DuckDuckGo';
   let sites = [], cleared = false;
-  let contextMenu, bookmarkTarget;
+  let contextMenu, bookmarkTarget, bookmarkList;
   let permissions = [];
   let layout = new Map();
   const contentMode = url => layout.get(new URL(url).hostname) ?? engine.defaultContentMode ?? 'desktop';
@@ -51,12 +51,14 @@ export async function openWorkspace(_values, context) {
   const save = () => write('session', { activeTabId, search, tabs: tabs.map(savedTab), closedTabs });
 
   function show(next) {
+    const restore = next === 'bookmarks' && panel === 'edit' ? bookmarkList : undefined;
+    bookmarkList = next === 'edit' && panel === 'bookmarks' ? { query, folder } : undefined;
     cleared = false;
     sites = [];
     contextMenu = bookmarkTarget = undefined;
     panel = next;
-    query = '';
-    folder = '';
+    query = restore?.query ?? '';
+    folder = restore?.folder ?? '';
     editId = undefined;
     finding = false;
   }
@@ -513,20 +515,26 @@ export async function openWorkspace(_values, context) {
       case 'bookmark': {
         const item = bookmarks.find(b => b.id === editId);
         const title = data.title.trim();
-        const parsed = new URL(data.url);
+        let parsed;
+        try { parsed = new URL(data.url); }
+        catch { throw workspaceMessage(tr('Enter a title and a web address')); }
         if (!title || !/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) throw workspaceMessage(tr('Enter a title and a web address'));
         const values = { title, url: parsed.href, folder: data.folder?.trim() || undefined };
-        if (item) Object.assign(item, values);
-        else bookmarks.unshift({ id: id(), profileId: activeProfileId, createdAt: Date.now(), ...values });
-        await write('bookmarks', bookmarks);
-        show('bookmarks');
-        folder = values.folder ?? '';
+        const next = item ? bookmarks.map(row => row === item ? { ...row, ...values } : row) :
+          [{ id: id(), profileId: activeProfileId, createdAt: Date.now(), ...values }, ...bookmarks];
+        await write('bookmarks', next);
+        bookmarks = next;
+        show(bookmarkList ? 'bookmarks' : undefined);
+        if (folder && !bookmarks.some(row => row.folder === folder)) folder = '';
         break;
       }
-      case 'removeBookmark':
-        bookmarks = bookmarks.filter(item => item.id !== data.id);
-        await write('bookmarks', bookmarks);
+      case 'removeBookmark': {
+        const next = bookmarks.filter(item => item.id !== data.id);
+        await write('bookmarks', next);
+        bookmarks = next;
+        if (folder && !bookmarks.some(row => row.folder === folder)) folder = '';
         break;
+      }
       case 'removeVisit':
         history = history.filter(item => item.id !== data.id);
         await write('history', history);
@@ -563,7 +571,7 @@ export async function openWorkspace(_values, context) {
         loading: t.loading, contentMode: t.contentMode ?? contentMode(t.url), sleeping: t.url !== 'about:blank' && !live.has(t.tabId), matches: t.matches, activeScriptCount: t.activeScriptCount,
         canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed, video: t.video })) };
-    return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search, canReopen: closedTabs.length > 0,
+    return { ...state, controls: controls(state, { panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, canReopen: closedTabs.length > 0,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
       downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, extensions,
