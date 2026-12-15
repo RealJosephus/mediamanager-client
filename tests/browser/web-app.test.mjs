@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { viewportMedia } from '../../apps/web/src/viewport-media.ts';
-import enginePin from '../../packages/libmedia-custom/engine.json' with { type: 'json' };
+import { enginePath } from '../../apps/web/engine-assets.mjs';
 import chinese from '../../packages/i18n/src/zh-CN/home.json' with { type: 'json' };
 import arabic from '../../packages/i18n/src/ar-EG/home.json' with { type: 'json' };
 import arabicPlayer from '../../packages/i18n/src/ar-EG/player.json' with { type: 'json' };
@@ -2317,7 +2317,7 @@ test('preserves direct playback while opening companion audio and unlisted track
   await page.getByRole('button', { name: 'Stop playback' }).click();
 });
 
-test('opens local media online and offline and loads the pinned engine only for an unsupported container', { timeout: 90000 }, async t => {
+test('opens local media online and offline and loads the prepared engine only for an unsupported container', { timeout: 90000 }, async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
@@ -2368,6 +2368,10 @@ test('opens local media online and offline and loads the pinned engine only for 
     await page.getByRole('button', { name: 'Playback settings' }).focus();
     await page.keyboard.press('i');
     await panel.getByText(pipeline, { exact: true }).waitFor();
+    if (pipeline === 'Tier 3 · libmedia decoder') {
+      await panel.locator('dt').filter({ hasText: 'Video decoder' }).locator('+ dd').filter({ hasText: /^(WebCodecs|WASM)$/ }).waitFor();
+      await panel.locator('dt').filter({ hasText: 'Video renderer' }).locator('+ dd').filter({ hasText: /^(WebGPU|WebGL|Canvas2D)$/ }).waitFor();
+    }
     await panel.getByText('128 × 72', { exact: true }).waitFor();
     assert.equal(await panel.getByText('Local file', { exact: true }).count(), 1);
     assert.ok(Number(await panel.locator('dt').filter({ hasText: 'Rendered frames' }).locator('..').locator('dd').innerText()) > 0);
@@ -2504,9 +2508,8 @@ test('opens local media online and offline and loads the pinned engine only for 
     const cache = await caches.open(names.find(name => name.startsWith('mediamanager-engine:')));
     return (await cache.keys()).map(request => new URL(request.url).pathname);
   });
-  const patch = await readFile(new URL('../../packages/libmedia-custom/player.patch', import.meta.url));
-  const patchHash = createHash('sha256').update(patch).digest('hex').slice(0, 12);
-  const prefix = '/engine/' + enginePin.revision + '-' + patchHash + '/';
+  const prefix = '/' + enginePath;
+  assert.match(prefix, /^\/engine\/(?:[a-f0-9]{40}|[a-f0-9]{64})\/$/);
   assert.ok(pinned.includes(prefix + 'avplayer/avplayer.js'));
   assert.ok(pinned.every(path => path.startsWith(prefix)));
   await context.setOffline(true); await page.reload(); await select(remux); await start();
