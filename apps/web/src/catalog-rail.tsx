@@ -1,5 +1,5 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { Children, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Children, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import type { SourceCardShape } from '@mediamanager/plugin-sdk';
 import { Icon } from './icon';
 
@@ -88,27 +88,60 @@ function feather(element: HTMLElement) {
   return { hasPrev, hasNext };
 }
 
-export function CatalogTabs({ children, selected }: { children: ReactNode; selected?: string }) {
-  const nav = useRef<HTMLElement>(null);
-  const count = Children.count(children);
+export function moveAlongRow(event: KeyboardEvent<HTMLElement>) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const row = event.currentTarget;
+  const buttons = [...row.querySelectorAll<HTMLButtonElement>(':scope > button:enabled')];
+  const index = buttons.findIndex(button => button === event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const step = (event.key === 'ArrowLeft') !== (getComputedStyle(row).direction === 'rtl') ? -1 : 1;
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+    (index + step + buttons.length) % buttons.length;
+  buttons[next]?.focus({ preventScroll: true });
+  buttons[next]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+export function useButtonRail<T extends HTMLElement>(count: number) {
+  const nav = useRef<T>(null);
   useLayoutEffect(() => {
-    const element = nav.current!;
+    const element = nav.current;
+    if (!element) return;
     const update = () => feather(element);
     const observer = new ResizeObserver(update);
     observer.observe(element);
     for (const tab of element.children) observer.observe(tab);
     const drag = bindRailDrag(element);
+    const reveal = (event: FocusEvent) => {
+      if (event.target instanceof HTMLElement && event.target.matches(':focus-visible, [data-gamepad] :focus')) {
+        drag.stop();
+        event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    };
+    element.addEventListener('focusin', reveal);
     element.addEventListener('scroll', update, { passive: true });
     update();
-    return () => { observer.disconnect(); element.removeEventListener('scroll', update); drag.release(); };
+    return () => {
+      observer.disconnect();
+      element.removeEventListener('focusin', reveal);
+      element.removeEventListener('scroll', update);
+      drag.release();
+    };
   }, [count]);
+  return nav;
+}
+
+export function CatalogTabs({ children, selected, label }: { children: ReactNode; selected?: string; label?: string }) {
+  const count = Children.count(children);
+  const nav = useButtonRail<HTMLElement>(count);
   useLayoutEffect(() => {
     const element = nav.current!;
     if (element.scrollWidth > element.clientWidth) {
-      element.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      element.querySelector('[aria-pressed=true], [aria-current=page]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }, [selected, count]);
-  return <nav ref={nav} className="catalog-tabs rail-track">{children}</nav>;
+  return <nav ref={nav} aria-label={label} className="catalog-tabs rail-track" onKeyDown={moveAlongRow}>{children}</nav>;
 }
 
 export function CatalogRail({ shape, children, count }: { shape?: SourceCardShape; children: ReactNode; count: number }) {

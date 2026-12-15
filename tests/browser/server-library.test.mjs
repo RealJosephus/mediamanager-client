@@ -2263,6 +2263,16 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   assert.ok(await indexPicker.evaluate(node => node.matches(':focus')));
   await page.setViewportSize({ width: 354, height: 760 });
   const upcoming = tabs.getByRole('button', { name: 'Upcoming', exact: true });
+  const firstTab = tabs.getByRole('button').first();
+  await firstTab.press('End');
+  assert.ok(await tabs.evaluate(node => {
+    const last = node.lastElementChild;
+    return last.matches(':focus-visible') && last.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 &&
+      getComputedStyle(last, '::before').backgroundColor !== getComputedStyle(node.firstElementChild, '::before').backgroundColor;
+  }));
+  await page.keyboard.press('Home');
+  assert.equal(await firstTab.getAttribute('aria-pressed'), 'true');
+  assert.ok(await firstTab.evaluate(node => node.matches(':focus-visible')));
   await upcoming.click();
   const caption = page.locator('.catalog-grid .episode-caption');
   await caption.waitFor();

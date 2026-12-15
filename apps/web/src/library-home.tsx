@@ -10,7 +10,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeView, SourceLibraryKind, SourceLibrarySort, SourceLibraryTab } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, artwork, shapeOf, type CatalogActions } from './catalog-card';
-import { CatalogRail } from './catalog-rail';
+import { CatalogRail, moveAlongRow } from './catalog-rail';
 import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from './library-catalog';
 import { folderPath, type CategoryRoute } from '@mediamanager/app-state/catalog';
 import { HomeSettings, type HomeSettingsPanel } from './home-settings';
@@ -408,14 +408,17 @@ export function LibraryHomeScreen(props: Props) {
     if (docked) pin.update('false');
     else showDrawer(true);
   };
-  const shelf = (item: CatalogView) => <button key={item.view.id} onClick={() => openView(item)}>
+  const current = active ? path.at(-1) : undefined;
+  const shelf = (item: CatalogView) => <button key={item.view.id} onClick={() => openView(item)}
+    aria-current={current && current.type !== 'search' && current.viewId === item.view.id && current.slotId === item.slot.slotId ? 'page' : undefined}>
     <Icon name="library" size={17} /><bdi>{item.view.name}</bdi></button>;
   const drawerBody = <div className="library-drawer">
     {wide && <button aria-pressed={docked} onClick={() => { pin.update(docked ? 'false' : 'true'); showDrawer(false); }}>
       <Icon name="pin" />{t('home:pinned')}</button>}
     {merged ? <>
       {[...new Set(home.views.map(item => item.view.kind))].map(kind =>
-        <button key={kind} onClick={() => browse({ type: 'category', kind })}>
+        <button key={kind} onClick={() => browse({ type: 'category', kind })}
+          aria-current={current?.type === 'category' && !current.viewId && current.kind === kind ? 'page' : undefined}>
           <Icon name="layers" size={17} />{t(`catalog:${kind}` as const)}</button>)}
       {home.accounts.map(({ slot }) => <details key={slot.slotId}><summary><bdi dir="ltr" className="source-number">{home.sourceName(slot, 'badge')}</bdi>{' '}<bdi>{home.sourceName(slot)}</bdi></summary>
         {home.views.filter(item => item.slot.slotId === slot.slotId).map(shelf)}</details>)}
@@ -434,7 +437,7 @@ export function LibraryHomeScreen(props: Props) {
         onLocalMedia={files}
         onOpenSettings={sources}
       />}
-      <nav aria-label={t('home:navigation')}>
+      <nav aria-label={t('home:navigation')} onKeyDown={moveAlongRow}>
         {props.discoveryNavigation ?? (canBrowse && <>
           <button aria-current={active && !props.capsule?.inStartHub && !path.length ? 'page' : undefined} onClick={() => { props.onHome(); setPath([]); }}>
             <Icon name="home" size={18} />{t('home:home')}</button>

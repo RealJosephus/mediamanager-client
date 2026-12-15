@@ -8,6 +8,7 @@ import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { Modal } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
+import { CatalogTabs } from './catalog-rail';
 import { ChoiceMenu } from './selection-controls';
 import './library-live-tv.css';
 
@@ -65,10 +66,10 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       versionId: recording.id, versions: [], chapters: [] }} source={source} release={release} disabled={false}
       playback={playback} onStopped={back} /> : watching ? <LibraryMoviePlayer key={watching.id} movie={{ type: 'channel', id: watching.id, title: watching.name, slotId: slot.slotId }}
       source={source} release={release} disabled={false} playback={playback} onStopped={() => watch(undefined)} /> : <>
-      {!detail && !channel && <nav className="catalog-tabs" aria-label={t('library:liveTv')}>
+      {!detail && !channel && <CatalogTabs label={t('library:liveTv')} selected={guide.section}>
         {guide.sections.map(name => <button key={name} aria-current={guide.section === name ? 'page' : undefined}
           onClick={() => guide.setSection(name)}>{t(guideSections[name])}</button>)}
-      </nav>}
+      </CatalogTabs>}
       {guide.error && <p role="alert">{t(guide.error)} <button className="secondary" onClick={guide.refresh}>{t('common:retry')}</button></p>}
       {guide.notice && <p role="status">{t(guide.notice)}</p>}
       {detail ? <div className="library-detail">

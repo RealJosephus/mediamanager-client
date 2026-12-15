@@ -57,7 +57,7 @@
   background: color-mix(in srgb, var(--mm-canvas) 88%, transparent); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   box-shadow: inset 0 -1px var(--mm-hairline, #262628);
 }
-.home-bar > nav { display: flex; gap: 4px; align-items: center; margin-inline: 4px auto; }
+.home-bar > nav { --nav-inset: 0; display: flex; gap: 4px; align-items: center; margin-inline: 4px auto; }
 .home-customize, .row-arrows button,
 .home-spotlight button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--tap-target);
@@ -89,16 +89,6 @@
   border-radius: var(--control-radius); color: var(--color-secondary-ink); padding: 0 var(--control-padding); font-weight: 500; font-size: 13px; white-space: nowrap;
 }
 .home-bar > nav button::after { content: ""; position: absolute; inset: -5px 0; }
-.home-bar > nav button:is(:hover, :focus-visible, [aria-current=page]) { color: var(--mm-ink, #fff); }
-.home-bar > nav button[aria-current=page]::before { inset-block-end: -7px; width: min(68%, 28px); border-radius: 2px 2px 0 0; }
-.home-bar > nav button:is(:focus-visible, [data-gamepad] :focus) {
-  isolation: isolate; color: var(--mm-btn-primary-fg); outline: 2px solid transparent; outline-offset: -2px;
-}
-.home-bar > nav button:is(:focus-visible, [data-gamepad] :focus)::before { visibility: hidden; }
-.home-bar > nav button:is(:focus-visible, [data-gamepad] :focus)::after {
-  z-index: -1; background: var(--mm-btn-primary-bg); border-radius: var(--control-radius) / calc(var(--control-radius) + 5px);
-  background-clip: padding-box; border-block: 5px solid transparent;
-}
 .home-customize:hover,
 .row-arrows button:hover { color: var(--mm-ink); background: var(--mm-surface-3); }
 .profile-pill { max-width: min(210px, 23vw); }
@@ -115,13 +105,16 @@
 .home-shell[data-pinned] .home-body { margin-inline-start: 240px; }
 .home-shell > aside { position: fixed; inset-inline-start: var(--side-left); top: calc(var(--bar-height) + var(--bar-top)); bottom: 0;
   width: 240px; overflow-y: auto; border-inline-end: 1px solid var(--color-line); padding: 20px; }
-.library-drawer, .library-drawer .library-nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; align-content: start; }
+.library-drawer, .library-drawer .library-nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-xs); align-content: start; }
 .library-drawer button, .library-drawer summary { display: flex; align-items: center; gap: var(--menu-icon-gap); min-height: var(--control-height); padding: var(--mm-space-xs) var(--menu-item-padding);
   text-align: start; border-radius: var(--mm-radius-md); width: 100%; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
-.library-drawer button:hover, .library-drawer summary:hover { background: var(--mm-surface-3); }
+@media (hover: hover) {
+  .library-drawer :is(button, summary):hover:not(:where([aria-current=page], .library-drawer:has(:focus-visible) :not(:focus))) { background: var(--mm-surface-3); }
+}
 .library-drawer details button { padding-inline-start: 24px; }
 .library-drawer .library-nav { padding-block-start: var(--menu-divider-gap); border-block-start: 1px solid var(--color-line); margin-block-start: var(--menu-divider-gap); }
-.library-drawer button svg { flex: none; color: var(--mm-ink-secondary); }
+.library-drawer button svg { flex: none; }
+.library-drawer button:not([aria-current=page], :focus-visible, [data-gamepad] :focus) svg { color: var(--mm-ink-secondary); }
 .anchored-popover[data-sheet=true] .library-nav { grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr)); }
 dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inset) var(--menu-padding);
   scroll-padding-block: calc(var(--tap-target) + var(--panel-padding)); }
@@ -169,7 +162,10 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   .home-row-all:hover svg { transform: translateX(2px); }
   [dir="rtl"] .home-row-all:hover svg { transform: translateX(-2px); }
 }
-.home-row-all:focus-visible { color: var(--mm-ink); }
+.home-shell :is(.home-customize, .home-row-title, .home-row-all, .media-scope .choice-trigger):is(:focus-visible, [data-gamepad] :focus) {
+  background-color: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg);
+  outline: 2px solid transparent; outline-offset: -2px;
+}
 .catalog-rail { position: relative; isolation: isolate; }
 .catalog-rail .rail-track, .home-skeleton .home-strip { scroll-snap-type: none; user-select: none; -webkit-user-select: none; }
 .rail-track[data-dragging] { cursor: grabbing; }
@@ -650,11 +646,11 @@ dialog.catalog-filter-modal[open] {
 .folder-path :is(bdi, button) { overflow-wrap: anywhere; text-align: start; }
 .folder-path button { min-height: 44px; padding-inline: 8px; color: var(--color-secondary-ink); border-radius: 8px; }
 .folder-path button:hover { color: inherit; background: var(--mm-surface-2); }
-.catalog-tabs { display: flex; gap: var(--mm-space-xs); overflow: auto; scrollbar-width: none; white-space: nowrap; margin: 0 calc(-1 * var(--mm-space-sm)); }
-.catalog-tabs.rail-track {
+.catalog-tabs { display: flex; gap: var(--mm-space-xs); overflow: auto; scrollbar-width: none; white-space: nowrap; margin: 0; }
+:is(.catalog-tabs, .scope-chips).rail-track {
   scroll-padding-inline: 24px; overscroll-behavior-inline: contain; user-select: none; -webkit-user-select: none;
 }
-.catalog-tabs.rail-track[data-feather] { --fade: 24px; }
+:is(.catalog-tabs, .scope-chips).rail-track[data-feather] { --fade: 24px; }
 .discovery-view .library-heading { min-height: var(--tap-target); margin-block: var(--mm-space-xs) 0; }
 .discovery-view .catalog-tabs button svg, .home-shell[data-pinned] .discovery-view .catalog-tabs { display: none; }
 .discovery-view .library-search { max-width: 640px; margin-block: var(--mm-space-xs) var(--mm-space-md); }
@@ -663,7 +659,6 @@ dialog.catalog-filter-modal[open] {
 .discovery-more .icon { color: var(--mm-ink-secondary); }
 .discovery-more:hover { color: var(--mm-ink); }
 .discovery-view > button.secondary { min-height: var(--control-height); padding: var(--mm-space-xs) var(--mm-space-md); }
-.library-drawer button[aria-current=page] { background: var(--mm-surface-3); }
 .catalog-tools { justify-content: end; min-width: 0; min-height: var(--control-height); margin-block: var(--mm-space-xs) var(--mm-space-sm); }
 .catalog-summary, .catalog-sort { display: flex; align-items: center; gap: var(--mm-space-sm); min-width: 0; }
 .catalog-summary { margin-inline-end: auto; font-size: 14px; color: var(--color-secondary-ink); font-variant-numeric: tabular-nums; }
@@ -837,10 +832,7 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
     background: color-mix(in srgb, var(--mm-canvas) 97%, transparent); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); z-index: 41; gap: 0; margin: 0; }
   .home-bar > nav button { flex: 1 1 0; min-width: 0; font-size: 11px; padding: 0; flex-direction: column; gap: 3px; border-radius: 0; height: 100%; }
   .home-bar > nav button::after { content: none; }
-  .home-bar > nav button:is(:focus-visible, [data-gamepad] :focus)::after {
-    content: ""; inset: 4px; border: 0; border-radius: var(--control-radius);
-  }
-  .home-bar > nav button[aria-current=page]::before { inset-block-start: 0; inset-block-end: auto; }
+  .home-bar > nav { --nav-inset: 4px max(4px, 50% - 60px); }
   .home-strip { --basis: 152px; }
   .catalog-alphabet { bottom: calc(64px + var(--bar-bottom)); }
 }

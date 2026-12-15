@@ -8,6 +8,7 @@ import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLi
 import { useState } from 'react';
 import { Modal } from './modal';
 import { Icon } from './icon';
+import { CatalogTabs } from './catalog-rail';
 import { IconButton, LibraryHeading } from './library-heading';
 import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 import type { openLibrarySource } from './library-source';
@@ -42,11 +43,11 @@ export function HomeSettings(props: Props) {
     <SettingSwitch label={t('home:hero')} checked={hero.value === 'true'} onChange={value => hero.update(value ? 'true' : 'false')} />
     {(hero.failed || home.sourceBadges.failed || home.orders.movies.failed || home.orders.series.failed ||
       deviceVideoOptions.some(name => local[name].failed)) && <p role="alert">{t('common:preferenceError')}</p>}
-    <nav className="catalog-tabs">
+    <CatalogTabs selected={panel} label={t('home:customize')}>
       {(['sections', 'libraries', 'display'] as const).map(key => <button key={key} aria-pressed={key === panel} disabled={saving}
         onClick={() => { if (key !== panel) change(() => setPanel(key)); }}>
         {t(key === 'sections' ? 'catalog:sections' : key === 'libraries' ? 'home:libraries' : 'home:display')}</button>)}
-    </nav>
+    </CatalogTabs>
     {panel === 'display' && <div className="home-local-settings">
       {(['movies', 'series'] as const).map(category => home.views.some(({ view }) => view.kind === category) &&
         <ChoiceMenu<'release' | 'date-added'> key={category} label={t(category === 'movies' ? 'home:movieOrder' : 'home:episodeOrder')}

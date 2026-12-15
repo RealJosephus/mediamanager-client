@@ -269,41 +269,51 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   border-color: var(--mm-light-border-strong, #c7c7cc);
 }
 
-/* Navigation stays flat. Reserve filled faces for actions and toggles. */
+/* Keep the current destination visible when keyboard focus moves to a sibling. */
+:is(.catalog-tabs, .home-bar > nav, .start-bar > nav, .mm-settings-sidebar, .space-options, .library-drawer) {
+  --nav-current-bg: var(--mm-btn-primary-bg);
+  --nav-current-fg: var(--mm-btn-primary-fg);
+}
+:is(.catalog-tabs, .home-bar > nav, .start-bar > nav, .mm-settings-sidebar, .space-options, .library-drawer):is(:has(:focus-visible), [data-gamepad] :focus-within) {
+  --nav-current-bg: var(--mm-surface-3);
+  --nav-current-fg: var(--mm-ink);
+}
 .catalog-tabs > button {
   position: relative; flex: none; min-height: var(--tap-target);
-  padding: var(--mm-space-xs) var(--mm-space-sm); border: 0;
+  padding: var(--mm-space-xs) var(--mm-space-md); border: 0;
   font-size: var(--control-font); font-weight: 500; white-space: nowrap;
   color: var(--mm-ink-secondary); background: transparent;
 }
-.catalog-tabs > button:hover { color: var(--mm-ink); }
-.catalog-tabs > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page], [aria-selected=true]) {
-  color: var(--mm-ink); font-weight: 600;
+@media (hover: hover) {
+  :is(.catalog-tabs, .home-bar > nav) > button:hover { color: var(--mm-ink); --nav-face: var(--mm-surface-2); }
 }
-.catalog-tabs > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page], [aria-selected=true])::after,
-.home-bar > nav button[aria-current=page]::before {
-  content: ""; position: absolute; inset-block-end: 1px; inset-inline: 0; margin-inline: auto;
-  width: min(60%, 30px); height: 2px; border-radius: 2px; background: currentColor;
+:is(.catalog-tabs, .home-bar > nav) > button { isolation: isolate; }
+:is(.catalog-tabs, .home-bar > nav) > button::before {
+  content: ""; position: absolute; z-index: -1; inset: var(--nav-inset, var(--icon-edge) 0);
+  background-color: var(--nav-face, transparent); border-radius: var(--control-radius);
 }
-.catalog-tabs > button:is(:focus-visible, [data-gamepad] :focus) {
-  isolation: isolate; color: var(--mm-btn-primary-fg); outline: 2px solid transparent; outline-offset: -2px;
+:is(.catalog-tabs, .home-bar > nav) > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page], [aria-selected=true]) {
+  color: var(--nav-current-fg); --nav-face: var(--nav-current-bg);
 }
-.catalog-tabs > button:is(:focus-visible, [data-gamepad] :focus)::before {
-  content: ""; position: absolute; z-index: -1; inset: var(--icon-edge) 0;
-  background: var(--mm-btn-primary-bg); border-radius: var(--control-radius);
+:is(.catalog-tabs, .home-bar > nav) > button:is(:focus-visible, [data-gamepad] :focus) {
+  color: var(--mm-btn-primary-fg); --nav-face: var(--mm-btn-primary-bg);
+  outline: 2px solid transparent; outline-offset: -2px;
 }
-.catalog-tabs > button:is(:focus-visible, [data-gamepad] :focus)::after { visibility: hidden; }
 .space-options > button {
   flex: none; padding-inline: var(--mm-space-md); white-space: nowrap;
   background-color: transparent; color: var(--mm-ink-secondary);
 }
-.space-options > button:is(:hover, :focus-visible) {
-  background-color: var(--mm-surface-2); color: var(--mm-ink);
-}
-.space-options > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page]) {
-  background-color: var(--mm-surface-3); color: var(--mm-ink); font-weight: 600;
+.space-options > button:hover { background-color: var(--mm-surface-2); color: var(--mm-ink); }
+.space-options > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page]),
+.mm-settings-sidebar .mm-settings-tab[aria-current=page],
+.start-bar > nav .mm-pill-btn[aria-current=page],
+.library-drawer button[aria-current=page] {
+  background-color: var(--nav-current-bg); color: var(--nav-current-fg);
 }
 
+.space-options > button:is(:focus-visible, [data-gamepad] :focus),
+.mm-settings-sidebar .mm-settings-tab:is(:focus-visible, [data-gamepad] :focus),
+.library-drawer :is(button, summary):is(:focus-visible, [data-gamepad] :focus),
 :is(.mm-topbar, .home-bar) :is(.mm-brand-capsule-home, .mm-brand-capsule-peer, .mm-pill-btn):is(:focus-visible, [data-gamepad] :focus):not(dialog *) {
   color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg);
   outline: 2px solid transparent; outline-offset: -2px;

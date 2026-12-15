@@ -139,13 +139,6 @@ dialog.modal.mm-settings-modal input {
   color: var(--mm-ink, #f5f5f7);
 }
 
-.mm-settings-tab[aria-current="page"] {
-  background: var(--mm-surface-2, #1a1a1c);
-  border-color: var(--mm-hairline, #262628);
-  color: var(--mm-ink, #f5f5f7);
-  font-weight: 600;
-}
-
 .mm-settings-sidebar-foot {
   margin-top: auto;
   padding-top: var(--panel-gap);

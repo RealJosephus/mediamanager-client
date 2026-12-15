@@ -6,7 +6,8 @@ import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediama
 import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { CatalogTabs } from './catalog-rail';
 import { IconButton, LibraryHeading } from './library-heading';
 import { Icon } from './icon';
 import { MediaImage } from './media-image';
@@ -91,18 +92,14 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
 
 function MusicCatalog({ library, lists }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary> }) {
   const t = useMessages(), { route, current } = library;
-  const tab = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    tab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [route.shelf]);
   const play = t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc');
   return <>
-    <nav className="catalog-tabs" aria-label={t('library:music')}>
-      {library.shelves.map(shelf => <button key={shelf} ref={route.shelf === shelf ? tab : undefined}
+    <CatalogTabs label={t('library:music')} selected={route.shelf}>
+      {library.shelves.map(shelf => <button key={shelf}
         aria-pressed={route.shelf === shelf} onClick={() => library.chooseShelf(shelf)}>
         {t(musicShelfLabel[shelf])}{shelf === 'queue' && library.count > 0 ? ' (' + library.count + ')' : ''}
       </button>)}
-    </nav>
+    </CatalogTabs>
     {!route.album && !library.queueView && <form className="library-search" role="search" onSubmit={event => {
       event.preventDefault(); library.search();
     }}>

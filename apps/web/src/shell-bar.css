@@ -319,7 +319,7 @@
 }
 .start-bar nav { display: flex; gap: 10px; align-items: center; margin-inline-end: auto; }
 .start-bar .mm-pill-btn { background: transparent; border-color: transparent; color: var(--color-secondary-ink); }
-.start-bar .mm-pill-btn:is(:hover, [aria-current=page]) { color: var(--color-ink); background: var(--mm-surface-3); }
+.start-bar .mm-pill-btn:hover { color: var(--color-ink); background: var(--mm-surface-3); }
 .start-bar nav .mm-pill-btn::after { inset: -6px; }
 .start-bar nav .mm-pill-btn span { max-width: 16vw; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 759px) {

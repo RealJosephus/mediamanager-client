@@ -11,13 +11,14 @@ import { useModal, usePullDown } from './modal';
 
 type Value = string | number;
 
+const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button):enabled, .library-drawer summary';
+
 // Keep Enter on the row the mouse actually moved to. A stationary pointer
 // must not take focus back when the keyboard scrolls a menu underneath it.
 function followMenuPointer(event: PointerEvent<HTMLElement>) {
   if (event.pointerType !== 'mouse' || event.buttons) return;
-  const selector = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,[role=option],' +
-    '.scope-filter-actions button,.search-filter-options button,.alphabet-grid button):enabled';
-  const item = (event.target as Element).closest<HTMLButtonElement>(selector);
+  const selector = menuRows + ', button:is([role=option],.scope-filter-actions button,.search-filter-options button,.alphabet-grid button):enabled';
+  const item = (event.target as Element).closest<HTMLElement>(selector);
   const active = event.currentTarget.ownerDocument.activeElement;
   if (item && active !== item && active?.matches(selector) && event.currentTarget.contains(active)) {
     item.focus({ preventScroll: true });
@@ -286,7 +287,7 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, an
   // Let showModal focus the active destination directly, without flashing the first row.
   useLayoutEffect(() => {
     if (!visible) return;
-    const current = dialog.current?.querySelector<HTMLElement>('.mm-scope-item[data-active=true], .mm-settings-tab[aria-current=page]');
+    const current = dialog.current?.querySelector<HTMLElement>('.mm-scope-item[data-active=true], .mm-settings-tab[aria-current=page], .library-drawer [aria-current=page]');
     current?.setAttribute('autofocus', '');
     return () => current?.removeAttribute('autofocus');
   }, [visible]);
@@ -352,9 +353,8 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, an
       }
       if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
           !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) ||
-          !(event.target instanceof HTMLElement) || !event.target.matches('button.mm-scope-item, button.anchored-popover-item, button.mm-settings-tab')) return;
-      const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-        'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab):enabled')];
+          !(event.target instanceof HTMLElement) || !event.target.matches(menuRows)) return;
+      const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>(menuRows)].filter(item => item.getClientRects().length);
       const index = buttons.findIndex(button => button === event.target);
       if (index < 0) return;
       event.preventDefault(); event.stopPropagation();

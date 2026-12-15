@@ -9,6 +9,7 @@ import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@medi
 import { accessibleMediaSlots, isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { Icon } from './transport';
+import { CatalogTabs, moveAlongRow } from './catalog-rail';
 import { HoverTitle } from './hover-title';
 import { MediaImage } from './media-image';
 import { Modal } from './modal';
@@ -1132,7 +1133,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             else { setSeriesDraft(query); browseShows(query, 0); }
           }} />
       </div>}
-      {!standaloneDiscovery && section !== 'books' && <nav className="catalog-tabs" aria-label={t('home:library')}>{videoSections}</nav>}
+      {!standaloneDiscovery && section !== 'books' && <CatalogTabs selected={section} label={t('home:library')}>{videoSections}</CatalogTabs>}
       {section === 'movies' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseMovies(draft.trim(), 0, false); }}>
         <LibrarySearchFields label={t('library:searchMovies')} submitDisabled={busy} value={draft} onChange={event => setDraft(event.target.value)} />
       </form>}
@@ -1291,7 +1292,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       <header className="mm-topbar start-bar">
         <BrandScopeCapsule scopeLabel={t('home:start')} inStartHub={atStart} onStartHub={showStart}
           onLocalMedia={files} onOpenSettings={configure} onAddSource={!busy && atStart ? () => setShowForm(true) : undefined} />
-        <nav aria-label={t('home:navigation')}>
+        <nav aria-label={t('home:navigation')} onKeyDown={moveAlongRow}>
           {files && !atStart && (
             <button className="mm-pill-btn" aria-label={t('player:localPlayback')} title={t('player:localPlayback')} onClick={files}>
               <Icon name="play" size={16} />

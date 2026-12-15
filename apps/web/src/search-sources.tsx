@@ -1,5 +1,6 @@
 import { accountChoices, type SourceName } from '@mediamanager/app-state/accounts';
 import { defaultSearchExclusions } from '@mediamanager/app-state/catalog';
+import { moveAlongRow, useButtonRail } from './catalog-rail';
 import { newLibraryId } from '@mediamanager/app-state/library';
 import { localSearchId, workspaceSearchId, type SearchGroup, type useSearchScope } from '@mediamanager/app-state/search-scope';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -98,6 +99,7 @@ export function SearchSources({ scope, local, current, sourceName }: { scope: Re
     return { ...choice, badge: slot && scope.searchable.length > 1 ? sourceName?.(slot, 'badge') : undefined };
   });
   const active = choices.find(option => option.value === current);
+  const chips = useButtonRail<HTMLDivElement>(choices.length ? scope.groups.length : 0);
   const total = scope.selected.length + '/' + choices.length;
   const name = (g: SearchGroup) => g.name || t(g.id === 'libraries' ? 'catalog:allLibraries' : g.id === 'online' ? 'catalog:onlineVideo' : 'catalog:localFiles');
   async function change(work: () => Promise<void>) {
@@ -106,7 +108,7 @@ export function SearchSources({ scope, local, current, sourceName }: { scope: Re
   }
   return <div className="search-sources">
     {!!choices.length && <div role="group" aria-label={t('catalog:searchScope')} className="scope-row">
-      <div className="scope-chips">
+      <div className="scope-chips rail-track" ref={chips} onKeyDown={moveAlongRow}>
         {scope.groups.map(group => {
           const count = group.members.filter(id => scope.selected.includes(id)).length;
           const checked = scope.checked.includes(group.id) && count > 0;
