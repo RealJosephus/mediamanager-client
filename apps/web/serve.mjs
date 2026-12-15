@@ -10,7 +10,7 @@ const defaultDist = fileURLToPath(new URL('./dist/', import.meta.url));
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.json': 'application/json',
   '.glsl': 'text/plain; charset=utf-8', '.wgsl': 'text/plain; charset=utf-8',
-  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/vnd.microsoft.icon' };
 const shell = new Set(['/index.html', '/sw.js', '/LICENSE', '/THIRD-PARTY-NOTICES.md', ...publicAssets.map(name => '/' + name)]);
 
 export async function createPlayerServer(dist = defaultDist) {
@@ -46,7 +46,7 @@ export async function createPlayerServer(dist = defaultDist) {
         response.setHeader('Cache-Control', 'no-cache');
         if (await sendFile(join(dist, pluginFile), types[extname(pluginFile)] ?? 'application/octet-stream', request, response)) return;
       }
-      const asset = /^\/assets\/[\w.-]+\.(js|css|wasm|woff2)$/.test(path)
+      const asset = /^\/assets\/[\w.-]+\.(js|css|wasm|woff2|ico|svg)$/.test(path)
         || /^\/assets\/page-[a-f0-9]{64}\.txt$/.test(path)
         || path === '/assets/noto-sans-sc-LICENSE.txt';
       const reader = /^\/readers\/(?:pdf|archive)\/(?:[\w.-]+\/)?[\w.-]+$/.test(path);
