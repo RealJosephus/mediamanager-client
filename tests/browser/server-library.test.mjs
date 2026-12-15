@@ -3364,9 +3364,14 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.ok(await filterBack.evaluate(node => node.getBoundingClientRect().right <=
     node.closest('header').querySelector('h2').getBoundingClientRect().left));
   assert.ok(await filters.evaluate(node => {
-    const [year, rating] = [...node.querySelectorAll('input')].map(field => field.getBoundingClientRect());
+    const fields = [...node.querySelectorAll('.choice-trigger, input')];
+    const first = fields[0].getBoundingClientRect();
     const buttons = [...node.querySelectorAll('footer button')].map(button => button.getBoundingClientRect());
-    return year.left === rating.left && year.right === rating.right && node.scrollWidth <= node.clientWidth &&
+    return fields.length === 3 && fields.every(field => {
+      const rect = field.getBoundingClientRect();
+      return rect.left === first.left && rect.right === first.right && rect.height === first.height &&
+        getComputedStyle(field).borderTopWidth === getComputedStyle(fields[0]).borderTopWidth;
+    }) && node.scrollWidth <= node.clientWidth &&
       buttons.length === 3 && buttons.every(button => button.top === buttons[0].top && button.height >= 44);
   }));
   await filters.getByRole('button', { name: 'Watch status All' }).press('Tab');

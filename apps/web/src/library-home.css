@@ -591,12 +591,13 @@ dialog.catalog-filter-modal[open] {
   font-size: 15px; line-height: 1.4; font-weight: 500;
 }
 .catalog-filter-fields .choice-menu > span:not(.sr-only) { max-width: none; }
-.catalog-filter-fields .choice-trigger { padding-inline: 10px; }
-.catalog-filter-fields .catalog-filter-field input {
-  width: 100%; min-width: 0; min-height: var(--control-height); padding: 6px 10px; border-radius: var(--control-radius);
-  border: 1px solid var(--mm-outline-subtle); background: var(--mm-surface-2); color: var(--mm-ink);
+.catalog-filter-fields :is(.choice-trigger, .catalog-filter-field input) {
+  --mm-input-bg: var(--mm-surface-2);
+  width: 100%; min-width: 0; min-height: var(--control-height); padding-inline: 10px;
+  border: 1px solid var(--mm-outline-subtle); border-radius: var(--control-radius);
   font-size: 16px; font-weight: 400; font-variant-numeric: tabular-nums;
 }
+.catalog-filter-fields .catalog-filter-field input { padding-block: 6px; background: var(--mm-input-bg); color: var(--mm-ink); }
 .catalog-filter-fields .catalog-filter-field input:focus-visible { outline: 2px solid var(--mm-ink); outline-offset: -1px; border-color: transparent; }
 .catalog-filter-footer {
   flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--mm-space-sm);
