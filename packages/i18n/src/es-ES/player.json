@@ -212,6 +212,8 @@
   "volume": "Volumen del reproductor",
   "playbackSpeed": "Velocidad de reproducción",
   "speedBoost": "Reproducción acelerada",
+  "swipeUpToCancel": "Desliza hacia arriba para cancelar",
+  "releaseToCancel": "Suelta para cancelar",
   "levelFailed": "El reproductor no pudo aplicar este ajuste.",
   "lockControls": "Bloquear controles",
   "unlockControls": "Desbloquear controles",

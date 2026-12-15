@@ -2,7 +2,6 @@ import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanage
 import { ChoiceMenu, rangeFillStyle } from './selection-controls';
 import { overlayFadeMs, useIdleOverlay } from '@mediamanager/app-state/idle-overlay';
 import { TimelineScrubber, seekTarget, type TimelineProps } from './timeline-scrubber';
-import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useTransportGestures } from './transport-gestures';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
@@ -34,7 +33,7 @@ export function useIdleControls(playingTitle: string | null | undefined) {
     // slider after a shortcut. Only an actual Tab journey should pin keyboard focus.
     let tabbing = false, pressed: number | undefined;
     const update = () => setHolding(pressed !== undefined ||
-      !!node.querySelector('[data-player-drawer="open"], dialog[open], [data-dragging=true], :scope > [role=alert]') ||
+      !!node.querySelector('[data-player-drawer="open"], dialog[open], [data-dragging=true], .osd-title [data-repeat], :scope > [role=alert]') ||
       tabbing && !!node.querySelector('.controls :focus, .player-strip :focus, .center-transport :focus, .skip-media-segment :focus'));
     const key = (event: KeyboardEvent) => {
       if (tabbing || event.key === 'Tab') {
@@ -60,7 +59,7 @@ export function useIdleControls(playingTitle: string | null | undefined) {
       if (changes.some(change => change.type === 'attributes' || change.target === node)) update();
     });
     observer.observe(node, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['data-player-drawer', 'open', 'data-dragging'] });
+      attributeFilter: ['data-player-drawer', 'open', 'data-dragging', 'data-repeat'] });
     update();
     node.addEventListener('focusin', update);
     node.addEventListener('focusout', update);
@@ -254,12 +253,37 @@ function useTransportKeys({ state, settings, levels, mediaId, video, chapters, o
 
 function LevelControls({ controller }: { controller?: LevelController }) {
   const t = useMessages(), { rate, volume, muted, failed } = usePlaybackLevels(controller);
+  const speaker = useRef<HTMLSpanElement>(null);
+  const touched = useRef(false);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    const listeners = new AbortController();
+    const closeOutside = (event: Event) => {
+      if (!speaker.current?.contains(event.target as Node)) setExpanded(false);
+    };
+    document.addEventListener('pointerdown', closeOutside, { capture: true, signal: listeners.signal });
+    document.addEventListener('focusin', closeOutside, { signal: listeners.signal });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setExpanded(false); }
+    }, { capture: true, signal: listeners.signal });
+    return () => listeners.abort();
+  }, [expanded]);
+  useLayoutEffect(() => { setExpanded(false); }, [controller]);
   const silent = !!muted || volume === 0;
   const effectiveVolume = muted ? 0 : (volume ?? 0);
   const muteLabel = t(silent ? 'player:unmute' : 'player:mute');
   return <>
-    {controller && (muted !== undefined || volume !== undefined) && <span className="mm-vol-group">
-      <button aria-label={muteLabel} aria-keyshortcuts="M" onClick={() => void controller.toggleMute()}>
+    {controller && (muted !== undefined || volume !== undefined) && <span className="mm-vol-group" ref={speaker} data-volume-open={expanded || undefined}>
+      <button aria-label={muteLabel} aria-keyshortcuts="M"
+        onPointerDown={event => { touched.current = event.pointerType !== 'mouse'; }}
+        onClick={event => {
+          if (touched.current && event.detail && volume !== undefined) {
+            setExpanded(true);
+            if (!expanded && !silent) return;
+          }
+          void controller.toggleMute();
+        }}>
         <Icon name={silent ? 'mute' : 'volume'} size={24} />
       </button>
       {volume !== undefined && <span className="mm-vol-wrap">
@@ -301,11 +325,10 @@ export function Transport(props: TransportProps) {
   }, [source, state.paused, state.ended]);
   const commands = { ...props, onToggle };
   const toolbar = useTransportKeys(commands);
-  const { locked, lock, unlock, hint, level, pictureLight, skip } = useTransportGestures(toolbar, commands);
+  const { locked, lock, unlock, hint, swipe, level, pictureLight, skip } = useTransportGestures(toolbar, commands);
   const { boosting, rate } = usePlaybackLevels(props.levels);
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
-  const time = formatPlaybackTime(state.time), duration = formatPlaybackTime(state.duration > 0 ? state.duration : NaN);
   const canSeek = state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0;
   const nextChapter = canSeek && props.chapters?.find(chapter => chapter.start > state.time && chapter.start <= state.duration);
   function skipButton(forward: boolean) {
@@ -321,7 +344,7 @@ export function Transport(props: TransportProps) {
   }
   return <>
     <style href="mm-player-feedback" precedence="player">{feedbackStyles}</style>
-    {pictureLight < 100 && <div className="picture-dimmer" aria-hidden="true" style={{ opacity: (100 - pictureLight) / 100 }} />}
+    {pictureLight < 100 && <div className="picture-dimmer" aria-hidden="true" style={{ opacity: (100 - pictureLight) * .0085 }} />}
     {level && <div className="gesture-level" data-kind={level.kind} data-active={level.active || undefined}
       role="meter" aria-valuenow={level.value} aria-hidden={!level.active}
       aria-label={t(level.kind === 'brightness' ? 'player:brightness' : 'player:volume')}>
@@ -331,6 +354,9 @@ export function Transport(props: TransportProps) {
     {flash && <div key={flash} className="playback-flash" data-action={flash} hidden={locked || !!hint}
       aria-hidden="true" onAnimationEnd={() => setFlash(undefined)}><Icon name={flash} size={48} /></div>}
     {hint && <output className="transport-feedback" dir="auto">{hint}</output>}
+    {swipe && <div className="seek-cancel" data-active={swipe.cancel || undefined} style={{ height: swipe.zone }}>
+      <span>{t(swipe.cancel ? 'player:releaseToCancel' : 'player:swipeUpToCancel')}</span>
+    </div>}
     {boosting && rate && !locked && !state.paused && !state.ended &&
       <output className="playback-boost" style={{ '--boost-cycle': boostCycle(rate) } as React.CSSProperties}>
         <span>{t('player:speedBoost')}</span><b className="sr-only"> {rateLabel(rate)}</b>
@@ -346,8 +372,7 @@ export function Transport(props: TransportProps) {
     </div>}
     <div className="controls" ref={toolbar}>
     <div className="timeline-row">
-      <span className="time" dir="ltr">{time}{state.duration > 0 && <span> / {duration}</span>}</span>
-      <TimelineScrubber {...props} />
+      <TimelineScrubber {...props} swipeTime={swipe?.cancel ? state.time : swipe?.seconds} />
     </div>
     <div className="transport-row">
     {canSeek && skipButton(false)}

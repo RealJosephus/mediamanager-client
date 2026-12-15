@@ -104,7 +104,7 @@ function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolea
   </span>;
 }
 
-export function TimelineScrubber({ state, settings, mediaId, video, chapters, timelinePreview, cuePreview, hidePreviews, onSeek, onSkipBack }: TimelineProps) {
+export function TimelineScrubber({ state, settings, mediaId, video, chapters, timelinePreview, cuePreview, hidePreviews, onSeek, onSkipBack, swipeTime }: TimelineProps & { swipeTime?: number }) {
   const t = useMessages();
   const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
   const cues = useRef<ReturnType<typeof watchMatroskaPreviews> | undefined>(undefined);
@@ -115,6 +115,7 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
   const pending = useRef<number | undefined>(undefined);
   const pointer = useRef<{ id: number; source: Source; input: HTMLInputElement } | null>(null);
   const [preview, setPreview] = useState<Preview>();
+  const [total, setTotal] = useState<'hover' | 'pinned'>();
   const duration = Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
   const canSeek = duration > 0 && state.seekable !== false;
   const chapterMask = useMemo(() => {
@@ -127,6 +128,7 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
     if (stops.length) return 'linear-gradient(var(--timeline-direction, to right), #000, ' + stops.join(',') + ', #000)';
   }, [canSeek, chapters, duration, hidePreviews]);
   const current = Number.isFinite(state.time) ? Math.min(duration, Math.max(0, state.time)) : 0;
+  useLayoutEffect(() => setTotal(undefined), [source]);
   useLayoutEffect(() => {
     pending.current = undefined;
     setPreview(undefined);
@@ -194,7 +196,7 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
     if (time === undefined) { hide(); return; }
     show(event.currentTarget, time, event.pointerType !== 'mouse', !!drag);
   }
-  const visible = preview && preview.source === source && canSeek ? preview : undefined;
+  const visible = swipeTime === undefined && preview && preview.source === source && canSeek ? preview : undefined;
   useLayoutEffect(() => {
     const input = slider.current!;
     function gamepad(event: Event) {
@@ -222,7 +224,7 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
     input.addEventListener('gamepad-action', gamepad);
     return () => input.removeEventListener('gamepad-action', gamepad);
   });
-  const display = visible?.dragging ? visible.seconds : current;
+  const display = swipeTime ?? (visible?.dragging ? visible.seconds : current);
   const currentChapter = !hidePreviews && chapterTitleAt(chapters, display);
   const previewChapter = !hidePreviews && visible && chapterTitleAt(chapters, visible.seconds);
   const tile = !hidePreviews && visible && timelineFrame(timelinePreview, visible.seconds);
@@ -230,7 +232,14 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
   const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
   const progress = canSeek ? display / duration : 0;
   return <>
-    <span className="timeline-scrubber" data-dragging={visible?.dragging || undefined} data-disabled={!canSeek || undefined}
+    {duration > 0 ? <button type="button" className="time" aria-pressed={total === 'pinned'}
+      aria-label={t('player:seekPosition', times)}
+      onPointerEnter={event => { if (event.pointerType === 'mouse') setTotal(value => value ?? 'hover'); }}
+      onPointerLeave={() => setTotal(value => value === 'hover' ? undefined : value)}
+      onClick={() => setTotal(value => value === 'pinned' ? undefined : 'pinned')}>
+      <bdi dir="ltr">{times.position}{total && <span className="time-duration"> / {times.duration}</span>}</bdi>
+    </button> : <span className="time" dir="ltr">{formatPlaybackTime(state.time)}</span>}
+    <span className="timeline-scrubber" data-dragging={swipeTime !== undefined || visible?.dragging || undefined} data-disabled={!canSeek || undefined}
       style={{ '--ratio': progress, '--percent': progress * 100 + '%' } as CSSProperties}>
       <input ref={slider} aria-label={t('player:seek')} type="range" min="0" max={duration} step="any" value={display} disabled={!canSeek}
         aria-keyshortcuts="Home End PageUp PageDown ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight J L"
@@ -294,7 +303,7 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
       {tile ? <Thumbnail tile={tile} eager={buffered(video, visible.seconds)} sheets={sheets} /> :
         visible.url && !hidePreviews && <span className="seek-preview-frame"><img src={visible.url} alt="" /></span>}
       {previewChapter && <span className="chapter" dir="auto">{previewChapter}</span>}
-      <span className="time">{formatPlaybackTime(visible.seconds)}</span>
+      <span className="time" dir="ltr">{formatPlaybackTime(visible.seconds)}</span>
     </div>}
   </>;
 }

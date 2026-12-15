@@ -15,7 +15,7 @@ interface Touch {
   brightness?: number;
   moved?: boolean;
   axis?: 'horizontal' | 'brightness' | 'volume';
-  seek?: number;
+  seek?: { seconds: number; cancel: boolean; zone: number };
   release?: () => void;
 }
 
@@ -37,6 +37,7 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
   const [level, setLevel] = useState<{ kind: 'volume' | 'brightness'; value: number; active: boolean }>();
   const [locked, setLocked] = useState(false);
   const [hint, setHint] = useState('');
+  const [swipe, setSwipe] = useState<Touch['seek']>();
   const [pictureLight, setPictureLight] = useState(100);
   const skipButton = useRef<((seconds: number) => void) | null>(null);
   const source = props.mediaId ?? props.video;
@@ -80,6 +81,7 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       step = undefined;
       const touch = down;
       down = undefined;
+      setSwipe(undefined);
       touch?.release?.();
       hideLevel();
       if (touch && stage!.hasPointerCapture(touch.id)) stage!.releasePointerCapture(touch.id);
@@ -179,10 +181,17 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
         const { duration } = current.state;
         const direction = getComputedStyle(stage!).direction === 'rtl' ? -1 : 1;
         const delta = swipeSeconds(direction * dx / touch.bounds.width, duration, current.immersive);
-        touch.seek = clamp(touch.origin + delta, duration);
-        const change = Math.round(touch.seek - touch.origin);
+        if (!touch.seek) current.wake();
+        const seconds = clamp(touch.origin + delta, duration);
+        // Keep the cancel strip above the finger, even on a short inline player.
+        const zone = Math.min(132, Math.max(56, touch.bounds.height * .28), (touch.y - touch.bounds.top) * .75);
+        const cancel = event.clientY <= touch.bounds.top + zone;
+        touch.seek = { seconds, cancel, zone };
+        setSwipe(touch.seek);
+        if (cancel) { feedback(''); return; }
+        const change = Math.round(seconds - touch.origin);
         feedback((change < 0 ? '−' : '+') + formatPlaybackTime(Math.abs(change)) + '  ·  ' +
-          formatPlaybackTime(touch.seek) + ' / ' + formatPlaybackTime(duration));
+          formatPlaybackTime(seconds) + ' / ' + formatPlaybackTime(duration));
       } else {
         const base = touch[touch.axis];
         if (base === undefined) return;
@@ -206,9 +215,14 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       hideLevel();
       if (touch.release) { touch.release(); feedback(''); }
       else if (touch.moved) {
-        if (touch.seek !== undefined && valid(latest.current)) {
-          latest.current.onSeek(touch.seek);
-          if (touch.seek < touch.origin) latest.current.onSkipBack?.(touch.origin - touch.seek);
+        if (touch.seek) {
+          setSwipe(undefined);
+          latest.current.wake();
+          const { seconds, cancel } = touch.seek;
+          if (!cancel && valid(latest.current)) {
+            latest.current.onSeek(seconds);
+            if (seconds < touch.origin) latest.current.onSkipBack?.(touch.origin - seconds);
+          }
         }
         feedback('');
       } else tap(event, touch.bounds);
@@ -246,5 +260,5 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
     document.addEventListener('visibilitychange', cancel, { signal });
     return () => { skipButton.current = null; events.abort(); cancel(); };
   }, [toolbar, source, props.levels, locked, brightness]);
-  return { locked, lock: () => setLocked(true), unlock, hint, level, pictureLight, skip: (seconds: number) => skipButton.current?.(seconds) };
+  return { locked, lock: () => setLocked(true), unlock, hint, swipe, level, pictureLight, skip: (seconds: number) => skipButton.current?.(seconds) };
 }

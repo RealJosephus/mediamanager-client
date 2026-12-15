@@ -212,6 +212,8 @@
   "volume": "עוצמת הקול בנגן",
   "playbackSpeed": "מהירות הפעלה",
   "speedBoost": "ניגון מואץ",
+  "swipeUpToCancel": "החליקו למעלה לביטול",
+  "releaseToCancel": "שחררו לביטול",
   "levelFailed": "הנגן לא הצליח להחיל הגדרה זו.",
   "lockControls": "נעילת פקדים",
   "unlockControls": "ביטול נעילת הפקדים",

@@ -212,6 +212,8 @@
   "volume": "播放器音量",
   "playbackSpeed": "播放速度",
   "speedBoost": "倍速播放中",
+  "swipeUpToCancel": "向上滑動取消",
+  "releaseToCancel": "放開取消",
   "levelFailed": "播放器無法應用此設定。",
   "lockControls": "鎖定控制項",
   "unlockControls": "解鎖控制項",

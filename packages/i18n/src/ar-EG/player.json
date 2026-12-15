@@ -212,6 +212,8 @@
   "volume": "مستوى صوت المشغّل",
   "playbackSpeed": "سرعة التشغيل",
   "speedBoost": "تشغيل سريع",
+  "swipeUpToCancel": "اسحب لأعلى للإلغاء",
+  "releaseToCancel": "أفلت للإلغاء",
   "levelFailed": "تعذّر على المشغّل تطبيق هذا الإعداد.",
   "lockControls": "قفل عناصر التحكم",
   "unlockControls": "فتح قفل عناصر التحكم",

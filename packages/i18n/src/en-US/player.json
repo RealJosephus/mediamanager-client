@@ -212,6 +212,8 @@
   "volume": "Player volume",
   "playbackSpeed": "Playback speed",
   "speedBoost": "Speed boost",
+  "swipeUpToCancel": "Slide up to cancel",
+  "releaseToCancel": "Release to cancel",
   "levelFailed": "The player could not apply this setting.",
   "lockControls": "Lock controls",
   "unlockControls": "Unlock controls",

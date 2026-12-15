@@ -212,6 +212,8 @@
   "volume": "Volume du lecteur",
   "playbackSpeed": "Vitesse de lecture",
   "speedBoost": "Lecture accélérée",
+  "swipeUpToCancel": "Glissez vers le haut pour annuler",
+  "releaseToCancel": "Relâchez pour annuler",
   "levelFailed": "Le lecteur n’a pas pu appliquer ce réglage.",
   "lockControls": "Verrouiller les commandes",
   "unlockControls": "Déverrouiller les commandes",

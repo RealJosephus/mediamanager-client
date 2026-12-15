@@ -212,6 +212,8 @@
   "volume": "Player-Lautstärke",
   "playbackSpeed": "Wiedergabetempo",
   "speedBoost": "Beschleunigte Wiedergabe",
+  "swipeUpToCancel": "Zum Abbrechen hochziehen",
+  "releaseToCancel": "Zum Abbrechen loslassen",
   "levelFailed": "Der Player konnte diese Einstellung nicht übernehmen.",
   "lockControls": "Steuerung sperren",
   "unlockControls": "Steuerung entsperren",
