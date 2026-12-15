@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchMediaLink, validatePluginManifest, createMemoryBackend, createScopedStorage, type SourceFetch, type WebEngineController, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import { createWebEngine, type WebEngineTransport } from '../../packages/host-core/src/web-engine.ts';
+import { languageScript } from '../../packages/host-core/src/web-languages.ts';
 import { createScriptProfile } from '../../packages/host-core/src/web-scripts.ts';
 import { compileViewportPolicy } from '../../packages/host-core/src/web-viewport.ts';
 import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
@@ -55,6 +56,25 @@ async function packaged(transport: WebEngineTransport, fetch?: SourceFetch, loca
   assert.equal(registry.listPlugins('workspace')[0]?.enabled, true);
   return { registry, session: await registry.openWorkspace(id), id };
 }
+
+test('Simplified Chinese uses Bing and offers optional local providers without replacing a saved choice', async () => {
+  const { transport, commands } = environment();
+  const { session } = await packaged(transport, undefined, 'zh-CN');
+  const start = (await session.getSnapshot()).controls!.chrome!.omnibox!;
+  assert.equal(start.searchEngine, 'Bing');
+  assert.deepEqual(start.engines.map(item => item.label), ['DuckDuckGo', 'Google', 'Bing', '百度', '搜狗']);
+  await session.executeAction('searchEngine', { name: '搜狗' });
+  await session.executeAction('settings');
+  await session.executeAction('languages', { tags: ['zh-CN', 'zh', 'zh-TW'] });
+  await session.executeAction('go', { address: '春天 & 夏天' });
+  const open = commands.findLast(item => item.operation === 'open');
+  assert.equal(open?.acceptLanguage, 'zh-CN, zh;q=0.9, zh-TW;q=0.8');
+  assert.equal(open?.url, 'https://www.sogou.com/web?query=' + encodeURIComponent('春天 & 夏天'));
+  await session.dispose();
+  const restored = await packaged(transport);
+  assert.equal((await restored.session.getSnapshot()).controls?.chrome?.omnibox?.searchEngine, '搜狗');
+  await restored.session.dispose();
+});
 
 test('settings reuse a local tab, restore the opener and apply startup preferences only on cold start', async () => {
   const { transport, pages } = environment();
@@ -212,9 +232,10 @@ test('engine grants expire on disable and release both live and late-arriving re
   const { transport, pages, commands } = environment();
   const send = transport.request;
   const finish = Promise.withResolvers<void>(), dropped = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
   const held = 'https://example.org/slow';
   transport.request = async <T>(command: Record<string, unknown>) => {
-    if (command.url === held) await finish.promise;
+    if (command.url === held) { started.resolve(); await finish.promise; }
     const result = await send<T>(command);
     if (command.operation === 'close' && finishStarted) dropped.resolve();
     return result;
@@ -241,8 +262,10 @@ test('engine grants expire on disable and release both live and late-arriving re
   const old = active[0]!;
   assert.ok(Object.isFrozen(old));
   assert.ok(!('privateMethod' in old));
+  assert.ok(!('setFilterRules' in old));
   await old.openTab({ url: 'https://example.org/old' });
   const slow = assert.rejects(old.openTab({ url: held }), /forbidden/);
+  await started.promise;
   await registry.setPluginEnabled('workspace', false);
   await slow;
   assert.equal(pages.size, 0);
@@ -369,8 +392,11 @@ test('tabs open beside their opener and a closed tab restores its position and h
   await session.dispose();
 });
 
-test('subscriptions are opt-in, survive a bad refresh and restore before the first navigation', async () => {
+test('optional subscriptions survive a bad refresh and restore before the first navigation', async () => {
   const { transport, storage, commands } = environment();
+  const key = 'filter-subscriptions-v1';
+  const preferences = JSON.stringify({ settings: { enabled: true, excluded: ['adguard'] } });
+  await storage('default').set(key, preferences);
   const send = transport.request;
   const calls: string[] = [];
   let body = '! Title: EasyList\n||ads.example.org^$script';
@@ -393,7 +419,6 @@ test('subscriptions are opt-in, survive a bad refresh and restore before the fir
   const subscribed = await session.executeAction('subscription', { id: 'easylist' });
   assert.match(subscribed.controls!.panel!.title, /1 rule/);
   assert.deepEqual(calls, ['https://easylist.to/easylist/easylist.txt']);
-  const key = 'filter-subscriptions-v1';
   const cached = await storage('default').get(key);
   assert.ok(cached);
   body = '<html>offline</html>';
@@ -424,7 +449,7 @@ test('subscriptions are opt-in, survive a bad refresh and restore before the fir
   await restored.session.executeAction('panel', { name: 'filters' });
   await restored.session.executeAction('subscription', { id: 'easylist', remove: true });
   assert.equal(commands.at(-1)?.text, '');
-  assert.equal(await storage('default').get(key), null);
+  assert.equal(await storage('default').get(key), preferences);
   await restored.session.dispose();
 });
 
@@ -646,7 +671,7 @@ test('the packaged workspace installs, pauses and revokes scripts within one pro
   await reopened.executeAction('panel', { name: 'scripts' });
   const disabled = await reopened.executeAction('enableScript', { profileId, id: entry.key, enabled: false });
   assert.equal(disabled.controls!.panel!.rows[0]!.actions[0]!.label, 'Enable');
-  assert.equal(commands.filter(item => item.operation === 'open').at(-1)?.initialization, undefined);
+  assert.equal(commands.filter(item => item.operation === 'open').at(-1)?.initialization, languageScript(['en-US']));
   const empty = await reopened.executeAction('removeScript', { profileId, id: entry.key });
   assert.equal(empty.controls!.panel!.rows.length, 0);
   await reopened.dispose();
@@ -1082,7 +1107,7 @@ test('site link declarations are bounded, site-specific and open the requested p
   }
 });
 
-test('phone site workspaces use the site player, independent profiles and opt-in site filters', async () => {
+test('phone site workspaces use the shared player, independent profiles and automatic filters', async () => {
   for (const [id, home, phone, title] of [
     ['source-bilibili', 'https://www.bilibili.com/', 'hybrid-watch', 'Bilibili'],
     ['source-youtube', 'https://m.youtube.com/', 'mobile', 'YouTube'],
@@ -1114,7 +1139,11 @@ test('phone site workspaces use the site player, independent profiles and opt-in
     const registry = createPluginRuntimeRegistry([{ manifest, loadModule: async () => module }], {
       scopedWebEngine: () => controller, scopedStorage: (_plugin, slot) => storage(slot),
       availableHostCapabilities: new Set(['webEngine']),
-      fetchSource: () => async () => { fetches++; return new Response('! Title: EasyList\n||tracker.example^'); },
+      fetchSource: () => async url => {
+        fetches++;
+        const title = String(url).endsWith('/2.txt') ? 'AdGuard Base filter' : 'EasyList';
+        return new Response('! Title: ' + title + '\n||tracker.example^');
+      },
     });
     assert.equal(registry.listPlugins('workspace')[0]?.enabled, false);
     await registry.setPluginEnabled(id, true);
@@ -1126,7 +1155,8 @@ test('phone site workspaces use the site player, independent profiles and opt-in
     assert.equal(first.controls?.chrome?.omnibox, undefined);
     assert.equal(first.controls?.chrome?.tabs, undefined);
     assert.equal(first.controls?.chrome?.overflowSections[0]?.actions[0]?.label, 'Account');
-    assert.equal(fetches, 0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(fetches, 1);
     authenticated = false;
     await session.executeAction('history');
     const signedOut = await session.getSnapshot();
@@ -1150,7 +1180,7 @@ test('phone site workspaces use the site player, independent profiles and opt-in
     assert.equal(commands.findLast(c => c.operation === 'open')?.initialization, undefined);
     await session.executeAction('filters');
     await session.executeAction('subscription', { id: 'easylist' });
-    assert.equal(fetches, 1);
+    assert.equal(fetches, 2);
     await session.executeAction('dismiss');
     const host = new URL(plain.tabs[0]!.url).hostname;
     const paused = await session.executeAction('toggleFilter', { tabId: plain.activeTabId, site: host });

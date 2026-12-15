@@ -56,7 +56,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
 }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   const dirty = useRef(false), [discard, ask] = useState(false);
-  const dismiss = () => guard && dirty.current ? ask(true) : close();
+  const dismiss = () => (guard && dirty.current) || ref.current?.querySelector('.filter-settings[data-edited]') ? ask(true) : close();
   const gesture = usePullDown(dismiss);
   useModal(ref, undefined, !suspended, 'drawer');
   useLayoutEffect(() => {
@@ -372,7 +372,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   }, [chrome.activeSheet, snapshot.activeTabId]);
   const anchor = switchingTabs && tabButton ? tabMenu :
     chrome.activeSheet === 'profiles' && tabs && chrome.profile ? profileMenu :
-    ['bookmarks', 'history', 'downloads', 'profiles', 'tabs', 'shields'].includes(chrome.activeSheet ?? '') ? more : undefined;
+    ['bookmarks', 'history', 'downloads', 'profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
   const home = <button className="space-home" type="button" aria-label={localText('workspace:returnHome')}
     title={localText('workspace:returnHome')} onClick={leave}><FolioSymbol size={20} /></button>;
   const openHome = mobile ? home : <div className="space-home--capsule mm-brand-capsule">

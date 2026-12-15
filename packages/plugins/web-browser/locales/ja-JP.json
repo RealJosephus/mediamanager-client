@@ -215,5 +215,6 @@
   "unknownAction": "不明なブラウザー操作",
   "workspaceClosed": "ワークスペースが閉じられました",
   "installComplete": "スクリプトをインストールしました",
-  "checkUpdate": "更新を確認"
+  "checkUpdate": "更新を確認",
+  "languages": "言語"
 }

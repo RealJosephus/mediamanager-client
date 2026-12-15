@@ -181,7 +181,7 @@ export async function siteWorkspace(site, context) {
         profiles = await engine.listProfiles();
         await selectProfile(added.profileId);
       } else if (id === 'filters' && filters) panel = 'filters';
-      else if (id === 'subscription' && filters && panel === 'filters') await filters.update(input.id, input.remove === true);
+      else if (id === 'subscription' && filters && panel === 'filters') await filters.update(input);
       else if (id === 'contentMode' && input.tabId === tab?.tabId) await changeLayout(input.mode);
       else if (id === 'original' && input.tabId === tab?.tabId && typeof input.original === 'boolean') await changeLayout(undefined, input.original);
       else if (id === 'toggleFilter' && tab && tab.tabId === input.tabId && new URL(tab.url).hostname === input.site && filters?.snapshot().count) {

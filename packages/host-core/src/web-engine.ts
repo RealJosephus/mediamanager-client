@@ -1,6 +1,8 @@
 import type { UiFieldValue, ScopedStorage, WebDataRemoval, WebEngineController, WebEngineProfile, WebEngineTabViewport, WorkspaceDownloadItem, WorkspaceDownloadFile } from '@mediamanager/plugin-sdk';
 import type { ScriptProfile } from './web-scripts.ts';
 import type { ViewportPolicy } from './web-viewport.ts';
+import { createContentFilters, type FilterServices } from './web-filters.ts';
+import { languageHeader, languageScript, webLanguages } from './web-languages.ts';
 
 import type { ViewportBounds } from './web-airspace.ts';
 export { HostAirspaceCoordinator, webPresentation, type ViewportBounds, type WebPresentation } from './web-airspace.ts';
@@ -65,10 +67,17 @@ function privateStorage(): ScopedStorage {
   };
 }
 
+export interface HostWebEngine extends WebEngineController {
+  openTab(input: Parameters<WebEngineController['openTab']>[0], languages?: readonly string[]): Promise<WebEngineTabViewport>;
+  setFilterRules?(rulesText: string): Promise<{ ruleCount: number }>;
+}
+
 /** Grant only SDK operations for the current lifetime. Even an uncooperative
  * provider cannot retain a controller or an opening tab across disable/enable. */
-export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
-  grant: <T>(run: () => Promise<T>) => Promise<T>): WebEngineController {
+export function bindWebEngine(engine: HostWebEngine, signal: AbortSignal,
+  grant: <T>(run: () => Promise<T>) => Promise<T>,
+  services: FilterServices & { preferences: ScopedStorage; locale: string; restricted: boolean }): WebEngineController {
+  const languages = webLanguages(services.preferences, services.locale);
   const views = new Map<string, string>();
   const release = (id: string) => { void engine.closeTab(id).catch(() => {}); };
   signal.addEventListener('abort', () => {
@@ -93,7 +102,9 @@ export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
     listDownloads: id => grant(() => engine.listDownloads(id)),
     forgetDownload: (...args) => grant(() => engine.forgetDownload(...args)),
     openTab: input => grant(async () => {
-      const view = await engine.openTab(input);
+      const { tags } = await languages();
+      signal.throwIfAborted();
+      const view = await engine.openTab(input, tags);
       if (signal.aborted) release(view.tabId);
       else views.set(view.tabId, view.profileId);
       return view;
@@ -112,7 +123,11 @@ export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
   };
   if (engine.downloadFiles) granted.downloadFiles = (...args) => grant(() => engine.downloadFiles!(...args));
   if (engine.setDomainShields) granted.setDomainShields = (...args) => grant(() => engine.setDomainShields!(...args));
-  if (engine.setFilterRules) granted.setFilterRules = text => grant(() => engine.setFilterRules!(text));
+  if (!services.restricted) granted.browserLanguages = tags => grant(() => languages(tags));
+  if (engine.setFilterRules) {
+    const filters = createContentFilters(services, signal, text => engine.setFilterRules!(text), languages);
+    granted.contentFilters = command => grant(() => filters(command));
+  }
   if (engine.webExtensions) granted.webExtensions = (...args) => grant(() => engine.webExtensions!(...args));
   if (engine.listUserscripts) granted.listUserscripts = id => grant(() => engine.listUserscripts!(id));
   if (engine.registerUserscript) granted.registerUserscript = (...args) => grant(() => engine.registerUserscript!(...args));
@@ -277,7 +292,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
     exceptions.set(profileId, hosts);
   }
   const paused = (profileId: string, url: string) => exceptions.get(profileId)?.has(new URL(url).hostname) ?? false;
-  const controller: WebEngineController = {
+  const controller: HostWebEngine = {
     backend: 'system-webview',
     defaultContentMode: transport.defaultContentMode ?? 'desktop',
     namedProfiles: transport.namedProfiles,
@@ -403,7 +418,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       }
       return { ...tab(tabId) };
     },
-    async openTab({ profileId = 'default', url, contentMode = 'auto', originalPage = false }) {
+    async openTab({ profileId = 'default', url, contentMode = 'auto', originalPage = false }, languages) {
       if (!['auto', 'desktop', 'mobile', 'hybrid-watch'].includes(contentMode) ||
           (!policy && (contentMode === 'hybrid-watch' || originalPage)) || typeof originalPage !== 'boolean') {
         throw Error('Unsupported viewport layout');
@@ -421,7 +436,9 @@ export async function createWebEngine(transport: WebEngineTransport) {
       const program = owner?.prepare(tabId);
       await transport.request({ operation: 'open', tabId, profile: { id: profileId, ephemeral: profile.ephemeral },
         url: view.url, siteHosts: policy?.hosts, contentMode: mode, authProbe: policy?.authProbe,
-        initialization: [transport.frames?.initialization, program?.initialization, originalPage ? undefined : policy?.program?.(mode) ?? policy?.initialization].filter(Boolean).join('\n') || undefined });
+        acceptLanguage: languages && languageHeader(languages),
+        initialization: [languages && transport.documentScripts && languageScript(languages), transport.frames?.initialization,
+          program?.initialization, originalPage ? undefined : policy?.program?.(mode) ?? policy?.initialization].filter(Boolean).join('\n') || undefined });
       try { program?.start(); }
       catch (reason) { await transport.request({ operation: 'close', tabId }); throw reason; }
       tabs.set(tabId, view);

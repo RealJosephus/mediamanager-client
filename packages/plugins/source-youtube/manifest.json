@@ -13,7 +13,7 @@
     { "hosts": ["www.youtube.com", "youtube.com"], "path": "/embed/", "alphabet": "slug", "length": 11 },
     { "hosts": ["youtu.be"], "path": "/", "alphabet": "slug", "length": 11 }
   ],
-  "networkOrigins": ["https://easylist.to", "https://raw.githubusercontent.com"],
+  "networkOrigins": ["https://easylist.to", "https://raw.githubusercontent.com", "https://filters.adtidy.org"],
   "authProbe": { "origin": "https://www.youtube.com", "cookieNames": ["LOGIN_INFO"] },
   "assets": ["player.css", "player.mjs"],
   "webMatches": [

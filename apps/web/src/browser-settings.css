@@ -55,3 +55,36 @@
   .workspace .bookmark-bar { height: 46px; }
   .workspace .bookmark-bar button { height: 44px; }
 }
+
+.website-languages { min-width: 0; }
+.workspace .website-languages h3 { font-weight: 600; font-size: 16px; }
+.website-languages p { margin: 6px 0 14px; color: var(--mm-ink-secondary); line-height: 1.55; }
+.workspace .website-languages .setting-switch {
+  width: 100%; padding: 8px 0; gap: 16px; justify-content: space-between; background: transparent;
+  white-space: normal; text-align: start; font-size: 15px; min-height: 46px;
+}
+.website-languages :is(ul,ol) { list-style: none; padding: 0; margin: 0; }
+.website-languages ol, .language-chooser { border: 1px solid var(--mm-hairline); border-radius: 14px; margin-block: 10px 16px; overflow: hidden; }
+.website-languages ol li, .website-languages li div, .language-chooser > div, .workspace .language-chooser li button { display: flex; align-items: center; }
+.website-languages ol li { min-height: 58px; padding: 6px 10px 6px 16px; padding-inline: 16px 10px; }
+.website-languages ol li + li { border-block-start: 1px solid var(--mm-hairline); }
+.website-languages li[data-moving] { opacity: .6; }
+.website-languages li[data-target] { background: var(--mm-surface-3); }
+.language-grip { display: grid; place-items: center; width: 32px; height: 44px; margin-inline-start: -10px; color: var(--mm-ink-secondary); touch-action: none; cursor: grab; }
+.website-language-name { flex: 1; min-width: 0; line-height: 1.4; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.website-language-name bdi + bdi { color: var(--mm-ink-secondary); font-size: 13px; font-weight: 400; white-space: nowrap; }
+.workspace .website-languages button:not(.setting-switch, .language-add) { background: transparent; padding: 0; width: 36px; height: 36px; display: flex; justify-content: center; align-items: center; }
+.website-languages ol button:first-child { rotate: -90deg; }
+.website-languages ol button:nth-child(2) { rotate: 90deg; }
+.website-languages ol button:nth-child(-n+2) svg { transform: none; }
+.workspace .website-languages .language-add { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; height: auto; }
+.language-chooser > div { padding: 8px; gap: 6px; border-block-end: 1px solid var(--mm-hairline); }
+.language-chooser ul { max-height: min(32vh, 300px); overflow-y: auto; overscroll-behavior: contain; padding: 5px; }
+.workspace .website-languages .language-chooser li button { width: 100%; min-height: 44px; height: auto; white-space: normal; text-align: start; padding: 8px 12px; }
+.workspace .website-languages button:not(.setting-switch,.language-add):is(:enabled:hover,:focus-visible) { background: var(--mm-surface-3); }
+.workspace .website-languages button:focus-visible { box-shadow: inset 0 0 0 1.5px var(--mm-outline-subtle); outline: none; }
+@media (max-width: 639px), (pointer: coarse) {
+  .workspace .website-languages button:not(.setting-switch, .language-add), .workspace .website-languages input { height: 44px; width: 44px; font-size: 16px; }
+  .workspace .website-languages ol li { padding-inline: 12px 3px; }
+  .website-language-name bdi + bdi { display: block; }
+}

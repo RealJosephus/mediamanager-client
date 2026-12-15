@@ -14,7 +14,7 @@
     { "hosts": ["b23.tv"], "path": "/", "alphabet": "slug" },
     { "hosts": ["live.bilibili.com"], "path": "/", "alphabet": "digits" }
   ],
-  "networkOrigins": ["https://easylist.to", "https://raw.githubusercontent.com"],
+  "networkOrigins": ["https://easylist.to", "https://raw.githubusercontent.com", "https://filters.adtidy.org"],
   "authProbe": { "origin": "https://www.bilibili.com", "cookieNames": ["SESSDATA"] },
   "assets": ["theater.css", "theater.js", "browse.css", "browse.js"],
   "webMatches": [

@@ -66,5 +66,15 @@
   "scriptConflict": "השם, מרחב השמות או המקור שונים מאלו של הסקריפט המותקן. הסקריפט נשמר.",
   "scriptCommands": "פקודות סקריפטים בדף הזה",
   "scriptCommandExpired": "הפקודה כבר לא זמינה בדף הזה.",
-  "scriptPrivateProfile": "פרטי"
+  "scriptPrivateProfile": "פרטי",
+  "websiteLanguages": "שפות אתרים",
+  "languageHelp": "לשוניות חדשות יבקשו שפות לפי הסדר הזה. מסנני הפרסומות יותאמו לרשימה אוטומטית.",
+  "followInterface": "שימוש בשפת הממשק",
+  "addLanguage": "הוספת שפה",
+  "findLanguage": "חיפוש לפי שם או תג שפה",
+  "moveUp": "העברה למעלה",
+  "moveDown": "העברה למטה",
+  "removeLanguage": "הסרת שפה",
+  "noLanguage": "אין שפות מתאימות",
+  "languageLimit": "ניתן לבחור עד 32 שפות."
 }

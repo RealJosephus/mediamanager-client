@@ -66,5 +66,15 @@
   "scriptConflict": "El nombre, el espacio de nombres o el origen no coinciden. Se ha conservado el script instalado.",
   "scriptCommands": "Comandos de scripts de esta página",
   "scriptCommandExpired": "Este comando ya no está disponible en esta página.",
-  "scriptPrivateProfile": "Privado"
+  "scriptPrivateProfile": "Privado",
+  "websiteLanguages": "Idiomas de sitios web",
+  "languageHelp": "Las pestañas nuevas solicitan los idiomas en este orden. Los filtros de anuncios se ajustan a tu lista.",
+  "followInterface": "Usar el idioma de la interfaz",
+  "addLanguage": "Añadir idioma",
+  "findLanguage": "Buscar por nombre o etiqueta",
+  "moveUp": "Subir",
+  "moveDown": "Bajar",
+  "removeLanguage": "Quitar idioma",
+  "noLanguage": "No se encontraron idiomas",
+  "languageLimit": "Puedes elegir hasta 32 idiomas."
 }

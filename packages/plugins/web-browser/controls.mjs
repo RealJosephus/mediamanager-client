@@ -264,11 +264,8 @@ export function controls(state, ui) {
       }
       break;
     case 'filters': {
-      const panel = subscriptionPanel(ui.filters, ui);
-      title = panel.title;
-      actions.push(...panel.actions);
-      rows.push(...panel.rows);
-      break;
+      result.panel = subscriptionPanel(ui.filters, ui);
+      return result;
     }
     case 'extensions': {
       title = tr('extensions') + ' · ' + profileName(profile);

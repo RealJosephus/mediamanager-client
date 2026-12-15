@@ -5,6 +5,7 @@ import { Icon } from './icon';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { Execute } from './workspace-chrome';
 import './browser-settings.css';
+import { WebsiteLanguageSettings } from './website-languages';
 
 type Preferences = NonNullable<WorkspaceChrome['preferences']>;
 type Item = Preferences['sections'][number]['items'][number];
@@ -12,6 +13,7 @@ type Item = Preferences['sections'][number]['items'][number];
 function Setting({ item, run }: { item: Item; run: Execute }) {
   const id = useId();
   const [draft, setDraft] = useState<string>();
+  if ('languages' in item) return <WebsiteLanguageSettings {...item} run={run} />;
   if ('choices' in item) return <div className="browser-setting">
     <span>{item.label}</span>
     <ChoiceMenu label={item.label} hideLabel value={String(item.choices.findIndex(option => option.pressed))}

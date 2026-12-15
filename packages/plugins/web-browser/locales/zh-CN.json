@@ -215,5 +215,6 @@
   "unknownAction": "未知浏览器操作",
   "workspaceClosed": "工作区已关闭",
   "installComplete": "脚本已安装",
-  "checkUpdate": "检查更新"
+  "checkUpdate": "检查更新",
+  "languages": "语言"
 }

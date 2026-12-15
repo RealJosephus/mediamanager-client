@@ -59,6 +59,9 @@ export function browserPreferences(ui, tr, profileId, engines, manage) {
         bar, toggle('shortcuts', tr('newTabShortcuts')), toggle('newTabBookmarks', tr('newTabBookmarks')),
         toggle('newTabHistory', tr('newTabHistory')), toggle('videoTools', tr('videoTools')),
       ] },
+      ...(ui.languages ? [{ label: tr('languages'), icon: 'globe', items: [
+        { languages: ui.languages, submit: { id: 'languages', label: tr('languages') } },
+      ] }] : []),
       { label: tr('privacyAndData'), icon: 'shield', items: [
         toggle('visits', tr('saveHistory')), link('filters'), link('permissions'), link('privacy'),
       ].filter(Boolean) },

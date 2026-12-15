@@ -66,5 +66,15 @@
   "scriptConflict": "The script name, namespace or source differs from the installed script. Nothing was replaced.",
   "scriptCommands": "Script commands on this page",
   "scriptCommandExpired": "This command is no longer available on this page.",
-  "scriptPrivateProfile": "Private"
+  "scriptPrivateProfile": "Private",
+  "websiteLanguages": "Website languages",
+  "languageHelp": "New tabs request these languages in order. Ad blocking automatically follows your list.",
+  "followInterface": "Follow the interface language",
+  "addLanguage": "Add a language",
+  "findLanguage": "Search by name or language tag",
+  "moveUp": "Move up",
+  "moveDown": "Move down",
+  "removeLanguage": "Remove language",
+  "noLanguage": "No matching languages",
+  "languageLimit": "You can select up to 32 languages."
 }

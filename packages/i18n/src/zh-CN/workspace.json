@@ -66,5 +66,15 @@
   "scriptConflict": "脚本名称、命名空间或来源与已安装的脚本不一致。已保留原脚本。",
   "scriptCommands": "当前页面的脚本命令",
   "scriptCommandExpired": "此命令在当前页面已不可用。",
-  "scriptPrivateProfile": "无痕"
+  "scriptPrivateProfile": "无痕",
+  "websiteLanguages": "网站语言",
+  "languageHelp": "新标签页会按此顺序向网站请求语言，并自动订阅对应的广告过滤规则。",
+  "followInterface": "跟随界面语言",
+  "addLanguage": "添加语言",
+  "findLanguage": "搜索语言名称或标签",
+  "moveUp": "上移",
+  "moveDown": "下移",
+  "removeLanguage": "移除语言",
+  "noLanguage": "没有匹配的语言",
+  "languageLimit": "最多可选 32 种语言。"
 }

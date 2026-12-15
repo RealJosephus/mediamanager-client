@@ -215,5 +215,6 @@
   "unknownAction": "Unknown browser action",
   "workspaceClosed": "Workspace closed",
   "installComplete": "Script installed",
-  "checkUpdate": "Check for updates"
+  "checkUpdate": "Check for updates",
+  "languages": "Languages"
 }

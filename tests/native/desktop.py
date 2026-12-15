@@ -216,6 +216,15 @@ def exercise_workspace():
         server.first = Event()
         Thread(target=server.serve_forever, daemon=True).start()
         try:
+            # Use a local list on both visits. The default subscription should
+            # be enabled without CI traffic to the public update service.
+            database, = data_home.rglob("library.sqlite3")
+            now = int(time.time() * 1000)
+            rules = "! Title: AdGuard Base filter\n||ads.example.test^$script"
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute("INSERT INTO plugin_storage VALUES (?, ?, ?, ?, ?)",
+                                   ("web-browser", "default", "filter-subscriptions-v1",
+                                    json.dumps({"adguard": {"body": rules, "updated": now}}), now))
             command("xdotool", "key", "Return")
             wait_for("Workspace address form did not open", workspace_ready)
             command("xdotool", "key", "ctrl+l")
@@ -263,11 +272,7 @@ def exercise_workspace():
             assert len(server.agents) >= 5 and len(set(server.agents)) == 1, server.agents
             agent = server.agents[0]
             assert "AppleWebKit/" in agent and not re.search(r"webview|mediamanager|tauri|\bwry/", agent, re.I), agent
-            # Use a deterministic cache in the fixture's isolated application
-            # directory so this test never contacts a public subscription host.
-            database, = data_home.rglob("library.sqlite3")
-            now = int(time.time() * 1000)
-            rules = "! Title: EasyList\n||ads.example.test^$script\n/mm-advert.js$script"
+            rules += "\n/mm-advert.js$script"
             script = """// ==UserScript==
 // @name Early streaming
 // @match http://127.0.0.1/child
@@ -280,9 +285,9 @@ window.scriptDone = GM.xmlHttpRequest({url: '/events', onprogress(event) {
     if (event.responseText === 'data: first\\n\\n') fetch('/received');
 }}).then(result => result.responseText === 'data: first\\n\\ndata: last\\n\\n');"""
             with closing(sqlite3.connect(database)) as connection, connection:
-                connection.execute("INSERT INTO plugin_storage VALUES (?, ?, ?, ?, ?)",
+                connection.execute("INSERT OR REPLACE INTO plugin_storage VALUES (?, ?, ?, ?, ?)",
                                    ("web-browser", "default", "filter-subscriptions-v1",
-                                    json.dumps({"easylist": {"body": rules, "updated": now}}), now))
+                                    json.dumps({"adguard": {"body": rules, "updated": now}}), now))
                 connection.execute("INSERT INTO plugin_storage VALUES (?, ?, ?, ?, ?)",
                                    ("web-browser", "scripts-default", "userscripts-v1",
                                     json.dumps({"exceptions": [], "scripts": [{"id": "a" * 32, "enabled": True,

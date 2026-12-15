@@ -66,5 +66,15 @@
   "scriptConflict": "يختلف الاسم أو نطاق الأسماء أو المصدر عن السكربت المثبّت. لم يتم استبداله.",
   "scriptCommands": "أوامر السكربتات في هذه الصفحة",
   "scriptCommandExpired": "لم يعد هذا الأمر متاحًا على هذه الصفحة.",
-  "scriptPrivateProfile": "خاص"
+  "scriptPrivateProfile": "خاص",
+  "websiteLanguages": "لغات المواقع",
+  "languageHelp": "تطلب علامات التبويب الجديدة اللغات بهذا الترتيب وتتبع مرشحات الإعلانات اختياراتك تلقائيًا.",
+  "followInterface": "اتباع لغة الواجهة",
+  "addLanguage": "إضافة لغة",
+  "findLanguage": "البحث بالاسم أو وسم اللغة",
+  "moveUp": "تحريك لأعلى",
+  "moveDown": "تحريك لأسفل",
+  "removeLanguage": "إزالة اللغة",
+  "noLanguage": "لا توجد لغات مطابقة",
+  "languageLimit": "يمكن اختيار 32 لغة كحد أقصى."
 }

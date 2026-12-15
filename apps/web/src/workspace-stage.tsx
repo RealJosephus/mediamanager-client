@@ -14,6 +14,7 @@ import type { ScriptPrompt, ScriptServices } from '@mediamanager/host-core/web-s
 import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
 import { VideoShaderControls, WorkspaceVideoShaderControls } from './video-shader-controls';
 import './workspace.css';
+import { WorkspaceFilters } from './workspace-filters';
 
 function workspaceFailure(error: unknown, fallback: 'workspace:actionFailed' | 'workspace:openFailed' | 'workspace:updateFailed') {
   if (error instanceof Error && error.name === 'WorkspaceMessage' && error.message.trim() && error.message.length <= 1024) {
@@ -367,7 +368,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     !chrome?.back || action.id !== chrome.back.id || action.label !== chrome.back.label);
   const commands = panel?.scriptImport && tabId && snapshot && !tab?.sleeping && !suspended
     ? owner.current?.scriptCommands?.(snapshot.activeProfileId, tabId) : undefined;
-  const panelBody = panel && <>
+  const panelBody = panel && (chrome?.activeSheet === 'shields' && panel.filterLists ?
+    <WorkspaceFilters panel={panel} run={run} /> : <>
     {!!commands?.length && <section className="script-commands">
       <h3>{localText('workspace:scriptCommands')}</h3>
       {commands.map(command => <button type="button" key={command.token} onClick={() => {
@@ -384,7 +386,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       <Controls actions={row.actions} run={run} />
     </div>)}
     {!panel.rows.length && panel.empty && <p>{panel.empty}</p>}
-  </>;
+  </>);
   return <main className="workspace" data-page-fullscreen={fullscreen || undefined} hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}>
     {snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={() => void leave()}
       panelBody={panelBody} error={error} suspended={suspended} viewport={viewport}

@@ -9,7 +9,16 @@ const engines = {
   DuckDuckGo: 'https://duckduckgo.com/?q=',
   Google: 'https://www.google.com/search?q=',
   Bing: 'https://www.bing.com/search?q=',
+  百度: 'https://www.baidu.com/s?wd=',
+  搜狗: 'https://www.sogou.com/web?query=',
 };
+
+function simplified(tag) {
+  try {
+    const locale = new Intl.Locale(tag).maximize();
+    return locale.language === 'zh' && locale.script === 'Hans';
+  } catch { return false; }
+}
 
 function address(input, search, tr) {
   const value = input.trim();
@@ -34,9 +43,15 @@ export async function openWorkspace(_values, context) {
   const engine = context.webEngine;
   if (!engine) throw workspaceMessage(tr('engineRequired'));
   const filters = await subscriptions(context);
+  let languages = await engine.browserLanguages?.();
+  const chinese = () => simplified(languages?.tags[0] ?? context.locale);
+  const defaultEngine = () => chinese() ? 'Bing' : 'DuckDuckGo';
+  const choices = () => Object.keys(engines).filter(name => chinese() || simplified(context.locale) ||
+    name === search || !['百度', '搜狗'].includes(name));
+  let selectedEngine;
   let profiles = await engine.listProfiles();
   let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '', finding = false, findText = '';
-  let tabs = [], closedTabs = [], bookmarks = [], history = [], downloads = [], search = 'DuckDuckGo';
+  let tabs = [], closedTabs = [], bookmarks = [], history = [], downloads = [], search = defaultEngine();
   let sites = [], cleared = false;
   let contextMenu, bookmarkTarget, bookmarkList;
   let permissions = [];
@@ -52,7 +67,7 @@ export async function openWorkspace(_values, context) {
   const read = async (profile, name, fallback) => JSON.parse(await engine.getProfileValue(profile, name) ?? 'null') ?? fallback;
   const savedTab = ({ tabId, parentTabId, url, title, stack, cursor }) => ({ tabId, parentTabId, url, title, stack, cursor });
   const pageId = () => current()?.settings ? current().parentTabId : activeTabId;
-  const save = () => write('session', { activeTabId: pageId(), search, tabs: tabs.filter(t => !t.settings).map(savedTab), closedTabs });
+  const save = () => write('session', { activeTabId: pageId(), search: selectedEngine, tabs: tabs.filter(t => !t.settings).map(savedTab), closedTabs });
 
   function show(next) {
     const restore = next === 'bookmarks' && panel === 'edit' ? bookmarkList : undefined;
@@ -124,7 +139,8 @@ export async function openWorkspace(_values, context) {
     layout = new Map(modes.filter(([, mode]) => mode === 'mobile' || mode === 'desktop'));
     scripts = installed;
     extensions = packages;
-    search = Object.hasOwn(engines, session.search) ? session.search : 'DuckDuckGo';
+    selectedEngine = Object.hasOwn(engines, session.search) ? session.search : undefined;
+    search = selectedEngine ?? defaultEngine();
     bookmarks = items;
     history = visits;
     downloads = files;
@@ -412,9 +428,15 @@ export async function openWorkspace(_values, context) {
         permissions = next;
         break;
       }
+      case 'languages':
+        if (!languages || !tab?.settings || !Array.isArray(data.tags)) throw workspaceMessage(tr('unknownAction'));
+        languages = await engine.browserLanguages(data.tags);
+        search = selectedEngine ?? defaultEngine();
+        await filters?.languagesChanged();
+        break;
       case 'subscription':
         if (!filters || panel !== 'filters') throw workspaceMessage(tr('filtersClosed'));
-        await filters.update(data.id, data.remove === true);
+        await filters.update(data);
         break;
       case 'extension': {
         if (!extensions || panel !== 'extensions' || data.profileId !== activeProfileId) throw workspaceMessage(tr('extensionProfileChanged'));
@@ -556,8 +578,8 @@ export async function openWorkspace(_values, context) {
         else { await engine.controlTab(tab.tabId, 'clearMatches'); tab.matches = undefined; }
         break;
       case 'searchEngine':
-        if (!Object.hasOwn(engines, data.name)) throw workspaceMessage(tr('unknownProvider'));
-        search = data.name;
+        if (!choices().includes(data.name)) throw workspaceMessage(tr('unknownProvider'));
+        selectedEngine = search = data.name;
         await save();
         break;
       case 'profile':
@@ -645,9 +667,9 @@ export async function openWorkspace(_values, context) {
         canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed, video: t.video })) };
     return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, canReopen: closedTabs.length > 0,
-      preferences, settingsId: tabs.find(item => item.settings)?.tabId,
+      preferences, languages, settingsId: tabs.find(item => item.settings)?.tabId,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
-      engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
+      engines: choices(), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
       downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, extensions, scriptSource,
       filters: filters?.snapshot(), locale: context.locale, formatLocale: context.formatLocale, hourCycle: context.hourCycle }) };
   }

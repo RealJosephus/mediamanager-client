@@ -66,5 +66,15 @@
   "scriptConflict": "이름, 네임스페이스 또는 출처가 달라 기존 스크립트를 유지했습니다.",
   "scriptCommands": "이 페이지의 스크립트 명령",
   "scriptCommandExpired": "이 페이지에서 더 이상 이 명령을 사용할 수 없습니다.",
-  "scriptPrivateProfile": "비공개"
+  "scriptPrivateProfile": "비공개",
+  "websiteLanguages": "웹사이트 언어",
+  "languageHelp": "새 탭은 이 순서대로 언어를 요청합니다. 광고 필터도 자동으로 적용됩니다.",
+  "followInterface": "인터페이스 언어 따르기",
+  "addLanguage": "언어 추가",
+  "findLanguage": "이름 또는 언어 태그 검색",
+  "moveUp": "위로 이동",
+  "moveDown": "아래로 이동",
+  "removeLanguage": "언어 삭제",
+  "noLanguage": "일치하는 언어가 없습니다",
+  "languageLimit": "언어는 최대 32개까지 선택할 수 있습니다."
 }

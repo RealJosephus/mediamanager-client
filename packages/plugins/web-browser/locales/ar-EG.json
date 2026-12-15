@@ -215,5 +215,6 @@
   "unknownAction": "إجراء متصفح غير معروف",
   "workspaceClosed": "أُغلقت مساحة العمل",
   "installComplete": "تم تثبيت البرنامج النصي",
-  "checkUpdate": "البحث عن تحديثات"
+  "checkUpdate": "البحث عن تحديثات",
+  "languages": "اللغات"
 }

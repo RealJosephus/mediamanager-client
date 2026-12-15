@@ -66,5 +66,15 @@
   "scriptConflict": "腳本名稱、命名空間或來源與已安裝的腳本不符。已保留原有腳本。",
   "scriptCommands": "此頁面的腳本指令",
   "scriptCommandExpired": "此指令在目前的頁面已無法使用。",
-  "scriptPrivateProfile": "私密"
+  "scriptPrivateProfile": "私密",
+  "websiteLanguages": "網站語言",
+  "languageHelp": "新分頁會按此順序向網站要求語言，並自動訂閱相應的廣告過濾規則。",
+  "followInterface": "跟隨介面語言",
+  "addLanguage": "新增語言",
+  "findLanguage": "搜尋語言名稱或標籤",
+  "moveUp": "上移",
+  "moveDown": "下移",
+  "removeLanguage": "移除語言",
+  "noLanguage": "沒有相符的語言",
+  "languageLimit": "最多可選 32 種語言。"
 }

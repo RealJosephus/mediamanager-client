@@ -215,5 +215,6 @@
   "unknownAction": "פעולת דפדפן לא מוכרת",
   "workspaceClosed": "סביבת העבודה נסגרה",
   "installComplete": "הסקריפט הותקן",
-  "checkUpdate": "בדיקת עדכונים"
+  "checkUpdate": "בדיקת עדכונים",
+  "languages": "שפות"
 }

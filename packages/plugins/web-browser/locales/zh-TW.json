@@ -215,5 +215,6 @@
   "unknownAction": "未知瀏覽器操作",
   "workspaceClosed": "工作區已關閉",
   "installComplete": "指令碼已安裝",
-  "checkUpdate": "檢查更新"
+  "checkUpdate": "檢查更新",
+  "languages": "語言"
 }

@@ -34,6 +34,11 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
     let closed = false;
     let pending = Promise.resolve<unknown>(undefined);
     const channel = providerChannel(port1, (name, args) => {
+      // The filter manager serializes its own writes. Fetching lists must not
+      // queue navigation, closing a tab or player updates behind a slow server.
+      if (!closed && name === 'engine' && args[0] === 'contentFilters' && engine?.contentFilters) {
+        return engine.contentFilters(args[1] as Parameters<typeof engine.contentFilters>[0]);
+      }
       if (name === 'getResource' && context.fetch && typeof args[0] === 'string' && !closed) {
         // A background subscription must not hold up the renderer's command queue.
         return context.fetch(args[0]).then(async reply => ({ status: reply.status, text: await reply.text() }));
@@ -110,6 +115,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
       if (reply.binary !== undefined || reply.redirected || !reply.body) throw Error('Expected a text resource');
       return new Response(reply.body, { status: reply.status });
     },
+    webPreferences: scopedStorage(host, '@host', 'web-preferences'),
     scopedStorage: (id: string, slot: string) => scopedStorage(host, id, slot) };
   const registry = createPluginRuntimeRegistry(entries.filter(entry => capabilities?.documentScripts ||
     !(entry.manifest as { webMatches?: unknown }).webMatches), options);

@@ -215,5 +215,6 @@
   "unknownAction": "알 수 없는 브라우저 작업",
   "workspaceClosed": "작업 공간이 닫혔습니다",
   "installComplete": "스크립트 설치됨",
-  "checkUpdate": "업데이트 확인"
+  "checkUpdate": "업데이트 확인",
+  "languages": "언어"
 }

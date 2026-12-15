@@ -215,5 +215,6 @@
   "unknownAction": "Unbekannte Browseraktion",
   "workspaceClosed": "Arbeitsbereich geschlossen",
   "installComplete": "Skript installiert",
-  "checkUpdate": "Nach Updates suchen"
+  "checkUpdate": "Nach Updates suchen",
+  "languages": "Sprachen"
 }

@@ -1,5 +1,5 @@
 import { connectionAddress } from './source-runtime.ts';
-import { bindWebEngine } from './web-engine.ts';
+import { bindWebEngine, type HostWebEngine } from './web-engine.ts';
 import {
   checkHostCapabilities, createMemoryBackend, createScopedStorage, validatePluginManifest,
   type CrossSourceWatchEvent, type DanmakuComment, type DanmakuFilterRule, type DanmakuFingerprint,
@@ -7,7 +7,7 @@ import {
   type PluginSlot, type ProviderIds, type SourceAccountKind, type SourceDomainCapability, type SourcePlugin,
   type SourceEpisodeOrder, type SourcePluginConnectContext, type SourcePluginFieldValues, type SpatialDepthDescriptor,
   type SpatialDepthPlugin, type StreamDeliveryMode, type VideoMaskDescriptor, type VideoMaskPlugin,
-  type VideoShaderPassDescriptor, type VideoShaderPlugin, type WebEngineController, type WorkspacePlugin,
+  type VideoShaderPassDescriptor, type VideoShaderPlugin, type WorkspacePlugin,
   type PlaybackFilterPlugin, type VideoEdgeProfile, type WorkspaceSession,
 } from '@mediamanager/plugin-sdk';
 
@@ -619,7 +619,8 @@ export interface PluginRuntimeRegistryOptions {
   locale?: string;
   formatLocale?: string;
   hourCycle?: SourcePluginConnectContext['hourCycle'];
-  scopedWebEngine?: (pluginId: string, instanceSlotId: string) => WebEngineController | undefined;
+  scopedWebEngine?: (pluginId: string, instanceSlotId: string) => HostWebEngine | undefined;
+  webPreferences?: SourcePluginConnectContext['storage'];
 }
 
 /**
@@ -706,7 +707,9 @@ export function createPluginRuntimeRegistry(
         delete: key => granted(() => storage.delete(key)),
       },
       fetch: transport && ((input, init) => granted(() => transport(input, init))),
-      webEngine: engine && bindWebEngine(engine, signal, granted),
+      webEngine: engine && bindWebEngine(engine, signal, granted, {
+        storage, fetch: transport, preferences: options.webPreferences ?? storage, locale, restricted: !!plugin.webMatches,
+      }),
     };
   }
 

@@ -16,6 +16,6 @@
   "slot": "workspace",
   "entry": "browser.mjs",
   "defaultEnabled": true,
-  "networkOrigins": ["https://easylist.to", "https://raw.githubusercontent.com"],
+  "networkOrigins": ["https://easylist.to", "https://raw.githubusercontent.com", "https://filters.adtidy.org"],
   "requiredHostCapabilities": ["webEngine"]
 }

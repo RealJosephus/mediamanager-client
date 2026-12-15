@@ -1137,6 +1137,33 @@ export type WebExtensionCommand = { kind: 'list' | 'install' }
   | { kind: 'enable' | 'disable' | 'remove'; id: string }
   | { kind: 'perform'; id: string; tabId: string };
 
+export interface WebsiteLanguages {
+  followInterface: boolean;
+  tags: readonly string[];
+}
+
+/** Only metadata and the user's own rules cross the workspace boundary. */
+export interface WebFilterState {
+  count: number;
+  enabled: boolean;
+  nextCheck: number;
+  busy: boolean;
+  failed: boolean;
+  userRules: string;
+  userRulesEnabled: boolean;
+  sources: readonly {
+    id: string; title: string; host: string; url: string; enabled: boolean; automatic: boolean; regional: boolean;
+    updated?: number; checked?: number; version?: string; failed: boolean;
+  }[];
+}
+
+export type WebFilterCommand =
+  | { kind: 'protection'; enabled: boolean }
+  | { kind: 'refresh'; dueOnly?: boolean }
+  | { kind: 'subscribe' | 'remove'; id: string }
+  | { kind: 'enable'; id: string; enabled: boolean }
+  | { kind: 'edit'; rules: string };
+
 export interface WebEngineController {
   readonly defaultContentMode?: 'mobile' | 'desktop';
   readonly backend: WebEngineBackendKind;
@@ -1163,7 +1190,8 @@ export interface WebEngineController {
   closeTab(tabId: string): Promise<void>;
   hibernateInactiveProfiles(activeProfileId: string): Promise<void>;
   setDomainShields?(tabId: string, shields: { adblockPaused?: boolean; scriptsPaused?: boolean }): Promise<WebEngineTabViewport>;
-  setFilterRules?(rulesText: string): Promise<{ ruleCount: number }>;
+  contentFilters?(command?: WebFilterCommand): Promise<WebFilterState>;
+  browserLanguages?(tags?: readonly string[]): Promise<WebsiteLanguages>;
   webExtensions?(profileId: string, command: WebExtensionCommand): Promise<readonly WebExtensionItem[]>;
   listUserscripts?(profileId: string): Promise<readonly WebEngineUserscript[]>;
   registerUserscript?(profileId: string, script: WebEngineUserscriptRegistration): Promise<WebEngineUserscript>;
@@ -1212,7 +1240,7 @@ export const workspaceIconIds = [
   'home', 'back', 'forward', 'reload', 'stop', 'search', 'close', 'plus', 'tabs', 'bookmark', 'bookmark-filled',
   'history', 'download', 'find', 'shield', 'shield-off', 'script', 'desktop', 'mobile', 'theater', 'shader',
   'vr-headset', 'user', 'incognito', 'trash', 'settings', 'more', 'external', 'lock', 'unlock', 'warning',
-  'play', 'book-open', 'copy', 'folder', 'filter',
+  'play', 'book-open', 'copy', 'folder', 'filter', 'globe',
 ] as const;
 export type WorkspaceIconId = typeof workspaceIconIds[number];
 
@@ -1252,6 +1280,7 @@ export interface WorkspaceChrome {
     homeButton: 'hidden' | 'before' | 'after'; address: 'auto' | 'host' | 'full'; suggestions: boolean;
     newTabBookmarks: boolean; newTabHistory: boolean; videoTools: boolean;
     sections: readonly { label: string; icon: WorkspaceIconId; items: readonly (WorkspaceAction |
+      { languages: WebsiteLanguages; submit: WorkspaceAction } |
       { label: string; choices: readonly WorkspaceAction[] } |
       { label: string; field: { value: string; placeholder: string; submit: WorkspaceAction } })[] }[];
   };
@@ -1290,9 +1319,10 @@ export interface WorkspaceControls {
   panel?: {
     title: string;
     scriptImport?: { url: string; finish: WorkspaceAction };
+    filterLists?: string;
     actions: readonly WorkspaceAction[];
     forms?: readonly WorkspaceForm[];
-    rows: readonly { key: string; title: string; detail?: string; depth?: number; actions: readonly WorkspaceAction[] }[];
+    rows: readonly { key: string; title: string; detail?: string; notes?: string; depth?: number; actions: readonly WorkspaceAction[] }[];
     empty?: string;
   };
 }

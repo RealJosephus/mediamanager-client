@@ -66,5 +66,15 @@
   "scriptConflict": "スクリプト名、名前空間、配布元のいずれかが一致しないため、インストール済みのスクリプトを保持しました。",
   "scriptCommands": "このページのスクリプトコマンド",
   "scriptCommandExpired": "このコマンドは現在のページで使用できなくなりました。",
-  "scriptPrivateProfile": "プライベート"
+  "scriptPrivateProfile": "プライベート",
+  "websiteLanguages": "ウェブサイトの言語",
+  "languageHelp": "新しいタブはこの順に言語を要求します。広告フィルターも自動で切り替わります。",
+  "followInterface": "表示言語に合わせる",
+  "addLanguage": "言語を追加",
+  "findLanguage": "言語名またはタグで検索",
+  "moveUp": "上に移動",
+  "moveDown": "下に移動",
+  "removeLanguage": "言語を削除",
+  "noLanguage": "該当する言語はありません",
+  "languageLimit": "最大 32 言語まで選択できます。"
 }

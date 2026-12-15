@@ -66,5 +66,15 @@
   "scriptConflict": "Name, Namensraum oder Quelle weichen vom installierten Skript ab. Das Skript wurde beibehalten.",
   "scriptCommands": "Skriptbefehle auf dieser Seite",
   "scriptCommandExpired": "Dieser Befehl ist auf der Seite nicht mehr verfügbar.",
-  "scriptPrivateProfile": "Privat"
+  "scriptPrivateProfile": "Privat",
+  "websiteLanguages": "Website-Sprachen",
+  "languageHelp": "Neue Tabs fragen Sprachen in dieser Reihenfolge ab. Der Werbeblocker folgt der Auswahl automatisch.",
+  "followInterface": "Sprache der Oberfläche verwenden",
+  "addLanguage": "Sprache hinzufügen",
+  "findLanguage": "Name oder Sprachcode suchen",
+  "moveUp": "Nach oben",
+  "moveDown": "Nach unten",
+  "removeLanguage": "Sprache entfernen",
+  "noLanguage": "Keine passenden Sprachen",
+  "languageLimit": "Bis zu 32 Sprachen sind möglich."
 }

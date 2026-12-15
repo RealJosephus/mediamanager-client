@@ -215,5 +215,6 @@
   "unknownAction": "Acción de navegador desconocida",
   "workspaceClosed": "Espacio de trabajo cerrado",
   "installComplete": "Script instalado",
-  "checkUpdate": "Buscar actualizaciones"
+  "checkUpdate": "Buscar actualizaciones",
+  "languages": "Idiomas"
 }
