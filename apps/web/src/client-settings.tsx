@@ -21,7 +21,7 @@ import type {
   ConnectionSlot, openLibrarySource, RegisteredSourcePluginInfo, WatchSyncDestination,
 } from './library-source';
 import { Modal } from './modal';
-import { AnchoredPopover, ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, moveMenuFocus, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 import { useDanmakuPreference } from './danmaku-preference';
 import { InstalledPlugins } from './installed-plugins';
 import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
@@ -204,7 +204,7 @@ export function ClientSettingsModal({
   const groupChoices = searchChoices(searchScope, t('catalog:localFiles'));
 
   const navigation = (
-    <nav className="mm-settings-sidebar" aria-label={t('home:settings')}>
+    <nav className="mm-settings-sidebar" aria-label={t('home:settings')} onKeyDown={moveMenuFocus}>
       <div className="mm-settings-sidebar-title">{t('home:settings')}</div>
       {tabs.map(item => (
         <button

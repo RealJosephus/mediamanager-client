@@ -21,6 +21,7 @@
   "retry": "Reconnect",
   "customize": "Customise home",
   "pinned": "Pin library drawer",
+  "unpin": "Unpin library drawer",
   "hero": "Show a spotlight on Home",
   "offline": "Offline",
   "disabled": "All home sections are turned off.",

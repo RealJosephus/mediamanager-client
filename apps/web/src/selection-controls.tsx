@@ -25,6 +25,20 @@ function followMenuPointer(event: PointerEvent<HTMLElement>) {
   }
 }
 
+export function moveMenuFocus(event: KeyboardEvent<HTMLElement>) {
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+      !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) ||
+      !(event.target instanceof HTMLElement) || !event.target.matches(menuRows)) return;
+  const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>(menuRows)].filter(item => item.getClientRects().length);
+  const index = buttons.findIndex(button => button === event.target);
+  if (index < 0) return;
+  event.preventDefault(); event.stopPropagation();
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+    (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
+  buttons[next]?.focus({ preventScroll: true });
+  buttons[next]?.scrollIntoView({ block: 'nearest' });
+}
+
 export interface ChoiceOption<T extends Value> {
   readonly value: T;
   readonly label: string;
@@ -262,9 +276,10 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   </dialog>;
 }
 
-export function AnchoredPopover({ title, header, footer, hideHeader, trigger, anchor, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, className = '', visible = true, onClose, children }: {
+export function AnchoredPopover({ title, header, headerAction, footer, hideHeader, trigger, anchor, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, className = '', visible = true, onClose, children }: {
   title: string;
   header?: ReactNode;
+  headerAction?: ReactNode;
   footer?: ReactNode;
   point?: { x: number; y: number };
   /** Keep stateful controls mounted while their dialog is closed. */
@@ -287,7 +302,8 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, an
   // Let showModal focus the active destination directly, without flashing the first row.
   useLayoutEffect(() => {
     if (!visible) return;
-    const current = dialog.current?.querySelector<HTMLElement>('.mm-scope-item[data-active=true], .mm-settings-tab[aria-current=page], .library-drawer [aria-current=page]');
+    const current = dialog.current?.querySelector<HTMLElement>('.mm-scope-item[data-active=true], .mm-settings-tab[aria-current=page], .library-drawer [aria-current=page]') ??
+      dialog.current?.querySelector<HTMLElement>('.library-drawer :is(button:enabled, summary)');
     current?.setAttribute('autofocus', '');
     return () => current?.removeAttribute('autofocus');
   }, [visible]);
@@ -351,17 +367,7 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, an
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
         event.preventDefault(); event.stopPropagation(); onClose();
       }
-      if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
-          !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) ||
-          !(event.target instanceof HTMLElement) || !event.target.matches(menuRows)) return;
-      const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>(menuRows)].filter(item => item.getClientRects().length);
-      const index = buttons.findIndex(button => button === event.target);
-      if (index < 0) return;
-      event.preventDefault(); event.stopPropagation();
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
-        (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
-      buttons[next]?.focus({ preventScroll: true });
-      buttons[next]?.scrollIntoView({ block: 'nearest' });
+      moveMenuFocus(event);
     }}
     onClick={event => {
       if (event.target !== event.currentTarget) return;
@@ -369,7 +375,9 @@ export function AnchoredPopover({ title, header, footer, hideHeader, trigger, an
       if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose();
     }}>
     <div className="choice-handle" data-handle="" aria-hidden="true" />
-    {!hideHeader && <header className="anchored-popover-head" id={id} data-handle="">{header ?? <span>{title}</span>}</header>}
+    {!hideHeader && <header className="anchored-popover-head" id={header ? id : undefined} data-handle="">
+      {header ?? <span id={id}>{title}</span>}{headerAction}
+    </header>}
     <div className="anchored-popover-body" data-scroll="" onPointerMove={followMenuPointer}>{children}</div>
     {footer && <footer>{footer}</footer>}
   </dialog>;

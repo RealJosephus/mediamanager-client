@@ -104,7 +104,21 @@
 .home-body > div > .home-spotlight:first-child { margin-block-start: calc(-1 * (var(--bar-height) + var(--bar-top))); }
 .home-shell[data-pinned] .home-body { margin-inline-start: 240px; }
 .home-shell > aside { position: fixed; inset-inline-start: var(--side-left); top: calc(var(--bar-height) + var(--bar-top)); bottom: 0;
-  width: 240px; overflow-y: auto; border-inline-end: 1px solid var(--color-line); padding: 20px; }
+  width: 240px; display: flex; flex-direction: column; padding: 0; border-inline-end: 1px solid var(--color-line); }
+.home-shell > aside > .library-drawer {
+  overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--menu-padding) var(--menu-inset);
+}
+.anchored-popover-head .drawer-pin {
+  display: grid; place-items: center; flex: none; width: var(--control-height); height: var(--control-height);
+  padding: 0; margin-inline-end: calc(-1 * var(--menu-item-padding)); border-radius: var(--control-radius); color: var(--mm-ink-secondary);
+}
+.anchored-popover-head .drawer-pin:hover { background-color: var(--mm-surface-3); color: var(--mm-ink); }
+.anchored-popover-head .drawer-pin:is(:focus-visible, [data-gamepad] :focus) {
+  background-color: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg);
+  outline: 2px solid transparent; outline-offset: -2px;
+}
+.anchored-popover .drawer-pin svg { transform: rotate(35deg); }
+.home-shell > aside .drawer-pin svg { fill: currentColor; }
 .library-drawer, .library-drawer .library-nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-xs); align-content: start; }
 .library-drawer button, .library-drawer summary { display: flex; align-items: center; gap: var(--menu-icon-gap); min-height: var(--control-height); padding: var(--mm-space-xs) var(--menu-item-padding);
   text-align: start; border-radius: var(--mm-radius-md); width: 100%; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }

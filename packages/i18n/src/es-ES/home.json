@@ -21,6 +21,7 @@
   "retry": "Reconectar",
   "customize": "Personalizar inicio",
   "pinned": "Fijar panel de biblioteca",
+  "unpin": "Desanclar panel de biblioteca",
   "hero": "Mostrar destacados en Inicio",
   "offline": "Sin conexión",
   "disabled": "Todas las secciones de Inicio están desactivadas.",

@@ -16,7 +16,7 @@ import { folderPath, type CategoryRoute } from '@mediamanager/app-state/catalog'
 import { HomeSettings, type HomeSettingsPanel } from './home-settings';
 import { Icon } from './icon';
 import { MediaImage } from './media-image';
-import { AnchoredPopover, ChoiceMenu } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, moveMenuFocus } from './selection-controls';
 import type { ConnectionSlot } from './library-source';
 import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 import './library-home.css';
@@ -404,23 +404,52 @@ export function LibraryHomeScreen(props: Props) {
     props.openCard(entry, action, trigger);
   } };
   const libraryTrigger = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const focusAfterPin = useRef(false);
+  function focusLibrary() {
+    const body = sidebar.current?.querySelector('.library-drawer');
+    const destination = body?.querySelector<HTMLElement>('[aria-current=page]') ??
+      body?.querySelector<HTMLElement>('button:enabled, summary');
+    const group = destination?.closest('details');
+    if (group) group.open = true;
+    destination?.focus({ preventScroll: true });
+    destination?.scrollIntoView({ block: 'nearest' });
+  }
+  useLayoutEffect(() => {
+    if (focusAfterPin.current && docked) focusLibrary();
+    focusAfterPin.current = false;
+    if (docked) showDrawer(false);
+  }, [docked]);
   const libraryButton = () => {
-    if (docked) pin.update('false');
+    if (docked) focusLibrary();
     else showDrawer(true);
   };
   const current = active ? path.at(-1) : undefined;
-  const shelf = (item: CatalogView) => <button key={item.view.id} onClick={() => openView(item)}
-    aria-current={current && current.type !== 'search' && current.viewId === item.view.id && current.slotId === item.slot.slotId ? 'page' : undefined}>
-    <Icon name="library" size={17} /><bdi>{item.view.name}</bdi></button>;
+  const shelf = (item: CatalogView) => {
+    const selected = current && current.type !== 'search' && current.viewId === item.view.id && current.slotId === item.slot.slotId;
+    return <button key={item.view.id} aria-current={selected ? 'page' : undefined} onClick={() => {
+      if (selected && (current.type === 'category' || !current.parentId && !current.filters)) showDrawer(false);
+      else openView(item);
+    }}><Icon name="library" size={17} /><bdi>{item.view.name}</bdi></button>;
+  };
+  const drawerTitle = t('library:library');
+  const pinLabel = t(docked ? 'home:unpin' : 'home:pinned');
+  const pinAction = wide && !props.capsule?.inStartHub && <button type="button" className="drawer-pin"
+    title={pinLabel} aria-label={pinLabel} onClick={() => {
+      focusAfterPin.current = !docked;
+      if (docked) libraryTrigger.current?.focus({ preventScroll: true });
+      pin.update(docked ? 'false' : 'true');
+      showDrawer(false);
+    }}><Icon name="pin" size={18} /></button>;
   const drawerBody = <div className="library-drawer">
-    {wide && <button aria-pressed={docked} onClick={() => { pin.update(docked ? 'false' : 'true'); showDrawer(false); }}>
-      <Icon name="pin" />{t('home:pinned')}</button>}
     {merged ? <>
       {[...new Set(home.views.map(item => item.view.kind))].map(kind =>
         <button key={kind} onClick={() => browse({ type: 'category', kind })}
           aria-current={current?.type === 'category' && !current.viewId && current.kind === kind ? 'page' : undefined}>
           <Icon name="layers" size={17} />{t(`catalog:${kind}` as const)}</button>)}
-      {home.accounts.map(({ slot }) => <details key={slot.slotId}><summary><bdi dir="ltr" className="source-number">{home.sourceName(slot, 'badge')}</bdi>{' '}<bdi>{home.sourceName(slot)}</bdi></summary>
+      {home.accounts.map(({ slot }) => <details key={slot.slotId}
+        open={current?.type === 'category' && !!current.viewId && current.slotId === slot.slotId}>
+        <summary><bdi dir="ltr" className="source-number">{home.sourceName(slot, 'badge')}</bdi>{' '}<bdi>{home.sourceName(slot)}</bdi></summary>
         {home.views.filter(item => item.slot.slotId === slot.slotId).map(shelf)}</details>)}
     </> : home.views.map(shelf)}
     <div onClick={event => { if ((event.target as Element).closest('button')) showDrawer(false); }}>{tools}</div>
@@ -442,7 +471,7 @@ export function LibraryHomeScreen(props: Props) {
           <button aria-current={active && !props.capsule?.inStartHub && !path.length ? 'page' : undefined} onClick={() => { props.onHome(); setPath([]); }}>
             <Icon name="home" size={18} />{t('home:home')}</button>
           <button aria-current={!props.capsule?.inStartHub && (!active || path.length && path.at(-1)?.type !== 'search') ? 'page' : undefined}
-            ref={libraryTrigger} aria-haspopup={docked ? undefined : 'dialog'} aria-expanded={drawer || docked}
+            ref={libraryTrigger} aria-haspopup={docked ? undefined : 'dialog'} aria-expanded={docked ? undefined : drawer}
             onClick={libraryButton}><Icon name="library" size={18} />{t('home:library')}</button>
         </>)}
         {searchable && (active || props.capsule?.inStartHub || !props.inlineSearch) && <button aria-current={active && !props.capsule?.inStartHub && path.at(-1)?.type === 'search' ? 'page' : undefined}
@@ -459,9 +488,17 @@ export function LibraryHomeScreen(props: Props) {
         </button>
       </div>
     </header>
-    {drawer && !docked && <AnchoredPopover title={t('library:library')} trigger={libraryTrigger} width={300} maxHeight={610}
+    {drawer && !docked && <AnchoredPopover title={drawerTitle} trigger={libraryTrigger} width={300} maxHeight={610} headerAction={pinAction}
       onClose={() => showDrawer(false)}>{drawerBody}</AnchoredPopover>}
-    {docked && canBrowse && <aside>{drawerBody}</aside>}
+    {docked && <aside ref={sidebar} aria-label={drawerTitle} onKeyDown={event => {
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        libraryTrigger.current?.focus({ preventScroll: true });
+      } else moveMenuFocus(event);
+    }}>
+      <header className="anchored-popover-head"><span>{drawerTitle}</span>{pinAction}</header>
+      {drawerBody}
+    </aside>}
     {props.children}
     {(pin.failed || hero.failed || home.orders.movies.failed || home.orders.series.failed) && <p role="alert">{t('common:preferenceError')}</p>}
     {home.failed.map(slot => home.scope.locked?.includes(slot.slotId) ? <div role="status" key={slot.slotId} className="catalog-notice">

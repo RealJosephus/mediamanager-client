@@ -21,6 +21,7 @@
   "retry": "Rétablir la connexion",
   "customize": "Personnaliser l’accueil",
   "pinned": "Épingler le volet de la médiathèque",
+  "unpin": "Désépingler le volet de la médiathèque",
   "hero": "Afficher une sélection à l’accueil",
   "offline": "Hors ligne",
   "disabled": "Toutes les sections de l’accueil sont désactivées.",
