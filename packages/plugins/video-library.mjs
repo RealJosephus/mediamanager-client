@@ -95,6 +95,17 @@ function summary(row) {
     dynamicRange: label(video?.VideoRangeType) ?? label(video?.VideoRange) };
 }
 
+/** @param {unknown} entries */
+function videoTerms(entries) {
+  /** @type {Map<string, string | undefined>} */
+  const terms = new Map();
+  if (Array.isArray(entries)) for (const entry of entries) {
+    const name = label(entry?.Name ?? entry);
+    if (name) terms.set(name, validId(entry?.Id) ? String(entry.Id) : terms.get(name));
+  }
+  return Array.from(terms, ([name, id]) => ({ name, id }));
+}
+
 /** @param {Row} row @param {Card} card @param {URL | string} root @returns {import('../plugin-sdk/src/index.ts').SourceVideoMetadata} */
 function metadata(row, card, root) {
   const people = Array.isArray(row.People) && !card.spoilerHidden ? list(row.People).flatMap(person =>
@@ -109,12 +120,14 @@ function metadata(row, card, root) {
   }) : [];
   // An episode's Primary is normally a landscape still. Keep it as the thumbnail.
   const seriesPoster = card.kind === 'episode' ? image(root, card.seriesId, 'Primary', row.SeriesPrimaryImageTag, 560) : undefined;
+  const genreItems = videoTerms(row.GenreItems);
+  const genres = Array.isArray(row.Genres) ? row.Genres.flatMap((/** @type {unknown} */ name) => label(name) ?? []) : [];
   const parentLogo = card.kind === 'episode' && !card.spoilerHidden && row.ParentLogoImageTag
     ? image(root, row.ParentLogoItemId ?? card.seriesId, 'Logo', row.ParentLogoImageTag, 800) : undefined;
   return { posterUrl: seriesPoster ?? card.posterUrl, thumbUrl: card.thumbUrl, backdropUrl: card.backdropUrl, logoUrl: card.logoUrl ?? parentLogo,
     spoilerHidden: card.spoilerHidden, missing: card.missing, contentRating: label(row.OfficialRating),
     communityRating: Number.isFinite(row.CommunityRating) ? row.CommunityRating : undefined,
-    genres: Array.isArray(row.Genres) ? row.Genres.filter((/** @type {unknown} */ name) => !!label(name)) : [],
+    genres: [...new Set([...genres, ...genreItems.map(item => item.name)])], genreItems, studios: videoTerms(row.Studios),
     featureCount: count(row.SpecialFeatureCount), trailerCount: count(row.LocalTrailerCount), people, remoteTrailers };
 }
 
@@ -221,7 +234,7 @@ export function videoLibrary(options) {
   }
   /** @type {NonNullable<Session['seriesSeasons']>} */
   async function seriesSeasons(seriesId) {
-    const id = pathId(seriesId), query = new URLSearchParams({ UserId: userId, ...images, Fields: 'ChildCount,RecursiveItemCount' });
+    const id = pathId(seriesId), query = new URLSearchParams({ UserId: userId, ...images, Fields: 'ChildCount,RecursiveItemCount,Overview,ProductionYear,PremiereDate' });
     const [show, result] = await Promise.all([get(items + '/' + id), get('Shows/' + id + '/Seasons?' + query)]);
     const value = card(show);
     if (!value || value.kind !== 'series' || key(value.id) !== key(seriesId)) throw new Error('response');
@@ -331,7 +344,7 @@ export function videoLibrary(options) {
   }
 
   /** @type {NonNullable<Session['videoExtras']>} */
-  async function videoExtras(itemId, kind, offset = 0) {
+  async function videoExtras(itemId, kind, offset = 0, filter) {
     const id = pathId(itemId);
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('response');
     const params = new URLSearchParams({ UserId: userId, ...images });
@@ -348,14 +361,52 @@ export function videoLibrary(options) {
         data = [...list(result.ThemeVideosResult?.Items ?? []), ...list(result.ThemeSongsResult?.Items ?? [])];
         break;
       }
+      case 'studio':
+      case 'genre':
       case 'filmography':
       case 'similar': {
         params.set('Fields', 'ProviderIds,Overview');
         params.set('Limit', String(pageSize));
-        if (kind === 'filmography') {
-          params.set('Recursive', 'true'); params.set('PersonIds', itemId); params.set('StartIndex', String(offset));
-          params.set('IncludeItemTypes', 'Movie,Series,Episode,MusicVideo,Video');
-          return cardPage(await get(items + '?' + params), offset, pageSize, row => card(row));
+        if (kind !== 'similar') {
+          params.set('Recursive', 'true'); params.set('StartIndex', String(offset));
+          params.set('EnableTotalRecordCount', 'true');
+          if (kind !== 'filmography') {
+            if (!filter || typeof filter !== 'object' || !('name' in filter) || !label(filter.name)) throw new Error('request');
+            if (filter.id) params.set(kind === 'studio' ? 'StudioIds' : 'GenreIds', checkedId(filter.id));
+            else params.set(kind === 'studio' ? 'Studios' : 'Genres', filter.name);
+          } else params.set('PersonIds', itemId);
+          if (typeof filter === 'object' && 'seriesId' in filter) {
+            const { seriesId } = filter;
+            if (!validId(seriesId)) throw new Error('request');
+            params.set('ParentId', seriesId);
+            params.set('IncludeItemTypes', 'Episode');
+            params.set('SortBy', 'ParentIndexNumber,IndexNumber');
+            params.set('SortOrder', 'Ascending');
+            const credits = await get(items + '?' + params);
+            return cardPage(credits, offset, pageSize, row => {
+              const value = card(row);
+              return value?.kind === 'episode' && (!value.seriesId || key(value.seriesId) === key(seriesId)) ? value : undefined;
+            });
+          }
+          const domain = typeof filter === 'object' ? filter.domain : filter;
+          params.set('IncludeItemTypes', domain === 'movie' ? 'Movie' : domain === 'series' ? 'Series' : 'Movie,Series');
+          params.set('Fields', 'ProductionYear,PremiereDate,EndDate');
+          params.set('SortBy', 'PremiereDate,SortName');
+          params.set('SortOrder', 'Descending,Ascending');
+          const [credits, profile] = await Promise.all([
+            get(items + '?' + params),
+            kind === 'filmography' && offset === 0 && domain !== 'series' ? get(accountItem).catch(optional) : undefined,
+          ]);
+          const page = cardPage(credits, offset, pageSize, row => {
+            const value = card(row);
+            if (value?.kind !== 'movie' && value?.kind !== 'series') return undefined;
+            return !domain || value.kind === domain ? value : undefined;
+          });
+          if (profile?.Type !== 'Person' || !validId(profile.Id) || key(profile.Id) !== key(itemId)) return page;
+          return { ...page, person: {
+            overview: label(profile.Overview), birthDate: label(profile.PremiereDate),
+            birthplace: Array.isArray(profile.ProductionLocations) ? label(profile.ProductionLocations[0]) : undefined,
+          } };
         }
         if (config.HidePlayedInSuggestions) params.set('IsPlayed', 'false');
         data = list((await get(path + '/Similar?' + params)).Items)

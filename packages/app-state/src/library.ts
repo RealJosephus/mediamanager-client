@@ -20,7 +20,7 @@ import {
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
-  type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type SourceVideoExtra, type UiSchemaDocument, type SourceRealtimeConnection,
+  type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type SourceVideoExtra, type SourceVideoFilter, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
 import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
 import { searchGroupStore } from './search-scope.ts';
@@ -1661,10 +1661,10 @@ export function createLibraryHub(
       return runtime.session.nextUp(offset);
     },
 
-    async videoExtras(slotId: string, id: string, kind: SourceVideoExtra, offset = 0) {
+    async videoExtras(slotId: string, id: string, kind: SourceVideoExtra, offset = 0, filter?: SourceVideoFilter) {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.videoExtras) throw new Error('unsupported');
-      const result = await runtime.session.videoExtras(id, kind, offset);
+      const result = await runtime.session.videoExtras(id, kind, offset, filter);
       if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
       return result;
     },

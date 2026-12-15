@@ -1,4 +1,4 @@
-import type { QualityOption, SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
+import type { QualityOption, SourceCatalogDetail, SourceVideoFilter, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message } from '@mediamanager/i18n';
 import { normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
@@ -239,25 +239,28 @@ export function resumeAt(movie: LibraryMovie, settings?: SourceDisplaySettings) 
   return Math.max(0, movie.position - (settings?.resumeRewindSeconds ?? 0));
 }
 
-export function useExtra(client: VideoClient, slotId: string | undefined, id: string | undefined, kind: SourceVideoExtra, enabled = true) {
-  const key = JSON.stringify([slotId, id, kind]);
-  const [snapshot, set] = useState<{ key: string; entries: readonly SourceMediaCard[]; next: number | null; failed?: boolean; busy?: boolean }>();
+export function useExtra(client: VideoClient, slotId: string | undefined, id: string | undefined, kind: SourceVideoExtra,
+  enabled = true, filter?: SourceVideoFilter) {
+  const key = JSON.stringify([slotId, id, kind, filter]);
+  const [snapshot, set] = useState<import('@mediamanager/plugin-sdk').SourceVideoExtraPage & { key: string; failed?: boolean; busy?: boolean }>();
   const [request, load] = useState({ offset: 0, attempt: 0, key });
   const sequence = useRef(0);
   useEffect(() => {
     const current = ++sequence.current;
     if (!enabled || !id || !slotId) return;
     const offset = request.key === key ? request.offset : 0;
-    set(old => ({ key, entries: old?.key === key && offset ? old.entries : [], next: null, busy: true }));
-    void client.videoExtras(slotId, id, kind, offset).then(result => {
-      if (sequence.current === current) set(old => ({ key, entries: [...(old?.entries ?? []), ...result.entries], next: result.next }));
+    set(old => ({ ...(old?.key === key && offset ? old : { entries: [] }), key, next: null, busy: true, failed: false }));
+    void client.videoExtras(slotId, id, kind, offset, filter).then(result => {
+      if (sequence.current === current) set(old => ({ ...result, key, person: result.person ?? old?.person,
+        entries: [...(old?.entries ?? []), ...result.entries] }));
     }, () => {
-      if (sequence.current === current) set(old => ({ key, entries: old?.entries ?? [], next: offset, failed: true }));
+      if (sequence.current === current) set(old => ({ ...old, key, entries: old?.entries ?? [], next: offset, failed: true, busy: false }));
     });
     return () => { ++sequence.current; };
-  }, [client, slotId, id, kind, enabled, key, request]);
+  }, [client, slotId, id, kind, enabled, filter, key, request]);
   const state = snapshot?.key === key && enabled ? snapshot : undefined;
-  return { entries: state?.entries ?? [], failed: state?.failed, busy: state?.busy, more: state?.next != null,
+  return { entries: state?.entries ?? [], person: state?.person, total: state?.total,
+    failed: state?.failed, busy: state ? !!state.busy : !!(enabled && slotId && id), more: state?.next != null,
     load: () => load(old => ({ key, offset: state?.next ?? 0, attempt: old.attempt + 1 })) };
 }
 

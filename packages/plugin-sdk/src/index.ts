@@ -133,7 +133,15 @@ export interface SourceTrackSummary {
   external?: boolean;
 }
 
-export type SourceVideoExtra = 'parts' | 'intros' | 'features' | 'trailers' | 'similar' | 'themes' | 'filmography';
+export type SourceVideoExtra = 'parts' | 'intros' | 'features' | 'trailers' | 'similar' | 'themes' | 'filmography' | 'genre' | 'studio';
+export type SourceVideoTerm = { name: string; id?: string };
+export type SourceVideoFilter = 'movie' | 'series' | { seriesId: string } | (SourceVideoTerm & { domain: 'movie' | 'series' });
+export interface SourcePersonProfile {
+  overview?: string;
+  birthDate?: string;
+  birthplace?: string;
+}
+export type SourceVideoExtraPage = import('./presentation.ts').SourceCardPage & { person?: SourcePersonProfile };
 export interface SourceVideoArtwork {
   posterUrl?: string;
   thumbUrl?: string;
@@ -146,6 +154,8 @@ export interface SourceVideoMetadata extends SourceVideoArtwork {
   contentRating?: string;
   communityRating?: number;
   genres?: readonly string[];
+  genreItems?: readonly SourceVideoTerm[];
+  studios?: readonly SourceVideoTerm[];
   people?: readonly { id: string; name: string; imageUrl?: string; role?: string }[];
   featureCount?: number;
   trailerCount?: number;
@@ -212,6 +222,7 @@ export interface SourceSeasonEntry extends SourceVideoArtwork {
   name: string;
   number?: number;
   year?: number;
+  overview?: string;
   episodeCount?: number;
   played?: boolean;
   unplayedCount?: number;
@@ -276,6 +287,7 @@ export interface SourceVideoDetail extends SourceVideoMetadata {
   position: number;
   seriesId?: string;
   seriesName?: string;
+  seasonId?: string;
   seasonNumber?: number;
   episodeNumber?: number;
   episodeNumberEnd?: number;
@@ -791,7 +803,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   seasonEpisodes?(seriesId: string, seasonId?: string, metadataLocale?: string): Promise<readonly SourceEpisodeEntry[]>;
   nextUp?(offset: number): Promise<SourceNextUpPage>;
   details?(itemId: string, selectedVersionId?: string, revealSpoilers?: boolean): Promise<SourceVideoDetail>;
-  videoExtras?(itemId: string, kind: SourceVideoExtra, offset?: number): Promise<import('./presentation.ts').SourceCardPage>;
+  videoExtras?(itemId: string, kind: SourceVideoExtra, offset?: number, filter?: SourceVideoFilter): Promise<SourceVideoExtraPage>;
   prepare?(
     itemId: string,
     position: number,
