@@ -3270,6 +3270,31 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(reads.at(-1).searchParams.get('SortBy'), 'PremiereDate');
   assert.equal(reads.at(-1).searchParams.get('SortOrder'), 'Descending');
   const loaded = reads.filter(url => url.pathname.endsWith('/Items')).length;
+  const catalogViewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 600 });
+  const filters = page.getByRole('dialog', { name: 'Filters' });
+  await button('Filters').click();
+  const filterBack = filters.getByRole('button', { name: 'Back' });
+  assert.ok(await filterBack.evaluate(node => node.getBoundingClientRect().right <=
+    node.closest('header').querySelector('h2').getBoundingClientRect().left));
+  assert.ok(await filters.evaluate(node => {
+    const [year, rating] = [...node.querySelectorAll('input')].map(field => field.getBoundingClientRect());
+    const buttons = [...node.querySelectorAll('footer button')].map(button => button.getBoundingClientRect());
+    return year.left === rating.left && year.right === rating.right && node.scrollWidth <= node.clientWidth &&
+      buttons.length === 3 && buttons.every(button => button.top === buttons[0].top && button.height >= 44);
+  }));
+  const year = filters.getByRole('spinbutton');
+  await year.fill('2024');
+  await filters.getByRole('button', { name: 'Clear filters' }).press('Enter');
+  assert.equal(await year.inputValue(), '');
+  assert.ok(await filters.getByRole('button', { name: 'Apply' }).evaluate(node => node.matches(':focus')));
+  await year.fill('2023');
+  await filterBack.click();
+  assert.ok(await button('Filters').evaluate(node => node.matches(':focus')));
+  await button('Filters').click();
+  assert.equal(await year.inputValue(), '');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize(catalogViewport);
   const view = page.locator('.catalog-tools > button[aria-haspopup=dialog]').first();
   await view.click();
   const viewPanel = page.locator('.anchored-popover');

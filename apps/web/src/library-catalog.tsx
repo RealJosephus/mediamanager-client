@@ -377,28 +377,37 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
 function FilterPanel({ initial, film, group, hdr, close, apply }: { initial: Filters; film: boolean; group: boolean; hdr: boolean;
   close(): void; apply(filters: Filters): void }) {
   const t = useMessages(), [values, change] = useState(initial);
+  const submit = useRef<HTMLButtonElement>(null);
   const hasFilters = Object.values(values).some(value => value !== undefined);
-  return <Modal title={t('catalog:filter')} hideTitle className="catalog-actions catalog-filter-modal" onCancel={close}>
+  return <Modal title={t('catalog:filter')} hideTitle className="catalog-filter-modal" onCancel={close} dismissOnBackdrop>
     <LibraryHeading dialog title={t('catalog:filter')} action={{ label: t('library:musicBack'), run: close }} />
-    <ChoiceMenu<string> label={t('catalog:state')} value={values.resumable ? 'progress' : values.played === undefined ? 'all' : values.played ? 'played' : 'unplayed'}
-      choices={(['all', 'played', 'unplayed', 'progress'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
-      onChange={value => change({ ...values, played: value === 'all' || value === 'progress' ? undefined : value === 'played',
-        resumable: value === 'progress' || undefined })} />
-    <SettingSwitch label={t('catalog:favorites')} checked={!!values.favorite} onChange={value => change({ ...values, favorite: value || undefined })} />
-    <label className="catalog-filter-field"><span>{t('catalog:year')}</span><input type="number" inputMode="numeric" placeholder="2025" value={values.year ?? ''} min="1" max="9999"
-      onChange={event => change({ ...values, year: Number(event.target.value) || undefined })} /></label>
-    {film && <>
-      <label className="catalog-filter-field"><span>{t('catalog:parental')}</span><input placeholder="PG-13" value={values.rating ?? ''} onChange={event => change({ ...values, rating: event.target.value || undefined })} /></label>
-      <SettingSwitch label={t('catalog:ultra')} checked={!!values.ultraHd} onChange={value => change({ ...values, ultraHd: value || undefined })} />
-      {hdr && <SettingSwitch label={t('catalog:hdr')} checked={!!values.hdr} onChange={value => change({ ...values, hdr: value || undefined })} />}
-    </>}
-    {group && <SettingSwitch label={t('catalog:group')} checked={!!values.groupCollections} onChange={groupCollections => change({ ...values, groupCollections })} />}
-    <div className="library-nav catalog-filter-footer">
-      <button type="button" className="secondary" disabled={!hasFilters} onClick={() => change({})}>{t('catalog:reset')}</button>
-      <div className="catalog-filter-submit">
-        <button type="button" className="secondary" onClick={close}>{t('common:cancel')}</button>
-        <button type="button" className="primary" onClick={() => apply(values)}>{t('common:apply')}</button>
+    <form className="catalog-filter-form" onSubmit={event => {
+      event.preventDefault();
+      apply({ ...values, rating: values.rating?.trim() || undefined });
+    }}>
+      <div className="catalog-filter-fields">
+        <ChoiceMenu<string> label={t('catalog:state')} value={values.resumable ? 'progress' : values.played === undefined ? 'all' : values.played ? 'played' : 'unplayed'}
+          choices={(['all', 'played', 'unplayed', 'progress'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+          onChange={value => change({ ...values, played: value === 'all' || value === 'progress' ? undefined : value === 'played',
+            resumable: value === 'progress' || undefined })} />
+        <SettingSwitch label={t('catalog:favorites')} checked={!!values.favorite} onChange={value => change({ ...values, favorite: value || undefined })} />
+        <label className="catalog-filter-field"><span>{t('catalog:year')}</span><input type="number" inputMode="numeric" placeholder={String(new Date().getFullYear())} value={values.year ?? ''} min="1" max="9999"
+          onChange={event => change({ ...values, year: event.target.value ? event.target.valueAsNumber : undefined })} /></label>
+        {film && <>
+          <label className="catalog-filter-field"><span>{t('catalog:parental')}</span><input placeholder="PG-13" value={values.rating ?? ''} onChange={event => change({ ...values, rating: event.target.value || undefined })} /></label>
+          <SettingSwitch label={t('catalog:ultra')} checked={!!values.ultraHd} onChange={value => change({ ...values, ultraHd: value || undefined })} />
+          {hdr && <SettingSwitch label={t('catalog:hdr')} checked={!!values.hdr} onChange={value => change({ ...values, hdr: value || undefined })} />}
+        </>}
+        {group && <SettingSwitch label={t('catalog:group')} checked={!!values.groupCollections} onChange={groupCollections => change({ ...values, groupCollections })} />}
       </div>
-    </div>
+      <footer className="catalog-filter-footer">
+        <button type="button" className="secondary" disabled={!hasFilters} onClick={() => {
+          change({}); submit.current?.focus({ preventScroll: true });
+        }}
+          aria-label={t('catalog:reset')} title={t('catalog:reset')}>{t('catalog:clear')}</button>
+        <button type="button" className="secondary" onClick={close}>{t('common:cancel')}</button>
+        <button type="submit" ref={submit} className="primary">{t('common:apply')}</button>
+      </footer>
+    </form>
   </Modal>;
 }
