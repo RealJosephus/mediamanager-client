@@ -320,11 +320,12 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
               order(value); jump(undefined);
             }} />
           {!pages.mixed && <button aria-label={t('catalog:descending')} aria-pressed={descending} onClick={() => { order(sort, !descending); jump(undefined); }}>
-            <Icon name="down" /></button>}
+            <Icon name="down" size={18} /></button>}
         </>}
-        {canFilter && <button aria-label={t('catalog:filter')} onClick={() => open('filters')}>
-          <Icon name="filter" />{Object.values(filters).filter(value => value !== undefined).length || ''}</button>}
-        <button ref={viewButton} aria-haspopup="dialog" aria-expanded={popup === 'view'} aria-label={t('catalog:view')} onClick={() => open('view')}><Icon name="library" /></button>
+        {canFilter && <button aria-label={t('catalog:filter')} data-active={Object.values(filters).some(value => value !== undefined) || undefined} onClick={() => open('filters')}>
+          <Icon name="filter" size={17} />{Object.values(filters).filter(value => value !== undefined).length > 0 &&
+            <span className="filter-count">{Object.values(filters).filter(value => value !== undefined).length}</span>}</button>}
+        <button ref={viewButton} aria-haspopup="dialog" aria-expanded={popup === 'view'} aria-label={t('catalog:view')} onClick={() => open('view')}><Icon name="grid" size={17} /></button>
         {indexVisible && !geometry.indexRail && <button ref={indexButton} aria-haspopup="dialog" aria-expanded={popup === 'alphabet'} onClick={() => open('alphabet')}>A–Z</button>}
       </div>
       {letter && singular?.alphabet === 'filter' && <button className="secondary" onClick={() => jump(undefined)}>{letter}<Icon name="close" /></button>}
@@ -358,7 +359,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     {popup === 'alphabet' && <AnchoredPopover trigger={indexButton} align="end" title={t('catalog:alphabet')} onClose={() => open(undefined)}>
       <div className="alphabet-grid">{alphabet.map(value => <button key={value} aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>)}</div>
     </AnchoredPopover>}
-    {popup === 'view' && <AnchoredPopover trigger={viewButton} align="end" title={t('catalog:view')} hideHeader onClose={() => open(undefined)}>
+    {popup === 'view' && <AnchoredPopover className="catalog-view-popover" width={256} trigger={viewButton} align="end" title={t('catalog:view')} hideHeader onClose={() => open(undefined)}>
       <ChoiceMenu<SourceCardShape> label={t('catalog:view')} value={shape}
         choices={(['poster', 'landscape', 'square', 'banner', 'list'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
         onChange={value => { rememberAnchor(); changeShape(value); }} />
@@ -375,24 +376,27 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
 function FilterPanel({ initial, film, group, hdr, close, apply }: { initial: Filters; film: boolean; group: boolean; hdr: boolean;
   close(): void; apply(filters: Filters): void }) {
   const t = useMessages(), [values, change] = useState(initial);
-  return <Modal title={t('catalog:filter')} className="catalog-actions" onCancel={close}>
+  const hasFilters = Object.values(values).some(value => value !== undefined);
+  return <Modal title={t('catalog:filter')} className="catalog-actions catalog-filter-modal" onCancel={close}>
     <ChoiceMenu<string> label={t('catalog:state')} value={values.resumable ? 'progress' : values.played === undefined ? 'all' : values.played ? 'played' : 'unplayed'}
       choices={(['all', 'played', 'unplayed', 'progress'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
       onChange={value => change({ ...values, played: value === 'all' || value === 'progress' ? undefined : value === 'played',
         resumable: value === 'progress' || undefined })} />
     <SettingSwitch label={t('catalog:favorites')} checked={!!values.favorite} onChange={value => change({ ...values, favorite: value || undefined })} />
-    <label>{t('catalog:year')}<input type="number" value={values.year ?? ''} min="1" max="9999"
+    <label className="catalog-filter-field"><span>{t('catalog:year')}</span><input type="number" inputMode="numeric" placeholder="2025" value={values.year ?? ''} min="1" max="9999"
       onChange={event => change({ ...values, year: Number(event.target.value) || undefined })} /></label>
     {film && <>
-      <label>{t('catalog:parental')}<input value={values.rating ?? ''} onChange={event => change({ ...values, rating: event.target.value || undefined })} /></label>
+      <label className="catalog-filter-field"><span>{t('catalog:parental')}</span><input placeholder="PG-13" value={values.rating ?? ''} onChange={event => change({ ...values, rating: event.target.value || undefined })} /></label>
       <SettingSwitch label={t('catalog:ultra')} checked={!!values.ultraHd} onChange={value => change({ ...values, ultraHd: value || undefined })} />
       {hdr && <SettingSwitch label={t('catalog:hdr')} checked={!!values.hdr} onChange={value => change({ ...values, hdr: value || undefined })} />}
     </>}
     {group && <SettingSwitch label={t('catalog:group')} checked={!!values.groupCollections} onChange={groupCollections => change({ ...values, groupCollections })} />}
-    <div className="library-nav">
-      <button className="secondary" onClick={() => change({})}>{t('catalog:reset')}</button>
-      <button className="secondary" onClick={close}>{t('common:cancel')}</button>
-      <button className="primary" onClick={() => apply(values)}>{t('common:apply')}</button>
+    <div className="library-nav catalog-filter-footer">
+      <button type="button" className="secondary" disabled={!hasFilters} onClick={() => change({})}>{t('catalog:reset')}</button>
+      <div className="catalog-filter-submit">
+        <button type="button" className="secondary" onClick={close}>{t('common:cancel')}</button>
+        <button type="button" className="primary" onClick={() => apply(values)}>{t('common:apply')}</button>
+      </div>
     </div>
   </Modal>;
 }

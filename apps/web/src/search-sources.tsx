@@ -117,8 +117,9 @@ export function SearchSources({ scope, local, current, sourceName }: { scope: Re
         })}
       </div>
       <button className="scope-adjust" ref={trigger} aria-haspopup="dialog" aria-expanded={open}
+        data-label={t('library:sources')}
         aria-label={t('catalog:individualSources') + ' ' + total} title={t('catalog:individualSources')} onClick={() => show(true)}>
-        <Icon name="sliders" size={17} /><bdi dir="ltr">{total}</bdi>
+        <Icon name="sliders" size={16} /><bdi dir="ltr">{total}</bdi>
       </button>
     </div>}
     {open && <SearchFilter title={t('catalog:searchScope')} trigger={trigger} initial={scope.selected}
