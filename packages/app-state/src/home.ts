@@ -224,33 +224,60 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   const series = usePreference(store, 'episode_shelf_order', 'release');
   const sourceBadges = usePreference(store, 'show_source_badges', 'true');
   const [attempt, setAttempt] = useState(0);
+  const [revalidated, setRevalidated] = useState(0);
   const slots = homeSlots(scope);
-  const key = JSON.stringify([slots, scope.merged, scope.preferredSlotId, scope.unavailable, options, version, attempt]);
+  const key = JSON.stringify([slots, scope.merged, scope.preferredSlotId, scope.unavailable, scope.locked, options]);
+  const revision = JSON.stringify([version, attempt]);
   const epoch = useRef(0);
   const initial = useMemo<HomeState>(() => ({ scope: key, accounts: new Map(), pages: new Map() }), [key, client]);
   const [state, setState] = useState(initial);
   const current = state.scope === key ? state : initial;
+  const currentRef = useRef(current);
+  currentRef.current = current;
   const requests = useRef(new Set<string>());
+  const stale = useRef(new Set<string>());
+  const lastScope = useRef(key);
+  if (lastScope.current !== key) {
+    lastScope.current = key;
+    stale.current = new Set();
+  }
 
   useEffect(() => {
     const id = ++epoch.current;
     requests.current = new Set();
-    setState(initial);
+    const snapshot = currentRef.current;
+    const background = snapshot.scope === key && (snapshot.accounts.size > 0 || snapshot.pages.size > 0);
+    stale.current = background ? new Set(snapshot.pages.keys()) : new Set();
+    setState(prev => {
+      if (prev.scope !== key) return initial;
+      const accounts = new Map(prev.accounts);
+      for (const [slotId, entry] of accounts) {
+        if (entry.error && !entry.model) accounts.delete(slotId);
+      }
+      return { ...prev, accounts };
+    });
     if (!client) return;
     function put(slotId: string, value: Load) {
       setState(prev => {
         if (epoch.current !== id || prev.scope !== key || value.structure && prev.accounts.has(slotId)) return prev;
+        const previous = prev.accounts.get(slotId);
+        // Preserve already-rendered sections if a background revalidation fails transiently,
+        // except for auth/config errors that require user recovery.
+        if (value.error && previous?.model && value.error !== 'unauthorized' && value.error !== 'forbidden' && value.error !== 'configuration-changed') {
+          return prev;
+        }
         return { ...prev, accounts: new Map(prev.accounts).set(slotId, value) };
       });
+      if (value.model) setRevalidated(n => n + 1);
     }
     for (const { slotId } of slots) {
       if (scope.unavailable.includes(slotId)) { put(slotId, { error: 'unavailable' }); continue; }
-      void client.homeStructure(slotId, options.television, scope.merged).then(structure => put(slotId, { structure }), () => {});
+      if (!background) void client.homeStructure(slotId, options.television, scope.merged).then(structure => put(slotId, { structure }), () => {});
       void client.presentation(slotId, options, scope.merged).then(
         model => put(slotId, { model }), error => put(slotId, { error: reason(error) }));
     }
     return () => { ++epoch.current; };
-  }, [initial]);
+  }, [initial, revision]);
 
   const layout = useMemo(() => {
     const accounts: AccountHome[] = [];
@@ -274,13 +301,14 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
       structure: current.accounts.get(preferred ?? '')?.structure ?? [] };
   }, [current.accounts, initial, movies.value, series.value]);
 
-  function request(source: HomeSectionSource) {
+  function fetchSource(source: HomeSectionSource, revalidate = false) {
     if (!client || requests.current.has(source.key)) return;
     const previous = current.pages.get(source.key);
-    if (previous?.pending || previous && previous.next === null && !previous.failed) return;
-    const offset = previous?.next ?? 0;
+    if (!revalidate && (previous?.pending || previous && previous.next === null && !previous.failed)) return;
+    const offset = revalidate ? 0 : (previous?.next ?? 0);
     const id = epoch.current, active = requests.current;
     active.add(source.key);
+    if (revalidate) stale.current.delete(source.key);
     function publish(page: HomePage) {
       setState(prev => {
         if (epoch.current !== id || prev.scope !== key) return prev;
@@ -291,18 +319,32 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
       });
     }
     const entries = previous?.entries ?? [];
-    publish({ entries, next: offset, pending: true });
+    if (!revalidate || !entries.length) publish({ entries, next: offset, pending: true });
     void client.fetchPage(source.slot.slotId, source.model.revision, source.section.id, offset, source.order)
-      .then(page => publish(appendCards(entries, page)), error => publish({ entries, next: offset, failed: reason(error) }))
+      .then(page => publish(revalidate ? page : appendCards(entries, page)),
+        error => {
+          if (revalidate && entries.length) {
+            const err = reason(error);
+            if (err === 'unauthorized' || err === 'forbidden' || err === 'configuration-changed') publish({ entries, next: offset, failed: err });
+            return;
+          }
+          publish({ entries, next: offset, failed: reason(error) });
+        })
       .finally(() => active.delete(source.key));
+  }
+  function request(source: HomeSectionSource) {
+    fetchSource(source, false);
   }
   useEffect(() => {
     for (const row of layout.plans) {
       if (row.section.kind === 'information' || row.section.kind === 'downloads') continue;
       if (row.section.releaseCategory === 'movies' && !movies.loaded || row.section.releaseCategory === 'series' && !series.loaded) continue;
-      for (const source of row.sources) if (!current.pages.has(source.key)) request(source);
+      for (const source of row.sources) {
+        if (!current.pages.has(source.key)) fetchSource(source, false);
+        else if (stale.current.has(source.key)) fetchSource(source, true);
+      }
     }
-  }, [layout.plans, movies.loaded, series.loaded]);
+  }, [layout.plans, movies.loaded, series.loaded, revalidated]);
 
   function replace(slotId: string, model: SourcePresentation) {
     setState(prev => {
@@ -319,7 +361,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   function refresh() { setAttempt(i => i + 1); }
   const rows = useMemo(() => populateRows(layout.plans, current.pages, scope.merged), [layout.plans, current.pages, scope.merged]);
   const sourceName = sourceNames(scope.slots, undefined, plugins);
-  return { ...layout, rows, request, refresh, replace, key, scope, options, sourceName, sourceBadges, orders: { movies, series } };
+  return { ...layout, rows, request, refresh, replace, key, revision, scope, options, sourceName, sourceBadges, orders: { movies, series } };
 }
 export type LibraryHome = ReturnType<typeof useLibraryHome>;
 

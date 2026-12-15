@@ -186,20 +186,23 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   }
   const targets = libraryTargets(route, home, options);
   const [revision, retry] = useState(0);
-  const key = JSON.stringify([route, options, revision, home.key]);
+  const key = JSON.stringify([route, options, home.key]);
+  const refreshToken = JSON.stringify([revision, home.revision]);
   const active = useMemo(() => new Map<string, Cursor>(), [key]);
   const [state, setState] = useState({ key, pages: active });
   const pages = state.key === key ? state.pages : active;
   const current = useRef(active);
   const live = useRef(false);
   const inFlight = useRef(new Set<string>());
-  function request(target: Target, previous = false) {
+  const seenRefresh = useRef({ key, token: refreshToken });
+  function request(target: Target, previous = false, revalidate = false) {
     if (!live.current || current.current !== active) return;
     const { id, slot: { slotId }, model } = target;
     const old = active.get(id);
-    const offset = previous ? Math.max(0, (old?.previous ?? 0) - options.limit) : old ? old.next : 0;
+    const offset = revalidate ? (old?.previous ?? 0) : previous ? Math.max(0, (old?.previous ?? 0) - options.limit) : old ? old.next : 0;
     if (inFlight.current.has(id) || offset === null || previous && !old?.previous) return;
-    const size = previous ? old!.previous! - offset : options.limit;
+    const size = revalidate ? Math.max(options.limit, old?.entries.length ?? options.limit)
+      : previous ? old!.previous! - offset : options.limit;
     function put(value: Cursor) {
       if (current.current !== active || !live.current) return;
       active.set(id, value);
@@ -208,14 +211,15 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const before = old ?? { entries: [], next: 0 };
     const pending = inFlight.current;
     pending.add(id);
-    put({ ...before, loading: true, failed: undefined });
+    if (!revalidate || !before.entries.length) put({ ...before, loading: true, failed: undefined });
     const read = route.type === 'search' ? client.searchCatalog(slotId, model.revision,
       { group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '', offset, limit: size })
       : client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset, limit: size,
         parentId: route.type === 'library' ? route.parentId : undefined, sort: options.sort, descending: options.descending,
         filters: { ...options.filters, ...route.type === 'library' && route.filters },
         letter: !old?.entries.length || old.alphabet === 'filter' ? options.letter : undefined });
-    void read.then(page => put(acceptPage(old, page, offset, previous)), error => {
+    void read.then(page => put(revalidate ? acceptPage(undefined, page, offset, false) : acceptPage(old, page, offset, previous)), error => {
+      if (revalidate && before.entries.length) return;
       const failed = error instanceof Error ? error.message : 'unavailable';
       put({ ...before, failed, retryPrevious: previous, loading: false });
     }).finally(() => pending.delete(id));
@@ -223,11 +227,18 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const sources = JSON.stringify(targets.map(item => [item.id, item.model.revision]));
   useEffect(() => {
     current.current = active; live.current = true; inFlight.current = new Set();
+    seenRefresh.current = { key, token: refreshToken };
     return () => { live.current = false; };
   }, [active]);
   useEffect(() => {
-    if (foreground) for (const target of targets) if (!active.has(target.id)) request(target);
-  }, [sources, active, foreground]);
+    if (!foreground) return;
+    const needsRevalidate = seenRefresh.current.key === key && seenRefresh.current.token !== refreshToken;
+    if (needsRevalidate) seenRefresh.current = { key, token: refreshToken };
+    for (const target of targets) {
+      if (!active.has(target.id)) request(target);
+      else if (needsRevalidate) request(target, false, true);
+    }
+  }, [sources, active, foreground, key, refreshToken]);
   const result = useMemo(() => {
     const known = new Map<string, CatalogCard>(), pending: Target[] = [], failed: Target[] = [], more: Target[] = [], previous: Target[] = [];
     for (const target of targets) {
