@@ -3351,6 +3351,9 @@ test('restores a filtered home, browses the selected library and renews an expir
   const rail = page.locator('.catalog-rail').filter({ hasText: item.Name });
   const art = rail.locator('.card-art').first();
   const track = rail.locator('.home-strip');
+  await track.locator('.card-link').first().hover();
+  assert.ok(await track.evaluate(node =>
+    getComputedStyle(node).overflowY === 'hidden' && node.scrollHeight === node.clientHeight));
   const desktop = page.viewportSize();
   await page.evaluate(attachController);
   const pressPad = key => page.evaluate(key => window.pressPad(key), key);

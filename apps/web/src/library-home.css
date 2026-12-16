@@ -20,7 +20,7 @@
 .welcome-options button { margin: 4px; max-width: 100%; overflow-wrap: anywhere; }
 .home-shell { position: relative; min-width: 0; }
 .scope-row { display: flex; gap: var(--mm-space-sm); align-items: center; margin-block: var(--mm-space-sm); }
-.scope-chips { display: flex; align-items: center; overflow-x: auto; gap: var(--mm-space-sm); scrollbar-width: none; }
+.scope-chips { display: flex; align-items: center; overflow-x: auto; overflow-y: hidden; gap: var(--mm-space-sm); scrollbar-width: none; }
 .scope-chips > button { display: inline-flex; flex: none; max-width: 100%; gap: var(--mm-space-xs); align-items: center;
   padding-inline: var(--mm-space-md); color: var(--mm-ink-secondary); background-color: var(--mm-surface-1);
   transition: transform var(--mm-motion-press), opacity var(--mm-motion-press); }
@@ -263,8 +263,9 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   .category-tile .tile-icon-box { width: 18px; }
 }
 .home-strip, .catalog-rail .rail-track {
-  overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none;
-  --rail-bleed: max(6px, .4vw);
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-inline: contain; scrollbar-width: none;
+  /* The poster action extends 4px below its card, plus 4px of hit area. */
+  --rail-bleed: max(8px, .4vw);
   padding: var(--rail-bleed); margin-inline: calc(-1 * var(--rail-bleed)); margin-block: calc(6px - var(--rail-bleed));
 }
 .home-strip {
