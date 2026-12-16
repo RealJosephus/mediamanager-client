@@ -1,10 +1,11 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { message as t } from '@mediamanager/i18n';
 import { useDeviceFormats } from '@mediamanager/i18n/react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { BookmarkTransfer } from './bookmark-transfer';
 import { formatBytes } from './download-size';
 import { Icon } from './icon';
+import { HistorySwipe } from './history-swipe';
 import { AnchoredPopover, ChoiceMenu } from './selection-controls';
 import type { Execute } from './workspace-chrome';
 import './browser-records.css';
@@ -12,30 +13,71 @@ import './browser-records.css';
 type Panel = NonNullable<WorkspaceControls['panel']>;
 type Actions = readonly WorkspaceAction[];
 
-function RecordMenu({ name, actions, run }: { name: string; actions: Actions; run: Execute }) {
-  const trigger = useRef<HTMLButtonElement>(null), [open, show] = useState(false);
-  if (!actions.length) return null;
+export function linkActions(snapshot: WorkspaceSnapshot, url: string, bookmarkId?: string, visitId?: string): WorkspaceAction[] {
+  const labels = snapshot.controls?.chrome?.linkMenu;
+  if (!labels) return [];
+  const id = bookmarkId ?? snapshot.bookmarks.find(item => item.url === url)?.id;
+  const items: WorkspaceAction[] = [
+    { id: 'background', label: labels.background, icon: 'plus', payload: { url } },
+    { id: 'copy', label: labels.copy, icon: 'copy', copyAddress: url },
+    { id: 'edit', label: id ? labels.edit : labels.bookmark, icon: 'bookmark', payload: { url, id } },
+  ];
+  if (visitId) items.push({ id: 'removeVisit', label: labels.removeHistory, payload: { id: visitId, suggestion: true } });
+  if (bookmarkId) items.push({ id: 'removeBookmark', label: labels.remove, payload: { id: bookmarkId } });
+  return items;
+}
+
+export function HistoryUndo({ snapshot, run }: { snapshot: WorkspaceSnapshot; run: Execute }) {
+  const undo = snapshot.controls?.chrome?.historyUndo;
+  return undo && <div className="history-undo" role="status">
+    <span>{undo.message}</span><button type="button" onClick={() => void run(undo.action)}>{undo.action.label}</button>
+  </div>;
+}
+
+export function RecordMenu({ name, actions, run, children, className, onFocus, swipe }: {
+  name: string; actions: Actions; run: Execute; children?: ReactNode; className?: string; onFocus?(): void;
+  swipe?: string;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, show] = useState<{ point?: { x: number; y: number } }>();
+  const removeRow = actions.find(item => ['removeVisit', 'forgetClosed', 'removeBookmark'].includes(item.id));
+  if (!actions.length && !children) return null;
   const title = t('home:moreActions', { name });
-  return <>
-    <button className="record-more" ref={trigger} type="button" aria-label={title} title={title}
-      aria-haspopup="dialog" aria-expanded={open} onClick={() => show(true)}><Icon name="more" size={18} /></button>
-    {open && <AnchoredPopover trigger={trigger} title={name} align="end" width={286} className="record-actions"
-      onClose={() => show(false)}>
+  const row = <div className={className ?? 'record-menu'} onFocusCapture={onFocus} onContextMenu={event => {
+    if (!actions.length || (event.target as Element).closest('.record-actions')) return;
+    event.preventDefault();
+    trigger.current?.focus({ preventScroll: true });
+    show({ point: event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined });
+  }} onKeyDown={event => {
+    if (open || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (actions.length && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) {
+      event.preventDefault(); event.stopPropagation(); show({});
+    } else if (removeRow && event.key === 'Delete') {
+      event.preventDefault(); event.stopPropagation();
+      if (!event.repeat) void run(removeRow);
+    }
+  }}>
+    {children}
+    {!!actions.length && <button className="record-more" ref={trigger} type="button" aria-label={title} title={title}
+      aria-haspopup="dialog" aria-expanded={!!open} onClick={() => show({})}><Icon name="more" size={18} /></button>}
+    {open && <AnchoredPopover trigger={trigger} title={name} point={open.point} align="end" width={264} className="record-actions"
+      hideHeader onClose={() => show(undefined)}>
       {actions.map((action, index) => {
         const removeFile = action.download?.operation === 'delete';
         const clear = action.id === 'clearVisits';
-        const remove = removeFile || action.id === 'removeBookmark' || (clear && !action.payload?.hours && !action.payload?.site);
-        const icon = remove ? 'trash' : clear ? action.payload?.site ? 'globe' : 'clock'
+        const remove = removeFile || action === removeRow || action.danger || (clear && !action.payload?.hours && !action.payload?.site);
+        const icon = remove ? 'trash' : action.icon ? action.icon : clear ? action.payload?.site ? 'globe' : 'clock'
           : action.id === 'edit' ? 'edit' : action.id === 'panel' ? 'settings' : 'close';
         return <button className="anchored-popover-item" type="button" key={index}
           disabled={action.disabled} data-danger={remove || undefined}
-          onClick={() => { show(false); void run(action); }}>
+          onClick={() => { show(undefined); void run(action); }}>
           <Icon name={icon} size={17} />
           <span>{removeFile ? t('workspace:deleteFile') : action.label}</span>
         </button>;
       })}
     </AnchoredPopover>}
-  </>;
+  </div>;
+  return swipe && removeRow ? <HistorySwipe label={swipe} remove={() => void run(removeRow)}>{row}</HistorySwipe> : row;
 }
 
 function RecordFilter({ form, run }: { form: WorkspaceForm; run: Execute }) {
@@ -119,7 +161,7 @@ export function BrowserRecords({ kind, snapshot, panel, run }: {
     if (document.activeElement !== document.body) return;
     const entries = list.querySelectorAll<HTMLElement>('.browser-record');
     const next = entries[Math.min(previous.index, entries.length - 1)];
-    const fallback = list.closest('dialog')?.querySelector<HTMLElement>('.browser-filter input') ??
+    const fallback = list.closest('.browser-records')?.querySelector<HTMLElement>('.browser-filter input') ??
       list.closest('dialog')?.querySelector<HTMLElement>('header button');
     (next?.querySelector<HTMLElement>('button:enabled') ?? fallback)?.focus();
   }, [panel.rows]);
@@ -157,7 +199,9 @@ export function BrowserRecords({ kind, snapshot, panel, run }: {
         </>;
         return <Fragment key={row.key}>
           {heading && <h3>{heading}</h3>}
-          <div className="browser-record" onFocusCapture={() => { focused.current = { key: row.key, index }; }}>
+          <RecordMenu className="browser-record" name={row.title} swipe={visit && snapshot.controls?.chrome?.linkMenu?.delete} actions={url
+            ? [...linkActions(snapshot, url).slice(0, bookmark ? 2 : 3), ...other] : other} run={run}
+            onFocus={() => { focused.current = { key: row.key, index }; }}>
             {open ? <button className="record-open" type="button" disabled={open.disabled}
               title={[row.title, row.detail].filter(Boolean).join('\n')} onClick={() => void run(open)}>{text}</button>
               : <div className="record-open" title={row.detail}>{text}</div>}
@@ -168,12 +212,12 @@ export function BrowserRecords({ kind, snapshot, panel, run }: {
                 aria-label={name} aria-description={row.title} disabled={action.disabled} onClick={() => void run(action)}>
                 <Icon name={play ? 'play' : 'book-open'} size={18} /></button>;
             })}
-            <RecordMenu name={row.title} actions={other} run={run} />
-          </div>
+          </RecordMenu>
         </Fragment>;
       })}
       {!panel.rows.length && panel.empty && <p role="status">{panel.empty}</p>}
     </div>
+    {kind === 'history' && <HistoryUndo snapshot={snapshot} run={run} />}
     {panel.bookmarkImport && <BookmarkTransfer snapshot={snapshot} action={panel.bookmarkImport} run={run} />}
   </div>;
 }

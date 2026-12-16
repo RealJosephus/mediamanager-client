@@ -54,13 +54,60 @@
 .record-label > bdi { font-size: 14px; font-weight: 550; }
 .record-label > small { font-size: 12.5px; font-weight: 400; color: var(--mm-ink-secondary); }
 .record-label progress { max-width: 100%; width: 100%; height: 4px; accent-color: var(--mm-ink); }
-.workspace .space-sheet .record-actions .anchored-popover-item {
+.history-swipe { position: relative; overflow: clip; border-radius: var(--control-radius); touch-action: pan-y pinch-zoom; user-select: none; }
+.history-swipe:dir(rtl) { --reveal-x: 76px; }
+.history-swipe > :is(.address-result,.browser-record) { position: relative; background: var(--mm-canvas); }
+.browser-records .history-swipe > .browser-record { background: var(--mm-surface-1); }
+.history-swipe:is([data-open],[data-dragging]) > :is(.address-result,.browser-record) {
+  transform: translateX(var(--swipe-x, var(--reveal-x, -76px)));
+}
+.history-swipe:is([data-open],[data-dragging]) { background: #b32632; }
+.workspace .history-swipe > button.swipe-delete {
+  position: absolute; inset-block: 0; inset-inline-end: 0; width: 76px; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 2px; background: transparent; color: white; padding: 0 2px;
+  font-size: 12px; line-height: 16px; opacity: 1; visibility: hidden; border-radius: inherit;
+}
+.workspace .history-swipe:is([data-open],[data-dragging]) > button.swipe-delete { visibility: visible; }
+.workspace .history-swipe[data-commit] { background: #991824; }
+.workspace .history-swipe > button.swipe-delete:hover:enabled { background: #991824; }
+.workspace .history-undo {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; border-radius: var(--mm-radius-md);
+  color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg); padding: 4px 6px 4px 16px; font-size: 14px; z-index: 1;
+}
+.workspace .address-editor .history-undo {
+  position: fixed; inset-block-end: max(24px, env(safe-area-inset-bottom)); inset-inline: 12px; margin-inline: auto; max-width: 370px;
+}
+.workspace .history-undo button { background: transparent; color: inherit; font-weight: 650; min-height: 40px; }
+.workspace .history-undo button:hover:enabled { background: color-mix(in srgb, currentColor 12%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduced-motion]) .history-swipe[data-open]:not([data-dragging]) > :last-child { transition: transform 140ms ease-out; }
+}
+.workspace :is(.address-result,.browser-record,.recent-item,.record-menu,.browser-management) .record-actions button.anchored-popover-item {
   display: flex; align-items: center; justify-content: flex-start; text-align: start; background-color: transparent;
-  min-height: 40px; gap: 10px; white-space: normal; overflow-wrap: anywhere;
+  min-height: 40px; gap: 10px; padding: 8px 10px; font-size: 14px; line-height: 20px; white-space: normal; overflow-wrap: anywhere;
 }
 .record-actions button svg { flex: none; }
-.workspace .space-sheet .record-actions .anchored-popover-item[data-danger] { color: var(--mm-status-err-fg); }
+.workspace .record-actions .anchored-popover-item span { white-space: normal; text-align: start; }
+.workspace .record-actions .anchored-popover-item[data-danger] { color: var(--mm-status-err-fg); }
+.workspace .record-menu { display: flex; }
+.workspace :is(.address-result, .recent-item) {
+  display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: var(--control-radius);
+}
+.workspace :is(.address-result, .recent-item) > button:first-child { flex: 1; min-width: 0; }
+.workspace :is(.address-result, .recent-item) > button.record-more {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; padding: 0; margin-inline-end: 4px;
+  min-width: 36px; width: 36px; height: 36px; color: var(--mm-ink-secondary); background: transparent;
+}
+.workspace :is(.address-result, .recent-item):is(:hover,:focus-within) { background: var(--mm-surface-2); }
+.workspace :is(.address-result, .recent-item) > button.record-more:is(:hover,:focus-visible,[aria-expanded=true]) {
+  background: var(--mm-surface-3); color: var(--mm-ink);
+}
+.workspace .site-script-list button > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .workspace :is(.address-result, .recent-item) > button.record-more { width: 44px; height: 44px; }
+}
 @media (hover: hover) {
+  .workspace .record-actions button.anchored-popover-item:enabled:hover { background-color: var(--mm-surface-3); }
   .workspace :is(.browser-records, .record-tools) button:not(.choice-trigger):enabled:hover { background-color: var(--mm-surface-3); }
 }
 .workspace :is(.browser-records, .record-tools) :is(.record-more, .record-media, .record-open, .record-clear, .browser-filter button, .record-actions button):enabled:is(:focus-visible, [data-gamepad] :focus) {

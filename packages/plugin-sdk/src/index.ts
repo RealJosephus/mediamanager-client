@@ -1075,6 +1075,7 @@ export interface WebEngineTabViewport {
   authenticated?: boolean | 'unknown';
   matches?: PageMatch;
   activeScriptCount?: number;
+  matchingScriptIds?: readonly string[];
   sleeping?: boolean;
   contentMode?: WebContentMode;
   tabId: string;
@@ -1333,11 +1334,15 @@ export interface WorkspaceChrome {
   reopenTab?: WorkspaceAction;
   recentlyClosed?: {
     title: string; restoreAll?: WorkspaceAction;
-    items: readonly { key: string; site?: string; restore: WorkspaceAction }[];
+    items: readonly { key: string; site?: string; restore: WorkspaceAction; remove?: WorkspaceAction }[];
   };
+  startPage?: { title: string; shortcuts: readonly WorkspaceAction[] };
+  linkMenu?: { background: string; copy: string; edit: string; bookmark: string; remove: string; removeHistory: string; delete: string };
+  historyUndo?: { message: string; action: WorkspaceAction };
   profile?: WorkspaceAction;
   bookmark?: WorkspaceAction;
   siteActions?: readonly WorkspaceAction[];
+  scriptMenu?: { title: string; master: WorkspaceAction; items: readonly WorkspaceAction[]; manage: WorkspaceAction };
   find?: WorkspaceAction;
   /** Ordered by the provider. Absent when the next back belongs to the host. */
   back?: WorkspaceAction;
@@ -1403,6 +1408,8 @@ export interface WebViewportMatchRule {
   jsAssets?: readonly string[];
   /** One declared script can register a site adapter with the document's core player. */
   playerAdapter?: string;
+  /** HTTPS CDN suffixes for page-authorized media, scoped to this adapter's document matches. */
+  mediaHosts?: readonly string[];
   runAt?: 'document-start' | 'document-end';
 }
 
@@ -1865,6 +1872,12 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
         if (rule.playerAdapter !== undefined && (typeof rule.playerAdapter !== 'string' ||
             !Array.isArray(rule.jsAssets) || !rule.jsAssets.includes(rule.playerAdapter))) {
           errors.push('webMatches playerAdapter must name a declared script in the same rule.');
+        }
+        if (rule.mediaHosts !== undefined && (!rule.playerAdapter || !Array.isArray(rule.mediaHosts)
+          || !rule.mediaHosts.length || rule.mediaHosts.length > 12 || rule.mediaHosts.some(host =>
+            typeof host !== 'string' || host.length > 253 || !/^(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/.test(host)
+            || /\.(?:localhost|local|internal)$/.test(host)))) {
+          errors.push('webMatches mediaHosts requires a player adapter and explicit CDN domains.');
         }
         for (const css of Array.isArray(rule.cssAssets) ? rule.cssAssets : rule.cssAssets !== undefined ? [null] : []) {
           if (typeof css !== 'string' || !isSafeRelativePath(css) || !CSS_ASSET_EXT.test(css)

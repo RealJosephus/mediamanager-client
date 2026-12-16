@@ -1,4 +1,9 @@
 {
+  "undo": "ביטול",
+  "historyRemoved": "הוסר מההיסטוריה",
+  "removeHistory": "הסרה מההיסטוריה",
+  "allowSiteScripts": "הפעלת סקריפטים באתר זה",
+  "manageScripts": "ניהול סקריפטים",
   "settings": "הגדרות",
   "general": "כללי",
   "bookmarksBar": "סרגל הסימניות",

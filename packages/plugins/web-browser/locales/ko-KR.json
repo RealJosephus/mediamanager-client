@@ -1,4 +1,9 @@
 {
+  "undo": "실행 취소",
+  "historyRemoved": "방문 기록에서 삭제했습니다",
+  "removeHistory": "방문 기록에서 삭제",
+  "allowSiteScripts": "이 사이트에서 스크립트 실행",
+  "manageScripts": "스크립트 관리",
   "settings": "설정",
   "general": "일반",
   "bookmarksBar": "북마크바",

@@ -324,11 +324,12 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
   return {
     list: () => installed.map(publicInfo),
     commands: (tabId: string, url: string) => channels.get(tabId)?.commands(url) ?? [],
-    activeScriptCount(url: string) {
+    matchingScripts(url: string) {
       const page = new URL(url);
-      if (exceptions.includes(page.hostname)) return 0;
-      return installed.filter(({ script }) => script.enabled && script.include.some(rule => matchesPage(rule, page)) &&
-        !script.exclude.some(rule => matchesPage(rule, page))).length;
+      const matches = installed.filter(({ script }) => script.include.some(rule => matchesPage(rule, page)) &&
+        !script.exclude.some(rule => matchesPage(rule, page)));
+      return { matchingScriptIds: matches.map(({ script }) => script.id),
+        activeScriptCount: exceptions.includes(page.hostname) ? 0 : matches.filter(item => item.script.enabled).length };
     },
     paused: (url: string) => exceptions.includes(new URL(url).hostname),
     pause(host: string, paused: boolean) {

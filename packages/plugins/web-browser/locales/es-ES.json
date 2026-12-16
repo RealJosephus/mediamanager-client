@@ -1,4 +1,9 @@
 {
+  "undo": "Deshacer",
+  "historyRemoved": "Se ha eliminado del historial",
+  "removeHistory": "Eliminar del historial",
+  "allowSiteScripts": "Ejecutar scripts en este sitio",
+  "manageScripts": "Gestionar scripts",
   "settings": "Configuración",
   "general": "General",
   "bookmarksBar": "Barra de marcadores",

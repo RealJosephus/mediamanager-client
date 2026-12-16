@@ -1,4 +1,4 @@
-import { message as localText } from '@mediamanager/i18n';
+import { message as localText, pluginLabel } from '@mediamanager/i18n';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import type { PagePresentation } from './viewport-media';
 import { useWindowAppearance } from './window-appearance';
@@ -25,7 +25,7 @@ function workspaceFailure(error: unknown, fallback: 'workspace:actionFailed' | '
   return localText(fallback);
 }
 
-import { WorkspaceToolbar, type Execute } from './workspace-chrome';
+import { WorkspaceHome, WorkspaceToolbar, type Execute } from './workspace-chrome';
 
 function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run: Execute }) {
   return actions?.map((action, index) => <button key={action.id + '-' + index} type="button" className="secondary" disabled={action.disabled}
@@ -358,6 +358,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     finally { lifetime.current?.abort(); onLeave(); }
   }
   const chrome = ui?.chrome;
+  const starting = !snapshot && catalog.list().find(entry => entry.id === pluginId);
   useBackAction('workspace', !suspended && !leaving ? async () => {
     const active = owner.current;
     const state = !panel && tabId && active?.pageState && (await active.pageState(tabId) ?? activePage);
@@ -404,8 +405,17 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   const videoSettings = owner.current?.shaderTarget && chrome && tab && <WorkspaceVideoShaderControls owner={owner.current}
     key={tab.profileId} tab={tab} suspended={suspended || leaving} open={preferences || shaderDrawer === tabId}
     embedded={preferences} close={() => openShaders(undefined)} />;
-  return <main className="workspace" data-page-fullscreen={fullscreen || undefined} hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}>
-    {snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={() => void leave()}
+  return <main className="workspace" data-page-fullscreen={fullscreen || undefined} hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}
+    onContextMenu={event => {
+      if (chrome?.mode !== 'browser' || (event.target as Element).closest('input, textarea, [contenteditable=true]')) return;
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || !selection.containsNode(event.target as Node, true)) event.preventDefault();
+    }}>
+    {starting ? <div className="space-bar" aria-busy={!error}>
+      <WorkspaceHome title={pluginLabel(starting.manifest)} privateWindow={catalog.privateWindow}
+        leave={() => { if (!leaving) void leave(); }} mobile={window.innerWidth < 640} />
+      {!error && <span className="workspace-loading" role="status" aria-label={localText('library:loading')} />}
+    </div> : snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={() => void leave()}
       panelHeader={records && panel && <RecordTools title={panel.title} actions={panelActions ?? []} run={run} />}
       panelBody={panelBody} error={error} suspended={suspended} viewport={viewport}
       pageTools={owner.current?.pageTools} invokeTool={owner.current?.pageTool} privateWindow={catalog.privateWindow}

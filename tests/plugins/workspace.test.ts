@@ -438,6 +438,30 @@ test('one new tab is always available without starting a renderer or overwriting
   await session.dispose();
 });
 
+test('new tab controls stay stable under panels and history deletion can be undone only in its profile', async () => {
+  const { session } = await packaged(environment().transport);
+  await session.executeAction('go', { address: 'example.org/one' });
+  const visits = (await session.getSnapshot()).history;
+  assert.ok(visits.length);
+  const page = await session.executeAction('panel', { name: 'new' });
+  const overlay = await session.executeAction('panel', { name: 'bookmarks' });
+  assert.deepEqual(overlay.controls?.chrome?.startPage, page.controls?.chrome?.startPage);
+  assert.equal(overlay.controls?.primary?.key, page.controls?.primary?.key);
+  await session.executeAction('panel');
+  const deleted = await session.executeAction('removeVisit', { id: visits[0]!.id, suggestion: true });
+  assert.equal(deleted.history.length, 0);
+  const undo = deleted.controls!.chrome!.historyUndo!.action;
+  assert.deepEqual((await session.executeAction(undo.id, undo.payload)).history, visits);
+  const again = await session.executeAction('removeVisit', { id: visits[0]!.id });
+  const stale = again.controls!.chrome!.historyUndo!.action;
+  await session.executeAction('clearVisits');
+  assert.equal((await session.executeAction(stale.id, stale.payload)).history.length, 0);
+  const closed = await session.executeAction('close', { tabId: page.activeTabId });
+  const forget = closed.controls!.chrome!.recentlyClosed!.items[0]!.remove!;
+  assert.equal((await session.executeAction(forget.id, forget.payload)).controls?.chrome?.recentlyClosed, undefined);
+  await session.dispose();
+});
+
 test('recently closed tabs support selective and lazy bulk restore including the singleton Settings tab', async () => {
   const { transport, pages } = environment();
   const { session } = await packaged(transport);
@@ -775,7 +799,15 @@ test('the packaged workspace installs, pauses and revokes scripts within one pro
   assert.match(String(commands.filter(item => item.operation === 'open').at(-1)?.initialization), /window.marker = 1/);
   const entry = installed.controls?.panel?.rows[0]!;
   assert.equal(entry.title, 'Page marker');
-  const view = await session.executeAction('panel');
+  const enabled = await session.executeAction('panel');
+  const one = enabled.controls!.chrome!.scriptMenu!.items[0]!;
+  assert.equal(one.pressed, true);
+  const pausedScript = await session.executeAction(one.id, one.payload);
+  const off = pausedScript.controls!.chrome!.scriptMenu!.items[0]!;
+  assert.equal(off.pressed, false);
+  assert.equal(off.label, 'Page marker');
+  await assert.rejects(session.executeAction(one.id, one.payload));
+  const view = await session.executeAction(off.id, off.payload);
   const toggle = view.controls!.leading!.find(item => item.id === 'toggleScripts')!;
   await assert.rejects(session.executeAction(toggle.id, { ...toggle.payload, site: 'other.org' }), /Site changed/);
   const paused = await session.executeAction(toggle.id, toggle.payload);

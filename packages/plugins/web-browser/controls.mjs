@@ -25,7 +25,7 @@ export function controls(state, ui) {
   const tabState = item => item.crashed ? tr('unresponsive') : item.sleeping ? tr('sleeping') : item.loading ? tr('loading') : undefined;
   const profile = profiles.find(item => item.profileId === activeProfileId);
   const panel = ui.panel || (!tab ? 'new' : undefined);
-  const blank = panel === 'new';
+  const blank = !tab && activeTabId !== ui.settingsId || panel === 'new';
   const site = tab && new URL(tab.url).hostname;
   const saved = bookmarks.find(row => row.url === tab?.url);
   const meta = new URL(tab?.url ?? 'about:blank');
@@ -46,8 +46,17 @@ export function controls(state, ui) {
   const profileTitle = label => profile.builtInDefault ? label : label + ' · ' + profileName(profile);
   const profileAction = ui.privateWindow ? button('exitPrivate', tr('exitPrivate'), { profileId: activeProfileId }, { icon: 'incognito' }) :
     { ...section('profiles', profileTitle(tr('profiles'))), icon: profile.ephemeral ? 'incognito' : 'user' };
-  const scriptToggle = tab && ui.scripts?.some(item => item.enabled) && button('toggleScripts', tab.scriptsPaused ? tr('resumeScripts') : tr('pauseScripts'),
-    { tabId: tab.tabId, site }, { icon: 'script', input: 'switch', pressed: !tab.scriptsPaused, badge: scriptCount });
+  const scriptToggle = tab && ui.matchingScripts?.length ? button('pageScripts', tr('pageScripts'), {},
+    { icon: 'script', badge: scriptCount || undefined }) : undefined;
+  const scriptMenu = scriptToggle && {
+    title: site,
+    master: button('toggleScripts', tr('allowSiteScripts'), { tabId: tab.tabId, site },
+      { input: 'switch', pressed: !tab.scriptsPaused, icon: 'script' }),
+    items: ui.matchingScripts.map(({ id, name, enabled }) => button('togglePageScript', name,
+      { profileId: activeProfileId, tabId: tab.tabId, site, id, enabled: !enabled },
+      { input: 'switch', pressed: enabled, disabled: tab.scriptsPaused })),
+    manage: { ...section('scripts', tr('manageScripts')), icon: 'settings' },
+  };
   const filterToggle = tab && !!ui.filters?.count && button('toggleFilter', tr('blockSiteAds'),
     { tabId: tab.tabId, site }, { icon: tab.adblockPaused ? 'shield-off' : 'shield', input: 'switch', pressed: !tab.adblockPaused });
   const find = tab && !tab.crashed ? button('find', tr('findInPage'), {}, { icon: 'find', pressed: ui.finding, shortcut: 'Ctrl+F' }) : undefined;
@@ -76,6 +85,7 @@ export function controls(state, ui) {
       const site = url !== 'about:blank' ? new URL(url).host : undefined;
       const label = settings ? tr('settings') : !site ? tr('newTab') : item.title || site;
       return { key: tabId, site: site === label ? undefined : site,
+        remove: button('forgetClosed', tr('removeFromList'), { profileId: activeProfileId, tabId, closedAt }),
         restore: button('reopen', label, { profileId: activeProfileId, tabId, closedAt },
           { icon: settings ? 'settings' : site ? 'globe' : 'plus' }) };
     }),
@@ -96,6 +106,14 @@ export function controls(state, ui) {
   const settings = button('settings', tr('settings'), {}, { icon: 'settings', shortcut: 'Ctrl+,' });
   const preferences = browserPreferences(ui, tr, activeProfileId, engines, [...manage, profileAction, downloadsAction]);
   const bookmarksAction = { ...section('bookmarks', tr('bookmarks')), icon: 'bookmark', shortcut: 'Ctrl+Shift+O' };
+  const startPage = blank ? {
+    title: profile.ephemeral ? tr('privateTab') : tr('newTab'),
+    shortcuts: ui.preferences.shortcuts ? [
+      { ...section('bookmarks', tr('bookmarks')), icon: 'bookmark' },
+      { ...section('history', tr('history')), icon: 'history' },
+      { ...section('downloads', tr('downloads')), icon: 'download' },
+    ] : [],
+  } : undefined;
   const chrome = {
     mode: 'browser', title: tr('browser'), contentMode: tab?.contentMode || 'auto', savingPower: ui.performance?.saving,
     preferences: { ...preferences, bookmarks: bookmarksAction },
@@ -122,8 +140,11 @@ export function controls(state, ui) {
       status: item.crashed ? 'crashed' : item.sleeping ? 'sleeping' : item.loading ? 'loading' : item.tabId === activeTabId ? 'active' : 'ready',
       select: button('select', item.crashed ? tr('restore') : tr('view'), { tabId: item.tabId }, { pressed: item.tabId === activeTabId }),
       close: button('close', tr('closeTab'), { tabId: item.tabId }, { icon: 'close', disabled: !profile.ephemeral && !tab && !ui.settingsId && tabs.length === 1 }) })),
-    find, bookmark, siteActions, profile: ui.privateWindow ? undefined : profile.builtInDefault ? profileAction : { ...profileAction, label: profileName(profile) },
-    newTab, reopenTab, recentlyClosed, back: backAction,
+    find, bookmark, siteActions, scriptMenu, profile: ui.privateWindow ? undefined : profile.builtInDefault ? profileAction : { ...profileAction, label: profileName(profile) },
+    newTab, reopenTab, recentlyClosed, back: backAction, startPage,
+    linkMenu: { background: tr('openBackground'), copy: tr('copyAddress'), edit: tr('editBookmark'),
+      bookmark: tr('bookmark'), remove: tr('remove'), removeHistory: tr('removeHistory'), delete: tr('delete') },
+    historyUndo: ui.undoToken ? { message: tr('historyRemoved'), action: button('undoVisits', tr('undo'), { token: ui.undoToken }) } : undefined,
     mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: !!tab.video.spatial, action: shader },
     activeSheet: ({ context: 'context-menu', filters: 'shields', edit: 'bookmark-editor', scriptEditor: 'script-editor' })[panel] ?? panel,
     findBar: tab && { open: ui.finding, query: ui.findText, result: tab.matches?.query === ui.findText ? tab.matches : undefined,
@@ -176,10 +197,8 @@ export function controls(state, ui) {
       title = tr('settings');
       break;
     case 'new':
-      title = profile.ephemeral ? tr('privateTab') : tr('newTab');
-      if (ui.preferences.shortcuts) actions.push({ ...section('bookmarks', tr('bookmarks')), icon: 'bookmark' },
-        { ...section('history', tr('history')), icon: 'history' },
-        { ...section('downloads', tr('downloads')), icon: 'download' });
+      title = startPage.title;
+      actions.push(...startPage.shortcuts);
       if (ui.preferences.newTabBookmarks) for (const row of bookmarks.slice(0, 10)) rows.push({ key: row.id, title: row.title, detail: row.url, actions: [open(row.url)] });
       empty = tr('searchHint', { engine: ui.search });
       break;

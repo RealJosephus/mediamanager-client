@@ -1,4 +1,9 @@
 {
+  "undo": "撤销",
+  "historyRemoved": "已从历史记录中删除",
+  "removeHistory": "从历史记录中删除",
+  "allowSiteScripts": "在本站运行脚本",
+  "manageScripts": "管理脚本",
   "settings": "设置",
   "general": "常规",
   "bookmarksBar": "书签栏",

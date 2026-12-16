@@ -3040,8 +3040,12 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await page.locator('.space-start h1 svg, .address-options').count(), 0);
   const engine = name => button('Search engine ' + name);
   const newTabEngine = engine('DuckDuckGo');
+  const shortcutPosition = await page.locator('.address-shortcuts').boundingBox();
   await button('Bookmarks').click();
   const transfer = page.locator('.bookmark-transfer');
+  await transfer.waitFor();
+  assert.deepEqual(await page.locator('.address-shortcuts').boundingBox(), shortcutPosition);
+  assert.equal(await page.locator('.space-start .address-back').count(), 0);
   const upload = buffer => transfer.locator('input').setInputFiles({ name: 'browser.html', mimeType: 'text/html', buffer });
   await upload(Buffer.from(`<!DOCTYPE NETSCAPE-Bookmark-file-1>
     <H1>Bookmarks</H1><DL><p>
@@ -3085,6 +3089,15 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.deepEqual(await transfer.locator('dd').allTextContents(), ['0', '0', '2']);
   await page.keyboard.press('Escape');
   await transfer.waitFor({ state: 'detached' });
+  const matchMenu = page.locator('.address-result .record-more').first();
+  assert.ok(await matchMenu.evaluate(button => {
+    const b = button.getBoundingClientRect(), icon = button.querySelector('svg').getBoundingClientRect();
+    return Math.abs(b.left + b.width / 2 - icon.left - icon.width / 2) < 1 &&
+      Math.abs(b.top + b.height / 2 - icon.top - icon.height / 2) < 1;
+  }));
+  await page.locator('.address-result [role=option]').first().click({ button: 'right' });
+  await page.locator('.record-actions').getByRole('button', { name: 'Copy address' }).waitFor();
+  await page.keyboard.press('Escape');
   await newTabEngine.locator('img').evaluate(image => image.decode());
   assert.ok(await newTabEngine.evaluate(button => !!button.closest('.address-field')?.querySelector('input')));
   await address.fill('live concert');

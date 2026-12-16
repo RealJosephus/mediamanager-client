@@ -142,6 +142,11 @@ export function NativePlayerApp() {
   const entries = useMemo(() => workspacePlugins.map(item => ({ ...item, name: pluginLabel(item.manifest) })), [workspacePlugins, t]);
   const [workspace, setWorkspace] = useState<{ id: string; initialMedia?: string }>();
   const [workspacesReady, ready] = useState(false);
+  useEffect(() => {
+    if (import.meta.env.PROD || !workspacesReady || catalog?.privateWindow) return;
+    if (workspace) sessionStorage.setItem('dev.workspace', workspace.id);
+    else sessionStorage.removeItem('dev.workspace');
+  }, [workspacesReady, workspace, catalog]);
   function openWorkspace(id: string, initialMedia?: string) { setWorkspace({ id, initialMedia }); }
   const [download, setDownload] = useState<{ resume(): Promise<void> }>();
   const [reading, setReading] = useState<File | DownloadBook>();
@@ -159,6 +164,12 @@ export function NativePlayerApp() {
           const id = result.browser();
           if (id) setWorkspace({ id });
           else void result.closePrivateWindow();
+        } else if (!import.meta.env.PROD) {
+          const id = sessionStorage.getItem('dev.workspace');
+          if (id && result.list().some(item => item.enabled && item.id === id)) {
+            setLibraryOpen(false);
+            setWorkspace({ id });
+          }
         }
       }
     }, () => { if (active) setError(localText('workspace:openFailed')); }).finally(() => { if (active) ready(true); });

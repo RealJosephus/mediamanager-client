@@ -1,4 +1,9 @@
 {
+  "undo": "元に戻す",
+  "historyRemoved": "履歴から削除しました",
+  "removeHistory": "履歴から削除",
+  "allowSiteScripts": "このサイトでスクリプトを実行",
+  "manageScripts": "スクリプトを管理",
   "settings": "設定",
   "general": "一般",
   "bookmarksBar": "ブックマークバー",

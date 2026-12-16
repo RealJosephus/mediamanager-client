@@ -60,13 +60,13 @@
 }
 .workspace .browser-tabs > div:hover { background: var(--mm-surface-2); color: var(--mm-ink); }
 .browser-tabs [data-state=crashed][data-selected=false] [role=tab] svg { color: var(--mm-status-err-fg); }
-.browser-tabs .tab-loading {
+.browser-tabs .tab-loading, .workspace-loading {
   width: 14px; height: 14px; flex: none; margin-inline-end: 8px; border-radius: 50%;
   border: 1.5px solid currentColor; border-inline-end-color: transparent;
 }
 @keyframes tab-loading { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: no-preference) {
-  :where(html:not([data-reduced-motion])) .browser-tabs .tab-loading { animation: tab-loading .8s linear infinite; }
+  :where(html:not([data-reduced-motion])) :is(.browser-tabs .tab-loading, .workspace-loading) { animation: tab-loading .8s linear infinite; }
 }
 .workspace .browser-tabs > [data-selected=true] { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); font-weight: 600; }
 .workspace .browser-tabs [data-selected=true] button { color: inherit; }
@@ -92,7 +92,7 @@
 .workspace .space-grid .recent-split { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; }
 .workspace .space-grid .recent-split > button:last-child { min-width: 46px; gap: 4px; justify-content: center; font-variant-numeric: tabular-nums; color: var(--mm-ink-secondary); }
 .recent-split > button:last-child::before { content: ''; position: absolute; inset-block: 22%; inset-inline-start: 0; width: 1px; background: var(--mm-hairline); }
-.workspace .space-grid.recent-tabs button { padding-block: 8px; flex-wrap: nowrap; gap: 12px; }
+.workspace .space-grid.recent-tabs .recent-restore { padding-block: 8px; flex-wrap: nowrap; gap: 12px; }
 .recent-tabs span { display: block; min-width: 0; }
 .recent-tabs bdi { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .recent-tabs small { font-size: 12px; display: block; font-weight: 400; color: var(--mm-ink-secondary); margin-top: 2px; }
@@ -181,9 +181,9 @@
 .workspace .address-editor :is(.choice-trigger, .address-clear, .address-back):enabled:is(:focus-visible, [data-gamepad] :focus) {
   color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); outline: 2px solid transparent; outline-offset: -2px;
 }
-.workspace .address-matches button > span { min-width: 0; }
-.workspace .address-editor .address-matches button { border-radius: var(--control-radius); padding: 9px 12px; text-align: start; }
-.workspace .address-editor .address-matches button:is([aria-selected=true], :focus-visible, [data-gamepad] :focus) {
+.workspace .address-matches [role=option] > span { min-width: 0; }
+.workspace .address-editor .address-matches [role=option] { border-radius: var(--control-radius); padding: 9px 12px; text-align: start; }
+.workspace .address-editor .address-matches [role=option]:is([aria-selected=true], :focus-visible, [data-gamepad] :focus) {
   color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); outline: 2px solid transparent; outline-offset: -2px;
 }
 .address-matches button:is([aria-selected=true], :focus-visible, [data-gamepad] :focus) small { color: inherit; }
@@ -196,7 +196,7 @@
   .workspace .space-find button { width: 44px; height: 44px; }
 }
 .workspace .address-matches { margin-block-start: var(--panel-padding); }
-.workspace .address-matches button {
+.workspace .address-matches [role=option] {
   display: flex; align-items: center; justify-content: start; text-align: start; gap: 14px;
   width: 100%; background: transparent; padding: 12px 4px; font-size: 15px;
 }
@@ -228,7 +228,7 @@
 .workspace .address-editor.inline .address-suggestions { position: absolute; inset: calc(100% + 8px) 0 auto; padding: 14px;
   background: var(--mm-surface-modal); border: 1px solid var(--mm-hairline); border-radius: 16px; box-shadow: var(--mm-shadow-elevated); overflow: auto; overscroll-behavior: contain; }
 .workspace .address-suggestions button { width: auto; gap: 8px; padding-inline: 10px; }
-.workspace .address-suggestions .address-matches button { width: 100%; justify-content: flex-start; }
+.workspace .address-suggestions .address-matches button[role=option] { width: 100%; justify-content: flex-start; }
 .workspace .space-sheet > header {
   flex: none; flex-wrap: nowrap; justify-content: flex-start; min-height: var(--menu-heading-height); padding: var(--mm-space-xs) var(--menu-inset);
   touch-action: none; user-select: none;
@@ -392,7 +392,7 @@
 .workspace .space-sheet[data-address-editor] .address-field { background: var(--mm-surface-3); }
 .workspace .space-sheet[data-address-editor] .address-matches { margin: 10px 0; }
 .workspace .space-sheet[data-address-editor] .address-matches h3 { margin: 0 12px 4px; }
-.workspace .space-sheet[data-address-editor] .address-matches button { gap: 10px; }
+.workspace .space-sheet[data-address-editor] .address-matches [role=option] { gap: 10px; }
 .workspace .space-sheet[data-address-editor] .address-back { margin-inline-start: -4px; }
 
 .space-shaders { display: grid; gap: 16px; }

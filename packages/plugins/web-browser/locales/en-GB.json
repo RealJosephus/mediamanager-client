@@ -1,4 +1,9 @@
 {
+  "undo": "Undo",
+  "historyRemoved": "Removed from history",
+  "removeHistory": "Remove from history",
+  "allowSiteScripts": "Run scripts on this site",
+  "manageScripts": "Manage scripts",
   "settings": "Settings",
   "general": "General",
   "bookmarksBar": "Bookmarks bar",

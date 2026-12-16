@@ -52,6 +52,7 @@ export async function openWorkspace(_values, context) {
   let profiles = await engine.listProfiles();
   let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '', finding = false, findText = '';
   let tabs = [], closedTabs = [], bookmarks = [], history = [], downloads = [], search = defaultEngine();
+  let removed;
   let sites = [], cleared = false;
   let contextMenu, bookmarkTarget, bookmarkList;
   let permissions = [];
@@ -164,6 +165,7 @@ export async function openWorkspace(_values, context) {
     bookmarks = Array.isArray(items) ? items : items.items;
     bookmarkFolders = Array.isArray(items) ? [] : items.folders;
     history = visits;
+    removed = undefined;
     downloads = files;
     closedTabs = Array.isArray(session.closedTabs) ? session.closedTabs.slice(0, 20) : [];
     tabs = (fresh ? [] : session.tabs ?? []).map(t => ({ ...t, profileId, loading: false, canGoBack: false, canGoForward: false,
@@ -560,6 +562,16 @@ export async function openWorkspace(_values, context) {
         await restartRenderers();
         show('scripts');
         break;
+      case 'togglePageScript': {
+        const script = scripts?.find(item => item.id === data.id);
+        if (!script || panel || !tab || data.profileId !== activeProfileId || data.tabId !== tab.tabId ||
+            data.site !== new URL(tab.url).hostname || !tab.matchingScriptIds?.includes(data.id) ||
+            tab.scriptsPaused || data.enabled !== !script.enabled) throw workspaceMessage(tr('scriptsChanged'));
+        await engine.setUserscriptEnabled(activeProfileId, script.id, data.enabled);
+        scripts = await engine.listUserscripts(activeProfileId);
+        await restartRenderers();
+        break;
+      }
       case 'toggleScripts':
         if (!scripts || !tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname) throw workspaceMessage(tr('siteChanged'));
         Object.assign(tab, await engine.setDomainShields(tab.tabId, { scriptsPaused: !tab.scriptsPaused }));
@@ -634,6 +646,11 @@ export async function openWorkspace(_values, context) {
       case 'select': return activate(tabs.find(t => t.tabId === data.tabId));
       case 'close': return close(data.tabId);
       case 'reopen': return reopen(data);
+      case 'forgetClosed':
+        if (data.profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
+        closedTabs = closedTabs.filter(item => item.tabId !== data.tabId || item.closedAt !== data.closedAt);
+        await save();
+        break;
       case 'reopenAll': return reopen(data, true);
       case 'back': return move(tab, -1);
       case 'forward': return move(tab, 1);
@@ -755,10 +772,25 @@ export async function openWorkspace(_values, context) {
         if (folder && !bookmarks.some(row => row.folder === folder)) folder = '';
         break;
       }
-      case 'removeVisit':
-        history = history.filter(item => item.id !== data.id);
-        await write('history', history);
+      case 'removeVisit': {
+        const row = history.find(item => item.id === data.id);
+        if (!row) break;
+        const dropped = history.filter(item => data.suggestion ? item.url === row.url : item.id === row.id);
+        const next = history.filter(item => !dropped.includes(item));
+        await write('history', next);
+        history = next;
+        const now = Date.now();
+        removed = { token: id(), until: now + 6500, rows: [...(removed?.until > now ? removed.rows : []), ...dropped] };
         break;
+      }
+      case 'undoVisits': {
+        if (!removed || removed.token !== data.token || removed.until <= Date.now()) break;
+        const next = [...history, ...removed.rows].sort((a, b) => b.visitedAt - a.visitedAt);
+        await write('history', next);
+        history = next;
+        removed = undefined;
+        break;
+      }
       case 'forgetDownload': {
         const item = downloads.find(row => row.id === data.id);
         if (!item || item.status === 'downloading') throw workspaceMessage(tr('downloadUnavailable'));
@@ -776,6 +808,7 @@ export async function openWorkspace(_values, context) {
         break;
       }
       case 'clearVisits': {
+        removed = undefined;
         const since = data.hours ? Date.now() - data.hours * 3600000 : 0;
         history = history.filter(item => item.visitedAt < since || (data.site && new URL(item.url).hostname !== data.site));
         closedTabs = closedTabs.filter(item => item.closedAt < since || (data.site &&
@@ -821,13 +854,15 @@ export async function openWorkspace(_values, context) {
   }
 
   function snapshot() {
+    if (removed && removed.until <= Date.now()) removed = undefined;
     const state = { activeProfileId, profiles, activeTabId, bookmarks, bookmarkFolders, history, downloads, searchQuery: query,
       tabs: tabs.map(t => ({ tabId: t.tabId, parentTabId: t.parentTabId, profileId: t.profileId, url: t.url, title: t.title,
         loading: t.loading, contentMode: t.contentMode ?? contentMode(t.url), sleeping: t.url !== 'about:blank' && !live.has(t.tabId), matches: t.matches, activeScriptCount: t.activeScriptCount,
         canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, certificateWarning: t.certificateWarning,
         crashed: t.crashed, video: t.video })) };
-    return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, closedTabs,
+    return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, closedTabs, undoToken: removed?.token,
+      matchingScripts: scripts?.filter(item => current()?.matchingScriptIds?.includes(item.id)),
       preferences, languages, userAgents: engine.userAgents, settingsId: tabs.find(item => item.settings)?.tabId,
       performance, keepActive, hasWebPages: tabs.some(item => item.url !== 'about:blank'),
       ephemeral: profiles.find(item => item.profileId === activeProfileId)?.ephemeral,

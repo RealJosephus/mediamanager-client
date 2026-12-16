@@ -1,4 +1,9 @@
 {
+  "undo": "復原",
+  "historyRemoved": "已從瀏覽紀錄中移除",
+  "removeHistory": "從瀏覽紀錄中移除",
+  "allowSiteScripts": "在此網站執行指令碼",
+  "manageScripts": "管理指令碼",
   "settings": "設定",
   "general": "一般",
   "bookmarksBar": "書籤列",

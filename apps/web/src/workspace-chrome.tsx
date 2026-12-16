@@ -8,6 +8,7 @@ import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { ChoiceMenu, observeScrollEdges } from './selection-controls';
 import { BrowserSettings } from './browser-settings';
+import { HistoryUndo, linkActions, RecordMenu } from './browser-records';
 import { PageScreenshot } from './page-screenshot';
 import type { ActiveWorkspace } from './native-workspace';
 import { Modal, useModal } from './modal';
@@ -140,7 +141,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
   const [folder, selectFolder] = useState(''), [busy, setBusy] = useState(false);
   const query = value.trim().toLocaleLowerCase();
   const prefs = chrome.preferences;
-  const start = chrome.activeSheet === 'new' && !query;
+  const start = !!chrome.startPage && !query;
   const suggest = prefs?.suggestions !== false && (!query || value !== meta?.fullUrl);
   const showBookmarks = start ? prefs?.newTabBookmarks !== false : suggest;
   const showHistory = start ? prefs?.newTabHistory !== false : suggest;
@@ -157,7 +158,16 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
   const results = [...bookmarks, ...history];
   const active = highlight === undefined ? -1 : results.findIndex(row => row.id === highlight);
   const label = meta ? localText('workspace:address') : field.label;
-  const shortcuts = chrome.activeSheet === 'new' && !query ? snapshot.controls?.panel?.actions.filter(item => item.icon) : undefined;
+  const shortcuts = start ? chrome.startPage?.shortcuts : undefined;
+  const previous = useRef<{ id: string; index: number }>(undefined);
+  useLayoutEffect(() => {
+    const saved = previous.current;
+    if (!saved || results.some(row => row.id === saved.id)) return;
+    previous.current = undefined;
+    if (document.activeElement !== document.body) return;
+    const next = document.getElementById(list + '-' + Math.min(saved.index, results.length - 1));
+    (next ?? input.current)?.focus({ preventScroll: true });
+  }, [list, results]);
   useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, []);
   useLayoutEffect(() => {
     if (active >= 0) document.getElementById(list + '-' + active)?.scrollIntoView({ block: 'nearest' });
@@ -191,7 +201,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
       event.preventDefault();
       void submit(results[active]?.url ?? String(new FormData(event.currentTarget).get(field.name) ?? ''));
     }} autoComplete="off">
-      {chrome.activeSheet !== 'new' && !inline && <button className="address-back" type="button" onClick={done}
+      {!chrome.startPage && !inline && <button className="address-back" type="button" onClick={done}
         aria-label={localText('library:guideBack')}><Icon name="back" /></button>}
       <div className="address-field">
       {meta?.engines.length ? <ChoiceMenu className="address-engine" hideLabel iconOnly label={localText('workspace:engine')}
@@ -204,7 +214,18 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
         aria-controls={results.length ? list : undefined} aria-autocomplete="list"
         aria-activedescendant={active >= 0 ? list + '-' + active : undefined}
         onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+          if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+          if (event.shiftKey) {
+            const visit = history[active - bookmarks.length];
+            if (event.key === 'Delete' && visit) {
+              event.preventDefault(); event.stopPropagation();
+              if (!event.repeat) {
+                setHighlight(results[active + 1]?.id ?? results[active - 1]?.id);
+                void run({ id: 'removeVisit', label: chrome.linkMenu?.removeHistory ?? label, payload: { id: visit.id, suggestion: true } });
+              }
+            }
+            return;
+          }
           if (event.key === 'Escape' && active >= 0) {
             event.preventDefault(); event.stopPropagation(); setHighlight(undefined);
           }
@@ -233,13 +254,29 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
     {!!results.length && <div role="listbox" id={list} aria-label={label}>
     {([[localText('workspace:bookmarks'), bookmarks, 'bookmark'], [localText('workspace:history'), history, 'history']] as const).map(([title, items, icon]) =>
       items.length ? <div key={title} role="group" aria-label={title} className="address-matches"><h3>{title}</h3>
-        {items.map((row, i) => <button key={row.id} id={list + '-' + (icon === 'bookmark' ? i : bookmarks.length + i)}
-          role="option" aria-selected={highlight === row.id} type="button" onClick={() => { replace(row.url); void submit(row.url); }}>
-          <Icon name={icon} /><span><bdi>{row.title}</bdi><small dir="ltr">{row.url}</small></span>
-        </button>)}
+        {items.map((row, i) => {
+          const index = icon === 'bookmark' ? i : bookmarks.length + i;
+          const actions = linkActions(snapshot, row.url, icon === 'bookmark' ? row.id : undefined, icon === 'history' ? row.id : undefined);
+          const background = actions.find(item => item.id === 'background');
+          return <RecordMenu key={row.id} className="address-result" name={row.title} actions={actions} run={run}
+            swipe={icon === 'history' ? chrome.linkMenu?.delete : undefined}
+            onFocus={() => { previous.current = { id: row.id, index }; }}>
+            <button id={list + '-' + index} title={row.title + '\n' + row.url}
+              role="option" aria-selected={highlight === row.id} type="button"
+              onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
+              onAuxClick={event => { if (event.button === 1 && background) { event.preventDefault(); void run(background); } }}
+              onClick={event => {
+                if ((event.ctrlKey || event.metaKey) && background) { void run(background); return; }
+                replace(row.url); void submit(row.url);
+              }}>
+              <Icon name={icon} /><span><bdi>{row.title}</bdi><small dir="ltr">{row.url}</small></span>
+            </button>
+          </RecordMenu>;
+        })}
       </div> : null)}
     </div>}
     </div>}
+    {(!chrome.activeSheet || chrome.activeSheet === 'new') && <HistoryUndo snapshot={snapshot} run={run} />}
   </div>;
 }
 
@@ -294,6 +331,18 @@ function FindBar({ chrome, form, run }: { chrome: WorkspaceChrome; form: Workspa
   </form>;
 }
 
+export function WorkspaceHome({ title, mobile, leave, privateWindow, children }: {
+  title: string; mobile: boolean; leave(): void; privateWindow?: boolean; children?: ReactNode;
+}) {
+  const label = localText(privateWindow ? 'workspace:closePrivate' : 'workspace:returnHome');
+  const home = <button className="space-home" type="button" aria-label={label}
+    title={label} onClick={leave}>{privateWindow ? <Icon name="close" /> : <FolioSymbol size={20} />}</button>;
+  return mobile ? home : <div className="space-home--capsule mm-brand-capsule">
+    {home}<span className="mm-brand-capsule-sep" aria-hidden="true" />
+    {children || <span className="space-home-scope"><bdi>{title}</bdi></span>}
+  </div>;
+}
+
 export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, panelHeader, error, suspended, openShader, viewport, videoSettings,
   pageTools, invokeTool, privateWindow }: {
   pageTools?: ActiveWorkspace['pageTools']; invokeTool?: ActiveWorkspace['pageTool']; privateWindow?: boolean;
@@ -302,7 +351,17 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   suspended: boolean; openShader(): void; viewport: RefObject<HTMLDivElement | null>; videoSettings?: ReactNode;
 }) {
   const ui = snapshot.controls!, meta = chrome.omnibox;
-  const [overlay, show] = useState<'more' | 'address' | 'recent' | 'recentMore'>();
+  const [overlay, show] = useState<'more' | 'address' | 'recent' | 'recentMore' | 'scripts' | 'scriptsMore'>();
+  const scriptTrigger = useRef<HTMLButtonElement>(null);
+  const switchingScripts = useRef<string>(undefined);
+  const scriptOpen = overlay === 'scripts' || overlay === 'scriptsMore';
+  const toggleScript: Execute = item => {
+    switchingScripts.current = chrome.scriptMenu?.title;
+    return run(item);
+  };
+  useLayoutEffect(() => {
+    if (scriptOpen && !chrome.scriptMenu) show(undefined);
+  }, [scriptOpen, chrome.scriptMenu]);
   const reopenButton = useRef<HTMLButtonElement>(null);
   const recent = chrome.recentlyClosed;
   const recentOpen = overlay === 'recent' || overlay === 'recentMore';
@@ -360,7 +419,11 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
   }, [inline]);
-  useLayoutEffect(() => { setInline(false); show(undefined); }, [snapshot.activeTabId, snapshot.activeProfileId]);
+  useLayoutEffect(() => {
+    setInline(false);
+    if (!scriptOpen || !switchingScripts.current || switchingScripts.current !== chrome.scriptMenu?.title) show(undefined);
+    switchingScripts.current = undefined;
+  }, [snapshot.activeTabId, snapshot.activeProfileId]);
   useLayoutEffect(() => {
     const list = tabList.current;
     if (!list) return;
@@ -386,6 +449,10 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   }, []);
   const closePanel = () => { if (chrome.back) void run(chrome.back); else leave(); };
   const action: Execute = (item, data) => {
+    if (item.id === 'pageScripts' && chrome.scriptMenu) {
+      show(overlay === 'more' ? 'scriptsMore' : 'scripts');
+      return;
+    }
     stopEditing();
     const tool = tools.includes(item) && pageTools?.find(name => name === item.id);
     if (tool && invokeTool && page) {
@@ -433,15 +500,12 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     chrome.activeSheet === 'profiles' && tabs && chrome.profile ? profileMenu :
     ['profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
   const homeLabel = localText(privateWindow ? 'workspace:closePrivate' : 'workspace:returnHome');
-  const home = <button className="space-home" type="button" aria-label={homeLabel}
-    title={homeLabel} onClick={leave}>{privateWindow ? <Icon name="close" /> : <FolioSymbol size={20} />}</button>;
-  const openHome = mobile ? home : <div className="space-home--capsule mm-brand-capsule">
-    {home}<span className="mm-brand-capsule-sep" aria-hidden="true" />
+  const openHome = <WorkspaceHome title={chrome.title} mobile={mobile} privateWindow={privateWindow} leave={leave}>
     {tabs && tabButton ? <button ref={tabMenu} className="space-home-scope" type="button" title={tabButton.label} aria-label={tabButton.label}
       aria-haspopup="dialog" aria-expanded={chrome.activeSheet === 'tabs'} onClick={() => void action(tabButton)}>
       <bdi>{chrome.title}</bdi><Icon name="down" size={14} /></button>
-      : <span className="space-home-scope"><bdi>{chrome.title}</bdi></span>}
-  </div>;
+      : null}
+  </WorkspaceHome>;
   const overflow = <button ref={more} type="button" aria-label={localText('workspace:more')} aria-haspopup="dialog"
     aria-expanded={overlay === 'more'} className="space-more" onClick={() => show('more')}>
     <Icon name="more" />{!tabButton && !!snapshot.tabs.length && isBrowser && <span className="space-badge">{snapshot.tabs.length}</span>}
@@ -635,7 +699,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
           ? meta.fullUrl : meta.displayHost) || localText('workspace:address') : chrome.title}</bdi>
       </button>)}
       {secondary && chrome.bookmark && <Action item={chrome.bookmark} run={action} />}
-      {secondary && chrome.siteActions?.map(item => <Action key={item.id} item={item} run={action} />)}
+      {secondary && chrome.siteActions?.map(item => <Action key={item.id} item={item} run={action}
+        trigger={item.id === 'pageScripts' ? scriptTrigger : undefined} expanded={item.id === 'pageScripts' ? overlay === 'scripts' : undefined} />)}
       {profile?.ephemeral && !tabs && <span className="browser-private" title={localText('workspace:privateMode')}>
         <Icon name="incognito" size={18} /><span className="sr-only">{localText('workspace:privateMode')}</span></span>}
       {tabButton && !tabs && <Action item={tabButton} trigger={tabMenu} expanded={chrome.activeSheet === 'tabs'} run={action} />}
@@ -650,12 +715,21 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     </nav>}
     {chrome.findBar?.open && ui.tools && <FindBar chrome={chrome} form={ui.tools} run={run} key={ui.tools.key} />}
     {settings && prefs ? <BrowserSettings preferences={prefs} selected={section} select={selectSection} run={run} videoSettings={videoSettings} /> :
-      start ? <div className="space-start"><h1 className="sr-only">{ui.panel?.title}</h1>{editor}
+      start ? <div className="space-start"><h1 className="sr-only">{chrome.startPage?.title}</h1>{editor}
         {profile?.ephemeral && <p className="private-notice">{localText('workspace:privateNotice')}</p>}</div> :
       recovery ? <div className="space-start recovery"><h2>{ui.panel?.title}</h2>{panelBody}</div> :
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}
     {overlay === 'address' && !start && <Sheet hideHeader title={meta ? localText('workspace:addressSearch') : chrome.title} close={() => show(undefined)}
       suspended={suspended} error={error}>{editor}</Sheet>}
+    {scriptOpen && chrome.scriptMenu && <Sheet title={chrome.scriptMenu.title} suspended={suspended} back={overlay === 'scriptsMore'}
+      anchor={mobile ? undefined : overlay === 'scriptsMore' ? more : scriptTrigger} error={error}
+      close={() => show(overlay === 'scriptsMore' ? 'more' : undefined)}
+      footer={<Action item={chrome.scriptMenu.manage} text run={action} />}>
+      <div className="space-grid"><Action item={chrome.scriptMenu.master} text run={toggleScript} /></div>
+      <section className="space-grid site-script-list">
+        {chrome.scriptMenu.items.map(item => <Action key={String(item.payload?.id)} item={item} text run={toggleScript} />)}
+      </section>
+    </Sheet>}
     {overlay === 'more' && <Sheet title={meta?.displayHost || chrome.title} anchor={mobile ? undefined : more} close={() => show(undefined)} suspended={suspended}
       footer={settingsAction && <Action item={settingsAction} run={action} text />}>
       {chrome.siteActions?.length ? <div className="space-grid space-site-actions">
@@ -685,17 +759,21 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       footer={recent.restoreAll && <Action item={recent.restoreAll} text run={action} />}>
       <div className="space-grid recent-tabs" onKeyDown={event => {
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-        const rows = [...event.currentTarget.querySelectorAll('button')];
+        if ((event.target as Element).closest('.record-actions')) return;
+        const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('.recent-restore')];
         const index = rows.indexOf(event.target as HTMLButtonElement);
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 :
           (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
         event.preventDefault(); rows[next]?.focus();
       }}>
-        {recent.items.map(({ key, restore, site }) => <button key={key} type="button" title={restore.label}
+        {recent.items.map(({ key, restore, site, remove }) => <RecordMenu key={key} className="recent-item"
+          name={restore.label} actions={remove ? [{ ...restore, label: chrome.reopenTab!.label, icon: 'reopen' }, remove] : []}
+          run={item => item === remove ? run(item) : action(item)}>
+          <button type="button" className="recent-restore" title={restore.label}
           onClick={() => void action(restore)}>
           <Icon name={restore.icon && isIconName(restore.icon) ? restore.icon : 'globe'} />
           <span><bdi>{restore.label}</bdi>{site && <small><bdi dir="ltr">{site}</bdi></small>}</span>
-        </button>)}
+        </button></RecordMenu>)}
       </div>
     </Sheet>}
     {manage && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={mobile ? undefined : anchor} back={!anchor || mobile}

@@ -465,6 +465,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         canGoBack: false, canGoForward: false, adblockPaused: paused(profileId, url), scriptsPaused: false };
       const owner = transport.documentScripts && await scripts(profileId);
       view.scriptsPaused = owner?.paused(view.url) ?? false;
+      if (owner) Object.assign(view, owner.matchingScripts(view.url));
       const program = owner?.prepare(tabId);
       await transport.request({ operation: 'open', tabId, profile: { id: profileId, ephemeral: profile.ephemeral },
         url: view.url, siteHosts: policy?.hosts, contentMode: mode, authProbe: policy?.authProbe,
@@ -485,6 +486,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       const view = { ...tab(tabId), url: destination(url), title: '', loading: true, video: undefined };
       view.adblockPaused = paused(view.profileId, view.url);
       view.scriptsPaused = scriptProfiles.get(view.profileId)?.paused(view.url) ?? false;
+      Object.assign(view, scriptProfiles.get(view.profileId)?.matchingScripts(view.url));
       await transport.request({ operation: 'navigate', tabId, url: view.url });
       challenges.delete(tabId);
       view.certificateWarning = warning(view);
@@ -520,7 +522,8 @@ export async function createWebEngine(transport: WebEngineTransport) {
           lastProbe.set(tabId, Date.now() + 3000);
         } else view.authenticated = old.authenticated;
       }
-      view.activeScriptCount = state.crashed || state.loading ? 0 : owner?.activeScriptCount(view.url) ?? 0;
+      Object.assign(view, owner?.matchingScripts(view.url));
+      if (state.crashed || state.loading || !owner) view.activeScriptCount = 0;
       if (state.crashed) owner?.close(tabId);
       if (transport.frames) {
         if (state.crashed || state.loading) {

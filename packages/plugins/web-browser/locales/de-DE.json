@@ -1,4 +1,9 @@
 {
+  "undo": "Rückgängig",
+  "historyRemoved": "Aus dem Verlauf entfernt",
+  "removeHistory": "Aus dem Verlauf entfernen",
+  "allowSiteScripts": "Skripte auf dieser Website ausführen",
+  "manageScripts": "Skripte verwalten",
   "settings": "Einstellungen",
   "general": "Allgemein",
   "bookmarksBar": "Lesezeichenleiste",

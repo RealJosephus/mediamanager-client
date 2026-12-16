@@ -1,4 +1,9 @@
 {
+  "undo": "Annuler",
+  "historyRemoved": "Suppression de l’historique effectuée",
+  "removeHistory": "Supprimer de l’historique",
+  "allowSiteScripts": "Exécuter les scripts sur ce site",
+  "manageScripts": "Gérer les scripts",
   "settings": "Paramètres",
   "general": "Général",
   "bookmarksBar": "Barre de favoris",
