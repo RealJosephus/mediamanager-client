@@ -10,6 +10,7 @@ import { ChoiceMenu, observeScrollEdges } from './selection-controls';
 import { BrowserSettings } from './browser-settings';
 import { HistoryUndo, linkActions, RecordMenu } from './browser-records';
 import { PageScreenshot } from './page-screenshot';
+import { hasWindowCaption, WindowCaption } from './window-caption';
 import type { ActiveWorkspace } from './native-workspace';
 import { Modal, useModal } from './modal';
 import { visibleHeight } from './window-appearance';
@@ -371,7 +372,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const bar = useRef<HTMLDivElement>(null);
   // Change the tab strip and its overflow actions together, including after safe-area changes.
   const [available, setAvailable] = useState(() => window.innerWidth);
-  const desktop = available >= 1024, mobile = available < 640;
+  const windowed = chrome.mode === 'browser' && hasWindowCaption();
+  const desktop = available >= 1024 || windowed, mobile = !windowed && available < 640;
   const tabs = desktop && chrome.tabs;
   const tabList = useRef<HTMLDivElement>(null), more = useRef<HTMLButtonElement>(null);
   const tabMenu = useRef<HTMLButtonElement>(null), profileMenu = useRef<HTMLButtonElement>(null);
@@ -495,7 +497,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const primary = buttons.filter(item => !collapsed.includes(item));
   const homeInBar = !mobile || internal || primary.some(item => item.icon === 'back' && item.disabled && !chrome.back);
   const tabButton = primary.find(item => item.icon === 'tabs');
-  const secondary = desktop;
+  const secondary = desktop && available >= 640;
   const switchingTabs = chrome.activeSheet === 'tabs' && chrome.tabs;
   const settingsAction = chrome.overflowSections.flatMap(group => group.actions).find(item => item.id === 'settings');
   useLayoutEffect(() => {
@@ -504,7 +506,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     }
   }, [chrome.activeSheet, snapshot.activeTabId]);
   const anchor = switchingTabs && tabButton ? tabMenu :
-    chrome.activeSheet === 'profiles' && tabs && chrome.profile ? profileMenu :
+    chrome.activeSheet === 'profiles' && tabs && secondary && chrome.profile ? profileMenu :
     ['profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
   const homeLabel = localText(privateWindow ? 'workspace:closePrivate' : 'workspace:returnHome');
   const openHome = <WorkspaceHome title={chrome.title} mobile={mobile} privateWindow={privateWindow} leave={leave}>
@@ -663,10 +665,11 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
           event.preventDefault(); event.stopPropagation(); show('recent');
         }}
         onClick={() => void action(chrome.reopenTab!)}><Icon name="reopen" size={19} /></button>}
-      <div className="browser-profile">{chrome.profile && <Action item={chrome.profile} trigger={profileMenu}
+      <div className="browser-profile">{secondary && chrome.profile && <Action item={chrome.profile} trigger={profileMenu}
         expanded={!child && chrome.activeSheet === 'profiles'} run={action} text={!!profile && !profile.builtInDefault} />}</div>
       {internal && overflow}
       </div>
+      {!suspended && <WindowCaption />}
     </div>}
     <div ref={bar} className="space-bar" role="toolbar" aria-label={chrome.title} data-mode={chrome.mode}
       data-start={internal || undefined} aria-hidden={internal && !!tabs || undefined} data-loading={!!page?.loading}>
@@ -751,7 +754,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         .map(item => <Action key={item.icon} item={item} run={action} text />)}</div>}
       {chrome.overflowSections.map(group => {
         const items = group.actions.flatMap(item => item.id === chrome.find?.id ? [item, ...tools] : [item]).filter(item => item !== settingsAction && !(isBrowser && item.disabled && !item.disabledReason) &&
-          !(tabs && chrome.profile && item.payload?.name === 'profiles'));
+          !(tabs && secondary && chrome.profile && item.payload?.name === 'profiles'));
         return items.length > 0 && <section key={group.label} aria-label={group.label}>
           <div className="space-grid">{items.map((item, index) => item.id === chrome.reopenTab?.id && recent ?
             <div className="recent-split" key={index}>

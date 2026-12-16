@@ -456,6 +456,20 @@ fn fullscreen(window: WebviewWindow, enabled: bool) -> Result<(), String> {
     window.set_fullscreen(enabled).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn window_caption(window: WebviewWindow, action: String) -> Result<serde_json::Value, String> {
+    if window.label() != "player" {
+        return Err("Player window required".into());
+    }
+    #[cfg(windows)]
+    return platform::caption(&window, &action).map_err(|e| e.to_string());
+    #[cfg(not(windows))]
+    {
+        let _ = action;
+        Ok(serde_json::Value::Null)
+    }
+}
+
 fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
     let mut software = false;
     let mut file = None;
@@ -626,7 +640,8 @@ fn main() {
             set_paused,
             seek,
             stop,
-            fullscreen
+            fullscreen,
+            window_caption
         ])
         .setup(|app| {
             setup(

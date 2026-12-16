@@ -103,6 +103,48 @@ fn place(front: HWND, back: HWND, placement: Option<Placement>) {
     }
 }
 
+// The trusted shell provides the caption only when its tab strip is visible.
+// Keep Windows' system menu labels, sizing border, drag and snap behavior.
+pub(super) fn caption(window: &WebviewWindow, action: &str) -> tauri::Result<serde_json::Value> {
+    let handle = window.hwnd()?.0 as HWND;
+    let maximized = unsafe { IsZoomed(handle) != 0 };
+    match action {
+        "attach" => {
+            let menu = unsafe { GetSystemMenu(handle, 0) };
+            let label = |id, fallback: &str| {
+                let mut buf = [0; 128];
+                let len = unsafe { GetMenuStringW(menu, id, buf.as_mut_ptr(), 128, MF_BYCOMMAND) };
+                let name = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
+                let name = name
+                    .split(['\t', '('])
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .replace('&', "");
+                if name.is_empty() {
+                    fallback.to_owned()
+                } else {
+                    name
+                }
+            };
+            let labels = serde_json::json!({
+                "minimize":label(SC_MINIMIZE, "Minimize"), "maximize":label(SC_MAXIMIZE, "Maximize"),
+                "restore":label(SC_RESTORE, "Restore"), "close":label(SC_CLOSE, "Close"), "maximized":maximized
+            });
+            window.set_decorations(false)?;
+            return Ok(labels);
+        }
+        "detach" => window.set_decorations(true)?,
+        "state" => return Ok(serde_json::Value::Bool(maximized)),
+        "minimize" => window.minimize()?,
+        "maximize" if maximized => window.unmaximize()?,
+        "maximize" => window.maximize()?,
+        "close" => window.close()?,
+        _ => {}
+    }
+    Ok(serde_json::Value::Null)
+}
+
 pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::error::Error>> {
     let front = window.hwnd()?.0 as isize;
     let back = unsafe {
