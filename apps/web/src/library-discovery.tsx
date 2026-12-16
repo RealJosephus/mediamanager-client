@@ -19,11 +19,9 @@ type Actions = { busy: boolean; open(entry: MergedCatalogEntry, button: HTMLButt
 export function DiscoveryCard({ entry, busy, open, rail, sources, showBadge }: Actions & {
   entry: MergedCatalogEntry; rail?: boolean; sources?: SourceName; showBadge?: boolean;
 }) {
-  const t = useMessages(), [broken, fail] = useState<string>();
-  const badge = sources && showBadge ? sourceBadge(entry.playableSources.length ? entry.playableSources : entry.allSources, sources) : undefined;
-  const sub = [entry.year,
-    sources && entry.metadataOnlyFallback && t('library:metadataOnlyBadge')]
-    .filter(Boolean).join(' · ');
+  const [broken, fail] = useState<string>();
+  const badge = sources && showBadge && entry.playableSources.length ? sourceBadge(entry.playableSources, sources) : undefined;
+  const sub = entry.year;
   return <button className={rail ? 'card-link' : 'mm-discovery-card'} disabled={busy} aria-description={badge?.title} onClick={event => open(entry, event.currentTarget)}>
     <span className={rail ? 'card-art' : 'mm-discovery-art'}>
       <MediaImage variant="card" lazy src={entry.posterUrl === broken ? undefined : entry.posterUrl}
@@ -140,8 +138,7 @@ export function DiscoveryDetails({ entry, source, locale, heading, seasonId, sel
       <SeasonHeading series={item} season={season} heading={heading} />
       <DiscoveryEpisodes key={season.id} entry={entry} source={source} spoilerBlur={spoilerBlur} seasonId={season.id} />
     </> : <>
-      <Summary item={item} source={source} locale={locale} heading={heading}
-        context={[entry.cardServerName, t('library:metadataOnlyBadge')].join(' · ')} />
+      <Summary item={item} source={source} locale={locale} heading={heading} />
       {entry.domain === 'series' && !!item.seasons?.length &&
         <Seasons title={item.title} seasons={item.seasons} poster={item.posterUrl} select={select} />}
       <TrailerLinks trailers={item.remoteTrailers} />

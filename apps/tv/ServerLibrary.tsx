@@ -28,7 +28,7 @@ import { preferredTracks } from '@mediamanager/i18n';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import { accessibleMediaSlots, type ConnectionSlot } from '@mediamanager/host-core';
 import { accountChoices } from '@mediamanager/app-state/accounts';
-import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
+import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import { Text } from './LocalizedText';
@@ -315,7 +315,17 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       return;
     }
     setDisablePlugin(undefined);
-    void run(async () => { await hub.setPluginEnabled(plugin.id, !plugin.enabled); return refreshSlots(hub); }, applySlots);
+    void run(async () => { await hub.setPluginEnabled(plugin.id, !(plugin.enabled || plugin.onDemand)); return refreshSlots(hub); }, applySlots);
+  }
+
+  function openDiscovery(plugin: RegisteredSourcePluginInfo) {
+    if (!hub || busy) return;
+    void run(async () => {
+      const catalog = await hub.openDiscoveryCatalog(plugin.id);
+      await hub.selectSlot(catalog.slotId);
+      await hub.writePreference('view_scope', 'single');
+      return refreshSlots(hub);
+    }, saved => { applySlots(saved); setSources(false); });
   }
 
   function applySlots([saved, registered, watch]: Awaited<ReturnType<typeof refreshSlots>>) {
@@ -710,7 +720,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const request = { pluginId: login.id, deviceId: device.current, values: inputs, reauthenticateSlotId: renewing?.slotId,
       serverName: renewing ? undefined : alias.trim() || undefined };
     void run(async () => {
-      const connected = withCode ? await deviceSignIn.connect(hub, request) : await hub.connectSlot(request);
+      const connected = login.directDiscovery ? await hub.openDiscoveryCatalog(login.id, { values: inputs, slotId: renewing?.slotId })
+        : withCode ? await deviceSignIn.connect(hub, request) : await hub.connectSlot(request);
       if (!connected) return;
       if (connected.playable && (!renewing || renewing.selectAfterSignIn)) await hub.selectSlot(connected.slotId);
       if (renewing?.selectAfterSignIn) await hub.writePreference('view_scope', 'single');
@@ -725,7 +736,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const startLogin = (plugin: RegisteredSourcePluginInfo, target?: ProfileRenewal) => {
     setAlias(''); setEditingAlias(undefined);
     setRenewing(target); setError('');
-    setValues({ ...defaultValuesForSchema(plugin.uiSchema), ...target?.address && { address: target.address },
+    setValues({ ...restoreSchemaValues(plugin.uiSchema, target && plugin.discoverySettings?.[target.slotId]), ...target?.address && { address: target.address },
       ...target?.username && { username: target.username }, ...target?.isApiKeyAdmin && { loginMethod: 'api-key' } });
     device.current = target?.deviceId ?? createLibraryDeviceId(); setLogin(plugin);
   };
@@ -891,6 +902,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           <Text className="text-ink text-2xl font-semibold">{t('library:connect')}</Text>
           <Text className="text-secondary text-lg">{t('home:loginHint')}</Text>
           <Action label={t('library:library')} icon="library" primary preferred press={() => { setSettingsTab('sources'); setSources(true); }} />
+          {plugins.filter(plugin => plugin.directDiscovery && (plugin.enabled || plugin.onDemand)).map(plugin =>
+            <Action key={plugin.id} label={t('library:discover') + ' · ' + plugin.name} disabled={busy} press={() => openDiscovery(plugin)} />)}
         </View>}
         <View className="flex-1 rounded-2xl p-6 bg-stage gap-4 border border-[#262628]">
           <Text className="text-ink text-2xl font-semibold">{t(Platform.OS === 'ios' ? 'home:temporary' : 'home:cache')}</Text>
@@ -945,12 +958,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           const next = inputFields[inputFields.findIndex(field => field.id === id) + 1];
           if (next) credentials.current.get(next.id)?.focus(); else signIn();
         }} />}
-      {!renewing && <TextInput accessibilityLabel={t('library:sourceLabel')} placeholder={t('library:sourceLabel')}
+      {!renewing && !login.directDiscovery && <TextInput accessibilityLabel={t('library:sourceLabel')} placeholder={t('library:sourceLabel')}
         className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
         value={alias} editable={!busy} onChangeText={setAlias} onSubmitEditing={() => signIn()} />}
       <View className="flex-row gap-2">
         {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && login.capabilities.includes('deviceSignIn') && <Action primary label={t('library:deviceSignIn')} disabled={busy} press={() => signIn(true)} />}
-        <Action label={t(renewing ? 'home:reconnect' : 'library:signIn')} disabled={busy} press={() => signIn()} />
+        <Action label={t(login.directDiscovery ? 'common:apply' : renewing ? 'home:reconnect' : 'library:signIn')} disabled={busy} press={() => signIn()} />
       </View>
     </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={{ gap: 14, padding: 3 }}>
       <View className="flex-row flex-wrap gap-3 pb-1">
@@ -991,7 +1004,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             {slot.capabilities.includes('profileLock') && (!overview?.unavailable.includes(slot.slotId) || profile.isLocked(slot.slotId)) &&
               <Action label={t(profile.isLocked(slot.slotId) ? 'library:unlockProfile' : profile.enabled(slot.slotId)
                 ? 'library:disableProfileLock' : 'library:enableProfileLock')} disabled={busy} press={() => profile.open(slot)} />}
-            {!profile.isLocked(slot.slotId) && <Action label={t('home:reconnect')} press={() => reauthenticate(slot)} />}
+            {!profile.isLocked(slot.slotId) && <Action label={t(slot.playable || slot.isApiKeyAdmin ? 'home:reconnect' : 'home:settings')} press={() => reauthenticate(slot)} />}
             {index > 0 && <Action label={t('library:moveUp')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, -1); return refreshSlots(hub); }, applySlots)} />}
             {index < slots.length - 1 && <Action label={t('library:moveDown')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, 1); return refreshSlots(hub); }, applySlots)} />}
             {!overview?.unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <Action label={t('home:manage')} press={() => setAdminSlotId(slot.slotId)} />}
@@ -1013,9 +1026,16 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         {slots.filter(slot => !slot.isApiKeyAdmin).length > 1 && <Action label={t('library:allSources')} checked={!scope} press={() => changeScope('')} />}
         <Text className="text-ink text-xl font-semibold">{t('library:addSource')}</Text>
         {!plugins.some(plugin => plugin.enabled) && <Text className="text-secondary text-lg">{t('library:noEnabledPlugins')}</Text>}
-        {plugins.map(plugin => <View key={plugin.id} className="flex-row gap-3">
+        {plugins.filter(plugin => !plugin.directDiscovery).map(plugin => <View key={plugin.id} className="flex-row gap-3">
           <Action label={pluginLabel(plugin)} checked={plugin.enabled} disabled={busy} press={() => togglePlugin(plugin)} />
           {plugin.enabled && <Action label={t('home:connectTo', { name: plugin.name })} press={() => startLogin(plugin)} />}
+        </View>)}
+        {plugins.filter(plugin => plugin.directDiscovery).map(plugin => <View key={plugin.id} className="flex-row gap-3">
+          <Action label={plugin.name} checked={plugin.enabled || !!plugin.onDemand} disabled={busy} press={() => togglePlugin(plugin)} />
+          {(plugin.enabled || plugin.onDemand) && <>
+            <Action label={t('library:discover')} disabled={busy} press={() => openDiscovery(plugin)} />
+            <Action label={t('home:settings')} disabled={busy} press={() => startLogin(plugin, slots.find(slot => slot.pluginId === plugin.id))} />
+          </>}
         </View>)}
         <InstalledPlaybackPlugins />
       </> : settingsTab === 'display' ? <View className="gap-3 rounded-xl bg-stage p-4 border border-[#262628]">

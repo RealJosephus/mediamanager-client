@@ -110,6 +110,7 @@ export function ClientSettingsModal({
   onManageServer,
   onRemoveSlot,
   onTogglePlugin,
+  onConfigureCatalog,
 }: {
   readonly capsule: ScopeCapsuleProps;
   readonly theme: ReturnType<typeof usePreference<'settings_theme'>>;
@@ -142,6 +143,7 @@ export function ClientSettingsModal({
   onManageServer(slotId: string): void;
   onRemoveSlot(slotId: string): void;
   onTogglePlugin(pluginId: string, enabled: boolean): void;
+  onConfigureCatalog(plugin: RegisteredSourcePluginInfo): void;
 }) {
   const t = useMessages();
   const shell = useShellActions();
@@ -307,9 +309,9 @@ export function ClientSettingsModal({
                             {slots.length > 1 && <bdi dir="ltr" className="source-rank mm-source-rank">{sourceRank(index)}</bdi>}
                             <bdi title={slot.reportedServerName}>{slot.serverName}</bdi>
                             {slot.username && <span dir="auto" className="mm-settings-note">· {slot.username}</span>}
-                            {!slot.playable && (
+                            {slot.isApiKeyAdmin && (
                               <span className="source-badge mm-source-badge">
-                                {slot.isApiKeyAdmin ? t('home:admin') : t('library:metadataOnlyBadge')}
+                                {t('home:admin')}
                               </span>
                             )}
                             {hasMultipleSlots && slot.playable && preferredSlotId === slot.slotId && (
@@ -322,7 +324,8 @@ export function ClientSettingsModal({
                               onClick={() => onPreferSlot(slot.slotId)}><Icon name="pin" size={17} />{t('home:setPreferred')}</button>}
                             {!profile.isLocked(slot.slotId) && !unavailable.includes(slot.slotId) &&
                               <button type="button" className="anchored-popover-item" disabled={busy} onClick={() => onReauthenticate(slot)}>
-                                <Icon name="reload" size={17} />{t('home:reconnect')}</button>}
+                                <Icon name={slot.playable || slot.isApiKeyAdmin ? 'reload' : 'settings'} size={17} />
+                                {t(slot.playable || slot.isApiKeyAdmin ? 'home:reconnect' : 'home:settings')}</button>}
                             {slots.length > 1 && <>
                               <button type="button" className="anchored-popover-item" disabled={busy || index === 0}
                                 onClick={() => onReorderSlot(slot.slotId, -1)}><Icon name="up" size={17} />{t('library:moveUp')}</button>
@@ -345,7 +348,7 @@ export function ClientSettingsModal({
                                 ? 'library:disableProfileLock' : 'library:enableProfileLock')}
                             </button>}
                           {!profile.isLocked(slot.slotId) && unavailable.includes(slot.slotId) && <button type="button" className="secondary" disabled={busy} onClick={() => onReauthenticate(slot)}>
-                            {t('home:reconnect')}
+                            {t(slot.playable || slot.isApiKeyAdmin ? 'home:reconnect' : 'home:settings')}
                           </button>}
                           {watchDestination && (
                             <ChoiceMenu<string>
@@ -407,7 +410,7 @@ export function ClientSettingsModal({
               {(plugins.length > 0 || (shell.workspaces?.length ?? 0) > 0) && (
                 <section className="mm-settings-card" aria-label={t('library:installedPlugins')}>
                   <h4>{t('library:installedPlugins')}</h4>
-                  <InstalledPlugins source={source} plugins={plugins} busy={busy} toggle={onTogglePlugin} />
+                  <InstalledPlugins source={source} plugins={plugins} busy={busy} toggle={onTogglePlugin} configure={onConfigureCatalog} />
                 </section>
               )}
             </>}

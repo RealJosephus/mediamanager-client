@@ -1,18 +1,6 @@
 {
   "id": "source-tmdb",
-  "name": "TMDB Metadata Discovery",
-  "localizedNames": {
-    "zh-CN": "TMDB 元数据发现",
-    "zh-TW": "TMDB 中繼資料發現",
-    "zh-HK": "TMDB 中繼資料發現",
-    "ja-JP": "TMDB メタデータ検索",
-    "ko-KR": "TMDB 메타데이터 탐색",
-    "de-DE": "TMDB-Metadatensuche",
-    "fr-FR": "Découverte de métadonnées TMDB",
-    "es-ES": "Descubrimiento de metadatos TMDB",
-    "ar-EG": "اكتشاف بيانات TMDB الوصفية",
-    "he-IL": "גילוי מטא־נתונים ב־TMDB"
-  },
+  "name": "TMDB",
   "version": "1.0.0",
   "slot": "source",
   "entry": "catalog.mjs",
@@ -28,12 +16,12 @@
     "sections": [
       {
         "id": "tmdb",
-        "title": "TMDB Discovery Settings",
+        "title": "TMDB settings",
         "fields": [
           {
             "id": "apiToken",
             "kind": "secret",
-            "label": "TMDB API key or read access token (optional for TMDB)",
+            "label": "TMDB API key or read access token (optional)",
             "labelKey": "label.apiToken"
           },
           {
@@ -64,29 +52,29 @@
     ],
     "i18n": {
       "en-GB": {
-        "title.tmdb": "TMDB Discovery Settings",
-        "label.apiToken": "TMDB API key or read access token (optional for TMDB)",
+        "title.tmdb": "TMDB settings",
+        "label.apiToken": "TMDB API key or read access token (optional)",
         "label.baseUrl": "API base URL (optional)",
         "label.locale": "Override metadata language (optional)",
         "label.ttlSeconds": "Cache TTL (seconds)"
       },
       "zh-CN": {
-        "title.tmdb": "TMDB 发现设置",
-        "label.apiToken": "TMDB API 密钥或只读访问令牌（TMDB 可选）",
+        "title.tmdb": "TMDB 设置",
+        "label.apiToken": "TMDB API 密钥或只读访问令牌（可选）",
         "label.baseUrl": "API 基础网址（可选）",
-        "label.locale": "覆盖元数据语言（可选）",
+        "label.locale": "片名和简介语言（可选）",
         "label.ttlSeconds": "缓存有效期（秒）"
       },
       "zh-TW": {
-        "title.tmdb": "TMDB 發現設定",
-        "label.apiToken": "TMDB API 金鑰或只讀存取令牌（TMDB 可選）",
+        "title.tmdb": "TMDB 設定",
+        "label.apiToken": "TMDB API 金鑰或只讀存取令牌（可選）",
         "label.baseUrl": "API 基礎網址（可選）",
         "label.locale": "覆蓋中繼資料語言（可選）",
         "label.ttlSeconds": "快取有效期（秒）"
       },
       "zh-HK": {
-        "title.tmdb": "TMDB 發現設定",
-        "label.apiToken": "TMDB API 密鑰或只讀存取令牌（TMDB 可選）",
+        "title.tmdb": "TMDB 設定",
+        "label.apiToken": "TMDB API 密鑰或只讀存取令牌（可選）",
         "label.baseUrl": "API 基礎網址（可選）",
         "label.locale": "覆蓋中繼資料語言（可選）",
         "label.ttlSeconds": "快取有效期（秒）"

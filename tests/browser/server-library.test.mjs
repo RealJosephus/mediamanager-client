@@ -2547,16 +2547,18 @@ test('a standalone discovery source has a searchable home, real details and seas
   await page.route('https://image.tmdb.org/**', route => route.fulfill({ contentType: 'image/png',
     headers: { 'Cross-Origin-Resource-Policy': 'cross-origin' }, body: PNG.sync.write(new PNG({ width: 2, height: 3 })) }));
   await page.goto(player);
+  await page.getByRole('region', { name: 'Discover' }).getByRole('button', { name: /TMDB/ }).waitFor();
   await button('Media library').click();
-  await button('Plugins').click();
-  const provider = 'TMDB Metadata Discovery · Metadata only';
-  await page.getByRole('switch', { name: provider, exact: true }).click();
-  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: /^Source plugin/ }).click();
-  await page.getByRole('option', { name: provider, exact: true }).click();
+  assert.equal(await page.getByRole('option', { name: /TMDB/ }).count(), 0);
+  await page.keyboard.press('Escape');
+  await button('Back').click();
+  await button('Plugins').click();
+  await button('TMDB · Settings').click();
+  assert.equal(await button('Sign in').count(), 0);
   await page.getByLabel(/TMDB API key/).fill('catalog-key');
   await page.getByLabel('API base URL (optional)').fill(api);
-  await button('Sign in').click();
+  await button('Apply').click();
   await card(series.name).waitFor();
   await card('Daily show').waitFor();
   const trending = page.locator('[data-discovery=trending]');
@@ -2667,6 +2669,8 @@ test('one personal account can combine a discovery catalog or browse it in isola
     if (url.pathname === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava' }, AccessToken: 'account' });
     if (url.pathname === '/metadata/discover/movie' || url.pathname === '/metadata/movie/popular')
       return json({ total_pages: 1, results: [discovery] });
+    if (url.pathname === '/metadata/trending/all/day' || url.pathname === '/metadata/tv/popular')
+      return json({ total_pages: 1, results: [] });
     if (url.pathname === '/metadata/movie/88') return json(discovery);
     if (url.pathname === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Movie') {
       reads.push(url.searchParams.get('SearchTerm'));
@@ -2685,15 +2689,11 @@ test('one personal account can combine a discovery catalog or browse it in isola
   await page.getByLabel('Username').fill('Ava');
   await button('Sign in').click();
   await librarySettings(page, 1).click();
-  const provider = 'TMDB Metadata Discovery · Metadata only';
-  await page.getByRole('switch', { name: provider, exact: true }).click();
-  await button('Add source').click();
-  const login = page.locator('.server-login');
-  await login.getByRole('button', { name: /^Source plugin/ }).click();
-  await page.getByRole('option', { name: provider, exact: true }).click();
-  await login.getByLabel(/TMDB API key/).fill('catalog-key');
-  await login.getByLabel('API base URL (optional)').fill(api + '/metadata');
-  await login.getByRole('button', { name: 'Add source', exact: true }).click();
+  await button('TMDB · Settings').click();
+  const options = page.getByRole('dialog', { name: /TMDB/ });
+  await options.getByLabel(/TMDB API key/).fill('catalog-key');
+  await options.getByLabel('API base URL (optional)').fill(api + '/metadata');
+  await options.getByRole('button', { name: 'Apply' }).click();
   await button('Library').click();
   await button('All movies').click();
   await cards.filter({ hasText: discovery.title }).waitFor();
@@ -2711,10 +2711,11 @@ test('one personal account can combine a discovery catalog or browse it in isola
   await librarySettings(page, 2).click();
   await button('Active source All sources').click();
   await page.getByRole('option', { name: 'TMDB', exact: true }).click();
-  await page.getByRole('searchbox', { name: 'Search movies' }).waitFor();
+  await page.locator('[data-discovery=movie] .discovery-more').click();
   await cards.filter({ hasText: 'Family album' }).waitFor({ state: 'detached' });
   await cards.filter({ hasText: discovery.title }).waitFor();
   await page.reload();
+  await page.locator('[data-discovery=movie] .discovery-more').click();
   await cards.filter({ hasText: discovery.title }).waitFor();
   assert.equal(await cards.count(), 1);
   assert.equal(reads.length, before);

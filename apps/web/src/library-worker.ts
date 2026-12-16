@@ -110,6 +110,7 @@ async function execute(command: LibraryRequest) {
     case 'listPlaybackPlugins': return playback.list();
     case 'setPlaybackPlugin': return playback.set(...command.args);
     case 'setPluginEnabled': return hub.setPluginEnabled(...command.args);
+    case 'openDiscoveryCatalog': return hub.openDiscoveryCatalog(...command.args);
     case 'connectSlot': return hub.connectSlot(...command.args);
     case 'beginDeviceSignIn': return hub.beginDeviceSignIn(...command.args);
     case 'pollDeviceSignIn': return hub.pollDeviceSignIn(...command.args);
@@ -266,7 +267,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     respond(data, () => execute(data));
     return;
   }
-  if (data.method === 'writePreference' || data.method === 'connectSlot' || data.method === 'beginDeviceSignIn' || data.method === 'pollDeviceSignIn'
+  if (data.method === 'writePreference' || data.method === 'connectSlot' || data.method === 'openDiscoveryCatalog' || data.method === 'beginDeviceSignIn' || data.method === 'pollDeviceSignIn'
     || data.method === 'loadAdminView' || data.method === 'saveAdminView' || data.method === 'performAdminAction'
     || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled' || data.method === 'setPlaybackPlugin'
     || data.method === 'setProfileLock' || data.method === 'unlockProfile' || data.method === 'lockProfiles'

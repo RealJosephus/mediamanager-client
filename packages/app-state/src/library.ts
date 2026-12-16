@@ -13,7 +13,8 @@ import {
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
 } from '@mediamanager/host-core';
 import {
-  createMemoryBackend, createScopedStorage, fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
+  createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
+  fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
   isMediaAddress, type MediaLinkRule, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile,
   type SourceDownloadRequest,
@@ -57,6 +58,10 @@ export interface RegisteredSourcePluginInfo {
   version: string;
   defaultEnabled: boolean;
   enabled: boolean;
+  /** A catalog that can be opened without asking for connection details. */
+  directDiscovery?: boolean;
+  onDemand?: boolean;
+  discoverySettings?: Record<string, SourcePluginFieldValues>;
   playable: boolean;
   capabilities: readonly SourceDomainCapability[];
   sourceMark?: string;
@@ -208,6 +213,7 @@ export function createLibraryHub(
   const pluginMap = new Map<string, SourcePlugin>();
   const pluginOrder: string[] = [];
   const enabledPlugins = new Set<string>();
+  const disabledPlugins = new Set<string>();
 
   function savedConnectionName(slot: ConnectionSlot, session?: SourceSession, alias = slot.serverName) {
     // Product plugins generate a placeholder on restore. Keep the saved public name underneath the alias.
@@ -403,7 +409,9 @@ export function createLibraryHub(
     if (!mediaStore) return;
     await refreshCatalogLocales();
     const preferences = await mediaStore.listPluginEnabledStates();
+    disabledPlugins.clear();
     for (const [id, plugin] of pluginMap) {
+      if (preferences.get(id) === false) disabledPlugins.add(id);
       if (preferences.get(id) ?? (plugin.manifest.defaultEnabled !== false)) enabledPlugins.add(id);
       else enabledPlugins.delete(id);
     }
@@ -473,6 +481,14 @@ export function createLibraryHub(
     return pluginOrder.map(id => {
       const plugin = pluginMap.get(id)!;
       const caps = plugin.manifest.sourceCapabilities ?? [];
+      const schema = plugin.manifest.uiSchema;
+      const directDiscovery = !caps.includes('playback') && caps.includes('catalog') && caps.includes('metadata')
+        && !schemaInputError(schema, defaultValuesForSchema(schema));
+      const discoverySettings = directDiscovery ? Object.fromEntries([...runtimes.values()]
+        .filter(({ slot, session }) => slot.pluginId === id && session.discoverySettings && slot.accountKind === 'anonymous')
+        .map(({ slot, session }) => [slot.slotId, Object.fromEntries((schema?.sections ?? []).flatMap(section =>
+          section.fields.filter(field => isInputField(field) && field.kind !== 'secret')
+            .map(field => [field.id, session.discoverySettings![field.id]]))) ])) : undefined;
       return {
         id: plugin.manifest.id,
         name: plugin.manifest.name,
@@ -480,6 +496,7 @@ export function createLibraryHub(
         version: plugin.manifest.version,
         defaultEnabled: plugin.manifest.defaultEnabled !== false,
         enabled: enabledPlugins.has(id),
+        ...directDiscovery && { directDiscovery, discoverySettings, onDemand: !enabledPlugins.has(id) && !disabledPlugins.has(id) },
         playable: caps.includes('playback'),
         capabilities: caps,
         sourceMark: plugin.manifest.sourceMark,
@@ -859,7 +876,10 @@ export function createLibraryHub(
       if (input.reauthenticateSlotId) {
         if (!renewal || renewal.target.slotId !== input.reauthenticateSlotId) throw new Error('unavailable');
         const { target } = renewal;
-        if (target.serverId !== slot.serverId || target.userId !== slot.userId || target.address !== slot.address
+        const changeMirror = target.address !== slot.address && !target.playable && !target.isApiKeyAdmin && !target.userId
+          && target.accountKind === 'anonymous' && slot.accountKind === 'anonymous'
+          && pluginInfos().some(item => item.id === target.pluginId && item.directDiscovery);
+        if (target.serverId !== slot.serverId || target.userId !== slot.userId || (!changeMirror && target.address !== slot.address)
           || target.playable !== slot.playable || target.isApiKeyAdmin !== slot.isApiKeyAdmin) throw new Error('identity-mismatch');
         if (target.capabilities.includes('profileLock') && !slot.capabilities.includes('profileLock')) throw new Error('unavailable');
         const savedLock = slot.capabilities.includes('profileLock') && await renewal.savedLock(session);
@@ -871,7 +891,7 @@ export function createLibraryHub(
         if (closed || signal?.aborted || disconnecting.has(target.slotId) || relocked()) throw new Error('unavailable');
         await renewal.promote();
         reauthenticating.delete(slotId);
-        const refreshed = { ...target, capabilities: slot.capabilities,
+        const refreshed = { ...target, capabilities: slot.capabilities, address: slot.address,
           ...savedConnectionName(target, session) };
         adminSnapshots.delete(target.slotId);
         if (closed || signal?.aborted || disconnecting.has(target.slotId)) {
@@ -881,6 +901,7 @@ export function createLibraryHub(
           throw new Error('unavailable');
         }
         transferred = true;
+        if (changeMirror) await mediaStore?.upsertConnectionSlot(refreshed);
         if (savedLock) protectedSlots.add(target.slotId);
         if (relocked()) {
           // A switch or background lock during the credential write takes
@@ -1156,6 +1177,7 @@ export function createLibraryHub(
       if (disabling.has(pluginId)) throw new Error('unavailable');
       if (enabled) {
         await mediaStore?.setPluginEnabled(pluginId, true);
+        disabledPlugins.delete(pluginId);
         enabledPlugins.add(pluginId);
       } else {
         disabling.add(pluginId);
@@ -1172,11 +1194,24 @@ export function createLibraryHub(
             ? hub.update(id, 'stop', binding.position, binding.paused, binding.tracks) : undefined));
           if (reports.some(report => report.status === 'rejected')) throw Error('stop-failed');
           await mediaStore?.setPluginEnabled(pluginId, false);
+          disabledPlugins.add(pluginId);
           enabledPlugins.delete(pluginId);
           await Promise.all(slots.map(slot => disconnectSlotInternal(slot.slotId)));
         } finally { disabling.delete(pluginId); }
       }
       return pluginInfos();
+    },
+
+    async openDiscoveryCatalog(pluginId: string, settings?: { values: SourcePluginFieldValues; slotId?: string }): Promise<ConnectionSlot> {
+      const provider = pluginInfos().find(item => item.id === pluginId && item.directDiscovery);
+      if (!provider || !(provider.enabled || provider.onDemand)) throw new Error('forbidden');
+      const previous = (await hub.connectionOverview()).slots.find(slot => slot.pluginId === pluginId
+        && (!settings?.slotId || slot.slotId === settings.slotId));
+      if (previous && !settings) return previous;
+      if (settings?.slotId && !previous) throw new Error('unavailable');
+      if (provider.onDemand) await hub.setPluginEnabled(pluginId, true);
+      const values = pluginInputValues(provider.uiSchema, settings?.values ?? defaultValuesForSchema(provider.uiSchema));
+      return hub.connectSlot({ pluginId, deviceId: previous?.deviceId ?? newLibraryId(), values, reauthenticateSlotId: previous?.slotId });
     },
 
     async connectSlot(input: ConnectSlotRequest): Promise<ConnectionSlot> {

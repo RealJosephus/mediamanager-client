@@ -67,7 +67,10 @@ export function AppSettingsButton({ open, count, disabled, detail }: {
   </button>;
 }
 
+export type DiscoveryLink = { id: string; name: string; active: boolean; open(): void };
+
 export interface ScopeCapsuleProps {
+  readonly discoveryLinks?: readonly DiscoveryLink[];
   readonly disabled?: boolean;
   onBack?(): void;
   onNavigate?(): void;
@@ -85,6 +88,7 @@ export interface ScopeCapsuleProps {
 }
 
 export function BrandScopeCapsule({
+  discoveryLinks = [],
   disabled,
   onBack,
   onNavigate,
@@ -154,7 +158,7 @@ export function BrandScopeCapsule({
       anchor={capsuleRef}
       sheetOnCompact={false}
       onClose={() => setOpen(false)}
-      width={slots.length || enabledWorkspaces.length ? 300 : 224}
+      width={slots.length || enabledWorkspaces.length || discoveryLinks.length ? 300 : 224}
     >
       <div className="mm-scope-menu">
         <button
@@ -183,6 +187,13 @@ export function BrandScopeCapsule({
             {inLocalMedia && <span className="mm-scope-check"><Icon name="check" size={16} /></span>}
           </button>
         )}
+        {!!discoveryLinks.length && <div className="mm-scope-group-label">{t('library:discover')}</div>}
+        {discoveryLinks.map(link => <button key={link.id} type="button" className="mm-scope-item"
+          data-active={!inStartHub && link.active ? 'true' : undefined} onClick={() => act(link.open)}>
+          <Icon name="film" size={18} />
+          <span className="mm-scope-item-text"><bdi className="mm-scope-item-title">{link.name}</bdi></span>
+          {!inStartHub && link.active && <span className="mm-scope-check"><Icon name="check" size={16} /></span>}
+        </button>)}
         {!!enabledWorkspaces.length && <div className="mm-scope-group-label">{t('home:onlineSites')}</div>}
         {enabledWorkspaces.map(entry => (
           <button
@@ -198,7 +209,7 @@ export function BrandScopeCapsule({
           </button>
         ))}
 
-        {slots.length > 0 && onSelectScope && <>
+        {slots.some(slot => !discoveryLinks.some(link => link.id === slot.slotId)) && onSelectScope && <>
           <div className="mm-scope-group-label">{t('library:sources')}</div>
           {catalogSlots.length > 1 && (
             <button
@@ -215,11 +226,12 @@ export function BrandScopeCapsule({
             </button>
           )}
           {slots.map((slot, index) => {
+            if (discoveryLinks.some(link => link.id === slot.slotId)) return null;
             const isActive = !inStartHub && !inLocalMedia && !mergedMode && activeSlotId === slot.slotId;
             const subtitle = [
               slot.username,
               preferredSlotId === slot.slotId ? t('home:preferred') : undefined,
-              !slot.playable ? (slot.isApiKeyAdmin ? t('home:admin') : t('library:metadataOnlyBadge')) : undefined,
+              slot.isApiKeyAdmin ? t('home:admin') : undefined,
             ].filter(Boolean).join(' · ');
             return (
               <button
@@ -388,6 +400,7 @@ function LocalFileButton() {
 }
 
 export function StartHubView({
+  discoveryLinks = [],
   connected,
   products,
   localItems,
@@ -409,6 +422,7 @@ export function StartHubView({
   onOpenPhotos,
   onOpenDownloads,
 }: {
+  readonly discoveryLinks?: readonly DiscoveryLink[];
   readonly connected: boolean;
   readonly products?: string[];
   readonly localItems?: readonly LocalSearchItem[];
@@ -442,6 +456,9 @@ export function StartHubView({
     title: workspace.name,
     onClick: () => shell.onOpenWorkspace?.(workspace.id),
   }));
+  const discoveryTiles: BentoItem[] = discoveryLinks.map(link => ({
+    key: link.id, title: link.name, subtitle: t('library:discoveryHint'), active: link.active, icon: 'film', onClick: link.open,
+  }));
 
   const serverLibraries: Array<{ key: string; icon: IconName; label: string; onClick(): void }> = [];
   if (connected) {
@@ -465,10 +482,11 @@ export function StartHubView({
       });
     }
     for (const [index, slot] of slots.entries()) {
+      if (discoveryLinks.some(link => link.id === slot.slotId)) continue;
       const subtitle = [
         slot.username,
         preferredSlotId === slot.slotId ? t('home:preferred') : undefined,
-        !slot.playable ? (slot.isApiKeyAdmin ? t('home:admin') : t('library:metadataOnlyBadge')) : undefined,
+        slot.isApiKeyAdmin ? t('home:admin') : undefined,
       ].filter(Boolean).join(' · ');
       sourceTiles.push({
         key: slot.slotId,
@@ -496,7 +514,7 @@ export function StartHubView({
               </button>
             </div>
           )}
-          {connected && (
+          {connected && !!sourceTiles.length && (
             <div className="mm-start-actions">
               <button type="button" className="secondary" onClick={onConnect}>
                 <Icon name="plus" size={16} />{t('library:addSource')}
@@ -505,7 +523,7 @@ export function StartHubView({
           )}
         </div>
 
-        {!connected ? (
+        {!sourceTiles.length ? (
           <button
             type="button"
             className="mm-connect-hero-card"
@@ -549,6 +567,11 @@ export function StartHubView({
         )}
         {pluginsPanel && <div className="mm-start-plugins-card">{pluginsPanel}</div>}
       </section>
+
+      {discoveryTiles.length > 0 && <section className="mm-start-section" aria-label={t('library:discover')} inert={busy}>
+        <div className="mm-start-section-head"><h2>{t('library:discover')}</h2></div>
+        <BentoTileGrid items={discoveryTiles} />
+      </section>}
 
       {workspaceTiles.length > 0 && (
         <section className="mm-start-section" aria-label={t('home:onlineSites')}>

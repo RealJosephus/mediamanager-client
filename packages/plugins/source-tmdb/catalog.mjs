@@ -184,7 +184,7 @@ export function createTmdbSource(config) {
    * @returns {Promise<{ data: T, cache: 'fresh' | 'stale' | 'miss' }>}
    */
   async function cached(queryKey, loader) {
-    const storageKey = `${encodeURIComponent(locale)}|${queryKey.replace(/:/g, '%3A')}`;
+    const storageKey = `${encodeURIComponent(base)}|${encodeURIComponent(locale)}|${queryKey.replace(/:/g, '%3A')}`;
     const raw = config.storage ? await config.storage.get(storageKey) : null;
     /** @type {{ savedAt: number, data: T } | undefined} */
     let entry;
@@ -338,7 +338,8 @@ async function openSource(values, context, restoring) {
     return client;
   }
   if (!restoring) {
-    await client.discover('movie', 1);
+    // The built-in catalog has nothing to authenticate. Fetch the visible rows directly.
+    if (apiToken || baseUrl) await client.discover('movie', 1);
     await context.storage.set('settings', JSON.stringify({ apiToken, baseUrl, locale: values.locale, ttlSeconds: values.ttlSeconds }));
   }
   /** @param {TmdbEntry} entry */
@@ -384,6 +385,7 @@ async function openSource(values, context, restoring) {
     serverId: 'tmdb',
     accountKind: /** @type {const} */ ('anonymous'),
     serverName: 'TMDB',
+    discoverySettings: { baseUrl: baseUrl ?? '', locale: override, ttlSeconds: ttlMs / 1000 },
     address: normalizeApiBase(baseUrl ?? DEFAULT_API_BASE),
     playable: false,
     /** @param {string} search @param {number} [offset] @param {boolean} [_resume] @param {string} [language] @param {DiscoveryOrder} [order] */

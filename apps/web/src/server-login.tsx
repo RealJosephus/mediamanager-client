@@ -146,7 +146,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
     value={manual ?? ''} disabled={locked || !!renewing}
     choices={[...automatic ? [{ value: '', label: t('library:autoDetect'),
       triggerLabel: result ? plugin.name : t('library:autoDetect') }] : [],
-      ...plugins.map(item => ({ value: item.id, label: item.playable ? item.name : item.name + ' · ' + t('library:metadataOnlyBadge') }))]}
+      ...plugins.map(item => ({ value: item.id, label: item.name }))]}
     onChange={changePlugin} />;
   return <form ref={form} className="server-login connection-form" noValidate onSubmit={event => {
     event.preventDefault(); void submit(false);

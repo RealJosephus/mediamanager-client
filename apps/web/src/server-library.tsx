@@ -42,8 +42,8 @@ import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, formatEpisode
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields } from './library-search';
-import { InstalledPlugins } from './installed-plugins';
-import { AppSettingsButton, BrandScopeCapsule, StartHubView, useShellActions, type ScopeCapsuleProps } from './shell-bar';
+import { CatalogSettings, InstalledPlugins } from './installed-plugins';
+import { AppSettingsButton, BrandScopeCapsule, StartHubView, useShellActions, type DiscoveryLink, type ScopeCapsuleProps } from './shell-bar';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
@@ -130,6 +130,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     [installedSources, locales.resolvedLanguage]);
   const [pluginsPanelOpen, setPluginsPanelOpen] = useState(false);
   const [disablePlugin, setDisablePlugin] = useState<RegisteredSourcePluginInfo>();
+  const [catalogOptions, setCatalogOptions] = useState<{ plugin: RegisteredSourcePluginInfo; slot?: ConnectionSlot }>();
 
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
   const [watchDestinations, setWatchDestinations] = useState<readonly WatchSyncDestination[]>([]);
@@ -213,7 +214,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const selected = useRef<HTMLButtonElement | null>(null), selectedSeries = useRef<HTMLButtonElement | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
 
-  const enabledPlugins = plugins.filter(plugin => plugin.enabled);
+  const enabledPlugins = plugins.filter(plugin => plugin.enabled && !plugin.directDiscovery);
   const connected = slots.length > 0;
   const keepLibrary = foreground || connected || standaloneSearch;
   const canSearchHere = !connected && !showForm && !busy &&
@@ -307,7 +308,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }
   const discoverySlotId = !mergedMode && activeSlot && !activeSlot.playable && !activeSlot.isApiKeyAdmin ? activeSlot.slotId : undefined;
   const discovery = mediaSlots.length > 0 && (!!discoverySlotId || !mediaSlots.some(slot => slot.playable));
-  const standaloneDiscovery = discovery && !mediaSlots.some(slot => slot.playable);
   const mergedView = (mergedMode || discovery) && (section === 'movies' || section === 'shows');
   const scopedSlotId = (section === 'books' ? bookPage?.slotId : section === 'shows' ? series?.slotId : undefined) ?? activeSlotId;
   const showId = series?.id;
@@ -488,6 +488,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }, [movie?.id, movie?.slotId, metadataOnlyItem, showId, series?.slotId, book]);
 
   function reauthenticate(slot: ProfileRenewal) {
+    const catalog = plugins.find(item => item.directDiscovery && item.id === slot.pluginId);
+    if (catalog) { editCatalog(catalog, slot); return; }
     if (!enabledPlugins.some(item => item.id === slot.pluginId)) return;
     setError(undefined);
     setRenewing(slot);
@@ -527,7 +529,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     } catch (reason) {
       if (source.current !== active) return;
       const code = reason instanceof Error ? reason.message : '';
-      if (code === 'unauthorized' && connected && !addingSource) {
+      if (catalogOptions) {
+        setError(code === 'address' ? 'library:addressError' : 'library:requestError');
+      } else if (code === 'unauthorized' && connected && !addingSource) {
         setSourcesOpen(true);
         setError('library:expired');
         setBusy(false);
@@ -565,7 +569,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         cancelDeviceSignIn: id => active.call('cancelDeviceSignIn', id),
       }, request) : await active.call('connectSlot', request);
       if (!created) return;
-      if (renewing?.selectAfterSignIn) {
+      if (renewing?.selectAfterSignIn || created.playable && slots.length && slots.every(slot => !slot.playable)) {
         await active.call('selectSlot', created.slotId);
         await active.writePreference('view_scope', 'single');
       }
@@ -586,10 +590,25 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     });
   }
 
-  // A single catalog selected from a mixed library opens directly in its own grid.
-  useEffect(() => {
-    if (foreground && discovery && discoveryOrder.loaded && !standaloneDiscovery && section === 'home' && !busy && !error) browseMovies('', 0, false);
-  }, [foreground, discovery, standaloneDiscovery, discoverySlotId, discoveryOrder.loaded, section, busy, error]);
+  function editCatalog(plugin: RegisteredSourcePluginInfo, target?: ConnectionSlot) {
+    setError(undefined);
+    setCatalogOptions({ plugin, slot: target ?? slots.find(slot => slot.pluginId === plugin.id) });
+  }
+
+  function openCatalog(pluginId: string, settings?: { values: ConnectSlotRequest['values']; slotId?: string }) {
+    void run(async active => {
+      const catalog = await active.call('openDiscoveryCatalog', pluginId, settings);
+      if (!settings || !connected) {
+        await active.call('selectSlot', catalog.slotId);
+        await active.writePreference('view_scope', 'single');
+      }
+      return Promise.all([active.call('connectionOverview'), active.call('listPlugins')]);
+    }, ([list, providers]) => {
+      setCatalogOptions(undefined);
+      resetForm(); setShowForm(false); setAddingSource(false); setSourcesOpen(false); setStandaloneSearch(false);
+      setPlugins(providers); applyOverview(list); returnHome();
+    });
+  }
 
   function browseMovies(query: string, offset = 0, resumeList = section === 'resume', targetSlotId = activeSlotId, useMerged = mergedMode, order = discoveryOrder.value) {
     if (!resumeList && (useMerged && hasMultipleSlots || discovery)) {
@@ -994,13 +1013,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   const pluginTogglePanel = plugins.length > 0 && <section className="mm-settings-card plugin-panel" aria-label={t('library:installedPlugins')}>
     {!showForm && <h4>{t('library:installedPlugins')}</h4>}
-    {source.current && <InstalledPlugins source={source.current} plugins={plugins} busy={busy} toggle={togglePlugin} />}
+    {source.current && <InstalledPlugins source={source.current} plugins={plugins} busy={busy} toggle={togglePlugin} configure={editCatalog} />}
   </section>;
 
   const challenge = deviceSignIn.challenge;
   useBackAction('library', !foreground ? undefined : standaloneSearch ? () => setStandaloneSearch(false)
     : connected && startHubOpen ? () => setStartHubOpen(false)
-    : connected && (hasPlayableSlot || standaloneDiscovery) && section !== 'home' ? returnHome
+    : connected && (hasPlayableSlot || discovery) && section !== 'home' ? returnHome
     : !connected && pluginsPanelOpen ? () => setPluginsPanelOpen(false) : undefined);
   useBackAction('confirmation', foreground && challenge ? () => deviceSignIn.cancel() : undefined);
   const codePanel = challenge && <section className="server-login" aria-label={t('library:deviceSignIn')}>
@@ -1023,7 +1042,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   </section>;
   const connectForm = !enabledPlugins.length ? <div>
     <p>{t('library:noEnabledPlugins')}</p>
-    {!pluginsPanelOpen && plugins.map(plugin => <button key={plugin.id} type="button" className="secondary"
+    {!pluginsPanelOpen && plugins.filter(plugin => !plugin.directDiscovery).map(plugin => <button key={plugin.id} type="button" className="secondary"
       disabled={busy} onClick={() => togglePlugin(plugin.id, true)}>{plugin.name}</button>)}
   </div> : <ServerLogin key={JSON.stringify([renewing?.slotId, enabledPlugins.map(p => p.id)])}
     plugins={enabledPlugins} locale={locale} renewing={renewing} connected={connected} busy={busy} challenge={codePanel}
@@ -1102,7 +1121,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     {hasPersonalFeed && <button aria-current={section === 'nextUp' ? 'page' : undefined} disabled={busy}
       onClick={() => browseNextUp(0)}><Icon name="next" size={17} />{t('library:nextUp')}</button>}
   </>;
-  const discoveryNavigation = standaloneDiscovery ? <>
+  const discoveryNavigation = discovery ? <>
     <button aria-current={section === 'home' && !startHubOpen ? 'page' : undefined} disabled={busy}
       onClick={returnHome}><Icon name="home" size={18} />{t('home:home')}</button>
     {videoSections}
@@ -1133,11 +1152,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const inHome = section === 'home' && hasPlayableSlot;
   const browsePage = (
     <div className="home-body discovery-view" hidden={inHome || startHubOpen || !mediaSlots.length}>
-      <div className={standaloneDiscovery && section === 'home' ? 'sr-only' : 'library-heading'}>
+      <div className={discovery && section === 'home' ? 'sr-only' : 'library-heading'}>
         <h1 ref={listHeading} tabIndex={-1}>{t(section === 'home' ? 'home:home' : headingKey)}</h1>
       </div>
       {discovery && (discoveryOrder.failed || seriesOrder.failed) && <p role="alert">{t('common:preferenceError')}</p>}
-      {standaloneDiscovery && discoveryOrder.loaded && seriesOrder.loaded && source.current && <div hidden={section !== 'home'}>
+      {discovery && discoveryOrder.loaded && seriesOrder.loaded && source.current && <div hidden={section !== 'home'}>
         <DiscoveryHome key={JSON.stringify([home.key, localePrefs.metadataLocale.value])} slotId={discoverySlotId} source={source.current} busy={busy} open={openDiscovery}
           orders={{ movie: discoveryOrder.value, series: seriesOrder.value }}
           browse={(domain, query) => {
@@ -1145,7 +1164,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             else { setSeriesDraft(query); browseShows(query, 0); }
           }} />
       </div>}
-      {!standaloneDiscovery && section !== 'books' && <CatalogTabs selected={section} label={t('home:library')}>{videoSections}</CatalogTabs>}
+      {!discovery && section !== 'books' && <CatalogTabs selected={section} label={t('home:library')}>{videoSections}</CatalogTabs>}
       {section === 'movies' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseMovies(draft.trim(), 0, false); }}>
         <LibrarySearchFields label={t('library:searchMovies')} submitDisabled={busy} value={draft} onChange={setDraft} />
       </form>}
@@ -1267,7 +1286,17 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   );
   const downloads = !groupPlaying && downloadSlots.length ? () => { setStartHubOpen(false); setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId); } : undefined;
   const scopeName = sourceLabels(mediaSlots, locales.formatLocale)[mediaSlots.findIndex(slot => slot.slotId === activeSlotId)];
+  const discoveryLinks = plugins.flatMap<DiscoveryLink>(plugin => {
+    if (!plugin.directDiscovery || !(plugin.enabled || plugin.onDemand)) return [];
+    const catalogs = slots.filter(slot => slot.pluginId === plugin.id);
+    if (!catalogs.length) return [{ id: plugin.id, name: plugin.name, active: false, open: () => openCatalog(plugin.id) }];
+    return catalogs.map(slot => ({
+      id: slot.slotId, name: slot.serverName, active: slot.slotId === discoverySlotId,
+      open: () => selectCapsuleScope(slot.slotId),
+    }));
+  });
   const capsuleProps: ScopeCapsuleProps = {
+    discoveryLinks,
     scopeLabel: startHubOpen ? t('home:start') : mergedMode ? t('library:allSources') : (scopeName ?? activeSlot?.serverName ?? accountLabel ?? t('home:start')),
     inStartHub: startHubOpen,
     slots,
@@ -1301,7 +1330,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     {!connected && <div className={atStart ? 'mm-start-hub' : 'mm-start-page'}
       aria-hidden={connecting || sourcesOpen || undefined} inert={connecting || sourcesOpen}>
       <header className="mm-topbar start-bar">
-        <BrandScopeCapsule scopeLabel={t('home:start')} inStartHub={atStart} onStartHub={showStart}
+        <BrandScopeCapsule scopeLabel={t('home:start')} inStartHub={atStart} onStartHub={showStart} discoveryLinks={discoveryLinks}
           onLocalMedia={files} onAddSource={!busy && atStart ? () => setShowForm(true) : undefined} />
         <nav aria-label={t('home:navigation')} onKeyDown={moveAlongRow}>
           {files && !atStart && (
@@ -1326,6 +1355,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       : <>
         <StartHubView
           connected={false}
+          discoveryLinks={discoveryLinks}
           products={enabledPlugins.flatMap(plugin => plugin.serverProduct ? [plugin.serverProduct] : [])}
           localItems={localItems}
           busy={busy && !connecting}
@@ -1344,7 +1374,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {source.current && <div inert={detail} aria-hidden={detail || undefined}>
         <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered} detailOpen={detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome && !startHubOpen} busy={busy} tools={tools}
           capsule={capsuleProps} discoveryNavigation={discoveryNavigation}
-          inlineSearch={section === 'movies' || section === 'shows' || section === 'books' || (standaloneDiscovery && section === 'home')}
+          inlineSearch={section === 'movies' || section === 'shows' || section === 'books' || (discovery && section === 'home')}
           onOpenFeed={feed => {
             setStartHubOpen(false);
             if (feed === 'resume' && hasPersonalFeed) browseMovies('', 0, true);
@@ -1376,6 +1406,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
               <div className="mm-start-hub">
                 <StartHubView
                   connected
+                  discoveryLinks={discoveryLinks}
+                  products={enabledPlugins.flatMap(plugin => plugin.serverProduct ? [plugin.serverProduct] : [])}
                   localItems={localItems}
                   busy={busy}
                   slots={slots}
@@ -1659,6 +1691,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         onManageServer={slotId => setAdminSlotId(slotId)}
         onRemoveSlot={disconnectSingleSlot}
         onTogglePlugin={togglePlugin}
+        onConfigureCatalog={editCatalog}
       />
     )}
     {!covered && connecting && <Modal title={connectionTitle} hideTitle className="mm-connect-wizard"
@@ -1676,6 +1709,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         {!enabledPlugins.length && error && <p role="alert">{t(error)}</p>}
       </div>
     </Modal>}
+    {!covered && catalogOptions && <CatalogSettings plugin={catalogOptions.plugin} slotId={catalogOptions.slot?.slotId} locale={locale} busy={busy}
+      error={error && t(error)} close={() => { if (!busy) { setCatalogOptions(undefined); setError(undefined); } }}
+      save={values => openCatalog(catalogOptions.plugin.id, { values, slotId: catalogOptions.slot?.slotId })} />}
     {busy && !detail && !connecting && <p role="status">{t('library:loading')}</p>}
     {error && !detail && !sourcesOpen && !connecting && <p role="alert" className="error">{t(error)}</p>}
   </section>);

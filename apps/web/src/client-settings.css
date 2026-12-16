@@ -1,5 +1,8 @@
 .plugin-panel, .plugin-list { font-size: 14px; }
 .plugin-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-xs); }
+.catalog-plugin { display: flex; align-items: center; gap: var(--mm-space-md); }
+.catalog-plugin .setting-switch { flex: 1; min-width: 0; }
+.catalog-plugin .secondary { display: inline-flex; gap: 6px; align-items: center; flex-shrink: 0; }
 .plugin-list .choice-menu { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(50%); }
 .plugin-list .choice-menu > span:not(.sr-only) { max-width: none; }
 .plugin-list .choice-trigger { justify-self: end; }

@@ -383,7 +383,6 @@ export function TVDiscoveryDetail({ hub, entry, insets, close, formatLocale }: P
   return <View className="flex-1 bg-canvas" style={insets}>
     <DetailBackdrop art={art} />
     <View className="flex-row gap-5 items-center justify-between p-2">
-      <Text className="text-secondary text-xl">{[entry.cardServerName, t('library:metadataOnlyBadge')].join(' · ')}</Text>
       <Action label={t('library:musicBack')} preferred press={close} />
     </View>
     {season ? <FlashList data={episodes ?? []} keyExtractor={row => row.id} ListHeaderComponent={header} ListFooterComponent={footer}

@@ -524,6 +524,7 @@
   font-weight: 600;
   color: var(--mm-ink-secondary);
 }
+.mm-start-plugins-card h4:first-child { margin-block-start: 0; padding-block-start: 0; border-top: 0; }
 
 /* Connected Server Cards & Server Quick Libraries */
 .mm-server-bento .mm-bento-tile {

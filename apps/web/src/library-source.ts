@@ -117,7 +117,7 @@ export function openLibrarySource(host?: LibraryHost) {
   async function call<K extends keyof Commands>(method: K, ...args: Parameters<Commands[K]>): Promise<Awaited<ReturnType<Commands[K]>>> {
     const value = await worker.call(method, ...args);
     if (!closing && !closed) {
-      const slotsChanged = method === 'connectSlot' || (method === 'pollDeviceSignIn' && Boolean(value))
+      const slotsChanged = method === 'connectSlot' || method === 'openDiscoveryCatalog' || (method === 'pollDeviceSignIn' && Boolean(value))
         || method === 'removeSlot' || method === 'signOut' || method === 'setPluginEnabled' || method === 'setProfileLock';
       if (slotsChanged || method === 'moveSlot' || method === 'setServerAlias' || method === 'setWatchSyncDestination') changes?.postMessage('changed');
       if (slotsChanged || method === 'restorePersistedState' || method === 'unlockProfile'
