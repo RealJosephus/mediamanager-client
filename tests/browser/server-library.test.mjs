@@ -1466,9 +1466,19 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   assert.ok(await seasonTwo.getByText('New orbit.').isVisible());
   assert.ok(await seasonTwo.evaluate(card => card.querySelector('.season-label').getBoundingClientRect().left >
     card.querySelector('.season-art').getBoundingClientRect().right));
-  const terms = page.locator('.detail-title');
+  const terms = page.locator('.detail-summary .detail-credits');
   assert.deepEqual(await terms.locator('.detail-genres button').allTextContents(), ['Adventure', 'Space & Time']);
-  assert.deepEqual(await terms.locator('.detail-facts button').allTextContents(), ['Blue Planet', 'A & B']);
+  assert.deepEqual(await terms.locator('.detail-studios button').allTextContents(), ['Blue Planet', 'A & B']);
+  assert.ok(await terms.evaluate(node => node.getBoundingClientRect().top >=
+    node.parentElement.querySelector('.detail-synopsis').getBoundingClientRect().bottom));
+  const initialViewport = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 740 });
+  assert.ok(await terms.evaluate(node => {
+    const buttons = Array.from(node.querySelectorAll('button'), button => button.getBoundingClientRect());
+    return buttons.every((box, i) => box.height >= 44 && box.left >= 0 && box.right <= innerWidth &&
+      buttons.slice(i + 1).every(other => box.right <= other.left || box.bottom <= other.top));
+  }));
+  await page.setViewportSize(initialViewport);
   for (const name of ['Adventure', 'Space & Time', 'Blue Planet', 'A & B']) {
     const button = terms.getByRole('button', { name, exact: true });
     assert.notEqual(await button.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
@@ -1583,7 +1593,6 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const episodeNav = page.locator('.library-detail-actions[data-episode]');
   await episodeNav.locator('.detail-next').waitFor();
   assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Season 1', 'Starlight', 'E1–2', '']);
-  const initialViewport = page.viewportSize();
   await page.setViewportSize({ width: 360, height: 780 });
   const compactPicker = episodeNav.getByRole('button', { name: 'Episodes', exact: true });
   await compactPicker.tap();

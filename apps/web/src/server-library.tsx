@@ -1602,14 +1602,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                     onClick={() => void run(async () => { await release.current?.(); }, () => sync.enqueue(movie))}>
                     <Icon name="people" />{t('library:groupAdd', { name: movie.title })}</button>
                   : <button className="secondary" disabled={busy} onClick={openSyncPlay}>{t('library:syncPlay')}</button>)}
-                <div className="detail-options">
-                  {playbackSource(movie)}
-                  {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
-                    <legend>{t('library:version')}</legend>
-                    {versionMenu(false)}
-                  </fieldset>}
-                  {!playing && <TrackPicker movie={movie} value={tracks} change={patch => chooseTrack({ key: editionKey, selected: { ...manual, ...patch } })} disabled={busy} />}
-                </div>
                 {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
                   <DevicePlayback key={'device:' + editionKey} source={activeSource} movie={movie} tracks={tracks}
                     resume={resumeAt(movie, display)} server={home.sourceName(detailSlot)} disabled={busy} />}
@@ -1638,6 +1630,14 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                   return active.call('details', movie.id, movie.versionId, movie.slotId);
                 }, value => { setMovie(value); home.refresh(); })}>
                   <Icon name="check" size={20} /></button>}
+                <div className="detail-options">
+                  {playbackSource(movie)}
+                  {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
+                    <legend>{t('library:version')}</legend>
+                    {versionMenu(false)}
+                  </fieldset>}
+                  {!playing && <TrackPicker movie={movie} value={tracks} change={patch => chooseTrack({ key: editionKey, selected: { ...manual, ...patch } })} disabled={busy} />}
+                </div>
               </div>
               {movie.spoilerHidden && <button className="secondary" disabled={busy} onClick={() => void run(active =>
                 active.call('details', movie.id, movie.versionId, movie.slotId, true), setMovie)}>{t('library:showSpoiler')}</button>}

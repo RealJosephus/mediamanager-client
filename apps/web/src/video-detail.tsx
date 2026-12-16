@@ -128,7 +128,8 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
   const seasonCount = seasons?.filter(row => row.number !== 0).length;
   const info = [item.year, seasonCount ? t('library:seasonCount', { count: seasonCount }) : undefined,
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount', { count: item.episodeCount }) : undefined,
-    duration, item.contentRating, item.communityRating ? '★ ' + formatMeasurement(item.communityRating, locale, 1) : undefined].filter(Boolean);
+    duration, item.contentRating].filter(Boolean);
+  const rating = item.communityRating ? formatMeasurement(item.communityRating, locale, 1) : undefined;
   const badges = movie ? mediaBadges(editionFor(movie)) : [];
   const poster = prefs.poster.value === 'true' ? item.posterUrl : undefined;
   const screen = useContext(EpisodeScreen);
@@ -149,21 +150,33 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
         <h1 ref={heading} tabIndex={-1} lang={'titleLanguage' in item ? item.titleLanguage : undefined} dir="auto">
           {returnLink(<Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} variant="logo" alt={item.title} fallback={item.title} />)}
         </h1>
-        {!!(info.length || item.studios?.length) && <div className="detail-facts">
-          {info.map((value, i) => <bdi key={i}>{value}</bdi>)}
-          {item.studios?.map(studio => termButton('studio', studio))}
-        </div>}
-        {!!item.genres?.length && <div className="detail-genres">
-          {item.genres.map(name => termButton('genre', item.genreItems?.find(entry => entry.name === name) ?? { name }))}
-        </div>}
-        {!!badges.length && <div className="technical-badges">{badges.map(badge => <span key={badge} className="mm-spec-tag">{badge}</span>)}</div>}
-        {movie && (remaining || ends) && <div className="detail-progress">
-          {remaining && <><progress value={movie.position} max={movie.duration} aria-label={remaining} /><span>{remaining}</span></>}
-          {ends && <span>{t('library:endsAt', { time: ends })}</span>}
+        {!!(info.length || rating || badges.length || remaining || ends) && <div className="detail-metadata">
+          {!!(info.length || rating) && <div className="detail-facts">
+            {info.map((value, i) => <bdi key={i}>{value}</bdi>)}
+            {rating && <bdi className="detail-rating"><span aria-hidden="true">★</span>
+              <span className="sr-only">{t('catalog:rating')} </span>{rating}</bdi>}
+          </div>}
+          {!!badges.length && <div className="technical-badges">{badges.map(badge => <span key={badge} className="mm-spec-tag">{badge}</span>)}</div>}
+          {movie && (remaining || ends) && <div className="detail-progress">
+            {remaining && <><progress value={movie.position} max={movie.duration} aria-label={remaining} /><span>{remaining}</span></>}
+            {ends && <span className="detail-end-time"><Icon name="clock" size={14} />{t('library:endsAt', { time: ends })}</span>}
+          </div>}
         </div>}
       </header>
       {children}
       <Synopsis text={item.overview} language={'overviewLanguage' in item ? item.overviewLanguage : undefined} />
+      {!!(item.genres?.length || item.studios?.length) && <dl className="detail-credits">
+        {!!item.genres?.length && <div>
+          <dt>{t('catalog:genres')}</dt>
+          <dd className="detail-genres">
+            {item.genres.map(name => termButton('genre', item.genreItems?.find(entry => entry.name === name) ?? { name }))}
+          </dd>
+        </div>}
+        {!!item.studios?.length && <div>
+          <dt>{t('catalog:studios')}</dt>
+          <dd className="detail-studios">{item.studios.map(studio => termButton('studio', studio))}</dd>
+        </div>}
+      </dl>}
     </div>
     {term && slotId && open && <WorksDialog source={source} slotId={slotId} itemId={item.id} term={term}
       close={() => selectTerm(undefined)} open={open} />}
@@ -189,7 +202,7 @@ function Synopsis({ text, language }: { text: string; language?: string }) {
       const button = event.currentTarget;
       expand(!expanded);
       if (expanded) requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest' }));
-    }}>{t(expanded ? 'library:lessText' : 'library:moreText')}</button>
+    }}>{t(expanded ? 'library:lessText' : 'library:moreText')}<Icon name={expanded ? 'up' : 'down'} size={15} /></button>
   </div> : null;
 }
 

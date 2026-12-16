@@ -234,7 +234,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
       color-mix(in srgb, var(--mm-surface-modal) 42%, transparent) 70%,
       transparent);
 }
-:is([data-theme="light"], [data-polarity="light"]) .detail-scroll:has(> .detail-backdrop)::before {
+:where([data-theme="light"], [data-polarity="light"]) .detail-scroll:has(> .detail-backdrop)::before {
   background:
     linear-gradient(0deg,
       var(--mm-surface-modal) 0%,
@@ -281,28 +281,37 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 }
 .detail-title .detail-return:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: .15em; }
 .detail-title .detail-return:active { opacity: .75; }
-.detail-facts, .detail-genres, .detail-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-xs) var(--panel-gap); }
-.detail-facts { font-weight: 500; color: var(--mm-ink); font-variant-numeric: tabular-nums; }
-.detail-genres { color: var(--mm-ink-secondary); gap: 8px 12px; }
-.detail-genres:has(button) { column-gap: var(--mm-space-sm); }
-.detail-facts:has(button), .detail-genres:has(button) { row-gap: max(0px, var(--mm-space-sm) - 2 * var(--control-edge)); }
-.detail-facts:has(button) + .detail-genres:has(button) { margin-block-start: calc(-2 * var(--control-edge)); }
-.detail-facts:has(button) { column-gap: var(--mm-space-sm); }
+.detail-facts, .detail-metadata, .detail-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.detail-facts, .detail-progress { font-variant-numeric: tabular-nums; }
+.detail-facts { font-weight: 500; color: var(--mm-ink); }
+.detail-body .detail-facts { column-gap: 17px; line-height: 1.5; overflow: clip; }
+.detail-body .detail-facts > bdi { position: relative; }
+.detail-body .detail-facts > bdi + bdi::before {
+  content: ''; position: absolute; inset-inline-start: -10px; inset-block-start: calc(50% - 1.5px);
+  width: 3px; height: 3px; border-radius: 50%; background-color: currentColor; opacity: .56;
+}
+.detail-rating, .detail-end-time { display: inline-flex; gap: 5px; align-items: center; }
+.detail-end-time svg { flex: none; }
+.detail-credits { display: grid; grid-template-columns: fit-content(26%) minmax(0, 1fr); margin: var(--mm-space-md) 0 0; gap: 4px 14px; }
+.detail-credits > div { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; }
+.detail-credits dt { color: var(--mm-ink-secondary); font-size: 13px; font-weight: 500; }
+.detail-credits dd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin: 0; font-size: 13px; }
+.detail-credits dd > bdi { line-height: 1.7; }
+.detail-credits dd > bdi:not(:last-child)::after { content: ' ·'; color: var(--mm-ink-secondary); }
 .detail-term {
-  max-width: 100%; padding-inline: var(--mm-space-md); color: var(--mm-ink);
-  background-color: color-mix(in srgb, var(--mm-ink) 9%, var(--mm-surface-modal) 76%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 14%, transparent);
-  transition: background-color var(--mm-motion-press), box-shadow var(--mm-motion-press); overflow-wrap: anywhere;
+  --face-edge: max(2px, calc((var(--tap-target) - 30px) / 2));
+  min-height: var(--tap-target); max-width: 100%; padding: 3px 11px; font-size: 13px; line-height: 1.45;
+  color: var(--mm-ink); background-color: color-mix(in srgb, var(--mm-ink) 7%, var(--mm-surface-modal) 85%);
+  transition: background-color var(--mm-motion-press); overflow-wrap: anywhere;
 }
 @media (hover: hover) {
-  .detail-term:hover {
-    background-color: color-mix(in srgb, var(--mm-ink) 16%, var(--mm-surface-modal));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 26%, transparent);
-  }
+  .detail-term:hover { background-color: color-mix(in srgb, var(--mm-ink) 15%, var(--mm-surface-modal)); }
 }
-.detail-term:focus-visible { outline: 2px solid var(--mm-ink); outline-offset: 1px; }
-.detail-term:active { background-color: color-mix(in srgb, var(--mm-ink) 24%, var(--mm-surface-modal)); }
-.detail-progress { font-size: 13px; font-variant-numeric: tabular-nums; }
+.detail-term:focus-visible { outline: 2px solid var(--mm-ink); outline-offset: 0; }
+.detail-term:active { background-color: color-mix(in srgb, var(--mm-ink) 22%, var(--mm-surface-modal)); }
+.detail-progress { font-size: 13px; font-weight: 500; }
+.detail-progress:has(progress) { flex-basis: 100%; }
+.detail-end-time { color: color-mix(in srgb, var(--mm-ink) 74%, var(--mm-ink-secondary)); }
 .detail-progress progress { appearance: none; width: clamp(80px, 32%, 180px); height: 4px; background: color-mix(in srgb, var(--mm-ink) 25%, transparent); border-radius: 2px; overflow: hidden; border: 0; }
 .detail-progress ::-webkit-progress-bar { background-color: transparent; }
 .detail-progress ::-webkit-progress-value { background: var(--mm-ink); }
@@ -312,8 +321,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .detail-sheet .detail-title h1 { font-size: clamp(24px, 2.8vw, 36px); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance;
   color: var(--mm-ink); outline: none; margin: 0; }
 .technical-badges, .detail-controls, .detail-start, .detail-options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--mm-space-sm); min-width: 0; }
-.technical-badges span { font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--mm-ink);
-  border: 1px solid var(--mm-outline-subtle); line-height: 1.35; border-radius: 4px; padding: 2px 7px; }
+.technical-badges { gap: 5px; }
+.technical-badges span { font-size: 11px; font-weight: 600; color: var(--mm-ink); border-radius: 4px; }
 .detail-controls { margin-block-end: var(--mm-space-md); }
 .detail-controls:not(:has(button, .edition-label, .choice-menu, .detail-playing)) { display: none; }
 .detail-controls > button.secondary:not(.detail-action) {
@@ -341,7 +350,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   color: var(--mm-ink);
 }
 .detail-controls > * { min-width: 0; }
-.detail-controls > .detail-options { order: 2; flex-basis: 100%; gap: var(--mm-space-sm) var(--panel-gap); }
+.detail-controls > .detail-options { flex-basis: 100%; gap: var(--mm-space-sm) var(--panel-gap); }
 .detail-options .library-version, .detail-options .choice-field { min-width: 0; max-width: 100%; padding: 0; margin: 0; }
 .detail-options legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .detail-tracks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); min-width: 0; }
@@ -354,8 +363,9 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .edition-label > svg { flex: none; }
 .detail-options small, .detail-episode small, .extra-row small { color: var(--mm-ink-secondary); }
 .detail-start { max-width: 100%; align-items: stretch; }
-.detail-start .primary svg { width: 18px; height: 18px; }
-.detail-start > button { --face-edge: var(--icon-edge); min-height: var(--tap-target); }
+.detail-start .primary svg { width: 18px; height: 18px; flex: none; }
+.detail-start > button { --face-edge: 0px; min-height: var(--tap-target); }
+.detail-start > .start.primary { font-size: 15px; padding-inline: 20px; }
 .detail-start > p { flex-basis: 100%; }
 .detail-controls > .detail-playing { flex-basis: 100%; min-width: 0; }
 .detail-controls:has(.detail-playing) { justify-content: flex-start; margin-block-end: 0; row-gap: var(--mm-space-md); }
@@ -395,6 +405,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .stage[data-native-inline] > .surface { pointer-events: none; }
 .stage[data-native-inline][aria-busy=true] { background: #000; }
 .detail-synopsis { line-height: 1.6; margin-block-start: var(--panel-gap); font-size: 15px; color: var(--mm-ink); }
+.detail-synopsis button:not([hidden]) { display: inline-flex; align-items: center; gap: 4px; }
+.detail-synopsis:has(button:not([hidden])) + .detail-credits { margin-block-start: 4px; }
 .clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .detail-synopsis button {
   --face-edge: var(--control-edge);
@@ -702,13 +714,15 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
     background: linear-gradient(0deg,
       var(--mm-surface-modal) 0%,
       var(--mm-surface-modal) 8%,
-      color-mix(in srgb, var(--mm-surface-modal) 86%, transparent) 64px,
-      color-mix(in srgb, var(--mm-surface-modal) 34%, transparent) min(180px, 76%),
-      transparent);
+      color-mix(in srgb, var(--mm-surface-modal) 90%, transparent) 60px,
+      color-mix(in srgb, var(--mm-surface-modal) 15%, transparent) min(165px, 72%),
+      transparent 90%);
   }
   .detail-title { gap: 6px; font-size: 13px; }
-  .detail-genres:has(button) { column-gap: 6px; }
-  .detail-term { padding-inline: var(--mm-space-sm); font-size: 13px; }
+  .detail-metadata .detail-facts { flex-basis: 100%; }
+  .detail-credits { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .detail-credits > div { gap: 2px; }
+  .detail-term { min-width: 44px; padding-inline: 8px; }
   .detail-sheet .detail-title h1 { font-size: 24px; text-shadow: 0 1px 5px color-mix(in srgb, var(--mm-surface-modal) 80%, transparent); }
   .detail-progress progress { flex: 1; min-width: 56px; }
   .detail-sheet .library-detail-actions { gap: 6px; }
@@ -716,6 +730,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .detail-start { flex-basis: 100%; }
   .detail-start > button { flex: 1 1 0; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
   .detail-start > .primary { flex-grow: 1.3; }
+  .detail-start > .start.primary { padding-inline: var(--mm-space-sm); }
   .detail-synopsis { font-size: 14px; }
   .detail-episode { align-items: stretch; flex-direction: column; }
   .episode-body { font-size: 14px; }
@@ -724,11 +739,6 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .chapter-row .rail-track > button { flex-basis: min(37vw, 172px); }
   .detail-episode .episode-link { gap: var(--mm-space-md); }
   .detail-options .choice-field { width: 100%; }
-}
-@media (max-width: 359px) {
-  .detail-facts:has(button), .detail-genres:has(button) { column-gap: 4px; }
-  .detail-term { padding-inline: 6px; }
-  .detail-facts .detail-term { font-size: 12px; }
 }
 @media (max-height: 480px) {
   .detail-sheet .detail-scroll .detail-summary { padding-block-start: calc(64px + var(--top)); }
@@ -760,6 +770,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .detail-tracks { display: flex; align-items: center; gap: var(--mm-space-sm); min-width: 0; max-width: 100%; }
 .detail-tracks .choice-menu { flex: 1 1 auto; }
 .detail-tracks .edition-label { display: flex; align-items: center; gap: 8px; padding-inline: var(--mm-space-xs); min-width: 0; }
+.detail-options:has(> .detail-tracks:only-child > .edition-label:only-child) { margin-block-start: var(--mm-space-xs); }
+.detail-tracks .edition-label:only-child { min-height: 24px; padding-inline: 0; font-size: 13px; }
 .detail-tracks .edition-label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .detail-tracks svg { flex: none; }
 .detail-tracks .choice-option-main {
