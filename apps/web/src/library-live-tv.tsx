@@ -3,7 +3,7 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { adjacentProgram, channelLabel, guideSections, offsetChanges, programTags, programTime, recordingDays, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceMediaCard, SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { Icon } from './icon';
 import { EmptyState } from './empty-state';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
@@ -58,7 +58,30 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     (channel ? channelLabel(channel) : t(guide.sectionTitle));
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
   const station = selectedChannel ? channelLabel(selectedChannel) : timer?.channelName;
-  return <section className="server-library library-page live-guide" aria-label={t('library:liveTv')}>
+  const screen = watching || recording ? 'player' : detail ? 'detail' : channel ? 'schedule' : guide.section;
+  const root = useRef<HTMLElement>(null);
+  const entries = useRef(new Map<string, { key: string; top?: number; left?: number }>());
+  // A programme can open a player, and a channel can open a programme. Restore one level at a time.
+  useLayoutEffect(() => {
+    const saved = entries.current.get(screen);
+    if (!saved || guide.loading) return;
+    const frame = requestAnimationFrame(() => {
+      entries.current.delete(screen);
+      if (!root.current || document.activeElement !== document.body && !document.activeElement?.matches('.live-guide .navigate')) return;
+      const target = root.current.querySelector<HTMLButtonElement>('button[data-live-item="' + CSS.escape(saved.key) + '"]:enabled')
+        ?? root.current.querySelector<HTMLButtonElement>('button[aria-current=page]')
+        ?? root.current.querySelector<HTMLButtonElement>('.navigate');
+      if (grid.current) grid.current.scrollTo({ left: saved.left, top: saved.top });
+      target?.focus({ preventScroll: true });
+      (grid.current ?? target)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [screen, guide.loading]);
+  return <section ref={root} className="server-library library-page live-guide" aria-label={t('library:liveTv')}
+    onClickCapture={event => {
+      const key = (event.target as Element).closest<HTMLButtonElement>('button[data-live-item]')?.dataset.liveItem;
+      if (key) entries.current.set(screen, { key, top: grid.current?.scrollTop, left: grid.current?.scrollLeft });
+    }}>
     <LibraryHeading title={title} action={{ label: t('library:guideBack'), disabled: guide.saving, run: back }}>
       {!recording && !watching && !detail && <>
         {!channel && slots.length > 1 && <ChoiceMenu hideLabel label={t('library:activeSource')}
@@ -94,7 +117,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
         {program?.overview && <p dir="auto">{program.overview}</p>}
         {program && <div className="library-nav">
           {selectedChannel && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
-            <button className="primary" onClick={() => watch(selectedChannel)}><Icon name="play" size={16} />{t('library:watchChannel')}</button>}
+            <button className="primary" data-live-item="watch" onClick={() => watch(selectedChannel)}><Icon name="play" size={16} />{t('library:watchChannel')}</button>}
           {program.timerId ? <span>{t('library:recordingScheduled')}</span>
             : canRecord && Date.parse(program.endIso) > Date.now() &&
               <button className="secondary" disabled={guide.saving} onClick={() => void guide.schedule(false)}>
@@ -126,7 +149,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       </div> : guide.isRecordings ? <>
         {guide.loading ? <p role="status">{t('library:loading')}</p> : !guide.error && (!guide.recordings.length
           ? <EmptyState icon="film" title={t('library:noRecordings')} /> : <ul className="live-list">
-          {guide.recordings.map(row => <li key={row.id}><button disabled={!row.canPlay} onClick={() => play(row)}>
+          {guide.recordings.map(row => <li key={row.id}><button data-live-item={row.id} disabled={!row.canPlay} onClick={() => play(row)}>
             <Icon name="play" size={18} /><strong dir="auto">{row.title}</strong>
             <span>{[t(row.inProgress ? 'library:recordingActive' : 'library:recorded'), row.channelName,
               row.recordedAt && guide.formats.date.format(new Date(row.recordedAt))].filter(Boolean).join(' · ')}</span>
@@ -140,7 +163,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
         {guide.loading ? <p role="status">{t('library:loading')}</p> : !guide.error && (!guide.timers.length
           ? <EmptyState icon="clock" title={t(guide.section === 'series' ? 'library:noSeriesTimers' : 'library:noRecordingTimers')} />
           : <ul className="live-list">
-          {guide.timers.map(row => <li key={String(row.series) + row.id}><button onClick={() => { setConfirm(false); guide.chooseTimer(row); }}>
+          {guide.timers.map(row => <li key={String(row.series) + row.id}><button data-live-item={row.id} onClick={() => { setConfirm(false); guide.chooseTimer(row); }}>
             <Icon name="clock" size={18} /><strong dir="auto">{row.title}</strong><span>{[row.series ? t('library:seriesTimer') : row.status, row.channelName,
               row.startIso && guide.formats.date.format(new Date(row.startIso)), programTime(guide, row, true)].filter(Boolean).join(' · ')}</span>
           </button></li>)}
@@ -153,12 +176,12 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
             <button className="secondary" onClick={() => { guide.now(); grid.current?.scrollTo({ left: 0 }); }}>{t('library:guideNow')}</button>
             <IconButton icon="chevron-right" label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} onClick={() => guide.move(1)} />
           </nav>}
-          {channel && <button className="primary" onClick={() => watch(channel)}>{t('library:watchChannel')}</button>}
+          {channel && <button className="primary" data-live-item="watch" onClick={() => watch(channel)}>{t('library:watchChannel')}</button>}
         </div>}
         {guide.loading && <p role="status">{t('library:loading')}</p>}
         {!guide.loading && !guide.error && !guide.channels.length && <EmptyState icon="tv" title={t('library:noLiveChannels')} />}
         {guide.channels.length > 0 && (channel
-          ? guide.byChannel.has(channel.id) ? <ul className="live-list">{guide.byChannel.get(channel.id)?.map(row => <li key={row.id}><button onClick={() => guide.chooseProgram(row)}>
+          ? guide.byChannel.has(channel.id) ? <ul className="live-list">{guide.byChannel.get(channel.id)?.map(row => <li key={row.id}><button data-live-item={row.id} onClick={() => guide.chooseProgram(row)}>
             <Icon name="tv" size={18} /><strong dir="auto">{row.title}</strong><span>{programTime(guide, row, true)}</span></button></li>)}</ul>
             : !guide.loading && !guide.error && <EmptyState icon="clock" title={t('library:noGuidePrograms')} />
           : guide.section === 'grid' ? <ProgramGrid guide={guide} grid={grid} />
@@ -166,14 +189,14 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
             const airing = guide.section === 'onNow' ? guide.airing(item.id) : [];
             return <li key={item.id}>
               <div>
-                <button className="live-station" onClick={() => guide.setChannel(item)}><bdi>{channelLabel(item)}</bdi>
+                <button className="live-station" data-live-item={'channel-' + item.id} onClick={() => guide.setChannel(item)}><bdi>{channelLabel(item)}</bdi>
                   {guide.section === 'channels' && <small>{item.currentProgramTitle}</small>}</button>
-                {airing.map(row => <button key={row.id} className="live-airing" onClick={() => guide.chooseProgram(row)}>
+                {airing.map(row => <button key={row.id} data-live-item={'show-' + row.id} className="live-airing" onClick={() => guide.chooseProgram(row)}>
                   <bdi>{row.title}</bdi><ProgramTags program={row} /><small>{programTime(guide, row, true)}</small>
                   <AiringProgress start={Date.parse(row.startIso)} end={Date.parse(row.endIso)} clock={guide.clock} /></button>)}
                 {!airing.length && guide.section === 'onNow' && !guide.loading && <small>{t('library:noGuidePrograms')}</small>}
               </div>
-              <IconButton icon="play" label={t('library:watchChannel')} aria-description={channelLabel(item)} onClick={() => watch(item)} />
+              <IconButton icon="play" data-live-item={'play-' + item.id} label={t('library:watchChannel')} aria-description={channelLabel(item)} onClick={() => watch(item)} />
             </li>;
           })}</ul>)}
         {!channel && <div className="library-nav">
@@ -279,7 +302,7 @@ function ProgramGrid({ guide, grid }: { guide: LiveGuide; grid: RefObject<HTMLDi
       {now !== undefined && <i className="live-now" aria-hidden="true" style={{ insetInlineStart: now + '%' }} />}
     </div>
     {rows.map(({ channel, cells, lanes }, index) => <div className="live-row" key={channel.id}>
-      <button ref={target(index)} className="live-channel" onClick={() => guide.setChannel(channel)}
+      <button ref={target(index)} className="live-channel" data-live-item={'channel-' + channel.id} onClick={() => guide.setChannel(channel)}
         onFocus={() => { if (!moving.current) cursor.current = undefined; }}
         onKeyDown={event => arrow(event, index)} aria-label={channelLabel(channel)} title={channelLabel(channel)}>
         {channel.number && <small>{channel.number}</small>}<bdi>{channel.name}</bdi></button>
@@ -288,7 +311,7 @@ function ProgramGrid({ guide, grid }: { guide: LiveGuide; grid: RefObject<HTMLDi
         {cells.map(item => {
           const { program, first, left, lane, width } = item;
           const name = [program.title, programTime(guide, program), ...programTags(program).map(id => t(id))].join(' · ');
-          return <button key={program.id} ref={target(index, item)} title={name} aria-label={name}
+          return <button key={program.id} data-live-item={'show-' + program.id} ref={target(index, item)} title={name} aria-label={name}
             onKeyDown={event => arrow(event, index, item)}
             onFocus={() => { if (!moving.current) cursor.current = undefined; }}
             onClick={event => {
@@ -308,7 +331,7 @@ function ProgramGrid({ guide, grid }: { guide: LiveGuide; grid: RefObject<HTMLDi
     {slot && bucket && <Modal title={channelLabel(bucket.channel) + ' · ' + guide.formats.time.format(slot.start)}
       onCancel={() => setSlot(undefined)}>
       <ul className="library-movies">{bucket.cells.filter(item => item.first < slot.start + 1800000 && item.last > slot.start)
-        .map(({ program }) => <li key={program.id}><button onClick={() => { setSlot(undefined); guide.chooseProgram(program); }}>
+        .map(({ program }) => <li key={program.id}><button data-live-item={'show-' + program.id} onClick={() => { setSlot(undefined); guide.chooseProgram(program); }}>
           <bdi>{program.title}</bdi><small>{programTime(guide, program)}</small><ProgramTags program={program} />
         </button></li>)}</ul>
       <button className="secondary" onClick={() => setSlot(undefined)}>{t('common:close')}</button>

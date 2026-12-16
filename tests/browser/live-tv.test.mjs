@@ -122,6 +122,10 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(await page.getByRole('button', { name: /Morning show/ }).evaluate(el => el === document.activeElement), true);
     await page.keyboard.press('ArrowUp');
     assert.equal(await broadcast.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
+    await broadcast.click();
+    await page.getByRole('heading', { name: 'Studio broadcast' }).waitFor();
+    await page.keyboard.press('Escape');
+    await broadcast.and(page.locator(':focus')).waitFor();
     await bulletin.click();
     await page.getByRole('dialog').getByRole('button', { name: /Bulletin/ }).click();
     await page.getByRole('heading', { name: 'Bulletin' }).waitFor();
@@ -160,6 +164,9 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Back').click();
     await button('7 · Studio TV').click();
     await page.getByRole('heading', { name: /Channel schedule/ }).waitFor();
+    await broadcast.click();
+    await button('Back').click();
+    await broadcast.and(page.locator(':focus')).waitFor();
     await button('Watch live').click();
     await button('Stop playback').waitFor();
     assert.ok(requests.some(req => req.path === 'Sessions/Playing' && req.body.LiveStreamId === 'lease'));
@@ -170,6 +177,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(requests.filter(req => req.path === 'LiveStreams/Close').length, 0);
     assert.equal(requests.filter(req => req.path === 'Videos/ActiveEncodings').length, 0);
     await button('Back').click();
+    await button('7 · Studio TV').and(page.locator(':focus')).waitFor();
     await button('Recordings').click();
     await page.getByRole('button', { name: /Evening report.*Recorded/ }).waitFor();
     await page.getByRole('button', { name: /Current recording.*Recording/ }).click();

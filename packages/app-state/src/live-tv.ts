@@ -163,7 +163,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     if (program) setProgram(undefined);
     else if (timer) setTimer(undefined);
     else if (timersOpen || isRecordings) setSection(previous.current);
-    else if (channel) setChannel(undefined);
+    else if (channel) { setLoading(true); setChannel(undefined); }
     else return false;
     setNotice(undefined); setError(undefined);
     return true;
@@ -175,7 +175,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     try {
       await operation();
       if (mounted.current) {
-        setProgram(undefined); setTimer(undefined); setNotice(success); setRevision(value => value + 1);
+        setLoading(true); setProgram(undefined); setTimer(undefined); setNotice(success); setRevision(value => value + 1);
       }
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error && reason.message === 'forbidden' ? 'library:forbidden' : 'library:requestError');
