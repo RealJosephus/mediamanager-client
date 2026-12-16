@@ -1,14 +1,10 @@
 import type { QualityOption } from '@mediamanager/plugin-sdk';
-import { qualityMenu, type Renditions } from '@mediamanager/app-state/renditions';
+import { qualityLabel, qualityMenu, type Renditions } from '@mediamanager/app-state/renditions';
+import { audioPanels, playerPanels } from '@mediamanager/app-state/player-controls';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './icon';
 import { ChoiceMenu } from './selection-controls';
-
-export function qualityLabel(entry: QualityOption, t: ReturnType<typeof useMessages>) {
-  return entry.original ? t('library:originalQuality')
-    : entry.auto ? t(entry.deliveryKind === 'rendition' ? 'library:abrQuality' : 'common:automatic') : entry.label;
-}
 
 export function PlaybackQuality({ options, selected, renditions, audioOnly, disabled, select, selectLocal }: {
   options: readonly QualityOption[];
@@ -23,7 +19,7 @@ export function PlaybackQuality({ options, selected, renditions, audioOnly, disa
   const menu = qualityMenu(options, selected, renditions);
   const choices = menu.options.map(entry => ({ value: entry.id, label: qualityLabel(entry, t) }));
   if (!choices.length) return null;
-  const label = t(audioOnly ? 'library:audioQuality' : 'library:quality');
+  const label = t((audioOnly ? audioPanels : playerPanels).quality.label);
   return <fieldset className="audio-options" disabled={disabled}>
     <legend>{label}</legend>
     {choices.length === 1 ? <span className="quality-static">{choices[0]!.label}<Icon name="check" size={16} /></span> :

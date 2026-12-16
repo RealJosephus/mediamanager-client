@@ -2,8 +2,8 @@ import type { SourceTrackEntry } from '@mediamanager/plugin-sdk';
 
 export const sleepPresets = [0, 15, 30, 45, 60, 'track'] as const;
 export type SleepPreset = typeof sleepPresets[number];
-export function sleepLabel(preset: SleepPreset) {
-  return preset === 'track' ? 'End of track' : preset ? preset + ' min' : 'Off';
+export function sleepLabel(preset: SleepPreset, t: ReturnType<typeof import('@mediamanager/i18n/react').useMessages>) {
+  return preset === 'track' ? t('library:sleepEndOfTrack') : preset ? t('library:sleepMinutes', { minutes: preset }) : t('common:off');
 }
 
 export interface QueuedTrack {

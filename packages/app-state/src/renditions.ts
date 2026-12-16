@@ -1,4 +1,10 @@
 import type { QualityOption, SourcePreparedStream, SourceVideoRepresentation } from '@mediamanager/plugin-sdk';
+import type { useMessages } from '@mediamanager/i18n/react';
+
+export function qualityLabel(entry: QualityOption, t: ReturnType<typeof useMessages>) {
+  return entry.original ? t('library:originalQuality')
+    : entry.auto ? t(entry.deliveryKind === 'rendition' ? 'library:abrQuality' : 'common:automatic') : entry.label;
+}
 
 export interface VideoVariant {
   width?: number;

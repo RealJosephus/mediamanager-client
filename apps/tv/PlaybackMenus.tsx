@@ -1,5 +1,6 @@
 import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import { playerPanels } from '@mediamanager/app-state/player-controls';
+import { audioPanels, playerPanels } from '@mediamanager/app-state/player-controls';
+import { qualityLabel } from '@mediamanager/app-state/renditions';
 import { delayLimitMs, useTrackDelay, type TrackDelays } from '@mediamanager/app-state/track-delay';
 import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -215,8 +216,6 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
   useEffect(() => onChapters?.(current && !hideChapters ? list?.chapters : undefined), [onChapters, current, list, hideChapters]);
   const showChapters = chapterTime !== undefined && chapters.length > 0;
   const selectedQuality = quality?.options.find(entry => entry.id === quality.selected);
-  const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality')
-    : entry.auto ? t(entry.deliveryKind === 'rendition' ? 'library:abrQuality' : 'common:automatic') : entry.label;
   // The center of a full-width timeline may be farther away than the play
   // button. Link only the bottom row so wrapped controls stay reachable.
   const buttons = { tracks: tracksButton, chapters: chaptersButton, quality: qualityButton, levels: levelButton, sleep: sleepButton };
@@ -231,13 +230,13 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
   }, [anchor, onAnchor]);
   const panels = {
     tracks: playerPanels.tracks, chapters: playerPanels.chapterList, levels: playerPanels.settings,
-    quality: audioOnly ? { icon: 'music', label: 'library:audioQuality' } : playerPanels.quality,
-    sleep: { icon: 'moon', label: 'library:sleepTimer' },
+    quality: audioOnly ? audioPanels.quality : playerPanels.quality,
+    sleep: audioPanels.sleep,
   } as const;
   function trigger(key: Menu) {
     return {
       ref: buttons[key], iconOnly: true, icon: panels[key].icon, overlay: true, onFocus: onInteract,
-      label: t(panels[key].label) + (key === 'sleep' && sleep?.selected ? ' · ' + sleepLabel(sleep.selected) : ''),
+      label: t(panels[key].label) + (key === 'sleep' && sleep?.selected ? ' · ' + sleepLabel(sleep.selected, t) : ''),
       press() {
         onInteract?.();
         returnFocus.current = buttons[key].current;
@@ -293,12 +292,12 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
             </>}
           </ScrollView>}
           {open === 'sleep' && sleep && <ScrollView contentContainerStyle={actionListContent}>
-            {sleepPresets.map(value => <Action key={value} overlay label={sleepLabel(value)} checked={sleep.selected === value}
+            {sleepPresets.map(value => <Action key={value} overlay label={sleepLabel(value, t)} checked={sleep.selected === value}
               press={() => { onInteract?.(); sleep.select(value); setOpen(null); }} />)}
           </ScrollView>}
           {(open === 'tracks' || open === 'chapters') && !current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
           {open === 'quality' && quality && <ScrollView contentContainerStyle={actionListContent}>
-            {quality.options.map(entry => <Action key={entry.id} overlay label={qualityLabel(entry)} checked={entry.id === quality.selected}
+            {quality.options.map(entry => <Action key={entry.id} overlay label={qualityLabel(entry, t)} checked={entry.id === quality.selected}
               press={() => {
                 onInteract?.();
                 setOpen(null);

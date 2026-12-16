@@ -14,7 +14,7 @@ import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import type { QualityOption } from '@mediamanager/plugin-sdk';
 import { matchingTier } from '@mediamanager/app-state/quality-preferences';
-import { retainVideoQuality } from '@mediamanager/app-state/renditions';
+import { qualityLabel, retainVideoQuality } from '@mediamanager/app-state/renditions';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -29,7 +29,7 @@ import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-s
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { DevicePanel } from './device-playback';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
-import { PlaybackQuality, qualityLabel } from './playback-quality';
+import { PlaybackQuality } from './playback-quality';
 import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';

@@ -1,4 +1,4 @@
-import { sleepPresets, type SleepPreset, type QueuedTrack, type useMusicLibrary } from '@mediamanager/app-state/music';
+import { sleepLabel, sleepPresets, type SleepPreset, type QueuedTrack, type useMusicLibrary } from '@mediamanager/app-state/music';
 import { musicGainDb, musicTrackClock, type MusicClock, type useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime, formatWallClockTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -21,7 +21,7 @@ import { MediaImage } from './media-image';
 import { MiniPlayer } from './music-mini-player';
 import { Icon } from './transport';
 import { SkipButton } from './core-player';
-import { TransportButtons } from '@mediamanager/app-state/player-controls';
+import { audioPanels, TransportButtons } from '@mediamanager/app-state/player-controls';
 
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
 type Controls = { beforeStop?(): Promise<void>; play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
@@ -386,10 +386,9 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
           onChange={index => seek(chapters[index]!.start)} />
       </fieldset>}
       {library.attached && <fieldset className="audio-options">
-        <legend>{t('library:sleepTimer')}</legend>
-        <ChoiceMenu<SleepPreset> label={t('library:sleepTimer')} hideLabel value={library.sleep?.preset ?? 0}
-          choices={sleepPresets.map(value => ({ value, label: value === 'track' ? t('library:sleepEndOfTrack')
-            : value ? t('library:sleepMinutes', { minutes: value }) : t('common:off') }))} onChange={queue.setSleep} />
+        <legend>{t(audioPanels.sleep.label)}</legend>
+        <ChoiceMenu<SleepPreset> label={t(audioPanels.sleep.label)} hideLabel value={library.sleep?.preset ?? 0}
+          choices={sleepPresets.map(value => ({ value, label: sleepLabel(value, t) }))} onChange={queue.setSleep} />
         {library.sleep?.until && <time dateTime={new Date(library.sleep.until).toISOString()}>
           {(formatTime ?? formatWallClockTime)(library.sleep.until)}</time>}
       </fieldset>}

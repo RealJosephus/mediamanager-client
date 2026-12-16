@@ -19,6 +19,10 @@ export const playerPanels = {
 } as const;
 export type PlayerPanel = keyof typeof playerPanels;
 export const panelOrder = Object.keys(playerPanels) as PlayerPanel[];
+export const audioPanels = {
+  quality: { icon: 'music', label: 'library:audioQuality' },
+  sleep: { icon: 'moon', label: 'library:sleepTimer' },
+} as const;
 
 export type TransportState = {
   time: number; duration: number; seekable?: boolean;
