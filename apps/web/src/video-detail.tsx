@@ -319,10 +319,12 @@ export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal
   const [unblurred, setUnblurred] = useState(false);
   const [expanded, expand] = useState(false);
   const [error, fail] = useState(false), [pending, load] = useState(false);
-  const { episodeNumber: number, episodeNumberEnd: end } = entry;
-  const code = number === undefined ? '' : t('library:episodeNumber', { episode: end && end > number ? number + '–' + end : number });
+  const { episodeNumber, episodeNumberEnd } = entry;
+  const code = formatEpisodeTag(t, { episodeNumber, episodeNumberEnd });
   const prefix = entry.seasonNumber === 0 && season !== 0 ? t('library:special') : '';
-  const name = [prefix, code, episodeTitle(entry, code, formatEpisodeTag(t, entry))].filter(Boolean).join(' · ');
+  const title = episodeTitle(entry, code, formatEpisodeTag(t, entry));
+  const name = [prefix, code, title].filter(Boolean).join(' · ');
+  const numbered = code && title && !prefix;
   const time = !entry.missing && entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
   const row = visible ?? entry;
   const shouldBlurSynopsis = spoilerBlur && !unblurred && !entry.played && !entry.spoilerHidden && Boolean(row.overview);
@@ -348,11 +350,14 @@ export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal
         if (open) open(event.currentTarget as HTMLButtonElement);
         else { setUnblurred(true); if (clipped) expand(!expanded); }
       } : undefined}>
-      <span className="episode-image"><Artwork lazy url={row.thumbUrl ?? row.posterUrl} fallback={<Icon name="film" />} />
-        {time && <time dir="ltr">{time}</time>}
+      <span className="episode-image"><Artwork lazy url={row.thumbUrl ?? row.posterUrl} fallback={!numbered && <Icon name="film" />} />
+        {(numbered || time) && <span className="episode-caption">
+          {numbered && <span>{code}</span>}
+          {time && <time dir="ltr">{time}</time>}
+        </span>}
         {entry.duration > 0 && entry.position > 0 && <span className="card-progress"
           style={{ width: Math.min(100, 100 * entry.position / entry.duration) + '%' }} />}</span>
-      <span className="episode-body"><strong dir="auto">{name}</strong> {entry.played && <Icon name="check" size={16} />}
+      <span className="episode-body"><strong dir="auto">{numbered ? title : name}</strong> {entry.played && <Icon name="check" size={16} />}
         {entry.missing && <small>{t('library:missing')}</small>}
         {clipped && <Icon name="down" size={16} />}
         {row.overview && <span ref={synopsis}
