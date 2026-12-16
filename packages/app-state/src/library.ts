@@ -312,10 +312,18 @@ export function createLibraryHub(
     const pending = new Map<string, string>();
     const existing = mediaStore?.scopedPluginStorage(target.pluginId, targetId, true)
       ?? createScopedStorage(storageBackend, target.pluginId, targetId);
+    // A replacement session may run in a new provider heap. Expose only its own
+    // declared settings record, never an old session or a key in the UI schema.
+    const prior = runtimes.get(targetId)?.session;
+    const credentialKey = input.reuseDiscoveryKey && !target.playable && prior?.accountKind === 'anonymous'
+      ? prior.discoveryCredentialKey : undefined;
     let promoted = false, readingLock = false;
     // A login may return another user or even another server at the same URL. Keep all its writes isolated until verified.
     const storage = {
-      async get(key: string) { return promoted || readingLock ? existing.get(key) : pending.get(key) ?? null; },
+      async get(key: string) {
+        if (promoted || readingLock || (credentialKey === key && !pending.has(key))) return existing.get(key);
+        return pending.get(key) ?? null;
+      },
       async listKeys() { return promoted || readingLock ? existing.listKeys() : [...pending.keys()]; },
       async set(key: string, value: string) {
         if (promoted) return existing.set(key, value);
@@ -500,7 +508,7 @@ export function createLibraryHub(
         defaultEnabled: plugin.manifest.defaultEnabled !== false,
         enabled: enabledPlugins.has(id),
         ...directDiscovery && { directDiscovery, discoverySettings, onDemand: !enabledPlugins.has(id) && !disabledPlugins.has(id),
-          discoverySlotsWithKey: Object.keys(discoverySettings ?? {}).filter(slotId => runtimes.get(slotId)?.session.reconfigureDiscovery) },
+          discoverySlotsWithKey: Object.keys(discoverySettings ?? {}).filter(slotId => runtimes.get(slotId)?.session.discoveryCredentialKey) },
         playable: caps.includes('playback'),
         capabilities: caps,
         sourceMark: plugin.manifest.sourceMark,
@@ -1232,10 +1240,7 @@ export function createLibraryHub(
       const slotId = createId();
       const context = await beginAuthentication(plugin, slotId, input);
       try {
-        const prior = input.reuseDiscoveryKey && input.reauthenticateSlotId ? runtimes.get(input.reauthenticateSlotId) : undefined;
-        const session = prior?.slot.pluginId === input.pluginId && prior.session.accountKind === 'anonymous' && prior.session.reconfigureDiscovery
-          ? await prior.session.reconfigureDiscovery(input.values, context)
-          : await plugin.connect(input.values, context);
+        const session = await plugin.connect(input.values, context);
         return await registerConnection(plugin, input, slotId, session, context.signal);
       }
       catch (error) {

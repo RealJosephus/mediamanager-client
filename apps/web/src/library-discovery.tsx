@@ -24,7 +24,7 @@ export function DiscoveryCard({ entry, busy, open, sources, showBadge }: Actions
     fallback={entry.domain === 'movie' ? 'film' : 'tv'} badge={badge} busy={busy} open={button => open(entry, button)} />;
 }
 
-type Browse = Actions & { source: Source; slotId?: string; browse(domain: Domain, query: string): void; order: SourceDiscoveryOrder };
+type Browse = Actions & { source: Source; slotId?: string; revision: number; browse(domain: Domain, query: string): void; order: SourceDiscoveryOrder };
 
 export function DiscoveryOrder({ order, select, busy, series }: { order: SourceDiscoveryOrder; select(value: SourceDiscoveryOrder): void; busy: boolean; series: boolean }) {
   const t = useMessages();
@@ -34,29 +34,35 @@ export function DiscoveryOrder({ order, select, busy, series }: { order: SourceD
   </nav>;
 }
 
-function DiscoveryRow({ domain, query, source, slotId, browse, order, children, ...actions }: Browse & {
+function DiscoveryRow({ domain, query, source, slotId, revision, browse, order, children, ...actions }: Browse & {
   domain: Domain | 'trending'; query: string; children?: ReactNode;
 }) {
   const t = useMessages();
-  const [results, setResults] = useState<MergedBrowseResult>();
+  const [row, setRow] = useState<{ order: SourceDiscoveryOrder; page: MergedBrowseResult }>();
+  const results = row?.order === order ? row.page : undefined;
   const [failed, fail] = useState(false), [attempt, retry] = useState(0);
+  const [pending, setPending] = useState(true);
   useEffect(() => {
     let active = true;
-    setResults(undefined);
+    setPending(true);
     fail(false);
     void source.call('browseMerged', domain, query, { discoverySlotId: slotId, discoveryOrder: order }).then(page => {
-      if (active) setResults(page);
-    }, () => { if (active) fail(true); });
+      if (!active) return;
+      // Keep the visible rail during a failed refresh, never across queries or rankings.
+      setRow(previous => previous?.order === order && page.warnings.length && !page.entries.length
+        ? { order, page: { ...previous.page, warnings: page.warnings } } : { order, page });
+      setPending(false);
+    }, () => { if (active) { fail(true); setPending(false); } });
     return () => { active = false; };
-  }, [source, slotId, domain, query, order, attempt]);
+  }, [source, slotId, domain, query, order, revision, attempt]);
   const title = t(domain === 'trending' ? 'catalog:trending' : domain === 'movie' ? 'library:movies' : 'library:shows');
   const more = domain !== 'trending' && (!query || results?.nextOffset != null) ? () => browse(domain, query) : undefined;
   const loading = !results && !failed;
-  return <section className={loading ? 'home-row home-skeleton' : 'home-row'} data-discovery={domain} data-row-key={domain} aria-busy={loading}>
+  return <section className={loading ? 'home-row home-skeleton' : 'home-row'} data-discovery={domain} data-row-key={domain} aria-busy={pending}>
     <HomeHeading title={title} busy={actions.busy} onOpen={more}>{children}</HomeHeading>
     {(failed || !!results?.warnings.length) && <div role="alert" className="catalog-notice">
       {results?.warnings.length ? t('library:sourceUnavailable', { names: results.warnings.join(', ') }) : t('library:requestError')}
-      <button className="secondary" onClick={() => retry(attempt + 1)}>{t('common:retry')}</button>
+      <button className="secondary" disabled={pending} onClick={() => retry(attempt + 1)}>{t('common:retry')}</button>
     </div>}
     {loading && <SkeletonRow view="poster-cards" />}
     {results && !results.entries.length && !results.warnings.length && <p>{t(domain === 'movie' ? 'library:empty' : 'library:noShows')}</p>}

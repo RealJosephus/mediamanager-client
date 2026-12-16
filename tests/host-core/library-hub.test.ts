@@ -934,7 +934,7 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   assert.equal(hiddenSearches, 1);
   assert.deepEqual((await hub.resolveMergedEntry(hiddenEntry)).playableSources, resolvedHidden);
   assert.equal(hiddenSearches, 1, 'A fresh local match avoids repeating the title search on that account');
-  assert.equal(discoveryReads, 1, 'Discovery details use the plugin instance cache');
+  assert.equal(discoveryReads, 2, 'Opening discovery details again issues a new request');
   assert.ok(resolved.posterUrl?.endsWith('/english.jpg'));
   await hub.writePreference('metadata_locale', 'zh-HK');
   await hub.writePreference('ui_locale', 'fr-FR');
@@ -952,8 +952,8 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   await hub.writePreference('ui_locale', 'system');
   await hub.browseMerged('movie', '', { nowMs });
   await hub.resolveMergedEntry(hiddenEntry);
-  assert.deepEqual(languages, ['en-US', 'zh-HK', 'fr-FR']);
-  assert.deepEqual(posterRequests, ['en,null', 'zh,en,null', 'fr,en,null']);
+  assert.deepEqual(languages, ['en-US', 'en-US', 'zh-HK', 'fr-FR', 'en-US']);
+  assert.deepEqual(posterRequests, ['en,null', 'en,null', 'zh,en,null', 'fr,en,null', 'en,null']);
   assert.deepEqual(await mediaStore.findCatalog('series', { tmdb: '8888' }, Date.now()), []);
   assert.deepEqual(await mediaStore.findCatalog('movie', { tmdb: '8888' }, Date.now() + 16 * 60_000), []);
   const conflicted = await hub.resolvePlayableSources({ domain: 'movie', title: 'Other cut', providerIds: { tmdb: '78', imdb: 'tt999' } });

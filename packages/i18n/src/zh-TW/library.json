@@ -53,7 +53,7 @@
   "disableSourceTitle": "禁用此來源外掛？",
   "disableSourceHint": "這將停止播放，並從本裝置移除以下帳號。",
   "disableDiscoveryTitle": "停用 {name}？",
-  "disableDiscoveryHint": "「探索」將不再顯示此目錄，並清除它在此裝置上的設定和快取。",
+  "disableDiscoveryHint": "此目錄將從「探索」移除，並清除儲存在此裝置上的目錄設定。",
   "restoreDefaults": "還原預設值",
   "discoveryKeySaved": "金鑰留空時會沿用已儲存的金鑰。變更 API 網址後請重新輸入。",
   "disableSourceConfirm": "停止並斷開連線",

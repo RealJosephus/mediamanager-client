@@ -2509,6 +2509,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   const player = await listen(t, await createPlayerServer());
   const film = { id: 21, title: 'The lagoon', release_date: '2021-01-02', overview: 'A marine expedition.', poster_path: '/poster.jpg' };
   const series = { id: 88, name: 'The coast', first_air_date: '2022-01-02', overview: 'A journey along the coast.' };
+  let frenchRequests = 0;
   const reads = [];
   const api = await listen(t, createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -2523,9 +2524,13 @@ test('a standalone discovery source has a searchable home, real details and seas
       { media_type: 'person', id: 12, name: 'Somebody' },
       { media_type: 'movie', id: 125, title: 'Daily film', release_date: '2025-03-05' },
     ] });
-    if (url.pathname === '/trending/all/week') return json({ total_pages: 1, results: [
-      { media_type: 'movie', id: 126, title: 'Weekly film', release_date: '2025-04-03' },
-    ] });
+    if (url.pathname === '/trending/all/week') {
+      const french = url.searchParams.get('language') === 'fr-FR';
+      if (french && ++frenchRequests === 1) return res.writeHead(503).end();
+      return json({ total_pages: 1, results: [
+        { media_type: 'movie', id: 126, title: french ? 'Film de la semaine' : 'Weekly film', release_date: '2025-04-03' },
+      ] });
+    }
     if (url.pathname === '/trending/movie/day') return json({ total_pages: 1, results: [
       film, { id: 22, title: 'Recent but second', release_date: '2024-01-01' },
     ] });
@@ -2579,6 +2584,15 @@ test('a standalone discovery source has a searchable home, real details and seas
   await card('Audience favorite').waitFor();
   await card('Weekly film').waitFor();
   assert.equal(await page.locator('[data-discovery] .choice-trigger').count(), 0);
+  await librarySettings(page, 1).click();
+  await button('TMDB · Settings').click();
+  await page.getByLabel(/Override metadata language/).fill('fr-FR');
+  await button('Apply').click();
+  await trending.getByRole('alert').waitFor();
+  assert.ok(await card('Weekly film').isVisible());
+  await trending.getByRole('button', { name: 'Retry' }).click();
+  await card('Film de la semaine').waitFor();
+  assert.equal(frenchRequests, 2);
   await page.locator('[data-discovery=movie] .home-row-all').click();
   const ranking = page.locator('.discovery-order');
   assert.equal(await ranking.locator('[aria-pressed=true]').innerText(), 'Popular');
@@ -2737,16 +2751,18 @@ test('one personal account can combine a discovery catalog or browse it in isola
   await options.getByRole('button', { name: 'Apply' }).click();
   await options.getByRole('alert').waitFor();
   await address.fill(api + '/metadata/');
-  await options.getByRole('spinbutton').fill('7200');
+  assert.equal(await options.getByRole('spinbutton').count(), 0);
+  const language = options.getByLabel(/Override metadata language/);
+  await language.fill('fr-FR');
   await options.getByRole('button', { name: 'Apply' }).click();
   await options.waitFor({ state: 'hidden' });
   assert.deepEqual(catalogChecks, Array(2).fill(['/metadata/discover/movie', 'Bearer catalog-key']));
   await librarySettings(page, 2).click();
   await button('TMDB · Settings').click();
-  assert.equal(await options.getByRole('spinbutton').inputValue(), '7200');
+  assert.equal(await language.inputValue(), 'fr-FR');
   await options.getByRole('button', { name: 'Restore defaults' }).click();
   assert.equal(await address.inputValue(), '');
-  assert.equal(await options.getByRole('spinbutton').inputValue(), '3600');
+  assert.equal(await language.inputValue(), '');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await button('Library').click();

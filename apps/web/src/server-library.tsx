@@ -133,6 +133,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [pluginsPanelOpen, setPluginsPanelOpen] = useState(false);
   const [disablePlugin, setDisablePlugin] = useState<RegisteredSourcePluginInfo>();
   const [catalogOptions, setCatalogOptions] = useState<{ plugin: RegisteredSourcePluginInfo; slot?: ConnectionSlot }>();
+  const [catalogRevision, setCatalogRevision] = useState(0);
 
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
   const [watchDestinations, setWatchDestinations] = useState<readonly WatchSyncDestination[]>([]);
@@ -607,6 +608,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       return Promise.all([active.call('connectionOverview'), active.call('listPlugins')]);
     }, ([list, providers]) => {
       setCatalogOptions(undefined);
+      if (settings) setCatalogRevision(value => value + 1);
       resetForm(); setShowForm(false); setAddingSource(false); setSourcesOpen(false); setStandaloneSearch(false);
       setPlugins(providers); applyOverview(list); returnHome();
     });
@@ -1159,7 +1161,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <h1 className="sr-only">{t('home:home')}</h1>
         {(discoveryOrder.failed || seriesOrder.failed) && <p role="alert">{t('common:preferenceError')}</p>}
         <DiscoveryHome key={JSON.stringify([home.key, localePrefs.metadataLocale.value])} slotId={discoverySlotId} source={source.current} busy={busy} open={openDiscovery}
-          orders={{ movie: discoveryOrder.value, series: seriesOrder.value }}
+          revision={catalogRevision} orders={{ movie: discoveryOrder.value, series: seriesOrder.value }}
           browse={(domain, query) => {
             if (domain === 'movie') { setDraft(query); browseMovies(query, 0, false); }
             else { setSeriesDraft(query); browseShows(query, 0); }

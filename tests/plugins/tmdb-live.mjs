@@ -15,8 +15,8 @@ test('the installed TMDB credential serves real discovery, search and details ac
     assert.equal(url.origin, 'https://api.themoviedb.org');
     assert.equal(options.redirect, 'error');
     assert.ok(url.searchParams.has('api_key'));
-    requests.push(url.pathname);
     const response = await transport(input, options);
+    requests.push(url.pathname);
     t.diagnostic(`${url.pathname} HTTP ${response.status} ${response.headers.get('content-type')?.split(';')[0]}`);
     return response;
   };
@@ -28,8 +28,8 @@ test('the installed TMDB credential serves real discovery, search and details ac
   assert.equal(JSON.parse(entries.get('settings')).apiToken, '');
   await source.signOut();
   const restored = await restoreSource(context);
-  assert.deepEqual((await restored.browseMovies('')).entries, page.entries);
-  assert.equal(requests.length, 1);
+  assert.ok((await restored.browseMovies('')).entries.length > 0);
+  assert.equal(requests.length, 2);
   for (const [domain, title, query] of [['movie', 'Blade Runner', 'browseMovies'], ['series', 'Breaking Bad', 'browseSeries']]) {
     const [item] = (await restored[query](title)).entries;
     assert.ok(item?.title && item.providerIds.tmdb);
@@ -38,6 +38,7 @@ test('the installed TMDB credential serves real discovery, search and details ac
     assert.ok(detail.overview && detail.title);
     assert.ok(detail.providerIds.imdb || detail.providerIds.tvdb);
   }
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 6);
+  assert.deepEqual([...entries.keys()], ['settings']);
   await restored.signOut();
 });

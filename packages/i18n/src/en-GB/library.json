@@ -53,7 +53,7 @@
   "disableSourceTitle": "Disable this source plugin?",
   "disableSourceHint": "This will stop playback and remove the accounts listed below from this device.",
   "disableDiscoveryTitle": "Disable {name}?",
-  "disableDiscoveryHint": "This will remove the catalogue from Discover and clear its settings and cache on this device.",
+  "disableDiscoveryHint": "This will remove the catalogue from Discover and clear its settings on this device.",
   "restoreDefaults": "Restore defaults",
   "discoveryKeySaved": "Leave the key blank to keep the saved key for this API address. Enter a new key if you change the address.",
   "disableSourceConfirm": "Stop and disconnect",

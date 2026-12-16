@@ -388,7 +388,7 @@ test('TMDB API keys and bearer tokens are exclusive and the built-in credential 
   assert.deepEqual(requests, [{ authorization: undefined, key: 'd'.repeat(32) }, { authorization: 'Bearer custom-bearer', key: null }]);
 });
 
-test('discovery localizes artwork, validates credits and trailers and caches episodes by season', async t => {
+test('discovery localizes artwork, validates credits and trailers and refreshes episodes by season', async t => {
   const reads: string[] = [];
   t.mock.method(globalThis, 'fetch', async (input: URL) => {
     const url = new URL(input);
@@ -412,8 +412,7 @@ test('discovery localizes artwork, validates credits and trailers and caches epi
       { id: 5, show_id: 43, episode_number: 3 }, { id: 6, season_number: 1, episode_number: 4 },
     ] });
   });
-  const client = createTmdbSource({ apiToken: 'fixture', locale: 'zh-CN',
-    storage: createScopedStorage(createMemoryBackend(), 'source-tmdb', 'discovery') });
+  const client = createTmdbSource({ apiToken: 'fixture', locale: 'zh-CN' });
   const { data } = await client.details('series', '42');
   assert.equal(data.posterUrl, 'https://image.tmdb.org/t/p/w500/local.jpg');
   assert.equal(data.backdropUrl, 'https://image.tmdb.org/t/p/w1280/sky.jpg');
@@ -422,21 +421,22 @@ test('discovery localizes artwork, validates credits and trailers and caches epi
   assert.equal(data.contentRating, 'A');
   assert.deepEqual(data.remoteTrailers?.map(video => video.url), ['https://vimeo.com/12345']);
   assert.deepEqual(data.seasons?.map(season => season.id), ['0', '1']);
-  const special = await client.episodes('42', '0');
+  const [special, concurrent] = await Promise.all([client.episodes('42', '0'), client.episodes('42', '0')]);
   assert.deepEqual(special.data.map(row => [row.id, row.duration, row.thumbUrl]), [['4', 1440, 'https://image.tmdb.org/t/p/w500/scene.jpg']]);
-  assert.equal((await client.episodes('42', '0')).cache, 'fresh');
+  assert.deepEqual(concurrent, special);
   await assert.rejects(client.episodes('42', '1'), /response/);
   await assert.rejects(client.episodes('42', '../other'), /response/);
   assert.deepEqual(reads, ['/3/tv/42', '/3/tv/42/season/0', '/3/tv/42/season/1']);
 });
 
-test('source-tmdb serves stale-while-revalidate cache and composes with playable servers under two-level priority', async t => {
+test('TMDB coalesces only pending requests and picks up new results immediately on the next visit', async t => {
   let hits = 0;
-  let clock = 1_000_000;
   let version = 1;
+  let status = 200;
 
   const server = createServer((req, res) => {
     hits++;
+    if (status !== 200) { res.writeHead(status).end(); return; }
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const json = (value: unknown) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     if (url.pathname === '/3/discover/movie') {
@@ -460,35 +460,29 @@ test('source-tmdb serves stale-while-revalidate cache and composes with playable
   const address = server.address();
   assert.ok(address && typeof address === 'object');
 
-  const storage = createScopedStorage(createMemoryBackend(), 'source-tmdb', 'tmdb-default');
   const tmdb = createTmdbSource({
     apiToken: 'tmdb-token', baseUrl: `http://127.0.0.1:${address.port}/3`,
-    ttlMs: 10_000, storage, now: () => clock,
   });
 
-  const first = await tmdb.discover('movie');
-  assert.equal(first.cache, 'miss');
+  const [first, same] = await Promise.all([tmdb.discover('movie'), tmdb.discover('movie')]);
+  assert.deepEqual(first, same);
   assert.equal(first.data.entries[0]?.title, 'TMDB Film v1');
   assert.equal(hits, 1);
 
-  // Within TTL: zero network calls.
-  clock += 5_000;
-  const fresh = await tmdb.discover('movie');
-  assert.equal(fresh.cache, 'fresh');
-  assert.equal(hits, 1);
-
-  // Past TTL: returns stale immediately and refreshes in background.
   version = 2;
-  clock += 10_000;
-  const stale = await tmdb.discover('movie');
-  assert.equal(stale.cache, 'stale');
-  assert.equal(stale.data.entries[0]?.title, 'TMDB Film v1');
-  await tmdb.flushRevalidations();
+  const refreshed = await tmdb.discover('movie');
+  assert.equal(refreshed.data.entries[0]?.title, 'TMDB Film v2');
   assert.equal(hits, 2);
 
-  const refreshed = await tmdb.discover('movie');
-  assert.equal(refreshed.cache, 'fresh');
-  assert.equal(refreshed.data.entries[0]?.title, 'TMDB Film v2');
+  status = 429;
+  await assert.rejects(tmdb.discover('movie'), /request/);
+  assert.equal(hits, 3, 'Rate limits must not trigger automatic retries');
+  status = 401;
+  await assert.rejects(tmdb.discover('movie'), /unauthorized/);
+  assert.equal(hits, 4);
+  status = 200;
+  version = 3;
+  assert.equal((await tmdb.discover('movie')).data.entries[0]?.title, 'TMDB Film v3');
 
   // Detail lookup fetches external_ids and composes with a playable server under host-core two-level priority.
   const tmdbDetail = await tmdb.details('movie', '4242');

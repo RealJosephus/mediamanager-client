@@ -53,7 +53,7 @@
   "disableSourceTitle": "禁用此来源插件？",
   "disableSourceHint": "这将停止播放，并从本设备移除以下账号。",
   "disableDiscoveryTitle": "禁用 {name}？",
-  "disableDiscoveryHint": "「发现」将不再显示此目录，同时清除它在本机的设置和缓存。",
+  "disableDiscoveryHint": "此目录将从「发现」中移除，本机保存的目录设置也会清除。",
   "restoreDefaults": "恢复默认",
   "discoveryKeySaved": "密钥留空时沿用已保存的密钥。更换 API 地址后请重新填写。",
   "disableSourceConfirm": "停止并断开连接",

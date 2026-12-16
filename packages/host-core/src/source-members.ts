@@ -5,7 +5,7 @@ type SessionContract = {
   [K in Exclude<keyof SourceSession, 'dispose'>]-?: NonNullable<SourceSession[K]> extends (...args: never[]) => unknown ? 'method' : 'value';
 };
 export const sourceMembers = {
-  discoverySettings: 'value',
+  discoverySettings: 'value', discoveryCredentialKey: 'value',
   serverId: 'value', serverName: 'value', address: 'value', userId: 'value', username: 'value', playable: 'value',
   accountKind: 'value', isApiKeyAdmin: 'value', deliveryModes: 'value', websocketUrl: 'value', realtime: 'value', seriesTimeBasis: 'value',
   playlistDirectory: 'method', mediaList: 'method', editPlaylist: 'method',

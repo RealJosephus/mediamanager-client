@@ -1,10 +1,8 @@
 // @ts-check
-// Portable optional pure metadata discovery source (default OFF) with stale-while-revalidate caching.
 
 const DEFAULT_API_BASE = 'https://api.themoviedb.org/3/';
 const DEFAULT_API_KEY = '4219e299c89411838049ab0dab19ebd5';
 const DEFAULT_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
-const DEFAULT_TTL_MS = 3600_000;
 const TMDB_PAGE_SIZE = 20;
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceDiscoveryOrder} DiscoveryOrder */
 
@@ -25,7 +23,6 @@ function utcDateString(ms) {
 }
 
 /**
- * @typedef {{ get(key: string): Promise<string | null>, set(key: string, value: string): Promise<void> }} CacheStorage
  * @typedef {import('../../plugin-sdk/src/index.ts').SourceCatalogDetail & { domain: 'movie' | 'series', playable: false,
  *   providerIds: { tmdb: string, imdb?: string, tvdb?: string } }} TmdbEntry
  */
@@ -134,7 +131,7 @@ function normalizeEntry(raw, domain, imageBase, locale) {
 }
 
 /**
- * @param {{ apiToken?: string, locale?: string, baseUrl?: string, imageBaseUrl?: string, ttlMs?: number, storage?: CacheStorage, now?: () => number }} config
+ * @param {{ apiToken?: string, locale?: string, baseUrl?: string, imageBaseUrl?: string, now?: () => number }} config
  */
 export function createTmdbSource(config) {
   const base = normalizeApiBase(config.baseUrl ?? DEFAULT_API_BASE);
@@ -146,9 +143,10 @@ export function createTmdbSource(config) {
   const locale = config.locale ?? 'en-US';
   if (!/^[a-z]{2,3}(?:-[a-z\d]{2,8})*$/i.test(locale)) throw new Error('language');
   const imageLanguages = [...new Set([locale.replace(/-.*/, '').toLowerCase(), 'en', null])];
-  const ttlMs = config.ttlMs ?? DEFAULT_TTL_MS;
   const now = config.now ?? (() => Date.now());
-  const pendingRevalidations = new Map();
+  // Share an active GET only. Once it settles, normal HTTP caching applies.
+  /** @type {Map<string, Promise<any>>} */
+  const pending = new Map();
 
   /** @param {string} path @param {Record<string, string>} [params] */
   async function fetchJson(path, params = {}) {
@@ -156,16 +154,29 @@ export function createTmdbSource(config) {
     if (!url.href.startsWith(base)) throw new Error('address');
     url.searchParams.set('language', locale);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+    const id = url.href;
+    const active = pending.get(id);
+    if (active) return active;
     if (key) url.searchParams.set('api_key', key);
+    const task = read(url).finally(() => pending.delete(id));
+    pending.set(id, task);
+    return task;
+  }
+
+  /** @param {URL} url */
+  async function read(url) {
+    const signal = AbortSignal.timeout(15000);
+    const send = () => fetch(url, {
+      headers: key ? { Accept: 'application/json' } : { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+      credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal,
+    });
     let response;
     try {
-      response = await fetch(url, {
-        headers: key ? { Accept: 'application/json' } : { Authorization: 'Bearer ' + token, Accept: 'application/json' },
-        credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
-        signal: AbortSignal.timeout(15000),
-      });
+      response = await send();
     } catch {
-      throw new Error('request');
+      // Retry an interrupted connection once, within the original time budget.
+      if (signal.aborted) throw new Error('request');
+      try { response = await send(); } catch { throw new Error('request'); }
     }
     if (!response.ok) throw new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request');
     try {
@@ -175,55 +186,26 @@ export function createTmdbSource(config) {
     }
   }
 
-  /**
-   * Stale-while-revalidate query cache keyed by (locale, queryKey).
-   * Encodes components so user input (such as trailing colons) never produces "::" in scoped storage keys.
-   * @template T
-   * @param {string} queryKey
-   * @param {() => Promise<T>} loader
-   * @returns {Promise<{ data: T, cache: 'fresh' | 'stale' | 'miss' }>}
-   */
-  async function cached(queryKey, loader) {
-    const storageKey = `${encodeURIComponent(base)}|${encodeURIComponent(locale)}|${queryKey.replace(/:/g, '%3A')}`;
-    const raw = config.storage ? await config.storage.get(storageKey) : null;
-    /** @type {{ savedAt: number, data: T } | undefined} */
-    let entry;
-    if (raw) {
-      try { entry = JSON.parse(raw); } catch { entry = undefined; }
-    }
-    const refresh = async () => {
-      const data = await loader();
-      if (config.storage) await config.storage.set(storageKey, JSON.stringify({ savedAt: now(), data }));
-      return data;
-    };
-    if (entry && typeof entry.savedAt === 'number') {
-      if (now() - entry.savedAt < ttlMs) return { data: entry.data, cache: 'fresh' };
-      // Stale hit: return cached data immediately and trigger a deduplicated background refresh.
-      if (!pendingRevalidations.has(storageKey)) {
-        const work = refresh().catch(() => entry?.data).finally(() => pendingRevalidations.delete(storageKey));
-        pendingRevalidations.set(storageKey, work);
-      }
-      return { data: entry.data, cache: 'stale' };
-    }
-    return { data: await refresh(), cache: 'miss' };
+  /** @param {'movie' | 'series'} domain @param {string} endpoint @param {Record<string, string>} params */
+  async function listing(domain, endpoint, params) {
+    const payload = await fetchJson(endpoint, params);
+    if (!Array.isArray(payload.results)) throw new Error('response');
+    return { data: {
+      entries: payload.results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase, locale)),
+      totalPages: Number.isInteger(payload.total_pages) && payload.total_pages > 0 ? payload.total_pages : 1,
+    } };
   }
 
   return {
     playable: /** @type {const} */ (false),
-    /** Wait for any in-flight stale-while-revalidate background refreshes (useful for tests/shutdown). */
-    async flushRevalidations() {
-      await Promise.allSettled([...pendingRevalidations.values()]);
-    },
     /** @param {'day' | 'week'} window @param {number} page */
     async trending(window, page) {
       const endpoint = 'trending/all/' + (window === 'week' ? 'week' : 'day');
-      return cached(endpoint + '|' + page, async () => {
-        const payload = await fetchJson(endpoint, { page: String(page) });
-        const entries = rows(payload.results).flatMap(item =>
-          item.media_type === 'movie' || item.media_type === 'tv'
-            ? [normalizeEntry(item, item.media_type === 'movie' ? 'movie' : 'series', imageBase, locale)] : []);
-        return { entries, totalPages: Number.isSafeInteger(payload.total_pages) ? payload.total_pages : 1 };
-      });
+      const payload = await fetchJson(endpoint, { page: String(page) });
+      const entries = rows(payload.results).flatMap(item =>
+        item.media_type === 'movie' || item.media_type === 'tv'
+          ? [normalizeEntry(item, item.media_type === 'movie' ? 'movie' : 'series', imageBase, locale)] : []);
+      return { data: { entries, totalPages: Number.isSafeInteger(payload.total_pages) ? payload.total_pages : 1 } };
     },
     /** @param {'movie' | 'series'} domain @param {number} [page] @param {DiscoveryOrder} [order] */
     async discover(domain, page = 1, order) {
@@ -239,62 +221,44 @@ export function createTmdbSource(config) {
         params.sort_by = field + '.desc';
         params[field + '.lte'] = today;
       }
-      const cacheKey = endpoint.startsWith('discover/') ? `${endpoint}|${today}|${safePage}` : `${endpoint}|${safePage}`;
-      return cached(cacheKey, async () => {
-        const payload = await fetchJson(endpoint, params);
-        const results = Array.isArray(payload.results) ? payload.results : [];
-        return {
-          entries: results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase, locale)),
-          totalPages: Number.isInteger(payload.total_pages) && payload.total_pages > 0 ? payload.total_pages : 1,
-        };
-      });
+      return listing(domain, endpoint, params);
     },
     /** @param {'movie' | 'series'} domain @param {string} query @param {number} [page] */
     async search(domain, query, page = 1) {
       const safePage = Number.isInteger(page) && page >= 1 ? page : 1;
       const trimmed = query.trim();
       const endpoint = domain === 'movie' ? 'search/movie' : 'search/tv';
-      return cached(`${endpoint}|${encodeURIComponent(trimmed)}|${safePage}`, async () => {
-        const payload = await fetchJson(endpoint, { query: trimmed, page: String(safePage) });
-        const results = Array.isArray(payload.results) ? payload.results : [];
-        return {
-          entries: results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase, locale)),
-          totalPages: Number.isInteger(payload.total_pages) && payload.total_pages > 0 ? payload.total_pages : 1,
-        };
-      });
+      return listing(domain, endpoint, { query: trimmed, page: String(safePage) });
     },
     /** @param {'movie' | 'series'} domain @param {string} tmdbId */
     async details(domain, tmdbId) {
       if (!/^\d+$/.test(tmdbId)) throw new Error('response');
       const endpoint = (domain === 'movie' ? 'movie/' : 'tv/') + tmdbId;
       const fields = 'external_ids,images,credits,videos,' + (domain === 'movie' ? 'release_dates' : 'content_ratings');
-      return cached(`detail|${endpoint}|${fields}`, async () => {
-        const payload = await fetchJson(endpoint, {
-          append_to_response: fields, include_image_language: imageLanguages.map(String).join(','),
-        });
-        const detail = normalizeEntry({ ...payload,
-          poster_path: localizedImage(payload.images?.posters, imageLanguages) ?? payload.poster_path,
-          backdrop_path: localizedImage(payload.images?.backdrops, [null]) ?? payload.backdrop_path }, domain, imageBase, locale);
-        if (detail.id !== tmdbId) throw new Error('response');
-        return { ...detail, ...supplementary(payload, imageBase, locale, domain === 'series') };
+      const payload = await fetchJson(endpoint, {
+        append_to_response: fields, include_image_language: imageLanguages.map(String).join(','),
       });
+      const detail = normalizeEntry({ ...payload,
+        poster_path: localizedImage(payload.images?.posters, imageLanguages) ?? payload.poster_path,
+        backdrop_path: localizedImage(payload.images?.backdrops, [null]) ?? payload.backdrop_path }, domain, imageBase, locale);
+      if (detail.id !== tmdbId) throw new Error('response');
+      return { data: { ...detail, ...supplementary(payload, imageBase, locale, domain === 'series') } };
     },
     /** @param {string} seriesId @param {string} seasonId */
     async episodes(seriesId, seasonId) {
       if (!/^\d+$/.test(seriesId) || !/^\d+$/.test(seasonId)) throw new Error('response');
       const endpoint = 'tv/' + seriesId + '/season/' + seasonId;
-      return cached(endpoint, async () => {
-        const payload = await fetchJson(endpoint);
-        if (String(payload.season_number) !== seasonId || !Array.isArray(payload.episodes)) throw new Error('response');
-        return rows(payload.episodes).flatMap(row => {
-          if (!Number.isSafeInteger(row.id) || !Number.isSafeInteger(row.episode_number) ||
-              row.show_id != null && String(row.show_id) !== seriesId ||
-              row.season_number != null && String(row.season_number) !== seasonId) return [];
-          return [{ id: String(row.id), seriesId, seasonId, seriesName: '', title: label(row.name) ?? String(row.episode_number),
-            seasonNumber: Number(seasonId), episodeNumber: row.episode_number, overview: label(row.overview) ?? '',
-            thumbUrl: artwork(imageBase, row.still_path), position: 0, duration: duration(row.runtime) }];
-        });
+      const payload = await fetchJson(endpoint);
+      if (String(payload.season_number) !== seasonId || !Array.isArray(payload.episodes)) throw new Error('response');
+      const data = rows(payload.episodes).flatMap(row => {
+        if (!Number.isSafeInteger(row.id) || !Number.isSafeInteger(row.episode_number) ||
+            row.show_id != null && String(row.show_id) !== seriesId ||
+            row.season_number != null && String(row.season_number) !== seasonId) return [];
+        return [{ id: String(row.id), seriesId, seasonId, seriesName: '', title: label(row.name) ?? String(row.episode_number),
+          seasonNumber: Number(seasonId), episodeNumber: row.episode_number, overview: label(row.overview) ?? '',
+          thumbUrl: artwork(imageBase, row.still_path), position: 0, duration: duration(row.runtime) }];
       });
+      return { data };
     },
   };
 }
@@ -305,6 +269,16 @@ export function createTmdbSource(config) {
  * @param {{ deviceId: string, appVersion: string, locale: string, storage: { get(k: string): Promise<string | null>, set(k: string, v: string): Promise<void> } }} context
  */
 export async function connectSource(values, context) {
+  if (!String(values.apiToken ?? '').trim()) {
+    const stored = await context.storage.get('settings');
+    if (stored) {
+      const saved = JSON.parse(stored);
+      const address = normalizeApiBase(String(values.baseUrl ?? '').trim() || DEFAULT_API_BASE);
+      if (saved.apiToken && address === normalizeApiBase(saved.baseUrl || DEFAULT_API_BASE)) {
+        return openSource({ ...values, apiToken: saved.apiToken }, context, false);
+      }
+    }
+  }
   return openSource(values, context, false);
 }
 
@@ -324,15 +298,13 @@ async function openSource(values, context, restoring) {
   const apiToken = String(values.apiToken ?? '').trim();
   const baseUrl = typeof values.baseUrl === 'string' && values.baseUrl.trim() ? values.baseUrl.trim() : undefined;
   const override = typeof values.locale === 'string' ? values.locale.trim() : '';
-  const ttlSeconds = Number(values.ttlSeconds);
-  const ttlMs = Number.isFinite(ttlSeconds) && ttlSeconds >= 60 ? ttlSeconds * 1000 : DEFAULT_TTL_MS;
   let current = override || context.locale;
-  let client = createTmdbSource({ apiToken, baseUrl, locale: current, ttlMs, storage: context.storage });
+  let client = createTmdbSource({ apiToken, baseUrl, locale: current });
   /** @param {string} [language] */
   function localized(language) {
     const next = override || language || context.locale;
     if (next !== current) {
-      client = createTmdbSource({ apiToken, baseUrl, locale: next, ttlMs, storage: context.storage });
+      client = createTmdbSource({ apiToken, baseUrl, locale: next });
       current = next;
     }
     return client;
@@ -340,7 +312,7 @@ async function openSource(values, context, restoring) {
   if (!restoring) {
     // The built-in catalog has nothing to authenticate. Fetch the visible rows directly.
     if (apiToken || baseUrl) await client.discover('movie', 1);
-    await context.storage.set('settings', JSON.stringify({ apiToken, baseUrl, locale: values.locale, ttlSeconds: values.ttlSeconds }));
+    await context.storage.set('settings', JSON.stringify({ apiToken, baseUrl, locale: values.locale }));
   }
   /** @param {TmdbEntry} entry */
   function catalogEntry(entry) {
@@ -385,16 +357,8 @@ async function openSource(values, context, restoring) {
     serverId: 'tmdb',
     accountKind: /** @type {const} */ ('anonymous'),
     serverName: 'TMDB',
-    discoverySettings: { baseUrl: baseUrl ?? '', locale: override, ttlSeconds: ttlMs / 1000 },
-    ...apiToken && {
-      /** @param {Parameters<typeof connectSource>[0]} next @param {Parameters<typeof connectSource>[1]} target
-       * @returns {Promise<import('../../plugin-sdk/src/index.ts').SourceSession>} */
-      reconfigureDiscovery(next, target) {
-        const address = normalizeApiBase(String(next.baseUrl ?? '').trim() || DEFAULT_API_BASE);
-        const keep = !String(next.apiToken ?? '').trim() && address === normalizeApiBase(baseUrl ?? DEFAULT_API_BASE);
-        return openSource(keep ? { ...next, apiToken } : next, target, false);
-      },
-    },
+    discoverySettings: { baseUrl: baseUrl ?? '', locale: override },
+    ...apiToken && { discoveryCredentialKey: 'settings' },
     address: normalizeApiBase(baseUrl ?? DEFAULT_API_BASE),
     playable: false,
     /** @param {string} search @param {number} [offset] @param {boolean} [_resume] @param {string} [language] @param {DiscoveryOrder} [order] */
@@ -418,6 +382,6 @@ async function openSource(values, context, restoring) {
       return (await localized(language).episodes(itemId, seasonId)).data;
     },
     details,
-    signOut: () => client.flushRevalidations(),
+    async signOut() {},
   };
 }

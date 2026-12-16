@@ -53,7 +53,7 @@
   "disableSourceTitle": "Dieses Quell-Plugin deaktivieren?",
   "disableSourceHint": "Die Wiedergabe wird beendet und die unten aufgeführten Konten werden von diesem Gerät entfernt.",
   "disableDiscoveryTitle": "{name} deaktivieren?",
-  "disableDiscoveryHint": "Der Katalog wird ausgeblendet. Seine Einstellungen und sein Cache werden auf diesem Gerät gelöscht.",
+  "disableDiscoveryHint": "Der Katalog wird ausgeblendet und seine Einstellungen werden auf diesem Gerät gelöscht.",
   "restoreDefaults": "Zurücksetzen",
   "discoveryKeySaved": "Bei leerem Feld bleibt der gespeicherte Schlüssel erhalten. Geben Sie ihn nach einer Änderung der API-Adresse erneut ein.",
   "disableSourceConfirm": "Stoppen und trennen",

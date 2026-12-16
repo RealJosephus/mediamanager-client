@@ -53,7 +53,7 @@
   "disableSourceTitle": "このソースプラグインを無効にしますか？",
   "disableSourceHint": "再生を停止し、以下のアカウントをこの端末から削除します。",
   "disableDiscoveryTitle": "{name} を無効にしますか？",
-  "disableDiscoveryHint": "このカタログを非表示にし、端末に保存された設定とキャッシュを削除します。",
+  "disableDiscoveryHint": "このカタログを非表示にし、端末に保存されたカタログ設定を削除します。",
   "restoreDefaults": "初期設定に戻す",
   "discoveryKeySaved": "キーを空欄にすると保存済みのキーを使います。API のアドレスを変えた場合は、キーを再入力してください。",
   "disableSourceConfirm": "停止して切断",
