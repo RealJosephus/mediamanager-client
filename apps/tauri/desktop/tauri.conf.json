@@ -2,7 +2,11 @@
   "productName": "MediaManager",
   "version": "0.1.0-dev.0",
   "identifier": "dev.mediamanager.client",
-  "build": { "frontendDist": "../../web/dist" },
+  "build": {
+    "frontendDist": "../../web/dist",
+    "devUrl": "http://127.0.0.1:5286/",
+    "beforeDevCommand": { "cwd": "../../web", "script": "pnpm dev --host 127.0.0.1 --port 5286 --strictPort" }
+  },
   "app": {
     "macOSPrivateApi": true,
     "windows": [{

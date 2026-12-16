@@ -82,6 +82,19 @@ export default defineConfig({
   }, { name: 'local-player-engine', configureServer: attachEngine, configurePreviewServer: attachEngine }, {
     name: 'local-media-assets',
     async configureServer(server) {
+      // These bundles are built outside Vite's normal module graph. Refresh
+      // their digests and the isolated player together on a development edit.
+      const inputs = ['../../packages/plugins', '../../packages/host-core/osd', 'src/viewport-player.tsx',
+        'src/core-player.tsx', 'src/transport-gestures.ts', 'src/timeline-scrubber.tsx', 'src/player-rate.tsx']
+        .map(path => join(server.config.root, path).replaceAll('\\', '/'));
+      server.watcher.add(inputs);
+      let restart: ReturnType<typeof setTimeout> | undefined;
+      server.watcher.on('all', (event, file) => {
+        const path = file.replaceAll('\\', '/');
+        if (!['add', 'change', 'unlink'].includes(event) || !inputs.some(input => path === input || path.startsWith(input + '/'))) return;
+        clearTimeout(restart);
+        restart = setTimeout(() => { void server.restart(); }, 120);
+      });
       const files = await localAssets();
       const depthEntries = await depthWorkerAssets();
       server.middlewares.use(async (request, response, next) => {
