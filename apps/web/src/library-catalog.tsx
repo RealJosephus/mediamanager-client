@@ -18,6 +18,7 @@ import { Modal, useModal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
 import { IconButton, LibraryHeading } from './library-heading';
 import { LibrarySearchFields } from './library-search';
+import { EmptyState } from './empty-state';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
@@ -382,19 +383,14 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     </div>}
     {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: home.sourceName(slot) })} <button onClick={home.refresh}>{t('common:retry')}</button></p>)}
     {empty && (
-      search && scope.selected.length && (groups.length || local) ? <div className="search-empty" role="status">
-        <Icon name="search" size={32} />
-        <strong>{t(term ? 'home:noResults' : 'catalog:searchPrompt')}</strong>
-        {term && <span>{t(term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint)
-          ? 'catalog:shortTerm' : 'catalog:searchHint')}</span>}
-      </div> : search ? <div className="search-empty" role="status">
-        <Icon name="layers" size={32} />
-        <strong>{t(!scope.selected.length ? 'catalog:selectSources' : 'catalog:noSource')}</strong>
-      </div> : <div className="search-empty" role="status">
-        <Icon name={applied.length ? 'filter' : 'library'} size={32} />
-        <strong>{t(applied.length ? 'home:noResults' : 'home:empty')}</strong>
+      search && scope.selected.length && (groups.length || local) ? <EmptyState icon="search"
+        title={t(term ? 'home:noResults' : 'catalog:searchPrompt')}
+        hint={term ? t(term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint)
+          ? 'catalog:shortTerm' : 'catalog:searchHint') : undefined} />
+      : search ? <EmptyState icon="layers" title={t(!scope.selected.length ? 'catalog:selectSources' : 'catalog:noSource')} />
+      : <EmptyState icon={applied.length ? 'filter' : 'library'} title={t(applied.length ? 'home:noResults' : 'home:empty')}>
         {!!applied.length && <button className="secondary" onClick={resetFilters}>{t('catalog:reset')}</button>}
-      </div>)}
+      </EmptyState>)}
     {pages.failed.map(target => <div role="alert" key={target.id} className="catalog-notice">
       {t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
       <button className="secondary" onClick={() => pages.retry(target)}>{t('common:retry')}</button>

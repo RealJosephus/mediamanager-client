@@ -10,6 +10,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeView, SourceLibraryKind, SourceLibrarySort, SourceLibraryTab } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, artwork, shapeOf, type CatalogActions } from './catalog-card';
+import { selectLibraryQuery } from './library-search';
 import { CatalogRail, moveAlongRow } from './catalog-rail';
 import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from './library-catalog';
 import { folderPath, type CategoryRoute } from '@mediamanager/app-state/catalog';
@@ -288,10 +289,7 @@ export function LibraryHomeScreen(props: Props) {
   const searchRequested = useRef(false);
   const searching = foreground && path.at(-1)?.type === 'search';
   function focusQuery() {
-    const field = root.current?.parentElement?.querySelector<HTMLInputElement>('.catalog-search input:not([hidden] *)');
-    field?.focus({ preventScroll: true });
-    field?.select();
-    field?.scrollIntoView({ block: 'nearest' });
+    selectLibraryQuery(root.current?.parentElement?.querySelector<HTMLInputElement>('.catalog-search input:not([hidden] *)'));
   }
   useLayoutEffect(() => {
     if (searching && searchRequested.current) {
@@ -332,7 +330,7 @@ export function LibraryHomeScreen(props: Props) {
       }
       if (!event.altKey && !event.shiftKey && (event.key === '/' && !event.ctrlKey && !event.metaKey || (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
         const field = root.current?.parentElement?.querySelector<HTMLInputElement>('.discovery-view input[type=search]:not([hidden] *)');
-        if (field) { event.preventDefault(); field.focus(); }
+        if (field) { event.preventDefault(); selectLibraryQuery(field); }
         else if (searchable) { event.preventDefault(); search(); }
       }
     };

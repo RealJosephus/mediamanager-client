@@ -10,6 +10,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields } from './library-search';
+import { EmptyState } from './empty-state';
 
 export function LibraryPhotos({ source, slots, currentSlot, close }: {
   source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string; close(): void;
@@ -44,7 +45,7 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
         choices={accountChoices(slots)} onChange={choose} />}
     </LibraryHeading>
     <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); gallery.setSearch(draft.trim()); }}>
-      <LibrarySearchFields value={draft} onChange={setDraft} />
+      <LibrarySearchFields value={draft} onChange={setDraft} resetResults={() => gallery.setSearch('')} />
     </form>
     {gallery.loading && <p role="status">{t('library:loading')}</p>}
     {gallery.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={gallery.retry}>{t('common:retry')}</button></p>}
@@ -65,7 +66,8 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
         </button>
       </li>)}
     </ul>}
-    {!gallery.loading && !gallery.failed && !gallery.page.entries.length && <p>{t('player:emptyPhotos')}</p>}
+    {!gallery.loading && !gallery.failed && !gallery.page.entries.length &&
+      <EmptyState icon={gallery.search ? 'search' : 'photo'} title={t('player:emptyPhotos')} />}
     {gallery.page.next !== null && <button className="secondary" disabled={gallery.loading} onClick={gallery.loadMore}>{t('home:more')}</button>}
   </section>;
 }

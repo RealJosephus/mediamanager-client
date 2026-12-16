@@ -746,7 +746,7 @@ dialog.catalog-filter-modal[open] {
 /* Light the painted face only. The transparent touch target can extend beyond it. */
 .search-group-row button:enabled:is(:focus-visible, [data-gamepad] :focus),
 .search-group-modal .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
-.catalog-view :is(.catalog-sort, .catalog-tools, .catalog-heading, .scope-row, .scope-chips, .catalog-summary, .catalog-applied, .search-empty) > button:is(:focus-visible, [data-gamepad] :focus),
+.catalog-view :is(.catalog-sort, .catalog-tools, .catalog-heading, .scope-row, .scope-chips, .catalog-summary, .catalog-applied, .mm-empty-state) > button:is(:focus-visible, [data-gamepad] :focus),
 :is(.catalog-view, .home-settings) .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
 .library-page-head .mm-icon-button:enabled:is(:focus-visible, [data-gamepad] :focus),
 .search-filter .scope-filter-actions button:is(:focus-visible, [data-gamepad] :focus) {
@@ -878,13 +878,6 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
 .media-card[data-result=mixed] .card-art img:not(.card-backdrop) { object-fit: contain; }
 .card-art .card-backdrop { filter: blur(14px) brightness(.46); scale: 1.24; }
 .catalog-view > .library-nav:has(h2) { margin-block: 4px 8px; }
-.catalog-view .search-empty[role=status] {
-  display: grid; gap: var(--mm-space-sm); justify-items: center; text-align: center;
-  margin: clamp(24px, 12vh, 128px) auto; color: var(--mm-ink-secondary); font-size: 14px; text-wrap: balance;
-}
-.search-empty strong { color: var(--mm-ink); font-size: 17px; font-weight: 500; }
-.search-empty svg { margin-block-end: var(--mm-space-sm); }
-.search-empty button { margin-block-start: var(--mm-space-sm); }
 .discovery-view .discovery-order { margin-block-end: var(--panel-gap); }
 .home-shell[data-pinned] .discovery-view :is(.discovery-order, .trend-window) { display: flex; }
 .home-row[data-discovery="trending"] header { justify-content: start; gap: var(--mm-space-xl); }

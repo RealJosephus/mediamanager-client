@@ -1,26 +1,56 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useImperativeHandle, useRef, type ComponentProps } from 'react';
+import { useEffect, useImperativeHandle, useRef, type ComponentProps } from 'react';
 import { Icon } from './icon';
 
-/** Leave submission, composition and live results with the owning view. */
-export function LibrarySearchFields({ label, submitDisabled, ref, value, onChange, ...input }: Omit<ComponentProps<'input'>, 'onChange' | 'value'> & {
+export function selectLibraryQuery(input: HTMLInputElement | null | undefined) {
+  if (!input) return;
+  input.focus({ preventScroll: true });
+  input.select();
+  input.scrollIntoView({ block: 'nearest' });
+}
+
+/** Submit-only lists may still be fetching the previous query when the user clears it. */
+export function LibrarySearchFields({ label, submitDisabled, ref, value, onChange, resetResults, ...input }: Omit<ComponentProps<'input'>, 'onChange' | 'value'> & {
   label?: string; submitDisabled?: boolean; value: string; onChange(value: string): void;
+  resetResults?(): void;
 }) {
   const t = useMessages(), search = t('library:search');
   const field = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => field.current!, []);
+  const pendingReset = useRef(false);
+  useEffect(() => {
+    if (!pendingReset.current || submitDisabled) return;
+    pendingReset.current = false;
+    if (!value) resetResults?.();
+  }, [value, submitDisabled, resetResults]);
+  function reset() {
+    pendingReset.current = !!resetResults && !!submitDisabled;
+    if (!submitDisabled) resetResults?.();
+  }
   function clear() {
     onChange('');
+    reset();
     field.current?.focus({ preventScroll: true });
+    field.current?.scrollIntoView({ block: 'nearest' });
   }
   return <>
     <input {...input} ref={field} type="search" enterKeyHint="search" aria-label={label ?? search}
-      placeholder={input.placeholder ?? label ?? search} value={value} onChange={event => onChange(event.currentTarget.value)}
+      placeholder={input.placeholder ?? label ?? search} value={value}
+      onChange={event => {
+        const text = event.currentTarget.value;
+        pendingReset.current = false;
+        onChange(text);
+        if (!text && !(event.nativeEvent as InputEvent).isComposing) reset();
+      }}
+      onCompositionEnd={event => {
+        input.onCompositionEnd?.(event);
+        if (!event.currentTarget.value) reset();
+      }}
       onKeyDown={event => {
         input.onKeyDown?.(event);
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.altKey || event.shiftKey) return;
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-          event.preventDefault(); event.currentTarget.select();
+          event.preventDefault(); selectLibraryQuery(event.currentTarget);
         } else if (value && !event.ctrlKey && !event.metaKey && event.key === 'Escape') {
           event.preventDefault(); clear();
         }

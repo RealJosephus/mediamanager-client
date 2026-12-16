@@ -17,6 +17,7 @@ import { LibraryMusicPlayer } from './library-music-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields } from './library-search';
+import { EmptyState } from './empty-state';
 import './library-music.css';
 
 export default function LibraryMusic({ source, lists, target, consumed, slots, currentSlot, playback, expanded, expand, occupied, formatTime }: {
@@ -117,7 +118,8 @@ function MusicCatalog({ library, lists }: { lists: ReturnType<typeof useListNavi
     </div>}
     {library.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={library.retry}>{t('common:retry')}</button></p>}
     {library.loading && <p role="status">{t('library:loading')}</p>}
-    {!library.loading && !library.failed && !library.entries.length && <p>{t(library.queueView ? 'library:musicQueueEmpty' : 'library:musicEmpty')}</p>}
+    {!library.loading && !library.failed && !library.entries.length &&
+      <EmptyState icon={route.search ? 'search' : 'music'} title={t(library.queueView ? 'library:musicQueueEmpty' : 'library:musicEmpty')} />}
     <ul className="music-list">{library.entries.map((item, index) => {
       const disc = library.discHeading(index);
       const queueId = item.kind === 'track' ? item.queueId : undefined;

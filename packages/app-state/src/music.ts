@@ -124,7 +124,11 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
   }
   return {
     shelves: musicShelves.filter(shelf => shelf !== 'audiobooks' || slot.capabilities.includes('audiobooks')),
-    slot, route, entries, draft, setDraft, failed, loading, nested: trail.length > 1, queueView, discHeading,
+    slot, route, entries, draft, failed, loading, nested: trail.length > 1, queueView, discHeading,
+    setDraft(value: string) {
+      setDraft(value);
+      if (!value && route.search) navigate([...trail.slice(0, -1), { ...route, search: '' }]);
+    },
     count: queue.entries.length, current: queue.entries[currentIndex], visibleTracks, discs, discNumber,
     controls, sleep: queue.sleep, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId, storageError: queue.storageError,
     retryStorage() { if (queue.ready) controls.flush(); else void controls.restore(); },

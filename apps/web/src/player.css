@@ -157,7 +157,7 @@ form > button:is(.search-submit, .search-clear):enabled:is(:focus-visible, [data
 .schema-status-card { display: grid; gap: .25rem; padding: .6rem .75rem; border: 1px solid var(--color-line); border-radius: 8px; background: var(--mm-surface-2); font-size: .9rem; }
 .schema-section { display: grid; min-width: 0; gap: .6rem; }
 fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); border-radius: 8px; }
-.library-detail > p, .library-detail > dl, .server-library [role=status] { margin-block: 1rem; }
+.library-detail > p, .library-detail > dl, .server-library [role=status]:not(.mm-empty-state) { margin-block: 1rem; }
 .library-version { margin: 0 0 1rem; }
 .library-version .choice-trigger span, .library-version .choice-list button span { font-variant-numeric: tabular-nums; }
 .library-detail > dl { display: grid; grid-template-columns: max-content auto; gap: .35rem 1rem; font-variant-numeric: tabular-nums; }

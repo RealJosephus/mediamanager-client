@@ -54,7 +54,7 @@ function PhotoGrid({ slot, slots, insets, load, choose, close }: {
       label={label} checked={slot.slotId === value}
       press={() => choose(value)} />)}</View>}
     <TextInput className="bg-stage text-ink rounded-lg px-4 py-2 text-xl" accessibilityLabel={t('library:search')}
-      value={draft} onChangeText={setDraft} onSubmitEditing={() => gallery.setSearch(draft.trim())} />
+      value={draft} onChangeText={value => { setDraft(value); if (!value) gallery.setSearch(''); }} onSubmitEditing={() => gallery.setSearch(draft.trim())} />
     {gallery.loading && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
     {gallery.failed && <View className="flex-row items-center gap-3">
       <Text accessibilityRole="alert" className="text-osd">{t('library:requestError')}</Text>
