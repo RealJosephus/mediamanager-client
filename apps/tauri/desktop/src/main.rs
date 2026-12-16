@@ -454,6 +454,13 @@ fn stop() -> Result<(), String> {
 
 #[tauri::command]
 fn fullscreen(window: WebviewWindow, enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if enabled {
+        with_player(|state| {
+            state.player.surface().prepare_fullscreen();
+            Ok(())
+        })?;
+    }
     window.set_fullscreen(enabled).map_err(|e| e.to_string())
 }
 

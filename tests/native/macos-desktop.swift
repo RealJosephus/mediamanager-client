@@ -127,7 +127,7 @@ let full: Window = try wait("fullscreen") {
 _ = try waitColor(full.id, magenta: true)
 var lastEscape: Date?
 var restoredAt: Date?
-let restored: Window = try wait("exit fullscreen") {
+let restored: Window = try wait("exit fullscreen to \(resized.frame)") {
     guard let w = current() else { restoredAt = nil; return nil }
     if lastEscape != nil && w.frame.size == resized.frame.size {
         guard let start = restoredAt else { restoredAt = Date(); return nil }
@@ -150,13 +150,14 @@ let stopped: Window = try wait("stop") {
     if w.title == "MediaManager" { return w }
     // AppKit can restore the frame before the Space transition starts accepting clicks.
     if w.frame.size == restored.frame.size && w.title.contains("(Paused)") && Date().timeIntervalSince(lastStopClick) > 1 {
-        if application.isActive { click(w.frame, x: 34, offset: w.frame.height - 44) }
+        // The three macOS caption controls occupy the leading edge of the player strip.
+        if application.isActive { click(w.frame, x: 3 * 44 + 12 + 22, offset: w.frame.height - 34) }
         else { _ = application.activate(options: []) }
         lastStopClick = Date()
     }
     return nil
 }
-let closeButton = CGPoint(x: stopped.frame.minX + 14, y: stopped.frame.minY + 14)
+let closeButton = CGPoint(x: stopped.frame.minX + 22, y: stopped.frame.minY + 24)
 send(.leftMouseDown, closeButton)
 send(.leftMouseUp, closeButton)
 let closeDeadline = Date().addingTimeInterval(5)

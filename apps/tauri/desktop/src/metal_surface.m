@@ -7,10 +7,29 @@
 // Use a flipped clipping parent so scrolling moves the complete drawable
 // behind the browser toolbar without rescaling its visible portion.
 @interface MMVideoClip : NSView
+@property(nonatomic) NSRect windowedFrame;
+@property(nonatomic) NSRect screenFrame;
 @end
 @implementation MMVideoClip
 - (BOOL)isFlipped { return YES; }
 - (NSView *)hitTest:(NSPoint)point { return nil; }
+
+- (void)restoreWindowFrame:(NSNotification *)notification {
+    NSWindow *window = notification.object;
+    NSRect frame = self.windowedFrame;
+    NSRect screenFrame = self.screenFrame;
+    self.windowedFrame = NSZeroRect;
+    if (NSIsEmptyRect(frame) || NSIsEmptyRect(screenFrame)) return;
+    // Tao temporarily gives the borderless player a title bar for toggleFullScreen:.
+    // Let its delegate restore the style mask before restoring the original frame.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSScreen *screen = window.screen;
+        if (self.window != window || !screen || !NSEqualRects(screen.frame, screenFrame) ||
+            (window.styleMask & (NSWindowStyleMaskFullScreen | NSWindowStyleMaskTitled)) ||
+            NSEqualSizes(window.frame.size, frame.size)) return;
+        [window setFrame:[window constrainFrameRect:frame toScreen:screen] display:YES];
+    });
+}
 @end
 
 @interface MMVideoView : NSView
@@ -65,7 +84,20 @@ void *mm_metal_create(void *parent) {
     video.wantsLayer = YES;
     [clip addSubview:video];
     [container addSubview:clip positioned:NSWindowBelow relativeTo:nil];
+    if (container.window) {
+        [NSNotificationCenter.defaultCenter addObserver:clip selector:@selector(restoreWindowFrame:)
+            name:NSWindowDidExitFullScreenNotification object:container.window];
+    }
     return (__bridge_retained void *)video;
+}
+
+void mm_metal_prepare_fullscreen(void *view) {
+    NSView *video = (__bridge NSView *)view;
+    MMVideoClip *clip = (MMVideoClip *)video.superview;
+    NSWindow *window = clip.window;
+    if (!window || (window.styleMask & (NSWindowStyleMaskFullScreen | NSWindowStyleMaskTitled))) return;
+    clip.windowedFrame = window.frame;
+    clip.screenFrame = window.screen.frame;
 }
 
 void *mm_metal_layer(void *view) {
@@ -96,6 +128,7 @@ void mm_metal_place(void *view, const int32_t *r) {
 
 void mm_metal_destroy(void *view) {
     NSView *video = (__bridge_transfer NSView *)view;
+    [NSNotificationCenter.defaultCenter removeObserver:video.superview name:NSWindowDidExitFullScreenNotification object:nil];
     [video.superview removeFromSuperview];
     [video removeFromSuperview];
 }

@@ -10,6 +10,7 @@ use tauri::{WebviewWindow, WindowEvent};
 unsafe extern "C" {
     fn mm_metal_create(parent: *mut c_void) -> *mut c_void;
     fn mm_metal_layer(view: *mut c_void) -> *mut c_void;
+    fn mm_metal_prepare_fullscreen(view: *mut c_void);
     fn mm_metal_place(view: *mut c_void, rects: *const i32);
     fn mm_metal_destroy(view: *mut c_void);
     fn mm_pick_file(audio_only: bool) -> *mut c_char;
@@ -19,6 +20,10 @@ unsafe extern "C" {
 pub(super) struct Surface(NonNull<c_void>);
 
 impl Surface {
+    pub(super) fn prepare_fullscreen(&self) {
+        unsafe { mm_metal_prepare_fullscreen(self.0.as_ptr()) }
+    }
+
     pub(super) fn supports_inline(&self) -> bool {
         true
     }
