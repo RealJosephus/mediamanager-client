@@ -65,6 +65,23 @@ test('a native video handoff reserves the matching stream before the first frame
   await page.keyboard.press('Escape');
   await comment.waitFor();
   await page.locator('header').waitFor();
+  // Fullscreen is a separate top layer. The page must not bleed through
+  // the transparent WebView, even while the native player is being resized.
+  const fullscreen = page.locator('[data-mm-osd] button[aria-keyshortcuts="F"]');
+  await fullscreen.click();
+  await page.waitForFunction(() => document.fullscreenElement?.hasAttribute('data-mm-inline-player'));
+  await page.locator('header').waitFor({ state: 'hidden' });
+  await comment.waitFor({ state: 'hidden' });
+  const placement = () => page.evaluate(({ binding, id }) => JSON.parse(window[binding]({ id, state: {} })).bounds, { binding, id });
+  assert.deepEqual(await placement(), { x: 0, y: 0, width: 900, height: 640, viewport: 900 });
+  await page.setViewportSize({ width: 1152, height: 720 });
+  assert.deepEqual(await placement(), { x: 0, y: 0, width: 1152, height: 720, viewport: 1152 });
+  await fullscreen.click();
+  await page.waitForFunction(() => !document.fullscreenElement);
+  await comment.waitFor();
+  await page.locator('header').waitFor();
+  assert.equal((await placement()).height, 360);
+  assert.equal(await comment.inputValue(), 'f i');
   await page.evaluate(({ binding, id }) => window[binding]({ id, release: true, failed: true, resume: false }), { binding, id });
   assert.ok(await target.evaluate(node => !Object.hasOwn(node, 'play') && !node.hasAttribute('data-mm-inline-video')));
   assert.equal(await page.locator('html[data-mm-inline]').count(), 0);
