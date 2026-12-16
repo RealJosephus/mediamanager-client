@@ -204,7 +204,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       if (movie.expiresAtMs !== undefined && (!Number.isSafeInteger(movie.expiresAtMs) || Date.now() >= movie.expiresAtMs))
         throw new Error('expired');
       if (movie.local) await invoke('open_downloaded', { key: movie.local });
-      else await invoke('open_network', { site: site && { tabId: site.tabId, url: site.url, video },
+      else await invoke('open_network', { site: site && { tabId: site.tabId, url: site.url, video, nativeAgent: navigator.userAgent },
         media: { url, title: movie.title, seconds, paused: true,
         protectedContent: movie.protectedContent, headsetMovie: grant, mediaReferrer: movie.mediaReferrer,
         sourcePluginId: movie.sourcePluginId, localRecovery: movie.localRecovery } });

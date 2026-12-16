@@ -9,15 +9,39 @@ pub(crate) struct PageSource {
     tab_id: String,
     url: String,
     video: Option<String>,
+    native_agent: Option<String>,
 }
 
-#[cfg(not(windows))]
-pub(crate) fn site_request(source: PageSource, _: &tauri::Url) -> Result<SiteRequest, String> {
-    let _ = (source.tab_id, source.url, source.video);
-    Err("Inline video unavailable".into())
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Edges {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
 }
 
-#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Placement {
+    pub viewport: Edges,
+    pub video: Edges,
+}
+
+impl Placement {
+    pub fn clip(&self, width: i32, height: i32) -> Option<Edges> {
+        let Self { viewport, video } = *self;
+        let left = viewport.left.max(video.left).max(0);
+        let top = viewport.top.max(video.top).max(0);
+        let right = viewport.right.min(video.right).min(width);
+        let bottom = viewport.bottom.min(video.bottom).min(height);
+        (left < right && top < bottom).then_some(Edges {
+            left: left - video.left,
+            top: top - video.top,
+            right: right - video.left,
+            bottom: bottom - video.top,
+        })
+    }
+}
+
 fn visible<'a>(
     engine: &'a super::SystemWebViewBackend,
     id: &str,
@@ -42,7 +66,6 @@ fn visible<'a>(
     Ok(tab)
 }
 
-#[cfg(windows)]
 pub(crate) fn site_request(source: PageSource, media: &tauri::Url) -> Result<SiteRequest, String> {
     super::ENGINE.with(|state| {
         let engine = state.try_borrow().map_err(super::error)?;
@@ -62,16 +85,33 @@ pub(crate) fn site_request(source: PageSource, media: &tauri::Url) -> Result<Sit
         if !mediamanager_plugin_policy::allows_page_media(&page, &resources) {
             return Err("Invalid site video".into());
         }
+        #[cfg(windows)]
+        let agent = Some(super::headers::current_agent(&tab.view).map_err(super::error)?);
+        #[cfg(target_os = "linux")]
+        let agent = {
+            use webkit2gtk::{SettingsExt, WebViewExt};
+            use wry::WebViewExtUnix;
+            tab.view
+                .webview()
+                .settings()
+                .and_then(|s| s.user_agent())
+                .map(|s| s.to_string())
+        };
+        // For WKWebView, use the configured override or the shell's native
+        // WebKit UA. Never accept a User-Agent from an untrusted site offer.
+        #[cfg(target_os = "macos")]
+        let agent = tab.user_agent.clone();
         Ok(SiteRequest {
             page,
-            user_agent: super::headers::current_agent(&tab.view).map_err(super::error)?,
+            user_agent: agent
+                .or(source.native_agent)
+                .ok_or("Missing browser identity")?,
             language: tab.accept_language.clone(),
             video,
         })
     })
 }
 
-#[cfg(windows)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct VideoRect {
@@ -82,14 +122,11 @@ pub(crate) struct VideoRect {
     viewport: f64,
 }
 
-#[cfg(windows)]
 pub(super) fn present(
     engine: &super::SystemWebViewBackend,
     id: &str,
     rect: Option<VideoRect>,
 ) -> Result<(), String> {
-    use crate::platform::Placement;
-    use windows_sys::Win32::Foundation::RECT;
     let Some(rect) = rect else {
         if let Ok(tab) = engine.tab(id) {
             tab.inline_playback.set(false);
@@ -104,34 +141,23 @@ pub(super) fn present(
     };
     let tab = visible(engine, id)?;
     let bounds = tab.view.bounds().map_err(super::error)?;
+    // Wry returns physical pixels on Windows, points on AppKit and logical
+    // coordinates on GTK. Keep each in its compositor's own units.
+    #[cfg(not(target_os = "linux"))]
     let pos = bounds.position.to_physical::<i32>(1.0);
-    let size = bounds.size.to_physical::<i32>(1.0);
-    // The document zoom may differ from both window DPI and the shell zoom.
-    let scale = f64::from(size.width) / rect.viewport;
-    if !(0.1..=16.0).contains(&scale)
-        || ![rect.x, rect.y, rect.width, rect.height]
-            .iter()
-            .all(|n| n.is_finite() && (n * scale).abs() <= 1_000_000.0)
-        || !(1.0..=32768.0).contains(&(rect.width * scale))
-        || !(1.0..=32768.0).contains(&(rect.height * scale))
-    {
-        return Err("Invalid video bounds".into());
-    }
-    let px = |n: f64| (n * scale).round() as i32;
-    let placement = Placement {
-        viewport: RECT {
-            left: pos.x,
-            top: pos.y,
-            right: pos.x + size.width,
-            bottom: pos.y + size.height,
-        },
-        video: RECT {
-            left: pos.x + px(rect.x),
-            top: pos.y + px(rect.y),
-            right: pos.x + px(rect.x + rect.width),
-            bottom: pos.y + px(rect.y + rect.height),
-        },
+    #[cfg(target_os = "linux")]
+    let pos = {
+        use gtk::prelude::*;
+        let layer = engine.layer.as_ref().ok_or("Missing GTK layer")?;
+        wry::dpi::LogicalPosition::new(layer.margin_start(), layer.margin_top())
     };
+    let size = bounds.size.to_physical::<i32>(1.0);
+    let placement = rect.place(Edges {
+        left: pos.x,
+        top: pos.y,
+        right: pos.x + size.width,
+        bottom: pos.y + size.height,
+    })?;
     // The host unmutes mpv only after this call completes. Silence the
     // renderer itself, including iframes or a site restarting another tag.
     tab.suspend(true)?;
@@ -143,6 +169,115 @@ pub(super) fn present(
         state.player.surface().present(Some(placement));
         Ok(())
     })
+}
+
+impl VideoRect {
+    fn place(self, viewport: Edges) -> Result<Placement, String> {
+        let rect = self;
+        // The document zoom may differ from both window DPI and the shell zoom.
+        let scale = f64::from(viewport.right - viewport.left) / rect.viewport;
+        if !(0.1..=16.0).contains(&scale)
+            || ![rect.x, rect.y, rect.width, rect.height]
+                .iter()
+                .all(|n| n.is_finite() && (n * scale).abs() <= 1_000_000.0)
+            || !(1.0..=32768.0).contains(&(rect.width * scale))
+            || !(1.0..=32768.0).contains(&(rect.height * scale))
+        {
+            return Err("Invalid video bounds".into());
+        }
+        let px = |n: f64| (n * scale).round() as i32;
+        Ok(Placement {
+            viewport,
+            video: Edges {
+                left: viewport.left + px(rect.x),
+                top: viewport.top + px(rect.y),
+                right: viewport.left + px(rect.x + rect.width),
+                bottom: viewport.top + px(rect.y + rect.height),
+            },
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(y: f64) -> VideoRect {
+        VideoRect {
+            x: 20.,
+            y,
+            width: 640.,
+            height: 360.,
+            viewport: 800.,
+        }
+    }
+
+    #[test]
+    fn scroll_crops_in_drawable_coordinates_without_scaling_the_movie() {
+        let viewport = Edges {
+            left: 12,
+            top: 100,
+            right: 1212,
+            bottom: 700,
+        };
+        let p = rect(-60.).place(viewport).unwrap();
+        assert_eq!(
+            p.video,
+            Edges {
+                left: 42,
+                top: 10,
+                right: 1002,
+                bottom: 550
+            }
+        );
+        assert_eq!(
+            p.clip(1300, 900),
+            Some(Edges {
+                left: 0,
+                top: 90,
+                right: 960,
+                bottom: 540
+            })
+        );
+        assert_eq!(
+            p.clip(900, 400),
+            Some(Edges {
+                left: 0,
+                top: 90,
+                right: 858,
+                bottom: 390
+            })
+        );
+        assert_eq!(rect(-360.).place(viewport).unwrap().clip(1300, 900), None);
+        assert_eq!(rect(400.).place(viewport).unwrap().clip(1300, 900), None);
+    }
+
+    #[test]
+    fn invalid_or_empty_web_placements_are_rejected() {
+        let viewport = Edges {
+            left: 0,
+            top: 75,
+            right: 960,
+            bottom: 640,
+        };
+        assert!(
+            VideoRect {
+                viewport: 0.,
+                ..rect(0.)
+            }
+            .place(viewport)
+            .is_err()
+        );
+        assert!(rect(f64::NAN).place(viewport).is_err());
+        assert!(
+            VideoRect {
+                width: 0.,
+                ..rect(0.)
+            }
+            .place(viewport)
+            .is_err()
+        );
+    }
 }
 
 // Only subtract the actual popover from the child window. Hidden WebViews

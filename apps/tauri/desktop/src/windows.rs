@@ -1,4 +1,5 @@
 use super::PLAYBACK;
+use super::web_engine::Placement;
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
@@ -20,15 +21,13 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWi
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
-#[derive(Clone, Copy)]
-pub(super) struct Placement {
-    pub video: RECT,
-    pub viewport: RECT,
-}
-
 pub(super) struct Surface(NonZeroIsize, isize, Arc<Mutex<Option<Placement>>>);
 
 impl Surface {
+    pub(super) fn supports_inline(&self) -> bool {
+        true
+    }
+
     pub(super) fn present(&self, rect: Option<Placement>) {
         *self.2.lock().unwrap() = rect;
         place(self.1 as HWND, self.0.get() as HWND, rect);
@@ -63,22 +62,13 @@ fn place(front: HWND, back: HWND, placement: Option<Placement>) {
             && bounds.right > 0
             && bounds.bottom > 0
         {
-            if let Some(Placement { video, viewport }) = placement {
+            if let Some(placement) = placement {
                 // Clip, do not scale, when the document scrolls behind the toolbar.
-                let left = viewport.left.max(video.left).max(0);
-                let top = viewport.top.max(video.top).max(0);
-                let right = viewport.right.min(video.right).min(bounds.right);
-                let bottom = viewport.bottom.min(video.bottom).min(bounds.bottom);
-                if left >= right || top >= bottom {
+                let Some(clip) = placement.clip(bounds.right, bounds.bottom) else {
                     ShowWindow(back, SW_HIDE);
                     return;
-                }
-                let region = CreateRectRgn(
-                    left - video.left,
-                    top - video.top,
-                    right - video.left,
-                    bottom - video.top,
-                );
+                };
+                let region = CreateRectRgn(clip.left, clip.top, clip.right, clip.bottom);
                 if region.is_null() || SetWindowRgn(back, region, 1) == 0 {
                     if !region.is_null() {
                         DeleteObject(region);
@@ -86,7 +76,13 @@ fn place(front: HWND, back: HWND, placement: Option<Placement>) {
                     ShowWindow(back, SW_HIDE);
                     return;
                 }
-                bounds = video;
+                let video = placement.video;
+                bounds = RECT {
+                    left: video.left,
+                    top: video.top,
+                    right: video.right,
+                    bottom: video.bottom,
+                };
             } else {
                 SetWindowRgn(back, null_mut(), 1);
             }

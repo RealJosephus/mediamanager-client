@@ -4,6 +4,15 @@
 #import <QuartzCore/CAMetalLayer.h>
 #include <string.h>
 
+// Use a flipped clipping parent so scrolling moves the complete drawable
+// behind the browser toolbar without rescaling its visible portion.
+@interface MMVideoClip : NSView
+@end
+@implementation MMVideoClip
+- (BOOL)isFlipped { return YES; }
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+@end
+
 @interface MMVideoView : NSView
 @end
 
@@ -47,10 +56,15 @@ void *mm_metal_create(void *parent) {
     if (!container) return NULL;
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (!device) return NULL;
-    MMVideoView *video = [[MMVideoView alloc] initWithFrame:container.bounds];
+    MMVideoClip *clip = [[MMVideoClip alloc] initWithFrame:container.bounds];
+    clip.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    clip.wantsLayer = YES;
+    clip.layer.masksToBounds = YES;
+    MMVideoView *video = [[MMVideoView alloc] initWithFrame:clip.bounds];
     video.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     video.wantsLayer = YES;
-    [container addSubview:video positioned:NSWindowBelow relativeTo:nil];
+    [clip addSubview:video];
+    [container addSubview:clip positioned:NSWindowBelow relativeTo:nil];
     return (__bridge_retained void *)video;
 }
 
@@ -58,8 +72,31 @@ void *mm_metal_layer(void *view) {
     return (__bridge void *)((__bridge NSView *)view).layer;
 }
 
+void mm_metal_place(void *view, const int32_t *r) {
+    NSView *video = (__bridge NSView *)view;
+    NSView *clip = video.superview;
+    NSView *parent = clip.superview;
+    if (!parent) return;
+    if (!r) {
+        clip.autoresizingMask = video.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        clip.frame = parent.bounds;
+        video.frame = clip.bounds;
+        clip.hidden = NO;
+        return;
+    }
+    clip.hidden = r[6] <= 0 || r[7] <= 0;
+    if (clip.hidden) return;
+    clip.autoresizingMask = parent.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin;
+    video.autoresizingMask = NSViewNotSizable;
+    CGFloat top = r[1] + r[5];
+    CGFloat y = parent.isFlipped ? top : NSHeight(parent.bounds) - top - r[7];
+    clip.frame = NSMakeRect(r[0] + r[4], y, r[6], r[7]);
+    video.frame = NSMakeRect(-r[4], -r[5], r[2], r[3]);
+}
+
 void mm_metal_destroy(void *view) {
     NSView *video = (__bridge_transfer NSView *)view;
+    [video.superview removeFromSuperview];
     [video removeFromSuperview];
 }
 

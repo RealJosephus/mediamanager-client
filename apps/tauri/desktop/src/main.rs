@@ -444,7 +444,6 @@ fn seek(seconds: f64) -> Result<(), String> {
 #[tauri::command]
 fn stop() -> Result<(), String> {
     with_player(|state| {
-        #[cfg(windows)]
         state.player.surface().present(None);
         state.player.stop()?;
         state.title = None;

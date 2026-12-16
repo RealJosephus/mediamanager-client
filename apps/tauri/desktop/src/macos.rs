@@ -1,4 +1,5 @@
 use super::PLAYBACK;
+use super::web_engine::Placement;
 use mediamanager_native_playback::NativePlayer;
 use std::ffi::{CStr, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
@@ -9,6 +10,7 @@ use tauri::{WebviewWindow, WindowEvent};
 unsafe extern "C" {
     fn mm_metal_create(parent: *mut c_void) -> *mut c_void;
     fn mm_metal_layer(view: *mut c_void) -> *mut c_void;
+    fn mm_metal_place(view: *mut c_void, rects: *const i32);
     fn mm_metal_destroy(view: *mut c_void);
     fn mm_pick_file(audio_only: bool) -> *mut c_char;
     fn free(pointer: *mut c_void);
@@ -17,6 +19,35 @@ unsafe extern "C" {
 pub(super) struct Surface(NonNull<c_void>);
 
 impl Surface {
+    pub(super) fn supports_inline(&self) -> bool {
+        true
+    }
+
+    pub(super) fn present(&self, placement: Option<Placement>) {
+        let rects = placement.map(|p| {
+            let video = p.video;
+            let clip = p
+                .clip(p.viewport.right, p.viewport.bottom)
+                .unwrap_or_default();
+            [
+                video.left,
+                video.top,
+                video.right - video.left,
+                video.bottom - video.top,
+                clip.left,
+                clip.top,
+                clip.right - clip.left,
+                clip.bottom - clip.top,
+            ]
+        });
+        unsafe {
+            mm_metal_place(
+                self.0.as_ptr(),
+                rects.as_ref().map_or(std::ptr::null(), |r| r.as_ptr()),
+            );
+        }
+    }
+
     pub(super) fn attach(self, software: bool) -> Result<NativePlayer<Self>, String> {
         let layer = NonNull::new(unsafe { mm_metal_layer(self.0.as_ptr()) })
             .ok_or("Cannot create the video layer")?;

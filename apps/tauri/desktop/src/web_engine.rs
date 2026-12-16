@@ -10,7 +10,7 @@ mod find;
 mod fullscreen;
 mod headers;
 mod inline;
-pub(super) use inline::{PageSource, site_request};
+pub(super) use inline::{PageSource, Placement, site_request};
 mod menu;
 mod shortcuts;
 mod tools;
@@ -125,7 +125,6 @@ pub(super) enum Request {
         tab_id: String,
         text: String,
     },
-    #[cfg(windows)]
     InlineVideo {
         tab_id: String,
         bounds: Option<inline::VideoRect>,
@@ -327,6 +326,8 @@ struct Tab {
     certificate: Rc<certificates::Gate>,
     view: Rc<WebView>,
     accept_language: Option<String>,
+    #[cfg(target_os = "macos")]
+    user_agent: Option<String>,
     auth_probe: Option<data::Probe>,
     site_hosts: Option<Vec<String>>,
     profile: String,
@@ -889,6 +890,8 @@ impl SystemWebViewBackend {
         Ok(Tab {
             certificate,
             accept_language,
+            #[cfg(target_os = "macos")]
+            user_agent,
             view,
             auth_probe: None,
             site_hosts,
@@ -1083,13 +1086,15 @@ impl SystemWebViewBackend {
         use Request::*;
         match request {
             Capabilities => {
+                let inline = crate::with_player(|state| Ok(state.player.surface().supports_inline()))
+                    .unwrap_or(false);
                 #[cfg(target_os = "macos")]
                 let extensions = extensions::available();
                 #[cfg(not(target_os = "macos"))]
                 let extensions = false;
                 return Ok(
                     json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": named_stores().then(data::capabilities), "webExtensions": extensions,
-                        "hardwareAcceleration": cfg!(target_os = "linux"), "inlineVideo": cfg!(windows), "menuClip": true,
+                        "hardwareAcceleration": cfg!(target_os = "linux"), "inlineVideo": inline, "menuClip": true,
                         "pageTools": ["print", "screenshot", "devtools"], "privateWindows": true, "privateWindow": tools::private_window()}),
                 );
             }
@@ -1271,7 +1276,6 @@ impl SystemWebViewBackend {
                 pause_media,
             } => return self.present(window, tab_id.filter(|_| !pause_media), bounds, occluded),
             Read { tab_id } => return self.read(window, &tab_id),
-            #[cfg(windows)]
             InlineVideo { tab_id, bounds } => inline::present(self, &tab_id, bounds)?,
             MenuClip { tab_id, bounds } => {
                 if self.visible.as_ref() != Some(&tab_id) || self.covered {

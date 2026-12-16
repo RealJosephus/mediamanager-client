@@ -1,12 +1,15 @@
 use super::PLAYBACK;
+use super::web_engine::Placement;
 use gtk::prelude::*;
 use mediamanager_native_playback::NativePlayer;
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
 };
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::NonNull;
+use std::rc::Rc;
 use tauri::WebviewWindow;
 
 unsafe extern "C" {
@@ -15,11 +18,34 @@ unsafe extern "C" {
 }
 
 pub(super) enum Surface {
-    X11(gtk::Window),
+    X11 {
+        front: gtk::glib::WeakRef<gtk::ApplicationWindow>,
+        back: gtk::Window,
+        placement: Rc<Cell<Option<Placement>>>,
+    },
     Wayland(NonNull<c_void>),
 }
 
 impl Surface {
+    pub(super) fn supports_inline(&self) -> bool {
+        // A wl_subsurface is not clipped to its parent. Do not let a
+        // scrolled page draw beyond the window on that compositor.
+        matches!(self, Self::X11 { .. })
+    }
+
+    pub(super) fn present(&self, rect: Option<Placement>) {
+        if let Self::X11 {
+            front,
+            back,
+            placement,
+        } = self
+            && let Some(front) = front.upgrade()
+        {
+            placement.set(rect);
+            place_video(&front, back, rect);
+        }
+    }
+
     pub(super) fn attach(self, software: bool) -> Result<NativePlayer<Self>, String> {
         if let Surface::Wayland(host) = self {
             // This surface owns the subsurface and its callbacks until mpv shuts down.
@@ -34,14 +60,14 @@ impl Drop for Surface {
     fn drop(&mut self) {
         match self {
             Surface::Wayland(host) => unsafe { mm_wayland_destroy(host.as_ptr()) },
-            Surface::X11(back) => back.close(),
+            Surface::X11 { back, .. } => back.close(),
         }
     }
 }
 
 impl HasWindowHandle for Surface {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        let Self::X11(back) = self else {
+        let Self::X11 { back, .. } = self else {
             return Err(HandleError::NotSupported);
         };
         let native = back.window().ok_or(HandleError::Unavailable)?;
@@ -84,11 +110,30 @@ pub(super) fn pick(window: &WebviewWindow, audio_only: bool) -> Result<Option<Pa
     })
 }
 
-fn place_video(front: &gtk::ApplicationWindow, back: &gtk::Window) {
-    if let Some(window) = front.window() {
+fn place_video(front: &gtk::ApplicationWindow, back: &gtk::Window, rect: Option<Placement>) {
+    use gtk::cairo::{RectangleInt, Region};
+    if let (Some(window), Some(target)) = (front.window(), back.window()) {
         let (_, x, y) = window.origin();
-        back.move_(x, y);
-        back.resize(window.width().max(1), window.height().max(1));
+        if let Some(placement) = rect {
+            let Some(clip) = placement.clip(window.width(), window.height()) else {
+                target.shape_combine_region(Some(&Region::create()), 0, 0);
+                return;
+            };
+            let region = Region::create_rectangle(&RectangleInt::new(
+                clip.left,
+                clip.top,
+                clip.right - clip.left,
+                clip.bottom - clip.top,
+            ));
+            target.shape_combine_region(Some(&region), 0, 0);
+            let video = placement.video;
+            back.move_(x + video.left, y + video.top);
+            back.resize(video.right - video.left, video.bottom - video.top);
+        } else {
+            target.shape_combine_region(None, 0, 0);
+            back.move_(x, y);
+            back.resize(window.width().max(1), window.height().max(1));
+        }
     }
 }
 
@@ -110,20 +155,27 @@ pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::err
     back.set_default_size(960, 540);
     back.show();
     front.set_transient_for(Some(&back));
+    let placement = Rc::new(Cell::new(None));
+    let rect = placement.clone();
     let target = back.clone();
     front.connect_configure_event(move |front, _| {
-        place_video(front, &target);
+        place_video(front, &target, rect.get());
         false
     });
+    let rect = placement.clone();
     let target = back.clone();
     front.connect_map(move |front| {
         target.show();
-        place_video(front, &target);
+        place_video(front, &target, rect.get());
     });
     let target = back.clone();
     front.connect_unmap(move |_| target.hide());
     front.connect_destroy(release_player);
-    Ok(Surface::X11(back))
+    Ok(Surface::X11 {
+        front: front.downgrade(),
+        back,
+        placement,
+    })
 }
 
 fn release_player(_: &gtk::ApplicationWindow) {
