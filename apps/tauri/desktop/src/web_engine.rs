@@ -11,7 +11,6 @@ mod fullscreen;
 mod headers;
 mod inline;
 pub(super) use inline::{PageSource, site_request};
-mod menu;
 mod shortcuts;
 mod tools;
 use serde::Deserialize;
@@ -313,7 +312,6 @@ struct Events {
     loading: bool,
     popups: Vec<String>,
     script_link: Option<String>,
-    context_menu: Option<Value>,
     crashed: bool,
     requested_url: String,
 }
@@ -359,10 +357,6 @@ impl Tab {
         let back = self.view.can_go_back().unwrap_or(false);
         let forward = self.view.can_go_forward().unwrap_or(false);
         let mut state = self.events.borrow_mut();
-        #[cfg(target_os = "macos")]
-        {
-            state.context_menu = menu::take(&self.view);
-        }
         Ok(json!({
             "url": url.as_ref().unwrap_or(&state.requested_url),
             "title": state.title,
@@ -374,7 +368,6 @@ impl Tab {
             "crashed": state.crashed,
             "popups": std::mem::take(&mut state.popups),
             "scriptLink": state.script_link.take(),
-            "contextMenu": state.context_menu.take(),
         }))
     }
 
@@ -700,7 +693,6 @@ impl SystemWebViewBackend {
                 if state.loading {
                     loading_search.invalidate();
                     state.title.clear();
-                    state.context_menu = None;
                 } else if let Some(url) = permitted_url(&url) {
                     state.document = Some(url);
                 }
@@ -866,7 +858,8 @@ impl SystemWebViewBackend {
         }
         #[cfg(target_os = "macos")]
         headers::configure(&view, mobile);
-        menu::attach(&view, &events)?;
+        // Keep the system context menu on the child view. A shell modal
+        // would hide that view and interrupt playback on every right-click.
         #[cfg(target_os = "linux")]
         search.attach(&view);
         let view = Rc::new(view);
