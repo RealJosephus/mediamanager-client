@@ -3719,9 +3719,10 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.match(await sheet.locator('.detail-title').innerText(), /1:00 remaining/);
   assert.ok(await playback.evaluateAll(buttons => buttons.every(button => {
     const style = getComputedStyle(button);
-    const [x, y] = style.borderTopLeftRadius.split(' ').map(parseFloat);
+    // Equal horizontal and vertical radii serialize as a single length.
+    const [x, y = x] = style.borderTopLeftRadius.split(' ').map(parseFloat);
     const edge = parseFloat(style.borderBlockStartWidth);
-    return x === y - edge && x <= 10 && button.offsetHeight - 2 * edge >= 34 &&
+    return x === y - edge && x > 0 && x <= 10 && button.offsetHeight - 2 * edge >= 34 &&
       style.backgroundClip === 'padding-box' && button.scrollWidth <= button.clientWidth;
   })));
   const quickActions = sheet.locator('.detail-controls > .detail-action');
