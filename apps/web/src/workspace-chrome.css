@@ -305,7 +305,14 @@
 .space-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
 .workspace .space-sheet .space-footer { flex: none; padding: 5px var(--menu-padding); border-block-start: 1px solid var(--mm-hairline); }
 .workspace .space-sheet:has(.space-footer) > header { min-height: 40px; }
-.workspace .space-sheet:has(.space-footer) > [data-scroll] { padding-block: 0 5px; }
+.workspace .space-sheet:has(.space-footer) > [data-scroll] {
+  padding-block: 0 5px; scroll-padding-block: 18px;
+}
+.space-sheet > [data-above] { --fade-top: 18px; }
+.space-sheet > [data-below] { --fade-bottom: 18px; }
+.space-sheet:has(.space-footer) > :is([data-above], [data-below]) {
+  mask-image: linear-gradient(transparent, black var(--fade-top, 0px), black calc(100% - var(--fade-bottom, 0px)), transparent);
+}
 .workspace .space-sheet[data-sheet=true] .space-grid button { font-size: 15px; }
 .workspace .space-sheet[data-sheet=true] .space-grid button svg { width: 19px; height: 19px; }
 .workspace .space-grid button {

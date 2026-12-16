@@ -61,6 +61,26 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
   const dismiss = () => (guard && dirty.current) || ref.current?.querySelector('.filter-settings[data-edited]') ? ask(true) : close();
   const gesture = usePullDown(dismiss);
   useModal(ref, undefined, !suspended, 'drawer');
+  // Only soften the edge of a long menu when more actions lie beyond it.
+  const hasFooter = !!footer;
+  useLayoutEffect(() => {
+    if (!hasFooter || suspended) return;
+    const list = ref.current?.querySelector<HTMLElement>(':scope > [data-scroll]');
+    if (!list) return;
+    const edges = () => {
+      list.toggleAttribute('data-above', list.scrollTop > 1);
+      list.toggleAttribute('data-below', list.scrollHeight - list.clientHeight - list.scrollTop > 1);
+    };
+    const observer = new ResizeObserver(edges);
+    observer.observe(list);
+    for (const group of list.children) observer.observe(group);
+    list.addEventListener('scroll', edges, { passive: true });
+    edges();
+    return () => {
+      observer.disconnect();
+      list.removeEventListener('scroll', edges);
+    };
+  }, [hasFooter, suspended]);
   useLayoutEffect(() => {
     const node = ref.current!, display = window.visualViewport;
     if (!suspended) {
@@ -409,7 +429,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
     return false;
   });
   const primary = buttons.filter(item => !collapsed.includes(item));
-  const homeInBar = !mobile || start || primary.some(item => item.icon === 'back' && item.disabled && !chrome.back);
+  const homeInBar = !mobile || internal || primary.some(item => item.icon === 'back' && item.disabled && !chrome.back);
   const tabButton = primary.find(item => item.icon === 'tabs');
   const secondary = desktop;
   const switchingTabs = chrome.activeSheet === 'tabs' && chrome.tabs;
@@ -666,7 +686,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
         </section>;
       })}
       {!homeInBar && !privateWindow && <div className="space-grid">
-        <button onClick={leave}><Icon name="home" />{localText('workspace:returnHome')}</button>
+        <button onClick={leave}><Icon name="home" />{homeLabel}</button>
       </div>}
     </Sheet>}
     {recentOpen && recent && <Sheet title={recent.title} suspended={suspended} back={overlay === 'recentMore'}
