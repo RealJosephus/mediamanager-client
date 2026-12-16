@@ -3234,10 +3234,10 @@ test('restores a filtered home, browses the selected library and renews an expir
       }
       return json(200, { CustomPrefs: prefs, Client: 'emby' });
     }
-    if (path.endsWith('/Latest')) return json(200, [{
-      Id: '7'.repeat(32), Name: 'Older addition', Type: 'Movie', DateCreated: '2025-03-10T12:00:00Z',
-    }]);
     if (path.endsWith('/Items') && url.searchParams.get('Limit') === '12') {
+      if (url.searchParams.get('SortBy') === 'DateCreated,SortName') return json(200, { Items: [{
+        Id: '7'.repeat(32), Name: 'Older addition', Type: 'Movie', DateCreated: '2025-03-10T12:00:00Z',
+      }], TotalRecordCount: 1 });
       return json(200, { Items: [{ Id: '6'.repeat(32), Name: 'New release', Type: 'Movie',
         PremiereDate: '2025-01-21T00:00:00Z' }], TotalRecordCount: 1 });
     }
@@ -3516,7 +3516,10 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.getByRole('option', { name: 'Date added' }).click();
   await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   await releases.getByText('Older addition', { exact: true }).waitFor();
-  assert.deepEqual(reads.filter(url => url.pathname.endsWith('/Latest')).map(url => url.searchParams.get('ParentId')), [library]);
+  const added = reads.filter(url => url.pathname.endsWith('/Items') && url.searchParams.get('SortBy') === 'DateCreated,SortName');
+  assert.deepEqual(added.map(url => [url.searchParams.get('ParentId'), url.searchParams.get('SortOrder'),
+    url.searchParams.get('IncludeItemTypes')]), [[library, 'Descending,Ascending', 'Movie']]);
+  assert.equal(reads.some(url => url.pathname.endsWith('/Latest')), false);
   await page.setViewportSize(originalViewport);
   const editAlias = async () => {
     await librarySettings(page, 1).click();
