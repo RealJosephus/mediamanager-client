@@ -1,5 +1,6 @@
 import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibrarySort, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { message } from '@mediamanager/i18n';
 import { appendCards, cardKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
 import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
 import { orderKey, selectedOrder } from './library-orders.ts';
@@ -13,6 +14,23 @@ export type LibraryRoute = {
 export type CategoryRoute = { type: 'category'; kind: SourceLibraryKind; slotId?: string; viewId?: string; tab?: SourceLibraryTab; sort?: SourceLibrarySort };
 export type CatalogRoute = { type: 'search' } | CategoryRoute | LibraryRoute;
 export const defaultSearchExclusions: readonly SourceSearchGroup[] = ['seasons', 'episodes'];
+type Filters = NonNullable<SourceLibraryRequest['filters']>;
+
+/** Describe only the editable filters. Genre, person and folder constraints belong to the route. */
+export function catalogFilters(filters: Filters, t: typeof message) {
+  const active: { key: keyof Filters; label: string }[] = [];
+  if (filters.resumable) active.push({ key: 'resumable', label: t('catalog:progress') });
+  else if (filters.played !== undefined) active.push({ key: 'played', label: t(filters.played ? 'catalog:played' : 'catalog:unplayed') });
+  if (filters.favorite) active.push({ key: 'favorite', label: t('catalog:favorites') });
+  if (filters.year !== undefined) active.push({ key: 'year', label: t('catalog:year') + ' ' + filters.year });
+  if (filters.rating) active.push({ key: 'rating', label: t('catalog:parental') + ' ' + filters.rating });
+  if (filters.ultraHd) active.push({ key: 'ultraHd', label: t('catalog:ultra') });
+  if (filters.hdr) active.push({ key: 'hdr', label: t('catalog:hdr') });
+  if (filters.groupCollections !== undefined) active.push({ key: 'groupCollections',
+    label: t('catalog:group') + ' · ' + t(filters.groupCollections ? 'common:on' : 'common:off') });
+  return active;
+}
+
 export type CatalogConditions = {
   tab?: SourceLibraryTab; sort?: SourceLibraryRequest['sort']; descending?: boolean; filters?: SourceLibraryRequest['filters'];
   text?: string; group?: SourceSearchGroup; sourceIds?: readonly string[]; letter?: string; limit: number;

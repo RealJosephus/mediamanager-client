@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { defaultSearchExclusions, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
+import { catalogFilters, defaultSearchExclusions, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
@@ -120,6 +120,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const [draft, type] = useState(''), [term, commit] = useState('');
   const [excluded, exclude] = useState<readonly SourceSearchGroup[]>(defaultSearchExclusions);
   const [filters, filter] = useState<Filters>({});
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const applied = catalogFilters(filters, t);
   const [style, changeShape] = useState<SourceCardShape>();
   const [size, resize] = useState<-1 | 0 | 1>(0), [letter, jump] = useState<string>();
   const viewButton = useRef<HTMLButtonElement>(null), indexButton = useRef<HTMLButtonElement>(null);
@@ -273,6 +275,11 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     if (indexRail) items.current?.scrollIntoView({ block: 'start' });
   };
   const count = loading && !pages.entries.length ? t('library:loading') : t('catalog:shown', { count: pages.entries.length });
+  const empty = !link && !loading && !localItems.length && !pages.entries.length && !pages.failed.length && !home.pending.length;
+  function resetFilters() {
+    filterButton.current?.focus({ preventScroll: true });
+    filter({}); jump(undefined);
+  }
   const summary = !search && <div className="catalog-summary">
     <span title={count}>{count}</span>
     {letter && index === 'filter' && <button className="secondary" aria-label={t('catalog:clear') + ' ' + letter}
@@ -341,12 +348,22 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         </div>}
         {indexVisible && !indexRail && <button ref={indexButton} title={t('catalog:alphabet')} aria-haspopup="dialog"
           aria-expanded={popup === 'alphabet'} onClick={() => open('alphabet')}>A–Z</button>}
-        {canFilter && <button aria-label={t('catalog:filter')} title={t('catalog:filter')} data-active={Object.values(filters).some(value => value !== undefined) || undefined} onClick={() => open('filters')}>
-          <Icon name="filter" size={17} />{Object.values(filters).filter(value => value !== undefined).length > 0 &&
-            <span className="filter-count">{Object.values(filters).filter(value => value !== undefined).length}</span>}</button>}
+        {canFilter && <button ref={filterButton} aria-label={t('catalog:filter')} title={t('catalog:filter')}
+          aria-expanded={popup === 'filters'} data-active={!!applied.length || undefined} onClick={() => open('filters')}>
+          <Icon name="filter" size={17} /></button>}
         <button ref={viewButton} aria-haspopup="dialog" aria-expanded={popup === 'view'} aria-label={t('catalog:view')}
           title={t('catalog:view')} onClick={() => open('view')}><Icon name="grid" size={17} /></button>
       </div>
+      {!!applied.length && <div className="catalog-applied" role="group" aria-label={t('catalog:filter')}>
+        {applied.map(({ key, label }) => <button key={key} type="button" aria-label={t('catalog:clear') + ' · ' + label}
+          title={label} onClick={({ currentTarget }) => {
+            const nextChip = currentTarget.nextElementSibling;
+            const neighbor = nextChip?.hasAttribute('data-condition') ? nextChip : currentTarget.previousElementSibling;
+            (neighbor instanceof HTMLButtonElement ? neighbor : filterButton.current)?.focus({ preventScroll: true });
+            filter({ ...filters, [key]: undefined }); jump(undefined);
+          }} data-condition={key}><bdi>{label}</bdi><Icon name="close" size={15} /></button>)}
+        {applied.length > 1 && !!pages.entries.length && <button type="button" onClick={resetFilters}>{t('catalog:reset')}</button>}
+      </div>}
       {indexRail && <nav className="catalog-alphabet" aria-label={t('catalog:alphabet')}>
         {alphabet.map(value => <button key={value} ref={letter === value ? indexButton : undefined}
           aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>)}
@@ -364,7 +381,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         <div className="card-art" /></div>)}
     </div>}
     {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: home.sourceName(slot) })} <button onClick={home.refresh}>{t('common:retry')}</button></p>)}
-    {!link && !loading && !localItems.length && !pages.entries.length && !pages.failed.length && !home.pending.length && (
+    {empty && (
       search && scope.selected.length && (groups.length || local) ? <div className="search-empty" role="status">
         <Icon name="search" size={32} />
         <strong>{t(term ? 'home:noResults' : 'catalog:searchPrompt')}</strong>
@@ -373,7 +390,11 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       </div> : search ? <div className="search-empty" role="status">
         <Icon name="layers" size={32} />
         <strong>{t(!scope.selected.length ? 'catalog:selectSources' : 'catalog:noSource')}</strong>
-      </div> : <p role="status">{t('home:empty')}</p>)}
+      </div> : <div className="search-empty" role="status">
+        <Icon name={applied.length ? 'filter' : 'library'} size={32} />
+        <strong>{t(applied.length ? 'home:noResults' : 'home:empty')}</strong>
+        {!!applied.length && <button className="secondary" onClick={resetFilters}>{t('catalog:reset')}</button>}
+      </div>)}
     {pages.failed.map(target => <div role="alert" key={target.id} className="catalog-notice">
       {t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
       <button className="secondary" onClick={() => pages.retry(target)}>{t('common:retry')}</button>
@@ -420,7 +441,9 @@ function FilterPanel({ initial, film, group, hdr, close, apply }: { initial: Fil
           <SettingSwitch label={t('catalog:ultra')} checked={!!values.ultraHd} onChange={value => change({ ...values, ultraHd: value || undefined })} />
           {hdr && <SettingSwitch label={t('catalog:hdr')} checked={!!values.hdr} onChange={value => change({ ...values, hdr: value || undefined })} />}
         </>}
-        {group && <SettingSwitch label={t('catalog:group')} checked={!!values.groupCollections} onChange={groupCollections => change({ ...values, groupCollections })} />}
+        {group && <ChoiceMenu<string> label={t('catalog:group')} value={values.groupCollections === undefined ? 'auto' : values.groupCollections ? 'on' : 'off'}
+          choices={(['auto', 'on', 'off'] as const).map(value => ({ value, label: t(value === 'auto' ? 'common:automatic' : `common:${value}` as const) }))}
+          onChange={value => change({ ...values, groupCollections: value === 'auto' ? undefined : value === 'on' })} />}
       </div>
       <footer className="catalog-filter-footer">
         <button type="button" className="secondary" disabled={!hasFilters} onClick={() => {

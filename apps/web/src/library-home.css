@@ -74,11 +74,21 @@
 :is(.catalog-tools, .catalog-sort) > button:is(:hover, [aria-expanded=true], [data-active]) {
   color: var(--mm-ink); background-color: var(--mm-surface-3);
 }
-.catalog-tools .filter-count {
-  position: absolute; inset-block-start: -4px; inset-inline-end: -3px;
-  display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding-inline: 4px;
-  border-radius: 999px; background: var(--mm-ink); color: var(--mm-canvas);
-  font-size: 11px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums;
+.catalog-applied {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-xs) var(--mm-space-sm);
+  margin-block: calc(-1 * var(--mm-space-xs)) var(--mm-space-md);
+}
+.catalog-applied > button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: var(--control-height); max-width: 100%;
+  padding-inline: 10px; white-space: nowrap; font-size: var(--control-font); font-weight: 500;
+  color: var(--mm-ink-secondary); border-block: var(--control-edge) solid transparent; background-clip: padding-box;
+  border-radius: var(--control-radius) / calc(var(--control-radius) + var(--control-edge));
+}
+.catalog-applied > button[data-condition] { background-color: var(--mm-surface-2); color: var(--mm-ink); }
+.catalog-applied bdi { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.catalog-applied svg { flex: none; opacity: .8; }
+@media (hover: hover) {
+  .catalog-applied > button:hover { color: var(--mm-ink); background-color: var(--mm-surface-3); }
 }
 .home-bar > nav button {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -736,7 +746,7 @@ dialog.catalog-filter-modal[open] {
 /* Light the painted face only. The transparent touch target can extend beyond it. */
 .search-group-row button:enabled:is(:focus-visible, [data-gamepad] :focus),
 .search-group-modal .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
-.catalog-view :is(.catalog-sort, .catalog-tools, .catalog-heading, .scope-row, .scope-chips, .catalog-summary) > button:is(:focus-visible, [data-gamepad] :focus),
+.catalog-view :is(.catalog-sort, .catalog-tools, .catalog-heading, .scope-row, .scope-chips, .catalog-summary, .catalog-applied, .search-empty) > button:is(:focus-visible, [data-gamepad] :focus),
 :is(.catalog-view, .home-settings) .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
 .library-page-head .mm-icon-button:enabled:is(:focus-visible, [data-gamepad] :focus),
 .search-filter .scope-filter-actions button:is(:focus-visible, [data-gamepad] :focus) {
@@ -746,10 +756,6 @@ dialog.catalog-filter-modal[open] {
 :is(.catalog-view, .search-group-modal) :is(.catalog-filter-footer, .search-filter footer) button:is(:focus-visible, [data-gamepad] :focus) {
   color: var(--mm-ink); background: var(--mm-surface-3);
   outline: 2px solid var(--mm-focus-ring); outline-offset: -2px;
-}
-.catalog-tools > button:is(:focus-visible, [data-gamepad] :focus) .filter-count {
-  background: var(--mm-btn-primary-fg); color: var(--mm-btn-primary-bg);
-  box-shadow: 0 0 0 1px var(--mm-btn-primary-bg);
 }
 .catalog-grid { display: grid; gap: var(--grid-gap); grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); scroll-margin-block-start: 120px; }
 .catalog-grid > div { min-width: 0; content-visibility: auto; overflow-clip-margin: 12px; contain-intrinsic-block-size: auto 260px; }
@@ -878,6 +884,7 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
 }
 .search-empty strong { color: var(--mm-ink); font-size: 17px; font-weight: 500; }
 .search-empty svg { margin-block-end: var(--mm-space-sm); }
+.search-empty button { margin-block-start: var(--mm-space-sm); }
 .discovery-view .discovery-order { margin-block-end: var(--panel-gap); }
 .home-shell[data-pinned] .discovery-view :is(.discovery-order, .trend-window) { display: flex; }
 .home-row[data-discovery="trending"] header { justify-content: start; gap: var(--mm-space-xl); }

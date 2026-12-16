@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { catalogIdentifiers, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { catalogFilters, catalogIdentifiers, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore } from '@mediamanager/app-state/search-scope';
 import { TVSearchSources } from './TVSearchSources';
@@ -30,6 +30,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   const { tabs, tab, setTab, sort, descending, order, releaseLabel } = useCatalogOrder(route, views, home.orders);
   const [query, type] = useState(''), [term, commit] = useState(''), [group, choose] = useState<SourceSearchGroup>();
   const [filters, filter] = useState<Filters>({});
+  const applied = catalogFilters(filters, t);
   const [draft, edit] = useState<Filters>();
   const [style, changeShape] = useState<SourceCardShape>();
   const shape = style ?? (tab === 'episodes' || tab === 'videos' || tab === 'photos' ? 'landscape' : first?.defaultViewShape ?? 'poster');
@@ -143,6 +144,9 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
         </>}
         {tab && ['movies', 'episodes', 'series', 'videos', 'music-videos', 'mixed', 'albums', 'songs', 'books', 'audiobooks'].includes(tab) &&
           <Action label={t('catalog:filter')} press={() => edit(filters)} />}
+        {!!applied.length && <Action label={t('catalog:reset')} press={() => { filter({}); jump(undefined); }} />}
+        {applied.map(({ key, label }) => <Action key={key} icon="close" label={label}
+          accessibilityLabel={t('catalog:clear') + ' · ' + label} press={() => { filter({ ...filters, [key]: undefined }); jump(undefined); }} />)}
         <TVChoices label={t('catalog:view')} disabled={false} selected={[shape]}
           choices={(['poster', 'landscape', 'square', 'list', 'banner'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
           choose={value => { remember(visible.current); changeShape(value as SourceCardShape); }} />
@@ -166,7 +170,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
           ListFooterComponent={!pages.mixed && pages.more.length ? <Action label={t('home:more')} press={pages.loadMore} /> : null}
           ListEmptyComponent={failed || pages.pending.length || matches.length || home.pending.length ? null : <Text className="text-secondary text-xl">
             {t(identifiers && !pages.targets.length ? 'catalog:unsupportedLink' : search && !scope.selected.length ? 'catalog:selectSources' : search && !groups.length && !local ? 'catalog:noSource' :
-              search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint) ? 'catalog:shortTerm' : 'home:empty')}</Text>}
+              search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint) ? 'catalog:shortTerm' : applied.length ? 'home:noResults' : 'home:empty')}</Text>}
           renderItem={({ item, target, index }) => <View style={{ paddingVertical: 10, paddingHorizontal: 8 }}>
             {target === 'Cell' ? <TVCard entry={item} shape={shape} actions={cardActions} first={index === 0 && !search} adjust={size} /> :
               <View style={{ width: layout.size, aspectRatio: layout.ratio }} />}
@@ -199,12 +203,14 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
               {views.every(v => v.view.canFilterHdr) && <Action label={t('catalog:hdr')} toggle checked={!!draft.hdr}
                 press={() => edit({ ...draft, hdr: !draft.hdr || undefined })} />}
             </>}
-            {tab === 'movies' && views.every(v => v.view.collectionGrouping === 'optional') && <Action label={t('catalog:group')}
-              toggle checked={!!draft.groupCollections} press={() => edit({ ...draft, groupCollections: !draft.groupCollections })} />}
+            {tab === 'movies' && views.every(v => v.view.collectionGrouping === 'optional') && <TVChoices label={t('catalog:group')}
+              disabled={false} selected={[draft.groupCollections === undefined ? 'auto' : draft.groupCollections ? 'on' : 'off']}
+              choices={(['auto', 'on', 'off'] as const).map(value => ({ value, label: t(value === 'auto' ? 'common:automatic' : `common:${value}` as const) }))}
+              choose={value => edit({ ...draft, groupCollections: value === 'auto' ? undefined : value === 'on' })} />}
           </ScrollView>
           <View className="flex-row gap-3">
             <Action label={t('catalog:reset')} press={() => edit({})} /><Action label={t('common:cancel')} press={() => edit(undefined)} />
-            <Action primary label={t('common:apply')} press={() => { filter(draft); jump(undefined); edit(undefined); }} />
+            <Action primary label={t('common:apply')} press={() => { filter({ ...draft, rating: draft.rating?.trim() || undefined }); jump(undefined); edit(undefined); }} />
           </View>
         </TVFocusGuideView>
       </View>
