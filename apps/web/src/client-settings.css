@@ -31,10 +31,22 @@
     background-color: color-mix(in srgb, currentColor 5%, transparent);
   }
 }
-.mm-settings-card .choice-menu .choice-trigger {
-  padding-inline: var(--mm-space-sm);
-  border-radius: var(--control-radius);
+.mm-settings-card .choice-menu {
+  display: flex; flex-wrap: wrap; gap: 0 var(--mm-space-md);
+  margin-inline: -5px; padding-inline: 5px; border-radius: var(--control-radius);
 }
+/* The label takes spare space in a single row. A wrapped value gets the whole next line. */
+.mm-settings-card .choice-menu > span:not(.sr-only) {
+  flex: 99 0 auto; max-width: 100%; text-wrap: pretty; overflow-wrap: anywhere; padding-block: 5px 3px;
+}
+.mm-settings-card .choice-menu .choice-trigger {
+  flex: 1 1 auto; padding-inline: 0 var(--mm-space-xs); border-radius: var(--control-radius); height: auto;
+}
+.mm-settings-card .choice-menu .choice-trigger span { white-space: normal; text-wrap: pretty; overflow-wrap: anywhere; }
+.mm-settings-card .choice-menu:has(.choice-trigger:is(:focus-visible, [data-gamepad] :focus)) {
+  color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg);
+}
+.mm-settings-modal .mm-settings-card .choice-menu .choice-trigger:hover:not(:focus-visible, [aria-expanded=true]) { background-color: transparent; }
 .mm-settings-modal .mm-settings-card .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
 .mm-connect-wizard :is(.plugin-panel .choice-trigger, .library-heading button):enabled:is(:focus-visible, [data-gamepad] :focus),
 .mm-settings-modal .mm-settings-head .mm-settings-section:is(:focus-visible, [data-gamepad] :focus),
@@ -95,7 +107,7 @@ dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
   overflow-wrap: anywhere;
 }
 .mm-settings-modal :is(.primary, .secondary, .choice-trigger, .setting-switch) { max-width: 100%; }
-.mm-settings-modal :is(.setting-switch, .choice-menu) { margin: 0; min-height: var(--control-height); }
+.mm-settings-modal :is(.setting-switch, .choice-menu) { margin-block: 0; min-height: var(--control-height); }
 .mm-settings-modal .setting-switch { padding-block: 4px; }
 .mm-settings-modal .setting-switch small, .mm-settings-card > p {
   color: var(--mm-ink-secondary);

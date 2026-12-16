@@ -184,6 +184,12 @@ test('phone settings center over the start screen and dismiss only the active me
   assert.equal(await body.locator('.mm-settings-note:visible').count(), 0);
   assert.ok(await body.locator('.mm-i18n-dimension').evaluateAll(groups =>
     groups.length === 3 && groups.every(row => getComputedStyle(row).borderTopWidth === '0px')));
+  assert.ok(await body.locator('.mm-i18n-dimension .choice-menu').evaluateAll(rows =>
+    rows.length > 0 && rows.every(row => {
+      const value = row.querySelector('.choice-trigger span');
+      return row.scrollWidth <= row.clientWidth && value.scrollWidth <= value.clientWidth + 1 &&
+        value.scrollHeight <= value.clientHeight + 1 && row.getBoundingClientRect().height >= 44;
+    })), 'A narrow settings panel must show the entire selected value');
   const language = await body.locator('.mm-i18n-dimension .choice-menu').first().boundingBox();
   await page.touchscreen.tap(language.x + 18, language.y + language.height / 2);
   await page.getByRole('listbox').waitFor();
@@ -192,7 +198,8 @@ test('phone settings center over the start screen and dismiss only the active me
   await page.keyboard.press('Escape');
   await checkChevron(languageButton, false);
   await section.tap();
-  await menu.getByRole('button', { name: 'Playback quality defaults' }).tap();
+  await menu.getByRole('button', { name: 'Network and quality' }).tap();
+  await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', { name: 'Network and quality', exact: true }).waitFor();
   const quality = body.locator('.mm-settings-subcard');
   await quality.nth(1).waitFor();
   assert.deepEqual(await quality.locator('.choice-menu > span:visible:not(.sr-only)').allTextContents(), ['Videos', 'Music', 'Videos', 'Music']);

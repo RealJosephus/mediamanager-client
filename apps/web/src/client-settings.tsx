@@ -179,11 +179,11 @@ export function ClientSettingsModal({
   const adminSlots = slots.filter(slot => !unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin'));
   const preferredAccount = home.accounts.find(acc => acc.slot.slotId === preferredSlotId) ?? home.accounts[0];
 
-  const tabs: readonly { id: SettingsTabId; label: string; headTitle: string; icon: IconName }[] = [
-    { id: 'sources', label: t('home:sourcesAndPlugins'), headTitle: t('home:sourcesAndPlugins'), icon: 'layers' },
-    { id: 'display', label: t('home:display'), headTitle: t('home:display'), icon: 'sliders' },
-    { id: 'i18n', label: t('home:languageAndRegion'), headTitle: t('home:languageAndRegion'), icon: 'globe' },
-    { id: 'quality', label: t('library:qualityDefaults'), headTitle: t('home:networkAndQuality'), icon: 'quality' },
+  const tabs: readonly { id: SettingsTabId; label: string; icon: IconName }[] = [
+    { id: 'sources', label: t('home:sourcesAndPlugins'), icon: 'layers' },
+    { id: 'display', label: t('home:display'), icon: 'sliders' },
+    { id: 'i18n', label: t('home:languageAndRegion'), icon: 'globe' },
+    { id: 'quality', label: t('home:networkAndQuality'), icon: 'quality' },
   ];
   const activeTabObj = tabs.find(item => item.id === tab) ?? tabs[0]!;
 
@@ -252,7 +252,7 @@ export function ClientSettingsModal({
 
   return (
     <Modal
-      title={t('library:sources')}
+      title={t('home:settings')}
       hideTitle
       className="mm-settings-modal"
       dismissOnBackdrop
@@ -266,13 +266,13 @@ export function ClientSettingsModal({
           width={274} onClose={() => setChoosing(false)}>{navigation}</AnchoredPopover> : navigation}
         <div className="mm-settings-pane">
           <header className="mm-settings-head">
-            <h3>{activeTabObj.headTitle}</h3>
+            <h3>{activeTabObj.label}</h3>
             <button ref={sectionButton} type="button" className="mm-settings-section" aria-haspopup="dialog"
-              aria-expanded={choosing} title={activeTabObj.headTitle} onClick={() => setChoosing(true)}
+              aria-expanded={choosing} title={activeTabObj.label} onClick={() => setChoosing(true)}
               onKeyDown={event => {
                 if (event.key === 'ArrowDown') { event.preventDefault(); setChoosing(true); }
               }}>
-              <span>{activeTabObj.headTitle}</span><Icon name="down" size={16} />
+              <span>{activeTabObj.label}</span><Icon name="down" size={16} />
             </button>
           </header>
           <div className="mm-settings-body" ref={body}>

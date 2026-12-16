@@ -2980,7 +2980,7 @@ test('changes the server for a merged series before selecting an episode', async
   }
   const label = name => 'MediaManager (' + new URL(api).host + ') · ' + name;
   await librarySettings(page, accounts.length).waitFor();
-  await page.getByRole('dialog', { name: 'Sources', exact: true }).waitFor({ state: 'hidden' });
+  await page.getByRole('dialog', { name: 'Settings', exact: true }).waitFor({ state: 'hidden' });
   await button('Switch source or view').click();
   await button('Reorder sources').click();
   const priorities = page.getByRole('dialog', { name: 'Reorder sources' });
@@ -3332,7 +3332,7 @@ test('protects a signed-in profile on return and recovers it with a password', {
   await button('Private cinema').waitFor();
   assert.equal(await button('Family cinema').count(), 0);
   await librarySettings(page, 2).click();
-  const source = panel('Sources').getByRole('switch', { name: 'Emby Server', exact: true });
+  const source = panel('Settings').getByRole('switch', { name: 'Emby Server', exact: true });
   await source.click();
   const review = page.getByRole('alertdialog', { name: 'Disable this source plugin?' });
   await review.getByText(/Ava/).waitFor();
@@ -3340,7 +3340,7 @@ test('protects a signed-in profile on return and recovers it with a password', {
   assert.equal(await source.getAttribute('aria-checked'), 'true');
   await source.click();
   await review.getByRole('button', { name: 'Stop and disconnect' }).click();
-  await panel('Sources').waitFor({ state: 'hidden' });
+  await panel('Settings').waitFor({ state: 'hidden' });
   assert.equal(await button('Private cinema').count(), 0);
 });
 

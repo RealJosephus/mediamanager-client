@@ -103,7 +103,7 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
     await Promise.all(pages.map(page => librarySettings(page).waitFor()));
     assert.equal(signIns.length, 2);
     assert.equal(new Set(signIns.map(item => item.deviceId)).size, 2);
-    const chooseQuality = page => page.getByText('Playback quality defaults', { exact: true }).click();
+    const chooseQuality = page => page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Network and quality' }).click();
     const profile = 'Video on cellular or metered networks ';
     await librarySettings(pages[0]).click();
     await chooseQuality(pages[0]);
