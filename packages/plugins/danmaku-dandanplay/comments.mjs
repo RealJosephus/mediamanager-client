@@ -243,7 +243,8 @@ export async function findDanmakuMatches(fp, context, values, method) {
   if (method === 'match' && (hash || values.service === 'misaka')) {
     const episode = fp.episodeNumber === undefined ? '' : 'E' + String(fp.episodeNumber).padStart(2, '0');
     const season = fp.seasonNumber === undefined ? '' : 'S' + String(fp.seasonNumber).padStart(2, '0');
-    const name = fp.fileName?.split(/[\\/]/).pop()?.replace(/\.[a-z\d]{1,6}$/i, '')
+    const file = fp.fileName?.trim();
+    const name = (file && !/^[a-z][\w+.-]*:\/\//i.test(file) && file.split(/[\\/]/).pop()?.replace(/\.[a-z\d]{1,6}$/i, ''))
       || [fp.title.trim(), season + episode].filter(Boolean).join(' ');
     const data = await request(context, service, 'match', {
       fileName: name, fileHash: hash, fileSize: fp.fileSizeBytes ?? 0,
@@ -252,26 +253,39 @@ export async function findDanmakuMatches(fp, context, values, method) {
     });
     if (data.matches != null && !Array.isArray(data.matches)) throw new Error('response');
     const matches = (data.matches ?? []).flatMap(/** @param {{ animeTitle?: string }} row */ row => candidate(row, row?.animeTitle) ?? []);
-    if (matches.length) return { exact: !!hash && data.isMatched === true && matches.length === 1, matches };
+    if (matches.length) {
+      const verified = data.isMatched === true && matches.length === 1;
+      return { exact: !!hash && verified, ...(!hash && verified && { verifiedMetadata: true }), matches };
+    }
   }
-  const episodeTag = /^(.*?)\bS\d{1,2}E(\d{1,3})\b/i.exec(fp.title.replace(/[._]/g, ' '));
+  const episodeTag = /^(.*?)\bS(\d{1,2})E(\d{1,3})\b/i.exec(fp.title.replace(/[._]/g, ' '));
   const title = (episodeTag?.[1] || fp.title).trim();
   if (title.length < 2) throw new Error('query');
   const query = new URLSearchParams({ anime: title });
-  const episode = fp.episodeNumber ?? Number(episodeTag?.[2]);
+  const episode = fp.episodeNumber ?? Number(episodeTag?.[3]);
+  const season = fp.seasonNumber ?? Number(episodeTag?.[2]);
   if (Number.isSafeInteger(episode) && episode > 0) query.set('episode', String(episode));
   const data = await request(context, service, 'search/episodes?' + query);
   if (data.animes != null && !Array.isArray(data.animes)) throw new Error('response');
   /** @type {Match[]} */
   const matches = [];
+  let verified = false;
   for (const anime of data.animes ?? []) {
     if (!Array.isArray(anime?.episodes)) continue;
-    for (const episode of anime.episodes) {
-      const match = candidate(episode, anime.animeTitle);
-      if (match) matches.push(match);
+    for (const row of anime.episodes) {
+      const match = candidate(row, anime.animeTitle);
+      if (!match) continue;
+      matches.push(match);
+      // The search endpoint can return related series or a whole season for a single episode.
+      // A lone fuzzy hit is still a choice, not permission to load another episode.
+      if (method !== 'match' || typeof anime.animeTitle !== 'string'
+        || anime.animeTitle.trim().normalize('NFKC').toLowerCase() !== title.normalize('NFKC').toLowerCase()) continue;
+      const number = /^(?:S(\d+)E|第\s*|(?:ep(?:isode)?\.?|e|#)\s*)?(\d+)(?!\d|\.\d)/i.exec(row.episodeTitle.trim().normalize('NFKC'));
+      const sameSeason = number?.[1] ? Number(number[1]) === (season || 1) : !(season > 1);
+      verified = sameSeason && (Number.isNaN(episode) ? !number : episode === Number(number?.[2]));
     }
   }
-  return { exact: false, matches };
+  return { exact: false, ...(verified && matches.length === 1 && { verifiedMetadata: true }), matches };
 }
 
 /** @type {Plugin['fetchComments']} */

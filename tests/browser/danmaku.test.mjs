@@ -52,7 +52,14 @@ test('real playback renders XML at the media clock, matches a file, selects an e
     requests.push({ path: url.pathname, query: Object.fromEntries(url.searchParams), body: body.length && JSON.parse(Buffer.concat(body)) });
     const root = '/configured/api/v1/local-token/api/v2/';
     res.setHeader('Content-Type', 'application/json');
-    if (url.pathname === root + 'match') return res.end(JSON.stringify({ isMatched: false, matches: [] }));
+    if (url.pathname === root + 'match') {
+      const { fileName } = requests.at(-1).body;
+      if (fileName === 'Broken') return res.writeHead(503).end();
+      if (fileName === 'Verified') return res.end(JSON.stringify({ isMatched: true, matches: [
+        { episodeId: 32, animeTitle: fileName, episodeTitle: 'Pilot' },
+      ] }));
+      return res.end(JSON.stringify({ isMatched: false, matches: [] }));
+    }
     if (url.pathname === root + 'search/episodes') return res.end(JSON.stringify({ animes: [
         { animeTitle: title, episodes: Array.from({ length: 13 }, (_, i) => ({ episodeId: i + 31, episodeTitle: 'Episode ' + (i + 1) })) },
     ] }));
@@ -256,14 +263,29 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.ok(!page.workers().some(worker => worker.url().includes('danmaku-render-worker')));
   assert.equal(requests.length, 3);
 
-  // A new playback has no in-memory selection. Reopen the episode from the worker's scoped SQLite cache.
-  await page.reload();
-  await page.getByLabel('Media files').setInputFiles({ name: title + '.webm', mimeType: 'video/webm', buffer: media });
-  await page.getByRole('button', { name: 'Start playback' }).click();
-  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  // A new playback has no in-memory selection. A lookup never opens the drawer by itself.
+  async function replay(fileName) {
+    await page.reload();
+    await page.getByLabel('Media files').setInputFiles({ name: fileName + '.webm', mimeType: 'video/webm', buffer: media });
+    await page.getByRole('button', { name: 'Start playback' }).click();
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  }
+  const pending = panel.locator('.danmaku-matches');
+  const closed = stage.locator('[data-player-drawer=closed]');
+  await replay(title);
+  await pending.waitFor({ state: 'attached' });
+  assert.equal(await pending.isVisible(), false);
+  assert.equal(await layer.count(), 0);
   await openPanel(page, 'comments');
   await toggle.and(page.locator('[aria-checked=true]')).waitFor();
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  await pending.getByRole('button', { name: 'More episodes' }).click();
+  await pending.getByRole('button', { name: title + ' · Episode 13', exact: true }).waitFor();
+  await pending.getByRole('button', { name: 'None of these' }).click();
+  await closed.waitFor({ state: 'attached' });
+  await openPanel(page, 'comments');
+  assert.equal(await pending.count(), 0);
+  assert.equal(await layer.count(), 0);
   await filters.click();
   await sourceRule.waitFor();
   assert.equal(await sourceRule.getAttribute('aria-checked'), 'false');
@@ -282,6 +304,31 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await panel.getByText('1 comment', { exact: true }).waitFor();
   assert.equal(await layer.evaluate(el => getComputedStyle(el).opacity), '0.8');
   assert.equal(requests.length, 3);
+
+  await replay(title);
+  await pending.waitFor({ state: 'attached' });
+  await openPanel(page, 'comments');
+  await pending.getByRole('button', { name: title + ' · Episode 2', exact: true }).click();
+  await closed.waitFor({ state: 'attached' });
+  await layer.waitFor();
+  assert.equal(requests.length, 3, 'Selecting an episode should reuse the scoped cache');
+  await replay('Verified');
+  await layer.waitFor();
+  assert.equal(await closed.count(), 1);
+  assert.equal(await pending.count(), 0);
+  await openPanel(page, 'comments');
+  await panel.locator('.danmaku-status').getByText('Verified · Pilot').waitFor();
+
+  await replay('Broken');
+  const failed = panel.getByText('Could not load danmaku from this source.');
+  await failed.waitFor({ state: 'attached' });
+  assert.equal(await failed.isVisible(), false);
+  assert.equal(await closed.count(), 1);
+  assert.equal(await pending.count(), 0);
+  assert.equal(await layer.count(), 0);
+  await openPanel(page, 'comments');
+  await failed.waitFor();
+  await panel.getByRole('button', { name: 'Retry' }).waitFor();
   assert.deepEqual(errors, []);
 
   await t.test('signs requests, follows HTTPS delivery and reuses the SQLite cache on LAN without SubtleCrypto', async t => {
@@ -318,12 +365,16 @@ test('real playback renders XML at the media clock, matches a file, selects an e
       assert.equal(await lan.evaluate(() => !isSecureContext && !crypto.subtle), true);
       for (let run = 0; run < 2; run++) {
         if (run) await lan.reload();
-        await lan.getByLabel('Media files').setInputFiles({ name: title + '.webm', mimeType: 'video/webm', buffer: media });
+        await lan.getByLabel('Media files').setInputFiles([
+          { name: title + '.webm', mimeType: 'video/webm', buffer: media },
+          { name: title + '.xml', mimeType: 'text/xml', buffer: Buffer.from(xml) },
+        ]);
         await lan.getByRole('button', { name: 'Start playback' }).click();
         await lan.getByRole('button', { name: 'Pause', exact: true }).click();
         const controls = lan.locator('.danmaku-panel');
         await openPanel(lan, 'comments');
         if (!run) await controls.getByRole('switch', { name: 'Show danmaku' }).click();
+        await controls.getByText('2 comments', { exact: true }).waitFor();
         await controls.getByText('Find comments online', { exact: true }).click();
         if (!run) {
           await controls.getByRole('button', { name: /Service DandanPlay/ }).click();

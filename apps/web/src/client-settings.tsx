@@ -470,6 +470,7 @@ export function ClientSettingsModal({
                 />
                 <SettingSwitch
                   label={t('danmaku:enable')}
+                  description={t('danmaku:autoMatchHint')}
                   checked={danmaku.value === 'true'}
                   onChange={next => danmaku.update(next ? 'true' : 'false')}
                 />

@@ -1,6 +1,8 @@
 {
   "title": "彈幕",
   "enable": "顯示彈幕",
+  "autoMatchHint": "優先載入隨片彈幕，找不到時會將片名、集數或檔案指紋傳送至彈幕服務進行配對。",
+  "noneOfThese": "都不是，關閉",
   "provider": "彈幕插件",
   "online": "在線查找彈幕",
   "searchTitle": "劇集或電影名稱",

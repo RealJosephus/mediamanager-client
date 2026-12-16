@@ -1,5 +1,4 @@
 import { usePreference, type PreferenceStore } from '@mediamanager/app-state/preferences';
-import { resolvedUiLocale } from '@mediamanager/i18n';
 import { useMemo } from 'react';
 import type { LibraryHost } from './library-host-port';
 import { openPluginWorker } from './library-source';
@@ -19,5 +18,5 @@ export function useDanmakuPreference(source?: PreferenceStore, host?: LibraryHos
       try { await worker.call('writePreference', name, value); } finally { worker.close(); }
     },
   }), [source, host]);
-  return usePreference(store, 'danmaku_enabled', resolvedUiLocale().split('-')[0] === 'zh' ? 'true' : 'false');
+  return usePreference(store, 'danmaku_enabled', 'false');
 }

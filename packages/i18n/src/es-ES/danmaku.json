@@ -1,6 +1,8 @@
 {
   "title": "Comentarios flotantes",
   "enable": "Mostrar comentarios flotantes",
+  "autoMatchHint": "Usar primero los comentarios adjuntos. Si faltan, se enviará el título, el episodio o la huella del archivo al servicio de comentarios.",
+  "noneOfThese": "Ninguno de estos",
   "provider": "Complemento de comentarios flotantes",
   "online": "Buscar comentarios en línea",
   "searchTitle": "Título de la serie o película",

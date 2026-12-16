@@ -1,6 +1,8 @@
 {
   "title": "Danmaku",
   "enable": "Show danmaku",
+  "autoMatchHint": "Use companion comments first. Otherwise, send the title, episode or file fingerprint to the comment service to find a match.",
+  "noneOfThese": "None of these",
   "provider": "Danmaku plugin",
   "online": "Find comments online",
   "searchTitle": "Series or movie title",

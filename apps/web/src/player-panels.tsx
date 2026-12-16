@@ -18,6 +18,8 @@ import './player-panels.css';
 type Stage = RefObject<HTMLElement | null>;
 const StageContext = createContext<Stage | null>(null);
 export const usePanelStage = () => useContext(StageContext);
+const ClosePanelContext = createContext<(() => void) | undefined>(undefined);
+export const useClosePlayerPanel = () => useContext(ClosePanelContext);
 
 /** Attach only capabilities that this decoder actually exposes. */
 export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void, ownStage?: Stage) {
@@ -250,7 +252,7 @@ export function PlayerPanels(props: Props) {
       <Icon name={icons[group]} size={24} /></button>;
   }
   const atBottom = (group: Group) => !!transport && panelAtBottom(layout, group);
-  return <StageContext.Provider value={stage}>
+  return <StageContext.Provider value={stage}><ClosePanelContext.Provider value={close}>
     {/* Keep the strip identifiable in a newly attached WebView accessibility tree,
         including when the visible title is truncated on a phone. */}
     <header className="player-strip native-header" ref={header} role="group" aria-label={title}>
@@ -322,5 +324,5 @@ export function PlayerPanels(props: Props) {
         {(group !== 'cast' || active === 'cast') && props[group]}
       </div>)}
     </section>
-  </StageContext.Provider>;
+  </ClosePanelContext.Provider></StageContext.Provider>;
 }

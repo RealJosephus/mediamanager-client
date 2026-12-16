@@ -7,6 +7,7 @@ import manifest from '../../packages/plugins/danmaku-dandanplay/manifest.json' w
 import * as plugin from '../../packages/plugins/danmaku-dandanplay/comments.mjs';
 import { connectSource, restoreSource } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { mediaFingerprint, prefixBytes } from '../../apps/web/src/danmaku-fingerprint.ts';
+import { automaticCommentMatch } from '../../packages/app-state/src/danmaku.ts';
 
 function context(transport: SourceFetch) {
   return { deviceId: 'test-player', appVersion: '1.0', locale: 'en-US', fetch: transport,
@@ -216,8 +217,29 @@ test('streams with no file hash go straight to title and episode search on the o
     });
     const result = await plugin.findDanmakuMatches({ title: 'Moon', seasonNumber: 2, episodeNumber: 3 }, ctx, values, 'match');
     assert.equal(result.exact, false);
+    assert.equal(automaticCommentMatch(result), undefined, 'A bare episode number cannot verify season two');
     assert.equal(result.matches[0]?.id, '7');
   }
+});
+
+test('only a single verified title and episode automatically loads, never a manual search result', async () => {
+  const values = { service: 'proxy', corsProxy: 'https://relay.invalid/cors/' };
+  async function find(name: string, episodes: string[], method: 'match' | 'search' = 'match', seasonNumber = 1) {
+    const ctx = context(async () => Response.json({ animes: [{ animeTitle: name,
+      episodes: episodes.map((episodeTitle, index) => ({ episodeId: index + 10, episodeTitle })) }] }));
+    return plugin.findDanmakuMatches({ title: 'Moon', seasonNumber, episodeNumber: 3 }, ctx, values, method);
+  }
+  for (const label of ['第３话 旅途', 'S01E03', 'Episode 3', 'EP03', '3']) {
+    assert.equal(automaticCommentMatch(await find('moon', [label]))?.id, '10');
+  }
+  assert.equal(automaticCommentMatch(await find('Moon', ['S02E03'], 'match', 2))?.id, '10');
+  for (const candidates of [[], ['第30话'], ['第3.5话'], ['S02E03'], ['Pilot'], ['第3话', '第4话']]) {
+    assert.equal(automaticCommentMatch(await find('Moon', candidates)), undefined);
+  }
+  assert.equal(automaticCommentMatch(await find('Moonlight', ['第3话'])), undefined);
+  assert.equal(automaticCommentMatch(await find('Moon', ['第3话'], 'search')), undefined);
+  const several = await find('Moon', ['第3话', '第3话 特别篇']);
+  assert.equal(automaticCommentMatch({ ...several, exact: true }), undefined);
 });
 
 test('Misaka media without a readable original uses name matching and preserves season and duration', async () => {
@@ -226,9 +248,11 @@ test('Misaka media without a readable original uses name matching and preserves 
       fileSize: 0, videoDuration: 1200, matchMode: 'fileNameOnly' });
     return Response.json({ isMatched: true, matches: [{ episodeId: 7, animeTitle: 'Moon', episodeTitle: 'Episode 3' }] });
   });
-  const result = await plugin.findDanmakuMatches({ title: 'Moon', seasonNumber: 2, episodeNumber: 3, durationSeconds: 1200 }, ctx,
+  const result = await plugin.findDanmakuMatches({ title: 'Moon', seasonNumber: 2, episodeNumber: 3, durationSeconds: 1200,
+    fileName: 'https://video.invalid/private?token=redacted' }, ctx,
     { service: 'misaka', address: 'https://service.invalid', token: 'test' }, 'match');
   assert.equal(result.exact, false);
+  assert.equal(automaticCommentMatch(result)?.id, '7');
   assert.equal(result.matches[0]?.id, '7');
 });
 

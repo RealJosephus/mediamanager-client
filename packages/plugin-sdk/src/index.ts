@@ -932,6 +932,8 @@ export interface DanmakuMatch {
 
 export interface DanmakuMatches {
   exact: boolean;
+  /** The provider verified a single metadata match without a file hash. */
+  verifiedMetadata?: boolean;
   matches: readonly DanmakuMatch[];
 }
 

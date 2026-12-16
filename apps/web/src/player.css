@@ -192,6 +192,20 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .danmaku-overlay { z-index: 0; overflow: hidden; }
 .native-stage:has(.danmaku-overlay) > :is(.native-header, .native-error) { position: relative; z-index: 1; }
 .danmaku-panel { font-size: 13px; color: var(--mm-ink); }
+.danmaku-panel > .setting-switch:has(small) { padding-block: 8px; align-items: flex-start; }
+.danmaku-panel > .setting-switch small { display: block; font-size: 13px; line-height: 1.5; margin-top: 6px; }
+.danmaku-matches { display: grid; gap: 2px; }
+.danmaku-matches > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.danmaku-matches button { min-height: 44px; font-size: 14px; border-radius: 10px; white-space: normal; overflow-wrap: anywhere; }
+.danmaku-matches > header button { margin-inline-end: -8px; padding-inline: 8px; color: var(--mm-ink-secondary); }
+.danmaku-matches > button {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: start;
+  margin-inline: -8px; padding: 10px 8px;
+}
+.danmaku-matches > button svg { flex: none; color: var(--mm-ink-secondary); }
+.danmaku-matches button:is(:hover, :focus-visible, [data-gamepad] :focus) { background: var(--mm-surface-3); outline: none; }
+.danmaku-matches button:is(:focus-visible, [data-gamepad] :focus) { background: var(--mm-ink); color: var(--mm-canvas); }
+.danmaku-matches button:is(:focus-visible, [data-gamepad] :focus) svg { color: inherit; }
 .danmaku-mask-options { padding-inline-start: 16px; margin-block-end: 8px; }
 .danmaku-mask-options .setting-switch { min-height: 44px; padding-block: 7px; font-size: 14px; line-height: 1.4; }
 .danmaku-panel summary { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; font-size: 15px; }
@@ -219,7 +233,11 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .danmaku-panel .schema-range bdi { font-variant-numeric: tabular-nums; }
 .danmaku-panel .schema-range input { margin: 0; padding: 0; border: 0; min-height: 44px; cursor: pointer; accent-color: var(--mm-ink); }
 .danmaku-panel li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; overflow-wrap: anywhere; }
-.danmaku-panel [role=status], .danmaku-panel [role=alert] { padding-block: .5rem; }
+.danmaku-panel [role=status], .danmaku-panel [role=alert] { margin: 0; padding-block: 4px; line-height: 1.5; }
+.danmaku-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.danmaku-status bdi { min-width: 0; overflow-wrap: anywhere; }
+.danmaku-status span { flex: none; color: var(--mm-ink-secondary); }
+.danmaku-status button { min-height: 44px; flex: none; }
 .ass-surface { position: absolute; inset: 0; margin: auto; pointer-events: none; }
 .bitmap-subtitles { position: absolute; inset: 0; margin: auto; overflow: hidden; pointer-events: none; }
 .bitmap-subtitles canvas { position: absolute; }

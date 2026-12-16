@@ -1,6 +1,8 @@
 {
   "title": "弹幕",
   "enable": "显示弹幕",
+  "autoMatchHint": "优先加载随片弹幕，找不到时将片名、集数或文件指纹发给弹幕服务进行匹配。",
+  "noneOfThese": "都不是，关闭",
   "provider": "弹幕插件",
   "online": "在线查找弹幕",
   "searchTitle": "剧集或电影名称",

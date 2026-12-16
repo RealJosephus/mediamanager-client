@@ -1,6 +1,8 @@
 {
   "title": "Commentaires flottants",
   "enable": "Afficher les commentaires flottants",
+  "autoMatchHint": "Utiliser en priorité les commentaires joints. Sinon, envoyer le titre, le numéro d’épisode ou l’empreinte du fichier au service de commentaires.",
+  "noneOfThese": "Aucun de ces choix",
   "provider": "Extension de commentaires flottants",
   "online": "Chercher des commentaires en ligne",
   "searchTitle": "Titre de la série ou du film",

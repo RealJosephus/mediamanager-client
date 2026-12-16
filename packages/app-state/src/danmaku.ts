@@ -1,4 +1,8 @@
-import type { DanmakuFilterRule } from '@mediamanager/plugin-sdk';
+import type { DanmakuFilterRule, DanmakuMatches } from '@mediamanager/plugin-sdk';
+
+export function automaticCommentMatch(result: DanmakuMatches) {
+  return result.matches.length === 1 && (result.exact || result.verifiedMetadata) ? result.matches[0] : undefined;
+}
 
 export interface CommentLayout {
   opacity: number;

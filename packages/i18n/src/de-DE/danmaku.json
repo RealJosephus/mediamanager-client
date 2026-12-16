@@ -1,6 +1,8 @@
 {
   "title": "Laufkommentare",
   "enable": "Laufkommentare anzeigen",
+  "autoMatchHint": "Zuerst lokale Kommentare verwenden. Sonst Titel, Folge oder Datei-Fingerabdruck zum Abgleich an den Kommentardienst senden.",
+  "noneOfThese": "Kein Treffer",
   "provider": "Plugin für Laufkommentare",
   "online": "Kommentare online suchen",
   "searchTitle": "Serien- oder Filmtitel",
