@@ -1,4 +1,4 @@
-import { episodeTitle, type EpisodeContext } from '@mediamanager/app-state/video';
+import { episodeLabels, formatEpisodeTag, type EpisodeContext } from '@mediamanager/app-state/video';
 import type { SourceSeasonEntry } from '@mediamanager/plugin-sdk';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -33,14 +33,6 @@ function EpisodePlay({ item, name, busy, play, showTime = true }: {
     {item.position > 0 && item.duration > 0 && <span className="episode-progress"
       style={{ width: Math.min(100, 100 * item.position / item.duration) + '%' }} />}
   </button>;
-}
-
-function episodeName(t: ReturnType<typeof useMessages>, item: LibraryEpisode, includeSeason = false) {
-  const { episodeNumber: episode, episodeNumberEnd: end, seasonNumber: season } = item;
-  if (episode === undefined) return '';
-  if (includeSeason && season !== undefined) return end && end > episode
-    ? t('library:episodeRange', { season, episode, end }) : t('library:episodeCode', { season, episode });
-  return t('library:episodeNumber', { episode }) + (end && end > episode ? '–' + end : '');
 }
 
 function seasonChoice(t: ReturnType<typeof useMessages>, value: string, label: string,
@@ -82,8 +74,7 @@ function EpisodeRow({ item, playing, busy, spoilerBlur, play, details }: {
   details(trigger: HTMLButtonElement): void;
 }) {
   const t = useMessages();
-  const code = episodeName(t, item);
-  const title = item.spoilerHidden ? '' : episodeTitle(item, code, episodeName(t, item, true));
+  const { number: code, title } = episodeLabels(item);
   const name = [code, title].filter(Boolean).join(' · ') || item.title;
   const overview = item.spoilerHidden ? '' : item.overview?.trim();
   const split = code && title;
@@ -124,7 +115,7 @@ function EpisodeDetails({ item, current, source, busy, play, back }: Pick<Props,
     return () => { active = false; };
   }, [source, current.slotId, item.id, reveal, load, attempt]);
   const detail = extra ?? item;
-  const code = episodeName(t, item, true);
+  const code = formatEpisodeTag(item);
   const series = item.seriesName || current.seriesName;
   const title = detail.spoilerHidden ? series || t('home:details') : detail.title;
   const progress = item.played ? t('library:watched') : item.duration > item.position && item.position > 0

@@ -5,7 +5,7 @@ import { describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, f
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTitles } from '../../packages/app-state/src/video.ts';
-import { discoveryVideo, discoveryWork, workTerms } from '../../packages/app-state/src/video.ts';
+import { discoveryVideo, discoveryWork, episodeLabels, workTerms } from '../../packages/app-state/src/video.ts';
 
 test('work links keep provider identity, language and domain for both discovery and library details', () => {
   const provider = { slotId: 'discover', itemId: '7', pluginId: 'source-tmdb', serverName: 'Catalog', playable: false };
@@ -30,6 +30,18 @@ test('work links keep provider identity, language and domain for both discovery 
   assert.notEqual(next?.key, discoveryWork(entry, { ...work, kind: 'movie' })?.key);
   assert.equal(discoveryWork(entry, { ...work, kind: 'track' }), undefined);
   assert.equal(discoveryWork({ ...entry, allSources: [] }, work), undefined);
+});
+
+test('cards, episode rows and the player share localized episode ranges and spoiler rules', async t => {
+  const original = i18n.language;
+  t.after(async () => { await i18n.changeLanguage(original); });
+  await applyLocaleEnvironment({ uiLocale: 'zh-CN' });
+  const item = { title: 'Winter', seasonNumber: 1, episodeNumber: 7, episodeNumberEnd: 8 };
+  assert.deepEqual(episodeLabels(item), { number: '第 7–8 集', tag: '第 1 季 第 7–8 集', title: 'Winter' });
+  assert.equal(episodeLabels({ ...item, seasonNumber: undefined }).tag, '第 7–8 集');
+  assert.equal(episodeLabels({ ...item, title: '第7–8集' }).title, '');
+  assert.equal(episodeLabels({ ...item, spoilerHidden: true }).title, '');
+  assert.equal(episodeLabels({ ...item, episodeNumberEnd: 6 }).number, '第 7 集');
 });
 
 test('only identical episode identifiers disappear beside the localized episode number', () => {

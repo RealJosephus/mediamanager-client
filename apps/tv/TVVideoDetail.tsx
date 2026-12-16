@@ -6,7 +6,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';
 import { diagnosticValue, formatMeasurement, formatNumber, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, finishTime, mediaBadges, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
+import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
   useCredits, useWatchHistory, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
@@ -41,14 +41,6 @@ type MovieProps = {
 type ShowProps = {
   show: EpisodeContext; season(id: string): void; episode(id: string): void; selected?: string;
 };
-
-function code(t: ReturnType<typeof useMessages>, episode: LibraryMovie | LibraryEpisode) {
-  const { seasonNumber: season, episodeNumber: number, episodeNumberEnd: end } = episode;
-  if (number == null) return '';
-  if (season == null) return t('library:episodeNumber', { episode: number });
-  return end != null && end > number ? t('library:episodeRange', { season, episode: number, end }) :
-    t('library:episodeCode', { season, episode: number });
-}
 
 function Panel({ title, children, close, restoring }: { title: string; children: ReactNode; close(): void; restoring?: boolean }) {
   return <Modal transparent onRequestClose={close}>
@@ -95,7 +87,7 @@ function Summary({ item, context, poster, end, formatLocale, hourCycle = 'auto' 
   return <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 28 }}>
     {poster && item.posterUrl && <Image source={{ uri: item.posterUrl }} style={{ height: 210, width: 140, borderRadius: 12 }} />}
     <View className="flex-1 gap-3">
-      {movie?.type === 'episode' && <Text className="text-secondary text-xl">{[movie.seriesName, code(t, movie)].filter(Boolean).join(' · ')}</Text>}
+      {movie?.type === 'episode' && <Text className="text-secondary text-xl">{[movie.seriesName, formatEpisodeTag(movie)].filter(Boolean).join(' · ')}</Text>}
       {context?.logoAsTitle && item.logoUrl && !broken
         ? <Image accessibilityLabel={item.title} source={{ uri: item.logoUrl }} resizeMode="contain" onError={() => fail(true)}
           style={{ width: 340, height: 112 }} />
@@ -351,8 +343,12 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
 function Episode({ entry, props, preferred, spoilerBlur }: { entry: LibraryEpisode; props?: Common & ShowProps; preferred: boolean; spoilerBlur: boolean }) {
   const t = useMessages(), [visible, show] = useState<LibraryMovie>(), [failed, fail] = useState(false), [pending, load] = useState(false);
   const [revealed, setRevealed] = useState(false), [expanded, expand] = useState(false);
-  const name = [entry.seasonNumber === 0 && t('library:special'), code(t, entry), entry.title].filter(Boolean).join(' · ');
   const item = visible ?? entry, url = item.thumbUrl ?? item.posterUrl;
+  const [broken, setBroken] = useState<string>();
+  const { tag, title } = episodeLabels(item);
+  const name = [entry.seasonNumber === 0 && t('library:special'), tag, title].filter(Boolean).join(' · ') || t('home:details');
+  const still = url && broken !== url;
+  const placeholder = !still && tag && title;
   const shouldMaskOverview = spoilerBlur && !entry.played && entry.position === 0 && !entry.spoilerHidden && !!item.overview && !revealed;
   const subtitle = [entry.played && t('library:watched'), entry.missing && t('library:missing'),
     entry.duration > 0 && formatPlaybackTime(entry.duration)].filter(Boolean).join(' · ');
@@ -364,12 +360,13 @@ function Episode({ entry, props, preferred, spoilerBlur }: { entry: LibraryEpiso
       }} hasTVPreferredFocus={preferred}
       style={({ focused }) => [{ flex: 1, flexDirection: 'row', gap: 20, alignItems: 'center', padding: 10, borderRadius: 14, backgroundColor: '#1a1a1c', borderWidth: 1, borderColor: '#262628' }, focused && styles.focused]}>
       <View style={[styles.frame, { width: '24%', aspectRatio: 16 / 9 }]}>
-        {url ? <Image source={{ uri: url }} style={StyleSheet.absoluteFill} /> : <Icon name="film" color="#a1a1a6" />}
+        {still ? <Image source={{ uri: url }} onError={() => setBroken(url)} style={StyleSheet.absoluteFill} />
+          : placeholder ? <Text className="text-ink text-xl font-semibold">{tag}</Text> : <Icon name="film" color="#a1a1a6" />}
         {entry.duration > 0 && entry.position > 0 && <View style={{ position: 'absolute', bottom: 0, start: 0,
           width: `${Math.min(100, 100 * entry.position / entry.duration)}%`, height: 2, backgroundColor: '#fff' }} />}
       </View>
       <View className="flex-1 gap-2">
-        <Text className="text-ink text-xl font-semibold">{name}</Text>
+        <Text className="text-ink text-xl font-semibold">{placeholder ? title : name}</Text>
         {!!subtitle && <Text className="text-secondary text-lg">{subtitle}</Text>}
         {!!item.overview && <Text className="text-secondary text-lg" style={shouldMaskOverview ? { opacity: 0.14 } : undefined} numberOfLines={expanded ? undefined : 3}>{item.overview}</Text>}
       </View>

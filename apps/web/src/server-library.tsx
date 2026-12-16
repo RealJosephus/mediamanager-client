@@ -17,7 +17,7 @@ import { RetainedPage } from './retained-page';
 import { Modal } from './modal';
 import { SourceOrder } from './source-order';
 import { DevicePlayback } from './device-playback';
-import { episodeTitle, resumeAt } from '@mediamanager/app-state/video';
+import { episodeLabels, formatEpisodeTag, resumeAt } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen } from './library-home';
 import { DiscoveryCard, DiscoveryDetails, DiscoveryHome, DiscoveryOrder } from './library-discovery';
 import { BrowseGrid, CatalogScreen } from './library-catalog';
@@ -41,7 +41,7 @@ import type { LibraryPlaybackBackend } from './library-movie-player';
 import { detailSeasons, flatSeries, editionFor, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
-import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, formatEpisodeTag, SeasonHeading, seasonLabel, Seasons, SeasonSplitBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav } from './video-detail';
+import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, SeasonHeading, seasonLabel, Seasons, SeasonSplitBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields, selectLibraryQuery } from './library-search';
@@ -871,10 +871,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const knownNext = nextAfter?.movie === movie ? nextAfter?.result : undefined;
   const nextEpisodeItem = followingEpisode ?? knownNext?.next;
   const canAdvance = !!nextEpisodeItem;
-  const nextEpisodeTag = nextEpisodeItem ? formatEpisodeTag(t,
-    nextEpisodeItem.seasonNumber !== undefined && nextEpisodeItem.seasonNumber !== movie?.seasonNumber
-      ? nextEpisodeItem
-      : { episodeNumber: nextEpisodeItem.episodeNumber, episodeNumberEnd: nextEpisodeItem.episodeNumberEnd }) : '';
+  const nextEpisodeTag = nextEpisodeItem ? formatEpisodeTag(nextEpisodeItem, nextEpisodeItem.seasonNumber !== movie?.seasonNumber) : '';
   const nextEpisodeTitle = nextEpisodeTag ? t('library:nextEpisode') + ' · ' + nextEpisodeTag : t('library:nextEpisode');
   const detailSlot = slots.find(slot => slot.slotId === (movie?.slotId ?? series?.slotId));
   const openSyncPlay = movie?.slotId && !movie.missing && groupSlots.some(slot => slot.slotId === movie.slotId)
@@ -1183,8 +1180,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const movieParent = hasParent ? seasonLabel(t, season?.number ?? movie.seasonNumber, season?.name) : rootLabel;
   const seriesParent = season && series ? series.title : rootLabel;
   const seriesName = hasParent ? series?.title ?? movie.seriesName : undefined;
-  const episodeContext = movie?.type === 'episode' ? formatEpisodeTag(t, hasParent
-    ? { episodeNumber: movie.episodeNumber, episodeNumberEnd: movie.episodeNumberEnd } : movie) : '';
+  const episodeContext = movie?.type === 'episode' ? formatEpisodeTag(movie, !hasParent) : '';
   const inHome = section === 'home' && hasPlayableSlot;
   const browsing = !inHome && !startHubOpen && !!mediaSlots.length;
   const browsePage = <>
@@ -1254,8 +1250,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <BrowseGrid landscape={section === 'resume'}>{page.entries.map(entry => {
         const resumeEntry: typeof entry & Partial<Pick<SourceMediaCard, 'seriesName' | 'seasonNumber' | 'episodeNumber' | 'episodeNumberEnd'>> = entry;
         const isResumeEpisode = section === 'resume' && (Boolean(resumeEntry.seriesName) || resumeEntry.episodeNumber !== undefined);
-        const code = isResumeEpisode ? formatEpisodeTag(t, resumeEntry) : '';
-        const cardTitle = isResumeEpisode ? [resumeEntry.seriesName, code, episodeTitle(resumeEntry, code)].filter(Boolean).join(' · ') : entry.title;
+        const labels = isResumeEpisode ? episodeLabels(resumeEntry) : undefined;
+        const cardTitle = labels ? [resumeEntry.seriesName, labels.tag, labels.title].filter(Boolean).join(' · ') : entry.title;
         const sub = section === 'resume' ? formatPlaybackTime(entry.position) : (entry.year !== undefined ? String(entry.year) : '');
         const progress = section === 'resume' && entry.duration > 0 && entry.position > 0
           ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
@@ -1280,8 +1276,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {!showMergedList && section === 'shows' && seriesPage?.next != null && <button className="secondary" disabled={busy}
         onClick={() => browseShows(seriesSearch, seriesPage.next!)}>{t('library:loadMoreShows')}</button>}
       {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <BrowseGrid landscape>{nextUpPage.entries.map(entry => {
-        const code = formatEpisodeTag(t, entry);
-        const subtitle = [entry.seriesName, code, episodeTitle(entry, code)].filter(Boolean).join(' · ');
+        const { tag, title } = episodeLabels(entry);
+        const subtitle = [entry.seriesName, tag, title].filter(Boolean).join(' · ');
         const timeText = entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
         const progress = entry.duration > 0 && entry.position > 0
           ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
@@ -1607,7 +1603,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           }}>
           {(action, activeSource) => (
             <Summary item={movie} source={activeSource} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
-              context={hasParent ? compactEpisodeNav && formatEpisodeTag(t, movie) : episodeContext} playing={playing && !group}>
+              context={hasParent ? compactEpisodeNav && formatEpisodeTag(movie) : episodeContext} playing={playing && !group}>
               <div className="detail-controls">
                 {action}
                 {playing && movie.overview && <h2 className="playing-synopsis-heading">{t('library:synopsis')}</h2>}

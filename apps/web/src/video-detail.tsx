@@ -4,7 +4,7 @@ import { preparePlaybackAudio } from './browser-levels';
 import { loadPlaybackDecoder } from './file-player';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { diagnosticValue, formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
-import { describeTrack, detailSeasons, displayTrack, editionFor, episodeTitle, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
+import { describeTrack, detailSeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
   useCredits, useVideoPreferences, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceTrackSummary, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
@@ -319,14 +319,12 @@ export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal
   const [unblurred, setUnblurred] = useState(false);
   const [expanded, expand] = useState(false);
   const [error, fail] = useState(false), [pending, load] = useState(false);
-  const { episodeNumber, episodeNumberEnd } = entry;
-  const code = formatEpisodeTag(t, { episodeNumber, episodeNumberEnd });
+  const row = visible ?? entry;
+  const { number: code, title } = episodeLabels(row);
   const prefix = entry.seasonNumber === 0 && season !== 0 ? t('library:special') : '';
-  const title = episodeTitle(entry, code, formatEpisodeTag(t, entry));
-  const name = [prefix, code, title].filter(Boolean).join(' · ');
+  const name = [prefix, code, title].filter(Boolean).join(' · ') || t('home:details');
   const numbered = code && title && !prefix;
   const time = !entry.missing && entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
-  const row = visible ?? entry;
   const shouldBlurSynopsis = spoilerBlur && !unblurred && !entry.played && !entry.spoilerHidden && Boolean(row.overview);
   const synopsis = useRef<HTMLSpanElement>(null);
   const [clipped, setClipped] = useState(false);
@@ -478,20 +476,6 @@ export function TrackPicker({ movie, value, change, disabled }: {
       choices={trackOptions(subtitles, t)}
       onChange={subtitle => change({ subtitle: subtitle === -2 ? undefined : subtitle })} />}
   </div>;
-}
-
-export function formatEpisodeTag(t: ReturnType<typeof useMessages>, item: { seasonNumber?: number; episodeNumber?: number; episodeNumberEnd?: number }) {
-  const { seasonNumber, episodeNumber, episodeNumberEnd } = item;
-  if (seasonNumber !== undefined && episodeNumber !== undefined) {
-    if (episodeNumberEnd !== undefined && episodeNumberEnd > episodeNumber) {
-      return t('library:episodeRange', { season: seasonNumber, episode: episodeNumber, end: episodeNumberEnd });
-    }
-    return t('library:episodeCode', { season: seasonNumber, episode: episodeNumber });
-  }
-  if (episodeNumber !== undefined) return t('library:episodeNumber', {
-    episode: episodeNumberEnd !== undefined && episodeNumberEnd > episodeNumber ? episodeNumber + '–' + episodeNumberEnd : episodeNumber,
-  });
-  return '';
 }
 
 export function useCompactEpisodeNav() {
@@ -709,8 +693,7 @@ export function EpisodeSplitNextNav({ label, current, compact, canAdvance, nextT
       title={t('player:selectEpisode')} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
       <div ref={listRef} className="season-episode-list">
         {resolved ? (resolved.episodes.length ? resolved.episodes.map(entry => {
-          const code = formatEpisodeTag(t, { episodeNumber: entry.episodeNumber, episodeNumberEnd: entry.episodeNumberEnd });
-          const epTitle = entry.spoilerHidden ? '' : episodeTitle(entry, code, formatEpisodeTag(t, entry));
+          const { number: code, title: epTitle } = episodeLabels(entry);
           const isCurrent = entry.id === current.id;
           return <button key={entry.id} type="button"
             className="anchored-popover-item season-episode-item"
@@ -933,7 +916,7 @@ function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
       {!page.entries.length && !page.busy && !page.failed && page.total === 0 && <p>{t('home:noResults')}</p>}
       {!!page.entries.length && <CatalogRail count={page.entries.length}>
         {page.entries.map((entry, i) => {
-          const info = entry.kind === 'episode' ? [entry.seriesName, formatEpisodeTag(t, entry)].filter(Boolean).join(' · ') : entry.year;
+          const info = entry.kind === 'episode' ? [entry.seriesName, formatEpisodeTag(entry)].filter(Boolean).join(' · ') : entry.year;
           return <button key={entry.id + i} data-detail-entry={kind + ':' + entry.id} disabled={entry.missing} onClick={event => open(entry, event.currentTarget)}>
             <span className="extra-thumb">
               <Artwork lazy variant="card" url={entry.thumbUrl ?? entry.posterUrl} fallback={<Icon name={entry.kind === 'track' ? 'music' : 'film'} />} />

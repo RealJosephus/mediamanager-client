@@ -1,5 +1,5 @@
 import { cardBadge, cardKey, type CatalogCard } from '@mediamanager/app-state/home';
-import { useMessages } from '@mediamanager/i18n/react';
+import { episodeLabels } from '@mediamanager/app-state/video';
 import type { SourceName, SourceBadge } from '@mediamanager/app-state/accounts';
 import Svg, { Path } from 'react-native-svg';
 import { TVFolioSymbol } from './Brand';
@@ -95,19 +95,15 @@ function ServerMarks({ badge, compact, list, reduced, height }: {
 export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { entry: CatalogCard; shape: SourceCardShape;
   actions: TVCardActions; first: boolean; adjust?: number; tileWidth?: number }) {
   const { card } = entry, layout = televisionGrid(shape, actions.width, adjust);
-  const t = useMessages();
-  const episode = card.kind === 'episode' && card.seasonNumber !== undefined && card.episodeNumber !== undefined
-    ? card.episodeNumberEnd && card.episodeNumberEnd > card.episodeNumber
-      ? t('library:episodeRange', { season: card.seasonNumber, episode: card.episodeNumber, end: card.episodeNumberEnd })
-      : t('library:episodeCode', { season: card.seasonNumber, episode: card.episodeNumber }) : undefined;
-  const title = episode && card.seriesName || card.title;
-  const subtitle = episode && card.seriesName ? [episode, card.title].join(' · ') : episode ?? card.seriesName ?? card.year;
+  const labels = card.kind === 'episode' ? episodeLabels(card) : undefined;
+  const title = labels?.tag && card.seriesName || card.title;
+  const subtitle = labels?.tag ? [labels.tag, labels.title !== title && labels.title].filter(Boolean).join(' · ') : card.seriesName ?? card.year;
   const badge = actions.merged && actions.showSourceBadges ? cardBadge(entry, actions.sourceName) : undefined;
   const url = shape === 'square' || shape === 'poster' ? card.posterUrl ?? card.thumbUrl : card.thumbUrl ?? card.backdropUrl ?? card.posterUrl;
   const [broken, setBroken] = useState<string>();
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
   const preferred = actions.selection ? actions.selection === cardKey(entry) : first;
-  return <Pressable accessibilityRole="imagebutton" accessibilityLabel={episode ? [title, episode, card.title].join(' · ') : title}
+  return <Pressable accessibilityRole="imagebutton" accessibilityLabel={labels?.tag ? [title, subtitle].join(' · ') : title}
     accessibilityHint={badge?.title}
     ref={preferred ? actions.preferredRef : undefined} hasTVPreferredFocus={preferred}
     onFocus={() => actions.preview(entry)} onBlur={() => actions.preview()} onPress={() => actions.select(entry, 'open')}

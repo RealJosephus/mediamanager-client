@@ -89,6 +89,23 @@ export function useVideoPreferences(store: PreferenceStore | null | undefined, t
 }
 export const deviceVideoOptions = ['cinema', 'poster', 'showFinish', 'showMedia'] as const;
 
+type EpisodeNumbers = Pick<SourceMediaCard, 'seasonNumber' | 'episodeNumber' | 'episodeNumberEnd'>;
+
+export function formatEpisodeTag(item: EpisodeNumbers, includeSeason = true) {
+  const { seasonNumber: season, episodeNumber: episode, episodeNumberEnd: end } = item;
+  if (episode == null) return '';
+  const range = end != null && end > episode;
+  if (includeSeason && season != null) return range
+    ? message('library:episodeRange', { season, episode, end }) : message('library:episodeCode', { season, episode });
+  return message('library:episodeNumber', { episode: range ? episode + '–' + end : episode });
+}
+
+export function episodeLabels(item: EpisodeNumbers & Pick<SourceMediaCard, 'title' | 'spoilerHidden'>) {
+  const number = formatEpisodeTag(item, false);
+  const tag = item.seasonNumber == null ? number : formatEpisodeTag(item);
+  return { number, tag, title: item.spoilerHidden ? '' : episodeTitle(item, number, tag) };
+}
+
 // Some sources substitute a padded SxxExx identifier when a title is missing.
 export function episodeTitle(item: Pick<SourceMediaCard, 'title' | 'seasonNumber' | 'episodeNumber'>, ...labels: string[]) {
   const title = item.title.trim();
