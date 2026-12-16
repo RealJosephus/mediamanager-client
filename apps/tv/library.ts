@@ -1,4 +1,5 @@
 import { createLibraryHub } from '@mediamanager/app-state/library';
+import { systemLocale } from '@mediamanager/i18n';
 import type { ScopedStorage } from '@mediamanager/plugin-sdk';
 import { ClientMediaStore, ensureConnectionNames, playbackPluginStorage, type SqlExecutor, type SqlRow } from '@mediamanager/sqlite-engine';
 import { schema, sources } from '@mediamanager/tv-library-bundle';
@@ -50,7 +51,7 @@ export function effectStorage(pluginId: string, scope: string): ScopedStorage {
 async function initialize(sandbox: ReturnType<typeof tvSources>) {
   const hub = createLibraryHub(sandbox.plugins, version, {
     nativeTransport: true, mediaStore: await openLibraryStore(), createId: createLibraryDeviceId,
-    locale: Intl.DateTimeFormat().resolvedOptions().locale,
+    locale: systemLocale(),
     async qualityNetwork() {
       const network = requireOptionalNativeModule<{ qualityNetwork?(): string }>('TVPlayback')?.qualityNetwork?.();
       if (network === 'metered' || network === 'standard') return network;

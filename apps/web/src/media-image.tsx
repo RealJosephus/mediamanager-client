@@ -56,9 +56,21 @@ export function MediaImage({
   onError,
 }: MediaImageProps) {
   const localRef = useRef<HTMLImageElement | null>(null);
+  const [corsRetry, retryWithCors] = useState<string>();
   const [record, setRecord] = useState<{ src?: string; phase: ImagePhase; logoShape?: LogoShape }>(() => ({ src, phase: 'loading' }));
   const phase: ImagePhase = record.src === src ? record.phase : 'loading';
   const logoShape = variant === 'logo' && record.src === src ? record.logoShape : undefined;
+
+  function failed(node: HTMLImageElement) {
+    // Isolated pages can reject an opaque image even when its host allows anonymous CORS.
+    if (src && !node.crossOrigin && window.crossOriginIsolated && /^https?:\/\//i.test(src)
+      && !node.src.startsWith(location.origin + '/')) {
+      retryWithCors(src);
+      return;
+    }
+    setRecord(prev => prev.src === src && prev.phase === 'error' ? prev : { src, phase: 'error' });
+    onError?.();
+  }
 
   useLayoutEffect(() => {
     if (!src) return;
@@ -71,12 +83,9 @@ export function MediaImage({
             ? prev
             : { src, phase: 'cached', logoShape: nextShape }
         ));
-      } else {
-        setRecord(prev => (prev.src === src && prev.phase === 'error' ? prev : { src, phase: 'error' }));
-        onError?.();
-      }
+      } else failed(node);
     }
-  }, [src, variant]);
+  }, [src, variant, corsRetry]);
 
   if (!src || phase === 'error') {
     return <>{fallback}</>;
@@ -84,6 +93,8 @@ export function MediaImage({
 
   const image = (
     <img
+      key={corsRetry === src ? 'cors' : 'default'}
+      crossOrigin={corsRetry === src ? 'anonymous' : undefined}
       ref={node => {
         localRef.current = node;
         assignRef(imgRef, node);
@@ -109,10 +120,7 @@ export function MediaImage({
         ));
         onLoad?.(event);
       }}
-      onError={() => {
-        setRecord({ src, phase: 'error' });
-        onError?.();
-      }}
+      onError={event => failed(event.currentTarget)}
     />
   );
 

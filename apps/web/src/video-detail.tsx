@@ -5,8 +5,8 @@ import { loadPlaybackDecoder } from './file-player';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { diagnosticValue, formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
 import { describeTrack, detailSeasons, displayTrack, editionFor, episodeTitle, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
-  useVideoPreferences, useWorks, videoPlan, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoStep, type WorkTerm } from '@mediamanager/app-state/video';
-import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceTrackSummary, SourceVideoArtwork, SourceVideoExtra, SourceVideoTerm } from '@mediamanager/plugin-sdk';
+  useCredits, useVideoPreferences, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
+import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceTrackSummary, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail } from './catalog-rail';
 import { BrowseCard } from './catalog-card';
@@ -21,12 +21,11 @@ import { Icon } from './icon';
 import './video-detail.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
-type Item = LibraryMovie | LibrarySeries;
 type Open = (card: SourceMediaCard, button: HTMLButtonElement) => void;
 type DetailPosition = { top: number; entry: string };
-type WorkVisit = ({ person: Person; term?: never } | { term: WorkTerm; person?: never }) & {
+type WorkVisit = WorkSelection & {
   category?: CreditKind; show?: SourceMediaCard; positions?: Map<number, DetailPosition>;
-  movies?: CreditPage['snapshot']; series?: CreditPage['snapshot']; episodes?: CreditPage['snapshot'];
+  episodes?: CreditPage['snapshot'];
 };
 const WorkNavigation = createContext<{
   visit?: WorkVisit; select(visit?: WorkVisit): void; remember(visit: WorkVisit): void;
@@ -69,7 +68,7 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
     if (!scroll) return;
     const saved = positions.current.get(depth);
     for (const key of positions.current.keys()) if (key >= depth) positions.current.delete(key);
-    const target = restorePosition(scroll, saved, scroll.querySelector('h1'), scroll.querySelector('.library-detail-actions'));
+    const target = restorePosition(scroll, saved, scroll.querySelector('h1'), scroll.querySelector<HTMLElement>('.library-detail-actions'));
     select(target ? saved?.work : undefined);
     scroll.toggleAttribute('data-scrolled', scroll.scrollTop > 8);
   }, [depth, seasonPage, screen.host]);
@@ -130,11 +129,9 @@ function DetailBackdrop({ item, season, series }: {
     <Artwork key={url} url={url} variant="backdrop" className="detail-backdrop" fallback={fallback} />, null);
 }
 
-type DetailItem = Item | DiscoveryVideo;
-
 export function Summary({ item, locale, hourCycle = 'auto', heading, settings, source, context, children, playing }: {
   playing?: boolean;
-  item: DetailItem; locale: string; hourCycle?: 'auto' | 'h23' | 'h12';
+  item: VideoItem; locale: string; hourCycle?: 'auto' | 'h23' | 'h12';
   heading: RefObject<HTMLHeadingElement | null>; source: Source; settings?: SourceDisplaySettings; context?: ReactNode; children?: ReactNode;
 }) {
   const prefs = useVideoPreferences(source, false), t = useMessages();
@@ -157,12 +154,7 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
   const returnLink = (label: ReactNode) => playing && screen
     ? <button className="detail-return" type="button" onClick={() => screen.stop.current?.()} title={t('player:stop')} aria-description={t('player:stop')}>{label}</button>
     : label;
-  function termButton(kind: WorkTerm['kind'], { name, id }: SourceVideoTerm) {
-    return works && item.slotId && (id || !('discovery' in item)) ?
-      <button type="button" className="detail-term" key={kind + ':' + name} data-detail-entry={kind + ':' + name} aria-haspopup="dialog"
-        aria-description={t(kind === 'studio' ? 'catalog:studios' : 'catalog:genres')}
-        onClick={() => works.select({ term: { kind, name, id } })}><bdi>{name}</bdi></button> : <bdi key={name}>{name}</bdi>;
-  }
+  const groups = workTerms(item);
   return <div className="detail-summary">
     <Artwork url={poster} variant="card" frameClassName="detail-poster-frame" className="detail-poster" />
     <div className="detail-body">
@@ -186,17 +178,16 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
       </header>
       {children}
       <Synopsis text={item.overview} language={'overviewLanguage' in item ? item.overviewLanguage : undefined} />
-      {!!(item.genres?.length || item.studios?.length) && <dl className="detail-credits">
-        {!!item.genres?.length && <div>
-          <dt>{t('catalog:genres')}</dt>
-          <dd className="detail-genres">
-            {item.genres.map(name => termButton('genre', item.genreItems?.find(entry => entry.name === name) ?? { name }))}
+      {!!groups.length && <dl className="detail-credits">
+        {groups.map(({ kind, label, terms }) => <div key={kind}>
+          <dt>{t(label)}</dt>
+          <dd className={'detail-' + kind + 's'}>
+            {terms.map(({ term, available }) => works && available ?
+              <button type="button" className="detail-term" key={term.name} data-detail-entry={kind + ':' + term.name}
+                aria-haspopup="dialog" aria-description={t(label)} onClick={() => works.select({ term })}><bdi>{term.name}</bdi></button>
+              : <bdi key={term.name}>{term.name}</bdi>)}
           </dd>
-        </div>}
-        {!!item.studios?.length && <div>
-          <dt>{t('catalog:studios')}</dt>
-          <dd className="detail-studios">{item.studios.map(studio => termButton('studio', studio))}</dd>
-        </div>}
+        </div>)}
       </dl>}
     </div>
   </div>;
@@ -786,10 +777,7 @@ function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
   const navigation = useContext(WorkNavigation)!;
   const close = () => navigation.select();
   const t = useMessages(), [show, setShow] = useState(visit.show);
-  const id = person?.id ?? itemId;
-  const name = person ? person.name : term.name;
-  const movies = useWorks(source.video, slotId, id, 'movie', term, visit.movies);
-  const series = useWorks(source.video, slotId, id, 'series', term, visit.series);
+  const { id, name, movies, series, loading, empty } = useCredits(source.video, slotId, itemId, visit);
   const selectedSeries = useMemo(() => show && { seriesId: show.id }, [show]);
   const episodes = useExtra(source.video, slotId, id, 'filmography', !!show, selectedSeries, visit.episodes);
   const [category, setCategory] = useState(visit.category);
@@ -799,8 +787,6 @@ function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
   const blur = useVideoPreferences(source, false).spoilerBlur.value === 'true';
   const rows = episodes.entries.filter(entry => entry.kind === 'episode');
   const count = episodes.more || episodes.busy ? episodes.total : rows.length;
-  const loading = [movies, series].some(page => page.busy && !page.entries.length);
-  const empty = [movies, series].every(page => !page.entries.length && !page.failed && !page.more);
   useLayoutEffect(() => {
     const dialog = header.current?.closest('dialog');
     if (!dialog) return;
@@ -909,7 +895,7 @@ function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
 }
 
 export function Related({ source, item, open, enabled }: {
-  source: Source; item: DetailItem; open: Open; enabled: boolean;
+  source: Source; item: VideoItem; open: Open; enabled: boolean;
 }) {
   const works = useContext(WorkNavigation);
   const discovery = 'discovery' in item ? item.discovery : undefined;

@@ -2581,6 +2581,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   const series = { id: 88, name: 'The coast', first_air_date: '2022-01-02', overview: 'A journey along the coast.' };
   let frenchRequests = 0;
   const termReads = [];
+  const languages = new Set();
   const reads = [];
   const api = await listen(t, createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -2590,6 +2591,7 @@ test('a standalone discovery source has a searchable home, real details and seas
     reads.push(url.pathname);
     const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (url.pathname.startsWith('/discover/') && (url.searchParams.has('with_genres') || url.searchParams.has('with_companies'))) {
+      languages.add(url.searchParams.get('language'));
       const { with_genres, with_companies, page } = Object.fromEntries(url.searchParams);
       termReads.push([url.pathname, with_genres, with_companies, page]);
       if (url.pathname === '/discover/tv') return json({ total_pages: 1, results: with_genres === '99' ? [series] : [] });
@@ -2744,6 +2746,7 @@ test('a standalone discovery source has a searchable home, real details and seas
     ['/discover/movie', '99', undefined, '1'], ['/discover/movie', '99', undefined, '2'],
     ['/discover/movie', undefined, '45', '1'], ['/discover/tv', '99', undefined, '1'], ['/discover/tv', undefined, '45', '1'],
   ].sort());
+  assert.deepEqual([...languages], ['fr-FR']);
   const anna = cast.getByRole('button', { name: /Anna/ });
   await anna.click();
   await person.getByText('A deep sea diver.').waitFor();

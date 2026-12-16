@@ -8,7 +8,7 @@ import type { CatalogCard } from './home.ts';
 
 type VideoDomain = MergedCatalogEntry['domain'];
 
-export function videoCandidate(entry: SourceCatalogEntry, domain: VideoDomain, slot: ConnectionSlot): CatalogCandidate {
+export function videoCandidate(entry: SourceCatalogEntry, domain: VideoDomain, slot: Pick<ConnectionSlot, 'slotId' | 'playable'>): CatalogCandidate {
   return {
     slotId: slot.slotId, itemId: entry.id, domain, playable: slot.playable,
     title: entry.title, episodeOrder: entry.episodeOrder, titleLanguage: entry.titleLanguage,
@@ -19,7 +19,7 @@ export function videoCandidate(entry: SourceCatalogEntry, domain: VideoDomain, s
 }
 
 export function videoGroup(group: MergedMediaGroup, priorityOrder: readonly string[],
-  slotFor: (slotId: string) => ConnectionSlot | undefined): MergedCatalogEntry {
+  slotFor: (slotId: string) => Pick<ConnectionSlot, 'pluginId' | 'serverName' | 'username'> | undefined): MergedCatalogEntry {
   const domain = group.domain;
   if (domain !== 'movie' && domain !== 'series') throw new Error('unsupported');
   const card = resolveCardPresentation(group, priorityOrder);

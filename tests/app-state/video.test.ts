@@ -5,6 +5,32 @@ import { describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, f
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTitles } from '../../packages/app-state/src/video.ts';
+import { discoveryVideo, discoveryWork, workTerms } from '../../packages/app-state/src/video.ts';
+
+test('work links keep provider identity, language and domain for both discovery and library details', () => {
+  const provider = { slotId: 'discover', itemId: '7', pluginId: 'source-tmdb', serverName: 'Catalog', playable: false };
+  const entry = {
+    key: 'film', domain: 'movie' as const, title: 'The lagoon', overview: '', providerIds: { tmdb: '7' },
+    cardSlotId: provider.slotId, cardServerName: provider.serverName, targetSlotId: provider.slotId, targetItemId: provider.itemId,
+    playable: false, metadataOnlyFallback: true, playableSources: [], allSources: [provider],
+    discoveryDetail: { id: '7', title: 'The lagoon', overview: '', duration: 0, position: 0, genres: ['Drama', 'Unknown'],
+      genreItems: [{ name: 'Drama', id: '18' }], studios: [{ name: 'Ocean', id: '8' }] },
+  };
+  const detail = discoveryVideo(entry);
+  assert.deepEqual(workTerms(detail).flatMap(group => group.terms.map(({ term, available }) => [term.kind, term.name, term.id, available])), [
+    ['genre', 'Drama', '18', true], ['genre', 'Unknown', undefined, false], ['studio', 'Ocean', '8', true],
+  ]);
+  assert.ok(workTerms({ ...entry.discoveryDetail, slotId: 'library', seasons: [] }).every(group => group.terms.every(term => term.available)));
+  const work = { kind: 'series' as const, id: '7', title: 'La côte', titleLanguage: 'fr-FR', overview: '', duration: 0, position: 0,
+    providerIds: { tmdb: '7' }, playable: false };
+  const next = discoveryWork(entry, work);
+  assert.equal(next?.domain, 'series');
+  assert.equal(next?.titleLanguage, 'fr-FR');
+  assert.equal(next?.targetSlotId, provider.slotId);
+  assert.notEqual(next?.key, discoveryWork(entry, { ...work, kind: 'movie' })?.key);
+  assert.equal(discoveryWork(entry, { ...work, kind: 'track' }), undefined);
+  assert.equal(discoveryWork({ ...entry, allSources: [] }, work), undefined);
+});
 
 test('only identical episode identifiers disappear beside the localized episode number', () => {
   const episode = { seasonNumber: 1, episodeNumber: 7 };

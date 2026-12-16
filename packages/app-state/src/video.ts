@@ -1,7 +1,8 @@
 import type { QualityOption, SourceCatalogDetail, SourceVideoFilter, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message } from '@mediamanager/i18n';
-import { normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
+import { mergeCatalogEntries, normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
+import { videoCandidate, videoGroup } from './catalog-merge.ts';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedCatalogEntry, MergedSourceRef } from './library.ts';
 import { usePreference, type PreferenceStore } from './preferences.ts';
 import { mediaFailureCode } from './playback-recovery.ts';
@@ -230,14 +231,8 @@ export function discoveryVideo(entry: MergedCatalogEntry): DiscoveryVideo {
 export function discoveryWork(entry: MergedCatalogEntry, card: SourceMediaCard): MergedCatalogEntry | undefined {
   const provider = entry.allSources.find(row => row.slotId === entry.targetSlotId && !row.playable);
   if (!provider || (card.kind !== 'movie' && card.kind !== 'series')) return;
-  return {
-    key: JSON.stringify([provider.slotId, card.kind, card.id]), domain: card.kind,
-    title: card.title, titleLanguage: card.titleLanguage, year: card.year, overview: card.overview,
-    overviewLanguage: card.overviewLanguage, posterUrl: card.posterUrl,
-    providerIds: card.providerIds ?? {}, cardSlotId: provider.slotId, cardServerName: provider.serverName,
-    targetSlotId: provider.slotId, targetItemId: card.id, playable: false, metadataOnlyFallback: true,
-    playableSources: [], allSources: [{ ...provider, title: card.title, itemId: card.id }],
-  };
+  const [group] = mergeCatalogEntries([videoCandidate(card, card.kind, provider)]).groups;
+  return group && videoGroup(group, [provider.slotId], () => provider);
 }
 
 export function useDiscoverySeasons(entry: MergedCatalogEntry, read: ReturnType<typeof createLibraryHub>['discoveryEpisodes'], initial?: string) {
@@ -290,18 +285,44 @@ export function resumeAt(movie: LibraryMovie, settings?: SourceDisplaySettings) 
   return Math.max(0, movie.position - (settings?.resumeRewindSeconds ?? 0));
 }
 
-export type WorkTerm = import('@mediamanager/plugin-sdk').SourceVideoTerm & { kind: 'genre' | 'studio' };
+export type VideoItem = LibraryMovie | LibrarySeries | DiscoveryVideo;
+type WorkTerm = import('@mediamanager/plugin-sdk').SourceVideoTerm & { kind: 'genre' | 'studio' };
 type ExtraSnapshot = import('@mediamanager/plugin-sdk').SourceVideoExtraPage & { key: string; failed?: boolean; busy?: boolean };
+export type WorkSelection = ({ person: NonNullable<VideoItem['people']>[number]; term?: never } | { term: WorkTerm; person?: never }) & {
+  movies?: ExtraSnapshot; series?: ExtraSnapshot;
+};
 
-export function useWorks(client: VideoClient, slotId: string, id: string, domain: 'movie' | 'series', term?: WorkTerm, restore?: ExtraSnapshot) {
+export function workTerms(item: VideoItem) {
+  const groups = [
+    { kind: 'genre', label: 'catalog:genres', values: item.genres?.map(name => item.genreItems?.find(row => row.name === name) ?? { name }) },
+    { kind: 'studio', label: 'catalog:studios', values: item.studios },
+  ] as const;
+  return groups.flatMap(({ kind, label, values }) => !values?.length ? [] : [{
+    kind, label, terms: values.map(value => {
+      const term: WorkTerm = { ...value, kind };
+      return { term, available: !!item.slotId && (!('discovery' in item) || !!term.id) };
+    }),
+  }]);
+}
+
+function useWorks(client: VideoClient, slotId: string, id: string, domain: 'movie' | 'series', term?: WorkTerm, restore?: ExtraSnapshot) {
   const filter = useMemo(() => term ? { name: term.name, id: term.id, domain } : domain, [domain, term]);
   return useExtra(client, slotId, id, term?.kind ?? 'filmography', true, filter, restore);
+}
+
+export function useCredits(client: VideoClient, slotId: string, itemId: string, visit: WorkSelection) {
+  const id = visit.person?.id ?? itemId;
+  const movies = useWorks(client, slotId, id, 'movie', visit.term, visit.movies);
+  const series = useWorks(client, slotId, id, 'series', visit.term, visit.series);
+  const loading = [movies, series].some(page => page.busy && !page.entries.length);
+  const empty = [movies, series].every(page => !page.entries.length && !page.failed && !page.more);
+  return { id, movies, series, loading, empty, name: (visit.person ?? visit.term).name };
 }
 
 export function useExtra(client: VideoClient, slotId: string | undefined, id: string | undefined, kind: SourceVideoExtra,
   enabled = true, filter?: SourceVideoFilter, restore?: ExtraSnapshot) {
   const key = JSON.stringify([slotId, id, kind, filter]);
-  const [snapshot, set] = useState<ExtraSnapshot>(restore);
+  const [snapshot, set] = useState<ExtraSnapshot | undefined>(restore);
   const initial = useRef(restore);
   const [request, load] = useState({ offset: 0, attempt: 0, key });
   const sequence = useRef(0);

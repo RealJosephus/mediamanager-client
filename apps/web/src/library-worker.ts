@@ -1,4 +1,5 @@
 import { version } from '../package.json';
+import { systemLocale } from '@mediamanager/i18n';
 import { detectWebHostCapabilities, discoverPluginEntries, discoverSourcePlugins, hasExtractorPackages, installedPlaybackPackages } from './plugin-loader';
 import { playbackPluginPolicy } from '@mediamanager/app-state/playback-plugins';
 import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-filters';
@@ -15,8 +16,6 @@ import { nativeDownloads } from './native-downloads';
 import type { OfflineDownloads } from './offline-media';
 import { pinOfflinePlayer } from './offline-player-assets';
 
-const initialLocale = typeof navigator !== 'undefined' && typeof navigator.language === 'string' && navigator.language
-  ? navigator.language : 'en-US';
 let hubReady: Promise<ReturnType<typeof createLibraryHub>> | undefined;
 let hostPort: MessagePort | undefined;
 let servicesReady: ReturnType<typeof openServices> | undefined;
@@ -48,7 +47,7 @@ async function initialize() {
   const { store, qualityNetwork, fetchSource, extractors, extract } = await (servicesReady ??= openServices());
   const available = hasExtractorPackages && extractors ? { allowed: new Set(await extractors()), extract } : undefined;
   const hub = createLibraryHub(discoverSourcePlugins(detectWebHostCapabilities(!!fetchSource), available),
-    version, { nativeTransport: !!fetchSource, locale: initialLocale, mediaStore: store, fetchSource, qualityNetwork });
+    version, { nativeTransport: !!fetchSource, locale: systemLocale(), mediaStore: store, fetchSource, qualityNetwork });
   await hub.restorePersistedState();
   return hub;
 }
