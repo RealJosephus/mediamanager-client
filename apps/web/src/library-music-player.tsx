@@ -364,8 +364,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
   };
   const error = failed ? t(failed === 'playback-limit' ? 'library:playbackLimit' : 'player:playbackFailed')
     : reportError ? t('library:reportError') : undefined;
-  return <section className={'music-player' + (compact ? ' compact' : '')} aria-label={t('player:mediaPlayer')} ref={frame}
-    onKeyDown={event => event.stopPropagation()}>
+  return <section className={'music-player' + (compact ? ' compact' : '')} aria-label={t('player:mediaPlayer')} ref={frame}>
     {playback ? <div ref={surface} /> : <audio key={output?.decoderId} ref={audio} preload="metadata" />}
     {compact && <MiniPlayer key={entry.key} track={entry.track} time={time} duration={duration} seek={canSeek ? seek : undefined}
       restoreButton={restoreButton} restore={restore} toggle={toggle} previous={previous} next={next} paused={playPaused}
@@ -373,7 +372,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       stop={stopAtClock} error={error} retry={failed ? retry : undefined} />}
     {!compact && <div className="music-playing-title">{expandedTitle}</div>}
     {!compact && (error ? <p role="alert">{error}{failed && <> <button className="secondary" onClick={retry}>{t('common:retry')}</button></>}</p>
-      : library.attached && !output && <p role="status">{t('library:loading')}</p>)}
+      : library.attached && (!output || !ready) && <p role="status" className="music-opening">{t('library:loading')}</p>)}
     <AnchoredPopover visible={settingsOpen && hasOptions && !compact} trigger={settings} align="end"
       title={optionsLabel} className="music-listening-options" onClose={() => setSettingsOpen(false)}>
       {output && <PlaybackQuality audioOnly options={output.stream.qualities} selected={output.stream.selectedQualityId}

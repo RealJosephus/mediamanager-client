@@ -6,7 +6,7 @@ import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediama
 import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { CatalogTabs } from './catalog-rail';
 import { IconButton, LibraryHeading } from './library-heading';
 import { Icon } from './icon';
@@ -16,7 +16,7 @@ import { MusicActions } from './music-mini-player';
 import { LibraryMusicPlayer } from './library-music-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
-import { LibrarySearchFields } from './library-search';
+import { LibrarySearchFields, selectLibraryQuery } from './library-search';
 import { EmptyState } from './empty-state';
 import './library-music.css';
 
@@ -52,9 +52,26 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   const { route } = library;
   const cover = route.album ?? route.artist;
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (expanded && document.activeElement !== field.current) heading.current?.focus();
+  const pane = useRef<HTMLElement>(null);
+  const origins = useRef(new WeakMap<typeof route, string>());
+  const returning = useRef(false);
+  useLayoutEffect(() => {
+    if (!expanded || !pane.current) return;
+    pane.current.scrollTop = 0;
+    if (document.activeElement !== field.current) heading.current?.focus({ preventScroll: true });
+    returning.current = !listening.readingLyrics && (library.queueView || !!route.album || origins.current.has(route));
   }, [expanded, route, library.slot.slotId, listening.readingLyrics, library.queueReady]);
+  useLayoutEffect(() => {
+    const list = pane.current;
+    if (!list || !returning.current || !library.entries.length) return;
+    returning.current = false;
+    const id = origins.current.get(route);
+    origins.current.delete(route);
+    const item = list.querySelector<HTMLButtonElement>(id ? '[data-music-id="' + CSS.escape(id) + '"]' : '.music-item[aria-current]');
+    if (!item || document.activeElement !== heading.current) return;
+    item.focus({ preventScroll: true });
+    item.scrollIntoView({ block: 'nearest' });
+  }, [expanded, route, listening.readingLyrics, library.entries.length, library.queueReady]);
 
   useEffect(() => {
     if (!expanded || !target || !library.queueReady) return;
@@ -74,41 +91,54 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   const back = listening.readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;
   useBackAction('page', expanded && !occupied ? back : undefined, 1 + Number(library.nested) + Number(listening.readingLyrics));
   if (occupied || (!expanded && !current)) return null;
-  return <div className={expanded ? 'music-stage' : 'music-background'} data-lyrics={listening.readingLyrics || undefined}>
-    {expanded && <section className="server-library library-page music-library" onKeyDown={event => event.stopPropagation()}>
-      <LibraryHeading heading={heading}
-        title={listening.readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
-        subtitle={!listening.readingLyrics ? route.album?.artist : undefined}
-        cover={cover && !listening.readingLyrics && <span className={'music-cover-frame' + (route.artist ? ' artist' : '')}>
-          <MediaImage variant={route.artist ? 'avatar' : 'micro'} className="music-cover" src={cover.posterUrl}
-            fallback={<Icon name={route.artist ? 'user' : 'music'} size={20} />} />
-        </span>}
-        action={current && !nested ? { run: back, label: t('library:minimizePlayer'), icon: 'down' } : { run: back, label: t('library:musicBack') }}>
-        {!listening.readingLyrics && slots.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:activeSource')}
-          value={library.slot.slotId} choices={accountChoices(slots)} onChange={library.chooseSource} />}
-        {current && nested && <IconButton icon="down" label={t('library:minimizePlayer')} onClick={listening.minimize} />}
-      </LibraryHeading>
+  return <div className={expanded ? 'music-stage' : 'music-background'} data-lyrics={listening.readingLyrics || undefined}
+    onKeyDown={event => {
+      if (event.key === 'Escape' || event.altKey && event.key === 'ArrowLeft') return;
+      event.stopPropagation();
+      if (!field.current || event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
+          event.altKey || event.shiftKey || (event.target as Element).closest('input,textarea,dialog,[contenteditable=true]')) return;
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey || (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault(); selectLibraryQuery(field.current);
+      }
+    }}>
+    {expanded && <section ref={pane} className="server-library library-page music-library">
+      <div className="music-navigation">
+        <LibraryHeading heading={heading}
+          title={listening.readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
+          subtitle={!listening.readingLyrics ? route.album?.artist : undefined}
+          cover={cover && !listening.readingLyrics && <span className={'music-cover-frame' + (route.artist ? ' artist' : '')}>
+            <MediaImage variant={route.artist ? 'avatar' : 'micro'} className="music-cover" src={cover.posterUrl}
+              fallback={<Icon name={route.artist ? 'user' : 'music'} size={20} />} />
+          </span>}
+          action={current && !nested ? { run: back, label: t('library:minimizePlayer'), icon: 'down' } : { run: back, label: t('library:musicBack') }}>
+          {!listening.readingLyrics && slots.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:activeSource')}
+            value={library.slot.slotId} choices={accountChoices(slots)} onChange={library.chooseSource} />}
+          {current && nested && <IconButton icon="down" label={t('library:minimizePlayer')} onClick={listening.minimize} />}
+        </LibraryHeading>
+        {library.queueReady && !listening.readingLyrics && <CatalogTabs label={t('library:music')} selected={route.shelf}>
+          {library.shelves.map(shelf => <button key={shelf}
+            aria-pressed={route.shelf === shelf} onClick={() => library.chooseShelf(shelf)}>
+            {t(musicShelfLabel[shelf])}{shelf === 'queue' && library.count > 0 ? ' (' + library.count + ')' : ''}
+          </button>)}
+        </CatalogTabs>}
+      </div>
       {library.storageError && <p role="alert">{t('library:musicStorageError')} <button className="secondary" onClick={library.retryStorage}>{t('common:retry')}</button></p>}
       {!library.queueReady && !library.storageError && <p role="status">{t('library:loading')}</p>}
-      {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} field={field} />}
+      {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} field={field}
+        remember={id => origins.current.set(route, id)} />}
     </section>}
     {current && <LibraryMusicPlayer entry={current} library={library} listening={listening} playback={playback} host={source.host}
       compact={!expanded} restore={() => expand(true)} formatTime={formatTime} />}
   </div>;
 }
 
-function MusicCatalog({ library, lists, field }: {
+function MusicCatalog({ library, lists, field, remember }: {
   lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>; field: RefObject<HTMLInputElement | null>;
+  remember(id: string): void;
 }) {
   const t = useMessages(), { route, current } = library;
   const play = t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc');
   return <>
-    <CatalogTabs label={t('library:music')} selected={route.shelf}>
-      {library.shelves.map(shelf => <button key={shelf}
-        aria-pressed={route.shelf === shelf} onClick={() => library.chooseShelf(shelf)}>
-        {t(musicShelfLabel[shelf])}{shelf === 'queue' && library.count > 0 ? ' (' + library.count + ')' : ''}
-      </button>)}
-    </CatalogTabs>
     {!route.album && !library.queueView && <form className="library-search" role="search" onSubmit={event => {
       event.preventDefault(); library.search();
     }}>
@@ -153,8 +183,14 @@ function MusicCatalog({ library, lists, field }: {
       return <li key={queueId ?? item.id}>
         {disc !== undefined && <h2>{t('library:musicDisc', { number: disc })}</h2>}
         <div className="music-row">
-          <button className="music-item" aria-current={selected || undefined} title={[item.title, detail].filter(Boolean).join(' · ')}
-            onClick={() => library.open(item)}>
+          <button className="music-item" data-music-id={item.id} aria-current={selected || undefined}
+            title={[item.title, detail].filter(Boolean).join(' · ')}
+            onClick={event => {
+              const button = event.currentTarget;
+              if (item.kind !== 'track') remember(item.id);
+              library.open(item);
+              if (item.kind === 'track') requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest' }));
+            }}>
             {(route.album || library.queueView) && <span className="music-number">
               {selected ? <><Icon name="volume" size={16} /><span className="sr-only">{number}</span></> : number}
             </span>}

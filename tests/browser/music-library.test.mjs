@@ -70,6 +70,14 @@ for (const quality of [false, true]) test(quality
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await button('Music').click();
   await button('The Quartet').click();
+  await page.getByRole('button', { name: /Two Sides/ }).waitFor();
+  await page.keyboard.press('Escape');
+  await button('The Quartet').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('quart');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('searchbox').inputValue(), '');
+  await button('The Quartet').click();
   await page.getByRole('button', { name: /Two Sides/ }).click();
   await page.getByRole('heading', { name: 'Disc 2', exact: true }).waitFor();
   await button('Discs All discs').click();
@@ -330,6 +338,11 @@ for (const quality of [false, true]) test(quality
   await page.getByText('Unmetered verse', { exact: true }).waitFor();
   assert.deepEqual(await page.locator('.music-lyrics p').allTextContents(), ['Unmetered verse', 'Second stanza']);
   assert.equal(await page.locator('.music-lyrics button, .music-lyrics [aria-current]').count(), 0);
+  await page.keyboard.press('Escape');
+  await page.locator('.music-item[aria-current]:focus').waitFor();
+  assert.equal(await page.getByRole('slider').inputValue(), '8.25');
+  await button('Lyrics').click();
+  await page.getByText('Unmetered verse', { exact: true }).waitFor();
   assert.equal(await page.locator('audio').getAttribute('src'), null);
   assert.deepEqual(opened, [intro, main], 'Viewing the saved queue and plain lyrics must stay paused');
   await button('Play').click();
