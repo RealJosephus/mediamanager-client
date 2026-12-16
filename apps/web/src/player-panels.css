@@ -225,8 +225,10 @@
 .episode-options li {
   display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px;
 }
-.episode-options li[aria-current] { background: var(--mm-surface-2); }
-.episode-options li[aria-current] .episode-still { box-shadow: 0 0 0 1px var(--mm-outline-subtle); }
+.episode-options li[aria-current] { background: var(--mm-surface-3); }
+.episode-options li[aria-current] .episode-still {
+  box-shadow: 0 0 0 2px var(--mm-surface-3), 0 0 0 3.5px var(--mm-ink);
+}
 .player-drawer .episode-still {
   position: relative; display: grid; place-items: center; background: var(--mm-surface-2); color: white; border: 0; padding: 0;
   flex: 0 0 43%; min-width: 0; min-height: 44px; aspect-ratio: 16/9; overflow: hidden; border-radius: 7px;
@@ -250,6 +252,12 @@
 .episode-text .episode-synopsis, .episode-text small {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
   color: var(--mm-ink-secondary); font-size: max(12px,13px * var(--episode-scale)); line-height: 1.5;
+}
+.episode-options .episode-text:has(small + strong) { gap: 3px; }
+.episode-text small:has(+ strong) { font-variant-numeric: tabular-nums; }
+@container (width < 320px) {
+  .episode-options .episode-text strong { font-size: 14px; }
+  .episode-options .episode-text small + strong + .episode-synopsis { -webkit-line-clamp: 1; }
 }
 .episode-back { position: absolute; z-index: 2; inset-block-start: 5px; inset-inline-start: 5px; }
 [data-group=episodes]:has(.episode-details)::after {

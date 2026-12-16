@@ -967,6 +967,16 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   const screen = useContext(EpisodeScreen);
   const setScreenActive = screen?.setActive;
   const generation = useRef(0);
+  const start = useRef<HTMLButtonElement>(null), restoreStart = useRef(false);
+  useLayoutEffect(() => {
+    // Refreshing playback progress can keep Resume disabled after the player unmounts.
+    if (!restoreStart.current || sequence || busy || disabled || !cinema.loaded) return;
+    restoreStart.current = false;
+    const button = start.current;
+    if (button && (document.activeElement === document.body || document.activeElement === button.closest('dialog'))) {
+      button.focus({ preventScroll: true });
+    }
+  }, [sequence, busy, disabled, cinema.loaded]);
   useEffect(() => {
     const stop = async (continueEpisode = false) => {
       ++request.current;
@@ -1023,6 +1033,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
         receiverServer={main ? receiverServer : undefined} onNext={main ? onNext : undefined} seriesLogo={main ? seriesLogo : undefined}
         onSyncPlay={main ? onSyncPlay : undefined} renderEpisodes={main ? renderEpisodes : undefined}
         playback={playback} selection={main ? selection : undefined} versionRecovery={main ? versionRecovery : undefined} onStopped={complete => {
+          restoreStart.current = !complete;
           play(undefined); active(false);
           if (screen?.host.current && !complete) screen.host.current.scrollTop = 0;
           if (complete && index < steps.length - 1) void begin(position, 'all', { steps, index: index + 1 });
@@ -1032,7 +1043,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   }
   return <>
     {children(<div className="detail-start">
-      <button className="start primary" type="button" disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(position)}
+      <button ref={start} className="start primary" type="button" disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(position)}
         aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}
         aria-description={movie.position > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(movie.position) }) : undefined}>
         <Icon name="play" /><span>{movie.position > 0

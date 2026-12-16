@@ -86,8 +86,8 @@ function EpisodeRow({ item, playing, busy, spoilerBlur, play, details }: {
   const title = item.spoilerHidden ? '' : episodeTitle(item, code, episodeName(t, item, true));
   const name = [code, title].filter(Boolean).join(' · ') || item.title;
   const overview = item.spoilerHidden ? '' : item.overview?.trim();
-  const split = code && title && !item.missing && !overview;
-  return <li aria-current={playing || undefined}>
+  const split = code && title;
+  return <li aria-current={playing || undefined} aria-description={playing ? t('library:nowPlaying') : undefined}>
     <EpisodePlay item={item} name={name} busy={busy} play={play} />
     <button className="episode-text" aria-label={t('home:details') + ' · ' + name}
       onClick={event => details(event.currentTarget)}>
