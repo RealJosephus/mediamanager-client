@@ -13,7 +13,7 @@ import { Text } from './LocalizedText';
 import { AppState, BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { ProgramGrid } from './ProgramGrid';
-import { Action, ConfirmationActions } from './Action';
+import { Action, BackAction, ConfirmationActions, LibraryHeading } from './Action';
 import type { openLibrary } from './library';
 import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 
@@ -55,22 +55,19 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
   const title = program?.title ?? timer?.title ?? (channel ? channelLabel(channel) : t('library:liveTv'));
   const detail = program ?? timer;
   return <View style={insets} className="flex-1 bg-canvas gap-3">
-    <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{title}</Text>
-      <Action label={t(detail || channel || guide.timersOpen || guide.isRecordings ? 'library:guideBack' : 'common:close')} press={back} preferred />
-    </TVFocusGuideView>
+    <LibraryHeading title={title} back={back} preferred />
     {!detail && !channel && slots.length > 1 && <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) =>
       <Action key={value} checked={slot.slotId === value} label={label}
         press={() => choose(value)} />)}</View>}
     {!detail && !channel && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
       contentContainerStyle={{ alignItems: 'center', gap: 12, padding: 8 }}>
-      {guide.sections.map(name => <Action key={name} label={t(guideSections[name])}
+      {guide.sections.map(name => <Action rail key={name} label={t(guideSections[name])}
         checked={guide.section === name} press={() => guide.setSection(name)} />)}
     </ScrollView>}
     {guide.error && <View className="flex-row gap-2"><Text accessibilityRole="alert" className="text-ink text-lg">{t(guide.error)}</Text>
       <Action label={t('common:retry')} press={guide.refresh} /></View>}
     {guide.notice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(guide.notice)}</Text>}
-    {detail ? <ScrollView contentContainerStyle={{ gap: 12, padding: 4 }}>
+    {detail ? <ScrollView contentContainerStyle={{ gap: 12, padding: 8 }}>
       <Text className="text-secondary text-xl">{[selectedChannel && channelLabel(selectedChannel), timer?.channelName,
         detail.startIso && guide.formats.date.format(new Date(detail.startIso)), programTime(guide, detail, true)].filter(Boolean).join(' · ')}</Text>
       {!!program?.overview && <Text className="text-ink text-lg">{program.overview}</Text>}
@@ -280,6 +277,6 @@ function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId
     <Text accessibilityRole={error ? 'alert' : 'header'} className="text-ink text-xl">
       {typeof error === 'object' ? t('diagnostics:mediaHttp', error) : t(error ?? 'library:loading')}
     </Text>
-    <Action preferred label={t('library:guideBack')} press={close} />
+    <BackAction preferred press={close} />
   </View>;
 }

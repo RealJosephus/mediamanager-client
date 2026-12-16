@@ -6,11 +6,11 @@ import { Text } from './LocalizedText';
 import { Image, Pressable, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { Action, ConfirmationActions } from './Action';
+import { Action, BackAction, ConfirmationActions } from './Action';
 import { styles } from './TVCard';
 
 export function TVPlaylists(props: ListProps) {
-  const { route, account, navigation, problem } = props, t = useMessages();
+  const { route, account, problem } = props, t = useMessages();
   const state = useMediaList(props);
   const { list, directory, removing, disabled, saved, error, loading } = state;
   const title = route.itemIds ? t('catalog:addToPlaylist') : list?.title ?? route.title ?? t('catalog:playlistTitle');
@@ -37,12 +37,11 @@ export function TVPlaylists(props: ListProps) {
           </View>
         </View> : <>
           <View className="flex-row gap-4 items-center">
+            <BackAction preferred={selected < 0} disabled={state.saving} press={state.back} />
             <View className="flex-1 gap-1">
               <Text accessibilityRole="header" className="text-ink text-3xl font-semibold" numberOfLines={2}>{title}</Text>
               <Text className="text-secondary text-lg">{[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}</Text>
             </View>
-            <Action label={t(navigation.nested ? 'library:musicBack' : 'common:close')} preferred={selected < 0}
-              disabled={state.saving} press={state.back} />
           </View>
           {saved ? <Text accessibilityLiveRegion="polite" className="text-ink text-xl">{t('catalog:playlistSaved')}</Text> :
             list ? <FlashList key={list.id} data={list.entries} keyExtractor={row => String(row.index)}

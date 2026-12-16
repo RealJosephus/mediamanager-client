@@ -214,7 +214,7 @@ final class FocusTests: XCTestCase {
         let remote = XCUIRemote.shared
         openLibrary()
         selectButton("Live TV")
-        selectButton(".+ · Studio broadcast")
+        selectButton("Studio broadcast · .+")
         selectButton("Watch live")
         XCTAssertTrue(focused("Pause").waitForExistence(timeout: 20), app.debugDescription)
         _ = try pixel([0, 255, 255], name: "Live channel")
@@ -228,15 +228,15 @@ final class FocusTests: XCTestCase {
         selectButton("Recording timers", type: .any)
         selectButton("Studio broadcast · .+")
         selectButton("Cancel recording")
-        XCTAssertTrue(focused("Cancel").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(focused("Keep recording").waitForExistence(timeout: 5), app.debugDescription)
         remote.press(.select)
         XCTAssertTrue(app.buttons["Confirm cancellation"].waitForNonExistence(timeout: 5), app.debugDescription)
         selectButton("Cancel recording")
-        XCTAssertTrue(focused("Cancel").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(focused("Keep recording").waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Confirm cancellation")
         XCTAssertTrue(app.staticTexts["No recording timers."].waitForExistence(timeout: 10), app.debugDescription)
         remote.press(.menu)
-        let program = app.buttons.matching(NSPredicate(format: "label ENDSWITH ' · Studio broadcast'")).firstMatch
+        let program = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Studio broadcast · '")).firstMatch
         XCTAssertTrue(program.waitForExistence(timeout: 10), app.debugDescription)
         remote.press(.menu)
         XCTAssertTrue(focused("Network television").waitForExistence(timeout: 10), app.debugDescription)

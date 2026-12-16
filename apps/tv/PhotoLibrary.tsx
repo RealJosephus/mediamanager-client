@@ -5,9 +5,9 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
-import { BackHandler, Image, Pressable, StyleSheet, TextInput, TVFocusGuideView, View } from 'react-native';
+import { BackHandler, Image, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { Action } from './Action';
+import { Action, LibraryHeading } from './Action';
 
 type Insets = { paddingHorizontal: number; paddingVertical: number };
 
@@ -47,10 +47,7 @@ function PhotoGrid({ slot, slots, insets, load, choose, close }: {
   }} />;
 
   return <View className="flex-1 bg-canvas gap-3" style={insets}>
-    <View className="flex-row items-center gap-3">
-      <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold">{gallery.title ?? t('player:photos')}</Text>
-      <Action label={gallery.title ? t('player:backAlbums') : t('common:close')} press={back} />
-    </View>
+    <LibraryHeading back={back} title={gallery.title ?? t('player:photos')} label={gallery.title ? t('player:backAlbums') : undefined} />
     {slots.length > 1 && <View className="flex-row flex-wrap gap-3">{accountChoices(slots).map(({ value, label }) => <Action key={value}
       label={label} checked={slot.slotId === value}
       press={() => choose(value)} />)}</View>}

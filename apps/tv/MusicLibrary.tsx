@@ -10,7 +10,7 @@ import { FlashList } from '@shopify/flash-list';
 import { useEffect, useMemo, useRef, type Ref } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, Image, Pressable, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
-import { Action } from './Action';
+import { Action, LibraryHeading } from './Action';
 import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
 import { MusicLyrics } from './MusicLyrics';
 
@@ -68,12 +68,7 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
     marginHorizontal: insets.paddingHorizontal, marginBottom: insets.paddingVertical,
   }}>
     {expanded && <>
-      <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <Action label={t(readingLyrics || library.nested ? 'library:musicBack' : 'common:close')} press={back} />
-        <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>
-          {readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
-        </Text>
-      </TVFocusGuideView>
+      <LibraryHeading back={back} title={readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')} />
       {library.storageError && <View className="flex-row items-center gap-3">
         <Text accessibilityRole="alert" className="text-ink">{t('library:musicStorageError')}</Text>
         <Action label={t('common:retry')} press={library.retryStorage} />

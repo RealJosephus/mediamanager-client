@@ -10,7 +10,7 @@ import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, finishTi
   useCredits, useWatchHistory, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
-import { Action } from './Action';
+import { Action, BackAction, railFocusBounds } from './Action';
 import { TVChoices } from './PluginFields';
 import { Icon } from './Icon';
 import { styles } from './TVCard';
@@ -51,13 +51,12 @@ function code(t: ReturnType<typeof useMessages>, episode: LibraryMovie | Library
 }
 
 function Panel({ title, children, close, restoring }: { title: string; children: ReactNode; close(): void; restoring?: boolean }) {
-  const t = useMessages();
   return <Modal transparent onRequestClose={close}>
     <View className="flex-1 items-center justify-center bg-black/70">
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
         style={[styles.modal, { width: '76%', maxHeight: '85%' }]}>
         <View className="flex-row gap-5 items-center">
-          <Action icon="back" label={t('library:musicBack')} preferred={!restoring} press={close} />
+          <BackAction preferred={!restoring} press={close} />
           <Text className="flex-1 text-ink text-2xl font-semibold" accessibilityRole="header">{title}</Text>
         </View>
         <ScrollView contentContainerStyle={{ padding: 10, gap: 16 }}>{children}</ScrollView>
@@ -145,13 +144,15 @@ function Thumb({ url, name, subtitle, person, poster, preferred, disabled, open 
   const [failed, fail] = useState(false);
   const width = person ? 156 : poster ? 176 : 258;
   return <Pressable onPress={open} hasTVPreferredFocus={preferred} disabled={disabled} accessibilityLabel={name} accessibilityRole="imagebutton"
-    style={({ focused }) => [{ width, padding: 4, gap: 8 }, focused && styles.focused]}>
-    <View style={[styles.frame, { width: width - 8, aspectRatio: person ? 1 : poster ? 2 / 3 : 16 / 9, borderRadius: person ? 90 : 12 }]}>
-      {url && !failed ? <Image source={{ uri: url }} onError={() => fail(true)} style={StyleSheet.absoluteFill} />
-        : <Icon name={person ? 'user' : 'film'} color="#a1a1a6" />}
-    </View>
-    <Text className="text-ink text-xl" numberOfLines={2}>{name}</Text>
-    {!!subtitle && <Text className="text-secondary text-lg" numberOfLines={2}>{subtitle}</Text>}
+    style={railFocusBounds}>
+    {({ focused }) => <View style={[{ width, padding: 4, gap: 8 }, focused && styles.focused]}>
+      <View style={[styles.frame, { width: width - 8, aspectRatio: person ? 1 : poster ? 2 / 3 : 16 / 9, borderRadius: person ? 90 : 12 }]}>
+        {url && !failed ? <Image source={{ uri: url }} onError={() => fail(true)} style={StyleSheet.absoluteFill} />
+          : <Icon name={person ? 'user' : 'film'} color="#a1a1a6" />}
+      </View>
+      <Text className="text-ink text-xl" numberOfLines={2}>{name}</Text>
+      {!!subtitle && <Text className="text-secondary text-lg" numberOfLines={2}>{subtitle}</Text>}
+    </View>}
   </Pressable>;
 }
 
@@ -175,7 +176,7 @@ function ExtraRow({ page, title, open, optional, poster, target }: {
         url={poster ? entry.posterUrl ?? entry.thumbUrl : entry.thumbUrl ?? entry.posterUrl} name={entry.title} open={() => open(entry)} />)}
       {page.failed && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>}
       {page.busy && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
-      {page.more && <Action label={t(page.failed ? 'common:retry' : 'home:more')} press={page.load} />}
+      {page.more && <Action rail label={t(page.failed ? 'common:retry' : 'home:more')} press={page.load} />}
     </ScrollView>
   </View>;
 }
@@ -228,7 +229,7 @@ function Terms({ item, select }: { item: VideoItem; select(visit: TVWork): void 
     <Text accessibilityRole="header" className="text-secondary text-lg">{t(label)}</Text>
     <ScrollView horizontal contentContainerStyle={styles.row}>
       {terms.map(({ term, available }) => available
-        ? <Action key={term.name} label={term.name} press={() => select({ term })} />
+        ? <Action rail key={term.name} label={term.name} press={() => select({ term })} />
         : <Text key={term.name} className="text-ink text-xl">{term.name}</Text>)}
     </ScrollView>
   </View>);
@@ -336,7 +337,7 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
     {!movie.spoilerHidden && !movie.missing && !!movie.chapters.length && <View className="gap-2">
       <Text accessibilityRole="header" className="text-ink text-2xl font-semibold">{t('library:showChapters')}</Text>
       <ScrollView horizontal contentContainerStyle={styles.row}>
-        {movie.chapters.map((chapter, i) => <Action key={i} label={[chapter.title, formatPlaybackTime(chapter.start)].filter(Boolean).join(' · ')}
+        {movie.chapters.map((chapter, i) => <Action rail key={i} label={[chapter.title, formatPlaybackTime(chapter.start)].filter(Boolean).join(' · ')}
           disabled={busy} press={() => play(chapter.start)} />)}
       </ScrollView>
     </View>}
@@ -454,7 +455,7 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps | Discover
   return <View className="flex-1 bg-canvas" style={insets}>
     <DetailBackdrop art={art} />
     <View className="flex-row gap-5 items-center justify-between p-2">
-      <Action icon="back" label={t('library:musicBack')} preferred={!work && ('movie' in props ? props.movie.missing : !preferred)} press={props.close} />
+      <BackAction preferred={!work && ('movie' in props ? props.movie.missing : !preferred)} press={props.close} />
       <View className="flex-1">
         {!!props.error && <Text accessibilityRole="alert" className="text-red-200 text-xl">{props.error}</Text>}
         {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-xl">{t('library:loading')}</Text>}

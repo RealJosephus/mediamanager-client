@@ -64,7 +64,8 @@ def select_button(pattern, activate=True, scroll=False):
     attempted = set()
     while time.monotonic() < deadline:
         controls = [node for node in window() if node.get("focusable") == "true"]
-        target = next((node for node in controls if node.get("class") != "android.widget.ScrollView"
+        # A one-item rail inherits the same text as its button in the accessibility tree.
+        target = next((node for node in controls if node.get("class") not in ("android.widget.ScrollView", "android.widget.HorizontalScrollView")
                        and re.fullmatch(pattern, control_label(node))), None)
         if target is None:
             if scroll:
@@ -461,7 +462,7 @@ def test_music():
 def test_live_guide():
     open_saved_library()
     select_button("Live TV")
-    select_button(r".+ · Studio broadcast")
+    select_button(r"Studio broadcast · .+")
     select_button("Watch live")
     wait_focus("Pause")
     wait_pixel("live-channel", (0, 255, 255))
@@ -474,16 +475,16 @@ def test_live_guide():
     wait_text(r"Recording scheduled\.")
     select_button("Recording timers")
     select_button(r"Studio broadcast · .+")
-    select_button("Cancel recording")
-    wait_focus("Cancel")
+    select_button("Cancel recording", scroll=True)
+    wait_focus("Keep recording")
     remote("DPAD_CENTER")
-    wait_text("Cancel recording")
-    select_button("Cancel recording")
-    wait_focus("Cancel")
+    wait_button("Confirm cancellation", present=False)
+    select_button("Cancel recording", scroll=True)
+    wait_focus("Keep recording")
     select_button("Confirm cancellation")
     wait_text(r"No recording timers\.")
     remote("BACK")
-    wait_text(r".+ · Studio broadcast")
+    wait_text(r"Studio broadcast · .+")
     remote("BACK")
     wait_focus("Network television")
 
