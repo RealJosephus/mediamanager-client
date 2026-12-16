@@ -74,7 +74,13 @@ test('a native video handoff reserves the matching stream before the first frame
   await comment.waitFor({ state: 'hidden' });
   const placement = () => page.evaluate(({ binding, id }) => JSON.parse(window[binding]({ id, state: {} })).bounds, { binding, id });
   assert.deepEqual(await placement(), { x: 0, y: 0, width: 900, height: 640, viewport: 900 });
-  await page.setViewportSize({ width: 1152, height: 720 });
+  // Chromium rejects Browser.setWindowBounds on a fullscreen window. Resize
+  // the viewport itself without taking the player out of the top layer.
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setDeviceMetricsOverride', {
+    width: 1152, height: 720, deviceScaleFactor: 1, mobile: false,
+  });
+  assert.ok(await page.evaluate(() => document.fullscreenElement?.hasAttribute('data-mm-inline-player')));
   assert.deepEqual(await placement(), { x: 0, y: 0, width: 1152, height: 720, viewport: 1152 });
   await fullscreen.click();
   await page.waitForFunction(() => !document.fullscreenElement);
