@@ -14,6 +14,7 @@ import { Icon } from './icon';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { DanmakuLayer } from './video-mask-controls';
 import { DanmakuHeatmap } from './danmaku-heatmap';
+import type { CommentClock } from './danmaku-layout';
 import { useDanmakuPreference } from './danmaku-preference';
 import type { PreferenceStore } from '@mediamanager/app-state/preferences';
 import type { LevelController } from '@mediamanager/app-state/playback-levels';
@@ -65,7 +66,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
     const delta = sample.time - (anchor.current.sample?.time ?? sample.time);
     anchor.current = { sample, received: performance.now(), advancing: !sample.paused && !sample.ended && !sample.buffering && delta > 0 && delta < 1 };
   }
-  function readClock() {
+  function readClock(): CommentClock {
     const rate = levels?.read().rate ?? 1;
     const state = typeof clock === 'function' ? clock() : clock;
     if (!state) return { time: 0, paused: true, rate };
