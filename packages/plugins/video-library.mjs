@@ -3,6 +3,7 @@ import { cardPage, checkedId, episodeOrder, image, key, mediaCard, record, valid
 import { photoLibrary } from './photos.mjs';
 import { playbackSettings } from './segment-preferences.mjs';
 import { presentationMethods } from './presentation.mjs';
+import { label, videoTerms } from './video-metadata.mjs';
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceMediaCard} Card */
@@ -23,8 +24,6 @@ function list(value) {
   if (!Array.isArray(value)) throw new Error('response');
   return value.map(record);
 }
-/** @param {unknown} value */
-function label(value) { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
 /** @param {unknown} value */
 function count(value) { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined; }
 /** @param {unknown} value */
@@ -95,17 +94,6 @@ function summary(row) {
     dynamicRange: label(video?.VideoRangeType) ?? label(video?.VideoRange) };
 }
 
-/** @param {unknown} entries */
-function videoTerms(entries) {
-  /** @type {Map<string, string | undefined>} */
-  const terms = new Map();
-  if (Array.isArray(entries)) for (const entry of entries) {
-    const name = label(entry?.Name ?? entry);
-    if (name) terms.set(name, validId(entry?.Id) ? String(entry.Id) : terms.get(name));
-  }
-  return Array.from(terms, ([name, id]) => ({ name, id }));
-}
-
 /** @param {Row} row @param {Card} card @param {URL | string} root @returns {import('../plugin-sdk/src/index.ts').SourceVideoMetadata} */
 function metadata(row, card, root) {
   const people = Array.isArray(row.People) && !card.spoilerHidden ? list(row.People).flatMap(person =>
@@ -120,14 +108,12 @@ function metadata(row, card, root) {
   }) : [];
   // An episode's Primary is normally a landscape still. Keep it as the thumbnail.
   const seriesPoster = card.kind === 'episode' ? image(root, card.seriesId, 'Primary', row.SeriesPrimaryImageTag, 560) : undefined;
-  const genreItems = videoTerms(row.GenreItems);
-  const genres = Array.isArray(row.Genres) ? row.Genres.flatMap((/** @type {unknown} */ name) => label(name) ?? []) : [];
   const parentLogo = card.kind === 'episode' && !card.spoilerHidden && row.ParentLogoImageTag
     ? image(root, row.ParentLogoItemId ?? card.seriesId, 'Logo', row.ParentLogoImageTag, 800) : undefined;
   return { posterUrl: seriesPoster ?? card.posterUrl, thumbUrl: card.thumbUrl, backdropUrl: card.backdropUrl, logoUrl: card.logoUrl ?? parentLogo,
     spoilerHidden: card.spoilerHidden, missing: card.missing, contentRating: label(row.OfficialRating),
     communityRating: Number.isFinite(row.CommunityRating) ? row.CommunityRating : undefined,
-    genres: [...new Set([...genres, ...genreItems.map(item => item.name)])], genreItems, studios: videoTerms(row.Studios),
+    ...videoTerms(row.GenreItems, row.Studios, validId, row.Genres),
     featureCount: count(row.SpecialFeatureCount), trailerCount: count(row.LocalTrailerCount), people, remoteTrailers };
 }
 

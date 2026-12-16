@@ -217,7 +217,10 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .detail-scroll > .detail-backdrop, .detail-scroll:has(> .detail-backdrop)::before {
   position: absolute; inset: 0; width: 100%; height: var(--art-height); pointer-events: none;
 }
-.detail-scroll > .detail-backdrop { z-index: -2; object-fit: cover; object-position: center 26%; }
+.detail-scroll > .detail-backdrop {
+  z-index: -2; object-fit: cover; object-position: center 26%;
+  mask-image: linear-gradient(black 92%, transparent 99%);
+}
 .detail-scroll:has(> .detail-backdrop)::before {
   content: ""; z-index: -1;
   background:
@@ -563,6 +566,15 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .credit-grid[data-preview] .card-caption { font-size: .8125rem; }
 }
 .credit-grid .media-card { scroll-margin-block: 4px; }
+@media (hover: none) {
+  .credit-grid :is(.media-card, .card-link) { height: 100%; }
+  .credit-grid .card-link { grid-template-rows: auto 1fr; }
+  .credit-grid .card-caption > small { margin-block-start: auto; }
+  .credit-grid .card-caption > bdi {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    white-space: normal; overflow-wrap: anywhere; text-wrap: balance;
+  }
+}
 .credit-season h4 { font-size: .9375rem; font-weight: 600; padding-block: 8px; }
 .filmography .credits-more { display: flex; margin: 16px auto 0; padding-inline: 24px; }
 .filmography > p, .credits-footer p { text-align: center; font-size: .875rem; color: var(--mm-ink-secondary); padding-block: 12px; }

@@ -2580,6 +2580,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   const film = { id: 21, title: 'The lagoon', release_date: '2021-01-02', overview: 'A marine expedition.', poster_path: '/poster.jpg' };
   const series = { id: 88, name: 'The coast', first_air_date: '2022-01-02', overview: 'A journey along the coast.' };
   let frenchRequests = 0;
+  const termReads = [];
   const reads = [];
   const api = await listen(t, createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -2588,6 +2589,14 @@ test('a standalone discovery source has a searchable home, real details and seas
     const url = new URL(req.url, 'http://localhost');
     reads.push(url.pathname);
     const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname.startsWith('/discover/') && (url.searchParams.has('with_genres') || url.searchParams.has('with_companies'))) {
+      const { with_genres, with_companies, page } = Object.fromEntries(url.searchParams);
+      termReads.push([url.pathname, with_genres, with_companies, page]);
+      if (url.pathname === '/discover/tv') return json({ total_pages: 1, results: with_genres === '99' ? [series] : [] });
+      if (with_companies === '45') return json({ total_pages: 1, results: [film] });
+      return json({ total_pages: 2, total_results: 21, results: page === '2' ? [film] :
+        Array.from({ length: 20 }, (_, i) => ({ id: i + 1, title: 'Expedition ' + i })) });
+    }
     if (url.pathname === '/discover/movie') return json({ total_pages: 1, results: [film] });
     if (url.pathname === '/trending/all/day') return json({ total_pages: 1, results: [
       { media_type: 'tv', id: 125, name: 'Daily show', first_air_date: '2021-02-02' },
@@ -2609,7 +2618,8 @@ test('a standalone discovery source has a searchable home, real details and seas
     if (url.pathname === '/search/tv') return json({ total_pages: 1, results: [series] });
     if (url.pathname === '/search/movie') return json({ total_pages: 1, results: [] });
     if (url.pathname === '/movie/21') return json({ ...film, runtime: 95, vote_average: 8.3, backdrop_path: '/view.jpg',
-      genres: [{ name: 'Documentary' }], credits: { cast: [{ id: 1, name: 'Anna', character: 'Guide' },
+      genres: [{ name: 'Documentary', id: 99 }, { name: 'Other' }], production_companies: [{ name: 'Ocean Film', id: 45 }],
+      credits: { cast: [{ id: 1, name: 'Anna', character: 'Guide' },
         ...Array.from({ length: 10 }, (_, i) => ({ id: i + 2, name: 'Diver ' + i }))] },
       videos: { results: [{ type: 'Trailer', site: 'YouTube', key: 'ABcdef12345', name: 'Trailer' }] } });
     if (url.pathname === '/person/1') return json({ id: 1, biography: 'A deep sea diver.',
@@ -2703,6 +2713,37 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.match(await sheet.locator('.cast').innerText(), /Anna/);
   const cast = sheet.locator('.cast');
   const person = page.locator('.person-modal');
+  const genre = sheet.getByRole('button', { name: 'Documentary', exact: true });
+  assert.equal(await sheet.locator('.detail-genres button').count(), 1);
+  await genre.click();
+  await person.getByText(series.name).waitFor();
+  assert.equal(await person.locator('.credit-all small').first().textContent(), '21');
+  await person.locator('.credit-all').first().click();
+  await person.locator('.credits-more:visible').click();
+  await person.getByText(film.title).waitFor();
+  assert.equal(await person.locator('.credit-grid:not([data-preview]) .card-link').count(), 21);
+  await page.keyboard.press('Escape');
+  const linked = person.locator('.card-link').filter({ hasText: series.name });
+  await linked.click();
+  await sheet.locator('.season-grid').waitFor();
+  await page.keyboard.press('Escape');
+  await linked.waitFor();
+  assert.ok(await linked.evaluate(node => node === document.activeElement));
+  await person.locator('.credit-all').first().click();
+  assert.equal(await person.locator('.credit-grid:not([data-preview]) .card-link').count(), 21);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.ok(await genre.evaluate(node => node === document.activeElement));
+  const studio = sheet.getByRole('button', { name: 'Ocean Film' });
+  await studio.click();
+  await person.getByText(film.title).waitFor();
+  assert.equal(await person.locator('.credit-all').count(), 1);
+  await page.keyboard.press('Escape');
+  assert.ok(await studio.evaluate(node => node === document.activeElement));
+  assert.deepEqual(termReads.sort(), [
+    ['/discover/movie', '99', undefined, '1'], ['/discover/movie', '99', undefined, '2'],
+    ['/discover/movie', undefined, '45', '1'], ['/discover/tv', '99', undefined, '1'], ['/discover/tv', undefined, '45', '1'],
+  ].sort());
   const anna = cast.getByRole('button', { name: /Anna/ });
   await anna.click();
   await person.getByText('A deep sea diver.').waitFor();

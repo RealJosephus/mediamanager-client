@@ -146,13 +146,13 @@ export function useButtonRail<T extends HTMLElement>(count: number) {
   return nav;
 }
 
-export function CatalogTabs({ children, selected, label }: { children: ReactNode; selected?: string; label?: string }) {
+export function CatalogTabs({ children, selected, label, className }: { children: ReactNode; selected?: string; label?: string; className?: string }) {
   const count = Children.count(children);
   const nav = useButtonRail<HTMLElement>(count);
   useLayoutEffect(() => {
     revealTab(nav.current!);
   }, [selected, count]);
-  return <nav ref={nav} aria-label={label} className="catalog-tabs rail-track" onKeyDown={moveAlongRow}>{children}</nav>;
+  return <nav ref={nav} aria-label={label} className={['catalog-tabs rail-track', className].filter(Boolean).join(' ')} onKeyDown={moveAlongRow}>{children}</nav>;
 }
 
 export function CatalogRail({ shape, children, count }: { shape?: SourceCardShape; children: ReactNode; count: number }) {

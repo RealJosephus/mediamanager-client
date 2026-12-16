@@ -205,8 +205,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [playing, setPlaying] = useState(false);
   const [preselection, chooseTrack] = useState<{ key: string; selected: Preselection }>();
   const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: LibrarySeries; seasonId?: string;
-    episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry; personId?: string }[]>([]);
-  const [returnPerson, setReturnPerson] = useState<string>();
+    episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry }[]>([]);
   const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
   useLayoutEffect(() => {
     if (showForm && pluginsPanelOpen) connectionBack.current?.focus({ preventScroll: true });
@@ -699,8 +698,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     });
   }
 
-  function openDiscovery(entry: MergedCatalogEntry, trigger: HTMLButtonElement, personId?: string) {
-    if (!personId) {
+  function openDiscovery(entry: MergedCatalogEntry, trigger: HTMLButtonElement) {
+    if (!metadataOnlyItem) {
       selectedSeries.current = entry.domain === 'series' ? trigger : null;
       selected.current = entry.domain === 'movie' ? trigger : null;
     }
@@ -716,8 +715,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         const detail = await active.call('details', primary.itemId, undefined, primary.slotId);
         return { entry: updatedEntry, resolved: { kind: 'movie' as const, detail } };
       }, ({ entry: nextEntry, resolved }) => {
-        if (personId) setTrail(stack => [...stack, { merged: metadataOnlyItem, personId }]);
-        setReturnPerson(undefined);
+        if (metadataOnlyItem) setTrail(stack => [...stack, { merged: metadataOnlyItem }]);
         setActiveMergedEntry(nextEntry);
         if (!resolved) { setMetadataOnlyItem(nextEntry); return; }
         setMetadataOnlyItem(undefined);
@@ -972,8 +970,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     if (!previous) return false;
     void run(async () => { await release.current?.(); }, () => {
       setMovie(previous.movie); setSeries(previous.series); setEpisodes(previous.episodes); setSeasonId(previous.seasonId);
-      setMetadataOnlyItem(previous.personId ? previous.merged : undefined);
-      setReturnPerson(previous.personId);
+      setMetadataOnlyItem(!previous.movie && !previous.series ? previous.merged : undefined);
       setAutoplay(false); setActiveMergedEntry(previous.merged); setTrail(stack => stack.slice(0, -1));
     });
     return true;
@@ -1475,7 +1472,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         tools={<>{roomStatus}<AppSettingsButton detail count={slots.length} open={openSettings} /></>}>
       {metadataOnlyItem && !movie && source.current && <DiscoveryDetails entry={metadataOnlyItem} key={metadataOnlyItem.key}
         source={source.current} locale={locales.formatLocale} heading={title} seasonId={seasonId} select={setSeasonId} spoilerBlur={videoPrefs.spoilerBlur.value === 'true'}
-        open={openDiscovery} initialPerson={returnPerson}
+        open={openDiscovery}
         label={t(trail.length || section === 'home' ? 'library:musicBack' : section === 'shows' ? 'library:backToShows' : 'library:back')}
         busy={busy} back={() => { if (!popRelated()) { setError(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined); } }} />}
       {series && !movie && source.current && <article className="library-detail" key={JSON.stringify([series.slotId, series.id])}>
@@ -1499,7 +1496,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             </button>}
           </SeasonHeading>
           {playbackSource(series)}
-        </> : <Summary item={series} open={related} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={seriesTitle} settings={display}>
+        </> : <Summary item={series} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={seriesTitle} settings={display}>
           <div className="detail-controls">
             {series.slotId && detailSlot && isPersonalMediaSlot(detailSlot) && <>
               {lists.available(series.slotId) &&
@@ -1601,7 +1598,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             });
           }}>
           {(action, activeSource) => (
-            <Summary item={movie} open={related} source={activeSource} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
+            <Summary item={movie} source={activeSource} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
               context={hasParent ? compactEpisodeNav && formatEpisodeTag(t, movie) : episodeContext} playing={playing && !group}>
               <div className="detail-controls">
                 {action}

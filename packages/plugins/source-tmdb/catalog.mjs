@@ -1,10 +1,12 @@
 // @ts-check
+import { label, videoTerms } from '../video-metadata.mjs';
 
 const DEFAULT_API_BASE = 'https://api.themoviedb.org/3/';
 const DEFAULT_API_KEY = '4219e299c89411838049ab0dab19ebd5';
 const DEFAULT_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
 const TMDB_PAGE_SIZE = 20;
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceDiscoveryOrder} DiscoveryOrder */
+/** @typedef {{ kind: 'genre' | 'studio', id: string }} TermFilter */
 
 /** @param {string} address */
 function normalizeApiBase(address) {
@@ -59,9 +61,6 @@ function rows(value) {
   return Array.isArray(value) ? value.filter(item => item && typeof item === 'object') : [];
 }
 
-/** @param {unknown} value */
-function label(value) { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
-
 /** @param {unknown} minutes */
 function duration(minutes) { return typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0 ? minutes * 60 : 0; }
 
@@ -94,9 +93,9 @@ function supplementary(raw, imageBase, locale, series) {
       backdropUrl: artwork(imageBase, row.backdrop_path, 'w1280'), year: yearOf(row.air_date), overview: label(row.overview),
       episodeCount: Number.isSafeInteger(row.episode_count) && row.episode_count >= 0 ? row.episode_count : undefined }];
   }) : undefined;
-  const genres = rows(raw.genres).flatMap(row => label(row.name) ?? []);
   const episodeCount = series && Number.isSafeInteger(raw.number_of_episodes) ? raw.number_of_episodes : undefined;
-  return { people, remoteTrailers, seasons, episodeCount, contentRating, genres };
+  return { people, remoteTrailers, seasons, episodeCount, contentRating,
+    ...videoTerms(raw.genres, raw.production_companies, id => Number.isSafeInteger(id) && id > 0) };
 }
 
 /** @param {Record<string, unknown>} raw @param {'movie' | 'series'} domain @param {string} imageBase @param {string} locale @returns {TmdbEntry} */
@@ -192,7 +191,8 @@ export function createTmdbSource(config) {
     if (!Array.isArray(payload.results)) throw new Error('response');
     return { data: {
       entries: payload.results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase, locale)),
-      totalPages: Number.isInteger(payload.total_pages) && payload.total_pages > 0 ? payload.total_pages : 1,
+      totalPages: Number.isInteger(payload.total_pages) && payload.total_pages > 0 ? Math.min(payload.total_pages, 500) : 1,
+      total: Number.isSafeInteger(payload.total_results) && payload.total_results >= 0 ? Number(payload.total_results) : undefined,
     } };
   }
 
@@ -207,10 +207,13 @@ export function createTmdbSource(config) {
           ? [normalizeEntry(item, item.media_type === 'movie' ? 'movie' : 'series', imageBase, locale)] : []);
       return { data: { entries, totalPages: Number.isSafeInteger(payload.total_pages) ? payload.total_pages : 1 } };
     },
-    /** @param {'movie' | 'series'} domain @param {number} [page] @param {DiscoveryOrder} [order] */
-    async discover(domain, page = 1, order) {
+    /** @param {'movie' | 'series'} domain @param {number} [page] @param {DiscoveryOrder} [order] @param {TermFilter} [term] */
+    async discover(domain, page = 1, order, term) {
       const safePage = Number.isInteger(page) && page >= 1 ? page : 1;
       const type = domain === 'movie' ? 'movie' : 'tv';
+      if (term) return listing(domain, 'discover/' + type, {
+        page: String(safePage), sort_by: 'popularity.desc', [term.kind === 'genre' ? 'with_genres' : 'with_companies']: term.id,
+      });
       const endpoint = order === 'day' || order === 'week' ? 'trending/' + type + '/' + order
         : order === 'popular' ? type + '/popular' : !order && type === 'tv' ? 'tv/on_the_air' : 'discover/' + type;
       const today = utcDateString(now());
@@ -342,21 +345,23 @@ async function openSource(values, context, restoring) {
       latestEpisodeAiredAt: entry.latestEpisodeAiredAt, overview: entry.overview,
       posterUrl: entry.posterUrl, backdropUrl: entry.backdropUrl, duration: entry.duration, position: 0, providerIds: entry.providerIds,
       contentRating: entry.contentRating, communityRating: entry.communityRating, genres: entry.genres, people: entry.people,
+      genreItems: entry.genreItems, studios: entry.studios,
       remoteTrailers: entry.remoteTrailers, seasons: entry.seasons, episodeCount: entry.episodeCount,
     };
   }
 
-  /** @param {'movie' | 'series'} domain @param {string} search @param {number} offset @param {string} [language] @param {DiscoveryOrder} [order] */
-  async function query(domain, search, offset = 0, language, order) {
+  /** @param {'movie' | 'series'} domain @param {string} search @param {number} offset @param {string} [language] @param {DiscoveryOrder} [order] @param {TermFilter} [term] */
+  async function query(domain, search, offset = 0, language, order, term) {
     const source = localized(language);
     const safeOffset = Number.isFinite(offset) && offset >= 0 ? Math.floor(offset) : 0;
     const page = Math.floor(safeOffset / TMDB_PAGE_SIZE) + 1;
     const result = search.trim()
       ? await source.search(domain, search.trim(), page)
-      : await source.discover(domain, page, order);
+      : await source.discover(domain, page, order, term);
     const hasNext = result.data.entries.length > 0 && page < result.data.totalPages;
     return {
       entries: result.data.entries.map(catalogEntry),
+      total: result.data.total,
       next: hasNext ? page * TMDB_PAGE_SIZE : null,
     };
   }
@@ -401,10 +406,14 @@ async function openSource(values, context, restoring) {
       if (!seasonId) throw new Error('response');
       return (await localized(language).episodes(itemId, seasonId)).data;
     },
-    /** @param {string} id @param {string} kind @param {number} [offset] @param {unknown} [domain] */
-    async videoExtras(id, kind, offset, domain) {
-      if (kind !== 'filmography' || offset || (domain !== 'movie' && domain !== 'series')) throw new Error('unsupported');
-      return client.filmography(id, domain);
+    /** @param {string} id @param {string} kind @param {number} [offset] @param {import('../../plugin-sdk/src/index.ts').SourceVideoFilter} [filter] */
+    async videoExtras(id, kind, offset = 0, filter) {
+      if (kind === 'filmography' && !offset && (filter === 'movie' || filter === 'series')) return client.filmography(id, filter);
+      if ((kind !== 'genre' && kind !== 'studio') || !filter || typeof filter !== 'object' || !('domain' in filter) ||
+        (filter.domain !== 'movie' && filter.domain !== 'series') || !filter.id || !/^[1-9]\d*$/.test(filter.id)) throw new Error('unsupported');
+      const { domain } = filter;
+      const page = await query(domain, '', offset, current, undefined, { kind, id: filter.id });
+      return { ...page, entries: page.entries.map(/** @param {ReturnType<typeof catalogEntry>} entry */ entry => ({ ...entry, kind: domain, playable: false })) };
     },
     details,
     async signOut() {},

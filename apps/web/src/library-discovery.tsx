@@ -2,15 +2,15 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { sourceBadge, type SourceName } from '@mediamanager/app-state/accounts';
 import { discoveryOrders, usePreference } from '@mediamanager/app-state/preferences';
 import type { SourceDiscoveryOrder } from '@mediamanager/plugin-sdk';
-import { discoveryVideo, useDiscoverySeasons } from '@mediamanager/app-state/video';
+import { discoveryVideo, discoveryWork, useDiscoverySeasons } from '@mediamanager/app-state/video';
 import { useCallback, useEffect, useState, type ReactNode, type RefObject } from 'react';
 import type { MergedBrowseResult, MergedCatalogEntry, openLibrarySource } from './library-source';
-import { CatalogRail } from './catalog-rail';
+import { CatalogRail, CatalogTabs } from './catalog-rail';
 import { BrowseCard } from './catalog-card';
 import { HomeHeading, SkeletonRow } from './library-home';
 import { Icon } from './icon';
 import { LibrarySearchFields } from './library-search';
-import { CastList, Episode, SeasonHeading, Seasons, SeriesSeasonSplitNav, Summary, TrailerLinks, WorksDialog } from './video-detail';
+import { Episode, Related, SeasonHeading, Seasons, SeriesSeasonSplitNav, Summary } from './video-detail';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type Domain = MergedCatalogEntry['domain'];
@@ -28,10 +28,10 @@ type Browse = Actions & { source: Source; slotId?: string; revision: number; bro
 
 export function DiscoveryOrder({ order, select, busy, series }: { order: SourceDiscoveryOrder; select(value: SourceDiscoveryOrder): void; busy: boolean; series: boolean }) {
   const t = useMessages();
-  return <nav className="catalog-tabs discovery-order" aria-label={t('catalog:sort')}>
+  return <CatalogTabs className="discovery-order" selected={order} label={t('catalog:sort')}>
     {discoveryOrders.map(value => <button key={value} disabled={busy} aria-pressed={value === order}
       onClick={() => { if (value !== order) select(value); }}>{t(series && value === 'release' ? 'catalog:rank-series' : `catalog:rank-${value}` as const)}</button>)}
-  </nav>;
+  </CatalogTabs>;
 }
 
 function DiscoveryRow({ domain, query, source, slotId, revision, browse, order, children, ...actions }: Browse & {
@@ -82,10 +82,10 @@ export function DiscoveryHome({ orders, ...props }: Omit<Browse, 'order'> & {
       <LibrarySearchFields value={draft} onChange={value => { setDraft(value); if (!value) search(''); }} />
     </form>
     {!query && period.loaded && <DiscoveryRow {...props} domain="trending" order={period.value} query="">
-      <nav className="catalog-tabs trend-window" aria-label={t('catalog:trending')}>
+      <CatalogTabs className="trend-window" selected={period.value} label={t('catalog:trending')}>
         {(['day', 'week'] as const).map(value => <button key={value} aria-pressed={period.value === value} disabled={props.busy}
           onClick={() => period.update(value)}>{t(`catalog:trend-${value}` as const)}</button>)}
-      </nav>
+      </CatalogTabs>
     </DiscoveryRow>}
     {period.failed && <p role="alert">{t('common:preferenceError')}</p>}
     {(['movie', 'series'] as const).map(domain =>
@@ -107,20 +107,12 @@ function DiscoveryEpisodes({ source, entry, seasonId, spoilerBlur }: { source: S
   </>;
 }
 
-export function DiscoveryDetails({ entry, source, locale, heading, seasonId, select, spoilerBlur, back, label, busy, open, initialPerson }: {
-  open(entry: MergedCatalogEntry, trigger: HTMLButtonElement, personId: string): void; initialPerson?: string;
+export function DiscoveryDetails({ entry, source, locale, heading, seasonId, select, spoilerBlur, back, label, busy, open }: Actions & {
   entry: MergedCatalogEntry; source: Source; locale: string; heading: RefObject<HTMLHeadingElement | null>;
   seasonId?: string; select(id?: string): void;
-  spoilerBlur: boolean; back(): void; label: string; busy: boolean;
+  spoilerBlur: boolean; back(): void; label: string;
 }) {
-  const t = useMessages();
   const item = discoveryVideo(entry);
-  const [person, setPerson] = useState<NonNullable<typeof item.people>[number]>();
-  // Reopen only after the parent sheet has restored the cast button and its scroll position.
-  useEffect(() => {
-    if (initialPerson) setPerson(item.people?.find(row => row.id === initialPerson));
-  }, [initialPerson]);
-  const provider = entry.allSources.find(row => row.slotId === entry.targetSlotId && !row.playable);
   const season = item.seasons?.find(row => row.id === seasonId);
   const backLabel = season ? item.title : label;
   return <article className="library-detail">
@@ -142,19 +134,10 @@ export function DiscoveryDetails({ entry, source, locale, heading, seasonId, sel
       <Summary item={item} source={source} locale={locale} heading={heading} />
       {entry.domain === 'series' && !!item.seasons?.length &&
         <Seasons title={item.title} seasons={item.seasons} poster={item.posterUrl} select={select} />}
-      <TrailerLinks trailers={item.remoteTrailers} />
-      <CastList people={item.people} select={provider ? setPerson : undefined} />
-      {person && provider && <WorksDialog source={source} slotId={provider.slotId} itemId={entry.targetItemId}
-        person={person} discovery={entry.domain} close={() => setPerson(undefined)} open={(card, trigger) => {
-          if (card.kind !== 'movie' && card.kind !== 'series') return;
-          open({
-            key: JSON.stringify([provider.slotId, card.kind, card.id]), domain: card.kind,
-            title: card.title, year: card.year, overview: card.overview, posterUrl: card.posterUrl,
-            providerIds: card.providerIds ?? {}, cardSlotId: provider.slotId, cardServerName: provider.serverName,
-            targetSlotId: provider.slotId, targetItemId: card.id, playable: false, metadataOnlyFallback: true,
-            playableSources: [], allSources: [{ ...provider, title: card.title, itemId: card.id }],
-          }, trigger, person.id);
-        }} />}
+      <Related source={source} item={item} enabled={false} open={(card, trigger) => {
+        const next = discoveryWork(entry, card);
+        if (next) open(next, trigger);
+      }} />
     </>}
   </article>;
 }

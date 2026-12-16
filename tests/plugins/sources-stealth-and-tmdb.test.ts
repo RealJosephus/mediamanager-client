@@ -397,7 +397,8 @@ test('discovery localizes artwork, validates credits and trailers and refreshes 
     if (url.pathname === '/3/tv/42') {
       assert.equal(url.searchParams.get('include_image_language'), 'zh,en,null');
       assert.match(url.searchParams.get('append_to_response')!, /credits,videos,content_ratings/);
-      return Response.json({ id: 42, name: 'The coast', genres: [{ name: 'Travel' }], number_of_episodes: 12,
+      return Response.json({ id: 42, name: 'The coast', genres: [{ name: 'Travel' }, { name: ' Travel ', id: 20 }, { id: 99 }],
+        production_companies: [{ id: 9, name: 'Ocean' }, { id: -1, name: 'Other' }, { id: 2, name: ' ' }], number_of_episodes: 12,
         images: { posters: [{ iso_639_1: 'en', file_path: '/en.png' }, { iso_639_1: 'zh', file_path: '/local.jpg' }],
           backdrops: [{ iso_639_1: null, file_path: '/sky.jpg' }] },
         content_ratings: { results: [{ iso_3166_1: 'US', rating: 'TV-14' }, { iso_3166_1: 'CN', rating: 'A' }] },
@@ -419,6 +420,9 @@ test('discovery localizes artwork, validates credits and trailers and refreshes 
   assert.deepEqual(data.people?.map(person => person.name), ['Director', 'Visitor']);
   assert.equal(data.people?.[1]?.imageUrl, undefined);
   assert.equal(data.contentRating, 'A');
+  assert.deepEqual(data.genres, ['Travel']);
+  assert.deepEqual(data.genreItems, [{ id: '20', name: 'Travel' }]);
+  assert.deepEqual(data.studios, [{ id: '9', name: 'Ocean' }, { id: undefined, name: 'Other' }]);
   assert.deepEqual(data.remoteTrailers?.map(video => video.url), ['https://vimeo.com/12345']);
   assert.deepEqual(data.seasons?.map(season => season.id), ['0', '1']);
   const [special, concurrent] = await Promise.all([client.episodes('42', '0'), client.episodes('42', '0')]);

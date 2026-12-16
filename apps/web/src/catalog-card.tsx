@@ -116,15 +116,17 @@ function CardCaption({ title, lang, children }: { title: string; lang?: string; 
 }
 
 /** A catalog entry without server-side actions, e.g. a discovery result or a book. */
-export function BrowseCard({ title, lang, subtitle, poster, fallback, progress, badge, busy, open }: {
+export function BrowseCard({ title, lang, subtitle, poster, fallback, progress, badge, busy, open, played }: {
   title: string; lang?: string; subtitle?: string | number; poster?: string; fallback: IconName;
-  progress?: number; badge?: Badge; busy: boolean; open(trigger: HTMLButtonElement): void;
+  progress?: number; played?: boolean; badge?: Badge; busy: boolean; open(trigger: HTMLButtonElement): void;
 }) {
   const [broken, fail] = useState<string>();
   return <article className="media-card">
     <button type="button" className="card-link" disabled={busy} aria-description={badge?.title}
       onClick={event => open(event.currentTarget)}>
-      <CardArtwork url={broken === poster ? undefined : poster} fallback={fallback} badge={badge} progress={progress} fail={() => fail(poster)} />
+      <CardArtwork url={broken === poster ? undefined : poster} fallback={fallback} badge={badge} progress={progress} fail={() => fail(poster)}>
+        <CardFlag played={played} />
+      </CardArtwork>
       <CardCaption title={title} lang={lang}>{subtitle || undefined}</CardCaption>
     </button>
   </article>;

@@ -1740,7 +1740,10 @@ export function createLibraryHub(
     },
 
     async videoExtras(slotId: string, id: string, kind: SourceVideoExtra, offset = 0, filter?: SourceVideoFilter) {
-      const discovery = kind === 'filmography' && (filter === 'movie' || filter === 'series') && runtimes.get(slotId)?.slot.playable === false;
+      const credits = kind === 'filmography' && (filter === 'movie' || filter === 'series') ||
+        (kind === 'genre' || kind === 'studio') && filter && typeof filter === 'object' && 'domain' in filter &&
+        (filter.domain === 'movie' || filter.domain === 'series') && !!filter.id;
+      const discovery = credits && runtimes.get(slotId)?.slot.playable === false;
       const runtime = discovery ? runtimes.get(slotId) : requirePlayable(slotId);
       if (!runtime || (discovery && (!runtime.slot.enabled || runtime.slot.isApiKeyAdmin))) throw new Error('forbidden');
       if (!runtime.session.videoExtras) throw new Error('unsupported');

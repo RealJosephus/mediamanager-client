@@ -1,5 +1,5 @@
 import type { QualityOption, SourceCatalogDetail, SourceVideoFilter, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message } from '@mediamanager/i18n';
 import { normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedCatalogEntry, MergedSourceRef } from './library.ts';
@@ -218,10 +218,26 @@ export function detailSeasons(show: LibrarySeries, episodes: readonly LibraryEpi
   return [...pages.values()].map(item => ({ ...item, episodeCount: item.rows!.length }));
 }
 
-export function discoveryVideo(entry: MergedCatalogEntry): SourceCatalogDetail {
+export type DiscoveryVideo = SourceCatalogDetail & { slotId?: string; discovery: MergedCatalogEntry['domain'] };
+
+export function discoveryVideo(entry: MergedCatalogEntry): DiscoveryVideo {
   return { id: entry.targetItemId, duration: 0, position: 0, ...entry.discoveryDetail,
+    discovery: entry.domain, slotId: entry.playable ? undefined : entry.targetSlotId,
     title: entry.title, titleLanguage: entry.titleLanguage, year: entry.year, posterUrl: entry.posterUrl,
     overview: entry.overview, overviewLanguage: entry.overviewLanguage };
+}
+
+export function discoveryWork(entry: MergedCatalogEntry, card: SourceMediaCard): MergedCatalogEntry | undefined {
+  const provider = entry.allSources.find(row => row.slotId === entry.targetSlotId && !row.playable);
+  if (!provider || (card.kind !== 'movie' && card.kind !== 'series')) return;
+  return {
+    key: JSON.stringify([provider.slotId, card.kind, card.id]), domain: card.kind,
+    title: card.title, titleLanguage: card.titleLanguage, year: card.year, overview: card.overview,
+    overviewLanguage: card.overviewLanguage, posterUrl: card.posterUrl,
+    providerIds: card.providerIds ?? {}, cardSlotId: provider.slotId, cardServerName: provider.serverName,
+    targetSlotId: provider.slotId, targetItemId: card.id, playable: false, metadataOnlyFallback: true,
+    playableSources: [], allSources: [{ ...provider, title: card.title, itemId: card.id }],
+  };
 }
 
 export function useDiscoverySeasons(entry: MergedCatalogEntry, read: ReturnType<typeof createLibraryHub>['discoveryEpisodes'], initial?: string) {
@@ -274,15 +290,25 @@ export function resumeAt(movie: LibraryMovie, settings?: SourceDisplaySettings) 
   return Math.max(0, movie.position - (settings?.resumeRewindSeconds ?? 0));
 }
 
+export type WorkTerm = import('@mediamanager/plugin-sdk').SourceVideoTerm & { kind: 'genre' | 'studio' };
+type ExtraSnapshot = import('@mediamanager/plugin-sdk').SourceVideoExtraPage & { key: string; failed?: boolean; busy?: boolean };
+
+export function useWorks(client: VideoClient, slotId: string, id: string, domain: 'movie' | 'series', term?: WorkTerm, restore?: ExtraSnapshot) {
+  const filter = useMemo(() => term ? { name: term.name, id: term.id, domain } : domain, [domain, term]);
+  return useExtra(client, slotId, id, term?.kind ?? 'filmography', true, filter, restore);
+}
+
 export function useExtra(client: VideoClient, slotId: string | undefined, id: string | undefined, kind: SourceVideoExtra,
-  enabled = true, filter?: SourceVideoFilter) {
+  enabled = true, filter?: SourceVideoFilter, restore?: ExtraSnapshot) {
   const key = JSON.stringify([slotId, id, kind, filter]);
-  const [snapshot, set] = useState<import('@mediamanager/plugin-sdk').SourceVideoExtraPage & { key: string; failed?: boolean; busy?: boolean }>();
+  const [snapshot, set] = useState<ExtraSnapshot>(restore);
+  const initial = useRef(restore);
   const [request, load] = useState({ offset: 0, attempt: 0, key });
   const sequence = useRef(0);
   useEffect(() => {
     const current = ++sequence.current;
-    if (!enabled || !id || !slotId) return;
+    if (!enabled || !id || !slotId || (!request.attempt && initial.current?.key === key)) return;
+    initial.current = undefined;
     const offset = request.key === key ? request.offset : 0;
     set(old => ({ ...(old?.key === key && offset ? old : { entries: [] }), key, next: null, busy: true, failed: false }));
     void client.videoExtras(slotId, id, kind, offset, filter).then(result => {
@@ -295,6 +321,7 @@ export function useExtra(client: VideoClient, slotId: string | undefined, id: st
   }, [client, slotId, id, kind, enabled, filter, key, request]);
   const state = snapshot?.key === key && enabled ? snapshot : undefined;
   return { entries: state?.entries ?? [], person: state?.person, total: state?.total,
+    snapshot: state && !state.busy && !state.failed ? state : undefined,
     failed: state?.failed, busy: state ? !!state.busy : !!(enabled && slotId && id), more: state?.next != null,
     load: () => load(old => ({ key, offset: state?.next ?? 0, attempt: old.attempt + 1 })) };
 }
