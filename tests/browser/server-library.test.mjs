@@ -3362,6 +3362,10 @@ test('restores a filtered home, browses the selected library and renews an expir
       return json(200, { User: { Id: user, Name: 'Ava' }, ServerId: 'film-server', AccessToken: 'login-' + ++login });
     }
     if (path.includes('/Images/')) imageRequests.push(url);
+    if (path === '/Items/' + movie + '/Images/Primary') {
+      return res.writeHead(200, { 'Content-Type': 'image/svg+xml' }).end(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="120"><rect width="80" height="120" fill="teal"/></svg>');
+    }
     if (path === '/Sessions/Logout') { ++logouts; return res.writeHead(204).end(); }
     if (expired || !req.headers.authorization?.includes('Token="login-' + login + '"')) return json(401, {});
     reads.push(url);
@@ -3386,7 +3390,7 @@ test('restores a filtered home, browses the selected library and renews an expir
         PremiereDate: '2025-01-21T00:00:00Z' }], TotalRecordCount: 1 });
     }
     if (path === '/Users/' + user + '/Items/' + movie) return json(200, { ...item, PartCount: 2,
-      Overview: 'The cinema on the hill overlooks the town. '.repeat(11),
+      ImageTags: { Primary: 'c'.repeat(32) }, Overview: 'The cinema on the hill overlooks the town. '.repeat(11),
       MediaStreams: [{ Type: 'Audio', Index: 3, DisplayTitle: 'French' }, { Type: 'Audio', Index: 6, DisplayTitle: 'English' }] });
     if (path.endsWith('/AdditionalParts')) return json(200, { Items: [] });
     if (path.endsWith('/Items/Resume')) return json(200, { Items: resumeItems, TotalRecordCount: resumeItems.length });
@@ -3725,13 +3729,26 @@ test('restores a filtered home, browses the selected library and renews an expir
     return x === y - edge && x > 0 && x <= 10 && button.offsetHeight - 2 * edge >= 34 &&
       style.backgroundClip === 'padding-box' && button.scrollWidth <= button.clientWidth;
   })));
-  const quickActions = sheet.locator('.detail-controls > .detail-action');
+  const quickActions = sheet.locator('.detail-controls .detail-action');
   assert.ok(await quickActions.count());
   assert.ok(await quickActions.evaluateAll(buttons => buttons.every(button => {
     const box = button.getBoundingClientRect();
     return button.title && button.getAttribute('aria-label') && button.offsetWidth >= 44 && button.offsetHeight >= 44 &&
       box.left >= 0 && box.right <= innerWidth;
   })));
+  for (const width of [640, 780, 899]) {
+    await page.setViewportSize({ width, height: 760 });
+    await sheet.locator('.detail-poster-frame').waitFor();
+    assert.ok(await sheet.evaluate(node => {
+      const poster = node.querySelector('.detail-poster-frame').getBoundingClientRect();
+      const start = node.querySelector('.detail-start').getBoundingClientRect();
+      const synopsis = node.querySelector('.detail-synopsis').getBoundingClientRect();
+      const icons = Array.from(node.querySelectorAll('.detail-icons > button'), button => button.getBoundingClientRect());
+      return start.left > poster.right && synopsis.top >= poster.bottom && Math.abs(synopsis.left - poster.left) <= 1 &&
+        icons.length > 0 && icons.every(box => box.top === icons[0].top && box.right <= synopsis.right + 1);
+    }), 'Poster, actions and full-width synopsis at ' + width);
+  }
+  await page.setViewportSize({ width: 360, height: 760 });
   assert.equal(await sheet.getByRole('button', { name: /Preferred audio|Preferred subtitle/ }).count(), 0);
   assert.ok(await sheet.locator('.edition-label').evaluateAll(nodes => nodes.length > 0 &&
     nodes.every(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)' && !node.closest('button'))));

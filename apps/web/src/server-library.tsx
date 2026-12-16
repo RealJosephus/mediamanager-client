@@ -1597,39 +1597,43 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
               <div className="detail-controls">
                 {action}
                 {playing && movie.overview && <h2 className="playing-synopsis-heading">{t('library:synopsis')}</h2>}
-                {!playing && openSyncPlay && (group
-                  ? <button className="secondary" disabled={busy || !!syncState?.pending || !!syncState?.awaiting}
-                    onClick={() => void run(async () => { await release.current?.(); }, () => sync.enqueue(movie))}>
-                    <Icon name="people" />{t('library:groupAdd', { name: movie.title })}</button>
-                  : <button className="secondary" disabled={busy} onClick={openSyncPlay}>{t('library:syncPlay')}</button>)}
-                {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
-                  <DevicePlayback key={'device:' + editionKey} source={activeSource} movie={movie} tracks={tracks}
-                    resume={resumeAt(movie, display)} server={home.sourceName(detailSlot)} disabled={busy} />}
-                {download && <button className="secondary detail-action" type="button" disabled={busy}
-                  aria-label={t('library:saveOffline')} title={t('library:saveOffline')} onClick={() => {
-                  const worker = source.current!;
-                  void navigator.storage?.persist?.().catch(() => undefined);
-                  setFailedDownloadSlot(undefined);
-                  setDownloadSlotId(download.slotId);
-                  void worker.call('startDownload', download).catch(() => {
-                    if (worker === source.current) setFailedDownloadSlot(download.slotId);
-                  });
-                }}><Icon name="download" size={20} /></button>}
-                {!playing && !movie.missing && movie.slotId && lists.available(movie.slotId) &&
-                  <button className="secondary detail-action" type="button" disabled={busy} onClick={() => lists.add(movie.slotId!, [movie.id], movie.title)}
-                    aria-label={t('catalog:addToPlaylist')} title={t('catalog:addToPlaylist')} aria-haspopup="dialog">
-                    <Icon name="plus" size={20} /></button>}
-                {movie.favorite !== undefined && <button className="secondary detail-action" type="button" aria-pressed={movie.favorite} disabled={busy}
-                  aria-label={t('library:favorite')} title={t('library:favorite')}
-                  onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>
-                  <Icon name={movie.favorite ? 'heart-filled' : 'heart'} size={20} /></button>}
-                {movie.slotId && !movie.missing && !playing && <button className="secondary detail-action" disabled={busy}
-                  aria-label={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} aria-pressed={!!movie.played}
-                  title={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} onClick={() => void run(async active => {
-                  await active.call('setPlayed', movie.slotId!, movie.id, !movie.played);
-                  return active.call('details', movie.id, movie.versionId, movie.slotId);
-                }, value => { setMovie(value); home.refresh(); })}>
-                  <Icon name="check" size={20} /></button>}
+                <div className="detail-quick">
+                  {!playing && openSyncPlay && (group
+                    ? <button className="secondary" disabled={busy || !!syncState?.pending || !!syncState?.awaiting}
+                      onClick={() => void run(async () => { await release.current?.(); }, () => sync.enqueue(movie))}>
+                      <Icon name="people" />{t('library:groupAdd', { name: movie.title })}</button>
+                    : <button className="secondary" disabled={busy} onClick={openSyncPlay}>{t('library:syncPlay')}</button>)}
+                  <div className="detail-icons">
+                    {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
+                      <DevicePlayback key={'device:' + editionKey} source={activeSource} movie={movie} tracks={tracks}
+                        resume={resumeAt(movie, display)} server={home.sourceName(detailSlot)} disabled={busy} />}
+                    {download && <button className="secondary detail-action" type="button" disabled={busy}
+                      aria-label={t('library:saveOffline')} title={t('library:saveOffline')} onClick={() => {
+                      const worker = source.current!;
+                      void navigator.storage?.persist?.().catch(() => undefined);
+                      setFailedDownloadSlot(undefined);
+                      setDownloadSlotId(download.slotId);
+                      void worker.call('startDownload', download).catch(() => {
+                        if (worker === source.current) setFailedDownloadSlot(download.slotId);
+                      });
+                    }}><Icon name="download" size={20} /></button>}
+                    {!playing && !movie.missing && movie.slotId && lists.available(movie.slotId) &&
+                      <button className="secondary detail-action" type="button" disabled={busy} onClick={() => lists.add(movie.slotId!, [movie.id], movie.title)}
+                        aria-label={t('catalog:addToPlaylist')} title={t('catalog:addToPlaylist')} aria-haspopup="dialog">
+                        <Icon name="plus" size={20} /></button>}
+                    {movie.favorite !== undefined && <button className="secondary detail-action" type="button" aria-pressed={movie.favorite} disabled={busy}
+                      aria-label={t('library:favorite')} title={t('library:favorite')}
+                      onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>
+                      <Icon name={movie.favorite ? 'heart-filled' : 'heart'} size={20} /></button>}
+                    {movie.slotId && !movie.missing && !playing && <button className="secondary detail-action" disabled={busy}
+                      aria-label={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} aria-pressed={!!movie.played}
+                      title={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} onClick={() => void run(async active => {
+                      await active.call('setPlayed', movie.slotId!, movie.id, !movie.played);
+                      return active.call('details', movie.id, movie.versionId, movie.slotId);
+                    }, value => { setMovie(value); home.refresh(); })}>
+                      <Icon name="check" size={20} /></button>}
+                  </div>
+                </div>
                 <div className="detail-options">
                   {playbackSource(movie)}
                   {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
