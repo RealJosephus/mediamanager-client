@@ -7,6 +7,9 @@ import { releaseInputs } from './release/vite-inputs.mjs';
 const [player] = await build({
   configFile: false, publicDir: false, envFile: false, logLevel: 'error',
   plugins: releaseInputs(), define: { 'process.env.NODE_ENV': '"production"' },
+  // The host can run Vite in development. Its isolated player always links
+  // production React, which does not provide the development JSX runtime.
+  oxc: { jsx: { development: false } },
   build: { write: false, target: 'es2022', minify: true, rolldownOptions: { platform: 'browser' }, lib: {
     entry: fileURLToPath(new URL('../apps/web/src/viewport-player.tsx', import.meta.url)),
     name: 'CorePlayer', formats: ['iife'], fileName: () => 'core-player.js',
@@ -25,7 +28,7 @@ for (const name of Object.keys(chunk.modules)) {
       /\/host-core\/osd\/[\w-]+\.mjs$/.test(id) ||
       /\/app-state\/src\/(playback-levels|back-stack|timeline)\.ts$/.test(id) ||
       /\/libmedia-custom\/src\/chapters\.ts$/.test(id) ||
-      /\/apps\/web\/src\/(viewport-player|core-player|player-rate|transport-gestures|timeline-scrubber|played-frames)\.tsx?$/.test(id)) continue;
+      /\/apps\/web\/src\/(viewport-player|playback-info|setting-switch|core-player|player-rate|transport-gestures|timeline-scrubber|played-frames)\.tsx?$/.test(id)) continue;
   throw Error('Unexpected dependency in the isolated player: ' + id);
 }
-export const sitePlayerSource = '((pluginLocale, pluginPlayerMessages) => {\n' + chunk.code + '\nreturn CorePlayer;\n})';
+export const sitePlayerSource = '((pluginLocale, pluginPlayerMessages, pluginNativeVideo) => {\n' + chunk.code + '\nreturn CorePlayer;\n})';

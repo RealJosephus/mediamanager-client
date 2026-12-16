@@ -60,6 +60,8 @@
 .workspace > .audio-options summary { cursor: pointer; }
 .workspace > .audio-options p { max-width: 46ch; }
 .workspace-surface { flex: 1 1 auto; min-height: 0; background: var(--mm-surface-1); }
+html:is([data-mm-site-video],[data-mm-menu]),
+html:is([data-mm-site-video],[data-mm-menu]) :is(.workspace, .workspace-surface) { background: transparent; }
 .workspace-surface[aria-busy=true] { box-shadow: inset 0 1px 0 var(--mm-ink); }
 .workspace section { padding: clamp(18px, 5vw, 56px) max(20px, (100% - 900px) / 2) 32px; border-top: 1px solid var(--mm-hairline); overflow-y: auto; }
 .workspace section form, .workspace-actions { flex-wrap: wrap; margin-block: 20px; }

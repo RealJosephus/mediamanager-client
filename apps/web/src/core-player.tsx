@@ -2,6 +2,7 @@ import { usePlaybackLevels, type LevelController } from '@mediamanager/app-state
 import { boostCycle, holdDelay, osdPaths, rateLabel, skipSeconds } from '@mediamanager/host-core/player-osd';
 import type { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { TimelineScrubber, seekTarget, type TimelineProps } from './timeline-scrubber';
 import { useTransportGestures } from './transport-gestures';
 import { PlayerRate, type RateMenuChange } from './player-rate';
@@ -95,7 +96,7 @@ function useTransportKeys({ embedded, state, settings, levels, mediaId, video, c
     const controls = toolbar.current, stage = controls?.closest('.stage, .native-stage');
     if (!controls || !stage || stage.closest('[inert], [hidden]') || document.hidden ||
       event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (stage.querySelector('.player-rate[open]')) return;
+    if (stage.querySelector('.player-rate[open], .playback-context')) return;
     if (embedded && event.key === 'Escape' && embedded.back()) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -250,6 +251,91 @@ function SkipButton({ label, forward, skip }: { label: string; forward?: boolean
   </button>;
 }
 
+// One context menu, scoped to this picture. The site may have a native
+// editor or its own context menu immediately outside the player.
+function PlaybackContext({ toolbar, commands, playLabel, fullLabel }: {
+  toolbar: React.RefObject<HTMLDivElement | null>; commands: CorePlayerProps; playLabel: string; fullLabel: string;
+}) {
+  const [point, setPoint] = useState<{ x: number; y: number; keyboard: boolean }>();
+  const menu = useRef<HTMLDivElement>(null);
+  const { t, levels, state, onFull, onToggle, immersive } = commands;
+  const current = usePlaybackLevels(levels);
+  const wake = useEffectEvent(() => commands.wake());
+  useEffect(() => {
+    const stage = toolbar.current?.closest<HTMLElement>('.stage,.native-stage');
+    if (!stage) return;
+    function show(event: MouseEvent) {
+      const target = event.composedPath()[0];
+      if (!stage || event.defaultPrevented || !(target instanceof Element) ||
+          target.closest('input,textarea,select,a,[contenteditable],.player-drawer,.cover,dialog,.player-diagnostics')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const box = stage.getBoundingClientRect();
+      const keyboard = !event.clientX && !event.clientY;
+      wake();
+      setPoint({ keyboard, x: keyboard ? box.width / 2 : event.clientX - box.left,
+        y: keyboard ? box.height / 2 : event.clientY - box.top });
+    }
+    stage.addEventListener('contextmenu', show, true);
+    return () => stage.removeEventListener('contextmenu', show, true);
+  }, [toolbar]);
+  useLayoutEffect(() => {
+    const node = menu.current;
+    const stage = node?.parentElement;
+    if (!point || !node || !stage) return;
+    const x = point.x, y = point.y;
+    const maxX = stage.clientWidth - node.offsetWidth - 6, maxY = stage.clientHeight - node.offsetHeight - 6;
+    node.style.left = Math.max(6, Math.min(maxX, x + 3 <= maxX ? x + 3 : x - node.offsetWidth - 3)) + 'px';
+    node.style.top = Math.max(6, Math.min(maxY, y + 3 <= maxY ? y + 3 : y - node.offsetHeight - 3)) + 'px';
+    const previous = (node.getRootNode() as ShadowRoot | Document).activeElement;
+    const buttons = [...node.querySelectorAll('button:enabled')];
+    (point.keyboard ? buttons[0] : node)?.focus({ preventScroll: true });
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    const close = () => setPoint(undefined);
+    window.addEventListener('keydown', e => {
+      const i = buttons.indexOf((node.getRootNode() as ShadowRoot | Document).activeElement as HTMLButtonElement);
+      if (e.key === 'Escape' || e.key === 'Tab') {
+        close();
+        if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+      } else if (['Home', 'End', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+        const index = e.key === 'Home' ? 0 : e.key === 'End' || e.key === 'ArrowUp' && i < 0 ? buttons.length - 1
+          : (i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+        buttons[index]?.focus({ preventScroll: true });
+      } else return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, options);
+    window.addEventListener('pointerdown', e => {
+      if (e.composedPath().includes(node)) return;
+      if (e.button === 0 && e.composedPath().includes(stage)) { e.stopImmediatePropagation(); e.preventDefault(); }
+      close();
+    }, options);
+    window.addEventListener('resize', close, options);
+    window.addEventListener('blur', close, options);
+    window.addEventListener('scroll', e => { if (e.target !== node) close(); }, options);
+    return () => controller.abort();
+  }, [point]);
+  const stage = toolbar.current?.closest<HTMLElement>('.stage,.native-stage');
+  if (!stage || !point) return null;
+  const item = (name: keyof typeof osdPaths, label: string, run: () => void, key?: string) =>
+    <button type="button" role="menuitem" tabIndex={-1} onClick={() => { setPoint(undefined); run(); }}>
+      <Icon name={name} size={17} /><span>{label}</span>{key && <kbd aria-hidden="true">{key}</kbd>}
+    </button>;
+  return createPortal(<div className="playback-context" role="menu" aria-label={t('player:playbackSettings')}
+    ref={menu} tabIndex={-1} onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+    {item(state.paused || state.ended ? 'play' : 'pause', playLabel, onToggle, 'K')}
+    {levels && current.muted !== undefined && item(current.muted ? 'volume' : 'mute',
+      t(current.muted ? 'player:unmute' : 'player:mute'), () => void levels.toggleMute(), 'M')}
+    {levels && current.rate !== undefined && !commands.liveLabel && item('speed', t('player:playbackSpeed'),
+      () => toolbar.current?.querySelector<HTMLButtonElement>('.choice-trigger')?.click(), rateLabel(current.rate))}
+    <hr />
+    {item('info', t('player:statistics'), () => stage.dispatchEvent(new CustomEvent('player-action', { detail: 'i', cancelable: true })), 'I')}
+    {commands.onPip && item('pip', t('player:pictureInPicture'), commands.onPip)}
+    {item(immersive ? 'shrink' : 'expand', fullLabel, onFull, 'F')}
+  </div>, stage);
+}
+
 /** All media backends drive this tree. Adapters supply capabilities and contextual panels. */
 export function CorePlayer(props: CorePlayerProps) {
   const { state, immersive, onFull } = props;
@@ -282,6 +368,7 @@ export function CorePlayer(props: CorePlayerProps) {
   const backLabel = t('player:backSeconds', { value: skipSeconds });
   const forwardLabel = t('player:forwardSeconds', { value: skipSeconds });
   return <>
+    {!locked && <PlaybackContext toolbar={toolbar} commands={commands} playLabel={playLabel} fullLabel={fullLabel} />}
     {pictureLight < 100 && <div className="picture-dimmer" aria-hidden="true" style={{ opacity: (100 - pictureLight) * .0085 }} />}
     {level && <div className="gesture-level" data-kind={level.kind} data-active={level.active || undefined}
       role="meter" aria-valuenow={level.value} aria-hidden={!level.active}

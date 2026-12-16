@@ -542,48 +542,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 .schema-number label { flex: 1; min-width: 0; }
 .schema-number input { font-variant-numeric: tabular-nums; min-height: var(--tap-target); width: 100%; }
 .schema-number button.secondary { display: grid; padding: 0; place-items: center; min-width: var(--tap-target); min-height: var(--tap-target); }
-.setting-switch { width: 100%; min-height: var(--control-height); padding: 0; text-align: start; }
-.setting-switch small { display: block; color: var(--mm-ink-secondary); }
-/* The whole label is clickable. Keyboard and controller focus belongs to the switch. */
-button.setting-switch:is(:focus-visible, [data-gamepad] :focus) { outline: none; }
-.setting-switch:is(:focus-visible, [data-gamepad] :focus) > .switch-track {
-  outline: 2px solid var(--mm-focus-ring); outline-offset: 2px;
-}
-.switch-track {
-  --switch-width: 38px;
-  --switch-height: 22px;
-  --switch-travel: calc(var(--switch-width) - var(--switch-height));
-  display: flex;
-  align-items: center;
-  flex: none;
-  width: var(--switch-width);
-  height: var(--switch-height);
-  padding: 2px;
-  border: 1px solid color-mix(in srgb, var(--mm-ink) 22%, var(--mm-hairline));
-  border-radius: var(--mm-radius-full);
-  background: var(--mm-surface-3);
-  transition: background-color var(--mm-motion-press), border-color var(--mm-motion-press);
-}
-.switch-track::before {
-  content: '';
-  height: calc(var(--switch-height) - 6px);
-  aspect-ratio: 1;
-  background: var(--mm-ink-secondary);
-  border-radius: 50%;
-  box-shadow: 0 1px 2px rgb(0 0 0 / .28);
-  transition: transform var(--mm-motion-press), background-color var(--mm-motion-press);
-}
-@media (hover: hover) {
-  [role=switch]:enabled:hover .switch-track { border-color: var(--mm-ink-secondary); }
-}
-[role=switch][aria-checked=true] .switch-track {
-  background: var(--mm-ink);
-  border-color: var(--mm-ink);
-}
-[role=switch][aria-checked=true] .switch-track::before {
-  transform: translateX(var(--switch-travel));
-  background: var(--mm-canvas);
-}
+
 :is([data-theme="light"], [data-polarity="light"]) .switch-track {
   background: color-mix(in srgb, var(--mm-ink) 16%, var(--mm-surface-2));
   border-color: color-mix(in srgb, var(--mm-ink) 18%, transparent);

@@ -1,4 +1,4 @@
-html[data-mm-skin] :is(#masthead-container, #secondary #related, ytm-mobile-topbar-renderer, ytm-app-promo-small-renderer,
+html[data-mm-theater-page] :is(#masthead-container, #secondary #related, ytm-mobile-topbar-renderer, ytm-app-promo-small-renderer,
   ytm-promoted-video-renderer .open-app) { display: none !important; }
 [data-mm-player] :is(.ytp-chrome-bottom, .ytp-chrome-top, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-large-play-button,
   .ytp-settings-menu, .ytp-bezel, .ytp-pause-overlay-container, .player-controls-content, .player-controls-middle) {

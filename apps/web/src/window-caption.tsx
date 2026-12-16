@@ -1,24 +1,43 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useState } from 'react';
+import { useMessages } from '@mediamanager/i18n/react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Icon } from './icon';
+import './window-caption.css';
 
 interface Caption {
-  minimize: string;
-  maximize: string;
-  restore: string;
-  close: string;
+  platform: 'windows' | 'macos' | 'linux';
   maximized: boolean;
 }
 
-export function hasWindowCaption() {
-  return '__TAURI_INTERNALS__' in window && navigator.userAgent.includes('Windows');
+const root = document.documentElement;
+const watch = (notify: () => void) => {
+  window.addEventListener('caption-change', notify);
+  return () => window.removeEventListener('caption-change', notify);
+};
+export function useWindowCaption() {
+  return useSyncExternalStore(watch, () => root.hasAttribute('data-window-caption'));
 }
 
-// Only the trusted desktop webview has access to window commands. Wry
-// dispatches native non-client gestures for the blank parts of the strip.
+function command(action: string, bounds?: number[]) {
+  void invoke('window_caption', { action, bounds }).catch(() => {});
+}
+
+function drag(event: MouseEvent) {
+  const target = event.target;
+  if (event.defaultPrevented || event.button || !(target instanceof Element) ||
+    !target.closest('.browser-tab-bar,.mm-topbar,.player-strip,.space-bar:not(.browser-tab-bar + .space-bar)') ||
+    target.closest('button,input,textarea,select,a,[role=button],[role=tab],.mm-brand-capsule,[contenteditable]') ||
+    document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  command(event.detail === 2 ? 'maximize' : 'drag');
+}
+
 export function WindowCaption() {
+  const t = useMessages();
   const [caption, setCaption] = useState<Caption>();
+  const maximize = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!hasWindowCaption()) return;
+    if (!('__TAURI_INTERNALS__' in window) || new URLSearchParams(location.search).has('mobile')) return;
     let live = true;
     const update = () => {
       void invoke<boolean>('window_caption', { action: 'state' }).then(maximized => {
@@ -27,26 +46,60 @@ export function WindowCaption() {
     };
     void invoke<Caption | null>('window_caption', { action: 'attach' }).then(value => {
       if (!live || !value) return;
-      setCaption(value);
+      const platform = value.platform ?? 'windows';
+      setCaption({ ...value, platform });
+      root.setAttribute('data-window-caption', platform);
+      window.dispatchEvent(new Event('caption-change'));
       window.addEventListener('resize', update);
+      if (platform !== 'windows') document.addEventListener('mousedown', drag);
     }).catch(() => {});
     return () => {
       live = false;
+      root.removeAttribute('data-window-caption');
       window.removeEventListener('resize', update);
-      void invoke('window_caption', { action: 'detach' }).catch(() => {});
+      document.removeEventListener('mousedown', drag);
+      command('detach');
     };
   }, []);
+  const windows = caption?.platform === 'windows';
+  useEffect(() => {
+    const button = maximize.current;
+    if (!button || !windows) return;
+    const measure = () => {
+      const r = button.getBoundingClientRect();
+      command('layout', !r.width || document.querySelector('dialog[open]') ? undefined :
+        [r.left, r.top, r.right, r.bottom].map(v => Math.round(v * devicePixelRatio)));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(button);
+    observer.observe(root);
+    window.addEventListener('resize', measure);
+    document.addEventListener('toggle', measure, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+      document.removeEventListener('toggle', measure, true);
+      command('layout');
+    };
+  }, [windows]);
   if (!caption) return null;
-  const control = (action: 'minimize' | 'maximize' | 'close', d: string) => {
-    const label = action === 'maximize' && caption.maximized ? caption.restore : caption[action];
+  const control = (action: 'minimize' | 'maximize' | 'close') => {
+    const name = action === 'maximize' && caption.maximized ? 'restore' : action;
+    const label = t(name === 'restore' ? 'common:restoreWindow' : name === 'maximize' ? 'common:maximize' :
+      name === 'minimize' ? 'common:minimize' : 'common:close');
+    const snap = windows && action === 'maximize';
     return <button type="button" className={'caption-' + action} aria-label={label} title={label}
-      onClick={() => void invoke('window_caption', { action }).catch(() => {})}>
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true"><path d={d} /></svg>
+      ref={action === 'maximize' ? maximize : undefined}
+      onPointerEnter={snap ? () => command('hover') : undefined}
+      onPointerLeave={snap ? () => command('leave') : undefined}
+      onClick={() => command(action)}>
+      <Icon name={name === 'minimize' ? 'minus' : name} size={18} />
     </button>;
   };
   return <div className="window-caption" dir="ltr">
-    {control('minimize', 'M1 6.5h10')}
-    {control('maximize', caption.maximized ? 'M3.5 3V1.5h7v7H9M1.5 3.5h7v7h-7z' : 'M1.5 1.5h9v9h-9z')}
-    {control('close', 'M1.5 1.5l9 9m0-9-9 9')}
+    {caption.platform === 'macos' && control('close')}
+    {control('minimize')}
+    {control('maximize')}
+    {caption.platform !== 'macos' && control('close')}
   </div>;
 }

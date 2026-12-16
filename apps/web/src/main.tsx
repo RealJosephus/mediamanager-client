@@ -480,6 +480,20 @@ void applyLocaleEnvironment({});
 
 const root = createRoot(document.getElementById('root')!);
 const native = '__TAURI_INTERNALS__' in window && new URLSearchParams(location.search).has('native');
+// This document is application UI. Browsing content lives in separate
+// WebViews. Let custom handlers run first and keep native text operations.
+function shellContextMenu(event: MouseEvent) {
+  if (event.defaultPrevented) return;
+  const target = event.composedPath()[0];
+  if (target instanceof Element && target.closest('input, textarea, [contenteditable]:not([contenteditable=false])')) return;
+  const selection = document.getSelection();
+  if (target instanceof Node && selection && !selection.isCollapsed && selection.containsNode(target, true)) return;
+  event.preventDefault();
+}
+if (native) {
+  document.addEventListener('contextmenu', shellContextMenu);
+  if (import.meta.hot) import.meta.hot.dispose(() => document.removeEventListener('contextmenu', shellContextMenu));
+}
 const disconnectBack = connectBackNavigation(native);
 const disconnectGamepad = connectGamepadNavigation();
 const mobile = native && new URLSearchParams(location.search).has('mobile');
@@ -489,7 +503,8 @@ const disconnectAppearance = connectWindowAppearance(mobile ? async args => {
 } : undefined);
 if (import.meta.hot) import.meta.hot.dispose(() => { disconnectBack(); disconnectGamepad(); disconnectAppearance(); });
 if (native) {
-  void import('./native-player').then(({ NativePlayerApp }) => root.render(<DevicePreferences><NativePlayerApp /></DevicePreferences>));
+  void Promise.all([import('./native-player'), import('./window-caption')]).then(([{ NativePlayerApp }, { WindowCaption }]) =>
+    root.render(<DevicePreferences><NativePlayerApp /><WindowCaption /></DevicePreferences>));
 } else {
   root.render(<DevicePreferences><PlayerApp /></DevicePreferences>);
 }

@@ -85,7 +85,8 @@ export default defineConfig({
       // These bundles are built outside Vite's normal module graph. Refresh
       // their digests and the isolated player together on a development edit.
       const inputs = ['../../packages/plugins', '../../packages/host-core/osd', 'src/viewport-player.tsx',
-        'src/core-player.tsx', 'src/transport-gestures.ts', 'src/timeline-scrubber.tsx', 'src/player-rate.tsx']
+        'src/core-player.tsx', 'src/playback-info.tsx', 'src/setting-switch.tsx',
+        'src/transport-gestures.ts', 'src/timeline-scrubber.tsx', 'src/player-rate.tsx']
         .map(path => join(server.config.root, path).replaceAll('\\', '/'));
       server.watcher.add(inputs);
       let restart: ReturnType<typeof setTimeout> | undefined;

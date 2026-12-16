@@ -1,0 +1,39 @@
+/* One native title area for the lifetime of the app, including while views load. */
+html[data-window-caption] { --caption-width: 44px; --caption-reserve: calc(3 * var(--caption-width) + 12px); }
+.window-caption, .window-caption * { -webkit-app-region: no-drag; app-region: no-drag; }
+.window-caption {
+  position: fixed; top: 0; right: 0; height: var(--mm-bar-top, 48px); z-index: 98;
+  display: flex; align-items: center;
+}
+.window-caption::before { content: ''; position: absolute; height: 18px; left: 0; border-left: 1px solid var(--mm-hairline); }
+.window-caption button {
+  display: grid; place-items: center; width: var(--caption-width); height: 100%; padding: 0;
+  border: none; border-radius: 0; color: var(--mm-ink-secondary); background: transparent; outline-offset: -3px;
+}
+.window-caption button svg { pointer-events: none; }
+.window-caption button:hover:enabled { color: var(--mm-ink); background: var(--mm-surface-3); }
+.window-caption .caption-close:hover:enabled { color: white; background: #c42b1c; }
+.window-caption button:active:enabled { opacity: .76; }
+html[data-window-caption=macos] .window-caption { left: 0; right: auto; }
+html[data-window-caption=macos] .window-caption::before { left: auto; right: 0; }
+#root:has(.workspace[data-page-fullscreen]:not([hidden]), .native-stage:is([data-immersive],.inactive), .stage[data-immersive]) .window-caption {
+  display: none;
+}
+html[data-window-caption] :is(.native-library,.native-stage[data-empty]) .mm-topbar,
+html[data-window-caption] .workspace:not(:has(.browser-tab-bar)) > .space-bar,
+html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip {
+  padding-right: var(--caption-reserve); -webkit-app-region: drag; app-region: drag;
+}
+html[data-window-caption] :is(.mm-topbar,.space-bar,.player-strip) :is(button,input,a,select,[role=button],.mm-brand-capsule) {
+  -webkit-app-region: no-drag; app-region: no-drag;
+}
+html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip { padding-right: calc(var(--caption-reserve) + 10px); }
+html[data-window-caption=macos] #root :is(.workspace .browser-tab-bar, .workspace:not(:has(.browser-tab-bar)) > .space-bar,
+  .native-library .mm-topbar, .native-stage[data-empty] .mm-topbar, .native-stage:not([data-immersive]) > .player-strip) {
+  padding-left: var(--caption-reserve); padding-right: var(--shell-inset, 12px);
+}
+@media (max-width: 639px) {
+  html[data-window-caption] { --caption-width: 34px; }
+  html[data-window-caption] .mm-topbar .mm-pill-btn span { display: none; }
+  html[data-window-caption] .mm-topbar .mm-brand-capsule { max-width: calc(100vw - var(--caption-reserve) - 100px); }
+}

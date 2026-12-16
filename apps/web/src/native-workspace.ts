@@ -8,7 +8,8 @@ import { viewportMedia, type PagePresentation } from './viewport-media';
 import { createWebEngine, type WebPresentation } from '@mediamanager/host-core/web-engine';
 import type { ScriptServices } from '@mediamanager/host-core/web-scripts';
 import { scriptHttp } from './native-script-http';
-import type { ScopedStorage, SourceFetch, WebDataRemoval, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
+import type { ScopedStorage, SourceFetch, WebDataRemoval, WebViewportMatchRule, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
+import type { ViewportPolicy } from '@mediamanager/host-core/web-viewport';
 import type { LibraryHost } from './library-host-port';
 import { openPluginWorker } from './library-source';
 import { nativeWebStage } from './native-stage';
@@ -107,7 +108,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
   if (!entries.length) return;
   const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; privateWindow?: boolean; privateWindows?: boolean;
     pageTools?: PageTool[]; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean; webExtensions?: boolean; webHeadset?: boolean; webDepth?: boolean;
-    hardwareAcceleration?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
+    hardwareAcceleration?: boolean; inlineVideo?: boolean; menuClip?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
     fetchSource: (base: string, pluginId: string): SourceFetch => async input => {
@@ -132,6 +133,29 @@ export async function nativeWorkspaces(host: LibraryHost) {
   }
   const browser = () => list().find(item => item.enabled &&
     item.manifest.requiredHostCapabilities?.includes('webEngine') && !item.manifest.webMatches)?.id;
+  // The built-in browser shares only the packaged player adapters. Do not
+  // activate a site workspace, its browsing scripts or its authentication probe.
+  async function browserPlayer(locale: string) {
+    const rules: WebViewportMatchRule[] = [];
+    const assets = new Map<string, () => Promise<string>>();
+    for (const id of ['source-bilibili', 'source-youtube']) {
+      const source = list().find(record => record.id === id);
+      const reader = entries.find(record => (record.manifest as { id: string }).id === id)?.readTextAsset;
+      if (!source || !reader) continue;
+      for (const rule of source.manifest.webMatches ?? []) {
+        if (!rule.playerAdapter || !rule.mediaHosts) continue;
+        const path = (name: string) => {
+          const key = id + '/' + name;
+          assets.set(key, () => reader(name));
+          return key;
+        };
+        const playerAdapter = path(rule.playerAdapter);
+        rules.push({ ...rule, playerAdapter, jsAssets: [playerAdapter], cssAssets: rule.cssAssets?.map(path) });
+      }
+    }
+    if (rules.length) return (await import('@mediamanager/host-core/web-viewport')).compileViewportPolicy(
+      rules, name => assets.get(name)!(), undefined, locale, __MM_SITE_PLAYER__, true);
+  }
   return {
     list, browser,
     privateWindow: capabilities?.privateWindow === true,
@@ -151,10 +175,12 @@ export async function nativeWorkspaces(host: LibraryHost) {
       const stage = capabilities && item.manifest.requiredHostCapabilities?.includes('webEngine')
         ? nativeWebStage(pluginId + '::default') : undefined;
       let activation: typeof registry | undefined, session: WorkspaceSession | undefined;
+        let playback: ((tabId?: string, resume?: boolean) => Promise<void>) | undefined;
       let shaders: ReturnType<typeof openPluginWorker> | undefined;
       async function shutdown() {
         shaders?.close();
         signal.removeEventListener('abort', abort);
+        await playback?.();
         try { await activation?.disposeAll(); }
         finally { await stage?.close(); }
       }
@@ -167,12 +193,17 @@ export async function nativeWorkspaces(host: LibraryHost) {
         const locale = resolvedUiLocale();
         const viewportPolicy = item.manifest.webMatches && await (await import('@mediamanager/host-core/web-viewport'))
           .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name),
-            item.manifest.authProbe, locale, __MM_SITE_PLAYER__);
+            item.manifest.authProbe, locale, __MM_SITE_PLAYER__, capabilities?.inlineVideo);
+        const browserPolicy: ViewportPolicy | undefined = stage && capabilities?.inlineVideo && pluginId === browser()
+          ? await browserPlayer(locale).catch(() => undefined) : undefined;
+        const nativePlayback = (viewportPolicy ?? browserPolicy)?.playback;
+        if (stage && nativePlayback) playback = (await import('./viewport-playback')).viewportPlayback(stage, nativePlayback);
         const video = stage && capabilities?.documentScripts && (await import('./viewport-frames')).viewportFrames(stage.exchange, signal, capabilities.webHeadset);
         signal.throwIfAborted();
         const media = stage && video ? viewportMedia(stage.exchange) : undefined;
         const engine = stage && capabilities && await createWebEngine({
-          frames: video && media ? { ...video.frames, initialization: media.initialization + '\n' + video.frames.initialization } : undefined,
+          frames: video && media ? { ...video.frames, initialization: [media.initialization, video.frames.initialization,
+            browserPolicy?.initialization].filter(Boolean).join('\n') } : undefined,
           viewportPolicy,
           onFullscreen: media?.native,
           defaultContentMode: Math.min(screen.width, screen.height) < 600 ? 'mobile' : 'desktop',
@@ -204,8 +235,10 @@ export async function nativeWorkspaces(host: LibraryHost) {
         session = await activation.openWorkspace(pluginId, initialMedia ? { initialMedia } : {});
         signal.throwIfAborted();
         let visible: string | undefined;
+        let clipped: string | undefined;
         return {
           session,
+          liveMenus: !!stage && pluginId === browser() && capabilities?.menuClip === true,
           newPrivateWindow: stage && capabilities?.privateWindows && pluginId === browser() ?
             () => stage.request<void>({ operation: 'privateWindow' }) : undefined,
           pageTools: pluginId === browser() ? capabilities?.pageTools : undefined,
@@ -217,17 +250,34 @@ export async function nativeWorkspaces(host: LibraryHost) {
             do {
               await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
               signal.throwIfAborted();
-            } while (visible !== tabId && performance.now() < end);
-            if (visible !== tabId) throw Error('Page changed');
+            } while ((clipped || visible !== tabId) && performance.now() < end);
+            if (clipped || visible !== tabId) throw Error('Page changed');
             return stage.request<{ png?: string }>({ operation: 'pageTool', tool, tabId, url });
           },
           async present(next: WebPresentation) {
             if (!engine) return;
+            if (stage && next.menuClip && visible && visible === next.tabId) {
+              try {
+                await stage.request({ operation: 'menuClip', tabId: visible, clip: next.menuClip });
+                clipped = visible;
+                if (!signal.aborted) document.documentElement.setAttribute('data-mm-menu', '');
+                return;
+              } catch { /* Use the ordinary covered view if native composition is unavailable. */ }
+            }
+            if (clipped) {
+              document.documentElement.removeAttribute('data-mm-menu');
+              await stage?.request({ operation: 'menuClip', tabId: clipped, clip: null }).catch(() => {});
+              clipped = undefined;
+            }
+            if (next.occluded || visible !== next.tabId) await playback?.(undefined, !next.pauseMedia && visible === next.tabId);
             visible = undefined;
             const update = () => engine.present(next.tabId, next.bounds, next.occluded);
             if (media) await media.present(next, update);
             else await update();
-            if (!next.occluded) visible = next.tabId;
+            if (!next.occluded && !signal.aborted) {
+              visible = next.tabId;
+              await playback?.(visible);
+            }
           },
           pageState: media?.inspect,
           async pageBack(state: PagePresentation) {
@@ -301,6 +351,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
             await Promise.all([state.clear(), state.direction(undefined)]);
           },
           async close() {
+            await playback?.();
             try { await session?.dispose(); }
             finally { await shutdown(); }
           },

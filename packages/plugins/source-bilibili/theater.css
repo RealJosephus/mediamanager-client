@@ -1,5 +1,7 @@
-html:is([data-mm-theater-page], [data-mm-skin]) :is(#biliMainHeader, .bili-header, .open-app, .open-app-banner,
-  .right-container .recommend-list-v1, .bpx-player-container .bpx-player-sending-area) { display: none !important; }
+/* The boot placeholder is a sibling beneath the transparent video plane. */
+html[data-mm-inline] #bilibili-player-placeholder-top { background: transparent !important; }
+html[data-mm-theater-page] :is(#biliMainHeader, .bili-header, .open-app, .open-app-banner,
+  .right-container .recommend-list-v1) { display: none !important; }
 html[data-mm-theater-page] [data-mm-theater] :is(.bpx-player-video-area, .bpx-player-primary-area, .bpx-player-video-wrap),
 [data-mm-player]:fullscreen :is(.bpx-player-video-area, .bpx-player-primary-area, .bpx-player-video-wrap) {
   height: 100% !important;
@@ -7,13 +9,16 @@ html[data-mm-theater-page] [data-mm-theater] :is(.bpx-player-video-area, .bpx-pl
 }
 [data-mm-player] :is(.bpx-player-control-wrap, .bpx-player-top-wrap, .bpx-player-control-mask,
   .bpx-player-state-play, .bpx-player-state-pause,
-  .bilibili-player-video-control-wrap, .m-player-controls, .m-player-top, .bpx-player-sending-area) {
+  .bilibili-player-video-control-wrap, .m-player-controls, .m-player-top) {
   opacity: 0 !important;
   pointer-events: none !important;
   visibility: hidden !important;
 }
 [data-mm-player][data-mm-controls-visible] :is(.bpx-player-subtitle-wrap, .bilibili-player-video-subtitle) {
   bottom: var(--mm-controls-height) !important;
+}
+[data-mm-player][data-mm-controls-visible] .bpx-player-toast-wrap {
+  bottom: max(60px, calc(var(--mm-controls-height) + 10px)) !important;
 }
 [data-mm-player] .text-subtitle-overlay { padding-bottom: 4% !important; }
 [data-mm-player][data-mm-controls-visible] .text-subtitle-overlay { padding-bottom: var(--mm-controls-height) !important; }

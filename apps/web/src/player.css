@@ -413,6 +413,12 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
     calc(var(--safe-bottom) + 112px) calc(var(--safe-left) + var(--strip-gap));
 }
 .native-header { align-self: stretch; display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; }
+.native-stage:is([aria-busy=true],[data-empty]) { background: var(--mm-canvas); color: var(--mm-ink); }
+.native-stage[data-empty] { padding: 0 0 var(--safe-bottom); overflow-y: auto; }
+.native-stage[data-empty] .empty { margin: auto; padding: 24px; }
+.native-stage[data-empty] .native-header { padding: var(--safe-top) var(--shell-inset, 16px) 0; }
+.native-stage[data-empty] .native-header .mm-brand-capsule button { margin: 0; }
+.native-stage[data-empty] .native-header .mm-pill-btn { width: auto; padding-inline: 12px; }
 .native-header:has(.brand) { flex-wrap: wrap; }
 @media (max-width: 1023px) {
   .native-header:has(.brand) > .brand { width: 32px; }

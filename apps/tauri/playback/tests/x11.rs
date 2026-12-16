@@ -267,6 +267,7 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
                 page: "https://media.example/watch/?private=1#fragment".parse()?,
                 user_agent: "Engine/1.0 (Platform, Browser)".into(),
                 language: Some("en-US,fr;q=0.9".into()),
+                video: Some(format!("{url}/site-high.mp4").parse()?),
             }),
             ..Default::default()
         },
@@ -275,10 +276,6 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
         assert!(player.take_error().is_none());
         player.status().track_revision != 0
     });
-    player.select_library_video(
-        player.status().track_revision,
-        &format!("{url}/site-high.mp4"),
-    )?;
     until("the page video did not render", || {
         surface.matches(160, 90, [0, 255, 255])
     });

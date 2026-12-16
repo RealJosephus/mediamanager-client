@@ -75,6 +75,8 @@ export function boostCycle(rate) {
 
 // Shared by the client and the isolated site players. Cut-outs use even-odd fill.
 export const osdPaths = {
+  info: 'M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20Zm0 2a8 8 0 1 0 0 16 8 8 0 1 0 0-16Zm-1 6h2v7h-2zm0-4h2v2h-2z',
+  speed: 'M2 14a10 10 0 1 1 20 0c0 2.2-.7 4.1-1.8 5.8H3.8A10 10 0 0 1 2 14Zm2 0c0 1.4.36 2.6.96 3.8h14.08A8 8 0 1 0 4 14Zm7.1-1.7L17 9l-3.3 5.9a2 2 0 1 1-2.6-2.6Z',
   next: 'M6 4.5a1 1 0 0 1 1.6-.8l10 7.5a1 1 0 0 1 0 1.6l-10 7.5A1 1 0 0 1 6 19.5ZM19 4h2.5v16H19Z',
   sun: 'M17.5 12a5.5 5.5 0 1 1-11 0 5.5 5.5 0 1 1 11 0ZM11 1h2v3h-2ZM11 20h2v3h-2ZM1 11h3v2H1ZM20 11h3v2h-3ZM3.5 5 5 3.5l2 2L5.5 7ZM17 18.5l1.5-1.5 2 2-1.5 1.5ZM3.5 19l2-2L7 18.5l-2 2ZM17 5.5l2-2L20.5 5l-2 2Z',
   play: 'M6 4.5a1.4 1.4 0 0 1 2.1-1.2l12.2 7.5a1.4 1.4 0 0 1 0 2.4L8.1 20.7A1.4 1.4 0 0 1 6 19.5Z',

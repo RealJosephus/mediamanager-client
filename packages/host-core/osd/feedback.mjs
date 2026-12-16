@@ -1,6 +1,83 @@
 import { transportStyles } from './transport-style.mjs';
 
 export const feedbackStyles = transportStyles + `
+.playback-context {
+  position: absolute; z-index: 20; pointer-events: auto; cursor: default; outline: none;
+  width: min(226px, calc(100% - 12px)); max-height: calc(100% - 12px); overflow: auto; overscroll-behavior: contain;
+  padding: 5px; background: #19191cf7; color: #f5f5f7; border: 1px solid #ffffff24; border-radius: 12px;
+  box-shadow: 0 9px 30px #0005, 0 2px 6px #0003; font: 500 14px/1.35 system-ui,sans-serif;
+}
+.playback-context button {
+  display: flex; align-items: center; justify-content: flex-start; gap: 10px; padding: 6px 10px;
+  width: 100%; min-height: 34px; border: 0; border-radius: 7px; color: inherit; background: transparent;
+  text-align: start; font: inherit; cursor: pointer;
+}
+.playback-context button svg { width: 17px; height: 17px; flex: none; }
+.playback-context button kbd { font: 12px system-ui; margin-inline-start: auto; opacity: .68; }
+.playback-context hr { border: 0; height: 1px; background: #ffffff1a; margin: 4px 6px; }
+.playback-context button:enabled:is(:hover, :focus-visible) { background: #ffffff17; color: white; outline: none; }
+.stage > .player-diagnostics, .native-stage > .player-diagnostics {
+  position: absolute; z-index: 5; top: max(66px,calc(var(--safe-top,0px) + 60px));
+  inset-inline-start: max(12px,var(--safe-left)); padding: 10px 14px; font: 12px/1.4 system-ui;
+  font-variant-numeric: tabular-nums; color: var(--mm-ink); background: color-mix(in srgb, var(--mm-surface-modal) 92%, transparent);
+  border: 1px solid var(--mm-hairline); border-radius: 12px;
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  max-width: min(95%,30rem); max-height: calc(100% - 72px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+:is(.stage, .native-stage):not([data-short-picture]):has(.osd-brand img[data-logo-shape="square"]) > .player-diagnostics {
+  top: max(98px, calc(var(--safe-top, 0px) + 92px));
+  max-height: calc(100% - 104px);
+}
+:is(.stage, .native-stage):not([data-short-picture]):has(.osd-brand img[data-logo-shape="tall"]) > .player-diagnostics {
+  top: max(138px, calc(var(--safe-top, 0px) + 132px));
+  max-height: calc(100% - 144px);
+}
+.player-diagnostics dl { display: grid; gap: 3px; margin: 0; }
+.player-diagnostics dl div { display: flex; justify-content: space-between; gap: 14px; overflow-wrap: anywhere; }
+.player-diagnostics dt { color: var(--mm-ink-secondary); }
+.player-diagnostics dd { margin: 0; text-align: end; }
+.setting-switch { width: 100%; min-height: var(--control-height); padding: 0; text-align: start; }
+.setting-switch small { display: block; color: var(--mm-ink-secondary); }
+/* The whole label is clickable. Keyboard and controller focus belongs to the switch. */
+button.setting-switch:is(:focus-visible, [data-gamepad] :focus) { outline: none; }
+.setting-switch:is(:focus-visible, [data-gamepad] :focus) > .switch-track {
+  outline: 2px solid var(--mm-focus-ring); outline-offset: 2px;
+}
+.switch-track {
+  --switch-width: 38px;
+  --switch-height: 22px;
+  --switch-travel: calc(var(--switch-width) - var(--switch-height));
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: var(--switch-width);
+  height: var(--switch-height);
+  padding: 2px;
+  border: 1px solid color-mix(in srgb, var(--mm-ink) 22%, var(--mm-hairline));
+  border-radius: var(--mm-radius-full);
+  background: var(--mm-surface-3);
+  transition: background-color var(--mm-motion-press), border-color var(--mm-motion-press);
+}
+.switch-track::before {
+  content: '';
+  height: calc(var(--switch-height) - 6px);
+  aspect-ratio: 1;
+  background: var(--mm-ink-secondary);
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .28);
+  transition: transform var(--mm-motion-press), background-color var(--mm-motion-press);
+}
+@media (hover: hover) {
+  [role=switch]:enabled:hover .switch-track { border-color: var(--mm-ink-secondary); }
+}
+[role=switch][aria-checked=true] .switch-track {
+  background: var(--mm-ink);
+  border-color: var(--mm-ink);
+}
+[role=switch][aria-checked=true] .switch-track::before {
+  transform: translateX(var(--switch-travel));
+  background: var(--mm-canvas);
+}
 .seek-cancel {
   position: absolute; z-index: 5; inset: 0 0 auto; display: grid; align-items: end; justify-items: center;
   pointer-events: none; color: white; font-size: 14px; font-weight: 550; border-bottom: 1px dashed #fff6;

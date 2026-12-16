@@ -3,6 +3,8 @@ import { HostAirspaceCoordinator, webPresentation } from '@mediamanager/host-cor
 import type { ActiveWorkspace } from './native-workspace';
 import { visibleHeight } from './window-appearance';
 
+const overlays = 'dialog[open], [data-occludes-page=true], [role="listbox"]:not([hidden]), [aria-modal="true"]:not(dialog):not([hidden])';
+
 export function useHostAirspace(owner: ActiveWorkspace | undefined, viewport: RefObject<HTMLElement | null>,
   tabId: string | undefined, covered: boolean, suspended: boolean) {
   const [failed, setFailed] = useState(false);
@@ -28,13 +30,25 @@ export function useHostAirspace(owner: ActiveWorkspace | undefined, viewport: Re
         const { tabId, covered } = current.current;
         const left = display?.offsetLeft ?? 0, top = display?.offsetTop ?? 0;
         const w = display?.width ?? window.innerWidth;
-        const overlay = covered || !!document.querySelector('dialog[open], [data-occludes-page=true], [role="listbox"]:not([hidden]), [aria-modal="true"]:not(dialog):not([hidden])');
-        const rect = overlay ? undefined : viewport.current?.getBoundingClientRect();
+        const layer = document.querySelector<HTMLElement>(overlays);
+        const overlay = covered || !!layer;
+        const rect = viewport.current?.getBoundingClientRect();
         const scale = (window.devicePixelRatio || 1) * (display?.scale || 1);
         const box = rect && { left: rect.left - left, top: rect.top - top, right: rect.right - left, bottom: rect.bottom - top };
-        channel.update(webPresentation(tabId, box, {
+        const next = webPresentation(tabId, box, {
           left: 0, top: 0, right: w, bottom: visibleHeight(window),
-        }, scale, overlay));
+        }, scale, overlay);
+        if (owner?.liveMenus && rect && tabId && layer && !document.querySelector('dialog[open] ~ dialog[open], dialog[open] dialog[open]')) {
+          const menu = layer.querySelector('.address-suggestions') ?? layer;
+          const r = menu.getBoundingClientRect();
+          const radius = parseFloat(getComputedStyle(menu).borderTopLeftRadius) || 0;
+          if (r.width && r.height) next.menuClip = [
+            Math.floor((r.left - rect.left) * scale), Math.floor((r.top - rect.top) * scale),
+            Math.ceil((r.right - rect.left) * scale), Math.ceil((r.bottom - rect.top) * scale),
+            Math.round(radius * 2 * scale),
+          ];
+        }
+        channel.update(next);
       }
       animation = requestAnimationFrame(frame);
     }
@@ -48,6 +62,7 @@ export function useHostAirspace(owner: ActiveWorkspace | undefined, viewport: Re
       display?.removeEventListener('scroll', invalidate);
       window.removeEventListener('host-insets-changed', invalidate);
       active = false;
+      document.documentElement.removeAttribute('data-mm-menu');
       cancelAnimationFrame(animation);
       channel.close();
       coordinator.current = undefined;

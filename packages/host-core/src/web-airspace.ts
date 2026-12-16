@@ -4,7 +4,11 @@ export interface ViewportBounds {
   scale?: number;
 }
 export interface Rectangle { left: number; top: number; right: number; bottom: number }
-export interface WebPresentation { tabId?: string; bounds?: ViewportBounds; occluded: boolean; pauseMedia: boolean }
+export interface WebPresentation {
+  tabId?: string; bounds?: ViewportBounds; occluded: boolean; pauseMedia: boolean;
+  /** Menu edges and corner diameter in physical pixels relative to the web surface. */
+  menuClip?: [number, number, number, number, number];
+}
 
 export function webPresentation(tabId: string | undefined, rect: Rectangle | undefined, viewport: Rectangle,
   scale: number, covered: boolean): WebPresentation {

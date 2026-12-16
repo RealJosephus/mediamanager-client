@@ -16,6 +16,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::Dialogs::*;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
@@ -103,56 +104,84 @@ fn place(front: HWND, back: HWND, placement: Option<Placement>) {
     }
 }
 
-// The trusted shell provides the caption only when its tab strip is visible.
-// Keep Windows' system menu labels, sizing border, drag and snap behavior.
-pub(super) fn caption(window: &WebviewWindow, action: &str) -> tauri::Result<serde_json::Value> {
-    let handle = window.hwnd()?.0 as HWND;
-    let maximized = unsafe { IsZoomed(handle) != 0 };
-    match action {
-        "attach" => {
-            let menu = unsafe { GetSystemMenu(handle, 0) };
-            let label = |id, fallback: &str| {
-                let mut buf = [0; 128];
-                let len = unsafe { GetMenuStringW(menu, id, buf.as_mut_ptr(), 128, MF_BYCOMMAND) };
-                let name = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
-                let name = name
-                    .split(['\t', '('])
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .replace('&', "");
-                if name.is_empty() {
-                    fallback.to_owned()
-                } else {
-                    name
-                }
-            };
-            let labels = serde_json::json!({
-                "minimize":label(SC_MINIMIZE, "Minimize"), "maximize":label(SC_MAXIMIZE, "Maximize"),
-                "restore":label(SC_RESTORE, "Restore"), "close":label(SC_CLOSE, "Close"), "maximized":maximized
-            });
-            window.set_decorations(false)?;
-            return Ok(labels);
-        }
-        "detach" => window.set_decorations(true)?,
-        "state" => return Ok(serde_json::Value::Bool(maximized)),
-        "minimize" => window.minimize()?,
-        "maximize" if maximized => window.unmaximize()?,
-        "maximize" => window.maximize()?,
-        "close" => window.close()?,
-        _ => {}
+// The shell owns one top-level HWND per UI thread. WebView2 paints the
+// controls, but the window manager must hit-test the real maximize target.
+thread_local! {
+    static MAXIMIZE: std::cell::Cell<Option<[i32; 4]>> = const { std::cell::Cell::new(None) };
+}
+
+fn maximize_hit(hwnd: HWND, mut p: POINT) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    (unsafe { ScreenToClient(hwnd, &mut p) != 0 })
+        && MAXIMIZE.get().is_some_and(|[x, y, right, bottom]| {
+            (x..right).contains(&p.x) && (y..bottom).contains(&p.y)
+        })
+}
+
+unsafe extern "system" fn caption_proc(
+    hwnd: HWND,
+    message: u32,
+    wp: usize,
+    lp: isize,
+    id: usize,
+    _: usize,
+) -> isize {
+    if message == WM_NCHITTEST
+        && maximize_hit(
+            hwnd,
+            POINT {
+                x: lp as i16 as i32,
+                y: (lp >> 16) as i16 as i32,
+            },
+        )
+    {
+        return HTMAXBUTTON as isize;
     }
-    Ok(serde_json::Value::Null)
+    if message == WM_NCDESTROY {
+        unsafe {
+            RemoveWindowSubclass(hwnd, Some(caption_proc), id);
+        }
+    }
+    unsafe { DefSubclassProc(hwnd, message, wp, lp) }
+}
+
+pub(super) fn caption(
+    window: &WebviewWindow,
+    action: &str,
+    bounds: Option<[i32; 4]>,
+) -> tauri::Result<()> {
+    let hwnd = window.hwnd()?.0 as HWND;
+    unsafe {
+        match action {
+            "layout" => MAXIMIZE.set(bounds),
+            // Over the child WebView the pointer is delivered to HTML. Let
+            // USER32 also see the non-client hover without emulating a click.
+            "hover" => {
+                let mut p = POINT::default();
+                if GetCursorPos(&mut p) != 0 && maximize_hit(hwnd, p) {
+                    let pos = ((p.y as u16 as isize) << 16) | p.x as u16 as isize;
+                    SendMessageW(hwnd, WM_NCMOUSEMOVE, HTMAXBUTTON as usize, pos);
+                }
+            }
+            _ => {
+                SendMessageW(hwnd, WM_NCMOUSELEAVE, 0, 0);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::error::Error>> {
     let front = window.hwnd()?.0 as isize;
+    unsafe {
+        SetWindowSubclass(front as HWND, Some(caption_proc), 1, 0);
+    }
     let back = unsafe {
         CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             w!("STATIC"),
-            w!("MediaManager video"),
-            WS_POPUP | WS_CLIPCHILDREN,
+            null(),
+            WS_POPUP | WS_CLIPCHILDREN | windows_sys::Win32::System::SystemServices::SS_BLACKRECT,
             0,
             0,
             1,

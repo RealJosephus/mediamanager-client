@@ -3848,7 +3848,13 @@ test('site controls keep the player, yield to an ad and perform a single seek on
       await page.evaluate(() => { document.querySelector('.bpx-player-dm-tip').style.visibility = 'hidden'; });
       await button('Play').waitFor();
       await button('Video options').click();
-      assert.deepEqual(await layer.locator('.items button').allInnerTexts(), ['Quality', 'Original controls']);
+      assert.deepEqual(await layer.locator('.items button').allInnerTexts(), ['Quality', 'Playback statistics', 'Original controls']);
+      const statistics = layer.getByRole('switch', { name: 'Playback statistics' });
+      await statistics.click();
+      await layer.locator('.player-diagnostics').waitFor();
+      assert.equal(await statistics.getAttribute('aria-checked'), 'true');
+      await statistics.click();
+      await layer.locator('.player-diagnostics').waitFor({ state: 'hidden' });
       await button('Quality').click();
       await button('720p').waitFor();
       await layer.getByRole('dialog').getByRole('button', { name: 'Back' }).click();

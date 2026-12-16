@@ -86,6 +86,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 put("namedProfiles", multipleProfiles)
                 put("privateProfiles", multipleProfiles)
                 put("pageTools", JSONArray().put("print").put("screenshot"))
+                put("menuClip", true)
                 put("downloadTargets", "http")
                 put("documentScripts", WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 // Legacy WebViews expose only the process default store. Never
@@ -765,6 +766,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         val parent = panel.parent as ViewGroup
         val view = tab.view
         if (view.parent == null) parent.addView(view, ViewGroup.LayoutParams(width, height))
+        if (parent.indexOfChild(view) < parent.indexOfChild(panel)) view.bringToFront()
         view.layoutParams = view.layoutParams.apply { this.width = width; this.height = height }
         view.x = panel.x + left
         view.y = panel.y + top
@@ -820,6 +822,15 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             }
             "read" -> return tabs.getValue(key).snapshot()
             "certificateDecision" -> tab().resolveCertificate(data.getString("id"), data.getBoolean("allow"))
+            "menuClip" -> {
+                val web = tab().view
+                check(visible == key && screen == null && web.parent === panel.parent)
+                if (data.isNull("clip")) web.bringToFront()
+                else {
+                    panel.bringToFront()
+                    panel.requestFocus()
+                }
+            }
             "pageTool" -> {
                 val web = tab().view
                 check(tab().sites == null && visible == key && web.isShown &&

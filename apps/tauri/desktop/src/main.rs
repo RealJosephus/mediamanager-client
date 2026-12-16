@@ -457,17 +457,37 @@ fn fullscreen(window: WebviewWindow, enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn window_caption(window: WebviewWindow, action: String) -> Result<serde_json::Value, String> {
+fn window_caption(
+    window: WebviewWindow,
+    action: String,
+    bounds: Option<[i32; 4]>,
+) -> Result<serde_json::Value, String> {
     if window.label() != "player" {
         return Err("Player window required".into());
     }
-    #[cfg(windows)]
-    return platform::caption(&window, &action).map_err(|e| e.to_string());
     #[cfg(not(windows))]
-    {
-        let _ = action;
-        Ok(serde_json::Value::Null)
+    let _ = bounds;
+    let maximized = window.is_maximized().map_err(|e| e.to_string())?;
+    match action.as_str() {
+        "attach" => {
+            window.set_decorations(false).map_err(|e| e.to_string())?;
+            return Ok(serde_json::json!({
+                "platform": std::env::consts::OS, "maximized": maximized,
+            }));
+        }
+        "detach" => window.set_decorations(true),
+        "state" => return Ok(serde_json::Value::Bool(maximized)),
+        "minimize" => window.minimize(),
+        "maximize" if maximized => window.unmaximize(),
+        "maximize" => window.maximize(),
+        "drag" => window.start_dragging(),
+        "close" => window.close(),
+        #[cfg(windows)]
+        "layout" | "hover" | "leave" => platform::caption(&window, &action, bounds),
+        _ => return Err("Unknown window action".into()),
     }
+    .map_err(|e| e.to_string())?;
+    Ok(serde_json::Value::Null)
 }
 
 fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {

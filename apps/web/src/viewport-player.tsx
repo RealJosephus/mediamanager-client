@@ -1,19 +1,24 @@
 import { playbackLevels } from '@mediamanager/app-state/playback-levels';
 import { maximumPlaybackRate } from '@mediamanager/host-core/player-osd';
 import { installPlayer as attach } from '@mediamanager/host-core/viewport-adapter';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
+import { PlaybackInfo } from './playback-info';
+import type { PlaybackStatistics } from './playback-statistics';
 import { createRoot } from 'react-dom/client';
 import { CorePlayer, type CorePlayerProps } from './core-player';
 
-export { awaitItems, choices, displayed, list, text } from '@mediamanager/host-core/viewport-adapter';
+export { awaitItems, choices, displayed, exchangePlayback, list, text } from '@mediamanager/host-core/viewport-adapter';
 
-// This is the only public entry for a site's document adapter. The media
-// element stays in place, preserving the site's session and streaming logic.
+// Both the native clock and document fallback feed the same CorePlayer.
 export function installPlayer(site: Parameters<typeof attach>[0]) {
   attach(site, mountTransport);
 }
 
 interface DocumentAdapter {
+  info: HTMLElement;
+  stage: HTMLElement;
+  statistics: { visible: boolean };
+  metrics(): Partial<PlaybackStatistics> & { reason?: string } | undefined;
   tr: CorePlayerProps['t'] & ((key: string) => string);
   embedded: NonNullable<CorePlayerProps['embedded']>;
   title(): string;
@@ -33,6 +38,25 @@ interface DocumentAdapter {
 function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter: DocumentAdapter) {
   const root = createRoot(container);
   const { tr, theater } = adapter;
+  const stage = { current: adapter.stage };
+  const digits = new Intl.NumberFormat();
+  const metric = (n: number) => digits.format(n);
+  const statistics = (): PlaybackStatistics => {
+    const native = adapter.metrics();
+    if (native?.pipeline) return { ...native, pipeline: native.pipeline };
+    const quality = video.getVideoPlaybackQuality?.();
+    return { pipeline: tr('webVideo') + ' · HTML5', width: video.videoWidth, height: video.videoHeight,
+      frames: quality && quality.totalVideoFrames - quality.droppedVideoFrames, dropped: quality?.droppedVideoFrames,
+      fallback: tr(native?.reason ?? 'siteNoStream') };
+  };
+  const info = createPortal(<PlaybackInfo stage={stage} read={statistics} preference={adapter.statistics}
+    label={tr('statistics')} unavailable={tr('stateUnavailable')} metric={metric} rows={stats => [
+      [tr('source'), location.hostname], [tr('pipeline'), stats.pipeline],
+      [tr('fallbackReason'), stats.fallback], [tr('videoCodec'), stats.videoCodec],
+      [tr('hardwareDecoder'), stats.hardwareDecoder], [tr('codec'), stats.audioCodec],
+      [tr('dimensions'), stats.width && stats.height ? metric(stats.width) + ' × ' + metric(stats.height) : undefined],
+      [tr('renderedFrames'), stats.frames], [tr('droppedFrames'), stats.dropped],
+    ]} />, adapter.info);
   const read = () => ({ volume: Math.round(video.volume * 100), muted: video.muted, rate: video.playbackRate });
   const levels = playbackLevels(read(), maximumPlaybackRate, (key, value) => {
     if (key === 'rate') video.playbackRate = value;
@@ -52,7 +76,7 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
     for (let i = 0; i < video.buffered.length; i++) {
       if (video.buffered.start(i) <= time && video.buffered.end(i) >= time) bufferedUntil = video.buffered.end(i);
     }
-    root.render(<CorePlayer t={tr} embedded={adapter.embedded} mediaId="document" levels={levels}
+    root.render(<>{info}<CorePlayer t={tr} embedded={adapter.embedded} mediaId="document" levels={levels}
       state={{ time, duration: video.duration, seekable, paused: video.paused, ended: video.ended }}
       title={title && <div className="osd-title"><h1 dir="auto">{title}</h1></div>}
       liveLabel={seekable ? undefined : tr('live')} bufferedUntil={bufferedUntil}
@@ -65,7 +89,7 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
           <path d="M2 5h20v14H2ZM4.5 7.5v9h15v-9Z" />
         </svg>
       </button>}
-    />);
+    /></>);
   }
   flushSync(render);
   return {

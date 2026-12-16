@@ -214,8 +214,10 @@ export function mountControls(player, video, adapter, mountTransport) {
     }
     wake();
   }
+  const info = element('div', null, 'playback-info');
   const transport = mountTransport(overlay, video, {
-    tr, title: adapter.title, embedded: { surface, busy: () => !!section || !!dismissRate || dragging(), back, lock, rateMenu },
+    tr, title: adapter.title, info, stage, metrics: adapter.metrics, statistics: adapter.statistics,
+    embedded: { surface, busy: () => !!section || !!dismissRate || dragging(), back, lock, rateMenu },
     toggle, seek, wake, hide, fullscreen, fullPlayer, seekable, pictureInPicture, theater,
     pending: () => !!pending, stop: () => { if (!video.paused) video.pause(); },
   });
@@ -360,6 +362,7 @@ export function mountControls(player, video, adapter, mountTransport) {
     sheet.focus({ preventScroll: true });
     if (next === 'options') {
       submenu(tr('quality'), 'quality');
+      items.append(info);
       if (seekable() && !bottom.querySelector('.choice-trigger')?.offsetWidth) submenu(tr('speed'), 'speed');
       if (!queue.offsetWidth) submenu(tr('queue'), 'queue');
       const pip = bottom.querySelector('.picture-in-picture');

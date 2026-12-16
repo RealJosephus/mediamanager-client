@@ -32,6 +32,7 @@ struct WebStageRequest: Decodable {
     let occluded, pauseMedia: Bool?
     let profile: Profile?
     let bounds: Bounds?
+    let clip: [Int]?
 }
 
 private func validKey(_ key: String) -> Bool {
@@ -480,12 +481,12 @@ private func siteOrigin(_ url: URL?) -> String? {
 
 @MainActor final class WebStage: NSObject, WKDownloadDelegate {
     static var capabilities: [String: Any] {
-        if !supportsStores { return ["namedProfiles": false, "privateProfiles": true, "documentScripts": true, "downloadTargets": "http", "pageTools": ["print", "screenshot"]] }
+        if !supportsStores { return ["namedProfiles": false, "privateProfiles": true, "documentScripts": true, "downloadTargets": "http", "pageTools": ["print", "screenshot"], "menuClip": true] }
         let kinds = ["all", "cookies", "storage", "cache"]
         let extensions: Bool
         if #available(iOS 18.4, *) { extensions = true } else { extensions = false }
         return ["namedProfiles": supportsStores, "privateProfiles": true, "documentScripts": true, "webExtensions": extensions, "downloadTargets": "http",
-                "pageTools": ["print", "screenshot"],
+                "pageTools": ["print", "screenshot"], "menuClip": true,
                 "dataRemoval": ["kinds": kinds, "recent": kinds, "bySite": kinds, "siteScope": "record"] as [String: Any]]
     }
     static var supportsStores: Bool {
@@ -615,7 +616,10 @@ private func siteOrigin(_ url: URL?) -> String? {
                           width: CGFloat(bounds.width) / scale, height: CGFloat(bounds.height) / scale).intersection(panel.bounds)
         guard !rect.isEmpty else { throw NativePlaybackError("Invalid web viewport") }
         tab.view.frame = panel.convert(rect, to: parent)
-        if tab.view.superview !== parent { parent.addSubview(tab.view) }
+        if tab.view.superview !== parent || !tab.view.isUserInteractionEnabled {
+            parent.insertSubview(tab.view, aboveSubview: panel)
+            tab.view.isUserInteractionEnabled = true
+        }
         tab.reveal()
         visible = key
     }
@@ -756,6 +760,17 @@ private func siteOrigin(_ url: URL?) -> String? {
             return
         case "certificateDecision":
             try tab(key).resolveCertificate(id: request.id, allow: request.allow == true)
+        case "menuClip":
+            let item = try tab(key)
+            guard let panel, let parent = panel.superview, key == visible, !item.ownsDisplay,
+                  item.view.superview === parent else { throw NativePlaybackError("Page changed") }
+            if request.clip == nil {
+                parent.insertSubview(item.view, aboveSubview: panel)
+                item.view.isUserInteractionEnabled = true
+            } else {
+                item.view.isUserInteractionEnabled = false
+                parent.insertSubview(item.view, belowSubview: panel)
+            }
         case "pageTool":
             let item = try tab(key)
             let page = item.view

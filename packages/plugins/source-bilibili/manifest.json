@@ -30,6 +30,7 @@
       "cssAssets": ["theater.css"],
       "jsAssets": ["theater.js"],
       "playerAdapter": "theater.js",
+      "mediaHosts": ["bilivideo.com", "bilivideo.cn", "bilivideo.net", "upos-hz-mirrorakam.akamaized.net", "upos-sz-mirrorakam.akamaized.net"],
       "runAt": "document-start"
     }
   ]

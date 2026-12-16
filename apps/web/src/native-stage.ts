@@ -61,6 +61,12 @@ export function leaveLocalStage() {
 
 export function nativeWebStage(scope: string) {
   let suspended = false;
+  let inline: (() => Promise<void>) | undefined;
+  async function stopInline() {
+    const stop = inline;
+    inline = undefined;
+    await stop?.();
+  }
   let reading: StageBackend | undefined;
   const request = <T>(command: Record<string, unknown>) => invoke<T>('web_engine', {
     request: command.operation === 'extensions' ? { ...command, extensionLabels: extensionLabels() } : command,
@@ -68,17 +74,44 @@ export function nativeWebStage(scope: string) {
   const owner: StageBackend = {
     kind: 'web-engine',
     enter: () => request<void>({ operation: 'begin', scope }),
-    leave: () => request<void>({ operation: 'shutdown' }),
+    async leave() {
+      try { await stopInline(); }
+      finally { await request<void>({ operation: 'shutdown' }); }
+    },
   };
   return {
     open: () => runNative(async () => {
       if (panelOwnsStage()) await observe();
       await stages.switchTo(owner);
     }),
-    request: <T>(command: Record<string, unknown>) => runNative(async () => {
-      if (stages.active !== owner) throw Error('This stage has closed');
-      return request<T>(command);
-    }),
+    request: <T>(command: Record<string, unknown>) => {
+      const send = async () => {
+        if (stages.active !== owner) throw Error('This stage has closed');
+        return request<T>(command);
+      };
+      // The decoder can be waiting for network data. Keep navigation, tab
+      // changes and geometry responsive while it owns only the video layer.
+      return inline && !suspended ? send() : runNative(send);
+    },
+    // The site retains its webview and owns this one decoder until the
+    // document changes. Late commands from an old clock never reach a new one.
+    inlineMovie(open: () => Promise<void>, close: () => Promise<void>): ReturnType<typeof nativeMovieStage> {
+      const current = () => stages.active === owner && !suspended && inline === close;
+      return {
+        open: signal => runNative(async () => {
+          signal.throwIfAborted();
+          if (stages.active !== owner || suspended) throw Error('Inactive site');
+          await stopInline();
+          inline = close;
+          try { await open(); }
+          catch (reason) { await stopInline(); throw reason; }
+        }),
+        command: operation => runNative(async () => { if (current()) await operation(); }),
+        observe: read => runNative(async () => { if (current()) await read(); }),
+        requestHeadset: async () => { throw Error('Inline player unavailable in headset'); },
+        close: () => runNative(async () => { if (current()) await stopInline(); }),
+      };
+    },
     // A renderer waiting on page load must not block a stage change. Tab
     // keys are unique and the document nonce invalidates late replies.
     async exchange(tabId: string, text: string) {
@@ -95,6 +128,7 @@ export function nativeWebStage(scope: string) {
     readBook: (profileId: string, id: string, fileName: string, expectedBytes: number) => runNative(async () => {
       if (stages.active !== owner || suspended) throw Error('This stage has closed');
       const reader: StageBackend = { kind: 'web-media' };
+      await stopInline();
       suspended = true;
       reading = reader;
       await stages.synchronize(reader);
@@ -117,6 +151,7 @@ export function nativeWebStage(scope: string) {
     }),
     playDownload: (profileId: string, id: string) => runNative(async () => {
       if (stages.active !== owner) throw Error('This stage has closed');
+      await stopInline();
       try { await request({ operation: 'playDownload', profileId, id }); }
       catch (reason) {
         // A failed native open may already have attached a decoder.

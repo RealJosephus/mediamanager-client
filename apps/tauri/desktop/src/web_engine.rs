@@ -130,6 +130,11 @@ pub(super) enum Request {
         tab_id: String,
         bounds: Option<inline::VideoRect>,
     },
+    MenuClip {
+        tab_id: String,
+        #[serde(rename = "clip")]
+        bounds: Option<[i32; 5]>,
+    },
     Present {
         tab_id: Option<String>,
         bounds: Option<Bounds>,
@@ -327,6 +332,8 @@ struct Tab {
     profile: String,
     events: Rc<RefCell<Events>>,
     suspended: std::cell::Cell<bool>,
+    inline_playback: std::cell::Cell<bool>,
+    menu_clipped: std::cell::Cell<bool>,
     search: find::Search,
 }
 
@@ -426,6 +433,9 @@ impl Tab {
     }
 
     fn hide(&self, pause_media: bool) -> Result<(), String> {
+        if self.menu_clipped.get() {
+            let _ = self.menu_clip(None);
+        }
         if self.events.borrow().crashed {
             // The controller may already have disconnected from its process.
             let _ = self.view.set_visible(false);
@@ -885,6 +895,8 @@ impl SystemWebViewBackend {
             profile: profile.id.clone(),
             events,
             suspended: std::cell::Cell::new(false),
+            inline_playback: std::cell::Cell::new(false),
+            menu_clipped: std::cell::Cell::new(false),
             search,
         })
     }
@@ -992,8 +1004,10 @@ impl SystemWebViewBackend {
                     scale: None,
                 }
             };
-            if bounds.x >= screen.width
-                || bounds.y >= screen.height
+            // Minimized Win32 windows report an empty client rect. Retain the
+            // measured layout until the first resize after restoration.
+            let minimized = cfg!(windows) && (screen.width == 0 || screen.height == 0);
+            if (!minimized && (bounds.x >= screen.width || bounds.y >= screen.height))
                 || bounds.width == 0
                 || bounds.height == 0
             {
@@ -1017,15 +1031,19 @@ impl SystemWebViewBackend {
             let position = wry::dpi::PhysicalPosition::new(bounds.x as i32, bounds.y as i32);
             let rect = wry::Rect {
                 position: position.into(),
-                size: wry::dpi::PhysicalSize::new(
-                    bounds.width.min(screen.width - bounds.x),
-                    bounds.height.min(screen.height - bounds.y),
-                )
+                size: if minimized {
+                    wry::dpi::PhysicalSize::new(bounds.width, bounds.height)
+                } else {
+                    wry::dpi::PhysicalSize::new(
+                        bounds.width.min(screen.width - bounds.x),
+                        bounds.height.min(screen.height - bounds.y),
+                    )
+                }
                 .into(),
             };
             tab.view.set_bounds(rect).map_err(error)?;
             tab.view.set_visible(true).map_err(error)?;
-            tab.suspend(false)?;
+            tab.suspend(tab.inline_playback.get())?;
             self.visible = Some(id);
         }
         Ok(Value::Null)
@@ -1071,7 +1089,7 @@ impl SystemWebViewBackend {
                 let extensions = false;
                 return Ok(
                     json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": named_stores().then(data::capabilities), "webExtensions": extensions,
-                        "hardwareAcceleration": cfg!(target_os = "linux"), "inlineVideo": cfg!(windows),
+                        "hardwareAcceleration": cfg!(target_os = "linux"), "inlineVideo": cfg!(windows), "menuClip": true,
                         "pageTools": ["print", "screenshot", "devtools"], "privateWindows": true, "privateWindow": tools::private_window()}),
                 );
             }
@@ -1255,6 +1273,16 @@ impl SystemWebViewBackend {
             Read { tab_id } => return self.read(window, &tab_id),
             #[cfg(windows)]
             InlineVideo { tab_id, bounds } => inline::present(self, &tab_id, bounds)?,
+            MenuClip { tab_id, bounds } => {
+                if self.visible.as_ref() != Some(&tab_id) || self.covered {
+                    return Err("Not the visible tab".into());
+                }
+                let tab = self.tab(&tab_id)?;
+                tab.menu_clip(bounds)?;
+                if bounds.is_some() {
+                    let _ = AsRef::<tauri::Webview>::as_ref(window).set_focus();
+                }
+            }
             CertificateDecision { tab_id, id, allow } => {
                 let tab = self.tab(&tab_id)?;
                 tab.certificate.answer(&id, allow)?;

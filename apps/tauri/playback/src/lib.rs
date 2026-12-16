@@ -98,6 +98,7 @@ pub struct SiteRequest {
     pub page: url::Url,
     pub user_agent: String,
     pub language: Option<String>,
+    pub video: Option<url::Url>,
 }
 
 impl SiteRequest {
@@ -508,9 +509,34 @@ impl<S> NativePlayer<S> {
         let audio_delay = track_delay_seconds(entry.audio_delay_ms)? + delay;
         let subtitle_delay = track_delay_seconds(entry.subtitle_delay_ms)? + delay;
         let mut options = format!(
-            "start={seconds:.6},audio-delay={audio_delay},sub-delay={subtitle_delay},vid=auto,{}",
+            "start={seconds:.6},audio-delay={audio_delay},sub-delay={subtitle_delay},{}",
             entry.levels.options()?
         );
+        if let Some(video) = entry
+            .site_request
+            .as_ref()
+            .and_then(|site| site.video.as_ref())
+        {
+            // Let mpv open both tracks on its playback thread. Synchronous
+            // video-add would block the event loop for the entire CDN request.
+            if !matches!(video.scheme(), "https" | "http")
+                || !video.has_host()
+                || !video.username().is_empty()
+                || video.password().is_some()
+                || video.fragment().is_some()
+                || video.as_str().len() > 32768
+                || video.as_str() == source
+            {
+                return Err("Invalid site video".into());
+            }
+            options.push_str(&format!(
+                ",vid=1,external-files-append=%{}%{}",
+                video.as_str().len(),
+                video
+            ));
+        } else {
+            options.push_str(",vid=auto");
+        }
         if entry.protected {
             options.push_str(",foreground-mask-protected=yes");
         }

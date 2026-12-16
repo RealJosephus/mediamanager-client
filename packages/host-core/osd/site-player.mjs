@@ -1,5 +1,6 @@
 import { tr, pageDirection } from './page-language.mjs';
 import { mountControls } from './video.mjs';
+import { pageMedia, reserveStream, apertureCSS } from './page-media.mjs';
 
 export const list = (root, selectors) => [...root.querySelectorAll(selectors)];
 export const text = node => (node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || '')
@@ -147,15 +148,36 @@ html [data-mm-theater-toggle]:focus-visible { outline: 2px solid transparent; ou
 // replace its source or copy a site's DOM into our controls.
 // A document can match multiple rules. Keep one observer, control tree and
 // set of gesture handlers throughout same-document navigation.
-let installed = false;
+let installed = false, media, preflight;
+export function exchangePlayback(input) {
+  return media ? media.exchange(input) : preflight?.(input);
+}
 export function installPlayer(site, mountTransport) {
   if (installed) return;
   installed = true;
   let player, video, route, active = false, original = false, controls, queued = false, interval;
   const encrypted = new WeakSet();
+  const reservation = typeof pluginNativeVideo !== 'undefined' && pluginNativeVideo && site.stream
+    ? reserveStream(site) : undefined;
+  const supported = () => !original && !site.live?.(player) && !encrypted.has(video) &&
+    !video?.mediaKeys && !video?.webkitKeys && (!player || !site.interrupted(player));
+  if (reservation) {
+    preflight = input => {
+      if (input?.release || supported()) return reservation.exchange(input, video);
+    };
+    // Intercept the site's initial play request before any decoded frames
+    // are required. Never hold an ad, protected video, live stream or preview.
+    window.addEventListener('play', event => {
+      const element = event.target;
+      if (!(element instanceof HTMLVideoElement) || original || media?.active() ||
+          !site.route() || site.ignore?.(element) || encrypted.has(element)) return;
+      const box = element.closest(site.players);
+      if (box && !site.live?.(box) && !site.interrupted(box)) reservation.prepare(element);
+    }, true);
+  }
   const ancestors = new Set();
   const style = document.createElement('style');
-  style.textContent = theaterCSS;
+  style.textContent = theaterCSS + apertureCSS;
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.setAttribute('data-mm-theater-toggle', '');
@@ -220,10 +242,15 @@ export function installPlayer(site, mountTransport) {
       captionLayers.add(layer);
     }
   }
-  function unmount() {
-    markCaptions();
+  function detach() {
+    media?.release(true);
+    media = undefined;
     controls?.remove();
     controls = undefined;
+  }
+  function unmount() {
+    markCaptions();
+    detach();
     toggle.remove();
     resetParents();
     player?.removeAttribute('data-mm-theater');
@@ -259,18 +286,38 @@ export function installPlayer(site, mountTransport) {
       document.pictureInPictureElement === video || (full && full !== player && !full.contains(player));
     root.toggleAttribute('data-mm-skip-frames', !!blocked);
     markCaptions(blocked ? undefined : player);
-    const ready = video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 &&
+    if (blocked || original) reservation?.cancel(true);
+    const ready = (media?.active() || reservation?.current() ||
+      video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) &&
       player.clientWidth >= 230 && player.clientHeight >= 130;
     const eligible = ready && !original && !blocked;
-    if (controls && (!eligible || !controls.element.isConnected)) {
-      controls.remove();
-      controls = undefined;
-    }
+    if (controls && (!eligible || !controls.element.isConnected)) detach();
     if (eligible && !controls) {
-      controls = mountControls(player, video, pageControls(site, player, theater, originalPage), mountTransport);
+      const adapter = pageControls(site, player, theater, originalPage);
+      adapter.metrics = () => media?.metrics();
+      adapter.statistics = {
+        get visible() { return !!site.statistics; },
+        set visible(value) { site.statistics = value; },
+      };
+      function bind(clock = video, quality) {
+        controls?.remove();
+        controls = undefined;
+        try {
+          controls = mountControls(player, clock, quality ? { ...adapter, quality } : adapter, mountTransport);
+        } catch {
+          for (const layer of player.querySelectorAll(':scope > [data-mm-osd]')) layer.remove();
+          player.removeAttribute('data-mm-player');
+          media?.release(true);
+          media = undefined;
+          original = true;
+        }
+      }
+      if (reservation && !adapter.live()) media = pageMedia(site, player, video, bind, () =>
+        supported() && site.route() === route, reservation);
+      if (!reservation?.current() || video.readyState >= 2) bind();
     }
     controls?.updateHeatmap();
-    if (blocked || eligible) toggle.remove();
+    if (blocked || eligible || reservation?.current()) toggle.remove();
     else {
       const parent = full && full.contains(player) ? player : document.body;
       if (toggle.parentElement !== parent) parent.append(toggle);
@@ -289,7 +336,7 @@ export function installPlayer(site, mountTransport) {
     if (event.type === 'emptied' && !target.mediaKeys && !target.webkitKeys) encrypted.delete(target);
     else encrypted.add(target);
     if (target === video) {
-      controls?.remove(); controls = undefined;
+      detach();
       document.documentElement.toggleAttribute('data-mm-skip-frames', true);
     }
     schedule();
@@ -320,6 +367,7 @@ export function installPlayer(site, mountTransport) {
   window.addEventListener('pageshow', listen);
   window.addEventListener('pagehide', () => {
     observer.disconnect(); clearInterval(interval); interval = undefined;
+    reservation?.cancel(false);
     unmount(); active = original = false; route = player = video = undefined;
   });
   listen();

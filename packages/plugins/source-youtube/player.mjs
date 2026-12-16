@@ -12,6 +12,25 @@ const queue = 'ytd-playlist-panel-video-renderer a#wc-endpoint, ytm-playlist-pan
   'ytd-chapter-renderer a, ytm-chapter-renderer a, .ytp-chapters-container [data-time]';
 
 installPlayer({
+  stream(video) {
+    const response = window.ytInitialPlayerResponse;
+    const id = new URLSearchParams(location.search).get('v');
+    const details = response?.videoDetails;
+    const duration = Number(details?.lengthSeconds);
+    if (!id || id !== details?.videoId || !Number.isFinite(duration) || duration <= 0 ||
+        details.isLiveContent || response.playabilityStatus?.status !== 'OK' ||
+        Number.isFinite(video?.duration) && Math.abs(video.duration - duration) >= 2) return;
+    const data = response.streamingData;
+    const direct = track => track.url && !track.drmFamilies && !track.drmTrackType && !track.signatureCipher && !track.cipher;
+    const tracks = data?.adaptiveFormats?.filter(direct) || [];
+    const audio = tracks.filter(t => /^audio\/mp4/.test(t.mimeType)).sort((a, b) => b.bitrate - a.bitrate)[0];
+    const variants = tracks.filter(t => /^video\/mp4/.test(t.mimeType) && t.qualityLabel && t.height)
+      .sort((a, b) => Math.abs(a.height - (video?.videoHeight || 1080)) - Math.abs(b.height - (video?.videoHeight || 1080)))
+      .map(t => ({ label: t.qualityLabel, url: t.url }));
+    if (audio && variants.length) return { duration, url: audio.url, variants: [...new Map(variants.map(t => [t.label, t])).values()] };
+    const file = data?.formats?.find(t => direct(t) && t.audioQuality && /^video\/mp4/.test(t.mimeType));
+    if (file) return { url: file.url, duration };
+  },
   title: () => document.querySelector('ytd-watch-metadata h1, ytm-slim-video-metadata-renderer h1')?.textContent?.trim() ||
     document.title.replace(/\s*[-–]\s*YouTube\s*$/i, '').trim(),
   route() {

@@ -4,6 +4,7 @@ import { playerMessages } from '../osd/player-labels.mjs';
 
 export interface ViewportPolicy {
   hosts: string[];
+  playback?: { binding: string; mediaHosts(page: URL): readonly string[] };
   authProbe?: WebAuthProbe;
   initialization: string;
   program?(mode: WebContentMode): string;
@@ -13,8 +14,10 @@ export interface ViewportPolicy {
 /** Compiled only for the owning workspace. Top-level navigation is restricted
  * to the HTTPS sites, while each asset has its own narrower path rules. */
 export async function compileViewportPolicy(rules: readonly WebViewportMatchRule[], read: (path: string) => Promise<string>,
-  authProbe?: WebAuthProbe, locale = 'en-US', playerSource?: string): Promise<ViewportPolicy> {
+  authProbe?: WebAuthProbe, locale = 'en-US', playerSource?: string, nativeVideo = false): Promise<ViewportPolicy> {
   const language = JSON.stringify(new Intl.Locale(locale).baseName);
+  const mediaRules = rules.filter(rule => rule.playerAdapter && rule.mediaHosts?.length);
+  const binding = nativeVideo && mediaRules.length ? '_media' + crypto.randomUUID().replaceAll('-', '') : undefined;
   const hosts = new Set<string>();
   const programs: { code: string; modes: WebViewportMatchRule['contentModes']; player: boolean }[] = [];
   for (const rule of rules) {
@@ -54,10 +57,11 @@ export async function compileViewportPolicy(rules: readonly WebViewportMatchRule
     const active = programs.filter(item => !item.modes || item.modes.includes(mode));
     const player = active.some(item => item.player)
       ? 'let player; function getPlayer(){return player || (player = ' + playerSource +
-        '(' + language + ',' + JSON.stringify(playerMessages(locale)) + '));}\n' : '';
+        '(' + language + ',' + JSON.stringify(playerMessages(locale)) + ',' + !!binding + '));}\n' : '';
     return '(function(matches){\n'
       + 'if (window !== window.top || location.protocol !== "https:" || location.port) return;\n'
       + player + 'const address = new URL(location.href);\n' + active.map(item => item.code).join('\n')
+      + (binding && player ? '\nObject.defineProperty(window, "' + binding + '", {value: input => player?.exchangePlayback(input)});' : '')
       + '\n})(' + matchesPage.toString() + ');';
   };
   const initialization = compile('desktop');
@@ -66,6 +70,10 @@ export async function compileViewportPolicy(rules: readonly WebViewportMatchRule
   for (const body of new Set([initialization, mobile, hybrid])) validateBody(body);
   const policy: ViewportPolicy = {
     hosts: [...hosts],
+    playback: binding ? { binding, mediaHosts(page) {
+      if (page.protocol !== 'https:' || page.port || page.username || page.password) return [];
+      return mediaRules.find(rule => rule.matches.some(value => matchesPage(pattern(value), page)))?.mediaHosts ?? [];
+    } } : undefined,
     initialization,
     program: mode => mode === 'mobile' ? mobile : mode === 'hybrid-watch' ? hybrid : initialization,
     accepts(address) {

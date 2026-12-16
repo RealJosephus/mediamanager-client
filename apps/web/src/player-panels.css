@@ -305,26 +305,7 @@
 :is(.stage,.native-stage).inactive:not(:has(.player-drawer[data-player-drawer=open],dialog[open])) .player-strip {
   opacity: 0; pointer-events: none;
 }
-.stage > .player-diagnostics, .native-stage > .player-diagnostics {
-  position: absolute; z-index: 5; top: max(66px,calc(var(--safe-top,0px) + 60px));
-  inset-inline-start: max(12px,var(--safe-left)); padding: 10px 14px; font: 12px/1.4 system-ui;
-  font-variant-numeric: tabular-nums; color: var(--mm-ink); background: color-mix(in srgb, var(--mm-surface-modal) 92%, transparent);
-  border: 1px solid var(--mm-hairline); border-radius: 12px;
-  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-  max-width: min(95%,30rem); max-height: calc(100% - 72px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
-}
-:is(.stage, .native-stage):not([data-short-picture]):has(.osd-brand img[data-logo-shape="square"]) > .player-diagnostics {
-  top: max(98px, calc(var(--safe-top, 0px) + 92px));
-  max-height: calc(100% - 104px);
-}
-:is(.stage, .native-stage):not([data-short-picture]):has(.osd-brand img[data-logo-shape="tall"]) > .player-diagnostics {
-  top: max(138px, calc(var(--safe-top, 0px) + 132px));
-  max-height: calc(100% - 144px);
-}
-.player-diagnostics dl { display: grid; gap: 3px; margin: 0; }
-.player-diagnostics dl div { display: flex; justify-content: space-between; gap: 14px; overflow-wrap: anywhere; }
-.player-diagnostics dt { color: var(--mm-ink-secondary); }
-.player-diagnostics dd { margin: 0; text-align: end; }
+
 @media (orientation: portrait) {
   .player-drawer-title .resize-panel { display: grid; }
 }

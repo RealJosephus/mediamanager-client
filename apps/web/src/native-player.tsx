@@ -167,7 +167,7 @@ export function NativePlayerApp() {
         } else if (!import.meta.env.PROD) {
           const id = sessionStorage.getItem('dev.workspace');
           if (id && result.list().some(item => item.enabled && item.id === id)) {
-            setLibraryOpen(false);
+            setLibraryOpen(true);
             setWorkspace({ id });
           }
         }
@@ -339,6 +339,7 @@ export function NativePlayerApp() {
     }} /></BackScope>}
   {reading && <LocalReader host={nativeHost} file={reading} back={() => setReading(undefined)} />}
   {!reading && (download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
+    data-empty={!state.title || undefined} data-immersive={immersive || undefined}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} leading={download ? undefined : returnButton}
       exitImmersive={immersive ? () => void full(false) : undefined}
@@ -361,13 +362,27 @@ export function NativePlayerApp() {
         saved={state.savedLayout} loading={state.layoutPending} spatialDepthAvailable={state.spatialDepthAvailable}
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
         enter={args => command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
-      settings={<StatisticsPanel read={readNativeStatistics} />} /> : <header className="native-header"><Brand compact />
-      {browserId && <button type="button" className="secondary" autoFocus aria-label={t('home:browser')} title={t('home:browser')}
-        disabled={switching} onClick={() => openWorkspace(browserId)}>
-        <Icon name="globe" size={18} /><span>{t('home:browser')}</span>
-      </button>}
-      {returnButton}{files}
-    </header>}
+      settings={<StatisticsPanel read={readNativeStatistics} />} /> : download ? returnButton : <>
+      <header className="native-header mm-topbar">
+        <BrandScopeCapsule scopeLabel={t('home:localMedia')} inLocalMedia
+          onBack={() => void enterLibrary(false)} onStartHub={() => void enterLibrary(false)} />
+        {browserId && <button type="button" className="mm-pill-btn" autoFocus aria-label={t('home:browser')} title={t('home:browser')}
+          disabled={switching} onClick={() => openWorkspace(browserId)}>
+          <Icon name="globe" size={18} /><span>{t('home:browser')}</span>
+        </button>}
+      </header>
+      <section className="empty">
+        <div className="empty-symbol"><Icon name="film" /></div>
+        <h1>{t('player:localPlayback')}</h1>
+        <div className="mm-start-actions mm-local-hub-actions">
+          <button type="button" className="primary" disabled={switching} onClick={() => void chooseNativeFile()}>
+            <Icon name="file" size={16} />{t('player:openFile')}</button>
+          <button type="button" className="secondary" onClick={() => setStreamModalOpen(true)}>
+            <Icon name="link" size={16} />{t('home:openNetworkUrl')}</button>
+          <BookPicker select={setReading} disabled={switching} />
+        </div>
+      </section>
+    </>}
     {(error || state.notice) && <p className="native-error" role="alert">{error || headsetNotice(state.notice)}</p>}
     {state.title && <Transport wake={wake} hide={state.keepControlsVisible ? wake : hide} levels={levels} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
       onPip={state.pictureInPictureAvailable ? () => void command('picture_in_picture') : undefined}

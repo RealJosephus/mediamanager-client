@@ -120,8 +120,9 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
 };
 
 type NativeInput = Omit<NetworkMovie, 'url'> & ({ url: string; local?: never } | { local: DownloadKey; url?: never });
-async function openNative(movie: NativeInput, signal: AbortSignal, onError: (message: string) => void,
-  onTrackError?: (message: string) => void): Promise<LibraryPlayer> {
+export async function openNative(movie: NativeInput, signal: AbortSignal, onError: (message: string) => void,
+  onTrackError?: (message: string) => void,
+  site?: { tabId: string; url: string; stage: typeof nativeMovieStage }): Promise<LibraryPlayer> {
     let status: NativePlaybackStatus = { title: movie.title, time: movie.startTime, duration: 0, paused: true, ended: false };
     let tracks: PlaybackTracks = { revision: 0, tracks: [] };
     let rendition: ReturnType<typeof nativeRenditions>, lastSample = 0;
@@ -198,19 +199,24 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
         }
       }
     }
-    async function open(url?: string) {
+    async function open(url?: string, video?: string, seconds = movie.startTime) {
       signal.throwIfAborted();
       if (movie.expiresAtMs !== undefined && (!Number.isSafeInteger(movie.expiresAtMs) || Date.now() >= movie.expiresAtMs))
         throw new Error('expired');
       if (movie.local) await invoke('open_downloaded', { key: movie.local });
-      else await invoke('open_network', { media: { url, title: movie.title, seconds: movie.startTime, paused: true,
+      else await invoke('open_network', { site: site && { tabId: site.tabId, url: site.url, video },
+        media: { url, title: movie.title, seconds, paused: true,
         protectedContent: movie.protectedContent, headsetMovie: grant, mediaReferrer: movie.mediaReferrer,
         sourcePluginId: movie.sourcePluginId, localRecovery: movie.localRecovery } });
       const deadline = performance.now() + 20000;
       do {
         signal.throwIfAborted();
         await readStatus();
-        if (status.trackRevision && status.trackRevision === tracks.revision) return;
+        if (status.trackRevision && status.trackRevision === tracks.revision) {
+          if (!site) return;
+          const stats = await readNativeStatistics();
+          if (stats.width && stats.height && status.duration > 0) return;
+        }
         await delay(signal, 100);
       } while (performance.now() < deadline);
       throw new Error('media-open');
@@ -250,14 +256,21 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
     function poll() {
       timer = window.setTimeout(() => {
         void refresh().then(() => { if (!closed && !signal.aborted) poll(); }, reportFailure);
-      }, 200);
+      }, site && status.paused ? 750 : 200);
     }
     const split = separateVideoRenditions({ ...movie, qualities: movie.qualities ?? [], selectedQualityId: movie.selectedQualityId ?? '' },
       variant => command(async () => {
+        if (site) {
+          const playing = !status.paused;
+          await open(movie.url, variant.url, status.time);
+          if (playing) await invoke('set_paused', { paused: false });
+          return;
+        }
         await invoke('select_library_video', { revision: tracks.revision, url: variant.url });
       }), signal);
-    const session = nativeMovieStage(async () => {
-      try { await open(movie.url); }
+    const session = (site?.stage ?? nativeMovieStage)(async () => {
+      const firstVideo = movie.separateVideo?.find(entry => entry.qualityId === split?.selected());
+      try { await open(movie.url, site ? firstVideo?.url : undefined); }
       catch (error) {
         if (libraryAudio || !movie.fallbackUrl || signal.aborted) throw error;
         await invoke('stop');
@@ -268,9 +281,8 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
         await alignMusicDecoder(movie.startTime, status, () => !signal.aborted,
           seconds => invoke('seek', { seconds }), async () => { await readStatus(); return status; }, ms => delay(signal, ms));
       }
-      if (split) {
-        const video = movie.separateVideo!.find(entry => entry.qualityId === split.selected())!;
-        await invoke('select_library_video', { revision: tracks.revision, url: video.url });
+      if (firstVideo && !site) {
+        await invoke('select_library_video', { revision: tracks.revision, url: firstVideo.url });
       }
       if (!libraryAudio && movie.playMethod === 'DirectPlay' && movie.audioIndex !== undefined) {
         const audio = tracks.tracks.filter(track => track.kind === 'audio');

@@ -10,7 +10,7 @@ import { ChoiceMenu, observeScrollEdges } from './selection-controls';
 import { BrowserSettings } from './browser-settings';
 import { HistoryUndo, linkActions, RecordMenu } from './browser-records';
 import { PageScreenshot } from './page-screenshot';
-import { hasWindowCaption, WindowCaption } from './window-caption';
+import { useWindowCaption } from './window-caption';
 import type { ActiveWorkspace } from './native-workspace';
 import { Modal, useModal } from './modal';
 import { visibleHeight } from './window-appearance';
@@ -352,8 +352,12 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   suspended: boolean; openShader(): void; viewport: RefObject<HTMLDivElement | null>; videoSettings?: ReactNode;
 }) {
   const ui = snapshot.controls!, meta = chrome.omnibox;
-  const [overlay, show] = useState<'more' | 'address' | 'recent' | 'recentMore' | 'scripts' | 'scriptsMore'>();
+  const [overlay, show] = useState<'more' | 'address' | 'recent' | 'recentMore' | 'scripts' | 'scriptsMore' | 'shield'>();
   const scriptTrigger = useRef<HTMLButtonElement>(null);
+  const shieldTrigger = useRef<HTMLButtonElement>(null);
+  const bookmarkTrigger = useRef<HTMLButtonElement>(null);
+  const shield = chrome.siteActions?.find(item => item.id === 'toggleFilter');
+  const shieldSettings = chrome.overflowSections.flatMap(group => group.actions).find(item => item.payload?.name === 'filters');
   const switchingScripts = useRef<string>(undefined);
   const scriptOpen = overlay === 'scripts' || overlay === 'scriptsMore';
   const toggleScript: Execute = item => {
@@ -372,7 +376,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const bar = useRef<HTMLDivElement>(null);
   // Change the tab strip and its overflow actions together, including after safe-area changes.
   const [available, setAvailable] = useState(() => window.innerWidth);
-  const windowed = chrome.mode === 'browser' && hasWindowCaption();
+  const windowed = useWindowCaption() && chrome.mode === 'browser';
   const desktop = available >= 1024 || windowed, mobile = !windowed && available < 640;
   const tabs = desktop && chrome.tabs;
   const tabList = useRef<HTMLDivElement>(null), more = useRef<HTMLButtonElement>(null);
@@ -506,6 +510,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     }
   }, [chrome.activeSheet, snapshot.activeTabId]);
   const anchor = switchingTabs && tabButton ? tabMenu :
+    chrome.activeSheet === 'bookmark-editor' && secondary ? bookmarkTrigger :
     chrome.activeSheet === 'profiles' && tabs && secondary && chrome.profile ? profileMenu :
     ['profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
   const homeLabel = localText(privateWindow ? 'workspace:closePrivate' : 'workspace:returnHome');
@@ -669,7 +674,6 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         expanded={!child && chrome.activeSheet === 'profiles'} run={action} text={!!profile && !profile.builtInDefault} />}</div>
       {internal && overflow}
       </div>
-      {!suspended && <WindowCaption />}
     </div>}
     <div ref={bar} className="space-bar" role="toolbar" aria-label={chrome.title} data-mode={chrome.mode}
       data-start={internal || undefined} aria-hidden={internal && !!tabs || undefined} data-loading={!!page?.loading}>
@@ -708,8 +712,12 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         <bdi dir={!settings && meta ? 'ltr' : 'auto'}>{settings ? prefs?.title : meta ? (prefs?.address === 'full' || desktop && prefs?.address !== 'host'
           ? meta.fullUrl : meta.displayHost) || localText('workspace:address') : chrome.title}</bdi>
       </button>)}
-      {secondary && chrome.bookmark && <Action item={chrome.bookmark} run={action} />}
-      {secondary && chrome.siteActions?.map(item => <Action key={item.id} item={item} run={action}
+      {secondary && chrome.bookmark && <Action item={{ ...chrome.bookmark, pressed: undefined }} run={action}
+        trigger={bookmarkTrigger} expanded={chrome.activeSheet === 'bookmark-editor'} />}
+      {secondary && chrome.siteActions?.map(item => item === shield ?
+        <Action key={item.id} item={{ ...item, input: undefined, pressed: undefined }} label={shieldSettings?.label}
+          run={() => { setInline(false); show('shield'); }} trigger={shieldTrigger} expanded={overlay === 'shield'} /> :
+        <Action key={item.id} item={item} run={action}
         trigger={item.id === 'pageScripts' ? scriptTrigger : undefined} expanded={item.id === 'pageScripts' ? overlay === 'scripts' : undefined} />)}
       {profile?.ephemeral && !tabs && <span className="browser-private" title={localText('workspace:privateMode')}>
         <Icon name="incognito" size={18} /><span className="sr-only">{localText('workspace:privateMode')}</span></span>}
@@ -736,6 +744,11 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}
     {overlay === 'address' && !start && <Sheet hideHeader title={meta ? localText('workspace:addressSearch') : chrome.title} close={() => show(undefined)}
       suspended={suspended} error={error}>{editor}</Sheet>}
+    {overlay === 'shield' && shield && <Sheet title={meta?.displayHost || chrome.title} suspended={suspended}
+      anchor={mobile ? undefined : shieldTrigger} close={() => show(undefined)} error={error}
+      footer={shieldSettings && <Action item={shieldSettings} run={action} text />}>
+      <div className="space-grid"><Action item={shield} text run={run} /></div>
+    </Sheet>}
     {scriptOpen && chrome.scriptMenu && <Sheet title={chrome.scriptMenu.title} suspended={suspended} back={overlay === 'scriptsMore'}
       anchor={mobile ? undefined : overlay === 'scriptsMore' ? more : scriptTrigger} error={error}
       close={() => show(overlay === 'scriptsMore' ? 'more' : undefined)}

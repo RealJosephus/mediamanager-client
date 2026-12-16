@@ -45,6 +45,8 @@ export const icons = {
   stop: line('M5 5h14v14H5Z'),
   close: line('m6 6 12 12M18 6 6 18'),
   minus: line('M4 12h16'),
+  maximize: line('M6.5 4.5h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z'),
+  restore: line('M8 7V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-2', 'M6 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z'),
   plus: line('M4 12h16M12 4v16'),
   edit: line('M4 16 16.5 3.5a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1Z', 'm14 6 4 4'),
   tabs: line('M7 7h14v14H7ZM3 17V3h14'),
