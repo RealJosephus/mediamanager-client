@@ -1567,7 +1567,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           }}>
           {(action, activeSource) => (
             <Summary item={movie} open={related} source={activeSource} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
-              context={hasParent && !compactEpisodeNav ? '' : episodeContext} playing={playing && !group}>
+              context={hasParent ? compactEpisodeNav && formatEpisodeTag(t, movie) : episodeContext} playing={playing && !group}>
               <div className="detail-controls">
                 {action}
                 {playing && movie.overview && <h2 className="playing-synopsis-heading">{t('library:synopsis')}</h2>}

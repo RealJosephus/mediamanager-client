@@ -1584,6 +1584,19 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await episodeNav.locator('.detail-next').waitFor();
   assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Season 1', 'Starlight', 'E1–2', '']);
   const initialViewport = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 780 });
+  const compactPicker = episodeNav.getByRole('button', { name: 'Episodes', exact: true });
+  await compactPicker.tap();
+  const episodeMenu = page.locator('.season-episode-popover');
+  const checkedEpisode = episodeMenu.locator('button[aria-current=true]');
+  assert.match(await checkedEpisode.innerText(), /Launch/);
+  assert.ok(await checkedEpisode.evaluate(node => node === document.activeElement && !!node.querySelector('svg')));
+  await page.keyboard.press('ArrowDown');
+  assert.ok(await episodeMenu.getByRole('button', { name: /Drift/ }).evaluate(node => node === document.activeElement));
+  assert.match(await checkedEpisode.innerText(), /Launch/);
+  await page.keyboard.press('Escape');
+  await episodeMenu.waitFor({ state: 'detached' });
+  assert.ok(await compactPicker.evaluate(node => node === document.activeElement));
   for (const width of [320, 360, 640, initialViewport.width]) {
     await page.setViewportSize({ width, height: 780 });
     assert.ok(await episodeNav.evaluate(bar => {

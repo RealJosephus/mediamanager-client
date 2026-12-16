@@ -11,6 +11,22 @@ import { useModal } from './modal';
 
 type Value = string | number;
 
+export function observeScrollEdges(list: HTMLElement) {
+  const edges = () => {
+    list.toggleAttribute('data-above', list.scrollTop > 1);
+    list.toggleAttribute('data-below', list.scrollHeight - list.clientHeight - list.scrollTop > 1);
+  };
+  const observer = new ResizeObserver(edges);
+  observer.observe(list);
+  for (const group of list.children) observer.observe(group);
+  list.addEventListener('scroll', edges, { passive: true });
+  edges();
+  return () => {
+    observer.disconnect();
+    list.removeEventListener('scroll', edges);
+  };
+}
+
 const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button):enabled, .library-drawer summary';
 
 // Keep Enter on the row the mouse actually moved to. A stationary pointer

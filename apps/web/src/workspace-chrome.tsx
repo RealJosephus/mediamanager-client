@@ -6,7 +6,7 @@ import { workspaceIconIds, type WorkspaceAction, type WorkspaceChrome, type Work
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
-import { ChoiceMenu } from './selection-controls';
+import { ChoiceMenu, observeScrollEdges } from './selection-controls';
 import { BrowserSettings } from './browser-settings';
 import { PageScreenshot } from './page-screenshot';
 import type { ActiveWorkspace } from './native-workspace';
@@ -66,19 +66,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
     if (!hasFooter || suspended) return;
     const list = ref.current?.querySelector<HTMLElement>(':scope > [data-scroll]');
     if (!list) return;
-    const edges = () => {
-      list.toggleAttribute('data-above', list.scrollTop > 1);
-      list.toggleAttribute('data-below', list.scrollHeight - list.clientHeight - list.scrollTop > 1);
-    };
-    const observer = new ResizeObserver(edges);
-    observer.observe(list);
-    for (const group of list.children) observer.observe(group);
-    list.addEventListener('scroll', edges, { passive: true });
-    edges();
-    return () => {
-      observer.disconnect();
-      list.removeEventListener('scroll', edges);
-    };
+    return observeScrollEdges(list);
   }, [hasFooter, suspended]);
   useLayoutEffect(() => {
     const node = ref.current!, display = window.visualViewport;

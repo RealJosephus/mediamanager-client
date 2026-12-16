@@ -10,7 +10,7 @@ import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, Sourc
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail } from './catalog-rail';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
-import { AnchoredPopover, ChoiceMenu } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, observeScrollEdges } from './selection-controls';
 import { CardFlag } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { MediaImage, type MediaImageVariant } from './media-image';
@@ -446,27 +446,28 @@ function useCenteredCurrentFocus(open: boolean, listRef: RefObject<HTMLDivElemen
     if (!open) return;
     const list = listRef.current;
     const scroller = list?.closest<HTMLElement>('.anchored-popover-body');
-    const target = list?.querySelector<HTMLButtonElement>('[aria-current="true"]')
+    const target = list?.querySelector<HTMLButtonElement>('button[aria-current="true"]:enabled')
       ?? list?.querySelector<HTMLButtonElement>('button:not(:disabled)');
     if (target && scroller) {
-      scroller.scrollTop = Math.max(0, target.offsetTop - Math.round((scroller.clientHeight - target.offsetHeight) / 2));
+      scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+        - (scroller.clientHeight - target.offsetHeight) / 2;
       target.focus({ preventScroll: true });
+      return observeScrollEdges(scroller);
     }
   }, [open, listRef, depKey]);
 }
 
-function useResolvedEpisodeContext(currentId: string, initialContext?: EpisodeContext, load?: () => Promise<EpisodeContext | undefined>) {
-  const [loaded, setLoaded] = useState<{ itemId: string; context: EpisodeContext }>();
-  const resolved = initialContext ?? (loaded?.itemId === currentId ? loaded.context : undefined);
+function useResolvedEpisodeContext(open: boolean, initialContext?: EpisodeContext, load?: () => Promise<EpisodeContext | undefined>) {
+  const [loaded, setLoaded] = useState<EpisodeContext | null>();
   useEffect(() => {
-    if (resolved || !load) return;
+    if (!open || initialContext || !load) return;
     let live = true;
-    void load().then(context => {
-      if (live && context) setLoaded({ itemId: currentId, context });
-    }).catch(() => {});
+    setLoaded(undefined);
+    void load().then(context => { if (live) setLoaded(context ?? null); },
+      () => { if (live) setLoaded(null); });
     return () => { live = false; };
-  }, [currentId, resolved, load]);
-  return resolved;
+  }, [open, initialContext, load]);
+  return initialContext ?? loaded;
 }
 
 export function SeriesSeasonSplitNav<T extends SourceSeasonEntry>({ seriesTitle, seasons, currentSeasonId, busy, onBack, selectSeason }: {
@@ -499,7 +500,7 @@ export function SeriesSeasonSplitNav<T extends SourceSeasonEntry>({ seriesTitle,
           setOpen(true);
         }
       }}>
-      <span>{seriesTitle}</span>
+      <span>{seriesTitle}</span><Icon name="down" size={14} />
     </button>
     {open && <AnchoredPopover trigger={trigger} align="start" width={268} maxHeight={340} sheetOnCompact={false}
       title={seriesTitle} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
@@ -520,6 +521,7 @@ export function SeriesSeasonSplitNav<T extends SourceSeasonEntry>({ seriesTitle,
               <span className="season-ep-code">{sLabel}</span>
               <span className="season-ep-title" dir="auto">{caption}</span>
             </> : <span className="season-ep-title" dir="auto">{sLabel}</span>}
+            {isCurrent && <Icon name="check" size={16} />}
           </button>;
         }) : <p role="status" className="season-episode-status">{t('library:noEpisodes')}</p>}
       </div>
@@ -541,7 +543,7 @@ export function SeasonSplitBackNav({ label, current, compact, initialContext, lo
   const trigger = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const resolved = useResolvedEpisodeContext(current.id, initialContext, load);
+  const resolved = useResolvedEpisodeContext(open, initialContext, load);
   const seasons = useMemo(() => resolved ? detailSeasons(resolved.detail, resolved.episodes) : [], [resolved]);
 
   useEffect(() => { if (compact) setOpen(false); }, [compact]);
@@ -568,7 +570,7 @@ export function SeasonSplitBackNav({ label, current, compact, initialContext, lo
           setOpen(true);
         }
       }}>
-      <span>{label}</span>
+      <span>{label}</span>{load && <Icon name="down" size={14} />}
     </button>
     {open && <AnchoredPopover trigger={trigger} align="start" width={268} maxHeight={340} sheetOnCompact={false}
       title={label} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
@@ -590,9 +592,10 @@ export function SeasonSplitBackNav({ label, current, compact, initialContext, lo
               <span className="season-ep-code">{sLabel}</span>
               <span className="season-ep-title" dir="auto">{caption}</span>
             </> : <span className="season-ep-title" dir="auto">{sLabel}</span>}
+            {isCurrent && <Icon name="check" size={16} />}
           </button>;
         }) : <p role="status" className="season-episode-status">{t('library:noEpisodes')}</p>)
-          : <p role="status" className="season-episode-status">{t('library:loading')}</p>}
+          : <p role="status" className="season-episode-status">{t(resolved === null ? 'library:requestError' : 'library:loading')}</p>}
       </div>
     </AnchoredPopover>}
   </div>;
@@ -614,21 +617,15 @@ export function EpisodeSplitNextNav({ label, current, compact, canAdvance, nextT
   const trigger = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const resolved = useResolvedEpisodeContext(current.id, initialContext, load);
+  const resolved = useResolvedEpisodeContext(open, initialContext, load);
 
-  useEffect(() => { if (compact) setOpen(false); }, [compact]);
   useCenteredCurrentFocus(open && !!resolved?.episodes.length, listRef, `${current.id}:${resolved?.episodes.length ?? 0}`);
 
-  if (compact) {
-    if (!canAdvance) return null;
-    return <button type="button" className="secondary detail-next" data-compact-next
-      aria-label={t('library:nextEpisode')} title={nextTitle} disabled={busy} onClick={onNext}>
-      <Icon name="next" size={18} />
-    </button>;
-  }
+  if (compact && !load && !canAdvance) return null;
+  const pickerLabel = compact ? t('player:selectEpisode') : label;
   return <div className="detail-split-pill detail-episode-split">
-    <button ref={trigger} type="button" className="secondary detail-episode-picker"
-      disabled={busy || !load} aria-haspopup="dialog" aria-expanded={open} title={label}
+    {(!compact || load) && <button ref={trigger} type="button" className="secondary detail-episode-picker"
+      disabled={busy || !load} aria-haspopup="dialog" aria-expanded={open} title={t('player:selectEpisode') + ' · ' + label}
       onClick={() => setOpen(prev => !prev)}
       onKeyDown={event => {
         if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && load && !busy) {
@@ -636,14 +633,14 @@ export function EpisodeSplitNextNav({ label, current, compact, canAdvance, nextT
           setOpen(true);
         }
       }}>
-      <span>{label}</span>
-    </button>
+      <span>{pickerLabel}</span>{load && <Icon name="down" size={14} />}
+    </button>}
     {canAdvance && <button type="button" className="secondary detail-next"
       aria-label={t('library:nextEpisode')} title={nextTitle} disabled={busy} onClick={onNext}>
-      <Icon name="forward" />
+      <Icon name="next" size={18} />
     </button>}
-    {open && <AnchoredPopover trigger={trigger} align="start" width={316} maxHeight={368} sheetOnCompact={false}
-      title={label} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
+    {open && <AnchoredPopover trigger={trigger} align={compact ? 'end' : 'start'} width={352} maxHeight={400} sheetOnCompact={false}
+      title={t('player:selectEpisode')} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
       <div ref={listRef} className="season-episode-list">
         {resolved ? (resolved.episodes.length ? resolved.episodes.map(entry => {
           const code = formatEpisodeTag(t, { episodeNumber: entry.episodeNumber, episodeNumberEnd: entry.episodeNumberEnd });
@@ -658,13 +655,12 @@ export function EpisodeSplitNextNav({ label, current, compact, canAdvance, nextT
               setOpen(false);
               if (!isCurrent) selectEpisode({ ...resolved, next: entry });
             }}>
-            {code && epTitle ? <>
-              <span className="season-ep-code">{code}</span>
-              <span className="season-ep-title" dir="auto">{epTitle}</span>
-            </> : <span className="season-ep-title" dir="auto">{epTitle || code || entry.title}</span>}
+            {code && <span className="season-ep-code">{code}</span>}
+            <span className="season-ep-title" dir="auto">{epTitle || (!code && !entry.spoilerHidden && entry.title)}</span>
+            {isCurrent && <Icon name="check" size={16} />}
           </button>;
         }) : <p role="status" className="season-episode-status">{t('library:noEpisodes')}</p>)
-          : <p role="status" className="season-episode-status">{t('library:loading')}</p>}
+          : <p role="status" className="season-episode-status">{t(resolved === null ? 'library:requestError' : 'library:loading')}</p>}
       </div>
     </AnchoredPopover>}
   </div>;
