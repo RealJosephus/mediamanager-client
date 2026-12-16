@@ -232,5 +232,22 @@
   "desktopAgent": "데스크톱 User-Agent",
   "restoreAgent": "기본값 복원",
   "invalidAgent": "인쇄 가능한 ASCII 문자를 2,048자 이내로 한 줄에 입력하세요.",
-  "browserDefault": "브라우저 기본값 사용"
+  "browserDefault": "브라우저 기본값 사용",
+  "performance": "성능",
+  "memorySaver": "메모리 절약",
+  "moderate": "보통 · 60분",
+  "balanced": "균형 · 30분",
+  "maximum": "최대 · 5분",
+  "memoryHint": "사용하지 않는 탭을 해제하고 돌아오면 다시 로드합니다. 미디어를 재생했거나 입력한 내용이 있는 탭은 유지합니다.",
+  "keepActive": "이 사이트를 항상 활성 상태로 유지",
+  "energySaver": "절전 모드",
+  "lowBattery": "배터리 20% 이하",
+  "unplugged": "배터리 사용 시",
+  "energyHint": "배터리 사용 시 미리 로드하지 않고 유휴 페이지를 덜 자주 확인합니다.",
+  "savingEnergy": "절전 모드가 켜져 있습니다. 미리 로드하지 않고 유휴 페이지를 덜 자주 확인합니다.",
+  "preloadPages": "페이지 미리 로드",
+  "standard": "표준",
+  "extended": "확장",
+  "preloadHint": "동일한 HTTPS 사이트만 해당합니다. 표준은 링크를 누르면, 확장은 마우스를 올려도 미리 로드합니다.",
+  "hardwareAcceleration": "가능한 경우 하드웨어 가속 사용"
 }

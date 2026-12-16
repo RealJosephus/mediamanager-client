@@ -25,7 +25,9 @@
 .browser-settings-list > .choice-menu .choice-trigger { white-space: normal; text-align: start; max-width: 62%; }
 .workspace .browser-settings-list > form:not(.browser-setting) { display: grid; padding-block: 12px; }
 .browser-settings-list > form .schema-section { margin: 0; }
-.browser-settings-list > .setting-switch small { display: block; margin-top: 5px; font-size: 13px; color: var(--mm-ink-secondary); }
+.browser-settings-list > :is(.setting-switch, .browser-setting) small { display: block; margin-top: 5px; font-size: 13px; color: var(--mm-ink-secondary); }
+.browser-setting:has(small) > .choice-menu { flex-shrink: 0; }
+.workspace .browser-settings-list > .browser-setting:has(small) { padding-block: 18px; }
 .workspace .browser-settings-list > button::before { content: ''; position: absolute; inset: 3px -12px; border-radius: 10px; }
 .workspace .browser-settings-list > button:hover:enabled { background: transparent; }
 .workspace .browser-settings-list > button:is(:hover:enabled,:focus-visible)::before { background: var(--mm-surface-2); }
@@ -56,7 +58,11 @@
   .browser-settings { display: flex; flex-direction: column; }
   .browser-settings aside { flex: none; padding: 12px 0; border: 0; }
   .browser-settings h1 { display: none; }
-  .workspace .browser-settings nav { flex-direction: row; padding-inline: 14px; scrollbar-width: none; scroll-padding-inline: 14px; }
+  .workspace .browser-settings nav { flex-direction: row; padding-inline: 14px; scrollbar-width: none; scroll-padding-inline: 14px;
+    mask-image: linear-gradient(to right, transparent, black 14px, black calc(100% - 14px), transparent);
+  }
+  .workspace .browser-setting:has(small) > .choice-menu { max-width: 100%; }
+  .workspace .browser-setting:has(small) > .choice-menu button { min-height: 44px; }
   .workspace .browser-settings nav button { min-height: 44px; width: auto; gap: 7px; padding: 8px 12px; border-radius: 999px; white-space: nowrap; }
   .browser-setting-page { padding: 14px 20px 36px; }
   .workspace .browser-settings h2 { font-size: 21px; margin-bottom: 12px; }

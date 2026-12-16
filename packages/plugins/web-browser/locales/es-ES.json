@@ -232,5 +232,22 @@
   "desktopAgent": "User-Agent de escritorio",
   "restoreAgent": "Restablecer",
   "invalidAgent": "Usa una sola línea de hasta 2048 caracteres ASCII imprimibles.",
-  "browserDefault": "Usar el valor del navegador"
+  "browserDefault": "Usar el valor del navegador",
+  "performance": "Rendimiento",
+  "memorySaver": "Ahorro de memoria",
+  "moderate": "Moderado · 60 min",
+  "balanced": "Equilibrado · 30 min",
+  "maximum": "Máximo · 5 min",
+  "memoryHint": "Libera pestañas inactivas y las recarga al volver. Conserva las que tienen contenido multimedia o datos sin enviar.",
+  "keepActive": "Mantener activo este sitio",
+  "energySaver": "Ahorro de energía",
+  "lowBattery": "Con un 20 % o menos",
+  "unplugged": "Al usar la batería",
+  "energyHint": "Con batería, pausa la precarga y comprueba las páginas inactivas con menos frecuencia.",
+  "savingEnergy": "Activo. La precarga está en pausa y se comprueban menos las páginas inactivas.",
+  "preloadPages": "Precargar páginas",
+  "standard": "Estándar",
+  "extended": "Ampliada",
+  "preloadHint": "Solo en el mismo sitio HTTPS. La estándar comienza al pulsar y la ampliada también al pasar el cursor.",
+  "hardwareAcceleration": "Usar aceleración por hardware si está disponible"
 }

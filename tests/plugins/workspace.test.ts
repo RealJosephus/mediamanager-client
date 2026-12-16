@@ -1113,6 +1113,48 @@ test('only the declared site can probe its own profile and the engine relays pre
   await assert.rejects(browser.controller.openTab({ url, contentMode: 'hybrid-watch' }));
 });
 
+test('only idle unprotected tabs release their renderer and retain their stack', async t => {
+  const { transport, pages, commands } = environment();
+  let idle = false;
+  transport.performance = {
+    initialization: '/* lifecycle */', async idle() { return idle; },
+    async status({ energy }) { return { battery: true, hardware: true, preload: true, saving: energy === 'unplugged' }; },
+  };
+  const { session, registry } = await packaged(transport);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  try {
+    const set = (key: string, value: string | boolean) => session.executeAction('preference', { profileId: 'default', key, value });
+    await set('memory', 'maximum');
+    await set('energy', 'unplugged');
+    await set('hardware', false);
+    const url = 'https://movie.example/start';
+    const page = await session.executeAction('go', { address: url });
+    const id = page.activeTabId!;
+    assert.equal(commands.findLast(item => item.operation === 'open')?.hardwareAcceleration, false);
+    assert.equal((await session.getSnapshot()).controls?.chrome?.savingPower, true);
+    await session.executeAction('panel', { name: 'new' });
+    await session.getSnapshot();
+    t.mock.timers.tick(300001);
+    await session.getSnapshot();
+    assert.ok(pages.has(id));
+    idle = true;
+    t.mock.timers.tick(300001);
+    const sleeping = await session.getSnapshot();
+    assert.ok(!pages.has(id));
+    assert.equal(sleeping.tabs.find(tab => tab.tabId === id)?.sleeping, true);
+    assert.ok(sleeping.controls?.chrome?.reopenTab?.disabled);
+    const restored = await session.executeAction('select', { tabId: id });
+    assert.equal(restored.tabs[0]?.url, url);
+    assert.equal(pages.size, 1);
+    await session.executeAction('keepActive', { tabId: restored.activeTabId, site: 'movie.example' });
+    await session.executeAction('panel', { name: 'new' });
+    await session.getSnapshot();
+    t.mock.timers.tick(300001);
+    await session.getSnapshot();
+    assert.ok(pages.has(restored.activeTabId!));
+  } finally { await registry.disposeAll(); }
+});
+
 test('browser edits the real UA for each mode and restores the current engine defaults', async () => {
   const { transport, commands } = environment();
   transport.nativeUserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141 Safari/537.36 Edg/141 WebView2/141';

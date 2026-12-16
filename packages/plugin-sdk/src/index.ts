@@ -1166,6 +1166,9 @@ export type WebFilterCommand =
   | { kind: 'edit'; rules: string };
 
 export interface WebEngineController {
+  browserPerformance?(input: { energy: 'off' | 'low' | 'unplugged'; preload: 'off' | 'standard' | 'extended'; activeTab?: string }):
+    Promise<{ battery: boolean; preload: boolean; saving: boolean; hardware?: boolean }>;
+  canSleepTab?(tabId: string, url: string): Promise<boolean>;
   readonly userAgents?: Readonly<Record<'mobile' | 'desktop', string>>;
   readonly defaultContentMode?: 'mobile' | 'desktop';
   readonly backend: WebEngineBackendKind;
@@ -1185,7 +1188,7 @@ export interface WebEngineController {
   listDownloads(profileId: string): Promise<readonly WorkspaceDownloadItem[]>;
   downloadFiles?(profileId: string, ids: readonly string[]): Promise<readonly WorkspaceDownloadFile[]>;
   forgetDownload(profileId: string, id: string): Promise<void>;
-  openTab(input: { profileId?: string; url: string; contentMode?: WebContentMode; originalPage?: boolean; userAgent?: string }): Promise<WebEngineTabViewport>;
+  openTab(input: { profileId?: string; url: string; contentMode?: WebContentMode; originalPage?: boolean; userAgent?: string; hardwareAcceleration?: boolean }): Promise<WebEngineTabViewport>;
   navigateTab(tabId: string, url: string): Promise<WebEngineTabViewport>;
   readTab(tabId: string): Promise<{ view: WebEngineTabViewport; popups: readonly string[]; scriptLink?: string;
     contextMenu?: { link?: string; media?: string } }>;
@@ -1253,7 +1256,7 @@ export const workspaceIconIds = [
   'home', 'back', 'forward', 'reload', 'stop', 'search', 'close', 'plus', 'tabs', 'bookmark', 'bookmark-filled',
   'history', 'reopen', 'download', 'find', 'shield', 'shield-off', 'script', 'desktop', 'mobile', 'theater', 'shader',
   'vr-headset', 'user', 'incognito', 'trash', 'settings', 'more', 'external', 'lock', 'unlock', 'warning',
-  'play', 'book-open', 'copy', 'folder', 'filter', 'globe', 'print', 'camera', 'devtools',
+  'play', 'book-open', 'copy', 'folder', 'filter', 'globe', 'print', 'camera', 'devtools', 'moon',
 ] as const;
 export type WorkspaceIconId = typeof workspaceIconIds[number];
 
@@ -1287,6 +1290,7 @@ export interface WorkspaceForm {
 }
 
 export interface WorkspaceChrome {
+  savingPower?: boolean;
   mode: 'browser' | 'site-workspace';
   preferences?: {
     settingsId?: string; title: string; bar: WorkspaceAction; bookmarks: WorkspaceAction; home: WorkspaceAction;
@@ -1295,7 +1299,7 @@ export interface WorkspaceChrome {
     sections: readonly { label: string; icon: WorkspaceIconId; items: readonly (WorkspaceAction |
       { languages: WebsiteLanguages; submit: WorkspaceAction } |
       { agent: { label: string; original: string; value: string; invalid: string; reset: string; cancel: string; submit: WorkspaceAction } } |
-      { label: string; choices: readonly WorkspaceAction[] } |
+      { label: string; detail?: string; choices: readonly WorkspaceAction[] } |
       { label: string; field: { value: string; placeholder: string; submit: WorkspaceAction } })[] }[];
   };
   title: string;

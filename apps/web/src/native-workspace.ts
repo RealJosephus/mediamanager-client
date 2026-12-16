@@ -12,6 +12,7 @@ import type { ScopedStorage, SourceFetch, WebDataRemoval, WorkspacePlugin, Works
 import type { LibraryHost } from './library-host-port';
 import { openPluginWorker } from './library-source';
 import { nativeWebStage } from './native-stage';
+import { browserPerformance } from './browser-performance';
 import { discoverWorkspaces } from './plugin-loader';
 import { providerChannel } from './provider-channel';
 import type { WorkspaceStart } from './workspace-worker';
@@ -105,7 +106,8 @@ export async function nativeWorkspaces(host: LibraryHost) {
   const entries = discoverWorkspaces(load);
   if (!entries.length) return;
   const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; privateWindow?: boolean; privateWindows?: boolean;
-    pageTools?: PageTool[]; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean; webExtensions?: boolean; webHeadset?: boolean; webDepth?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
+    pageTools?: PageTool[]; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean; webExtensions?: boolean; webHeadset?: boolean; webDepth?: boolean;
+    hardwareAcceleration?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
     fetchSource: (base: string, pluginId: string): SourceFetch => async input => {
@@ -175,6 +177,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           onFullscreen: media?.native,
           defaultContentMode: Math.min(screen.width, screen.height) < 600 ? 'mobile' : 'desktop',
           nativeUserAgent: navigator.userAgent,
+          performance: !viewportPolicy && capabilities.documentScripts ? browserPerformance(stage.exchange, capabilities.hardwareAcceleration) : undefined,
           request: stage.request,
           namedProfiles: capabilities.namedProfiles,
           webExtensions: capabilities.webExtensions,

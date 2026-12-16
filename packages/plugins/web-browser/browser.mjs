@@ -56,13 +56,16 @@ export async function openWorkspace(_values, context) {
   let contextMenu, bookmarkTarget, bookmarkList;
   let permissions = [];
   let layout = new Map();
+  let performance, nextCheck = 0, lastActive, keepActive = [];
+  const hardware = () => performance?.hardware ? preferences.hardware : undefined;
   const contentMode = url => layout.get(new URL(url).hostname) ??
     (preferences.siteVersion === 'auto' ? engine.defaultContentMode ?? 'desktop' : preferences.siteVersion);
   const agent = mode => preferences[mode + 'Agent'] || undefined;
   const openView = async url => {
     const mode = contentMode(url), userAgent = agent(mode);
-    const view = await engine.openTab({ profileId: activeProfileId, url, contentMode: mode, userAgent });
-    return { ...view, agentOverride: userAgent };
+    const hardwareAcceleration = hardware();
+    const view = await engine.openTab({ profileId: activeProfileId, url, contentMode: mode, userAgent, hardwareAcceleration });
+    return { ...view, agentOverride: userAgent, hardwareAcceleration };
   };
   let scripts, extensions, scriptSource;
   let disposed = false;
@@ -122,7 +125,8 @@ export async function openWorkspace(_values, context) {
   async function activate(tab) {
     if (!tab) throw workspaceMessage(tr('tabClosed'));
     if (tab.url !== 'about:blank' && (!live.has(tab.tabId) || tab.crashed || tab.contentMode !== contentMode(tab.url) ||
-        tab.agentOverride !== agent(tab.contentMode))) await attach(tab);
+        tab.agentOverride !== agent(tab.contentMode) || tab.hardwareAcceleration !== hardware())) await attach(tab);
+    delete tab.idleSince;
     activeTabId = tab.tabId;
     show();
     await save();
@@ -145,6 +149,9 @@ export async function openWorkspace(_values, context) {
     }
     activeProfileId = profileId;
     preferences = { ...defaults, ...stored };
+    keepActive = await read(profileId, 'keep-active', []);
+    performance = await engine.browserPerformance?.({ energy: preferences.energy, preload: 'off' });
+    nextCheck = 0;
     const fresh = !initialized.has(profileId) && preferences.startup !== 'restore';
     initialized.add(profileId);
     permissions = remembered;
@@ -281,6 +288,7 @@ export async function openWorkspace(_values, context) {
     const tab = current();
     if (!tab || !live.has(tab.tabId) || tab.crashed) return;
     const { view, popups, contextMenu: hit, scriptLink } = await engine.readTab(tab.tabId);
+    if (tab.loading || tab.url !== view.url) nextCheck = 0;
     const wasRedirect = tab.initial;
     const changed = tab.url !== view.url || tab.title !== view.title;
     Object.assign(tab, view);
@@ -411,6 +419,14 @@ export async function openWorkspace(_values, context) {
         const next = preference(preferences, data.key, data.value, tr);
         await write('preferences', next);
         preferences = next;
+        nextCheck = 0;
+        break;
+      }
+      case 'keepActive': {
+        if (!tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname || !data.site) throw workspaceMessage(tr('siteChanged'));
+        const next = keepActive.includes(data.site) ? keepActive.filter(site => site !== data.site) : [...keepActive, data.site];
+        await write('keep-active', next);
+        keepActive = next;
         break;
       }
       case 'home':
@@ -765,6 +781,38 @@ export async function openWorkspace(_values, context) {
     }
   }
 
+  async function maintainTabs() {
+    if (!performance) return;
+    const now = Date.now(), active = current();
+    if (active) delete active.idleSince;
+    for (const tab of tabs) {
+      if (tab !== active && live.has(tab.tabId)) tab.idleSince ??= now;
+    }
+    if (lastActive === activeTabId && nextCheck > now) return;
+    lastActive = activeTabId;
+    nextCheck = now + 15000;
+    performance = await engine.browserPerformance({ energy: preferences.energy, preload: preferences.preload,
+      activeTab: live.has(activeTabId) && !active?.crashed && !active?.loading ? activeTabId : undefined });
+    const minutes = { moderate: 60, balanced: 30, maximum: 5 }[preferences.memory];
+    if (!minutes || downloads.some(item => item.status === 'downloading')) return;
+    const threshold = now - minutes * 60000;
+    const eligible = tabs.filter(item => item !== active && live.has(item.tabId) && !item.crashed &&
+      item.idleSince <= threshold && !keepActive.includes(new URL(item.url).hostname));
+    const oldest = eligible.sort((a, b) => a.idleSince - b.idleSince)[0];
+    if (!oldest) return;
+    // Close only a known idle renderer. Its navigation stack, tab position
+    // and parent survive and it never appears in Recently closed.
+    const id = oldest.tabId;
+    if (!await engine.canSleepTab(id, oldest.url) || id === activeTabId || !live.has(id)) {
+      oldest.idleSince = now;
+      return;
+    }
+    await engine.closeTab(id);
+    live.delete(id);
+    oldest.loading = false;
+    delete oldest.idleSince;
+  }
+
   function snapshot() {
     const state = { activeProfileId, profiles, activeTabId, bookmarks, bookmarkFolders, history, downloads, searchQuery: query,
       tabs: tabs.map(t => ({ tabId: t.tabId, parentTabId: t.parentTabId, profileId: t.profileId, url: t.url, title: t.title,
@@ -774,6 +822,7 @@ export async function openWorkspace(_values, context) {
         crashed: t.crashed, video: t.video })) };
     return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, closedTabs,
       preferences, languages, userAgents: engine.userAgents, settingsId: tabs.find(item => item.settings)?.tabId,
+      performance, keepActive, ephemeral: profiles.find(item => item.profileId === activeProfileId)?.ephemeral,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
       engines: choices(), namedProfiles: engine.namedProfiles && !engine.privateWindow, privateProfiles: engine.privateProfiles,
       privateWindow: engine.privateWindow,
@@ -792,6 +841,7 @@ export async function openWorkspace(_values, context) {
       filters?.tick();
       await refresh();
       if (tabs.length || downloads.length) await transfers();
+      await maintainTabs();
       return snapshot();
     },
     async executeAction(action, data = {}) {

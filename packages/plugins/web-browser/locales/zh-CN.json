@@ -232,5 +232,22 @@
   "desktopAgent": "电脑版 User-Agent",
   "restoreAgent": "恢复默认",
   "invalidAgent": "请输入一行可打印的 ASCII 字符，最多 2,048 个。",
-  "browserDefault": "跟随浏览器设置"
+  "browserDefault": "跟随浏览器设置",
+  "performance": "性能",
+  "memorySaver": "省内存模式",
+  "moderate": "适中 · 60 分钟",
+  "balanced": "均衡 · 30 分钟",
+  "maximum": "最大限度 · 5 分钟",
+  "memoryHint": "释放闲置标签页占用的内存，返回时重新加载。播放过媒体或有未提交内容的页面会保留。",
+  "keepActive": "始终让此网站保持活跃",
+  "energySaver": "节能模式",
+  "lowBattery": "电量不高于 20% 时",
+  "unplugged": "使用电池时",
+  "energyHint": "使用电池时暂停预加载，减少对闲置页面的检查。",
+  "savingEnergy": "节能模式已生效。已暂停预加载，减少对闲置页面的检查。",
+  "preloadPages": "预加载网页",
+  "standard": "标准",
+  "extended": "扩展",
+  "preloadHint": "仅限同一 HTTPS 网站。标准模式在按下链接时预加载，扩展模式还会在鼠标悬停时预加载。",
+  "hardwareAcceleration": "可用时使用硬件加速"
 }

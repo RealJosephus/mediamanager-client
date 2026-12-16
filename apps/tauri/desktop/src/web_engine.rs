@@ -110,6 +110,7 @@ pub(super) enum Request {
         initialization: Option<String>,
         accept_language: Option<String>,
         user_agent: Option<String>,
+        hardware_acceleration: Option<bool>,
         site_hosts: Option<Vec<String>>,
         content_mode: Option<String>,
         auth_probe: Option<data::Probe>,
@@ -1058,6 +1059,7 @@ impl SystemWebViewBackend {
                 let extensions = false;
                 return Ok(
                     json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": named_stores().then(data::capabilities), "webExtensions": extensions,
+                        "hardwareAcceleration": cfg!(target_os = "linux"),
                         "pageTools": ["print", "screenshot", "devtools"], "privateWindows": true, "privateWindow": tools::private_window()}),
                 );
             }
@@ -1170,6 +1172,7 @@ impl SystemWebViewBackend {
                 site_hosts,
                 content_mode,
                 user_agent,
+                hardware_acceleration,
                 auth_probe,
             } => {
                 let url = permitted_url(&url).ok_or("Enter an HTTP or HTTPS address")?;
@@ -1200,6 +1203,22 @@ impl SystemWebViewBackend {
                     accept_language,
                     user_agent,
                 )?;
+                if hardware_acceleration == Some(false) {
+                    #[cfg(target_os = "linux")]
+                    {
+                        use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+                        use wry::WebViewExtUnix;
+                        let settings = tab
+                            .view
+                            .webview()
+                            .settings()
+                            .ok_or("Missing WebKit settings")?;
+                        settings
+                            .set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    return Err("Web acceleration policy unavailable".into());
+                }
                 tab.auth_probe = auth_probe;
                 tab.events.borrow_mut().tab_id = tab_id.clone();
                 tab.suspend(true)?;

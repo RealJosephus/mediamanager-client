@@ -56,6 +56,8 @@ export function controls(state, ui) {
       { tabId: tab.tabId, site, mode: mobile ? 'desktop' : 'mobile' }, { icon: mobile ? 'desktop' : 'mobile' }),
     ui.layoutOverride && button('contentMode', tr(ui.preferences.siteVersion === 'auto' ? 'deviceDefault' : 'browserDefault'),
       { tabId: tab.tabId, site, mode: 'auto' }, { icon: 'reload' }),
+    ui.performance && ui.preferences.memory !== 'off' && button('keepActive', tr('keepActive'),
+      { tabId: tab.tabId, site }, { icon: 'moon', input: 'switch', pressed: ui.keepActive.includes(site) }),
   ].filter(Boolean);
   const newTab = { ...section('new', tr('newTab')), icon: 'plus', shortcut: 'Ctrl+T' };
   const reopenTab = button('reopen', tr('reopenTab'), { profileId: activeProfileId },
@@ -88,7 +90,7 @@ export function controls(state, ui) {
   const preferences = browserPreferences(ui, tr, activeProfileId, engines, [...manage, profileAction, downloadsAction]);
   const bookmarksAction = { ...section('bookmarks', tr('bookmarks')), icon: 'bookmark', shortcut: 'Ctrl+Shift+O' };
   const chrome = {
-    mode: 'browser', title: tr('browser'), contentMode: tab?.contentMode || 'auto',
+    mode: 'browser', title: tr('browser'), contentMode: tab?.contentMode || 'auto', savingPower: ui.performance?.saving,
     preferences: { ...preferences, bookmarks: bookmarksAction },
     omnibox: {
       displayHost: blank ? '' : meta.host, fullUrl: blank ? '' : tab?.url ?? '', loading: !!tab?.loading,

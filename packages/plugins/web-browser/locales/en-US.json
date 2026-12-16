@@ -232,5 +232,22 @@
   "desktopAgent": "Desktop User-Agent",
   "restoreAgent": "Restore default",
   "invalidAgent": "Use a single line of up to 2,048 printable ASCII characters.",
-  "browserDefault": "Use browser default"
+  "browserDefault": "Use browser default",
+  "performance": "Performance",
+  "memorySaver": "Memory Saver",
+  "moderate": "Moderate · 60 min",
+  "balanced": "Balanced · 30 min",
+  "maximum": "Maximum · 5 min",
+  "memoryHint": "Release idle tabs and reload them when you return. Tabs with media or unsaved input stay open.",
+  "keepActive": "Keep this site active",
+  "energySaver": "Energy Saver",
+  "lowBattery": "At 20% or less",
+  "unplugged": "When unplugged",
+  "energyHint": "On battery power, pause preloading and check idle pages less often.",
+  "savingEnergy": "Active. Preloading is paused and idle pages are checked less often.",
+  "preloadPages": "Preload pages",
+  "standard": "Standard",
+  "extended": "Extended",
+  "preloadHint": "Only links on the same HTTPS site. Standard starts on press. Extended can also start on hover.",
+  "hardwareAcceleration": "Use hardware acceleration when available"
 }

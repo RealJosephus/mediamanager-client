@@ -51,7 +51,7 @@ function Setting({ item, run }: { item: Item; run: Execute }) {
   if ('languages' in item) return <WebsiteLanguageSettings {...item} run={run} />;
   if ('agent' in item) return <AgentEditor agent={item.agent} run={run} />;
   if ('choices' in item) return <div className="browser-setting">
-    <span>{item.label}</span>
+    <span>{item.label}{item.detail && <small>{item.detail}</small>}</span>
     <ChoiceMenu label={item.label} hideLabel value={String(item.choices.findIndex(option => option.pressed))}
       choices={item.choices.map((option, i) => ({ label: option.label, value: String(i), disabled: option.disabled }))}
       onChange={value => { const choice = item.choices[Number(value)]; if (choice && !choice.pressed) void run(choice); }} />

@@ -232,5 +232,22 @@
   "desktopAgent": "Desktop-User-Agent",
   "restoreAgent": "Standard wiederherstellen",
   "invalidAgent": "Eine Zeile mit höchstens 2.048 druckbaren ASCII-Zeichen eingeben.",
-  "browserDefault": "Browserstandard verwenden"
+  "browserDefault": "Browserstandard verwenden",
+  "performance": "Leistung",
+  "memorySaver": "Arbeitsspeicher sparen",
+  "moderate": "Moderat · 60 Min.",
+  "balanced": "Ausgewogen · 30 Min.",
+  "maximum": "Maximal · 5 Min.",
+  "memoryHint": "Inaktive Tabs werden freigegeben und bei der Rückkehr neu geladen. Tabs mit Medien oder Eingaben bleiben geöffnet.",
+  "keepActive": "Diese Website aktiv halten",
+  "energySaver": "Energiesparmodus",
+  "lowBattery": "Bei 20 % oder weniger",
+  "unplugged": "Im Akkubetrieb",
+  "energyHint": "Im Akkubetrieb das Vorladen anhalten und inaktive Seiten seltener prüfen.",
+  "savingEnergy": "Aktiv. Das Vorladen pausiert und inaktive Seiten werden seltener geprüft.",
+  "preloadPages": "Seiten vorladen",
+  "standard": "Standard",
+  "extended": "Erweitert",
+  "preloadHint": "Nur auf derselben HTTPS-Website. Standard beim Drücken, erweitert auch beim Zeigen auf Links.",
+  "hardwareAcceleration": "Hardwarebeschleunigung verwenden, wenn verfügbar"
 }

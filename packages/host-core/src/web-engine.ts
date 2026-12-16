@@ -15,6 +15,11 @@ export interface CertificateChallenge {
 }
 
 export interface WebEngineTransport {
+  performance?: {
+    initialization: string;
+    status: NonNullable<WebEngineController['browserPerformance']>;
+    idle: NonNullable<WebEngineController['canSleepTab']>;
+  };
   request<T>(command: Record<string, unknown>): Promise<T>;
   storage(slotId: string): ScopedStorage;
   clear(slotId: string): Promise<void>;
@@ -135,6 +140,10 @@ export function bindWebEngine(engine: HostWebEngine, signal: AbortSignal,
   if (engine.downloadFiles) granted.downloadFiles = (...args) => grant(() => engine.downloadFiles!(...args));
   if (engine.setDomainShields) granted.setDomainShields = (...args) => grant(() => engine.setDomainShields!(...args));
   if (!services.restricted) granted.browserLanguages = tags => grant(() => languages(tags));
+  if (!services.restricted && engine.browserPerformance && engine.canSleepTab) {
+    granted.browserPerformance = input => grant(() => engine.browserPerformance!(input));
+    granted.canSleepTab = (...args) => grant(() => engine.canSleepTab!(...args));
+  }
   if (engine.setFilterRules) {
     const filters = createContentFilters(services, signal, text => engine.setFilterRules!(text), languages);
     granted.contentFilters = command => grant(() => filters(command));
@@ -439,7 +448,8 @@ export async function createWebEngine(transport: WebEngineTransport) {
       }
       return { ...tab(tabId) };
     },
-    async openTab({ profileId = 'default', url, contentMode = 'auto', originalPage = false, userAgent }, languages) {
+    async openTab({ profileId = 'default', url, contentMode = 'auto', originalPage = false, userAgent, hardwareAcceleration }, languages) {
+      if (hardwareAcceleration !== undefined && (policy || typeof hardwareAcceleration !== 'boolean')) throw Error('Invalid acceleration policy');
       if (userAgent !== undefined && (policy || !validAgent(userAgent))) throw Error('Invalid browser User-Agent');
       if (!['auto', 'desktop', 'mobile', 'hybrid-watch'].includes(contentMode) ||
           (!policy && (contentMode === 'hybrid-watch' || originalPage)) || typeof originalPage !== 'boolean') {
@@ -459,8 +469,10 @@ export async function createWebEngine(transport: WebEngineTransport) {
       await transport.request({ operation: 'open', tabId, profile: { id: profileId, ephemeral: profile.ephemeral },
         url: view.url, siteHosts: policy?.hosts, contentMode: mode, authProbe: policy?.authProbe,
         userAgent: userAgent ?? controller.userAgents?.[mode === 'mobile' ? 'mobile' : 'desktop'],
+        hardwareAcceleration,
         acceptLanguage: languages && languageHeader(languages),
-        initialization: [languages && transport.documentScripts && languageScript(languages), transport.frames?.initialization,
+        initialization: [languages && transport.documentScripts && languageScript(languages), !policy && transport.performance?.initialization,
+          transport.frames?.initialization,
           program?.initialization, originalPage ? undefined : policy?.program?.(mode) ?? policy?.initialization].filter(Boolean).join('\n') || undefined });
       try { program?.start(); }
       catch (reason) { await transport.request({ operation: 'close', tabId }); throw reason; }
@@ -588,6 +600,19 @@ export async function createWebEngine(transport: WebEngineTransport) {
       }
       const result = await transport.request<{ items: WorkspaceDownloadFile[] }>({ operation: 'downloadFiles', profileId, ids });
       return result.items.filter(item => ids.includes(item.id));
+    };
+  }
+  if (!policy && transport.performance) {
+    const performance = transport.performance;
+    controller.canSleepTab = async (id, url) => {
+      const current = tab(id);
+      if (current.url !== url || current.crashed || current.certificateWarning || challenges.has(id) || current.video) return false;
+      return performance.idle(id, url);
+    };
+    controller.browserPerformance = async ({ activeTab, energy, preload }) => {
+      const view = activeTab ? tab(activeTab) : undefined;
+      const disabled = !view || view.loading || view.crashed || profiles.get(view.profileId)?.ephemeral || !view.url.startsWith('https:');
+      return performance.status({ activeTab, energy, preload: disabled ? 'off' : preload });
     };
   }
   if (transport.frames) {

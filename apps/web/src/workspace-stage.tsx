@@ -255,6 +255,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     lifetime.current = controller;
     const { signal } = controller;
     let timer: number | undefined;
+    let interval = 450;
     let pending = Promise.resolve();
     function enqueue(action?: WorkspaceAction, data?: Record<string, string>) {
       clearTimeout(timer);
@@ -268,6 +269,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
             : await active.session.getSnapshot();
           if (!signal.aborted && !paused.current) {
             const tab = next.tabs.find(row => row.tabId === next.activeTabId);
+            interval = next.controls?.chrome?.savingPower && !tab?.loading && !tab?.video && !next.controls.chrome.findBar?.open
+              && !next.downloads.some(item => item.status === 'downloading') ? 1200 : 450;
             if (tab && !tab.crashed && !tab.loading && !next.controls?.panel && active.pageState) {
               void active.pageState(tab.tabId).then(value => {
                 if (value && !signal.aborted && !paused.current && owner.current === active) setPage(value);
@@ -285,7 +288,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       });
       const scheduled = pending;
       void pending.then(() => {
-        if (scheduled === pending && !signal.aborted && !paused.current) timer = window.setTimeout(() => enqueue(), 450);
+        if (scheduled === pending && !signal.aborted && !paused.current) timer = window.setTimeout(() => enqueue(), interval);
       });
       return scheduled.then(() => succeeded);
     }

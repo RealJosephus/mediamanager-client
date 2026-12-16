@@ -232,5 +232,22 @@
   "desktopAgent": "PC 版の User-Agent",
   "restoreAgent": "既定に戻す",
   "invalidAgent": "表示可能な ASCII 文字を 2,048 文字以内で 1 行に入力してください。",
-  "browserDefault": "ブラウザーの既定値を使用"
+  "browserDefault": "ブラウザーの既定値を使用",
+  "performance": "パフォーマンス",
+  "memorySaver": "メモリセーバー",
+  "moderate": "控えめ · 60 分",
+  "balanced": "バランス · 30 分",
+  "maximum": "最大 · 5 分",
+  "memoryHint": "未使用のタブを解放し、戻ると再読み込みします。再生履歴や未送信の入力があるタブは保持します。",
+  "keepActive": "このサイトを常にアクティブにする",
+  "energySaver": "省エネモード",
+  "lowBattery": "残量が 20% 以下",
+  "unplugged": "バッテリー使用時",
+  "energyHint": "バッテリー駆動時に先読みを停止し、待機中のページの確認頻度を下げます。",
+  "savingEnergy": "動作中です。先読みを停止し、待機中のページの確認頻度を下げています。",
+  "preloadPages": "ページの先読み",
+  "standard": "標準",
+  "extended": "拡張",
+  "preloadHint": "同じ HTTPS サイト内で、標準はリンクを押した時、拡張はポインターを重ねた時にも先読みします。",
+  "hardwareAcceleration": "可能な場合はハードウェア アクセラレーションを使用"
 }

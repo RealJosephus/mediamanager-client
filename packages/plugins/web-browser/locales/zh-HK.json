@@ -232,5 +232,22 @@
   "desktopAgent": "電腦版 User-Agent",
   "restoreAgent": "還原預設值",
   "invalidAgent": "請輸入單行可列印的 ASCII 字元，最多 2,048 個。",
-  "browserDefault": "使用瀏覽器預設值"
+  "browserDefault": "使用瀏覽器預設值",
+  "performance": "效能",
+  "memorySaver": "節省記憶體",
+  "moderate": "適中 · 60 分鐘",
+  "balanced": "平衡 · 30 分鐘",
+  "maximum": "最大 · 5 分鐘",
+  "memoryHint": "釋放閒置分頁的記憶體，返回時重新載入。播放過媒體或有未提交內容的分頁會保留。",
+  "keepActive": "讓這個網站保持活躍",
+  "energySaver": "節能模式",
+  "lowBattery": "電量不多於 20% 時",
+  "unplugged": "使用電池時",
+  "energyHint": "使用電池時暫停預先載入，減少檢查閒置網頁。",
+  "savingEnergy": "節能模式已啟用。預先載入已暫停，閒置網頁檢查次數已減少。",
+  "preloadPages": "預先載入網頁",
+  "standard": "標準",
+  "extended": "擴展",
+  "preloadHint": "僅限相同的 HTTPS 網站。標準模式在按下連結時預先載入，擴展模式亦會在游標停留時載入。",
+  "hardwareAcceleration": "可用時使用硬件加速"
 }

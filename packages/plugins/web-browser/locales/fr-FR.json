@@ -232,5 +232,22 @@
   "desktopAgent": "User-Agent pour ordinateur",
   "restoreAgent": "Rétablir par défaut",
   "invalidAgent": "Saisissez une ligne de 2 048 caractères ASCII imprimables maximum.",
-  "browserDefault": "Utiliser les paramètres du navigateur"
+  "browserDefault": "Utiliser les paramètres du navigateur",
+  "performance": "Performances",
+  "memorySaver": "Économiseur de mémoire",
+  "moderate": "Modéré · 60 min",
+  "balanced": "Équilibré · 30 min",
+  "maximum": "Maximum · 5 min",
+  "memoryHint": "Libère les onglets inactifs et les recharge à votre retour. Les onglets avec médias ou saisies restent ouverts.",
+  "keepActive": "Garder ce site actif",
+  "energySaver": "Économiseur d’énergie",
+  "lowBattery": "À 20 % ou moins",
+  "unplugged": "Sur batterie",
+  "energyHint": "Sur batterie, suspendre le préchargement et vérifier moins souvent les pages inactives.",
+  "savingEnergy": "Actif. Préchargement suspendu et vérifications des pages inactives moins fréquentes.",
+  "preloadPages": "Précharger les pages",
+  "standard": "Standard",
+  "extended": "Étendu",
+  "preloadHint": "Sur le même site HTTPS uniquement. Standard dès l’appui sur le lien, étendu aussi au survol.",
+  "hardwareAcceleration": "Utiliser l’accélération matérielle si disponible"
 }
