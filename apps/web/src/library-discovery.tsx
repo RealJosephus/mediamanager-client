@@ -10,7 +10,7 @@ import { BrowseCard } from './catalog-card';
 import { HomeHeading, SkeletonRow } from './library-home';
 import { Icon } from './icon';
 import { LibrarySearchFields } from './library-search';
-import { CastList, Episode, SeasonHeading, Seasons, SeriesSeasonSplitNav, Summary, TrailerLinks } from './video-detail';
+import { CastList, Episode, SeasonHeading, Seasons, SeriesSeasonSplitNav, Summary, TrailerLinks, WorksDialog } from './video-detail';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type Domain = MergedCatalogEntry['domain'];
@@ -107,13 +107,20 @@ function DiscoveryEpisodes({ source, entry, seasonId, spoilerBlur }: { source: S
   </>;
 }
 
-export function DiscoveryDetails({ entry, source, locale, heading, seasonId, select, spoilerBlur, back, label, busy }: {
+export function DiscoveryDetails({ entry, source, locale, heading, seasonId, select, spoilerBlur, back, label, busy, open, initialPerson }: {
+  open(entry: MergedCatalogEntry, trigger: HTMLButtonElement, personId: string): void; initialPerson?: string;
   entry: MergedCatalogEntry; source: Source; locale: string; heading: RefObject<HTMLHeadingElement | null>;
   seasonId?: string; select(id?: string): void;
   spoilerBlur: boolean; back(): void; label: string; busy: boolean;
 }) {
   const t = useMessages();
   const item = discoveryVideo(entry);
+  const [person, setPerson] = useState<NonNullable<typeof item.people>[number]>();
+  // Reopen only after the parent sheet has restored the cast button and its scroll position.
+  useEffect(() => {
+    if (initialPerson) setPerson(item.people?.find(row => row.id === initialPerson));
+  }, [initialPerson]);
+  const provider = entry.allSources.find(row => row.slotId === entry.targetSlotId && !row.playable);
   const season = item.seasons?.find(row => row.id === seasonId);
   const backLabel = season ? item.title : label;
   return <article className="library-detail">
@@ -136,7 +143,18 @@ export function DiscoveryDetails({ entry, source, locale, heading, seasonId, sel
       {entry.domain === 'series' && !!item.seasons?.length &&
         <Seasons title={item.title} seasons={item.seasons} poster={item.posterUrl} select={select} />}
       <TrailerLinks trailers={item.remoteTrailers} />
-      <CastList people={item.people} />
+      <CastList people={item.people} select={provider ? setPerson : undefined} />
+      {person && provider && <WorksDialog source={source} slotId={provider.slotId} itemId={entry.targetItemId}
+        person={person} discovery={entry.domain} close={() => setPerson(undefined)} open={(card, trigger) => {
+          if (card.kind !== 'movie' && card.kind !== 'series') return;
+          open({
+            key: JSON.stringify([provider.slotId, card.kind, card.id]), domain: card.kind,
+            title: card.title, year: card.year, overview: card.overview, posterUrl: card.posterUrl,
+            providerIds: card.providerIds ?? {}, cardSlotId: provider.slotId, cardServerName: provider.serverName,
+            targetSlotId: provider.slotId, targetItemId: card.id, playable: false, metadataOnlyFallback: true,
+            playableSources: [], allSources: [{ ...provider, title: card.title, itemId: card.id }],
+          }, trigger, person.id);
+        }} />}
     </>}
   </article>;
 }

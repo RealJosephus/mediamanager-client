@@ -2555,13 +2555,16 @@ test('a standalone discovery source has a searchable home, real details and seas
       genres: [{ name: 'Documentary' }], credits: { cast: [{ id: 1, name: 'Anna', character: 'Guide' },
         ...Array.from({ length: 10 }, (_, i) => ({ id: i + 2, name: 'Diver ' + i }))] },
       videos: { results: [{ type: 'Trailer', site: 'YouTube', key: 'ABcdef12345', name: 'Trailer' }] } });
+    if (url.pathname === '/person/1') return json({ id: 1, biography: 'A deep sea diver.',
+      combined_credits: { cast: [{ ...film, media_type: 'movie' }, { ...series, media_type: 'tv' }],
+        crew: [{ ...film, media_type: 'movie' }] } });
     if (url.pathname === '/tv/88') return json({ ...series, number_of_episodes: 12, seasons: [
       { season_number: 0, name: 'Specials' }, { season_number: 1, name: 'The coast' }, { season_number: 2, name: 'Season 2' },
     ] });
     if (url.pathname.startsWith('/tv/88/season/')) {
       const number = Number(url.pathname.split('/').pop());
       return json({ season_number: number, episodes: [{ id: 200 + number, name: 'Arrival ' + number,
-        overview: 'At the shore.', episode_number: 1, runtime: 22, still_path: '/still.jpg' }] });
+        overview: 'At the shore. '.repeat(number === 1 ? 1 : 24), episode_number: 1, runtime: 22, still_path: '/still.jpg' }] });
     }
     return res.writeHead(404).end();
   }));
@@ -2625,6 +2628,17 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.match(await sheet.locator('.detail-facts').innerText(), /1:35:00/);
   assert.match(await sheet.locator('.cast').innerText(), /Anna/);
   const cast = sheet.locator('.cast');
+  const person = page.locator('.person-modal');
+  const anna = cast.getByRole('button', { name: /Anna/ });
+  await anna.click();
+  await person.getByText('A deep sea diver.').waitFor();
+  assert.equal(await person.locator('.credit-grid button').count(), 2);
+  await person.locator('.credit-grid button').filter({ hasText: series.name }).click();
+  await sheet.locator('.season-grid').waitFor();
+  await page.keyboard.press('Escape');
+  await person.locator('.credit-grid').first().waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(await anna.evaluate(node => node === document.activeElement));
   const nextPerson = cast.getByRole('button', { name: 'Next', exact: true });
   await cast.hover();
   const portrait = await cast.locator('.rail-track .icon').first().boundingBox(), arrow = await nextPerson.boundingBox();
@@ -2650,10 +2664,15 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.match(await sheet.locator('.detail-facts').innerText(), /12 episodes/);
   await sheet.getByRole('button', { name: /Season 1/ }).click();
   await sheet.getByText(/Arrival 1/).waitFor();
+  assert.equal(await sheet.locator('button.episode-link').count(), 0);
   assert.equal(await sheet.locator('.episode-synopsis').getAttribute('data-spoiler-blurred'), null);
   await page.keyboard.press('Escape');
   await sheet.getByRole('button', { name: /Season 2/ }).click();
+  const thumbnail = () => sheet.locator('.episode-image').evaluate(node => [node.offsetWidth, node.offsetHeight]);
+  await sheet.getByText(/Arrival 2/).waitFor();
+  const smallImage = await thumbnail();
   await sheet.getByText(/Arrival 2/).click();
+  assert.deepEqual(await thumbnail(), smallImage);
   assert.equal(await sheet.locator('.episode-link').getAttribute('aria-expanded'), 'true');
   assert.equal(await sheet.locator('.episode-synopsis').getAttribute('data-spoiler-blurred'), null);
   assert.ok(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth));

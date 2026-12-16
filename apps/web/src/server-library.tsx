@@ -200,7 +200,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [playing, setPlaying] = useState(false);
   const [preselection, chooseTrack] = useState<{ key: string; selected: Preselection }>();
   const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: LibrarySeries; seasonId?: string;
-    episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry }[]>([]);
+    episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry; personId?: string }[]>([]);
+  const [returnPerson, setReturnPerson] = useState<string>();
   const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
   useLayoutEffect(() => {
     if (showForm && pluginsPanelOpen) connectionBack.current?.focus({ preventScroll: true });
@@ -692,9 +693,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     });
   }
 
-  function openDiscovery(entry: MergedCatalogEntry, trigger: HTMLButtonElement) {
-    selectedSeries.current = entry.domain === 'series' ? trigger : null;
-    selected.current = entry.domain === 'movie' ? trigger : null;
+  function openDiscovery(entry: MergedCatalogEntry, trigger: HTMLButtonElement, personId?: string) {
+    if (!personId) {
+      selectedSeries.current = entry.domain === 'series' ? trigger : null;
+      selected.current = entry.domain === 'movie' ? trigger : null;
+    }
     if (entry.allSources.some(source => !source.playable)) {
       void run(async active => {
         const updatedEntry = await active.call('resolveMergedEntry', entry);
@@ -707,8 +710,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         const detail = await active.call('details', primary.itemId, undefined, primary.slotId);
         return { entry: updatedEntry, resolved: { kind: 'movie' as const, detail } };
       }, ({ entry: nextEntry, resolved }) => {
+        if (personId) setTrail(stack => [...stack, { merged: metadataOnlyItem, personId }]);
+        setReturnPerson(undefined);
         setActiveMergedEntry(nextEntry);
         if (!resolved) { setMetadataOnlyItem(nextEntry); return; }
+        setMetadataOnlyItem(undefined);
         if (resolved.kind === 'series') {
           selected.current = null;
           setSeries(resolved.show); setSeasonId(resolved.season); setEpisodes(resolved.list);
@@ -958,6 +964,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     if (!previous) return false;
     void run(async () => { await release.current?.(); }, () => {
       setMovie(previous.movie); setSeries(previous.series); setEpisodes(previous.episodes); setSeasonId(previous.seasonId);
+      setMetadataOnlyItem(previous.personId ? previous.merged : undefined);
+      setReturnPerson(previous.personId);
       setAutoplay(false); setActiveMergedEntry(previous.merged); setTrail(stack => stack.slice(0, -1));
     });
     return true;
@@ -1441,8 +1449,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         tools={<>{roomStatus}<AppSettingsButton detail count={slots.length} open={openSettings} /></>}>
       {metadataOnlyItem && !movie && source.current && <DiscoveryDetails entry={metadataOnlyItem} key={metadataOnlyItem.key}
         source={source.current} locale={locales.formatLocale} heading={title} seasonId={seasonId} select={setSeasonId} spoilerBlur={videoPrefs.spoilerBlur.value === 'true'}
-        label={t(section === 'home' ? 'library:musicBack' : section === 'shows' ? 'library:backToShows' : 'library:back')}
-        busy={busy} back={() => { setError(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined); }} />}
+        open={openDiscovery} initialPerson={returnPerson}
+        label={t(trail.length || section === 'home' ? 'library:musicBack' : section === 'shows' ? 'library:backToShows' : 'library:back')}
+        busy={busy} back={() => { if (!popRelated()) { setError(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined); } }} />}
       {series && !movie && source.current && <article className="library-detail" key={JSON.stringify([series.slotId, series.id])}>
         <div className="library-detail-actions">
           {season ? <SeriesSeasonSplitNav

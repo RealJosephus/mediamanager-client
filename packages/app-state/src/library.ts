@@ -1740,10 +1740,12 @@ export function createLibraryHub(
     },
 
     async videoExtras(slotId: string, id: string, kind: SourceVideoExtra, offset = 0, filter?: SourceVideoFilter) {
-      const runtime = requirePlayable(slotId);
+      const discovery = kind === 'filmography' && (filter === 'movie' || filter === 'series') && runtimes.get(slotId)?.slot.playable === false;
+      const runtime = discovery ? runtimes.get(slotId) : requirePlayable(slotId);
+      if (!runtime || (discovery && (!runtime.slot.enabled || runtime.slot.isApiKeyAdmin))) throw new Error('forbidden');
       if (!runtime.session.videoExtras) throw new Error('unsupported');
       const result = await runtime.session.videoExtras(id, kind, offset, filter);
-      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
+      if (runtimes.get(runtime.slot.slotId) !== runtime || (discovery && !runtime.slot.enabled)) throw new Error('configuration-changed');
       return result;
     },
 

@@ -221,7 +221,9 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
       event.preventDefault(); event.stopPropagation();
     }}
     onContextMenu={event => {
-      if (!options || busy) return;
+      if (!options || busy || (event.target as Element).closest('input, textarea, [contenteditable=true]') ||
+        !window.getSelection()?.isCollapsed) return;
+      if (dialog && !(event.target instanceof HTMLDialogElement)) return;
       event.preventDefault();
       if (dialog) {
         if (event.target instanceof HTMLDialogElement && !saving) setDialog(undefined);
@@ -232,7 +234,8 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
       show({ x: event.clientX, y: event.clientY });
     }}
     onKeyDown={event => {
-      if (dialog || busy || !options || !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
+      if (dialog || busy || !options || !window.getSelection()?.isCollapsed ||
+        !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
       event.preventDefault();
       show();
     }}>

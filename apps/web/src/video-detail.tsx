@@ -280,22 +280,36 @@ export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal
   const time = !entry.missing && entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
   const row = visible ?? entry;
   const shouldBlurSynopsis = spoilerBlur && !unblurred && !entry.played && !entry.spoilerHidden && Boolean(row.overview);
+  const synopsis = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  const interactive = !!open || clipped || shouldBlurSynopsis;
+  const Row = interactive ? 'button' : 'div';
+  useLayoutEffect(() => {
+    const text = synopsis.current;
+    if (open || expanded || !text) return;
+    const measure = () => setClipped(text.scrollHeight > text.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(text);
+    measure();
+    return () => observer.disconnect();
+  }, [open, expanded, row.overview, interactive]);
   return <li className="detail-episode" data-played={entry.played || undefined}>
-    <button className="episode-link" data-detail-entry={open ? entry.id : undefined} disabled={busy || entry.missing}
+    <Row className="episode-link" data-detail-entry={open ? entry.id : undefined} disabled={interactive && (busy || entry.missing)}
       aria-description={entry.played ? t('catalog:played') : undefined}
       aria-label={[name, entry.missing ? t('library:missing') : time].filter(Boolean).join(' ')}
-      aria-expanded={open ? undefined : expanded}
-      onClick={event => {
-        if (open) open(event.currentTarget);
-        else { setUnblurred(true); expand(!expanded); }
-      }}>
+      aria-expanded={clipped ? expanded : undefined}
+      onClick={interactive ? event => {
+        if (open) open(event.currentTarget as HTMLButtonElement);
+        else { setUnblurred(true); if (clipped) expand(!expanded); }
+      } : undefined}>
       <span className="episode-image"><Artwork lazy url={row.thumbUrl ?? row.posterUrl} fallback={<Icon name="film" />} />
         {time && <time dir="ltr">{time}</time>}
         {entry.duration > 0 && entry.position > 0 && <span className="card-progress"
           style={{ width: Math.min(100, 100 * entry.position / entry.duration) + '%' }} />}</span>
       <span className="episode-body"><strong dir="auto">{name}</strong> {entry.played && <Icon name="check" size={16} />}
         {entry.missing && <small>{t('library:missing')}</small>}
-        {row.overview && <span
+        {clipped && <Icon name="down" size={16} />}
+        {row.overview && <span ref={synopsis}
           className={expanded ? 'episode-synopsis' : 'clamped episode-synopsis'}
           data-spoiler-blurred={shouldBlurSynopsis ? 'true' : undefined}
           title={shouldBlurSynopsis ? t('home:clickToReveal') : undefined}
@@ -306,7 +320,7 @@ export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal
           } : undefined}
           dir="auto"
         >{row.overview}</span>}</span>
-    </button>
+    </Row>
     {entry.spoilerHidden && reveal && <button className="secondary" disabled={busy || pending} onClick={() => {
       if (visible) { show(undefined); return; }
       load(true); fail(false);
@@ -742,7 +756,8 @@ function useWorks(source: Source, slotId: string, id: string, domain: CreditKind
   return useExtra(source.video, slotId, id, term?.kind ?? 'filmography', true, filter);
 }
 
-function WorksDialog({ source, slotId, itemId, person, term, open, close }: {
+export function WorksDialog({ source, slotId, itemId, person, term, open, close, discovery }: {
+  discovery?: 'movie' | 'series';
   source: Source; slotId: string; itemId: string; open: Open; close(): void;
 } & ({ person: Person; term?: never } | { term: WorkTerm; person?: never })) {
   const t = useMessages(), [show, setShow] = useState<SourceMediaCard>();
@@ -777,14 +792,14 @@ function WorksDialog({ source, slotId, itemId, person, term, open, close }: {
     setCategory(kind);
   }
   function choose(entry: SourceMediaCard, trigger: HTMLButtonElement) {
-    if (person && entry.kind === 'series') {
+    if (person && !discovery && entry.kind === 'series') {
       remember(trigger);
       setShow(entry);
     } else openWork(entry, trigger);
   }
   function openWork(entry: SourceMediaCard, trigger: HTMLButtonElement) {
     close();
-    if (entry.id !== itemId) open(entry, trigger);
+    if (entry.id !== itemId || (discovery && entry.kind !== discovery)) open(entry, trigger);
   }
   function back() {
     if (show) setShow(undefined);
@@ -801,7 +816,7 @@ function WorksDialog({ source, slotId, itemId, person, term, open, close }: {
     </header>
     <div hidden={!!show || !!category}>
       {movies.person && <PersonProfile person={movies.person} />}
-      {(term || !empty || loading) && <div className="filmography">
+      {(term || discovery || !empty || loading) && <div className="filmography">
         {loading ? <p role="status">{t('library:loading')}</p> : empty ? <p>{t('home:noResults')}</p> : <>
           <CreditGroup kind="movie" page={movies} choose={choose} viewAll={viewAll} />
           <CreditGroup kind="series" page={series} choose={choose} viewAll={viewAll} />

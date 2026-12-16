@@ -244,6 +244,26 @@ export function createTmdbSource(config) {
       if (detail.id !== tmdbId) throw new Error('response');
       return { data: { ...detail, ...supplementary(payload, imageBase, locale, domain === 'series') } };
     },
+    /** @param {string} id @param {'movie' | 'series'} domain */
+    async filmography(id, domain) {
+      if (!/^\d+$/.test(id)) throw new Error('response');
+      const person = await fetchJson('person/' + id, { append_to_response: 'combined_credits' });
+      if (String(person.id) !== id) throw new Error('response');
+      const seen = new Set();
+      const credits = [...rows(person.combined_credits?.cast), ...rows(person.combined_credits?.crew)]
+        .filter(row => row.media_type === (domain === 'movie' ? 'movie' : 'tv') && Number.isSafeInteger(row.id))
+        .sort((a, b) => (Number(b.popularity) || 0) - (Number(a.popularity) || 0));
+      const entries = credits.flatMap(row => {
+        if (seen.has(row.id)) return [];
+        const entry = normalizeEntry(row, domain, imageBase, locale);
+        if (!entry.title.trim()) return [];
+        seen.add(row.id);
+        return [{ ...entry, kind: domain }];
+      });
+      return { entries, next: null, total: entries.length, person: {
+        overview: label(person.biography), birthDate: label(person.birthday), birthplace: label(person.place_of_birth),
+      } };
+    },
     /** @param {string} seriesId @param {string} seasonId */
     async episodes(seriesId, seasonId) {
       if (!/^\d+$/.test(seriesId) || !/^\d+$/.test(seasonId)) throw new Error('response');
@@ -380,6 +400,11 @@ async function openSource(values, context, restoring) {
     async seasonEpisodes(itemId, seasonId, language) {
       if (!seasonId) throw new Error('response');
       return (await localized(language).episodes(itemId, seasonId)).data;
+    },
+    /** @param {string} id @param {string} kind @param {number} [offset] @param {unknown} [domain] */
+    async videoExtras(id, kind, offset, domain) {
+      if (kind !== 'filmography' || offset || (domain !== 'movie' && domain !== 'series')) throw new Error('unsupported');
+      return client.filmography(id, domain);
     },
     details,
     async signOut() {},
