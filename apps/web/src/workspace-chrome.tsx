@@ -3,7 +3,7 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { isIconName } from '@mediamanager/design-tokens';
 import { workspaceIconIds, type WorkspaceAction, type WorkspaceChrome, type WorkspaceForm,
   type WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { ChoiceMenu, observeScrollEdges } from './selection-controls';
@@ -133,13 +133,18 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
   </dialog>;
 }
 
-function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
+type TabDrafts = Map<string, { value: string; start: number; end: number }>;
+
+function AddressEditor({ chrome, snapshot, form, run, done, inline, error, drafts }: {
   chrome: WorkspaceChrome; snapshot: WorkspaceSnapshot; form: WorkspaceForm; run: Execute; done(): void; inline?: boolean; error?: string;
+  drafts?: TabDrafts;
 }) {
   const field = form.fields[0]!, meta = chrome.omnibox;
   const input = useRef<HTMLInputElement>(null), list = useId();
   const [highlight, setHighlight] = useState<string>();
-  const [value, set] = useState(meta?.fullUrl ?? field.value ?? '');
+  const tabId = snapshot.activeTabId;
+  const [draft] = useState(() => tabId ? drafts?.get(tabId) : undefined);
+  const [value, set] = useState(draft?.value ?? meta?.fullUrl ?? field.value ?? '');
   const [folder, selectFolder] = useState(''), [busy, setBusy] = useState(false);
   const query = value.trim().toLocaleLowerCase();
   const prefs = chrome.preferences;
@@ -170,7 +175,20 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
     const next = document.getElementById(list + '-' + Math.min(saved.index, results.length - 1));
     (next ?? input.current)?.focus({ preventScroll: true });
   }, [list, results]);
-  useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, []);
+  useLayoutEffect(() => {
+    const node = input.current!;
+    // Arrow keys belong to the tab strip even when a new tab page mounts.
+    if (!drafts || !document.activeElement?.matches('.browser-tabs [role=tab][aria-selected=true]:focus-visible')) {
+      node.focus({ preventScroll: true });
+    }
+    if (draft) node.setSelectionRange(draft.start, draft.end);
+    else if (node.value) node.select();
+    return () => {
+      if (!drafts || !tabId) return;
+      if (node.value) drafts.set(tabId, { value: node.value, start: node.selectionStart ?? 0, end: node.selectionEnd ?? 0 });
+      else drafts.delete(tabId);
+    };
+  }, [drafts, draft, tabId]);
   useLayoutEffect(() => {
     if (active >= 0) document.getElementById(list + '-' + active)?.scrollIntoView({ block: 'nearest' });
   }, [active, list]);
@@ -210,8 +228,8 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
         value={meta.searchEngine} renderIcon={engineIcon} disabled={busy}
         choices={meta.engines.map(item => ({ label: item.label, value: item.label, disabled: item.disabled }))}
         onChange={chooseEngine} /> : <Icon name="search" size={18} />}
-      <input ref={input} name={field.name} autoFocus inputMode={matchMedia('(pointer: coarse)').matches ? meta ? 'url' : 'search' : undefined} type="text" enterKeyHint={meta ? 'go' : 'search'} dir={meta ? 'ltr' : 'auto'}
-        defaultValue={meta?.fullUrl ?? field.value ?? ''} aria-label={label} placeholder={localText(meta ? 'workspace:addressHint' : 'workspace:siteSearch')} disabled={busy} data-address={!!meta}
+      <input ref={input} name={field.name} inputMode={matchMedia('(pointer: coarse)').matches ? meta ? 'url' : 'search' : undefined} type="text" enterKeyHint={meta ? 'go' : 'search'} dir={meta ? 'ltr' : 'auto'}
+        defaultValue={draft?.value ?? meta?.fullUrl ?? field.value ?? ''} aria-label={label} placeholder={localText(meta ? 'workspace:addressHint' : 'workspace:siteSearch')} disabled={busy} data-address={!!meta}
         autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} required
         aria-controls={results.length ? list : undefined} aria-autocomplete="list"
         aria-activedescendant={active >= 0 ? list + '-' + active : undefined}
@@ -228,8 +246,11 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error }: {
             }
             return;
           }
-          if (event.key === 'Escape' && active >= 0) {
-            event.preventDefault(); event.stopPropagation(); setHighlight(undefined);
+          if (event.key === 'Escape' && (active >= 0 || drafts && value)) {
+            event.preventDefault(); event.stopPropagation();
+            if (active >= 0) setHighlight(undefined);
+            else replace('');
+            return;
           }
           if (!results.length || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
           event.preventDefault();
@@ -414,6 +435,13 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const [section, selectSection] = useState(0);
   useLayoutEffect(() => { selectSection(0); }, [prefs?.settingsId, snapshot.activeProfileId]);
   const start = isBrowser && !settings && page?.url === 'about:blank';
+  // Never send unfinished searches to a provider, session storage or recently closed tabs.
+  const drafts = useMemo<TabDrafts>(() => new Map(), [snapshot.activeProfileId]);
+  useLayoutEffect(() => {
+    if (!drafts.size) return;
+    const blank = new Set(snapshot.tabs.filter(item => item.url === 'about:blank').map(item => item.tabId));
+    for (const id of drafts.keys()) if (!blank.has(id)) drafts.delete(id);
+  }, [drafts, snapshot.tabs]);
   const internal = start || settings;
   const recovery = chrome.activeSheet === 'recovery';
   const manage = ui.panel && chrome.activeSheet !== 'new' && !recovery && chrome.activeSheet !== 'settings';
@@ -616,7 +644,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   });
   useBackAction('drawer', !suspended && overlay === undefined && chrome.findBar?.open ? () => { void run(chrome.findBar!.close); } : undefined);
   const editor = ui.primary?.fields[0] && <AddressEditor key={ui.primary.key} chrome={chrome} snapshot={snapshot}
-    form={ui.primary} run={run} done={stopEditing} inline={inline && !start} error={inline ? error : undefined} />;
+    form={ui.primary} run={run} done={stopEditing} drafts={start ? drafts : undefined}
+    inline={inline && !start} error={inline ? error : undefined} />;
   return <>
     {capture && !suspended && <PageScreenshot png={capture} close={() => setCapture(undefined)} />}
     {toolFailure && !suspended && <Modal alert title={localText('workspace:actionFailed')} onCancel={() => setToolFailure(false)}>
