@@ -56,12 +56,13 @@ export async function compileViewportPolicy(rules: readonly WebViewportMatchRule
   const compile = (mode: Exclude<WebContentMode, 'auto'>) => {
     const active = programs.filter(item => !item.modes || item.modes.includes(mode));
     const player = active.some(item => item.player)
-      ? 'let player; function getPlayer(){return player || (player = ' + playerSource +
-        '(' + language + ',' + JSON.stringify(playerMessages(locale)) + ',' + !!binding + '));}\n' : '';
+      ? 'let player; function getPlayer(){if (player) return player; player = ' + playerSource +
+        '(' + language + ',' + JSON.stringify(playerMessages(locale)) + ',' + !!binding + ');' +
+        (binding ? 'Object.defineProperty(window, "' + binding + '", {value: input => player.exchangePlayback(input)});' : '') +
+        'return player;}\n' : '';
     return '(function(matches){\n'
       + 'if (window !== window.top || location.protocol !== "https:" || location.port) return;\n'
       + player + 'const address = new URL(location.href);\n' + active.map(item => item.code).join('\n')
-      + (binding && player ? '\nObject.defineProperty(window, "' + binding + '", {value: input => player?.exchangePlayback(input)});' : '')
       + '\n})(' + matchesPage.toString() + ');';
   };
   const initialization = compile('desktop');

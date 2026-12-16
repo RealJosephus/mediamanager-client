@@ -17,6 +17,60 @@ const video = '<div id="bilibili-player"><div class="bpx-player-container"><vide
 const watch = 'https://www.bilibili.com/video/av123/';
 const button = '[data-mm-theater-toggle]';
 
+test('a native video handoff reserves the matching stream before the first frame and keeps page controls usable', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 640 } });
+  const native = await compileViewportPolicy(program.manifest.webMatches,
+    async path => program.pageAssets.get(path).source, undefined, 'en-US', sitePlayerSource, true);
+  const { binding, mediaHosts } = native.playback;
+  assert.ok(mediaHosts(new URL(watch)).includes('bilivideo.com'));
+  assert.deepEqual(mediaHosts(new URL('https://www.bilibili.com.invalid/video/av123/')), []);
+  await page.addInitScript({ content: native.initialization });
+  await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body><header>Navigation</header></body>' }));
+  await page.goto(watch);
+  const id = await page.evaluate(binding => {
+    window.__INITIAL_STATE__ = { videoData: { aid: 123, pages: [{ cid: 42, duration: 40 }] } };
+    const url = 'https://media.bilivideo.com/42/';
+    window.__playinfo__ = { data: { timelength: 40000, quality: 80, dash: {
+      audio: [{ bandwidth: 128000, codecs: 'mp4a', baseUrl: url + 'audio' }],
+      video: [{ id: 80, codecid: 7, height: 1080, bandwidth: 800000, baseUrl: url + 'video' }],
+    } } };
+    const offer = JSON.parse(window[binding](null));
+    if (offer.stream.variants[0].url !== url + 'video' || document.querySelector('video')) return;
+    document.body.insertAdjacentHTML('beforeend', '<div class="bpx-player-container">' +
+      '<div class="bpx-player-video-area" style="width:640px;height:360px"><video width="640" height="360"></video></div>' +
+      '<div class="bpx-player-sending-area"><input aria-label="Comment"></div></div>');
+    return offer.id;
+  }, binding);
+  assert.ok(id);
+  await page.waitForFunction(({ binding, id }) => {
+    const response = window[binding]({ id, take: true });
+    return response && JSON.parse(response).bounds?.height === 360;
+  }, { binding, id });
+  const target = page.locator('video');
+  await target.evaluate(node => node.play());
+  assert.ok(await target.evaluate(node => node.paused && node.readyState === 0 && node.hasAttribute('data-mm-inline-video')));
+  const comment = page.getByLabel('Comment');
+  await comment.pressSequentially('f i');
+  assert.equal(await comment.inputValue(), 'f i');
+  assert.equal(await page.locator('[data-mm-osd]').count(), 1);
+  await page.locator('[data-mm-osd] .surface').click({ button: 'right', position: { x: 120, y: 120 } });
+  await page.locator('[data-mm-osd] .playback-context').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-mm-osd] .playback-context').waitFor({ state: 'detached' });
+  await page.locator('[data-mm-osd] .theater').click();
+  await page.locator('header').waitFor({ state: 'hidden' });
+  await comment.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await comment.waitFor();
+  await page.locator('header').waitFor();
+  await page.evaluate(({ binding, id }) => window[binding]({ id, release: true, failed: true, resume: false }), { binding, id });
+  assert.ok(await target.evaluate(node => !Object.hasOwn(node, 'play') && !node.hasAttribute('data-mm-inline-video')));
+  assert.equal(await page.locator('html[data-mm-inline]').count(), 0);
+  assert.equal(await page.evaluate(binding => window[binding](null), binding), undefined);
+});
+
 for (const engine of [chromium, webkit]) {
   test(engine.name() + ' localizes site controls without modifying the page language or exposing a host binding', async t => {
     const browser = await engine.launch();

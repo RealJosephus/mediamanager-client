@@ -135,7 +135,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
     item.manifest.requiredHostCapabilities?.includes('webEngine') && !item.manifest.webMatches)?.id;
   // The built-in browser shares only the packaged player adapters. Do not
   // activate a site workspace, its browsing scripts or its authentication probe.
-  async function browserPlayer(locale: string) {
+  async function browserPlayer(locale: string, inlineVideo: boolean) {
     const rules: WebViewportMatchRule[] = [];
     const assets = new Map<string, () => Promise<string>>();
     for (const source of list()) {
@@ -155,7 +155,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
       }
     }
     if (rules.length) return (await import('@mediamanager/host-core/web-viewport')).compileViewportPolicy(
-      rules, name => assets.get(name)!(), undefined, locale, __MM_SITE_PLAYER__, true);
+      rules, name => assets.get(name)!(), undefined, locale, __MM_SITE_PLAYER__, inlineVideo);
   }
   return {
     list, browser,
@@ -195,8 +195,8 @@ export async function nativeWorkspaces(host: LibraryHost) {
         const viewportPolicy = item.manifest.webMatches && await (await import('@mediamanager/host-core/web-viewport'))
           .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name),
             item.manifest.authProbe, locale, __MM_SITE_PLAYER__, capabilities?.inlineVideo);
-        const browserPolicy: ViewportPolicy | undefined = stage && capabilities?.inlineVideo && pluginId === browser()
-          ? await browserPlayer(locale).catch(() => undefined) : undefined;
+        const browserPolicy: ViewportPolicy | undefined = stage && capabilities?.documentScripts && pluginId === browser()
+          ? await browserPlayer(locale, capabilities.inlineVideo === true).catch(() => undefined) : undefined;
         const nativePlayback = (viewportPolicy ?? browserPolicy)?.playback;
         if (stage && nativePlayback) playback = (await import('./viewport-playback')).viewportPlayback(stage, nativePlayback);
         const video = stage && capabilities?.documentScripts && (await import('./viewport-frames')).viewportFrames(stage.exchange, signal, capabilities.webHeadset);
