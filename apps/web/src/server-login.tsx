@@ -1,5 +1,5 @@
 import type { ProfileRenewal } from '@mediamanager/app-state/profile-lock';
-import { schemaError, schemaText } from '@mediamanager/app-state/schema-fields';
+import { schemaFieldError, schemaText } from '@mediamanager/app-state/schema-fields';
 import { useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues, type UiFieldValue, type UiSchemaDocument } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -39,7 +39,10 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
   const [manual, select] = useState(renewing?.pluginId ?? (automatic ? undefined : plugins[0]!.id));
   const [result, identify] = useState<string>(), [checking, check] = useState(false);
   const [serverName, setServerName] = useState<string>();
-  const [waiting, wait] = useState(false), [invalid, invalidate] = useState(false), [issue, report] = useState<string>();
+  const [waiting, wait] = useState(false), [invalid, invalidate] = useState(false);
+  const [issue, report] = useState<ReturnType<typeof schemaFieldError>>();
+  const inline = issue && (issue.field.autocomplete === 'username' || issue.field.kind === 'secret');
+  const failure = issue && !inline ? issue.label + ' — ' + issue.message : error;
   const pending = useRef<{ address: string; request: Promise<Match | undefined> }>(undefined);
   const plugin = plugins.find(item => item.id === (manual ?? result)) ?? automatic ?? plugins[0]!;
   const [values, set] = useState<PluginFieldValues>(() => ({ ...defaultValuesForSchema(plugin.uiSchema),
@@ -67,6 +70,17 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
     });
     return () => { cancelAnimationFrame(frame); pending.current = undefined; };
   }, [renewing, challenge != null]);
+
+  useLayoutEffect(() => {
+    const node = form.current;
+    if (!node || locked) return;
+    if (issue) {
+      const field = node.querySelector<HTMLInputElement>('.login-credentials input[aria-invalid=true]') ?? node.querySelector<HTMLInputElement>('input:invalid');
+      if (field && advanced.current?.contains(field)) advanced.current.open = true;
+      field?.focus();
+    }
+    if (failure) node.querySelector('.login-error')?.scrollIntoView({ block: 'nearest' });
+  }, [locked, issue, failure]);
 
   function clear() { report(undefined); clearError(); }
   function change(key: string, value: UiFieldValue) {
@@ -126,14 +140,8 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
       detectedName = found.serverName;
     }
     const input = { ...defaultValuesForSchema(target.uiSchema), ...values, ...url && { address: url } };
-    const message = !code && schemaError(target.uiSchema, input);
-    if (message) {
-      report(message);
-      const field = form.current?.querySelector<HTMLInputElement>('input:invalid');
-      if (field && advanced.current?.contains(field)) advanced.current.open = true;
-      field?.focus();
-      return;
-    }
+    const problem = !code && schemaFieldError(target.uiSchema, input);
+    if (problem) { report(problem); return; }
     connect({ pluginId: target.id, reauthenticateSlotId: renewing?.slotId, deviceId: device.current ??= createDeviceId(),
       detectedName, serverName: renewing ? undefined : alias.trim() || undefined, values: pluginInputValues(target.uiSchema, input, false) }, code);
   }
@@ -151,7 +159,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
   return <form ref={form} className="server-login connection-form" noValidate onSubmit={event => {
     event.preventDefault(); void submit(false);
   }}>
-    {endpoint ? <div className="server-address">
+    {endpoint ? <div className="server-address" data-manual={manual ? true : undefined}>
       <div className="server-address-heading">
         <label htmlFor={id}>{schemaText(schema, endpoint.labelKey, endpoint.label, locale)}</label>
         <div className="server-detection" aria-live="polite" data-matched={!!result || undefined}>
@@ -176,7 +184,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
           if (!manual) void probe(url);
         }}
         onKeyDown={event => {
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           event.preventDefault();
           if (!serverAddress(current)) invalidate(true);
           else form.current?.querySelector<HTMLInputElement>('.login-credentials input')?.focus();
@@ -192,16 +200,25 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
       </div>
     </div> : picker}
     {schema && <div className="login-credentials">
-      <PluginFields {...props} login schema={endpoint ? partition(schema, false) : schema} />
+      <PluginFields {...props} login issue={inline && issue ? { id: issue.field.id, message: issue.message } : undefined}
+        schema={endpoint ? partition(schema, false) : schema} />
     </div>}
     {renewing && <p dir="auto">{[renewing.serverName, renewing.username].filter(Boolean).join(' · ')}</p>}
-    {(!renewing || !!extra?.sections.length) && <details ref={advanced} className="login-options">
+    {(!renewing || !!extra?.sections.length) && <details ref={advanced} className="login-options" onToggle={event => {
+      const options = event.currentTarget;
+      if (!options.open || options.querySelector('input:focus')) return;
+      const body = options.closest('.connection-body');
+      if (!body) return;
+      const actions = form.current?.querySelector('.login-actions');
+      const fits = actions && actions.getBoundingClientRect().bottom - options.getBoundingClientRect().top <= body.clientHeight - 24;
+      (fits ? actions : options).scrollIntoView({ block: options.clientHeight > body.clientHeight - 24 ? 'start' : 'nearest' });
+    }}>
       <summary><Icon name="sliders" size={16} />{t('library:moreOptions')}<Icon name="down" size={16} /></summary>
       {!renewing && <label>{t('library:sourceLabel')}<input dir="auto" autoComplete="off" disabled={locked}
         value={alias} placeholder={serverName} onChange={event => rename(event.target.value)} /></label>}
       {extra && (manual || result) && <PluginFields {...props} schema={extra} />}
     </details>}
-    {(issue || error) && <p role="alert" className="login-error"><Icon name="warning" size={17} />{issue || error}</p>}
+    {failure && <p role="alert" className="login-error"><Icon name="warning" size={17} />{failure}</p>}
     <div className="login-actions">
       <button className="primary" disabled={locked}>{locked ? <span role="status">{t(waiting ? 'library:detecting' : 'library:connecting')}</span>
         : t(renewing ? 'home:reconnect' : connected ? 'library:addSource' : 'library:signIn')}</button>

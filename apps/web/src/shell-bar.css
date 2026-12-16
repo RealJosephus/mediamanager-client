@@ -670,7 +670,10 @@
   .mm-protocol-pills { column-gap: 4px; }
   .mm-protocol-pill { font-size: 11.5px; }
   .mm-protocol-pill:not(:last-child)::after { margin-inline-start: 4px; }
-  .mm-local-hub-actions > button { padding-inline: var(--mm-space-xs); }
+  .mm-local-hub-actions { display: flex; flex-wrap: wrap; }
+  .mm-local-hub-actions > button { padding-inline: var(--mm-space-xs); flex: 1 1 max-content; }
+  .mm-local-hub-actions > .primary, .mm-local-hub-actions > .mm-local-file-group,
+  .mm-local-hub-actions > button:last-child:nth-child(odd of .secondary) { flex-basis: 100%; }
 }
 @media (max-width: 319px) {
   .mm-start-content[data-setup] { --tile-icon-size: 32px; }

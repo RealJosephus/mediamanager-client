@@ -55,7 +55,7 @@ export type SourcePluginErrorCode = 'address' | 'unauthorized' | 'forbidden' | '
 /** Multi-choice values are option IDs, key-value tables are string maps and path rules preserve row order. */
 export type UiFieldValue = string | number | boolean | readonly string[] | Readonly<Record<string, string>> | readonly UiPathRule[];
 export type SourcePluginFieldValues = Readonly<Record<string, UiFieldValue | undefined>>;
-export { defaultValuesForSchema, restoreSchemaValues, isInputField, isUiFieldVisible, isUiFieldEnabled, schemaInputError, pluginInputValues, fieldValueError, fieldValueIssue, type FieldValueIssue, validRuleText,
+export { defaultValuesForSchema, restoreSchemaValues, isInputField, isUiFieldVisible, isUiFieldEnabled, schemaInputError, schemaInputIssue, pluginInputValues, fieldValueError, fieldValueIssue, type FieldValueIssue, validRuleText,
   isStringMap, isPathRuleList, ruleFileLimit } from './ui-values.ts';
 
 export interface SourceRequestInit extends RequestInit {

@@ -1,5 +1,5 @@
 import { message as t, resolvedUiLocale, serverSchemaText } from '@mediamanager/i18n';
-import { fieldValueIssue, schemaInputError, type FieldValueIssue, type SourcePluginFieldValues, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
+import { fieldValueIssue, schemaInputIssue, type FieldValueIssue, type SourcePluginFieldValues, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
   type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 
@@ -18,12 +18,18 @@ function issueMessage(field: UiSchemaField, issue: FieldValueIssue) {
   }
 }
 
-export function schemaError(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
+export function schemaFieldError(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
   if (!schema) return;
-  return schemaInputError(schema, values, (field, issue) => {
-    const label = schemaText(schema, field.labelKey, field.label, resolvedUiLocale(), field.textParameters);
-    return label + ' — ' + issueMessage(field, issue);
-  });
+  const failure = schemaInputIssue(schema, values);
+  if (!failure) return;
+  const { field, issue } = failure;
+  const label = schemaText(schema, field.labelKey, field.label, resolvedUiLocale(), field.textParameters);
+  return { field, label, message: issueMessage(field, issue) };
+}
+
+export function schemaError(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
+  const failure = schemaFieldError(schema, values);
+  return failure && failure.label + ' — ' + failure.message;
 }
 
 export function stepNumber(field: UiSchemaField, value: string, direction: -1 | 1) {

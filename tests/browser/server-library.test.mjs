@@ -1969,9 +1969,19 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Media library' }).click();
   assert.equal(requests.length, 0);
   await page.getByLabel('Server URL').fill(api + '/media');
-  await page.getByLabel('Username').fill('Movie viewer');
-  await page.getByLabel('Password').fill('incorrect');
+  await page.getByLabel('Server URL').press('Enter');
+  const usernameInput = page.getByLabel('Username');
+  assert.ok(await usernameInput.evaluate(field => field.matches(':focus') && field.enterKeyHint === 'next'));
   await page.locator('.server-name').getByText('Screen room', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('.login-field [role=alert]').waitFor();
+  assert.ok(await usernameInput.evaluate(field => field.matches(':focus') && field.getAttribute('aria-invalid') === 'true'
+    && field.closest('.login-field').querySelector('[role=alert]').id === field.getAttribute('aria-describedby')));
+  await page.getByLabel('Username').fill('Movie viewer');
+  await usernameInput.press('Enter');
+  assert.ok(await page.getByLabel('Password').evaluate(field => field.matches(':focus') && field.enterKeyHint === 'go'));
+  assert.equal(await page.locator('.login-field [role=alert]').count(), 0);
+  await page.getByLabel('Password').fill('incorrect');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByText('The server did not accept the username or password.').waitFor();
   await page.getByLabel('Password').fill('');

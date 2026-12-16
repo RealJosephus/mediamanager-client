@@ -488,6 +488,8 @@ dialog.modal.mm-connect-wizard[open] { display: flex; flex-direction: column; }
 .server-address-status {
   min-height: 20px; margin-block-start: 6px; display: flex; align-items: center; min-width: 0;
 }
+.server-address[data-manual]:has(.server-address-status:empty) { margin-block-end: 0; }
+.server-address[data-manual] .server-address-status:empty { display: none; }
 .server-name, .server-probing {
   display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; line-height: 20px; color: var(--mm-ink-secondary);
 }
@@ -515,12 +517,14 @@ dialog.modal.mm-connect-wizard[open] { display: flex; flex-direction: column; }
 .connection-form input:focus { outline: none; border-color: var(--mm-ink-secondary); box-shadow: 0 0 0 1px var(--mm-ink-secondary); }
 .connection-form input[aria-invalid=true] { border-color: var(--mm-status-err-fg); }
 .connection-form input[aria-invalid=true]:focus { border-color: var(--mm-status-err-fg); box-shadow: 0 0 0 1px var(--mm-status-err-fg); }
-.login-secret { position: relative; display: grid; gap: .35rem; min-width: 0; }
+.login-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; min-width: 0; }
+.login-field input { width: 100%; }
+.login-secret { position: relative; display: grid; min-width: 0; }
 .login-secret input { padding-inline-end: 48px; }
 .login-secret button { position: absolute; inset-inline-end: 0; bottom: 0; }
 .login-options { min-width: 0; margin-block-start: calc(-1 * var(--mm-space-xs)); }
 .login-options summary {
-  min-height: 40px; padding-inline: 2px; color: var(--mm-ink-secondary); cursor: pointer; list-style: none;
+  min-height: var(--control-height); padding-inline: 2px; color: var(--mm-ink-secondary); cursor: pointer; list-style: none;
   font-size: 14px; border-radius: var(--mm-radius-sm);
 }
 .login-options summary::-webkit-details-marker { display: none; }
@@ -547,6 +551,8 @@ dialog.modal.mm-connect-wizard[open] { display: flex; flex-direction: column; }
 .login-actions .primary { flex-grow: 2; }
 @media (pointer: coarse) {
   .connection-form input { font-size: 16px; }
+  .server-address-heading { min-height: 44px; margin-block: -8px -3px; }
+  .connection-form .server-detection .choice-trigger::before { inset: -10px -5px; }
 }
 @media (max-width: 400px) {
   .mm-connect-wizard .library-heading .secondary { flex: none; max-width: 36%; }

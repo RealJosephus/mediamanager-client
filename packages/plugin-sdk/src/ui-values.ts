@@ -191,12 +191,19 @@ export function restoreSchemaValues(schema: UiSchemaDocument | undefined, saved:
   return values;
 }
 
-export function schemaInputError(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues,
-  describe?: (field: UiSchemaField, issue: FieldValueIssue) => string) {
+export function schemaInputIssue(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
   for (const field of visibleInputs(schema, values)) {
     const issue = fieldValueIssue(field, Object.prototype.hasOwnProperty.call(values, field.id) ? values[field.id] : undefined);
-    if (issue) return describe ? describe(field, issue) : field.label + ' — ' + validationMessage(field, issue);
+    if (issue) return { field, issue };
   }
+}
+
+export function schemaInputError(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues,
+  describe?: (field: UiSchemaField, issue: FieldValueIssue) => string) {
+  const failure = schemaInputIssue(schema, values);
+  if (!failure) return;
+  const { field, issue } = failure;
+  return describe ? describe(field, issue) : field.label + ' — ' + validationMessage(field, issue);
 }
 
 /** Project the visible inputs only. In particular a hidden credential never follows a changed sign-in method. */
