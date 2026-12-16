@@ -1815,6 +1815,12 @@ test('operates the headset panel with keyboard and touch and sends the selected 
     return header.top === 66 && header.left === 30 && header.right === innerWidth - 24
       && controls?.left === 18 && controls.right === innerWidth - 12 && controls.bottom === innerHeight - 38;
   });
+  assert.ok(await page.locator('.native-header.player-strip').evaluate(strip => {
+    const rect = strip.getBoundingClientRect(), shade = getComputedStyle(strip, '::before');
+    return shade.pointerEvents === 'none' && shade.backgroundImage.includes('linear-gradient') &&
+      rect.top + parseFloat(shade.top) === 0 && rect.left + parseFloat(shade.left) === 0 &&
+      rect.right - parseFloat(shade.right) === innerWidth;
+  }), 'The top gradient must extend past the safe controls to all three screen edges');
   for (const button of [openButton, page.getByRole('button', { name: 'Stop playback' })]) {
     assert.equal(await button.evaluate(element => {
       const { x, y, width, height } = element.getBoundingClientRect();

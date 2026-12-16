@@ -404,7 +404,9 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .native-stage {
   position: fixed; inset: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; color: #e5e5ea;
   --safe-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px));
-  padding: calc(var(--safe-top) + 12px) calc(var(--safe-right) + 12px) calc(var(--safe-bottom) + 112px) calc(var(--safe-left) + 12px);
+  --strip-gap: 12px;
+  padding: calc(var(--safe-top) + var(--strip-gap)) calc(var(--safe-right) + var(--strip-gap))
+    calc(var(--safe-bottom) + 112px) calc(var(--safe-left) + var(--strip-gap));
 }
 .native-header { align-self: stretch; display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; }
 .native-header:has(.brand) { flex-wrap: wrap; }

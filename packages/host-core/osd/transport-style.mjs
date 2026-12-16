@@ -1,6 +1,15 @@
 // One stylesheet for the app transport and the isolated video surface.
 export const transportStyles = `
 .transport-row > button { flex: none; padding: 0; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
+/* The controls avoid the cutout. The scrim covers the full picture, including the native stage padding. */
+.player-strip::before {
+  content: ''; pointer-events: none; position: absolute; z-index: -1;
+  inset: calc(0px - var(--safe-top, 0px) - var(--strip-gap, 0px))
+    calc(0px - var(--safe-right, 0px) - var(--strip-gap, 0px)) -24px
+    calc(0px - var(--safe-left, 0px) - var(--strip-gap, 0px));
+  background: linear-gradient(180deg, rgb(0 0 0 / 68%), rgb(0 0 0 / 36%) 48%, transparent);
+}
+[data-short-picture] .player-strip::before { bottom: 0; }
 .controls {
   --edge-gap: 10px;
   --bar-left: max(var(--edge-gap), var(--safe-left));

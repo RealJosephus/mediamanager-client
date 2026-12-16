@@ -427,7 +427,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             // Keep the WebView, accessibility nodes and video in the same window coordinate space.
             // Older WebViews do not expose system bars or cutouts through CSS safe-area insets.
             ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
-                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                val system = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                val bars = insets.displayCutout?.waterfallInsets?.let { curve ->
+                    androidx.core.graphics.Insets.max(system, curve)
+                } ?: system
                 val origin = IntArray(2)
                 view.getLocationInWindow(origin)
                 val root = view.rootView

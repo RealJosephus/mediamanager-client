@@ -6,8 +6,7 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 5px #000; }
 .player-strip.native-header > button:first-of-type { margin-inline-start: 0; }
 .stage > .player-strip { position: absolute; inset: var(--safe-top, 0px) var(--safe-right, 0px) auto var(--safe-left, 0px);
-  padding: 6px; background: linear-gradient(180deg,#000a,transparent); }
-.native-stage > .player-strip { background: linear-gradient(180deg,#0008,transparent); }
+  padding: 6px; }
 .player-strip[data-compact] .player-tools [data-panel=headset],
 .player-strip[data-tight] .player-tools [data-panel=comments],
 .player-strip[data-tight] .player-tools [data-panel=tracks] { display: none; }
