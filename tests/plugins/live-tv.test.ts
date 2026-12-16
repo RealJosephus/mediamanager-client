@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
-import { adjacentProgram, guideTicks, guideWindow, positionPrograms, programTags, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
+import { adjacentProgram, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
 import { createMemoryBackend, createScopedStorage, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource as mediaManager, restoreSource as restoreMediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -284,6 +284,9 @@ test('guide day navigation spans both daylight-saving transitions in the device 
     const fall = guideWindow(Date.parse('2027-10-31T18:00:00Z'), true);
     assert.equal(guideTicks(spring.startIso, spring.endIso).length, 46);
     assert.equal(guideTicks(fall.startIso, fall.endIso).length, 50);
+    assert.ok(offsetChanges(fall.startIso, fall.endIso));
+    assert.ok(offsetChanges(spring.startIso, spring.endIso));
+    assert.equal(offsetChanges('2027-10-31T02:00:00Z', '2027-10-31T05:00:00Z'), false);
     assert.deepEqual(spring, { startIso: '2027-03-27T23:00:00.000Z', endIso: '2027-03-28T22:00:00.000Z' });
     assert.deepEqual(fall, { startIso: '2027-10-30T22:00:00.000Z', endIso: '2027-10-31T23:00:00.000Z' });
   } finally { if (timezone === undefined) delete process.env.TZ; else process.env.TZ = timezone; }

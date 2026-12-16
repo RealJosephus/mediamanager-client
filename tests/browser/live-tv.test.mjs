@@ -97,6 +97,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     // The one-minute bulletin may be airing concurrently at this wall-clock minute.
     const nowPlaying = station.getByRole('button', { name: /Studio broadcast/ });
     assert.deepEqual(await nowPlaying.locator('.live-tags > span').allTextContents(), ['News', 'LIVE']);
+    const elapsed = await nowPlaying.locator('.live-elapsed i').evaluate(node => parseFloat(node.style.width));
+    assert.ok(elapsed >= 50 && elapsed < 65, 'The fixture is about halfway through the broadcast');
     assert.ok(await station.locator('.live-tags > span').evaluateAll(tags => tags.every(node => node.scrollWidth <= node.clientWidth)));
     const watch = await station.getByRole('button', { name: 'Watch live' }).boundingBox();
     assert.ok(watch.width >= 44 && watch.height >= 44 && watch.x + watch.width <= 354);
@@ -104,6 +106,12 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Program guide').click();
     const broadcast = page.getByRole('button', { name: /Studio broadcast/ }), bulletin = page.getByRole('button', { name: /Bulletin/ });
     await page.locator('.live-grid').getByRole('button', { name: /Studio broadcast/ }).waitFor();
+    const scroller = page.locator('.live-scroll');
+    assert.ok(await scroller.evaluate(el => { el.scrollLeft = 160; return el.scrollLeft > 0; }));
+    await button('Now').click();
+    await page.waitForFunction(() => document.querySelector('.live-scroll')?.scrollLeft === 0);
+    assert.ok(await page.locator('.live-axis .live-now').evaluate(dot =>
+      dot.getBoundingClientRect().bottom <= document.querySelector('.live-programs').getBoundingClientRect().top + 1));
     assert.deepEqual(await broadcast.locator('.live-tags > span').allTextContents(), ['News', 'LIVE']);
     assert.equal(await broadcast.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(26, 26, 28)');
     const firstBox = await broadcast.boundingBox(), tinyBox = await bulletin.boundingBox();

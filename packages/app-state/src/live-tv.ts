@@ -72,6 +72,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     const cycle = hourCycle === 'auto' ? {} : { hourCycle, hour12: hourCycle === 'h12' };
     return {
       date: new Intl.DateTimeFormat(locale, { weekday: 'short', month: 'short', day: 'numeric' }),
+      wall: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', ...cycle }),
       time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZoneName: 'shortOffset', ...cycle }),
       utc: new Intl.DateTimeFormat(locale, { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short', ...cycle }),
     };
@@ -107,7 +108,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
         entries = page.entries;
         setNext(page.next); setBasis(page.seriesTimeBasis); setChannels(entries);
       }
-      if (section === 'channels' && !channel) return;
+      if (!entries.length || section === 'channels' && !channel) return;
       const schedule = await api.livePrograms(slotId, startIso, endIso, entries.map(row => row.id));
       if (active) setPrograms(schedule);
     }
@@ -259,8 +260,15 @@ export function channelLabel(channel: SourceChannelEntry) {
   return channel.number ? channel.number + ' · ' + channel.name : channel.name;
 }
 
-export function programTime(guide: LiveGuide, item: { startIso?: string; endIso?: string }) {
+// A fall-back day can have two distinct listings at the same local time.
+export function offsetChanges(start: string, end: string) {
+  return new Date(start).getTimezoneOffset() !== new Date(end).getTimezoneOffset();
+}
+
+export function programTime(guide: LiveGuide, item: { startIso?: string; endIso?: string }, compact = false) {
   if (!item.startIso) return '';
-  const start = guide.formats.time.format(new Date(item.startIso));
-  return item.endIso ? start + ' – ' + guide.formats.time.format(new Date(item.endIso)) : start;
+  const format = compact && !offsetChanges(guide.startIso, guide.endIso) && !(item.endIso && offsetChanges(item.startIso, item.endIso))
+    ? guide.formats.wall : guide.formats.time;
+  const start = format.format(new Date(item.startIso));
+  return item.endIso ? start + ' – ' + format.format(new Date(item.endIso)) : start;
 }
