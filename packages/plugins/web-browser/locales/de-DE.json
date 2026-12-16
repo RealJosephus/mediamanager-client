@@ -223,5 +223,14 @@
   "allTimeOnly": "Nur für „Gesamter Zeitraum“ verfügbar.",
   "manageBySite": "Daten nach Website löschen",
   "dataCleared": "Ausgewählte Daten gelöscht.",
-  "clearSelectionConfirm": "Ausgewählte Daten für „{range}“ löschen?"
+  "clearSelectionConfirm": "Ausgewählte Daten für „{range}“ löschen?",
+  "siteVersion": "Website-Version",
+  "preferredVersion": "Standardversion",
+  "mobileSite": "Mobil",
+  "desktopSite": "Desktop",
+  "mobileAgent": "Mobiler User-Agent",
+  "desktopAgent": "Desktop-User-Agent",
+  "restoreAgent": "Standard wiederherstellen",
+  "invalidAgent": "Eine Zeile mit höchstens 2.048 druckbaren ASCII-Zeichen eingeben.",
+  "browserDefault": "Browserstandard verwenden"
 }

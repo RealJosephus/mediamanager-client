@@ -1166,6 +1166,7 @@ export type WebFilterCommand =
   | { kind: 'edit'; rules: string };
 
 export interface WebEngineController {
+  readonly userAgents?: Readonly<Record<'mobile' | 'desktop', string>>;
   readonly defaultContentMode?: 'mobile' | 'desktop';
   readonly backend: WebEngineBackendKind;
   readonly namedProfiles: boolean;
@@ -1184,7 +1185,7 @@ export interface WebEngineController {
   listDownloads(profileId: string): Promise<readonly WorkspaceDownloadItem[]>;
   downloadFiles?(profileId: string, ids: readonly string[]): Promise<readonly WorkspaceDownloadFile[]>;
   forgetDownload(profileId: string, id: string): Promise<void>;
-  openTab(input: { profileId?: string; url: string; contentMode?: WebContentMode; originalPage?: boolean }): Promise<WebEngineTabViewport>;
+  openTab(input: { profileId?: string; url: string; contentMode?: WebContentMode; originalPage?: boolean; userAgent?: string }): Promise<WebEngineTabViewport>;
   navigateTab(tabId: string, url: string): Promise<WebEngineTabViewport>;
   readTab(tabId: string): Promise<{ view: WebEngineTabViewport; popups: readonly string[]; scriptLink?: string;
     contextMenu?: { link?: string; media?: string } }>;
@@ -1293,6 +1294,7 @@ export interface WorkspaceChrome {
     newTabBookmarks: boolean; newTabHistory: boolean;
     sections: readonly { label: string; icon: WorkspaceIconId; items: readonly (WorkspaceAction |
       { languages: WebsiteLanguages; submit: WorkspaceAction } |
+      { agent: { label: string; original: string; value: string; invalid: string; reset: string; cancel: string; submit: WorkspaceAction } } |
       { label: string; choices: readonly WorkspaceAction[] } |
       { label: string; field: { value: string; placeholder: string; submit: WorkspaceAction } })[] }[];
   };

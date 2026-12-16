@@ -56,7 +56,14 @@ export async function openWorkspace(_values, context) {
   let contextMenu, bookmarkTarget, bookmarkList;
   let permissions = [];
   let layout = new Map();
-  const contentMode = url => layout.get(new URL(url).hostname) ?? engine.defaultContentMode ?? 'desktop';
+  const contentMode = url => layout.get(new URL(url).hostname) ??
+    (preferences.siteVersion === 'auto' ? engine.defaultContentMode ?? 'desktop' : preferences.siteVersion);
+  const agent = mode => preferences[mode + 'Agent'] || undefined;
+  const openView = async url => {
+    const mode = contentMode(url), userAgent = agent(mode);
+    const view = await engine.openTab({ profileId: activeProfileId, url, contentMode: mode, userAgent });
+    return { ...view, agentOverride: userAgent };
+  };
   let scripts, extensions, scriptSource;
   let disposed = false;
   const live = new Set();
@@ -98,7 +105,7 @@ export async function openWorkspace(_values, context) {
 
   async function attach(tab, url = tab.url) {
     const previous = tab.tabId;
-    const opened = await engine.openTab({ profileId: activeProfileId, url, contentMode: contentMode(url) });
+    const opened = await openView(url);
     if (live.has(previous)) {
       try { await engine.closeTab(previous); }
       catch (reason) { await engine.closeTab(opened.tabId); throw reason; }
@@ -114,7 +121,8 @@ export async function openWorkspace(_values, context) {
 
   async function activate(tab) {
     if (!tab) throw workspaceMessage(tr('tabClosed'));
-    if (tab.url !== 'about:blank' && (!live.has(tab.tabId) || tab.crashed || tab.contentMode !== contentMode(tab.url))) await attach(tab);
+    if (tab.url !== 'about:blank' && (!live.has(tab.tabId) || tab.crashed || tab.contentMode !== contentMode(tab.url) ||
+        tab.agentOverride !== agent(tab.contentMode))) await attach(tab);
     activeTabId = tab.tabId;
     show();
     await save();
@@ -171,7 +179,7 @@ export async function openWorkspace(_values, context) {
   }
 
   async function open(url, parentTabId, background = false) {
-    const opened = await engine.openTab({ profileId: activeProfileId, url, contentMode: contentMode(url) });
+    const opened = await openView(url);
     live.add(opened.tabId);
     const index = tabs.findIndex(tab => tab.tabId === parentTabId);
     tabs.splice(index === -1 ? tabs.length : index + 1, 0, { ...opened, parentTabId, stack: [opened.url], cursor: 0, initial: true });
@@ -765,7 +773,7 @@ export async function openWorkspace(_values, context) {
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, certificateWarning: t.certificateWarning,
         crashed: t.crashed, video: t.video })) };
     return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, closedTabs,
-      preferences, languages, settingsId: tabs.find(item => item.settings)?.tabId,
+      preferences, languages, userAgents: engine.userAgents, settingsId: tabs.find(item => item.settings)?.tabId,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
       engines: choices(), namedProfiles: engine.namedProfiles && !engine.privateWindow, privateProfiles: engine.privateProfiles,
       privateWindow: engine.privateWindow,

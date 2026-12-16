@@ -223,5 +223,14 @@
   "allTimeOnly": "Available for “All time” only.",
   "manageBySite": "Clear data by site",
   "dataCleared": "Selected data cleared.",
-  "clearSelectionConfirm": "Clear the selected data for “{range}”?"
+  "clearSelectionConfirm": "Clear the selected data for “{range}”?",
+  "siteVersion": "Website version",
+  "preferredVersion": "Default version",
+  "mobileSite": "Mobile",
+  "desktopSite": "Desktop",
+  "mobileAgent": "Mobile User-Agent",
+  "desktopAgent": "Desktop User-Agent",
+  "restoreAgent": "Restore default",
+  "invalidAgent": "Use a single line of up to 2,048 printable ASCII characters.",
+  "browserDefault": "Use browser default"
 }

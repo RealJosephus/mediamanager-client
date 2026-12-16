@@ -1113,6 +1113,38 @@ test('only the declared site can probe its own profile and the engine relays pre
   await assert.rejects(browser.controller.openTab({ url, contentMode: 'hybrid-watch' }));
 });
 
+test('browser edits the real UA for each mode and restores the current engine defaults', async () => {
+  const { transport, commands } = environment();
+  transport.nativeUserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141 Safari/537.36 Edg/141 WebView2/141';
+  const { session } = await packaged(transport);
+  const last = () => commands.filter(command => command.operation === 'open').at(-1)!;
+  const page = await session.executeAction('go', { address: 'https://movie.example/' });
+  const profileId = page.activeProfileId;
+  const original = String(last().userAgent);
+  assert.ok(original.includes('Windows') && !original.includes('WebView2'));
+  const settings = await session.executeAction('settings');
+  const agents = settings.controls!.chrome!.preferences!.sections.flatMap(section => section.items)
+    .flatMap(item => 'agent' in item ? [item.agent] : []);
+  assert.equal(agents[1]!.value, original);
+  assert.match(agents[0]!.value, /Android.*Mobile/);
+  const edit = (key: string, value: string) => session.executeAction('preference', { key, value, profileId });
+  for (const invalid of ['UA\r\nUnexpected: 1', 'A'.repeat(2049), 'bad\0value']) await assert.rejects(edit('desktopAgent', invalid));
+  await edit('desktopAgent', 'Test/2');
+  await edit('mobileAgent', 'Test Mobile/3');
+  await session.executeAction('close', { tabId: settings.activeTabId });
+  assert.equal(last().userAgent, 'Test/2');
+  const next = await session.getSnapshot();
+  await session.executeAction('contentMode', { tabId: next.activeTabId, site: 'movie.example', mode: 'mobile' });
+  assert.equal(last().userAgent, 'Test Mobile/3');
+  await edit('desktopAgent', '');
+  await session.executeAction('go', { address: 'https://another.example/' });
+  assert.equal(last().userAgent, original);
+  await edit('siteVersion', 'mobile');
+  await session.executeAction('go', { address: 'https://another.example/next' });
+  assert.equal(last().userAgent, 'Test Mobile/3');
+  await session.dispose();
+});
+
 test('browser remembers each site layout in its own profile across renderer changes', async () => {
   const { transport, pages, storage } = environment();
   transport.defaultContentMode = 'mobile';

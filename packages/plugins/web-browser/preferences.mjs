@@ -4,16 +4,21 @@ export const defaults = {
   startup: 'restore', home: '', homeButton: 'hidden', address: 'auto',
   bookmarksBar: false, suggestions: true, shortcuts: true, visits: true,
   newTabBookmarks: true, newTabHistory: true,
+  siteVersion: 'auto', mobileAgent: '', desktopAgent: '',
 };
 const options = {
   startup: ['restore', 'new', 'home'],
   homeButton: ['hidden', 'before', 'after'],
   address: ['auto', 'host', 'full'],
+  siteVersion: ['auto', 'mobile', 'desktop'],
 };
 
 export function preference(values, key, value, tr) {
   if (!Object.hasOwn(defaults, key)) throw workspaceMessage(tr('unknownAction'));
-  if (key === 'home') {
+  if (key === 'mobileAgent' || key === 'desktopAgent') {
+    if (typeof value !== 'string' || value.length > 2048 || /[^\x20-\x7e]/.test(value)) throw workspaceMessage(tr('invalidAgent'));
+    value = value.trim();
+  } else if (key === 'home') {
     try {
       value = value.trim();
       if (value) {
@@ -38,6 +43,12 @@ export function browserPreferences(ui, tr, profileId, engines, manage) {
   const link = name => manage.find(action => action.payload?.name === name);
   const bar = { ...toggle('bookmarksBar', tr('bookmarksBar')), icon: 'bookmark', shortcut: 'Ctrl+Shift+B' };
   const advanced = [link('scripts'), link('extensions')].filter(Boolean);
+  const identity = mode => {
+    const key = mode + 'Agent';
+    const original = ui.userAgents[mode];
+    return { agent: { label: tr(key), original, value: values[key] || original, invalid: tr('invalidAgent'),
+      reset: tr('restoreAgent'), cancel: tr('cancel'), submit: set(key, undefined, tr('save')) } };
+  };
   return {
     settingsId: ui.settingsId, title: tr('settings'), bar,
     home: { id: 'home', label: tr('home'), icon: 'home', shortcut: 'Alt+Home' },
@@ -58,6 +69,10 @@ export function browserPreferences(ui, tr, profileId, engines, manage) {
       { label: tr('appearance'), icon: 'desktop', items: [
         bar, toggle('shortcuts', tr('newTabShortcuts')), toggle('newTabBookmarks', tr('newTabBookmarks')),
         toggle('newTabHistory', tr('newTabHistory')),
+      ] },
+      { label: tr('siteVersion'), icon: 'mobile', items: [
+        select('siteVersion', tr('preferredVersion'), [tr('automatic'), tr('mobileSite'), tr('desktopSite')]),
+        ...(ui.userAgents ? [identity('mobile'), identity('desktop')] : []),
       ] },
       ...(ui.languages ? [{ label: tr('languages'), icon: 'globe', items: [
         { languages: ui.languages, submit: { id: 'languages', label: tr('languages') } },

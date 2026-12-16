@@ -54,7 +54,8 @@ export function controls(state, ui) {
   const layouts = !tab || tab.crashed ? [] : [
     button('contentMode', mobile ? tr('requestDesktop') : tr('requestMobile'),
       { tabId: tab.tabId, site, mode: mobile ? 'desktop' : 'mobile' }, { icon: mobile ? 'desktop' : 'mobile' }),
-    ui.layoutOverride && button('contentMode', tr('deviceDefault'), { tabId: tab.tabId, site, mode: 'auto' }, { icon: 'reload' }),
+    ui.layoutOverride && button('contentMode', tr(ui.preferences.siteVersion === 'auto' ? 'deviceDefault' : 'browserDefault'),
+      { tabId: tab.tabId, site, mode: 'auto' }, { icon: 'reload' }),
   ].filter(Boolean);
   const newTab = { ...section('new', tr('newTab')), icon: 'plus', shortcut: 'Ctrl+T' };
   const reopenTab = button('reopen', tr('reopenTab'), { profileId: activeProfileId },

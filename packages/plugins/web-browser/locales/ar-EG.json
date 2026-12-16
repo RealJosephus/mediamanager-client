@@ -46,8 +46,8 @@
   "videoShadersAndHeadset": "مظللات الفيديو والنظارة",
   "videoShaders": "مظللات الفيديو",
   "protectedVideoHint": "هذا الفيديو محمي. تُعرض الصورة الأصلية.",
-  "requestDesktop": "طلب موقع سطح المكتب",
-  "requestMobile": "طلب موقع الجوال",
+  "requestDesktop": "طلب موقع الكمبيوتر",
+  "requestMobile": "طلب موقع الهاتف",
   "deviceDefault": "استخدام إعداد الجهاز الافتراضي",
   "reopenTab": "إعادة فتح علامة التبويب المغلقة",
   "browser": "المتصفح",
@@ -223,5 +223,14 @@
   "allTimeOnly": "متاح لكل الوقت فقط.",
   "manageBySite": "محو البيانات حسب الموقع",
   "dataCleared": "تم محو البيانات المحددة.",
-  "clearSelectionConfirm": "محو البيانات المحددة للفترة «{range}»؟"
+  "clearSelectionConfirm": "محو البيانات المحددة للفترة «{range}»؟",
+  "siteVersion": "إصدار الموقع",
+  "preferredVersion": "الإصدار التلقائي",
+  "mobileSite": "الهاتف",
+  "desktopSite": "الكمبيوتر",
+  "mobileAgent": "وكيل المستخدم للهاتف",
+  "desktopAgent": "وكيل المستخدم للكمبيوتر",
+  "restoreAgent": "استعادة الإعداد التلقائي",
+  "invalidAgent": "أدخل سطرًا واحدًا يضم ٢٠٤٨ حرفًا من أحرف ASCII القابلة للطباعة كحد أقصى.",
+  "browserDefault": "استخدام إعداد المتصفح التلقائي"
 }

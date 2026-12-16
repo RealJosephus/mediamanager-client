@@ -24,6 +24,7 @@ struct WebStageRequest: Decodable {
     struct AuthProbe: Decodable { let origin: String; let cookieNames: [String] }
     let authProbe: AuthProbe?
     let contentMode: String?
+    let userAgent: String?
     let ruleCount: Int?
     let hours: Int?
     let backwards: Bool?
@@ -704,6 +705,14 @@ private func siteOrigin(_ url: URL?) -> String? {
             partitions[profile] = partition
             let item = try WebTab(profile: profile, partition: partition, stage: self, url: url, initialization: request.initialization,
                                   sites: request.siteHosts, contentMode: request.contentMode, probe: request.authProbe)
+            if let agent = request.userAgent {
+                guard request.siteHosts == nil, (1...2048).contains(agent.utf8.count),
+                      agent.utf8.allSatisfy({ (32...126).contains($0) }),
+                      agent == agent.trimmingCharacters(in: .whitespaces) else {
+                    throw NativePlaybackError("Invalid browser User-Agent")
+                }
+                item.view.customUserAgent = agent
+            }
             if #available(iOS 18.4, *) { (partition.extensions as? MMWebExtensions)?.attach(item.view) }
             tabs[key] = item
             item.hide()

@@ -46,8 +46,8 @@
   "videoShadersAndHeadset": "מצללי וידאו ומשקפיים",
   "videoShaders": "מצללי וידאו",
   "protectedVideoHint": "הסרטון מוגן. התמונה המקורית מוצגת.",
-  "requestDesktop": "בקשת אתר למחשב",
-  "requestMobile": "בקשת אתר לנייד",
+  "requestDesktop": "בקשת גרסה למחשב",
+  "requestMobile": "בקשת גרסה לנייד",
   "deviceDefault": "שימוש בברירת המחדל של המכשיר",
   "reopenTab": "פתיחה מחדש של כרטיסייה שנסגרה",
   "browser": "דפדפן",
@@ -223,5 +223,14 @@
   "allTimeOnly": "זמין רק לכל הזמנים.",
   "manageBySite": "מחיקה לפי אתר",
   "dataCleared": "הנתונים שנבחרו נמחקו.",
-  "clearSelectionConfirm": "למחוק את הנתונים שנבחרו בטווח ״{range}״?"
+  "clearSelectionConfirm": "למחוק את הנתונים שנבחרו בטווח ״{range}״?",
+  "siteVersion": "גרסת אתר",
+  "preferredVersion": "גרסת ברירת המחדל",
+  "mobileSite": "נייד",
+  "desktopSite": "מחשב",
+  "mobileAgent": "User-Agent לנייד",
+  "desktopAgent": "User-Agent למחשב",
+  "restoreAgent": "שחזור ברירת המחדל",
+  "invalidAgent": "יש להזין שורה אחת הכוללת עד 2,048 תווי ASCII להדפסה.",
+  "browserDefault": "שימוש בברירת המחדל של הדפדפן"
 }

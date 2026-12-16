@@ -11,10 +11,45 @@ import { WebsiteLanguageSettings } from './website-languages';
 type Preferences = NonNullable<WorkspaceChrome['preferences']>;
 type Item = Preferences['sections'][number]['items'][number];
 
+function AgentEditor({ agent, run }: { agent: Extract<Item, { agent: unknown }>['agent']; run: Execute }) {
+  const id = useId();
+  const [draft, edit] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const value = draft ?? agent.value;
+  const invalid = !value.trim() || value.length > 2048 || /[^\x20-\x7e]/.test(value);
+  const changed = value.trim() !== agent.value || invalid;
+  async function save(next: string) {
+    if (busy) return;
+    setBusy(true);
+    try { if (await run(agent.submit, { value: next === agent.original ? '' : next })) edit(undefined); }
+    finally { setBusy(false); }
+  }
+  return <form className="agent-editor" onSubmit={event => {
+    event.preventDefault();
+    if (!invalid && changed) void save(value.trim());
+  }}>
+    <label htmlFor={id}>{agent.label}</label>
+    <textarea id={id} dir="ltr" spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
+      rows={4} value={value} readOnly={busy} aria-invalid={invalid} aria-describedby={invalid ? id + '-error' : undefined}
+      onChange={event => edit(event.target.value)} onKeyDown={event => {
+        if (changed && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); edit(undefined); }
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
+      }} />
+    {invalid && <small id={id + '-error'} role="alert">{agent.invalid}</small>}
+    {(changed || agent.value !== agent.original) && <div>
+      {agent.value !== agent.original && <button type="button" className="secondary" disabled={busy}
+        onClick={() => void save(agent.original)}>{agent.reset}</button>}
+      {changed && <><button type="button" className="secondary" onClick={() => edit(undefined)} disabled={busy}>{agent.cancel}</button>
+        <button type="submit" className="primary" disabled={busy || invalid}>{agent.submit.label}</button></>}
+    </div>}
+  </form>;
+}
+
 function Setting({ item, run }: { item: Item; run: Execute }) {
   const id = useId();
   const [draft, setDraft] = useState<string>();
   if ('languages' in item) return <WebsiteLanguageSettings {...item} run={run} />;
+  if ('agent' in item) return <AgentEditor agent={item.agent} run={run} />;
   if ('choices' in item) return <div className="browser-setting">
     <span>{item.label}</span>
     <ChoiceMenu label={item.label} hideLabel value={String(item.choices.findIndex(option => option.pressed))}

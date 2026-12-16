@@ -46,8 +46,8 @@
   "videoShadersAndHeadset": "Shaders vidéo et casque",
   "videoShaders": "Shaders vidéo",
   "protectedVideoHint": "Cette vidéo est protégée. L’image d’origine est affichée.",
-  "requestDesktop": "Demander la version pour ordinateur",
-  "requestMobile": "Demander la version mobile",
+  "requestDesktop": "Version pour ordinateur",
+  "requestMobile": "Version mobile",
   "deviceDefault": "Utiliser les réglages de l’appareil",
   "reopenTab": "Rouvrir l’onglet fermé",
   "browser": "Navigateur",
@@ -223,5 +223,14 @@
   "allTimeOnly": "Disponible uniquement pour toutes les périodes.",
   "manageBySite": "Effacer les données par site",
   "dataCleared": "Données sélectionnées effacées.",
-  "clearSelectionConfirm": "Effacer les données sélectionnées pour « {range} » ?"
+  "clearSelectionConfirm": "Effacer les données sélectionnées pour « {range} » ?",
+  "siteVersion": "Version des sites",
+  "preferredVersion": "Version par défaut",
+  "mobileSite": "Mobile",
+  "desktopSite": "Ordinateur",
+  "mobileAgent": "User-Agent mobile",
+  "desktopAgent": "User-Agent pour ordinateur",
+  "restoreAgent": "Rétablir par défaut",
+  "invalidAgent": "Saisissez une ligne de 2 048 caractères ASCII imprimables maximum.",
+  "browserDefault": "Utiliser les paramètres du navigateur"
 }

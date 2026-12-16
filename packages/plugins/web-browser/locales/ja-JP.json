@@ -46,8 +46,8 @@
   "videoShadersAndHeadset": "映像シェーダーとヘッドセット",
   "videoShaders": "映像シェーダー",
   "protectedVideoHint": "保護された動画です。元の映像を表示しています。",
-  "requestDesktop": "デスクトップ用サイトを表示",
-  "requestMobile": "モバイル用サイトを表示",
+  "requestDesktop": "PC 版サイトを表示",
+  "requestMobile": "モバイル版サイトを表示",
   "deviceDefault": "端末の既定値を使用",
   "reopenTab": "閉じたタブを再度開く",
   "browser": "ブラウザー",
@@ -223,5 +223,14 @@
   "allTimeOnly": "全期間のみ選択できます。",
   "manageBySite": "サイト別に削除",
   "dataCleared": "選択したデータを削除しました。",
-  "clearSelectionConfirm": "「{range}」の選択したデータを削除しますか？"
+  "clearSelectionConfirm": "「{range}」の選択したデータを削除しますか？",
+  "siteVersion": "サイトの表示形式",
+  "preferredVersion": "既定の表示形式",
+  "mobileSite": "モバイル版",
+  "desktopSite": "PC 版",
+  "mobileAgent": "モバイル版の User-Agent",
+  "desktopAgent": "PC 版の User-Agent",
+  "restoreAgent": "既定に戻す",
+  "invalidAgent": "表示可能な ASCII 文字を 2,048 文字以内で 1 行に入力してください。",
+  "browserDefault": "ブラウザーの既定値を使用"
 }

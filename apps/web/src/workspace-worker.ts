@@ -7,7 +7,8 @@ export interface WorkspaceStart {
   program: string;
   canFetch: boolean;
   metadata: Pick<SourcePluginConnectContext, 'deviceId' | 'locale' | 'appVersion' | 'formatLocale' | 'hourCycle'>;
-  engine?: { backend: string; defaultContentMode?: 'mobile' | 'desktop'; namedProfiles: boolean; privateProfiles: boolean; privateWindow?: boolean; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; methods: string[] };
+  engine?: { backend: string; defaultContentMode?: 'mobile' | 'desktop'; userAgents?: Readonly<Record<'mobile' | 'desktop', string>>;
+    namedProfiles: boolean; privateProfiles: boolean; privateWindow?: boolean; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; methods: string[] };
   values: SourcePluginFieldValues;
 }
 
@@ -26,7 +27,7 @@ self.onmessage = ({ data: { port, program, metadata, engine, values, canFetch } 
   }, stop);
   const webEngine = engine && Object.freeze({
     backend: engine.backend, defaultContentMode: engine.defaultContentMode, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-    privateWindow: engine.privateWindow, dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
+    privateWindow: engine.privateWindow, userAgents: engine.userAgents, dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
     ...Object.fromEntries(engine.methods.map(name => [name, (...args: unknown[]) => channel.call('engine', name, ...args)])),
   });
   const fetchText: SourceFetch | undefined = canFetch ? async (input, init) => {

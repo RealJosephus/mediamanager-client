@@ -142,6 +142,7 @@ class Page(BaseHTTPRequestHandler):
         <script>
         if (!('__TAURI_INTERNALS__' in window) && !('__TAURI__' in window) && !('ipc' in window)
             && navigator.language === 'en-GB' && navigator.languages.join(',') === 'en-GB,en'
+            && navigator.userAgent === SERVER_AGENT
             && !/mediamanager|webview|tauri|wry[/]/i.test(navigator.userAgent)) {
             if (CHILD) {
                 if (localStorage.marker === 'shared' && window.control && !!window.advert !== FILTERED
@@ -185,7 +186,8 @@ class Page(BaseHTTPRequestHandler):
                     .then(r => { if (r.ok) document.body.style.background = '#00ff00'; });
             }
         }
-        </script>""".replace("CHILD", json.dumps(child)).replace("FILTERED", json.dumps(self.server.filtered)).encode()
+        </script>""".replace("CHILD", json.dumps(child)).replace("FILTERED", json.dumps(self.server.filtered))
+        html = html.replace("SERVER_AGENT", json.dumps(self.headers.get("User-Agent", ""))).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Cache-Control", "no-store")
@@ -300,11 +302,17 @@ window.scriptDone = GM.xmlHttpRequest({url: '/events', onprogress(event) {
                                    ("web-browser", "scripts-default", "userscripts-v1",
                                     json.dumps({"exceptions": [], "scripts": [{"id": "a" * 32, "enabled": True,
                                                 "code": script, "assets": [], "values": {}}]}), now))
+                override = agent + " Mobile TestBrowser/1.0"
+                connection.execute("INSERT OR REPLACE INTO plugin_storage VALUES (?, ?, ?, ?, ?)",
+                                   ("web-browser", "web-default", "preferences",
+                                    json.dumps({"siteVersion": "mobile", "mobileAgent": override}), now))
             server.filtered = True
+            server.agents.clear()
             server.scripts.clear()
             command("xdotool", "key", "Return")
             wait_for("Reopening did not restore the child tab, profile and native rules", magenta_pixel)
             assert server.first.is_set(), "The page did not receive streaming script events"
+            assert server.agents and set(server.agents) == {override}, server.agents
             assert "control" in server.scripts and "advert" not in server.scripts, server.scripts
             command("xdotool", "mousemove", str(x + w // 4), str(y + h // 2), "click", "3")
             wait_for("Right click did not cover the child surface", lambda: not magenta_pixel())

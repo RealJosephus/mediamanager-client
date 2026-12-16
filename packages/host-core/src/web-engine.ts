@@ -3,6 +3,7 @@ import type { ScriptProfile } from './web-scripts.ts';
 import type { ViewportPolicy } from './web-viewport.ts';
 import { createContentFilters, type FilterServices } from './web-filters.ts';
 import { languageHeader, languageScript, webLanguages } from './web-languages.ts';
+import { browserAgents, validAgent } from './web-agents.ts';
 
 import type { ViewportBounds } from './web-airspace.ts';
 export { HostAirspaceCoordinator, webPresentation, type ViewportBounds, type WebPresentation } from './web-airspace.ts';
@@ -22,6 +23,7 @@ export interface WebEngineTransport {
   privateWindow?: boolean;
   webExtensions?: boolean;
   defaultContentMode?: 'mobile' | 'desktop';
+  nativeUserAgent?: string;
   downloadTargets?: WebEngineController['downloadTargets'];
   dataRemoval?: WebDataRemoval;
   documentScripts?(profile: WebEngineProfile, store: ScopedStorage): Promise<ScriptProfile>;
@@ -94,6 +96,7 @@ export function bindWebEngine(engine: HostWebEngine, signal: AbortSignal,
   }, { once: true });
   const granted: WebEngineController = {
     defaultContentMode: engine.defaultContentMode,
+    userAgents: services.restricted ? undefined : engine.userAgents,
     backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles, privateWindow: engine.privateWindow,
     dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
     setSitePermissions: (...args) => grant(() => engine.setSitePermissions(...args)),
@@ -309,6 +312,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
   const controller: HostWebEngine = {
     backend: 'system-webview',
     defaultContentMode: transport.defaultContentMode ?? 'desktop',
+    userAgents: !policy && transport.nativeUserAgent ? browserAgents(transport.nativeUserAgent) : undefined,
     namedProfiles: transport.namedProfiles,
     privateProfiles: transport.privateProfiles === true,
     privateWindow: transport.privateWindow,
@@ -435,7 +439,8 @@ export async function createWebEngine(transport: WebEngineTransport) {
       }
       return { ...tab(tabId) };
     },
-    async openTab({ profileId = 'default', url, contentMode = 'auto', originalPage = false }, languages) {
+    async openTab({ profileId = 'default', url, contentMode = 'auto', originalPage = false, userAgent }, languages) {
+      if (userAgent !== undefined && (policy || !validAgent(userAgent))) throw Error('Invalid browser User-Agent');
       if (!['auto', 'desktop', 'mobile', 'hybrid-watch'].includes(contentMode) ||
           (!policy && (contentMode === 'hybrid-watch' || originalPage)) || typeof originalPage !== 'boolean') {
         throw Error('Unsupported viewport layout');
@@ -453,6 +458,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       const program = owner?.prepare(tabId);
       await transport.request({ operation: 'open', tabId, profile: { id: profileId, ephemeral: profile.ephemeral },
         url: view.url, siteHosts: policy?.hosts, contentMode: mode, authProbe: policy?.authProbe,
+        userAgent: userAgent ?? controller.userAgents?.[mode === 'mobile' ? 'mobile' : 'desktop'],
         acceptLanguage: languages && languageHeader(languages),
         initialization: [languages && transport.documentScripts && languageScript(languages), transport.frames?.initialization,
           program?.initialization, originalPage ? undefined : policy?.program?.(mode) ?? policy?.initialization].filter(Boolean).join('\n') || undefined });

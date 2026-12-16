@@ -197,8 +197,9 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         WebTransfers(host, partition(profile), profile) { allows(profile, it) }
     }
 
-    private fun isolated(profile: String, mode: String = "auto"): WebView {
+    private fun isolated(profile: String, mode: String = "auto", userAgent: String? = null): WebView {
         require(mode in setOf("auto", "mobile", "desktop", "hybrid-watch"))
+        require(userAgent == null || (userAgent.length in 1..2048 && userAgent.trim() == userAgent && userAgent.all { it.code in 32..126 }))
         check(profile !in closed)
         val name = partition(profile)
         val view = WebView(host)
@@ -207,7 +208,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             if (multipleProfiles) WebViewCompat.setProfile(view, name)
             val settings = view.settings
             val native = settings.userAgentString
-            val agent = WebIdentity.agent(native, mode)
+            val agent = userAgent ?: WebIdentity.agent(native, mode)
             if (agent.isNotBlank() && agent != native) settings.userAgentString = agent
             if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
                 try {
@@ -217,8 +218,16 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                     // replacement product when a provider lacks engine branding.
                     if (brands.isNotEmpty() && (mode != "auto" || brands.size != metadata.brandVersionList.size)) {
                         val reduced = UserAgentMetadata.Builder(metadata)
-                            .setBrandVersionList(brands).setMobile(mode == "mobile" || (mode == "auto" && metadata.isMobile)).build()
-                        WebSettingsCompat.setUserAgentMetadata(settings, reduced)
+                            .setBrandVersionList(brands).setMobile(mode == "mobile" || (mode == "auto" && metadata.isMobile))
+                        if (mode == "desktop" || mode == "hybrid-watch") {
+                            val platform = when {
+                                agent.contains("Windows") -> "Windows"
+                                agent.contains("Macintosh") -> "macOS"
+                                else -> "Linux"
+                            }
+                            reduced.setPlatform(platform).setPlatformVersion("").setModel("")
+                        }
+                        WebSettingsCompat.setUserAgentMetadata(settings, reduced.build())
                     }
                 } catch (_: UnsupportedOperationException) {
                     // Some vendor providers expose only the UA string.
@@ -262,12 +271,12 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
     }
 
     private inner class Tab(val profile: String, var requested: String, val sites: List<String>?,
-                            val mode: String, private val probe: JSONObject?, language: String) {
+                            val mode: String, private val probe: JSONObject?, language: String, private val userAgent: String?) {
         private val headers = if (language.isEmpty()) emptyMap() else {
             require(language.length <= 2304 && language.matches(Regex("[a-zA-Z0-9, ;=.-]+")))
             mapOf("Accept-Language" to language)
         }
-        val view = isolated(profile, mode)
+        val view = isolated(profile, mode, userAgent)
         fun load(url: String) {
             cancelCertificate()
             view.loadUrl(url, headers)
@@ -531,7 +540,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 override fun onCreateWindow(source: WebView, dialog: Boolean, gesture: Boolean, result: Message): Boolean {
                     if (!gesture || pending.size >= 8 || popups.size >= 8 || !allows(profile, source.url ?: requested, true)) return false
                     val transport = result.obj as? WebView.WebViewTransport ?: return false
-                    val child = isolated(profile, mode)
+                    val child = isolated(profile, mode, userAgent)
                     val opener = document
                     popups.add(child)
                     fun release() {
@@ -798,8 +807,10 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 val url = data.getString("url")
                 require(allowed(url) && token.matches(key) && !tabs.containsKey(key))
                 val sites = data.optJSONArray("siteHosts")?.let { list -> List(list.length()) { list.getString(it) } }
+                val userAgent = if (data.isNull("userAgent")) null else data.getString("userAgent")
+                require(sites == null || userAgent == null)
                 val item = Tab(register(info), url, sites, data.optString("contentMode", "auto"),
-                    data.optJSONObject("authProbe"), data.optString("acceptLanguage", ""))
+                    data.optJSONObject("authProbe"), data.optString("acceptLanguage", ""), userAgent)
                 try {
                     require(item.permits(url))
                     item.hide()

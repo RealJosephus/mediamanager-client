@@ -109,6 +109,7 @@ pub(super) enum Request {
         url: String,
         initialization: Option<String>,
         accept_language: Option<String>,
+        user_agent: Option<String>,
         site_hosts: Option<Vec<String>>,
         content_mode: Option<String>,
         auth_probe: Option<data::Probe>,
@@ -521,7 +522,7 @@ impl SystemWebViewBackend {
     }
 
     fn build(&mut self, window: &WebviewWindow, profile: &Profile) -> Result<Tab, String> {
-        self.build_with_script(window, profile, None, None, false, None)
+        self.build_with_script(window, profile, None, None, false, None, None)
     }
 
     fn build_with_script(
@@ -532,7 +533,17 @@ impl SystemWebViewBackend {
         site_hosts: Option<Vec<String>>,
         mobile: bool,
         accept_language: Option<String>,
+        user_agent: Option<String>,
     ) -> Result<Tab, String> {
+        if let Some(value) = &user_agent
+            && (site_hosts.is_some()
+                || value.is_empty()
+                || value.len() > 2048
+                || value.trim() != value
+                || !value.bytes().all(|c| (32..=126).contains(&c)))
+        {
+            return Err("Invalid browser User-Agent".into());
+        }
         if let Some(value) = &accept_language
             && (value.is_empty()
                 || value.len() > 2304
@@ -685,6 +696,10 @@ impl SystemWebViewBackend {
                     state.document = Some(url);
                 }
             });
+        let builder = match user_agent.as_deref() {
+            Some(agent) => builder.with_user_agent(agent),
+            None => builder,
+        };
         let builder = match initialization {
             Some(source) if source.len() <= 16 * 1024 * 1024 => {
                 builder.with_initialization_script(source)
@@ -833,8 +848,14 @@ impl SystemWebViewBackend {
             }
         }
         #[cfg(windows)]
-        headers::configure(&view, mobile).map_err(error)?;
-        #[cfg(not(windows))]
+        if user_agent.is_none() {
+            headers::configure(&view, mobile).map_err(error)?;
+        }
+        #[cfg(target_os = "linux")]
+        if user_agent.is_none() {
+            headers::configure(&view, mobile);
+        }
+        #[cfg(target_os = "macos")]
         headers::configure(&view, mobile);
         menu::attach(&view, &events)?;
         #[cfg(target_os = "linux")]
@@ -1148,6 +1169,7 @@ impl SystemWebViewBackend {
                 accept_language,
                 site_hosts,
                 content_mode,
+                user_agent,
                 auth_probe,
             } => {
                 let url = permitted_url(&url).ok_or("Enter an HTTP or HTTPS address")?;
@@ -1176,6 +1198,7 @@ impl SystemWebViewBackend {
                     site_hosts,
                     mobile,
                     accept_language,
+                    user_agent,
                 )?;
                 tab.auth_probe = auth_probe;
                 tab.events.borrow_mut().tab_id = tab_id.clone();

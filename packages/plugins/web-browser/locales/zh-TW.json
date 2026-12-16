@@ -46,8 +46,8 @@
   "videoShadersAndHeadset": "影片著色器和頭戴裝置",
   "videoShaders": "影片著色器",
   "protectedVideoHint": "此影片受保護。正在顯示原始畫面。",
-  "requestDesktop": "請求桌面版網站",
-  "requestMobile": "請求移動版網站",
+  "requestDesktop": "切換為電腦版",
+  "requestMobile": "切換為手機版",
   "deviceDefault": "使用裝置預設設定",
   "reopenTab": "重新開啟已關閉的標籤頁",
   "browser": "瀏覽器",
@@ -223,5 +223,14 @@
   "allTimeOnly": "僅支援清除不限時間的資料。",
   "manageBySite": "依網站清除",
   "dataCleared": "已清除所選資料。",
-  "clearSelectionConfirm": "清除{range}的所選資料？"
+  "clearSelectionConfirm": "清除{range}的所選資料？",
+  "siteVersion": "網站版本",
+  "preferredVersion": "預設網站版本",
+  "mobileSite": "手機版",
+  "desktopSite": "電腦版",
+  "mobileAgent": "手機版 User-Agent",
+  "desktopAgent": "電腦版 User-Agent",
+  "restoreAgent": "還原預設值",
+  "invalidAgent": "請輸入單行可列印的 ASCII 字元，最多 2,048 個。",
+  "browserDefault": "使用瀏覽器預設值"
 }

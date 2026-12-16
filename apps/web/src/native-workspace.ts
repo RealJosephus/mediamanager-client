@@ -74,7 +74,7 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
       worker.postMessage({ port: port2, program: new URL(file, document.baseURI).href, metadata: { deviceId, locale, appVersion, formatLocale, hourCycle }, values,
         canFetch: !!context.fetch,
         engine: engine && { backend: engine.backend, defaultContentMode: engine.defaultContentMode, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-          privateWindow: engine.privateWindow, dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
+          privateWindow: engine.privateWindow, userAgents: engine.userAgents, dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
           methods: [...methods.keys()] },
       } satisfies WorkspaceStart, [port2]);
     } catch (reason) { close(); throw reason; }
@@ -174,6 +174,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           viewportPolicy,
           onFullscreen: media?.native,
           defaultContentMode: Math.min(screen.width, screen.height) < 600 ? 'mobile' : 'desktop',
+          nativeUserAgent: navigator.userAgent,
           request: stage.request,
           namedProfiles: capabilities.namedProfiles,
           webExtensions: capabilities.webExtensions,

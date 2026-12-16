@@ -223,5 +223,14 @@
   "allTimeOnly": "전체 기간만 지원합니다.",
   "manageBySite": "사이트별 데이터 삭제",
   "dataCleared": "선택한 데이터를 삭제했습니다.",
-  "clearSelectionConfirm": "‘{range}’의 선택한 데이터를 삭제할까요?"
+  "clearSelectionConfirm": "‘{range}’의 선택한 데이터를 삭제할까요?",
+  "siteVersion": "사이트 버전",
+  "preferredVersion": "기본 사이트 버전",
+  "mobileSite": "모바일",
+  "desktopSite": "데스크톱",
+  "mobileAgent": "모바일 User-Agent",
+  "desktopAgent": "데스크톱 User-Agent",
+  "restoreAgent": "기본값 복원",
+  "invalidAgent": "인쇄 가능한 ASCII 문자를 2,048자 이내로 한 줄에 입력하세요.",
+  "browserDefault": "브라우저 기본값 사용"
 }

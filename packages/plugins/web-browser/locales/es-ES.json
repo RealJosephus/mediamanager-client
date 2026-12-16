@@ -46,8 +46,8 @@
   "videoShadersAndHeadset": "Sombreadores de vídeo y visor",
   "videoShaders": "Sombreadores de vídeo",
   "protectedVideoHint": "Este vídeo está protegido. Se muestra la imagen original.",
-  "requestDesktop": "Solicitar sitio de escritorio",
-  "requestMobile": "Solicitar sitio móvil",
+  "requestDesktop": "Solicitar versión de escritorio",
+  "requestMobile": "Solicitar versión móvil",
   "deviceDefault": "Usar ajustes del dispositivo",
   "reopenTab": "Reabrir pestaña cerrada",
   "browser": "Navegador",
@@ -223,5 +223,14 @@
   "allTimeOnly": "Solo se admite el intervalo completo.",
   "manageBySite": "Borrar datos por sitio",
   "dataCleared": "Se han borrado los datos seleccionados.",
-  "clearSelectionConfirm": "¿Borrar los datos seleccionados para «{range}»?"
+  "clearSelectionConfirm": "¿Borrar los datos seleccionados para «{range}»?",
+  "siteVersion": "Versión de sitios web",
+  "preferredVersion": "Versión predeterminada",
+  "mobileSite": "Móvil",
+  "desktopSite": "Escritorio",
+  "mobileAgent": "User-Agent móvil",
+  "desktopAgent": "User-Agent de escritorio",
+  "restoreAgent": "Restablecer",
+  "invalidAgent": "Usa una sola línea de hasta 2048 caracteres ASCII imprimibles.",
+  "browserDefault": "Usar el valor del navegador"
 }

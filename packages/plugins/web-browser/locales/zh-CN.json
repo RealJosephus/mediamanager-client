@@ -46,8 +46,8 @@
   "videoShadersAndHeadset": "视频着色器和头显",
   "videoShaders": "视频着色器",
   "protectedVideoHint": "此视频受保护。正在显示原始画面。",
-  "requestDesktop": "请求桌面版网站",
-  "requestMobile": "请求移动版网站",
+  "requestDesktop": "切换到电脑版",
+  "requestMobile": "切换到手机版",
   "deviceDefault": "使用设备默认设置",
   "reopenTab": "重新打开已关闭的标签页",
   "browser": "浏览器",
@@ -223,5 +223,14 @@
   "allTimeOnly": "仅支持清除全部时间的数据。",
   "manageBySite": "按网站清除",
   "dataCleared": "已清除所选数据。",
-  "clearSelectionConfirm": "清除{range}的所选数据？"
+  "clearSelectionConfirm": "清除{range}的所选数据？",
+  "siteVersion": "网站版本",
+  "preferredVersion": "默认网站版本",
+  "mobileSite": "手机版",
+  "desktopSite": "电脑版",
+  "mobileAgent": "手机版 User-Agent",
+  "desktopAgent": "电脑版 User-Agent",
+  "restoreAgent": "恢复默认",
+  "invalidAgent": "请输入一行可打印的 ASCII 字符，最多 2,048 个。",
+  "browserDefault": "跟随浏览器设置"
 }
