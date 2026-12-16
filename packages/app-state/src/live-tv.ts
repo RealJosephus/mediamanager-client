@@ -191,7 +191,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     return grouped;
   }, [programs]);
   return {
-    sections, section, setSection, sectionTitle: guideSections[section], recordings, isRecordings,
+    sections, section, setSection, recordings, isRecordings,
     channels, byChannel, channel, setChannel, program, chooseProgram, timers, timersOpen, timer, chooseTimer,
     airing: (id: string) => byChannel.get(id)?.filter(row => Date.parse(row.startIso) <= clock && Date.parse(row.endIso) > clock) ?? [],
     startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, setAnyTime, fields, valid,

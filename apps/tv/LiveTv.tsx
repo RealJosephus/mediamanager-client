@@ -52,7 +52,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
     return () => handler.remove();
   }, []);
   if (watching) return <LiveChannel key={watching.id} hub={hub} slotId={slot.slotId} channel={watching} insets={insets} close={back} />;
-  const title = program?.title ?? timer?.title ?? (channel ? channelLabel(channel) : t(guide.sectionTitle));
+  const title = program?.title ?? timer?.title ?? (channel ? channelLabel(channel) : t('library:liveTv'));
   const detail = program ?? timer;
   return <View style={insets} className="flex-1 bg-canvas gap-3">
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>

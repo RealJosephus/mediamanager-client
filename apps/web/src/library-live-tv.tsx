@@ -55,19 +55,25 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   };
   useBackAction('page', () => { if (!guide.saving) back(); }, 1 + Number(!!(program || timer || channel)) + Number(guide.timersOpen || guide.isRecordings));
   const title = watching ? channelLabel(watching) : recording?.title ?? program?.title ?? timer?.title ??
-    (channel ? channelLabel(channel) : t(guide.sectionTitle));
+    (channel ? channelLabel(channel) : t('library:liveTv'));
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
   const station = selectedChannel ? channelLabel(selectedChannel) : timer?.channelName;
   const screen = watching || recording ? 'player' : detail ? 'detail' : channel ? 'schedule' : guide.section;
   const root = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const entries = useRef(new Map<string, { key: string; top?: number; left?: number }>());
   // A programme can open a player, and a channel can open a programme. Restore one level at a time.
   useLayoutEffect(() => {
     const saved = entries.current.get(screen);
-    if (!saved || guide.loading) return;
+    if (!saved) {
+      if (screen !== 'player' && document.activeElement === document.body) heading.current?.focus();
+      return;
+    }
+    if (guide.loading) return;
     const frame = requestAnimationFrame(() => {
       entries.current.delete(screen);
-      if (!root.current || document.activeElement !== document.body && !document.activeElement?.matches('.live-guide .navigate')) return;
+      const active = document.activeElement;
+      if (!root.current || active !== document.body && active !== heading.current && !active?.matches('.live-guide .navigate')) return;
       const target = root.current.querySelector<HTMLButtonElement>('button[data-live-item="' + CSS.escape(saved.key) + '"]:enabled')
         ?? root.current.querySelector<HTMLButtonElement>('button[aria-current=page]')
         ?? root.current.querySelector<HTMLButtonElement>('.navigate');
@@ -82,7 +88,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       const key = (event.target as Element).closest<HTMLButtonElement>('button[data-live-item]')?.dataset.liveItem;
       if (key) entries.current.set(screen, { key, top: grid.current?.scrollTop, left: grid.current?.scrollLeft });
     }}>
-    <LibraryHeading title={title} action={{ label: t('library:guideBack'), disabled: guide.saving, run: back }}>
+    <LibraryHeading heading={heading} title={title} action={{ label: t('library:guideBack'), disabled: guide.saving, run: back }}>
       {!recording && !watching && !detail && <>
         {!channel && slots.length > 1 && <ChoiceMenu hideLabel label={t('library:activeSource')}
           value={slot.slotId} choices={accountChoices(slots, locale)} onChange={choose} />}

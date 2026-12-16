@@ -89,7 +89,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByLabel('Username').fill('Viewer');
     await button('Sign in').click();
     await button('Live TV').click();
-    await page.getByRole('heading', { name: 'On now' }).waitFor();
+    await page.getByRole('heading', { name: 'Live TV', exact: true }).waitFor();
+    assert.equal(await button('On now').getAttribute('aria-current'), 'page');
     await page.getByRole('button', { name: /Studio broadcast/ }).waitFor();
     const originalViewport = page.viewportSize();
     await page.setViewportSize({ width: 354, height: 780 });
