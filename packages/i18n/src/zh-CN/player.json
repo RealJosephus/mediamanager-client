@@ -186,6 +186,8 @@
   "photoDimensions": "尺寸",
   "photoTaken": "拍摄时间",
   "photoCreated": "创建时间",
+  "photoFileSize": "文件大小",
+  "photoModified": "修改时间",
   "photoExposure": "曝光",
   "photoFocal": "焦距",
   "photoAperture": "光圈值（Av）",

@@ -186,6 +186,8 @@
   "photoDimensions": "尺寸",
   "photoTaken": "拍攝時間",
   "photoCreated": "創建時間",
+  "photoFileSize": "檔案大小",
+  "photoModified": "修改時間",
   "photoExposure": "曝光",
   "photoFocal": "焦距",
   "photoAperture": "光圈值（Av）",

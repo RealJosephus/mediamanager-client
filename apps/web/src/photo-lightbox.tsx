@@ -1,10 +1,12 @@
 import { useWindowAppearance } from './window-appearance';
 import type { PadAction } from '@mediamanager/app-state/gamepad';
 import { fitPhoto, transformPhoto, usePhotoViewer, type PhotoFeed, type PhotoTransform, type Point } from '@mediamanager/app-state/photos';
-import { inlineStep } from '@mediamanager/i18n';
-import { useMessages } from '@mediamanager/i18n/react';
+import { formatDateShort, formatMeasurement, formatWallClockTime, inlineStep } from '@mediamanager/i18n';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { Icon } from './icon';
+import { EmptyState } from './empty-state';
+import { formatBytes } from './download-size';
 import { MediaImage } from './media-image';
 import { useModal } from './modal';
 import './photo-lightbox.css';
@@ -38,8 +40,13 @@ export function PhotoLightbox({ feed, first, close }: {
 }) {
   const t = useMessages(), viewer = usePhotoViewer(feed, first);
   const { slide, photo, broken, chrome, details, facts, index, playing } = viewer;
+  const { formatLocale, hourCycle } = useDeviceFormats();
+  const file = slide?.file;
+  const hasInfo = !!file || facts.length > 0;
+  const infoButton = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null), scene = useRef<HTMLDivElement>(null), image = useRef<HTMLImageElement>(null);
   const pointers = useRef(new Map<number, Point>()), start = useRef<Gesture>(undefined);
+  const lastTap = useRef<{ time: number; point: Point }>(undefined);
   const [transform, render] = useState(fitPhoto), current = useRef(fitPhoto);
   const zoomed = transform.scale > 1;
   useModal(dialog);
@@ -68,13 +75,14 @@ export function PhotoLightbox({ feed, first, close }: {
   }
   useLayoutEffect(() => {
     update(fitPhoto);
-    pointers.current.clear(); start.current = undefined;
+    pointers.current.clear(); start.current = undefined; lastTap.current = undefined;
     if (!slide && !feed.loading) exit();
   }, [slide?.key, feed.loading && !slide]);
   useLayoutEffect(() => {
     if (!chrome || !dialog.current?.contains(document.activeElement)) scene.current?.focus({ preventScroll: true });
   }, [chrome, slide?.key, broken]);
   function navigate(key: string) {
+    if (key === 'Home' || key === 'End') { viewer.jumpToEdge(key === 'End'); return true; }
     const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
     if (zoomed && (horizontal || key === 'ArrowUp' || key === 'ArrowDown')) {
       const d = key === 'ArrowLeft' || key === 'ArrowUp' ? 100 : -100;
@@ -136,14 +144,24 @@ export function PhotoLightbox({ feed, first, close }: {
     const origin = start.current;
     if (!pointers.current.delete(event.pointerId)) return;
     resetGesture(true);
+    const last = lastTap.current;
+    lastTap.current = undefined;
     if (!origin || origin.multiple || event.type !== 'pointerup') return;
     const end = point(event), dx = end.x - origin.focus.x, dy = end.y - origin.focus.y;
-    if (!origin.moved && Math.hypot(dx, dy) < 8) viewer.toggleChrome();
-    else if (origin.transform.scale === 1 && Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    if (!origin.moved && Math.hypot(dx, dy) < 8) {
+      if (details) { viewer.toggleDetails(); return; }
+      if (last && event.timeStamp - last.time <= 300 && Math.hypot(end.x - last.point.x, end.y - last.point.y) < 24) {
+        if (zoomed) update(fitPhoto);
+        else zoom(2, end);
+      } else lastTap.current = { time: event.timeStamp, point: end };
+      viewer.toggleChrome();
+    } else if (origin.transform.scale === 1 && Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.4) {
       viewer.step(inlineStep(dx < 0, getComputedStyle(event.currentTarget).direction));
     }
   }
   return <dialog ref={dialog} className="photo-lightbox" aria-label={slide?.title ?? t('player:photos')} role="dialog" aria-modal="true"
+    onPointerDownCapture={event => { event.currentTarget.dataset.input = 'pointer'; }}
+    onKeyDownCapture={event => { event.currentTarget.dataset.input = event.key === 'Tab' ? 'tab' : 'keyboard'; }}
     onToggle={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); event.stopPropagation(); back(); }}
     onKeyDown={event => {
       event.stopPropagation();
@@ -159,7 +177,7 @@ export function PhotoLightbox({ feed, first, close }: {
     }}>
     <div ref={scene} tabIndex={0} className="photo-scene" role="group" aria-label={t('player:photoControls')} data-zoomed={zoomed}
       onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
-      {broken ? <p role="alert">{t('player:photoUnavailable')}</p> : photo ?
+      {broken ? <EmptyState role="alert" icon="photo" title={t('player:photoUnavailable')} hint={slide?.title} /> : photo ?
         <MediaImage variant="lightbox" imgRef={image} key={slide?.key} src={photo.imageUrl} alt={photo.title}
           style={{ transform: 'translate(' + transform.x + 'px, ' + transform.y + 'px) scale(' + transform.scale + ')' }}
           onError={() => viewer.mark(true)} onLoad={({ currentTarget }) => viewer.mark(false, currentTarget.naturalWidth, currentTarget.naturalHeight)} /> : <p role="status">{t('library:loading')}</p>}
@@ -167,25 +185,40 @@ export function PhotoLightbox({ feed, first, close }: {
     {chrome && <>
       <header>
         <button aria-label={t('player:backToPhotos')} onClick={exit}><Icon name="back" /></button>
-        <strong dir="auto" aria-live="polite">{slide?.title}</strong>
-        <span>{index + 1} / {feed.slides.length}{feed.more || feed.loading || feed.retry ? '+' : ''}</span>
-        {facts.length > 0 && <button aria-label={t('player:photoDetails')} aria-pressed={details} onClick={viewer.toggleDetails}>
+        <strong dir="auto" aria-live="polite" title={slide?.title}>{slide?.title}</strong>
+        <span dir="ltr">{formatMeasurement(index + 1, formatLocale)} / {formatMeasurement(feed.slides.length, formatLocale)}{feed.more || feed.loading || feed.retry ? '+' : ''}</span>
+        {hasInfo && <button ref={infoButton} aria-label={t('player:photoDetails')} title={t('player:photoDetails')} aria-expanded={details} onClick={viewer.toggleDetails}>
           <Icon name="panel-right" /></button>}
       </header>
       <footer>
-        <button aria-label={t('player:previousPhoto')} disabled={!viewer.previous} onClick={() => viewer.step(-1)}><Icon name="chevron-left" /></button>
-        <button aria-label={t(playing ? 'player:photoStop' : 'player:photoSlideshow')} disabled={!playing && !viewer.next}
-          onClick={() => { update(fitPhoto); viewer.togglePlayback(); }}><Icon name={playing ? 'pause' : 'play'} /></button>
-        <button aria-label={t('player:nextPhoto')} disabled={!viewer.next} onClick={() => viewer.step(1)}><Icon name="chevron-right" /></button>
-        {!broken && photo && <>
-          <button aria-label={t('player:photoZoomOut')} disabled={!zoomed} onClick={() => zoom(.5)}><Icon name="minus" /></button>
-          <button aria-label={t('player:photoFit')} disabled={!zoomed} onClick={() => update(fitPhoto)}>{Math.round(transform.scale * 100)}%</button>
-          <button aria-label={t('player:photoZoomIn')} disabled={transform.scale >= 8} onClick={() => zoom(2)}><Icon name="plus" /></button>
-        </>}
+        <div>
+          <button aria-label={t('player:previousPhoto')} title={t('player:previousPhoto')} disabled={!viewer.previous} onClick={() => viewer.step(-1)}><Icon name="chevron-left" /></button>
+          <button aria-label={t(playing ? 'player:photoStop' : 'player:photoSlideshow')} title={t(playing ? 'player:photoStop' : 'player:photoSlideshow')} disabled={!playing && !viewer.next}
+            onClick={() => { update(fitPhoto); viewer.togglePlayback(); }}><Icon name={playing ? 'pause' : 'play'} /></button>
+          <button aria-label={t('player:nextPhoto')} title={t('player:nextPhoto')} disabled={!viewer.next} onClick={() => viewer.step(1)}><Icon name="chevron-right" /></button>
+        </div>
+        {!broken && photo && <div>
+          <button aria-label={t('player:photoZoomOut')} title={t('player:photoZoomOut')} disabled={!zoomed} onClick={() => zoom(.5)}><Icon name="minus" /></button>
+          <button className="photo-scale" aria-label={t('player:photoFit')} title={t('player:photoFit')} disabled={!zoomed} onClick={() => update(fitPhoto)}>
+            {formatMeasurement(transform.scale, formatLocale, 0, 'percent')}
+          </button>
+          <button aria-label={t('player:photoZoomIn')} title={t('player:photoZoomIn')} disabled={transform.scale >= 8} onClick={() => zoom(2)}><Icon name="plus" /></button>
+        </div>}
       </footer>
-      {details && !!facts.length && <aside aria-label={t('player:photoDetails')}>
-        <h2>{t('player:photoDetails')}</h2>
-        <dl>{facts.map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd dir="auto">{value}</dd></div>)}</dl>
+      {details && hasInfo && <aside aria-label={t('player:photoDetails')}>
+        <div className="photo-info-heading">
+          <h2>{t('player:photoDetails')}</h2>
+          <button aria-label={t('common:close')} onClick={() => { viewer.toggleDetails(); infoButton.current?.focus(); }}><Icon name="close" size={18} /></button>
+        </div>
+        <bdi>{slide?.title}</bdi>
+        <dl>
+          {facts.map(([label, value]) => <div key={label}><dt>{t(label)}</dt>
+            <dd><bdi dir={label === 'player:photoDimensions' ? 'ltr' : 'auto'}>{value}</bdi></dd></div>)}
+          {file && <div><dt>{t('player:photoFileSize')}</dt><dd dir="auto">{formatBytes(file.size, formatLocale)}</dd></div>}
+          {file && file.lastModified > 0 && <div><dt>{t('player:photoModified')}</dt><dd dir="auto">
+            {formatDateShort(file.lastModified, formatLocale)} · {formatWallClockTime(file.lastModified, formatLocale, hourCycle)}
+          </dd></div>}
+        </dl>
       </aside>}
     </>}
     {viewer.failed ? <div className="photo-retry" role="alert">{t('library:requestError')}

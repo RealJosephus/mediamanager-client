@@ -59,7 +59,7 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .primary { min-width: min(100%, calc(2 * var(--control-face))); background-color: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
 .primary:hover { background-color: var(--mm-btn-primary-hover); }
 .secondary { background-color: var(--mm-btn-subtle-bg); color: var(--mm-btn-subtle-fg); font-weight: 500; }
-.secondary:hover, aside button:hover { background-color: var(--mm-btn-subtle-hover); }
+.secondary:hover, .player-drawer aside button:hover { background-color: var(--mm-btn-subtle-hover); }
 .audio-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .file-reselect { display: flex; flex-wrap: wrap; gap: .5rem; }
 .app:has(.mm-start-hub, .mm-connect-wizard) .file-reselect { display: none; }
@@ -388,10 +388,9 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
 .seek-preview .chapter { display: block; padding: 2px 6px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .seek-preview .time { display: block; padding: 2px 6px; }
 .time { font-variant-numeric: tabular-nums; font-size: 12px; }
-aside { padding-top: 6px; }
-aside h2 { color: var(--color-secondary-ink); font-size: 14px; font-weight: 600; margin-bottom: 14px; }
-aside button { display: flex; align-items: center; gap: var(--menu-icon-gap); min-height: var(--control-height); text-align: start; width: 100%; padding: var(--mm-space-xs) var(--menu-item-padding); border-radius: var(--mm-radius-sm); overflow-wrap: anywhere; }
-aside button[aria-current] { background: var(--mm-surface-2); }
+.player-drawer aside { padding-top: 6px; }
+.player-drawer aside button { display: flex; align-items: center; gap: var(--menu-icon-gap); min-height: var(--control-height); text-align: start; width: 100%; padding: var(--mm-space-xs) var(--menu-item-padding); border-radius: var(--mm-radius-sm); overflow-wrap: anywhere; }
+.player-drawer aside button[aria-current] { background: var(--mm-surface-2); }
 .queue-icon { display: grid; place-items: center; flex: none; width: 30px; }
 .queue-icon > * { grid-area: 1 / 1; }
 .queue-icon .play-disc { visibility: hidden; }

@@ -186,6 +186,8 @@
   "photoDimensions": "الأبعاد",
   "photoTaken": "تاريخ الالتقاط",
   "photoCreated": "تاريخ الإنشاء",
+  "photoFileSize": "حجم الملف",
+  "photoModified": "آخر تعديل",
   "photoExposure": "التعريض",
   "photoFocal": "البعد البؤري",
   "photoAperture": "قيمة الفتحة (Av)",

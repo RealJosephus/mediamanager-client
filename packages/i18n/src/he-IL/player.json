@@ -186,6 +186,8 @@
   "photoDimensions": "ממדים",
   "photoTaken": "מועד הצילום",
   "photoCreated": "מועד היצירה",
+  "photoFileSize": "גודל הקובץ",
+  "photoModified": "תאריך שינוי",
   "photoExposure": "חשיפה",
   "photoFocal": "אורך מוקד",
   "photoAperture": "ערך צמצם (Av)",

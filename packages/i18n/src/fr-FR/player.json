@@ -186,6 +186,8 @@
   "photoDimensions": "Dimensions",
   "photoTaken": "Prise de vue",
   "photoCreated": "Création",
+  "photoFileSize": "Taille du fichier",
+  "photoModified": "Modification",
   "photoExposure": "Exposition",
   "photoFocal": "Distance focale",
   "photoAperture": "Ouverture (Av)",

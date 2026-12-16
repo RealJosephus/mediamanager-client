@@ -186,6 +186,8 @@
   "photoDimensions": "Abmessungen",
   "photoTaken": "Aufgenommen",
   "photoCreated": "Erstellt",
+  "photoFileSize": "Dateigröße",
+  "photoModified": "Geändert",
   "photoExposure": "Belichtung",
   "photoFocal": "Brennweite",
   "photoAperture": "Blendenwert (Av)",

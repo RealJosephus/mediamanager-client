@@ -483,6 +483,18 @@ test('opens local albums, releases object URLs and finds individual photos witho
   }, name);
   await album.getByRole('button', { name: 'Garden.png' }).click();
   await visible('Garden.png');
+  await page.setViewportSize({ width: 320, height: 568 });
+  assert.ok(await page.locator('.photo-lightbox footer').evaluate(el => el.scrollWidth <= el.clientWidth &&
+    [...el.querySelectorAll('button')].every(button => button.offsetWidth >= 44 && button.offsetHeight >= 44)));
+  const scene = page.locator('.photo-scene');
+  await scene.dblclick({ position: { x: 90, y: 240 } });
+  await page.locator('.photo-scale', { hasText: '200%' }).waitFor();
+  await page.keyboard.press('End');
+  await visible('Harbour.png');
+  assert.equal(await page.locator('.photo-scale').innerText(), '100%');
+  await page.keyboard.press('Home');
+  await visible('Garden.png');
+  await page.setViewportSize({ width: 360, height: 720 });
   await page.locator('.photo-scene').focus();
   await page.evaluate(() => window.pressPad(15));
   await visible('Harbour.png');
@@ -496,6 +508,10 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await visible('Harbour.png');
   await page.getByRole('button', { name: 'Photo information' }).click();
   await page.getByText('17 × 11', { exact: true }).waitFor();
+  const information = page.locator('.photo-lightbox aside');
+  await information.getByText('Harbour.png', { exact: true }).waitFor();
+  await information.getByText('File size', { exact: true }).waitFor();
+  await information.getByText('Modified', { exact: true }).waitFor();
   assert.ok(await page.locator('.photo-lightbox aside').evaluate(node => node.getBoundingClientRect().right > innerWidth / 2));
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
@@ -586,6 +602,17 @@ test('Arabic albums mirror keys, gamepad, swipes and the photo information panel
   await page.getByRole('button', { name: arabicPlayer.photoDetails }).click();
   const panel = page.locator('.photo-lightbox aside');
   await panel.getByText(arabicPlayer.photoDimensions, { exact: true }).waitFor();
+  for (const pair of [panel.locator('dd bdi').first(), page.locator('.photo-lightbox header span')]) {
+    assert.ok(await pair.evaluate(el => {
+      const range = document.createRange();
+      range.setStart(el.firstChild, 0);
+      range.setEnd(el.firstChild, 1);
+      const start = range.getBoundingClientRect().left;
+      range.setStart(el.lastChild, el.lastChild.length - 1);
+      range.setEnd(el.lastChild, el.lastChild.length);
+      return start < range.getBoundingClientRect().left;
+    }), 'The width and current slide must precede the height and total');
+  }
   assert.ok(await panel.evaluate(node => node.getBoundingClientRect().right < innerWidth / 2));
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');

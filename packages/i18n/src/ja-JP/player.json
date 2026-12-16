@@ -186,6 +186,8 @@
   "photoDimensions": "サイズ",
   "photoTaken": "撮影日時",
   "photoCreated": "作成日時",
+  "photoFileSize": "ファイルサイズ",
+  "photoModified": "更新日時",
   "photoExposure": "露出",
   "photoFocal": "焦点距離",
   "photoAperture": "絞り値（Av）",

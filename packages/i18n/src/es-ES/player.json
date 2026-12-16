@@ -186,6 +186,8 @@
   "photoDimensions": "Dimensiones",
   "photoTaken": "Fecha de captura",
   "photoCreated": "Creación",
+  "photoFileSize": "Tamaño del archivo",
+  "photoModified": "Modificación",
   "photoExposure": "Exposición",
   "photoFocal": "Distancia focal",
   "photoAperture": "Valor de apertura (Av)",

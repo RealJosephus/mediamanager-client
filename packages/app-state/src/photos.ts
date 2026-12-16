@@ -8,7 +8,10 @@ import type { useCatalogPages } from './catalog.ts';
 export type LoadPhotos = (search: string, offset: number, slotId: string, albumId?: string) => Promise<SourcePhotoPage>;
 const empty: SourcePhotoPage = { entries: [], next: null };
 
-export type Slide = { key: string; id: string; title: string; slotId?: string; photo?: SourcePhotoEntry };
+export type Slide = {
+  key: string; id: string; title: string; slotId?: string; photo?: SourcePhotoEntry;
+  file?: { size: number; lastModified: number };
+};
 export type PhotoFeed = {
   slides: Slide[];
   client?: Pick<HomeClient, 'photo'>;
@@ -189,6 +192,13 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
     previous: !!(previous || loop), next: !failed && hasNext, facts: photoFacts(photo && settled && !photo.width && !photo.height
       ? { ...photo, width: loaded?.width, height: loaded?.height } : photo, formatLocale, hourCycle),
     step(direction: -1 | 1) { pause(); advance(direction); },
+    jumpToEdge(end: boolean) {
+      pause();
+      const position = end ? slides.length - 1 : 0, target = slides[position];
+      if (!target || target.key === key) return;
+      ready(undefined); resolve(undefined);
+      select({ key: target.key, index: position });
+    },
     toggleChrome() { pause(); info(false); show(value => !value); },
     toggleDetails() { pause(); info(value => !value); show(true); },
     togglePlayback() {

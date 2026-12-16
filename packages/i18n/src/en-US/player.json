@@ -186,6 +186,8 @@
   "photoDimensions": "Dimensions",
   "photoTaken": "Taken",
   "photoCreated": "Created",
+  "photoFileSize": "File size",
+  "photoModified": "Modified",
   "photoExposure": "Exposure",
   "photoFocal": "Focal length",
   "photoAperture": "Aperture value (Av)",

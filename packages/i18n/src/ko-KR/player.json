@@ -186,6 +186,8 @@
   "photoDimensions": "크기",
   "photoTaken": "촬영일",
   "photoCreated": "생성일",
+  "photoFileSize": "파일 크기",
+  "photoModified": "수정일",
   "photoExposure": "노출",
   "photoFocal": "초점 거리",
   "photoAperture": "조리개 값(Av)",
