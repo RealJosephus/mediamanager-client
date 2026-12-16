@@ -13,7 +13,7 @@ import { Text } from './LocalizedText';
 import { AppState, BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { ProgramGrid } from './ProgramGrid';
-import { Action, CatalogTabs, ConfirmationActions, LibraryHeading, NavigationAction } from './Action';
+import { Action, CatalogTabs, ConfirmationActions, LibraryHeading, NavigationAction, actionListContent } from './Action';
 import type { openLibrary } from './library';
 import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 
@@ -66,7 +66,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
     {guide.error && <View className="flex-row gap-2"><Text accessibilityRole="alert" className="text-ink text-lg">{t(guide.error)}</Text>
       <Action label={t('common:retry')} press={guide.refresh} /></View>}
     {guide.notice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(guide.notice)}</Text>}
-    {detail ? <ScrollView contentContainerStyle={{ gap: 12, padding: 8 }}>
+    {detail ? <ScrollView contentContainerStyle={actionListContent}>
       <Text className="text-secondary text-xl">{[selectedChannel && channelLabel(selectedChannel), timer?.channelName,
         detail.startIso && guide.formats.date.format(new Date(detail.startIso)), programTime(guide, detail, true)].filter(Boolean).join(' · ')}</Text>
       {!!program?.overview && <Text className="text-ink text-lg">{program.overview}</Text>}

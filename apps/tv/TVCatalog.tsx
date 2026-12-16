@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action, CatalogTabs } from './Action';
+import { Action, CatalogTabs, actionListContent } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVCard, televisionGrid, type TVCardActions } from './TVCard';
 
@@ -104,7 +104,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   return <View className="flex-1 gap-3">
     <Text accessibilityRole="header" numberOfLines={1} className="text-ink text-4xl font-semibold">{title}</Text>
     {!!pages.parents.length && <ScrollView horizontal accessibilityLabel={t('catalog:folderPath')} style={{ maxHeight: 76 }}
-      contentContainerStyle={{ gap: 12, padding: 8 }}>
+      contentContainerStyle={actionListContent}>
       {pages.parents.map((parent, i) => <Action key={i} label={parent.title!} press={() => visitFolder(parent)} />)}
     </ScrollView>}
     {search ? <>
@@ -115,10 +115,10 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
           if (!value) submit(''); else delay.current = setTimeout(() => submit(value), 250);
         }} />
       <TVSearchSources scope={scope} />
-      {!!matches.length && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
+      {!!matches.length && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={actionListContent}>
         {matches.map(item => <Action label={item.name} key={item.uri} press={() => play(item)} />)}
       </ScrollView>}
-      {!!term && !identifiers && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
+      {!!term && !identifiers && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={actionListContent}>
         <Action label={t('catalog:all')} checked={!currentGroup} press={() => choose(undefined)} />
         {groups.map(key => <Action key={key} label={t(`catalog:${key}` as const)} checked={currentGroup === key} press={() => choose(key)} />)}
       </ScrollView>}
@@ -185,7 +185,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
         <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight trapFocusDown trapFocusUp
           style={{ backgroundColor: '#141416', width: '52%', maxHeight: '85%', padding: 28, gap: 16, borderRadius: 24 }}>
           <Text accessibilityRole="header" className="text-ink text-2xl">{t('catalog:filter')}</Text>
-          <ScrollView contentContainerStyle={{ gap: 14, padding: 8 }} style={{ flexShrink: 1 }}>
+          <ScrollView contentContainerStyle={actionListContent} style={{ flexShrink: 1 }}>
             <TVChoices label={t('catalog:state')} disabled={false} selected={[draft.resumable ? 'progress' :
               draft.played === undefined ? 'all' : draft.played ? 'played' : 'unplayed']}
               choices={(['all', 'played', 'unplayed', 'progress'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}

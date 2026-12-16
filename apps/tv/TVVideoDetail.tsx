@@ -10,7 +10,7 @@ import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeL
   useCredits, useWatchHistory, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
-import { Action, NavigationAction, PanelHeading, railFocusBounds } from './Action';
+import { Action, NavigationAction, PanelHeading, focusBounds } from './Action';
 import { TVChoices } from './PluginFields';
 import { Icon } from './Icon';
 import { styles } from './TVCard';
@@ -133,7 +133,7 @@ function Thumb({ url, name, subtitle, person, poster, preferred, disabled, open 
   const [failed, fail] = useState(false);
   const width = person ? 156 : poster ? 176 : 258;
   return <Pressable onPress={open} hasTVPreferredFocus={preferred} disabled={disabled} accessibilityLabel={name} accessibilityRole="imagebutton"
-    style={railFocusBounds}>
+    style={focusBounds}>
     {({ focused }) => <View style={[{ width, padding: 4, gap: 8 }, focused && styles.focused]}>
       <View style={[styles.frame, { width: width - 8, aspectRatio: person ? 1 : poster ? 2 / 3 : 16 / 9, borderRadius: person ? 90 : 12 }]}>
         {url && !failed ? <Image source={{ uri: url }} onError={() => fail(true)} style={StyleSheet.absoluteFill} />

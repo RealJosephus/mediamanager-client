@@ -78,6 +78,8 @@ extension FocusTests {
         selectButton("Top", type: .any)
         selectButton("Add filter")
         XCTAssertTrue(app.staticTexts["2 comments"].waitForExistence(timeout: 10), app.debugDescription)
+        selectButton("Back")
+        XCTAssertTrue(focused("Comment filters").waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Close")
         try commentInk(red, present: false, name: "Top comments filtered")
         selectButton("Danmaku")

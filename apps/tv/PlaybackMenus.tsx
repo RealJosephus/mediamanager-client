@@ -11,7 +11,7 @@ import { Modal } from './LocalizedModal';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
 import type { SourceChapter, QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
-import { Action, PanelHeading } from './Action';
+import { Action, PanelHeading, actionListContent } from './Action';
 import { sourceTracks } from './source-tracks';
 
 const systemNames = requireOptionalNativeModule<{ displayLanguage(tag: string, locale: string): string | null }>('TVPlayback');
@@ -274,7 +274,7 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
       <View style={styles.backdrop}>
         <View className="h-full w-1/2 gap-3" style={[styles.panel, insets]}>
           <PanelHeading title={menuTitle} overlay preferred close={() => setOpen(null)} />
-          {open === 'levels' && levels && <ScrollView contentContainerStyle={{ gap: 12, padding: 3 }}>
+          {open === 'levels' && levels && <ScrollView contentContainerStyle={actionListContent}>
             {values.failed && <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{t('player:levelFailed')}</Text>}
             {values.volume !== undefined && <View className="flex-row items-center gap-3">
               <Text className="text-lg text-osd">{t('player:volume')}</Text>
@@ -298,12 +298,12 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
               </View>
             </>}
           </ScrollView>}
-          {open === 'sleep' && sleep && <ScrollView contentContainerStyle={{ gap: 8, padding: 2 }}>
+          {open === 'sleep' && sleep && <ScrollView contentContainerStyle={actionListContent}>
             {sleepPresets.map(value => <Action key={value} overlay label={sleepLabel(value)} checked={sleep.selected === value}
               press={() => { onInteract?.(); sleep.select(value); setOpen(null); }} />)}
           </ScrollView>}
           {(open === 'tracks' || open === 'chapters') && !current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
-          {open === 'quality' && quality && <ScrollView contentContainerStyle={{ gap: 8, padding: 2 }}>
+          {open === 'quality' && quality && <ScrollView contentContainerStyle={actionListContent}>
             {quality.options.map(entry => <Action key={entry.id} overlay label={qualityLabel(entry)} checked={entry.id === quality.selected}
               press={() => {
                 onInteract?.();
@@ -312,11 +312,11 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
               }} />)}
           </ScrollView>}
           {open === 'chapters' && current && showChapters && <FlatList data={chapters} extraData={active}
-            contentContainerStyle={{ gap: 8, padding: 2 }} keyExtractor={(_, index) => String(index)}
+            contentContainerStyle={actionListContent} keyExtractor={(_, index) => String(index)}
             renderItem={({ item, index }) => <Action overlay tabularNums checked={index === active}
               label={formatPlaybackTime(item.start) + ' · ' + (item.title.trim() || t('player:numberedChapter', { number: index + 1 }))}
               press={() => { seek(item.start); setOpen(null); }} />} />}
-          {open === 'tracks' && <ScrollView contentContainerStyle={{ gap: 8, padding: 2 }}>
+          {open === 'tracks' && <ScrollView contentContainerStyle={actionListContent}>
             {error ? <View style={styles.errorBox} className="gap-2">
               <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text>
               <Action overlay label={t('common:retry')} press={() => void load()} />

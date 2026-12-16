@@ -34,7 +34,7 @@ import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
-import { Action, LibraryHeading, NavigationAction } from './Action';
+import { Action, LibraryHeading, NavigationAction, actionListContent } from './Action';
 import { TVFolioAppIcon } from './Brand';
 import { closeLibrary, createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
@@ -961,7 +961,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         ? t('library:deviceSignInOnline', { address: challenge.verificationUrl }) : t('library:deviceSignInLocal')}</Text>}
       <Text className="text-secondary text-lg">{t('library:deviceSignInPending')}</Text>
       <Action label={t('common:cancel')} preferred press={deviceSignIn.cancel} />
-    </View> : hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
+    </View> : hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={actionListContent}>
       {!resetDiscovery && renewing && login.discoverySlotsWithKey?.includes(renewing.slotId) &&
         <Text className="text-secondary text-lg">{t('library:discoveryKeySaved')}</Text>}
       {login.uiSchema && <PluginFields key={login.id} scope={JSON.stringify([login.id, device.current])} schema={login.uiSchema} locale={locales.uiLocale}
@@ -981,7 +981,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           setResetDiscovery(true); setValues(restoreSchemaValues(login.uiSchema, undefined)); setError('');
         }} />}
       </View>
-    </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={{ gap: 14, padding: 3 }}>
+    </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={actionListContent}>
       <View className="flex-row flex-wrap gap-3 pb-1">
         {([
           ['sources', 'home:sourcesAndPlugins'],

@@ -2,10 +2,10 @@ import { overlayFadeMs, useIdleOverlay } from '@mediamanager/app-state/idle-over
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing } from 'react-native';
 
-export function useTvOverlay(owner?: string) {
+export function useTvOverlay(owner?: string, covered = false) {
   const [reader, setReader] = useState(false), [reduce, setReduce] = useState(false);
   const [opacity] = useState(() => new Animated.Value(1));
-  const { inactive, wake } = useIdleOverlay(reader ? undefined : owner);
+  const { inactive, wake } = useIdleOverlay(reader || covered ? undefined : owner);
   useEffect(() => {
     let read = true, motion = true;
     const screen = AccessibilityInfo.addEventListener('screenReaderChanged', value => { read = false; setReader(value); });
@@ -15,11 +15,11 @@ export function useTvOverlay(owner?: string) {
     return () => { read = motion = false; screen.remove(); effects.remove(); };
   }, []);
   useEffect(() => {
-    if (!inactive || reduce) { opacity.setValue(inactive ? 0 : 1); return; }
+    if (covered || !inactive || reduce) { opacity.setValue(covered || inactive ? 0 : 1); return; }
     const fade = Animated.timing(opacity, { toValue: 0, duration: overlayFadeMs,
       easing: Easing.inOut(Easing.ease), useNativeDriver: true });
     fade.start();
     return () => fade.stop();
-  }, [inactive, reduce, opacity]);
+  }, [covered, inactive, reduce, opacity]);
   return { opacity, wake, inactive };
 }

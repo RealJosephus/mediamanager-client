@@ -9,7 +9,7 @@ import { Text } from './LocalizedText';
 import { Platform, Pressable, ScrollView, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
-import { Action } from './Action';
+import { Action, actionListContent } from './Action';
 
 type NativeForm = {
   light?: boolean;
@@ -114,7 +114,7 @@ const controls: FieldControls = {
           <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
             style={{ maxHeight: '80%', width: '50%', backgroundColor: light ? '#fff' : '#141416', padding: 24, borderRadius: 16, gap: 12 }}>
             <Text accessibilityRole="header" className={light ? 'text-black text-2xl' : 'text-white text-2xl'}>{label}</Text>
-            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
+            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={actionListContent}>
               {choices.map(option => <Action key={option.value} option label={option.label} light={light} multiple={props.multiple}
                 preferred={option.value === initial?.value} checked={draft.includes(option.value)} disabled={option.disabled}
                 press={() => toggle(option.value)} />)}

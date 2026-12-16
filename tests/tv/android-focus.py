@@ -68,6 +68,7 @@ def navigation_icon(label, name):
     if label == "Back":
         with Image.open(io.BytesIO(data)) as image:
             assert right < image.width / 2 and bottom < image.height / 3, node.attrib
+    return data
 
 
 def check_home_rail():
@@ -290,7 +291,12 @@ def test_network_library():
     wait_focus("Play")
     select_button("Audio and subtitles")
     wait_focus("Close")
-    navigation_icon("Close", "track-panel-navigation")
+    panel = navigation_icon("Close", "track-panel-navigation")
+    # This fixture is solid magenta. A second focus ring or transport text
+    # showing through the scrim adds green to the uncovered half of the video.
+    with Image.open(io.BytesIO(panel)) as image:
+        controls = image.crop((image.width // 16, image.height // 2, image.width * 3 // 8, image.height * 15 // 16))
+        assert controls.getchannel("G").getextrema()[1] < 30, "Player controls visible under the track panel"
     track_below("Main · English")
     press_track(track_below("Commentary · French"))
     press_track(track_below("Off"))
@@ -351,6 +357,9 @@ def test_network_library():
     wait_input("Comment XML address", address + "/comments.xml")
     select_button("Load XML address")
     wait_text("17 comments")
+    navigation_icon("Back", "comment-xml-navigation")
+    select_button("Back")
+    wait_focus("Open comment XML")
     select_button("Close")
     wait_focus("Danmaku")
     remote("BACK")
@@ -421,6 +430,8 @@ def local_comments():
     select_button("Top", scroll=True)
     select_button("Add filter", scroll=True)
     wait_text("2 comments")
+    select_button("Back")
+    wait_focus("Comment filters")
     select_button("Close")
     visible_comment("comments-top-filtered", red, False)
     select_button("Danmaku")
@@ -711,6 +722,8 @@ def test_cached_media():
             select_button("Comment filters")
             select_button("Remove filter", scroll=True)
             wait_text("17 comments")
+            select_button("Back")
+            wait_focus("Comment filters")
             select_button("Close")
             wait_focus("Danmaku")
             visible_comment("comments-decoder-surface", (0, 255, 255))

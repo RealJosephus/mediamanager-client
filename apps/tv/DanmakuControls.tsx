@@ -14,7 +14,7 @@ import { memo, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Text } from './LocalizedText';
 import { Platform, ScrollView, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action, NavigationAction } from './Action';
+import { Action, PanelHeading, actionListContent, focusBounds } from './Action';
 import { canExportRules, canImportRules, exportRuleFile, importRuleFile, PluginFields } from './PluginFields';
 import type { CommentDisplay } from './DanmakuOverlay';
 import { commentFiles, readXml, type CommentMedia } from './danmaku-media';
@@ -246,12 +246,12 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
         <View className="h-full w-2/3 bg-canvas p-6 gap-3">
           {/* Fabric creates the native focus guide on mount. Toggling autoFocus later
               can make the header itself selectable and strand the remote above the list. */}
-          <TVFocusGuideView autoFocus focusable={!restoring} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text className="text-ink text-xl" accessibilityRole="header">{t(panel === 'xml' ? 'danmaku:commentFile' : panel === 'online'
-              ? 'danmaku:online' : panel === 'connection' ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : panel === 'appearance' ? 'danmaku:appearance' : 'danmaku:title')}</Text>
-            <NavigationAction icon="close" focusable={!restoring} preferred={!returning} press={close} />
+          <TVFocusGuideView autoFocus focusable={!restoring} style={focusBounds}>
+            <PanelHeading overlay focusable={!restoring} preferred={!returning} nested={panel !== 'main'} close={() => goBack(false)}
+              title={t(panel === 'xml' ? 'danmaku:commentFile' : panel === 'online' ? 'danmaku:online' : panel === 'connection'
+                ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : panel === 'appearance' ? 'danmaku:appearance' : 'danmaku:title')} />
           </TVFocusGuideView>
-          <ScrollView key={panel} ref={scroll} contentContainerStyle={{ gap: 8, padding: 3 }}>
+          <ScrollView key={panel} ref={scroll} contentContainerStyle={actionListContent}>
             {panel === 'main' && <>
               <Action focusable={!restoring} toggle label={t('danmaku:enable')} checked={enabled} press={() => enable(!enabled)} />
               {enabled && <>
@@ -281,7 +281,6 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
               {schema && <PluginFields key={provider!.manifest.id} schema={schema} values={fields} locale={locale} scope={provider!.manifest.id + '/' + media.scope}
                 busy={unavailable} change={(id, value) => { setFields(prev => ({ ...prev, [id]: value })); resetMatches(); }} />}
               {!unavailable && fieldError && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{fieldError}</Text>}
-              <Action label={t('danmaku:online')} press={() => goBack(false)} />
             </>}
             {panel === 'online' && <>
               {schema && <Action {...menuLink('connection')} label={t('danmaku:connection')} />}

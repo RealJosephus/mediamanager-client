@@ -13,7 +13,7 @@ import { AppState, ScrollView, TVFocusGuideView, useColorScheme, View } from 're
 import { Modal } from './LocalizedModal';
 import { ScopedTheme } from 'uniwind';
 import { PluginFields } from './PluginFields';
-import { Action, NavigationAction } from './Action';
+import { Action, NavigationAction, actionListContent } from './Action';
 import type { openLibrary } from './library';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
@@ -72,7 +72,7 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
     {(admin.error || admin.result || admin.busy) && <Text accessibilityLiveRegion="polite" className="text-admin-ink text-lg">
       {admin.error ? t(adminErrorKey(admin.error)) : admin.result ? adminActionMessage(admin.result) : t('admin:loading')}
     </Text>}
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={actionListContent}>
       {admin.error && (!admin.view || admin.conflict?.unavailable) && <Action light={light} label={t('common:retry')} press={admin.retryLoad} />}
       <View className="flex-row flex-wrap gap-2">{admin.pages?.map(page => <Action light={light} key={page.value} disabled={admin.busy}
         label={schemaText(schema, page.labelKey, page.label, locale)} press={() => exit.open(page)} />)}</View>

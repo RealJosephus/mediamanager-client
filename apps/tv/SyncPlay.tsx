@@ -9,7 +9,7 @@ import type { GroupPlayback, SyncPlayRoom } from '@mediamanager/app-state/sync-p
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
-import { Action, LibraryHeading } from './Action';
+import { Action, LibraryHeading, actionListContent } from './Action';
 import type { openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 import { libraryCommentMedia } from './danmaku-media';
@@ -30,7 +30,7 @@ export function SyncPlay({ hub, slot, seed, insets, close, api, room, visible, o
     <LibraryHeading title={state.group?.name || t('library:syncPlay')} preferred={visible && !state.rejoinAvailable} back={close}>
       <Text numberOfLines={1} className="text-secondary text-lg max-w-[40%]">{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</Text>
     </LibraryHeading>
-    <ScrollView style={state.playback && movie ? { maxHeight: '40%' } : undefined} contentContainerStyle={{ gap: 8, padding: 3 }}>
+    <ScrollView style={state.playback && movie ? { maxHeight: '40%' } : undefined} contentContainerStyle={actionListContent}>
       {view.error && <Text accessibilityRole="alert" className="text-ink text-lg">{t(view.error)}</Text>}
       {state.error === 'group-in-use' && <Text className="text-secondary text-lg">{t('library:groupOriginalTab')}</Text>}
       {state.rejoinAvailable && <Text className="text-ink text-lg">{t('library:groupReconnect')}</Text>}

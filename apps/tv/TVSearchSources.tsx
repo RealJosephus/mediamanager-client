@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Text } from './LocalizedText';
 import { ScrollView, TextInput, TVFocusGuideView } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action, PanelHeading } from './Action';
+import { Action, PanelHeading, actionListContent } from './Action';
 import { createLibraryDeviceId } from './library';
 
 export function TVSearchSources({ scope }: { scope: ReturnType<typeof useSearchScope> }) {
@@ -19,7 +19,7 @@ export function TVSearchSources({ scope }: { scope: ReturnType<typeof useSearchS
     try { await work(); edit(undefined); } catch { fail(true); } finally { saving(false); }
   }
   return <>
-    <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
+    <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={actionListContent}>
       {scope.groups.map(group => <Action key={group.id} multiple checked={scope.checked.includes(group.id)}
         label={group.name || t(group.id === 'local' ? 'home:cache' : group.id === 'online' ? 'catalog:onlineVideo' : 'catalog:allLibraries')}
         press={() => scope.toggle(group.id)} />)}

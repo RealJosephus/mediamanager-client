@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { useTvOverlay } from "./useTvOverlay";
 import { Text } from './LocalizedText';
 import { Animated, AppState, findNodeHandle, Platform, Pressable, type PressableInstance, StyleSheet, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
-import { Action, NavigationAction, TVControlsActive } from "./Action";
+import { Action, NavigationAction, TVControlsActive, focusBounds } from "./Action";
 import { TVTimeline } from "./TVTimeline";
 import { nativeLibraryAudio } from '../tauri/playback/library-audio';
 import { PlaybackMenus, type SleepMenu, type LibraryAudioControls, type TrackControls } from "./PlaybackMenus";
@@ -113,8 +113,8 @@ const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<Playba
 
 const styles = StyleSheet.create({
   audioSurface: { position: 'absolute', width: 1, height: 1 },
-  transportGroup: { alignItems: "flex-start", gap: 8 },
-  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 },
+  transportGroup: { ...focusBounds, alignItems: "flex-start", gap: 8 },
+  headerRow: { ...focusBounds, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 },
   titleText: { flex: 1, flexShrink: 1, backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
   scrimPill: { backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
   errorBanner: { backgroundColor: "rgba(58, 18, 18, 0.92)", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 6 },
@@ -561,7 +561,7 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
 
   const error = commandError || pollError;
   const { opacity, wake: wakeOsd, inactive } = useTvOverlay(!network?.audioOnly && state && !state.paused && !state.ended &&
-    !state.buffering && !error && !statistics && !menuOpen && !scrubbing ? item.uri : undefined);
+    !state.buffering && !error && !statistics && !scrubbing ? item.uri : undefined, menuOpen);
   const returnToPlay = useCallback(() => {
     wakeOsd();
     if (playFocused.current && !inactive) return;
@@ -710,11 +710,12 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
       && Math.abs(state.time - pendingSeek.current.target) > 1))
       ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} mask={maskTarget} /> : null}
     <TVControlsActive.Provider value={!inactive}>
-    {prompt && <View className="absolute z-10 flex-row items-center gap-3" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
+    {prompt && !menuOpen && <View className="absolute z-10 flex-row items-center gap-3" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
       <Action primary onFocus={wakeOsd} label={prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}
         press={() => { returnToPlay(); prompt.skip(); }} />
       <Action onFocus={wakeOsd} label={t('player:dismissSkip')} press={() => { returnToPlay(); prompt.dismiss(); }} />
     </View>}
+    {/* Keep the trigger mounted for focus restoration. Only the native modal should show a focus ring. */}
     <Animated.View pointerEvents={inactive ? 'none' : 'box-none'} importantForAccessibility={inactive ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={inactive} style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
       <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}>

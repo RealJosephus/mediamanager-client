@@ -40,7 +40,7 @@ export function CatalogTabs<T extends string>({ items, selected, label, select }
   items: readonly T[]; selected?: T; label(item: T): string; select(item: T): void;
 }) {
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
-    contentContainerStyle={{ alignItems: 'center', gap: 12, padding: 8 }}>
+    contentContainerStyle={{ ...actionListContent, alignItems: 'center' }}>
     {items.map(item => <Action rail key={item} label={label(item)} selected={item === selected} press={() => select(item)} />)}
   </ScrollView>;
 }
@@ -61,7 +61,8 @@ export function ConfirmationActions({ label, cancelLabel, cancel, confirm, busy 
 // Scroll views reveal the pressable's bounds, excluding any outline drawn outside them.
 const ringGap = 4;
 const gutter = ringGap + tv.focusRingWidth;
-export const railFocusBounds = { padding: gutter, margin: -gutter };
+export const focusBounds = { padding: gutter, margin: -gutter };
+export const actionListContent = { gap: 12, padding: gutter + 2 };
 
 const styles = StyleSheet.create({
   label: { fontSize: tv.typography.buttonLabel.fontSizePx, lineHeight: Math.ceil(tv.typography.buttonLabel.lineHeight * tv.typography.buttonLabel.fontSizePx), flexShrink: 1 },
@@ -98,7 +99,7 @@ export function Action({ ref, icon, iconOnly, label, accessibilityLabel, descrip
   return <Pressable ref={ref} accessibilityRole={selected !== undefined ? 'tab' : toggle ? "switch" : checked === undefined ? "button" : multiple ? "checkbox" : "radio"} accessibilityLabel={accessibilityLabel ?? label} accessibilityHint={description}
     focusable={active && focusable && !disabled} disabled={!active || disabled} accessibilityState={{ checked, selected, disabled }} hasTVPreferredFocus={active && preferred && !disabled}
     nextFocusUp={nextFocusUp} nextFocusDown={nextFocusDown} onLayout={onLayout} onFocus={active ? onFocus : undefined} onBlur={onBlur} onPress={active ? press : undefined}
-    style={iconOnly ? styles.iconBox : rail ? railFocusBounds : undefined}>
+    style={iconOnly ? styles.iconBox : rail ? focusBounds : undefined}>
     {({ focused }) => <View style={[styles.button, selected !== undefined && styles.tab, iconOnly && styles.iconBox, iconOnly && styles.iconFace,
       light && styles.light, primary && (light ? styles.lightPrimary : styles.primary),
       focused && (light ? (primary ? styles.lightPrimaryFocus : styles.lightFocus) : (primary ? styles.primaryFocused : styles.focused)),
