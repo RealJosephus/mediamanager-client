@@ -41,7 +41,7 @@
 .workspace .browser-home-field input { width: 100%; padding-inline: 12px; font-size: 14px; }
 .workspace .browser-home-field button { padding: 0 16px; }
 .workspace .browser-settings-list .agent-editor {
-  gap: 10px; padding-block: 20px; font-size: 15px; grid-template-columns: minmax(0, 1fr);
+  gap: 8px; padding-block: 12px 20px; font-size: 15px; grid-template-columns: minmax(0, 1fr);
 }
 .workspace .agent-editor textarea {
   box-sizing: border-box; width: 100%; padding: 11px 13px; resize: none; min-height: 92px; max-height: 38vh;
@@ -52,8 +52,10 @@
 .workspace .agent-editor textarea[aria-invalid=true] { border-color: var(--mm-status-err-fg); }
 .agent-editor small { color: var(--mm-status-err-fg); }
 .agent-editor > div { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.workspace .agent-editor button { min-width: 84px; min-height: 40px; }
-.agent-editor > div > :first-child:nth-last-child(3) { margin-inline-end: auto; }
+.workspace .agent-editor button { min-width: 84px; min-height: 44px; }
+.agent-editor > .agent-heading { align-items: center; justify-content: space-between; }
+.workspace .agent-heading button { padding-inline: 10px; margin-inline-end: -10px; font-size: 14px; white-space: normal; }
+.workspace .agent-heading button:not(:hover:enabled, :focus-visible) { background: transparent; }
 @media (max-width: 719px) {
   .browser-settings { display: flex; flex-direction: column; }
   .browser-settings aside { flex: none; padding: 12px 0; border: 0; }

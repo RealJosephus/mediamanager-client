@@ -1,7 +1,11 @@
 // Start from the installed engine. Never store defaults: an engine update
 // should update both templates unless the user has edited that mode.
 export function browserAgents(supplied: string) {
-  const clean = supplied.replace(/;\s*wv(?=\s*[;)])/gi, '').replace(' Version/4.0 Chrome/', ' Chrome/')
+  // Android WebView can put both the hardware model and the OS build here.
+  // Use Chromium's reduced platform token even when the provider still ships a full UA.
+  const clean = supplied.replace(/\([^()]*\bAndroid\b[^\r\n]*?\)(?=\s+AppleWebKit\/)/i, '(Linux; Android 10; K)')
+    .replace(/\([^()]*\bAndroid\b[^()]*\)/i, '(Linux; Android 10; K)')
+    .replace(/;\s*wv(?=\s*[;)])/gi, '').replace(' Version/4.0 Chrome/', ' Chrome/')
     .split(/\s+/).filter(part => !/^(?:AndroidWebView|WebView2?|WKWebView|EdgWebView2?|Tauri|Wry|MediaManager(?:-Client)?|dev\.mediamanager\.client)(?:\/|$)/i.test(part)).join(' ').trim();
   if (!validAgent(clean)) return;
   const ios = /\((?:iPhone|iPad|iPod)/.test(clean);

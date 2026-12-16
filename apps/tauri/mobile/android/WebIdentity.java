@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 
 /** Browser UI only. Never used for playback API clients, native fetch, or the player UI. */
 final class WebIdentity {
-    private static final Pattern ANDROID = Pattern.compile("\\([^()]*?\\bAndroid(?: [0-9.]+)?[^()]*\\)");
+    private static final Pattern ANDROID = Pattern.compile("(?i)\\([^()]*?\\bAndroid\\b(?:[^\\r\\n]*?\\)(?=\\s+AppleWebKit/)|[^()]*\\))");
     private static final Pattern EMBEDDED = Pattern.compile("(?i);\\s*wv(?=\\s*[;)])");
     private static final Pattern HOST = Pattern.compile(
         "(?i)(?:^|\\s)(?:AndroidWebView|WebView2?|WKWebView|EdgWebView2?|Tauri|Wry|MediaManager(?:-Client)?|dev\\.mediamanager\\.client)(?:/[^\\s]+)?(?=\\s|$)");
@@ -34,10 +34,8 @@ final class WebIdentity {
         String agent = embedded.find()
             ? embedded.replaceAll("").replace(" Version/4.0 Chrome/", " Chrome/")
             : supplied;
-        if (desktop) {
-            agent = ANDROID.matcher(agent).replaceFirst("(X11; Linux x86_64)")
-                .replace(" Mobile Safari/", " Safari/");
-        }
+        agent = ANDROID.matcher(agent).replaceFirst(desktop ? "(X11; Linux x86_64)" : "(Linux; Android 10; K)");
+        if (desktop) agent = agent.replace(" Mobile Safari/", " Safari/");
         return HOST.matcher(agent).replaceAll("").replaceAll(" {2,}", " ").trim();
     }
 }

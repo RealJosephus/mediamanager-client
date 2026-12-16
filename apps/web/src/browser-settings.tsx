@@ -29,7 +29,14 @@ function AgentEditor({ agent, run }: { agent: Extract<Item, { agent: unknown }>[
     event.preventDefault();
     if (!invalid && changed) void save(value.trim());
   }}>
-    <label htmlFor={id}>{agent.label}</label>
+    <div className="agent-heading">
+      <label id={id + '-label'} htmlFor={id}>{agent.label}</label>
+      <button type="button" className="secondary" disabled={busy || (!changed && agent.value === agent.original)}
+        aria-describedby={id + '-label'} onClick={() => {
+          if (agent.value === agent.original) edit(undefined);
+          else void save(agent.original);
+        }}>{agent.reset}</button>
+    </div>
     <textarea id={id} dir="ltr" spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
       rows={4} value={value} readOnly={busy} aria-invalid={invalid} aria-describedby={invalid ? id + '-error' : undefined}
       onChange={event => edit(event.target.value)} onKeyDown={event => {
@@ -37,11 +44,9 @@ function AgentEditor({ agent, run }: { agent: Extract<Item, { agent: unknown }>[
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
       }} />
     {invalid && <small id={id + '-error'} role="alert">{agent.invalid}</small>}
-    {(changed || agent.value !== agent.original) && <div>
-      {agent.value !== agent.original && <button type="button" className="secondary" disabled={busy}
-        onClick={() => void save(agent.original)}>{agent.reset}</button>}
-      {changed && <><button type="button" className="secondary" onClick={() => edit(undefined)} disabled={busy}>{agent.cancel}</button>
-        <button type="submit" className="primary" disabled={busy || invalid}>{agent.submit.label}</button></>}
+    {changed && <div>
+      <button type="button" className="secondary" onClick={() => edit(undefined)} disabled={busy}>{agent.cancel}</button>
+      <button type="submit" className="primary" disabled={busy || invalid}>{agent.submit.label}</button>
     </div>}
   </form>;
 }

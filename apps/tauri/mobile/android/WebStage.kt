@@ -214,21 +214,20 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 try {
                     val metadata = WebSettingsCompat.getUserAgentMetadata(settings)
                     val brands = metadata.brandVersionList.filterNot { WebIdentity.hostBrand(it.brand) }
-                    // An empty override selects system defaults. Do not invent a
-                    // replacement product when a provider lacks engine branding.
-                    if (brands.isNotEmpty() && (mode != "auto" || brands.size != metadata.brandVersionList.size)) {
-                        val reduced = UserAgentMetadata.Builder(metadata)
-                            .setBrandVersionList(brands).setMobile(mode == "mobile" || (mode == "auto" && metadata.isMobile))
-                        if (mode == "desktop" || mode == "hybrid-watch") {
-                            val platform = when {
-                                agent.contains("Windows") -> "Windows"
-                                agent.contains("Macintosh") -> "macOS"
-                                else -> "Linux"
-                            }
-                            reduced.setPlatform(platform).setPlatformVersion("").setModel("")
+                    // A null model restores the device default. Clear it explicitly, even
+                    // for automatic mode and providers with no usable brand list.
+                    val reduced = UserAgentMetadata.Builder(metadata).setModel("")
+                        .setMobile(mode == "mobile" || (mode == "auto" && metadata.isMobile))
+                    if (brands.isNotEmpty()) reduced.setBrandVersionList(brands)
+                    if (mode == "desktop" || mode == "hybrid-watch") {
+                        val platform = when {
+                            agent.contains("Windows") -> "Windows"
+                            agent.contains("Macintosh") -> "macOS"
+                            else -> "Linux"
                         }
-                        WebSettingsCompat.setUserAgentMetadata(settings, reduced.build())
+                        reduced.setPlatform(platform).setPlatformVersion("")
                     }
+                    WebSettingsCompat.setUserAgentMetadata(settings, reduced.build())
                 } catch (_: UnsupportedOperationException) {
                     // Some vendor providers expose only the UA string.
                 } catch (_: IllegalArgumentException) {

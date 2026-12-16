@@ -1233,6 +1233,29 @@ test('browser edits the real UA for each mode and restores the current engine de
   await session.dispose();
 });
 
+test('mobile defaults and reset remove the device and build from both UA templates and new tabs', async () => {
+  const { transport, commands } = environment();
+  transport.defaultContentMode = 'mobile';
+  transport.nativeUserAgent = 'Mozilla/5.0 (Linux; Android 15; Example (2025) Build/ABC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.0.0 Mobile Safari/537.36';
+  const { session } = await packaged(transport);
+  const expected = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Mobile Safari/537.36';
+  const last = () => commands.filter(command => command.operation === 'open').at(-1)?.userAgent;
+  const page = await session.executeAction('go', { address: 'https://movie.example/' });
+  assert.equal(last(), expected);
+  const settings = await session.executeAction('settings');
+  const agents = settings.controls!.chrome!.preferences!.sections.flatMap(section => section.items)
+    .flatMap(item => 'agent' in item ? [item.agent] : []);
+  assert.equal(agents[0]!.original, expected);
+  assert.doesNotMatch(agents[1]!.original, /Example|Build|Android/);
+  for (const value of ['Custom/1', '']) {
+    await session.executeAction('preference', { key: 'mobileAgent', value, profileId: page.activeProfileId });
+    await session.executeAction('close', { tabId: (await session.getSnapshot()).activeTabId });
+    assert.equal(last(), value || expected);
+    await session.executeAction('settings');
+  }
+  await session.dispose();
+});
+
 test('browser remembers each site layout in its own profile across renderer changes', async () => {
   const { transport, pages, storage } = environment();
   transport.defaultContentMode = 'mobile';
