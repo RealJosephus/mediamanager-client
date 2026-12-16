@@ -1322,7 +1322,7 @@ export interface WorkspaceChrome {
   findBar?: { open: boolean; query: string; result?: PageMatch; previous: WorkspaceAction; close: WorkspaceAction };
   mediaAccessory?: { status: 'available' | 'protected' | 'unavailable'; shaderActive: boolean; spatialCaptureAvailable: boolean; action: WorkspaceAction };
   tabs?: readonly { tabId: string; label: string; depth: number; status: 'active' | 'loading' | 'sleeping' | 'crashed' | 'ready';
-    select: WorkspaceAction; close: WorkspaceAction }[];
+    statusLabel?: string; select: WorkspaceAction; close: WorkspaceAction }[];
   newTab?: WorkspaceAction;
   reopenTab?: WorkspaceAction;
   recentlyClosed?: {

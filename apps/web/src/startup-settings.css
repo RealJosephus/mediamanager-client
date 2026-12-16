@@ -44,5 +44,6 @@
 @media (max-width: 719px) {
   .start-pages li { gap: 2px; }
   .workspace .start-page-buttons button { flex: 1 1 auto; min-height: 44px; }
+  .workspace .start-page-editor button { min-height: 44px; }
   .workspace .start-page-editor input { font-size: 16px; }
 }

@@ -174,6 +174,8 @@ test('a startup group keeps order across launches, skips internal tabs and leave
     assert.deepEqual(snapshot.tabs.map(tab => tab.url), [second, first]);
     assert.equal(snapshot.activeTabId, snapshot.tabs[0]!.tabId);
     assert.ok(snapshot.tabs[1]!.sleeping);
+    assert.equal(snapshot.controls?.chrome?.tabs?.[1]?.label, 'one.example/start');
+    assert.ok(snapshot.controls?.chrome?.tabs?.[1]?.statusLabel);
     assert.equal(pages.size, 1);
     const selected = await reopened.session.executeAction('select', { tabId: snapshot.tabs[1]!.tabId });
     assert.equal(selected.tabs[1]!.url, first);

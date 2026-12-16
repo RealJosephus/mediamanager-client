@@ -52,10 +52,17 @@ export function StartupSettings({ startup, run }: { startup: Startup; run: Execu
     <input id={address} autoFocus dir="ltr" inputMode="url" autoComplete="off" autoCorrect="off" spellCheck={false}
       aria-invalid={!!error} aria-describedby={error ? address + '-error' : undefined}
       placeholder="https://" value={draft.text} readOnly={busy}
-      onFocus={event => event.currentTarget.select()} onChange={event => { setError(''); setDraft({ ...draft, text: event.target.value }); }} />
+      onFocus={event => {
+        const input = event.currentTarget;
+        input.select();
+        // Keep the origin visible when the selected address is wider than the field.
+        requestAnimationFrame(() => {
+          if (input.selectionStart === 0 && input.selectionEnd === input.value.length) input.scrollLeft = 0;
+        });
+      }} onChange={event => { setError(''); setDraft({ ...draft, text: event.target.value }); }} />
     {error && <small role="alert" id={address + '-error'}>{error}</small>}
     <div><button type="button" className="secondary" disabled={busy} onClick={() => close()}>{startup.cancel}</button>
-      <button type="submit" className="primary" disabled={busy || !draft.text.trim()}>{startup.save}</button></div>
+      <button type="submit" className="primary" disabled={busy || !draft.text.trim() || draft.text.trim() === draft.page}>{startup.save}</button></div>
   </form>;
   return <div className="startup-settings">
     <div role="radiogroup" aria-labelledby="startup-heading" onKeyDown={event => {

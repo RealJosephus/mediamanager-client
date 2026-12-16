@@ -532,7 +532,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
         {tabs.map((item, index) => <div key={item.tabId} data-state={item.status} data-selected={item.tabId === snapshot.activeTabId}
           onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
           onAuxClick={event => { if (event.button === 1) { event.preventDefault(); if (!item.close.disabled) void action(item.close); } }}>
-          <button title={item.label} role="tab" aria-selected={item.tabId === snapshot.activeTabId} tabIndex={item.tabId === snapshot.activeTabId ? 0 : -1}
+          <button title={[item.label, item.statusLabel].filter(Boolean).join(' · ')} role="tab" aria-description={item.statusLabel}
+            aria-selected={item.tabId === snapshot.activeTabId} tabIndex={item.tabId === snapshot.activeTabId ? 0 : -1}
             onKeyDown={event => {
               if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
               if (event.key === 'Delete' && !item.close.disabled) {
@@ -546,10 +547,20 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
               const at = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + offset + tabs.length) % tabs.length;
               if (!offset && event.key !== 'Home' && event.key !== 'End') return;
               event.preventDefault();
-              tabList.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[at]?.focus();
-              void action(tabs[at]!.select);
+              const next = tabList.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[at];
+              next?.focus();
+              void Promise.resolve(action(tabs[at]!.select)).then(() => requestAnimationFrame(() => {
+                // Waking a discarded view gives it a new native ID and replaces the tab button.
+                if (!next?.isConnected && document.activeElement === document.body) {
+                  tabList.current?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus();
+                }
+              }));
             }} onClick={() => void action(item.select)}>
-            {item.tabId === prefs?.settingsId && <Icon name="settings" size={16} />}<bdi>{item.label}</bdi>
+            {item.tabId === prefs?.settingsId ? <Icon name="settings" size={16} /> :
+              item.status === 'sleeping' ? <Icon name="moon" size={15} /> :
+              item.status === 'crashed' ? <Icon name="warning" size={15} /> :
+              item.status === 'loading' ? <span className="tab-loading" aria-hidden="true" /> : null}
+            <bdi>{item.label}</bdi>
           </button>
           {!item.close.disabled && <Action item={item.close} label={item.close.label + ' ' + item.label} run={action} />}
         </div>)}

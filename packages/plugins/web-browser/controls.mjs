@@ -15,7 +15,14 @@ export function controls(state, ui) {
   const { activeTabId, tabs, profiles, bookmarks, history, downloads, activeProfileId } = state;
   const selected = tabs.find(item => item.tabId === activeTabId);
   const tab = selected?.url === 'about:blank' ? undefined : selected;
-  const tabLabel = item => item.tabId === ui.settingsId ? tr('settings') : item.url === 'about:blank' ? tr('newTab') : item.title || item.url;
+  const tabLabel = item => {
+    if (item.tabId === ui.settingsId) return tr('settings');
+    if (item.url === 'about:blank') return tr('newTab');
+    if (item.title?.trim() && item.title !== item.url) return item.title;
+    const url = new URL(item.url);
+    return url.host + (url.pathname === '/' ? '' : url.pathname);
+  };
+  const tabState = item => item.crashed ? tr('unresponsive') : item.sleeping ? tr('sleeping') : item.loading ? tr('loading') : undefined;
   const profile = profiles.find(item => item.profileId === activeProfileId);
   const panel = ui.panel || (!tab ? 'new' : undefined);
   const blank = panel === 'new';
@@ -111,7 +118,7 @@ export function controls(state, ui) {
       { label: tr('manage'), actions: manage },
       { label: tr('settings'), actions: ui.privateWindow ? [settings] : [profileAction, settings] },
     ],
-    tabs: tabs.map(item => ({ tabId: item.tabId, label: tabLabel(item), depth: 0,
+    tabs: tabs.map(item => ({ tabId: item.tabId, label: tabLabel(item), depth: 0, statusLabel: tabState(item),
       status: item.crashed ? 'crashed' : item.sleeping ? 'sleeping' : item.loading ? 'loading' : item.tabId === activeTabId ? 'active' : 'ready',
       select: button('select', item.crashed ? tr('restore') : tr('view'), { tabId: item.tabId }, { pressed: item.tabId === activeTabId }),
       close: button('close', tr('closeTab'), { tabId: item.tabId }, { icon: 'close', disabled: !profile.ephemeral && !tab && !ui.settingsId && tabs.length === 1 }) })),
@@ -187,10 +194,10 @@ export function controls(state, ui) {
       actions.push(newTab, reopenTab);
       for (const item of tabs) {
         const { tabId, crashed } = item;
-        const status = crashed ? tr('unresponsive') : item.sleeping ? tr('sleeping') : item.loading ? tr('loading') :
-          tabId === activeTabId ? tr('active') : '';
+        const status = tabState(item) ?? (tabId === activeTabId ? tr('active') : '');
+        const site = item.url !== 'about:blank' && item.title?.trim() && item.title !== item.url && new URL(item.url).host;
         rows.push({ key: tabId, title: tabLabel(item),
-          detail: [status, item.url === 'about:blank' ? undefined : item.url].filter(Boolean).join(' · '),
+          detail: [status, site].filter(Boolean).join(' · '),
           actions: [button('select', crashed ? tr('restore') : tr('view'), { tabId }, { pressed: tabId === activeTabId }),
             button('close', tr('close'), { tabId }, { disabled: !tab && tabs.length === 1 })] });
       }

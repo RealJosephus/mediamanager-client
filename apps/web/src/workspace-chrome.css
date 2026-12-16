@@ -56,14 +56,24 @@
 .workspace .browser-tabs { overflow-x: auto; scrollbar-width: none; gap: 4px; flex: 0 1 auto; }
 .workspace .browser-tabs > div {
   flex: 0 1 200px; width: 200px; min-width: 112px; max-width: 220px; height: 32px; border-radius: var(--control-radius);
-  color: var(--mm-ink-secondary); border: 1px solid transparent; padding-inline-end: 2px;
+  color: var(--mm-ink-secondary); padding-inline: 1px 3px;
 }
 .workspace .browser-tabs > div:hover { background: var(--mm-surface-2); color: var(--mm-ink); }
-.browser-tabs [data-state=sleeping] { opacity: .7; }
-.browser-tabs [data-state=crashed] { box-shadow: inset 0 -2px var(--mm-status-err-fg); }
-.browser-tabs [data-state=loading] { box-shadow: inset 0 -2px var(--mm-ink-secondary); }
+.browser-tabs [data-state=crashed][data-selected=false] [role=tab] svg { color: var(--mm-status-err-fg); }
+.browser-tabs .tab-loading {
+  width: 14px; height: 14px; flex: none; margin-inline-end: 8px; border-radius: 50%;
+  border: 1.5px solid currentColor; border-inline-end-color: transparent;
+}
+@keyframes tab-loading { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: no-preference) {
+  :where(html:not([data-reduced-motion])) .browser-tabs .tab-loading { animation: tab-loading .8s linear infinite; }
+}
 .workspace .browser-tabs > [data-selected=true] { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); font-weight: 600; }
 .workspace .browser-tabs [data-selected=true] button { color: inherit; }
+.workspace .browser-tabs [role=tab]:focus-visible, .workspace .space-tab-list button:first-child:focus-visible { box-shadow: none; }
+.workspace :is(.browser-tabs > div, .space-tab-list li):has(> button:first-child:focus-visible) {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 50%, transparent);
+}
 .workspace .browser-tab-bar .browser-tabs [role=tab]:hover:enabled { background: transparent; }
 .workspace .browser-tabs [data-selected=true] .space-action:hover:enabled { background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; }
 .workspace .browser-tabs [role=tab] svg { flex: none; margin-inline-end: 8px; }
@@ -317,11 +327,30 @@
 .workspace .space-grid .space-action[role=switch] kbd { display: none; }
 .space-tab-list { list-style: none; padding: 0; margin: 5px 0 0; }
 .space-tab-list li { display: flex; align-items: center; border-radius: 10px; padding-inline-end: 4px; }
-.space-tab-list li[data-selected=true] { background: var(--mm-surface-3); }
+.workspace .space-tab-list li[data-selected=true] { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
+.workspace .space-tab-list li[data-selected=true] button { color: inherit; }
+.workspace .space-tab-list li[data-selected=true] small { color: inherit; opacity: .72; }
+.workspace .space-tab-list li[data-selected=true] button:hover:enabled { background: color-mix(in srgb, currentColor 10%, transparent); }
 .workspace .space-tab-list button { background: transparent; border-radius: 9px; padding: 0; }
 .workspace .space-tab-list button:first-child { display: block; min-width: 0; flex: 1; text-align: start; padding: var(--menu-padding); font-size: 14px; }
 .space-tab-list bdi { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .space-tab-list small { display: block; margin-top: 3px; font-weight: 400; color: var(--mm-ink-secondary); }
+.workspace :is(.space-grid, .space-tab-list, .browser-tab-bar, .space-bar, .space-find) button.space-action:focus-visible:enabled,
+.workspace :is(.browser-tab-bar, .space-bar, .space-find) > button:focus-visible:enabled,
+.workspace .browser-tab-end .browser-reopen:focus-visible:enabled,
+.workspace .space-grid button:focus-visible:enabled {
+  background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); box-shadow: none;
+}
+.workspace :is(.space-tab-list, .browser-tabs) [data-selected=true] button.space-action:focus-visible:enabled {
+  background: var(--mm-btn-primary-fg); color: var(--mm-btn-primary-bg);
+}
+.workspace .space-grid button:focus-visible :is(small, kbd) { color: inherit; opacity: .8; }
+.workspace .space-grid button[role=switch]:focus-visible:enabled {
+  color: var(--mm-ink); background: var(--mm-surface-3); box-shadow: none;
+}
+.workspace .space-grid button[role=switch]:focus-visible .switch-track {
+  outline: 2px solid var(--mm-focus-ring); outline-offset: 2px;
+}
 @media (max-width: 639px) {
   .workspace .space-sheet .address-editor form { background: var(--mm-surface-modal); }
   .workspace .space-grid button { min-height: var(--tap-target); }
