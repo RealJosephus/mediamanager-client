@@ -1,16 +1,22 @@
 import { visibleHeight } from './window-appearance';
 import { useBackAction, type BackLayer } from '@mediamanager/app-state/back-stack';
-import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { bindSheetGesture } from './sheet-gesture';
+import { useEffectEvent, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 
 // Native modal dialogs participate in the top layer even inside a clipped or full-screen player.
 export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: RefObject<HTMLElement | null>, visible = true,
-  layer: BackLayer = 'modal', depth = 1, systemDismiss?: () => void) {
-  useBackAction(layer, visible ? input => {
+  layer: BackLayer = 'modal', depth = 1, systemDismiss?: () => void | Promise<void>) {
+  const close = (system: boolean) => {
     const dialog = ref.current;
     if (!dialog?.open) return;
-    if (input === 'system' && systemDismiss) return systemDismiss();
+    if (system && systemDismiss) return systemDismiss();
     if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
-  } : undefined, depth);
+  };
+  useBackAction(layer, visible ? input => close(input === 'system') : undefined, depth);
+  const dismiss = useEffectEvent(() => close(true));
+  useLayoutEffect(() => {
+    if (visible && ref.current && layer !== 'confirmation') return bindSheetGesture(ref.current, dismiss);
+  }, [ref, visible, layer, depth]);
   useLayoutEffect(() => {
     if (!visible) return;
     const dialog = ref.current!;
@@ -47,42 +53,6 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
       doc.defaultView?.requestAnimationFrame(restore);
     };
   }, [ref, trigger, visible]);
-}
-
-export function usePullDown(dismiss: () => void) {
-  const drag = useRef<{ id: number; top: number; distance: number } | null>(null);
-  function reset(node: HTMLElement) {
-    drag.current = null;
-    node.style.removeProperty('transform');
-  }
-  return {
-    onPointerDown(event: React.PointerEvent<HTMLElement>) {
-      const node = event.currentTarget;
-      if (!event.isPrimary || event.button || node.dataset.sheet !== 'true' || node.dataset.side === 'center') return;
-      const target = event.target as Element;
-      const handle = target.closest('[data-handle]');
-      const scroller = target.closest('[data-scroll]');
-      if (!handle && (!scroller || scroller.scrollTop > 0 || event.pointerType === 'mouse')) return;
-      drag.current = { id: event.pointerId, top: event.clientY, distance: 0 };
-    },
-    onPointerMove(event: React.PointerEvent<HTMLElement>) {
-      const start = drag.current, node = event.currentTarget;
-      if (!start || start.id !== event.pointerId) return;
-      const dy = event.clientY - start.top;
-      if (!start.distance && dy < -4) { reset(node); return; }
-      if (!start.distance && dy < 6) return;
-      if (!node.hasPointerCapture(event.pointerId)) node.setPointerCapture(event.pointerId);
-      start.distance = Math.max(0, dy);
-      if (!document.documentElement.hasAttribute('data-reduced-motion')) node.style.transform = 'translateY(' + start.distance + 'px)';
-    },
-    onPointerCancel(event: React.PointerEvent<HTMLElement>) { reset(event.currentTarget); },
-    onPointerUp(event: React.PointerEvent<HTMLElement>) {
-      const start = drag.current, node = event.currentTarget;
-      if (!start || start.id !== event.pointerId) return;
-      reset(node);
-      if (start.distance >= node.offsetHeight * .3) dismiss();
-    },
-  };
 }
 
 export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, polarity, dismissOnBackdrop }: {

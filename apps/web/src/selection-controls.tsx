@@ -7,7 +7,7 @@ import {
 } from 'react';
 import { anchorPanel, observePanelSize } from './anchored-panel';
 import { Icon, PlayerIcon } from './icon';
-import { useModal, usePullDown } from './modal';
+import { useModal } from './modal';
 
 type Value = string | number;
 
@@ -182,7 +182,6 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   const { label, choices } = source;
   const [draft, setDraft] = useState<readonly T[]>(() => source.multiple ? source.value : []);
   const search = useRef({ text: '', time: 0 });
-  const drag = usePullDown(dismiss);
   const enabled = choices.filter(item => !item.disabled);
   const selected = (value: T) => source.multiple ? draft.includes(value) : source.value === value;
   const [active, focus] = useState(() => enabled.find(item => selected(item.value))?.value
@@ -228,7 +227,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
 
   let lastGroup: string | undefined;
 
-  return <dialog onToggle={event => event.stopPropagation()} ref={dialog} className="choice-panel" aria-modal="true" aria-label={label} {...drag}
+  return <dialog onToggle={event => event.stopPropagation()} ref={dialog} className="choice-panel" aria-modal="true" aria-label={label}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}
     onKeyDown={event => {
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
@@ -302,7 +301,6 @@ export function AnchoredPopover({ title, header, headerAction, footer, hideHeade
 }) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  const drag = usePullDown(onClose);
   // Let showModal focus the active destination directly, without flashing the first row.
   useLayoutEffect(() => {
     if (!visible) return;
@@ -365,7 +363,7 @@ export function AnchoredPopover({ title, header, headerAction, footer, hideHeade
   return <dialog onToggle={event => event.stopPropagation()} ref={dialog} aria-modal="true"
     aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
     className={'anchored-popover' + (className ? ' ' + className : '')}
-    data-occludes-page="true" {...drag}
+    data-occludes-page="true"
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}
     onKeyDown={event => {
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) {

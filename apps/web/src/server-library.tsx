@@ -918,7 +918,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const manual = preselection?.key === editionKey ? preselection.selected : undefined;
   const tracks = { ...preferredTracks(movie && editionFor(movie)?.tracks, localePrefs.values, manual?.audio), ...manual };
   function dismissDetail() {
-    void run(async active => {
+    return run(async active => {
       await release.current?.();
       if (section === 'resume') return { resume: await active.call('browse', '', 0, true, activeSlotId).catch(() => undefined) };
       if (section === 'nextUp') return { next: await active.call('nextUp', 0, activeSlotId).catch(() => undefined) };

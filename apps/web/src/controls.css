@@ -1,6 +1,7 @@
 @import "./media-image.css";
 
 :root:has(dialog[open]) { overflow: hidden; }
+dialog[open]::backdrop { opacity: var(--sheet-dim, 1); }
 :root[data-preserve-gutter]:has(dialog[open]):not(:has(:fullscreen, .stage[data-immersive], .native-library-playback, .photo-lightbox[open])) {
   scrollbar-gutter: stable;
 }
@@ -402,7 +403,6 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   scroll-padding: var(--menu-divider-gap);
   padding: var(--menu-padding);
 }
-.choice-panel[data-sheet=true] .choice-list:not([data-scrolled=true]) { touch-action: pan-up pinch-zoom; }
 .choice-group-label {
   padding: var(--mm-space-xs) var(--menu-item-padding);
   font-size: 12px;

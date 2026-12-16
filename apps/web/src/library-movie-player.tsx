@@ -302,6 +302,7 @@ function alignInlinePlayer(frame: HTMLElement, present?: LibraryPlaybackBackend[
   if (title) observer.observe(title);
   window.visualViewport?.addEventListener('resize', placeVideo);
   window.visualViewport?.addEventListener('scroll', placeVideo);
+  frame.addEventListener('sheet-position', placeVideo);
   window.addEventListener('resize', placeVideo);
   measure();
   scroll.addEventListener('wheel', onUserInterrupt, { passive: true });
@@ -318,6 +319,7 @@ function alignInlinePlayer(frame: HTMLElement, present?: LibraryPlaybackBackend[
     observer.disconnect();
     window.visualViewport?.removeEventListener('resize', placeVideo);
     window.visualViewport?.removeEventListener('scroll', placeVideo);
+    frame.removeEventListener('sheet-position', placeVideo);
     window.removeEventListener('resize', placeVideo);
     present?.(null);
     clearTimeout(timer);

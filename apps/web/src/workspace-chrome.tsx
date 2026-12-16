@@ -10,7 +10,7 @@ import { ChoiceMenu } from './selection-controls';
 import { BrowserSettings } from './browser-settings';
 import { PageScreenshot } from './page-screenshot';
 import type { ActiveWorkspace } from './native-workspace';
-import { Modal, useModal, usePullDown } from './modal';
+import { Modal, useModal } from './modal';
 import { visibleHeight } from './window-appearance';
 import { anchorPanel } from './anchored-panel';
 import './workspace-chrome.css';
@@ -59,7 +59,6 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   const dirty = useRef(false), [discard, ask] = useState(false);
   const dismiss = () => (guard && dirty.current) || ref.current?.querySelector('.filter-settings[data-edited]') ? ask(true) : close();
-  const gesture = usePullDown(dismiss);
   useModal(ref, undefined, !suspended, 'drawer');
   // Only soften the edge of a long menu when more actions lie beyond it.
   const hasFooter = !!footer;
@@ -116,7 +115,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
   }, [suspended, anchor]);
   return <dialog ref={ref} aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
     aria-modal="true" className="space-sheet"
-    {...(hideHeader ? {} : gesture)} data-address-editor={hideHeader || undefined} onClickCapture={event => {
+    data-address-editor={hideHeader || undefined} onClickCapture={event => {
       if (guard && dirty.current && (event.target as Element).closest('[data-dismiss]')) {
         event.preventDefault(); event.stopPropagation(); ask(true);
       }

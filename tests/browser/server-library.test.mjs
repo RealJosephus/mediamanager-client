@@ -2633,7 +2633,25 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.deepEqual(reads.filter(path => path.includes('/season/')), ['/tv/88/season/1', '/tv/88/season/2']);
   await page.keyboard.press('Escape');
   await sheet.locator('.season-grid').waitFor();
-  await page.keyboard.press('Escape');
+  await sheet.getByRole('button', { name: /Season 1/ }).click();
+  await sheet.getByText(/Arrival 1/).waitFor();
+  // Pull the content itself. A short pull springs back, a deliberate one
+  // closes the whole dialog instead of stepping up through its internal pages.
+  const session = await page.context().newCDPSession(page);
+  const pull = async distance => {
+    const touch = (type, y) => session.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x: 165, y }] : [] });
+    await touch('touchStart', 170);
+    await touch('touchMove', 170 + distance);
+    assert.ok(await sheet.evaluate(node => node.getBoundingClientRect().top) > distance);
+    await touch('touchEnd');
+  };
+  await pull(78);
+  await page.waitForFunction(() => document.querySelector('.detail-sheet[open]')?.style.translate === '');
+  await sheet.getByText(/Arrival 1/).waitFor();
+  await pull(260);
+  await sheet.waitFor({ state: 'hidden' });
+  assert.ok(await card(series.name).evaluate(node => node === document.activeElement));
+  await session.detach();
   await button('All movies').click();
   await page.locator('.discovery-view .catalog-grid .card-link').filter({ hasText: 'Recent but second' }).waitFor();
   assert.deepEqual(await page.locator('.discovery-view .catalog-grid .card-link .card-caption > bdi').allTextContents(), [film.title, 'Recent but second']);

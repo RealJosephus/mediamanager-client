@@ -646,6 +646,11 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   }
   .sheet-handle { display: grid; place-items: center; height: 18px; touch-action: none; }
   .sheet-handle::after { content: ""; width: 34px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--mm-ink) 25%, transparent); }
+  .detail-sheet > .sheet-handle {
+    position: absolute; z-index: 6; top: 0; inset-inline: 0; margin: auto; width: 72px; height: 12px;
+  }
+  .detail-sheet > .sheet-handle::after { height: 3px; background: rgb(255 255 255 / 54%); box-shadow: 0 0 2px #0006; }
+  .detail-sheet:has(.stage[data-immersive], .native-library-playback) > .sheet-handle { display: none; }
   .category-scroll .catalog-heading { padding-block: 0; }
   .category-scroll .catalog-heading .choice-trigger { min-height: var(--tap-target); }
   .category-scroll .catalog-tools { gap: clamp(0px, 12.5vw - 40px, var(--mm-space-xs)); margin-inline-end: -8px; }

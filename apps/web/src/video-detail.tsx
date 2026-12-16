@@ -25,13 +25,13 @@ type Open = (card: SourceMediaCard, button: HTMLButtonElement) => void;
 
 export function DetailSheet({ children, name, tools, busy, depth, dismiss, item, series, season }: {
   item?: LibraryMovie | SourceCatalogDetail; series?: LibrarySeries | SourceCatalogDetail; season?: SourceSeasonEntry;
-  depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean; dismiss(): void;
+  depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean; dismiss(): void | Promise<void>;
 }) {
   const panel = useRef<HTMLDialogElement>(null);
   const outside = useRef(false);
   // The season button navigates within this sheet. Native Back dismisses it
   // just like tapping the backdrop, even when the episode fills the screen.
-  const screen = useEpisodeScreen(() => { if (!busy) dismiss(); });
+  const screen = useEpisodeScreen(() => { if (!busy) return dismiss(); });
   useModal(panel, undefined, true, 'detail', depth, screen.dismiss);
   const positions = useRef(new Map<number, { top: number; entry: string }>());
   const seasonPage = !item ? season?.id : undefined;
@@ -65,7 +65,7 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
     node.querySelector<HTMLButtonElement>('.detail-back')?.click();
   }
   return <dialog ref={panel} className="detail-sheet media-sheet" data-series={!!series || (item && 'type' in item && item.type === 'episode') || undefined}
-    aria-label={name} onCancel={event => {
+    aria-label={name} aria-busy={busy} onCancel={event => {
     event.preventDefault();
     if (!document.fullscreenElement) back();
   }} onPointerDown={event => {
@@ -74,6 +74,7 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
     if (outside.current && event.target === event.currentTarget && !busy) dismiss();
     outside.current = false;
   }}>
+    {!screen.active && <div className="sheet-handle" data-handle="" aria-hidden="true" />}
     <div ref={screen.host} className="detail-scroll" data-episode-full={screen.active || undefined} onClickCapture={event => {
       const entry = (event.target as Element).closest<HTMLElement>('[data-detail-entry]')?.dataset.detailEntry;
       if (entry) positions.current.set(depth, { entry, top: event.currentTarget.scrollTop });

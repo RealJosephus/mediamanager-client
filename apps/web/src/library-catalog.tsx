@@ -14,7 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { CardButton, type CatalogActions } from './catalog-card';
 import { CatalogTabs } from './catalog-rail';
 import { Icon } from './icon';
-import { Modal, useModal, usePullDown } from './modal';
+import { Modal, useModal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
 import { IconButton, LibraryHeading } from './library-heading';
 import { LibrarySearchFields } from './library-search';
@@ -86,7 +86,6 @@ export function CatalogSheet({ pages, depth, visible, covered, home, actions, ba
 }) {
   const dialog = useRef<HTMLDialogElement>(null), t = useMessages();
   useModal(dialog, undefined, visible, 'library', depth);
-  const drag = usePullDown(back);
   const root = pages[0], current = pages[depth - 1];
   const name = current?.type === 'library' && current.title || (root?.type === 'category' ? t(`catalog:${root.kind}` as const) : t('home:library'));
   useLayoutEffect(() => {
@@ -97,7 +96,7 @@ export function CatalogSheet({ pages, depth, visible, covered, home, actions, ba
   return <dialog ref={dialog} className="category-sheet media-sheet" aria-label={name}
     onCancel={event => { event.preventDefault(); back(); }}
     onClick={event => { if (event.target === dialog.current) back(); }}>
-    <div className="category-body" data-sheet="true" {...drag}>
+    <div className="category-body">
       <div className="sheet-handle" data-handle="" aria-hidden="true" />
       {pages.map((route, index) => <div key={JSON.stringify([index, route])} className="category-scroll" hidden={depth !== index + 1}>
         <CatalogScreen route={route} home={home} pinned={false} foreground={visible && !covered && depth === index + 1}
