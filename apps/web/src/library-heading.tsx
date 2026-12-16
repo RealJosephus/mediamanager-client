@@ -1,4 +1,3 @@
-import type { IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import { navigationLabels } from '@mediamanager/app-state/back-stack';
 import type { ComponentProps, ReactNode, Ref } from 'react';
@@ -6,7 +5,7 @@ import { Icon } from './icon';
 import './library-heading.css';
 
 export function IconButton({ icon, label, size = 20, className = '', ...props }: {
-  icon: IconName; label: string; size?: number;
+  icon: ComponentProps<typeof Icon>['name']; label: string; size?: number;
 } & Omit<ComponentProps<'button'>, 'children'>) {
   const blocked = props['aria-disabled'] === true || props['aria-disabled'] === 'true';
   return <button type="button" className={'mm-icon-button ' + className} aria-label={label} title={label} {...props}

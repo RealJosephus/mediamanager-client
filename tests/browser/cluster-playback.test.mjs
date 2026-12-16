@@ -211,7 +211,11 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.deepEqual([issuerRequests, streamRequests, reports.length], [0, 0, 0]);
     denyPlayback = false;
     forbidden = true;
-    await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+    const retry = page.getByRole('button', { name: 'Retry', exact: true });
+    await retry.waitFor();
+    assert.ok(await retry.evaluate(node => node === document.activeElement && node.offsetHeight >= 44));
+    assert.equal(await page.locator('.detail-playing .stage:visible, .detail-playing .play-disc').count(), 0);
+    await retry.press('Enter');
     await page.getByRole('alert').filter({ hasText: 'This account does not have access.' }).waitFor();
     await page.getByRole('button', { name: 'Diagnostic details' }).click();
     const details = page.locator('.mm-player-error-diag');
@@ -221,8 +225,10 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(await page.getByText('private upstream reason').count(), 0);
     assert.deepEqual([issuerRequests, streamRequests, reports.length], [0, 0, 0]);
     forbidden = false;
+    await retry.click();
+  } else {
+    await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   }
-  await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   assert.equal(await page.locator('.mm-player-error-card').count(), 0);
   await outputTone(page, 480);

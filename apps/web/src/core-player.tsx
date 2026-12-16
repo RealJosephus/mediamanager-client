@@ -1,5 +1,6 @@
 import { usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import { boostCycle, holdDelay, osdPaths, rateLabel, skipGlyph } from '@mediamanager/host-core/player-osd';
+import { boostCycle, holdDelay, rateLabel, skipGlyph } from '@mediamanager/host-core/player-osd';
+import { OsdIcon as Icon, type OsdName } from './osd-icon';
 import { playAction, TransportButtons, type TransportState } from '@mediamanager/app-state/player-controls';
 import type { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -9,13 +10,6 @@ import { useTransportGestures } from './transport-gestures';
 import { PlayerRate, type RateMenuChange } from './player-rate';
 
 type Messages = ReturnType<typeof useMessages>;
-function Icon({ name, size = 20 }: { name: keyof typeof osdPaths; size?: number }) {
-  return <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable="false"
-    className="icon mm-svg-icon" fill="currentColor" fillRule="evenodd" stroke="none">
-    <path d={osdPaths[name]} />
-  </svg>;
-}
-
 export type { TransportState };
 
 export interface TransportProps extends TimelineProps {
@@ -316,7 +310,7 @@ function PlaybackContext({ toolbar, commands, playLabel, fullLabel }: {
   }, [point]);
   const stage = toolbar.current?.closest<HTMLElement>('.stage,.native-stage');
   if (!stage || !point) return null;
-  const item = (name: keyof typeof osdPaths, label: string, run: () => void, key?: string) =>
+  const item = (name: OsdName, label: string, run: () => void, key?: string) =>
     <button type="button" role="menuitem" tabIndex={-1} onClick={() => { setPoint(undefined); run(); }}>
       <Icon name={name} size={17} /><span>{label}</span>{key && <kbd aria-hidden="true">{key}</kbd>}
     </button>;

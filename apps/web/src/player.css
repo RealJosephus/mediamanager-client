@@ -399,13 +399,20 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
   button:hover .queue-icon .play-disc { visibility: visible; }
 }
 .error { color: var(--mm-status-err-fg); margin-top: 10px; }
+.stage[hidden] { display: none; }
 .mm-player-error-card {
-  margin-top: 12px; padding: 12px 14px; border-radius: 12px;
+  margin-top: 12px; padding: 12px 16px 16px; border-radius: 12px;
   background: var(--mm-surface-modal); border: 1px solid var(--mm-hairline);
-  display: grid; gap: 10px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
 }
-.mm-player-error-card > .error { margin: 0; }
+.stage[hidden] + .mm-player-error-card { margin-top: 0; }
+.mm-player-error-message { display: flex; align-items: center; justify-content: space-between; gap: var(--mm-space-sm); }
+.mm-player-error-message .error { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
+.mm-player-error-message .mm-icon-button { margin-inline-end: -8px; }
 .mm-player-error-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mm-player-error-actions button { min-height: var(--tap-target); }
+.mm-player-error-actions [aria-expanded=true] { color: var(--mm-ink); background-color: var(--mm-surface-3); }
+.mm-player-error-actions .primary svg { width: 18px; height: 18px; }
 .mm-player-error-diag {
   margin: 0; padding: 10px 12px; border-radius: 8px;
   background: var(--mm-canvas); border: 1px solid var(--mm-hairline);

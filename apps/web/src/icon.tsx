@@ -1,17 +1,17 @@
 import { icons, type IconName } from '@mediamanager/design-tokens';
 import { osdPaths } from '@mediamanager/host-core/player-osd';
+import { OsdIcon, type OsdName } from './osd-icon';
 
-export function PlayerIcon({ name, size = 20 }: { name: IconName; size?: number }) {
+type Props = { name: IconName | OsdName; size?: number };
+
+export function PlayerIcon({ name, size = 20 }: Props) {
   if (!(name in osdPaths)) return <Icon name={name} size={size} />;
-  return <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable="false"
-    className={icons[name].rtlMirror ? 'icon mm-svg-icon directional mm-svg-icon--rtl-mirror' : 'icon mm-svg-icon'}
-    fill="currentColor" fillRule="evenodd" stroke="none">
-    <path d={osdPaths[name as keyof typeof osdPaths]} />
-  </svg>;
+  return <OsdIcon name={name as OsdName} size={size} mirror={icons[name as IconName]?.rtlMirror} />;
 }
 
-export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
-  const shape = icons[name];
+export function Icon({ name, size = 20 }: Props) {
+  const shape = icons[name as IconName];
+  if (!shape) return <OsdIcon name={name as OsdName} size={size} />;
   return <svg viewBox={shape.viewBox} width={size} height={size} aria-hidden="true" focusable="false"
     className={shape.rtlMirror ? 'icon mm-svg-icon directional mm-svg-icon--rtl-mirror' : 'icon mm-svg-icon'}
     fill={shape.filled ? 'currentColor' : 'none'} stroke={shape.filled ? 'none' : 'currentColor'}

@@ -119,14 +119,14 @@ export const transportStyles = `
   overscroll-behavior: contain; flex: 1 1 auto; min-height: 0;
 }
 .player-rate .rate-heading { display: none; }
-.player-rate[data-sheet] .rate-heading { display: flex; align-items: center; gap: 6px; height: 40px; font-weight: 650; }
+.player-rate[data-sheet] .rate-heading { display: flex; align-items: center; gap: 6px; height: 44px; font-weight: 650; }
 .player-rate button {
   display: flex; flex: none; align-items: center; justify-content: space-between;
   width: 100%; padding: 0 12px; height: 44px; min-height: 44px; border-radius: 9px;
   border: none; outline: none; font: inherit; font-variant-numeric: tabular-nums; color: inherit; background: transparent;
 }
 .player-rate button svg { width: 18px; height: 18px; }
-.player-rate .rate-heading button { min-width: 40px; min-height: 40px; width: 40px; height: 40px; padding: 0; justify-content: center; }
+.player-rate .rate-heading button { min-width: 44px; min-height: 44px; width: 44px; height: 44px; padding: 0; justify-content: center; }
 .player-rate:dir(rtl) .rate-heading svg { transform: scaleX(-1); }
 .player-rate button[aria-selected=true] { background: #ffffff15; font-weight: 650; }
 @media (hover: hover) { .player-rate button:hover { background: #ffffff25; } }

@@ -1,6 +1,7 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import { osdPaths, rateLabel, rateSteps } from '@mediamanager/host-core/player-osd';
+import { rateLabel, rateSteps } from '@mediamanager/host-core/player-osd';
+import { OsdIcon } from './osd-icon';
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 // Keep the picker on the picture. Scroll by whole rows so neither end of
@@ -112,7 +113,7 @@ export function PlayerRate({ controller, label, back, onMenu }: {
         if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dismiss();
       }}>
       <div className="rate-heading"><button type="button" aria-label={back} onClick={() => dismiss()}>
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={osdPaths.back} /></svg>
+        <OsdIcon name="back" />
       </button>{label}</div>
       <div id={id} role="listbox" aria-label={label} ref={list}>
         {values.map((value, index) => <button key={value} type="button" role="option" aria-selected={value === rate}

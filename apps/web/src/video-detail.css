@@ -296,6 +296,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 }
 .detail-rating, .detail-end-time { display: inline-flex; gap: 5px; align-items: center; }
 .detail-end-time svg { flex: none; }
+.detail-summary:has(.detail-playing > .stage[hidden]) .detail-end-time { display: none; }
 .detail-credits { display: grid; grid-template-columns: fit-content(26%) minmax(0, 1fr); margin: var(--mm-space-md) 0 0; gap: 4px 14px; }
 .detail-credits > div { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; }
 .detail-credits dt { color: var(--mm-ink-secondary); font-size: 13px; font-weight: 500; }
