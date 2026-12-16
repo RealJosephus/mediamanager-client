@@ -31,7 +31,8 @@ function PhotoGrid({ slot, slots, insets, load, choose, close }: {
   const returnIndex = Math.max(0, gallery.page.entries.findIndex(entry => entry.id === returning.current));
 
   const back = () => {
-    if (gallery.title) { setDraft(''); gallery.backAlbum(); }
+    const parent = gallery.backAlbum();
+    if (parent) { setDraft(parent.search); returning.current = parent.id; }
     else close();
   };
   const backRef = useRef(back);
@@ -60,7 +61,7 @@ function PhotoGrid({ slot, slots, insets, load, choose, close }: {
       <Text accessibilityRole="alert" className="text-osd">{t('library:requestError')}</Text>
       <Action label={t('common:retry')} press={gallery.retry} />
     </View>}
-    <FlashList initialScrollIndex={gallery.page.entries.length ? returnIndex : undefined} data={gallery.page.entries} numColumns={4} drawDistance={480}
+    <FlashList key={gallery.albumId ?? 'root'} initialScrollIndex={gallery.page.entries.length ? returnIndex : undefined} data={gallery.page.entries} numColumns={4} drawDistance={480}
       keyExtractor={entry => `${entry.kind}:${entry.id}`}
       ListEmptyComponent={gallery.loading || gallery.failed ? undefined : <Text className="text-secondary text-lg">{t('player:emptyPhotos')}</Text>}
       ListFooterComponent={gallery.page.next === null ? undefined : <Action label={t('library:loadMore')} press={gallery.loadMore} />}

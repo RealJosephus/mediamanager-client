@@ -6,10 +6,10 @@ import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { LibraryHeading } from './library-heading';
 import { Icon } from './icon';
 import { MediaImage } from './media-image';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
-import { LibrarySearchFields } from './library-search';
+import { LibrarySearchFields, useSearchResultFocus } from './library-search';
 import { EmptyState } from './empty-state';
 
 export function LibraryPhotos({ source, slots, currentSlot, close }: {
@@ -30,9 +30,19 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
   const [draft, setDraft] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLUListElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const returning = useRef<string | undefined>(undefined);
+  const submit = useSearchResultFocus(field, grid, gallery.loading);
+  useLayoutEffect(() => {
+    const id = returning.current;
+    returning.current = undefined;
+    const album = id && grid.current?.querySelector<HTMLButtonElement>('[data-album="' + CSS.escape(id) + '"]');
+    (album || heading.current)?.focus();
+  }, [gallery.albumId]);
 
   const back = () => {
-    if (gallery.title) { setDraft(''); gallery.backAlbum(); }
+    const parent = gallery.backAlbum();
+    if (parent) { setDraft(parent.search); returning.current = parent.id; }
     else close();
   };
   useBackAction('page', back, gallery.title ? 2 : 1);
@@ -40,19 +50,21 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
     {gallery.selection && <PhotoLightbox feed={gallery.feed} first={gallery.selection} close={(key, index) => {
       gallery.select(undefined); restoreThumbnail(grid.current, key, index);
     }} />}
-    <LibraryHeading title={gallery.title ?? t('player:photos')}
+    <LibraryHeading heading={heading} title={gallery.title ?? t('player:photos')}
       action={{ label: t(gallery.title ? 'player:backAlbums' : 'library:musicBack'), run: back }}>
       {slots.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:activeSource')} value={slot.slotId}
         choices={accountChoices(slots)} onChange={choose} />}
     </LibraryHeading>
-    <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); gallery.setSearch(draft.trim()); }}>
-      <LibrarySearchFields ref={field} label={t('player:searchPhotos')} value={draft} onChange={setDraft} resetResults={() => gallery.setSearch('')} />
+    <form className="library-search" role="search" onSubmit={event => {
+      event.preventDefault(); submit(draft.trim() === gallery.search); gallery.setSearch(draft.trim());
+    }}>
+      <LibrarySearchFields shortcut ref={field} label={t('player:searchPhotos')} value={draft} onChange={setDraft} resetResults={() => gallery.setSearch('')} />
     </form>
     {gallery.loading && <p role="status">{t('library:loading')}</p>}
     {gallery.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={gallery.retry}>{t('common:retry')}</button></p>}
     {!!gallery.page.entries.length && <ul ref={grid} className="library-photo-grid">
       {gallery.page.entries.map(entry => <li key={`${entry.kind}:${entry.id}`}>
-        <button data-slide={entry.kind === 'photo' ? entry.id : undefined} onClick={() => {
+        <button data-slide={entry.kind === 'photo' ? entry.id : undefined} data-album={entry.kind === 'album' ? entry.id : undefined} onClick={() => {
           if (entry.kind === 'photo') gallery.select(entry.id);
           else { setDraft(''); gallery.openAlbum(entry); }
         }}>

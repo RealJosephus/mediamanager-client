@@ -16,7 +16,7 @@ import { MusicActions } from './music-mini-player';
 import { LibraryMusicPlayer } from './library-music-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
-import { LibrarySearchFields, selectLibraryQuery } from './library-search';
+import { LibrarySearchFields, useSearchResultFocus } from './library-search';
 import { EmptyState } from './empty-state';
 import './library-music.css';
 
@@ -93,13 +93,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   if (occupied || (!expanded && !current)) return null;
   return <div className={expanded ? 'music-stage' : 'music-background'} data-lyrics={listening.readingLyrics || undefined}
     onKeyDown={event => {
-      if (event.key === 'Escape' || event.altKey && event.key === 'ArrowLeft') return;
-      event.stopPropagation();
-      if (!field.current || event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
-          event.altKey || event.shiftKey || (event.target as Element).closest('input,textarea,dialog,[contenteditable=true]')) return;
-      if (event.key === '/' && !event.ctrlKey && !event.metaKey || (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault(); selectLibraryQuery(field.current);
-      }
+      if (event.key !== 'Escape' && !(event.altKey && event.key === 'ArrowLeft')) event.stopPropagation();
     }}>
     {expanded && <section ref={pane} className="server-library library-page music-library">
       <div className="music-navigation">
@@ -137,12 +131,17 @@ function MusicCatalog({ library, lists, field, remember }: {
   remember(id: string): void;
 }) {
   const t = useMessages(), { route, current } = library;
+  const list = useRef<HTMLUListElement>(null);
+  const submit = useSearchResultFocus(field, list, library.loading);
   const play = t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc');
   return <>
     {!route.album && !library.queueView && <form className="library-search" role="search" onSubmit={event => {
-      event.preventDefault(); library.search();
+      event.preventDefault();
+      const loaded = library.draft.trim() === route.search && !library.failed;
+      submit(loaded);
+      if (!loaded) library.search();
     }}>
-      <LibrarySearchFields ref={field} value={library.draft} onChange={library.setDraft} />
+      <LibrarySearchFields shortcut ref={field} value={library.draft} onChange={library.setDraft} />
     </form>}
     {library.visibleTracks.length > 0 && <div className="library-detail-actions">
       {library.discs.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:musicDiscs')} value={String(library.discNumber ?? 'all')}
@@ -162,7 +161,7 @@ function MusicCatalog({ library, lists, field, remember }: {
           library.setDraft(''); field.current?.focus();
         }}>{t('catalog:reset')}</button>}
       </EmptyState>}
-    <ul className="music-list">{library.entries.map((item, index) => {
+    <ul className="music-list" ref={list}>{library.entries.map((item, index) => {
       const disc = library.discs.length > 1 && library.discNumber === undefined ? library.discHeading(index) : undefined;
       const queueId = item.kind === 'track' ? item.queueId : undefined;
       const origin = item.kind === 'track' && item.queueSlot || library.slot.slotId;

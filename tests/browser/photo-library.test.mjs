@@ -156,5 +156,23 @@ for (const engine of [chromium, webkit]) {
     assert.equal(prefetch, 2);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Blue lake');
+    const back = page.getByRole('button', { name: 'Back to albums' });
+    const parent = page.getByRole('button', { name: 'Spring album Album' });
+    await back.click();
+    await parent.and(page.locator(':focus')).waitFor();
+    assert.equal(await search.inputValue(), '');
+    await page.keyboard.press('Control+k');
+    await search.and(page.locator(':focus')).waitFor();
+    await search.fill('spring');
+    await page.keyboard.press('Enter');
+    await parent.and(page.locator(':focus')).waitFor();
+    assert.equal(queries.at(-1).get('SearchTerm'), 'spring');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Sunrise', exact: true }).waitFor();
+    const count = queries.length;
+    await page.keyboard.press('Escape');
+    await parent.and(page.locator(':focus')).waitFor();
+    assert.equal(await search.inputValue(), 'spring');
+    assert.equal(queries.length, count, 'Returning reuses the filtered parent listing');
   });
 }

@@ -1,5 +1,5 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useImperativeHandle, useRef, type ComponentProps } from 'react';
+import { useEffect, useImperativeHandle, useRef, type ComponentProps, type RefObject } from 'react';
 import { Icon } from './icon';
 
 export function selectLibraryQuery(input: HTMLInputElement | null | undefined) {
@@ -9,14 +9,47 @@ export function selectLibraryQuery(input: HTMLInputElement | null | undefined) {
   input.scrollIntoView({ block: 'nearest' });
 }
 
+/** Only move focus after an explicit submit, while the user is still in that same query. */
+export function useSearchResultFocus(field: RefObject<HTMLInputElement | null>, list: RefObject<HTMLElement | null>, loading: boolean) {
+  const submitted = useRef<string | undefined>(undefined);
+  function focusFirst() {
+    const value = submitted.current;
+    submitted.current = undefined;
+    if (value !== undefined && field.current === document.activeElement && field.current?.value === value) {
+      list.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus();
+    }
+  }
+  useEffect(() => { if (!loading) focusFirst(); }, [loading]);
+  return (alreadyLoaded: boolean) => {
+    submitted.current = field.current === document.activeElement ? field.current?.value : undefined;
+    if (alreadyLoaded && !loading) focusFirst();
+  };
+}
+
 /** Submit-only lists may still be fetching the previous query when the user clears it. */
-export function LibrarySearchFields({ label, submitDisabled, ref, value, onChange, resetResults, ...input }: Omit<ComponentProps<'input'>, 'onChange' | 'value'> & {
+export function LibrarySearchFields({ label, shortcut, submitDisabled, ref, value, onChange, resetResults, ...input }: Omit<ComponentProps<'input'>, 'onChange' | 'value'> & {
+  shortcut?: boolean;
   label?: string; submitDisabled?: boolean; value: string; onChange(value: string): void;
   resetResults?(): void;
 }) {
   const t = useMessages(), search = t('library:search');
   const field = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => field.current!, []);
+  useEffect(() => {
+    if (!shortcut) return;
+    function find(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey ||
+          ((event.ctrlKey || event.metaKey) ? event.key.toLowerCase() !== 'k' : event.key !== '/')) return;
+      const input = field.current;
+      if (!input || input.closest('[hidden], [inert]') || !input.getClientRects().length ||
+          !(event.target instanceof Element) || event.target.closest('input,textarea,[contenteditable=true]')) return;
+      if (document.querySelector('dialog[open]') && !input.closest('dialog[open]')?.contains(event.target)) return;
+      event.preventDefault();
+      selectLibraryQuery(input);
+    }
+    window.addEventListener('keydown', find, true);
+    return () => window.removeEventListener('keydown', find, true);
+  }, [shortcut]);
   const pendingReset = useRef(false);
   useEffect(() => {
     if (!pendingReset.current || submitDisabled) return;

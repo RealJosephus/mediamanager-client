@@ -46,14 +46,16 @@ export function memberSlides(slotId: string, members: readonly SourceListMember[
 }
 
 export function usePhotoLibrary(load: LoadPhotos, slotId: string) {
-  const [trail, setTrail] = useState<readonly SourcePhotoAlbumEntry[]>([]);
+  const [trail, setTrail] = useState<readonly { album: SourcePhotoAlbumEntry; search: string; page: SourcePhotoPage }[]>([]);
+  const restored = useRef(false);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(empty);
   const [selection, select] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const epoch = useRef(0);
-  const album = trail.at(-1);
+  const parent = trail.at(-1);
+  const album = parent?.album;
 
   const fetchPage = useCallback(async (offset: number) => {
     if (!slotId) return;
@@ -72,9 +74,14 @@ export function usePhotoLibrary(load: LoadPhotos, slotId: string) {
   }, [load, slotId, search, album?.id]);
 
   useEffect(() => {
-    setPage(empty);
     select(undefined);
-    void fetchPage(0);
+    if (restored.current) {
+      restored.current = false;
+      setLoading(false); setFailed(false);
+    } else {
+      setPage(empty);
+      void fetchPage(0);
+    }
     return () => { ++epoch.current; };
   }, [fetchPage]);
 
@@ -82,9 +89,19 @@ export function usePhotoLibrary(load: LoadPhotos, slotId: string) {
   const feed: PhotoFeed = { loading, more: page.next !== null ? retry : undefined, retry: failed ? retry : undefined,
     slides: page.entries.filter(entry => entry.kind === 'photo').map(photo => ({ key: photo.id, id: photo.id, title: photo.title, photo })) };
   return {
-    title: album?.title, page, loading, failed, search, setSearch, feed, selection, select,
-    openAlbum(entry: SourcePhotoAlbumEntry) { setSearch(''); setTrail(previous => [...previous, entry]); },
-    backAlbum() { setSearch(''); setTrail(previous => previous.slice(0, -1)); },
+    albumId: album?.id, title: album?.title, page, loading, failed, search, setSearch, feed, selection, select,
+    openAlbum(entry: SourcePhotoAlbumEntry) {
+      ++epoch.current;
+      setSearch(''); setPage(empty); setTrail(previous => [...previous, { album: entry, search, page }]);
+    },
+    backAlbum() {
+      if (!parent) return;
+      // The parent can contain several pages. Keep the listing in this source's mounted view only.
+      ++epoch.current;
+      restored.current = true;
+      setSearch(parent.search); setPage(parent.page); setTrail(previous => previous.slice(0, -1));
+      return { id: parent.album.id, search: parent.search };
+    },
     retry, loadMore() { if (page.next !== null) retry(); },
   };
 }

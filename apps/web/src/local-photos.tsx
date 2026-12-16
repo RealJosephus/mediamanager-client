@@ -124,7 +124,7 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
           event.preventDefault();
           root.current?.querySelector('button')?.focus();
         }}>
-          <LibrarySearchFields ref={field} label={t('player:searchPhotos')} value={query} onChange={search} />
+          <LibrarySearchFields shortcut ref={field} label={t('player:searchPhotos')} value={query} onChange={search} />
         </form>
         {folders.length > 0 && <ChoiceMenu<string> label={t('player:photoFolders')} hideLabel value={folder}
           choices={[{ value: '', label: t('player:allPhotos') }, ...folders.map(path => ({ value: path, label: path }))]}
