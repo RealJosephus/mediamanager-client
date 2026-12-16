@@ -9,13 +9,13 @@ export const TVControlsActive = createContext(true);
 
 // A modal has its own focus environment. Its initial focus can be chosen by
 // geometry before preferred focus reaches it, including on a second opening.
-export function ConfirmationActions({ label, cancel, confirm, busy }: {
-  label: string; cancel(): void; confirm(): void; busy?: boolean;
+export function ConfirmationActions({ label, cancelLabel, cancel, confirm, busy }: {
+  label: string; cancelLabel?: string; cancel(): void; confirm(): void; busy?: boolean;
 }) {
   const t = useMessages();
   const [entered, setEntered] = useState(false);
   return <>
-    <Action label={t('common:cancel')} preferred={!entered} disabled={busy} onFocus={() => setEntered(true)} press={cancel} />
+    <Action label={cancelLabel ?? t('common:cancel')} preferred={!entered} disabled={busy} onFocus={() => setEntered(true)} press={cancel} />
     <Action label={label} focusable={entered} disabled={busy} press={confirm} />
   </>;
 }

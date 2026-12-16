@@ -13,6 +13,18 @@ type GuideSection = keyof typeof guideSections;
 
 const hour = 3600_000;
 
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export function recordingDays(days: readonly string[], locale: string, everyDay: string) {
+  const selected = [...new Set(days)];
+  if (weekdays.every(day => selected.includes(day))) return everyDay;
+  const formatter = new Intl.DateTimeFormat(locale, { weekday: selected.length === 1 ? 'long' : 'short' });
+  return selected.map(day => {
+    const index = weekdays.indexOf(day);
+    // The server sends weekday names, not timestamps. Use a known local Sunday.
+    return index < 0 ? day : formatter.format(new Date(2024, 0, 7 + index, 12));
+  }).join(' · ');
+}
+
 export function guideWindow(anchor: number, daily: boolean) {
   const first = new Date(anchor), last = new Date(anchor);
   if (daily) {
@@ -55,7 +67,12 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     ...timer?.series && timer.keepUpTo !== undefined
       ? [{ label: 'library:keepUpTo' as const, value: keep, set: setKeep, min: 0, original: timer.keepUpTo, step: 1 }] : [],
   ] as const;
-  const fields = timerFields.map(field => ({ ...field, valid: validTimerValue(field.value, field.min, field.original) }));
+  const fields = timerFields.map(field => {
+    const valid = validTimerValue(field.value, field.min, field.original);
+    const stepBy = (direction: 1 | -1) => field.set(String(Math.min(2147483647,
+      Math.max(field.min, (valid ? Number(field.value) : 0) + direction * field.step))));
+    return { ...field, valid, stepBy };
+  });
   const valid = fields.every(field => field.valid);
   const [channels, setChannels] = useState<readonly SourceChannelEntry[]>([]);
   const [next, setNext] = useState<number | null>(null);
@@ -177,7 +194,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     sections, section, setSection, sectionTitle: guideSections[section], recordings, isRecordings,
     channels, byChannel, channel, setChannel, program, chooseProgram, timers, timersOpen, timer, chooseTimer,
     airing: (id: string) => byChannel.get(id)?.filter(row => Date.parse(row.startIso) <= clock && Date.parse(row.endIso) > clock) ?? [],
-    startIso, endIso, basis, formats, next, hasPrevious: offsets.length > 1, anyTime, setAnyTime, fields, valid,
+    startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, setAnyTime, fields, valid,
     loading, saving, error, notice, clock, move, back, now: () => { setClock(Date.now()); setSelectedTime(undefined); },
     refresh: () => setRevision(value => value + 1),
     nextPage: () => { if (next !== null) setOffsets(previous => [...previous, next]); },

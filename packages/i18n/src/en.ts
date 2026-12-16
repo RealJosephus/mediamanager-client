@@ -94,6 +94,7 @@ export const messageFields = {
   'library:sourceUnavailable': ["names"],
   'library:sourcesCount': ["count"],
   'library:timerRange': ["min"],
+  'library:restoreTimerValue': ['name', 'value'],
   'library:versionResume': ["name", "position"],
   'library:watchSyncOrigin': ["name"],
   'player:rewoundSubtitle': ["track"],

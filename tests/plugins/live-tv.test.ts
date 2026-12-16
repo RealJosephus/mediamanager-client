@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
-import { adjacentProgram, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
+import { adjacentProgram, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, recordingDays, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
 import { createMemoryBackend, createScopedStorage, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource as mediaManager, restoreSource as restoreMediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -274,6 +274,13 @@ test('recording forms accept exact signed integer drafts and disallow implicit c
   assert.ok(validTimerValue('-1', 0, -1));
   assert.ok(!validTimerValue('-1', 0, -2));
   assert.ok(validTimerValue('2147483647', 0));
+});
+
+test('recording weekdays use local calendar names without applying a time zone shift', () => {
+  assert.equal(recordingDays(['Wednesday'], 'de-DE', 'Täglich'), 'Mittwoch');
+  assert.equal(recordingDays(['Tuesday', 'Thursday'], 'en-US', 'Every day'), 'Tue · Thu');
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  assert.equal(recordingDays(days, 'zh-CN', '每天'), '每天');
 });
 
 test('guide day navigation spans both daylight-saving transitions in the device zone', () => {

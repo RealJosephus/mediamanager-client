@@ -1,9 +1,10 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { adjacentProgram, channelLabel, guideSections, offsetChanges, programTags, programTime, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
+import { adjacentProgram, channelLabel, guideSections, offsetChanges, programTags, programTime, recordingDays, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceMediaCard, SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
-import { useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { Icon } from './icon';
 import { EmptyState } from './empty-state';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
@@ -56,6 +57,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   const title = watching ? channelLabel(watching) : recording?.title ?? program?.title ?? timer?.title ??
     (channel ? channelLabel(channel) : t(guide.sectionTitle));
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
+  const station = selectedChannel ? channelLabel(selectedChannel) : timer?.channelName;
   return <section className="server-library library-page live-guide" aria-label={t('library:liveTv')}>
     <LibraryHeading title={title} action={{ label: t('library:guideBack'), disabled: guide.saving, run: back }}>
       {!recording && !watching && !detail && <>
@@ -78,41 +80,44 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
         </EmptyState>
         : guide.error && <p role="alert">{t(guide.error)} <button className="secondary" onClick={guide.refresh}>{t('common:retry')}</button></p>}
       {guide.notice && <p role="status">{t(guide.notice)}</p>}
-      {detail ? <div className="library-detail">
-        <p>{selectedChannel ? channelLabel(selectedChannel) : timer?.channelName}</p>
-        {detail.startIso && <p>{guide.formats.date.format(new Date(detail.startIso))} · {programTime(guide, detail)}</p>}
-        {program && <ProgramTags program={program} />}
+      {detail ? <div className="live-detail">
+        <div className="live-summary">
+          {station && <strong dir="auto">{station}</strong>}
+          {detail.startIso && <div className="live-date" title={programTime(guide, detail)}>
+            <span>{guide.formats.date.format(new Date(detail.startIso))}</span>
+            <span>{programTime(guide, detail, true)}</span>
+          </div>}
+          {program && <ProgramTags program={program} />}
+          {timer?.status && <span>{timer.status}</span>}
+          {timer?.series && <span>{[t('library:seriesTimer'), timer.days && recordingDays(timer.days, locale, t('library:everyDay'))].filter(Boolean).join(' · ')}</span>}
+        </div>
         {program?.overview && <p dir="auto">{program.overview}</p>}
-        {timer?.status && <p>{timer.status}</p>}
-        {timer?.series && <p>{t('library:seriesTimer')}{timer.days?.length ? ' · ' + timer.days.join(', ') : ''}</p>}
-        {selectedChannel && program && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
-          <button className="primary" onClick={() => watch(selectedChannel)}>{t('library:watchChannel')}</button>}
-        {program?.timerId && <p>{t('library:recordingScheduled')}</p>}
+        {program && <div className="library-nav">
+          {selectedChannel && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
+            <button className="primary" onClick={() => watch(selectedChannel)}><Icon name="play" size={16} />{t('library:watchChannel')}</button>}
+          {program.timerId ? <span>{t('library:recordingScheduled')}</span>
+            : canRecord && Date.parse(program.endIso) > Date.now() &&
+              <button className="secondary" disabled={guide.saving} onClick={() => void guide.schedule(false)}>
+                <Icon name="clock" size={16} />{t('library:recordProgram')}</button>}
+        </div>}
         <fieldset className="live-recording" disabled={guide.saving}>
-          {canRecord && program && Date.parse(program.endIso) > Date.now() && <>
-            {!program.timerId && <button className="secondary" onClick={() => void guide.schedule(false)}>{t('library:recordProgram')}</button>}
-            {program.isSeries && !program.seriesTimerId && <>
-              <Airtime guide={guide} start={program.startIso} />
-              <button className="secondary" onClick={() => void guide.schedule(true)}>{t('library:recordSeries')}</button>
-            </>}
+          {canRecord && program?.isSeries && !program.seriesTimerId && Date.parse(program.endIso) > Date.now() && <>
+            <Airtime guide={guide} start={program.startIso} />
+            <button className="secondary" onClick={() => void guide.schedule(true)}>{t('library:recordSeries')}</button>
           </>}
           {canRecord && timer && <>
             {timer.series && <Airtime guide={guide} start={timer.startIso} />}
-            {guide.fields.map(field => <label key={field.label}>{t(field.label)}
-              <input type="text" inputMode={field.min < 0 ? 'text' : 'numeric'} value={field.value} aria-invalid={!field.valid}
-                onChange={event => field.set(event.target.value)} />
-              {!field.valid && <span role="alert">{t('library:timerRange', { min: field.min })}</span>}
-            </label>)}
-            <div className="library-nav">
-              <button className="secondary" disabled={!guide.valid} onClick={() => void guide.save()}>{t('library:saveTimer')}</button>
+            {guide.fields.map(field => <TimerField key={field.label} field={field} />)}
+            <div className="library-nav live-save">
+              <button className="primary" disabled={!guide.valid} onClick={() => void guide.save()}>{t('library:saveTimer')}</button>
               <button className="secondary" onClick={() => setConfirm(true)}>
                 {t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}</button>
             </div>
-            {confirm && <Modal alert title={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} onCancel={() => setConfirm(false)}>
-              <p dir="auto">{timer.title}</p>
+            {confirm && <Modal alert className="live-confirm" title={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} onCancel={() => setConfirm(false)}>
+              <strong dir="auto">{timer.title}</strong>
               <p>{t(timer.series ? 'library:cancelSeriesNotice' : 'library:cancelOneNotice')}</p>
               <div className="library-nav">
-                <button className="secondary" onClick={() => setConfirm(false)}>{t('common:cancel')}</button>
+                <button className="secondary" onClick={() => setConfirm(false)}>{t('library:keepTimer')}</button>
                 <button className="primary" onClick={() => { setConfirm(false); void guide.cancel(); }}>{t('library:confirmCancelTimer')}</button>
               </div>
             </Modal>}
@@ -120,9 +125,9 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
         </fieldset>
       </div> : guide.isRecordings ? <>
         {guide.loading ? <p role="status">{t('library:loading')}</p> : !guide.error && (!guide.recordings.length
-          ? <EmptyState icon="film" title={t('library:noRecordings')} /> : <ul className="library-movies">
+          ? <EmptyState icon="film" title={t('library:noRecordings')} /> : <ul className="live-list">
           {guide.recordings.map(row => <li key={row.id}><button disabled={!row.canPlay} onClick={() => play(row)}>
-            <span dir="auto">{row.title}</span>
+            <Icon name="play" size={18} /><strong dir="auto">{row.title}</strong>
             <span>{[t(row.inProgress ? 'library:recordingActive' : 'library:recorded'), row.channelName,
               row.recordedAt && guide.formats.date.format(new Date(row.recordedAt))].filter(Boolean).join(' · ')}</span>
           </button></li>)}
@@ -134,10 +139,10 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       </> : guide.timersOpen ? <>
         {guide.loading ? <p role="status">{t('library:loading')}</p> : !guide.error && (!guide.timers.length
           ? <EmptyState icon="clock" title={t(guide.section === 'series' ? 'library:noSeriesTimers' : 'library:noRecordingTimers')} />
-          : <ul className="library-movies">
+          : <ul className="live-list">
           {guide.timers.map(row => <li key={String(row.series) + row.id}><button onClick={() => { setConfirm(false); guide.chooseTimer(row); }}>
-            <span dir="auto">{row.title}</span><span>{[row.series ? t('library:seriesTimer') : row.status, row.channelName,
-              row.startIso && guide.formats.date.format(new Date(row.startIso)), programTime(guide, row)].filter(Boolean).join(' · ')}</span>
+            <Icon name="clock" size={18} /><strong dir="auto">{row.title}</strong><span>{[row.series ? t('library:seriesTimer') : row.status, row.channelName,
+              row.startIso && guide.formats.date.format(new Date(row.startIso)), programTime(guide, row, true)].filter(Boolean).join(' · ')}</span>
           </button></li>)}
         </ul>)}
       </> : <>
@@ -153,8 +158,8 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
         {guide.loading && <p role="status">{t('library:loading')}</p>}
         {!guide.loading && !guide.error && !guide.channels.length && <EmptyState icon="tv" title={t('library:noLiveChannels')} />}
         {guide.channels.length > 0 && (channel
-          ? guide.byChannel.has(channel.id) ? <ul className="library-movies">{guide.byChannel.get(channel.id)?.map(row => <li key={row.id}><button onClick={() => guide.chooseProgram(row)}>
-            <span dir="auto">{row.title}</span><span>{programTime(guide, row, true)}</span></button></li>)}</ul>
+          ? guide.byChannel.has(channel.id) ? <ul className="live-list">{guide.byChannel.get(channel.id)?.map(row => <li key={row.id}><button onClick={() => guide.chooseProgram(row)}>
+            <Icon name="tv" size={18} /><strong dir="auto">{row.title}</strong><span>{programTime(guide, row, true)}</span></button></li>)}</ul>
             : !guide.loading && !guide.error && <EmptyState icon="clock" title={t('library:noGuidePrograms')} />
           : guide.section === 'grid' ? <ProgramGrid guide={guide} grid={grid} />
           : <ul className="live-stations">{guide.channels.map(item => {
@@ -178,6 +183,30 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       </>}
     </>}
   </section>;
+}
+
+function TimerField({ field }: { field: LiveGuide['fields'][number] }) {
+  const t = useMessages(), id = useId();
+  const label = t(field.label), original = field.original ?? 0;
+  const restore = t('library:restoreTimerValue', { name: label, value: original });
+  return <div className="live-field">
+    <label htmlFor={id}>{label}</label>
+    <div className="delay-stepper">
+      <button type="button" className="secondary" aria-label={t('admin:decrease', { name: label })}
+        disabled={field.valid && Number(field.value) <= field.min} onClick={() => field.stepBy(-1)}><bdi dir="ltr">−{field.step}</bdi></button>
+      <input id={id} dir="ltr" type="text" inputMode={field.min < 0 ? 'text' : 'numeric'} value={field.value}
+        aria-invalid={!field.valid} aria-describedby={field.valid ? undefined : id + '-error'}
+        onChange={event => field.set(event.target.value)} />
+      <button type="button" className="secondary" aria-label={t('admin:increase', { name: label })}
+        disabled={field.valid && Number(field.value) >= 2147483647} onClick={() => field.stepBy(1)}><bdi dir="ltr">+{field.step}</bdi></button>
+      <button type="button" className="secondary" disabled={field.value === String(original)}
+        aria-label={restore} title={restore} onClick={() => field.set(String(original))}><Icon name="reload" size={17} /></button>
+    </div>
+    {!field.valid && <span id={id + '-error'} role="alert">
+      {!field.value ? t('fields:required') : Number(field.value) < field.min ? t('fields:minimum', { value: field.min })
+        : t('library:timerRange', { min: field.min })}
+    </span>}
+  </div>;
 }
 
 function Airtime({ guide, start }: { guide: LiveGuide; start?: string }) {

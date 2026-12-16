@@ -2,7 +2,7 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import { PlaybackRecovery } from '@mediamanager/app-state/playback-recovery';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { playbackFailure } from '@mediamanager/app-state/video';
-import { channelLabel, guideSections, programTags, programTime, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
+import { channelLabel, guideSections, programTags, programTime, recordingDays, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -75,7 +75,8 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
         detail.startIso && guide.formats.date.format(new Date(detail.startIso)), programTime(guide, detail)].filter(Boolean).join(' · ')}</Text>
       {!!program?.overview && <Text className="text-ink text-lg">{program.overview}</Text>}
       {!!timer?.status && <Text className="text-ink text-lg">{timer.status}</Text>}
-      {timer?.series && <Text className="text-ink text-lg">{[t('library:seriesTimer'), timer.days?.join(', ')].filter(Boolean).join(' · ')}</Text>}
+      {timer?.series && <Text className="text-ink text-lg">{[t('library:seriesTimer'),
+        timer.days && recordingDays(timer.days, guide.locale, t('library:everyDay'))].filter(Boolean).join(' · ')}</Text>}
       {selectedChannel && program && supportsVideo && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
         <Action label={t('library:watchChannel')} primary press={() => watch(selectedChannel)} />}
       {!!program?.timerId && <Text className="text-ink text-lg">{t('library:recordingScheduled')}</Text>}
@@ -90,15 +91,13 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
         {timer.series && <Airtime guide={guide} start={timer.startIso} />}
         {guide.fields.map(field => {
           const label = t(field.label);
-          const step = (direction: 1 | -1) => field.set(String(Math.min(2147483647,
-            Math.max(field.min, (field.valid ? Number(field.value) : 0) + direction * field.step))));
           return <View key={field.label} className="gap-1">
             <View className="flex-row gap-3 items-center">
               <Text className="text-ink text-lg flex-1">{label}</Text>
               <TextInput className="text-ink text-xl bg-stage border-2 border-secondary focus:border-white rounded-lg px-4 py-2"
                 accessibilityLabel={label} value={field.value} onChangeText={field.set} keyboardType={field.min < 0 ? 'default' : 'number-pad'} />
-              <Action label={'−' + field.step} description={t('admin:decrease', { name: label })} press={() => step(-1)} />
-              <Action label={'+' + field.step} description={t('admin:increase', { name: label })} press={() => step(1)} />
+              <Action label={'−' + field.step} description={t('admin:decrease', { name: label })} press={() => field.stepBy(-1)} />
+              <Action label={'+' + field.step} description={t('admin:increase', { name: label })} press={() => field.stepBy(1)} />
             </View>
             {!field.valid && <Text accessibilityRole="alert" className="text-ink text-lg">{t('library:timerRange', { min: field.min })}</Text>}
           </View>;
@@ -110,7 +109,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
             style={{ flex: 1, backgroundColor: '#0A0A0AF5', gap: 20, justifyContent: 'center', alignItems: 'center' }}>
             <Text className="text-ink text-3xl">{timer.title}</Text>
             <Text className="text-ink text-xl">{t(timer.series ? 'library:cancelSeriesNotice' : 'library:cancelOneNotice')}</Text>
-            <ConfirmationActions label={t('library:confirmCancelTimer')} cancel={() => setConfirm(false)}
+            <ConfirmationActions label={t('library:confirmCancelTimer')} cancelLabel={t('library:keepTimer')} cancel={() => setConfirm(false)}
               confirm={() => { setConfirm(false); void guide.cancel(); }} />
           </TVFocusGuideView>
         </Modal>}
