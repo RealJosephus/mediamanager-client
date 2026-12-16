@@ -3474,6 +3474,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   const covered = await presentation();
   assert.equal(covered.tabId, open.tabId);
   assert.equal(covered.pauseMedia, false);
+  assert.equal(covered.bounds, undefined);
   await play.click();
   await page.getByRole('alertdialog').getByText('Sample.mp4', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
@@ -3507,7 +3508,10 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await read.waitFor();
   assert.equal(await page.getByRole('dialog', { name: 'Downloads' }).getByRole('button', { name: 'Return to page' }).count(), 0);
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds);
+  await page.waitForFunction(() => {
+    const last = window.operations.filter(call => call.operation === 'present').at(-1);
+    return last?.bounds && !last.occluded;
+  });
   assert.equal((await presentation()).tabId, open.tabId);
   const lifecycle = () => page.evaluate(() => window.operations.map(call => call.operation)
     .filter(name => ['begin', 'open', 'playDownload', 'stop', 'shutdown'].includes(name)));

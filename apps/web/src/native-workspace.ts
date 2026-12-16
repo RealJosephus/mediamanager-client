@@ -276,7 +276,9 @@ export async function nativeWorkspaces(host: LibraryHost) {
             }
             if (next.occluded || visible !== next.tabId) await playback?.(undefined, !next.pauseMedia && visible === next.tabId);
             visible = undefined;
-            const update = () => engine.present(next.tabId, next.bounds, next.occluded);
+            // A clipping candidate has bounds even while covered. If clipping
+            // fails, never present that geometry as a visible native surface.
+            const update = () => engine.present(next.tabId, next.occluded ? undefined : next.bounds, next.occluded);
             if (media) await media.present(next, update);
             else await update();
             if (!next.occluded && !signal.aborted) {
