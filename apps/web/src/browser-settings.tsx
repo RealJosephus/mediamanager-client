@@ -7,6 +7,7 @@ import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { Execute } from './workspace-chrome';
 import './browser-settings.css';
 import { WebsiteLanguageSettings } from './website-languages';
+import { StartupSettings } from './startup-settings';
 
 type Preferences = NonNullable<WorkspaceChrome['preferences']>;
 type Item = Preferences['sections'][number]['items'][number];
@@ -50,6 +51,7 @@ function Setting({ item, run }: { item: Item; run: Execute }) {
   const [draft, setDraft] = useState<string>();
   if ('languages' in item) return <WebsiteLanguageSettings {...item} run={run} />;
   if ('agent' in item) return <AgentEditor agent={item.agent} run={run} />;
+  if ('startup' in item) return <StartupSettings {...item} run={run} />;
   if ('choices' in item) return <div className="browser-setting">
     <span>{item.label}{item.detail && <small>{item.detail}</small>}</span>
     <ChoiceMenu label={item.label} hideLabel value={String(item.choices.findIndex(option => option.pressed))}
@@ -102,7 +104,7 @@ export function BrowserSettings({ preferences, selected, select, run, videoSetti
       </nav>
     </aside>
     <div key={active.label} className="browser-setting-page">
-      <h2>{active.label}</h2>
+      <h2 id={active.items.some(item => 'startup' in item) ? 'startup-heading' : undefined}>{active.label}</h2>
       <div className="browser-settings-list">
         {active === video ? videoSettings : active.items.map((item, index) => <Setting key={index} item={item} run={run} />)}
       </div>

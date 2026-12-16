@@ -249,5 +249,13 @@
   "standard": "표준",
   "extended": "확장",
   "preloadHint": "동일한 HTTPS 사이트만 해당합니다. 표준은 링크를 누르면, 확장은 마우스를 올려도 미리 로드합니다.",
-  "hardwareAcceleration": "가능한 경우 하드웨어 가속 사용"
+  "hardwareAcceleration": "가능한 경우 하드웨어 가속 사용",
+  "openNewTab": "새 탭 페이지 열기",
+  "specificPages": "특정 페이지 또는 여러 페이지 열기",
+  "useCurrentPages": "현재 페이지 사용",
+  "addPage": "페이지 추가",
+  "replacePages": "시작 페이지를 현재 열린 페이지로 바꿀까요?",
+  "duplicatePage": "이미 추가한 페이지입니다.",
+  "moveUp": "위로 이동",
+  "moveDown": "아래로 이동"
 }

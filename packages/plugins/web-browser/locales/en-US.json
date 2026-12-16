@@ -249,5 +249,13 @@
   "standard": "Standard",
   "extended": "Extended",
   "preloadHint": "Only links on the same HTTPS site. Standard starts on press. Extended can also start on hover.",
-  "hardwareAcceleration": "Use hardware acceleration when available"
+  "hardwareAcceleration": "Use hardware acceleration when available",
+  "openNewTab": "Open the New Tab page",
+  "specificPages": "Open a specific page or set of pages",
+  "useCurrentPages": "Use current pages",
+  "addPage": "Add a page",
+  "replacePages": "Replace your startup pages with the currently open pages?",
+  "duplicatePage": "This page is already in the list.",
+  "moveUp": "Move up",
+  "moveDown": "Move down"
 }

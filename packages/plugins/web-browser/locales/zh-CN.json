@@ -249,5 +249,13 @@
   "standard": "标准",
   "extended": "扩展",
   "preloadHint": "仅限同一 HTTPS 网站。标准模式在按下链接时预加载，扩展模式还会在鼠标悬停时预加载。",
-  "hardwareAcceleration": "可用时使用硬件加速"
+  "hardwareAcceleration": "可用时使用硬件加速",
+  "openNewTab": "打开新标签页",
+  "specificPages": "打开指定网页或一组网页",
+  "useCurrentPages": "使用当前网页",
+  "addPage": "添加网页",
+  "replacePages": "用当前打开的网页替换启动页列表？",
+  "duplicatePage": "已添加此网页。",
+  "moveUp": "上移",
+  "moveDown": "下移"
 }

@@ -249,5 +249,13 @@
   "standard": "標準",
   "extended": "擴展",
   "preloadHint": "僅限相同的 HTTPS 網站。標準模式在按下連結時預先載入，擴展模式亦會在游標停留時載入。",
-  "hardwareAcceleration": "可用時使用硬件加速"
+  "hardwareAcceleration": "可用時使用硬件加速",
+  "openNewTab": "開啟新分頁",
+  "specificPages": "開啟指定網頁或一組網頁",
+  "useCurrentPages": "使用目前網頁",
+  "addPage": "新增網頁",
+  "replacePages": "以目前開啟的網頁取代啟動網頁清單？",
+  "duplicatePage": "已新增此網頁。",
+  "moveUp": "上移",
+  "moveDown": "下移"
 }

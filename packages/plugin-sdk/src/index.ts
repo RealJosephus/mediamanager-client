@@ -1298,6 +1298,11 @@ export interface WorkspaceChrome {
     newTabBookmarks: boolean; newTabHistory: boolean;
     sections: readonly { label: string; icon: WorkspaceIconId; items: readonly (WorkspaceAction |
       { languages: WebsiteLanguages; submit: WorkspaceAction } |
+      { startup: {
+        choices: readonly WorkspaceAction[];
+        pages: readonly { url: string; edit: WorkspaceAction; remove: WorkspaceAction; up: WorkspaceAction; down: WorkspaceAction }[];
+        current: WorkspaceAction; add: WorkspaceAction; save: string; cancel: string; address: string; invalid: string; duplicate: string;
+      } } |
       { agent: { label: string; original: string; value: string; invalid: string; reset: string; cancel: string; submit: WorkspaceAction } } |
       { label: string; detail?: string; choices: readonly WorkspaceAction[] } |
       { label: string; field: { value: string; placeholder: string; submit: WorkspaceAction } })[] }[];

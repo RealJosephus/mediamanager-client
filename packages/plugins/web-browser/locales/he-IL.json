@@ -249,5 +249,13 @@
   "standard": "רגילה",
   "extended": "מורחבת",
   "preloadHint": "באותו אתר HTTPS בלבד. הרגילה מתחילה בלחיצה והמורחבת גם במעבר עכבר.",
-  "hardwareAcceleration": "שימוש בהאצת חומרה כשאפשר"
+  "hardwareAcceleration": "שימוש בהאצת חומרה כשאפשר",
+  "openNewTab": "פתיחת דף כרטיסייה חדשה",
+  "specificPages": "פתיחת דף מסוים או קבוצת דפים",
+  "useCurrentPages": "שימוש בדפים הנוכחיים",
+  "addPage": "הוספת דף",
+  "replacePages": "להחליף את דפי ההפעלה בדפים הפתוחים כעת?",
+  "duplicatePage": "הדף הזה כבר ברשימה.",
+  "moveUp": "העברה למעלה",
+  "moveDown": "העברה למטה"
 }

@@ -142,6 +142,50 @@ test('settings reuse a local tab, restore the opener and apply startup preferenc
   } finally { await next.registry.disposeAll(); }
 });
 
+test('a startup group keeps order across launches, skips internal tabs and leaves the home button separate', async () => {
+  const { transport, pages } = environment();
+  const { session, registry } = await packaged(transport);
+  const first = 'https://one.example/start', second = 'https://two.example/video';
+  const profileId = 'default';
+  const set = (key: string, value: string) => session.executeAction('preference', { profileId, key, value });
+  const update = (operation: string, page?: string, value?: string) =>
+    session.executeAction('startPages', { profileId, operation, page, value });
+  try {
+    await session.executeAction('go', { address: first });
+    await session.executeAction('panel', { name: 'new' });
+    await session.executeAction('settings');
+    await set('home', 'https://elsewhere.example/');
+    await set('startup', 'pages');
+    await update('current');
+    await assert.rejects(update('save', undefined, 'file:///local'));
+    await assert.rejects(update('save', undefined, 'https://user:pass@movie.example'));
+    await assert.rejects(update('save', undefined, first));
+    await update('save', undefined, 'https://temporary.example/');
+    await update('save', 'https://temporary.example/', second);
+    await update('up', second);
+    await update('save', undefined, 'https://unused.example/');
+    await update('remove', 'https://unused.example/');
+    await set('startup', 'restore');
+    await set('startup', 'pages');
+  } finally { await registry.disposeAll(); }
+  const reopened = await packaged(transport);
+  try {
+    const snapshot = await reopened.session.getSnapshot();
+    assert.deepEqual(snapshot.tabs.map(tab => tab.url), [second, first]);
+    assert.equal(snapshot.activeTabId, snapshot.tabs[0]!.tabId);
+    assert.ok(snapshot.tabs[1]!.sleeping);
+    assert.equal(pages.size, 1);
+    const selected = await reopened.session.executeAction('select', { tabId: snapshot.tabs[1]!.tabId });
+    assert.equal(selected.tabs[1]!.url, first);
+    const home = await reopened.session.executeAction('home');
+    assert.equal(home.tabs[1]!.url, 'https://elsewhere.example/');
+    await reopened.session.executeAction('preference', { profileId, key: 'startup', value: 'new' });
+  } finally { await reopened.registry.disposeAll(); }
+  const blank = await packaged(transport);
+  try { assert.deepEqual((await blank.session.getSnapshot()).tabs.map(tab => tab.url), ['about:blank']); }
+  finally { await blank.registry.disposeAll(); }
+});
+
 test('bookmark edits return to the page or the original filtered folder and reject invalid addresses', async () => {
   const { transport } = environment();
   const { session, registry } = await packaged(transport);

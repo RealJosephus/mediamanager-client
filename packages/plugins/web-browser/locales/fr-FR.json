@@ -249,5 +249,13 @@
   "standard": "Standard",
   "extended": "Étendu",
   "preloadHint": "Sur le même site HTTPS uniquement. Standard dès l’appui sur le lien, étendu aussi au survol.",
-  "hardwareAcceleration": "Utiliser l’accélération matérielle si disponible"
+  "hardwareAcceleration": "Utiliser l’accélération matérielle si disponible",
+  "openNewTab": "Ouvrir un nouvel onglet",
+  "specificPages": "Ouvrir une page ou un ensemble de pages",
+  "useCurrentPages": "Utiliser les pages actuelles",
+  "addPage": "Ajouter une page",
+  "replacePages": "Remplacer les pages de démarrage par les pages ouvertes ?",
+  "duplicatePage": "Cette page est déjà dans la liste.",
+  "moveUp": "Monter",
+  "moveDown": "Descendre"
 }

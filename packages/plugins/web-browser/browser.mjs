@@ -1,7 +1,7 @@
 import { workspaceMessage } from '../localize.mjs';
 import { browserMessages } from './labels.mjs';
 import { controls } from './controls.mjs';
-import { defaults, preference } from './preferences.mjs';
+import { defaults, preference, updateStartPages } from './preferences.mjs';
 import { subscriptions } from '../web-subscriptions.mjs';
 
 const id = () => crypto.randomUUID().replace(/-/g, '');
@@ -149,6 +149,7 @@ export async function openWorkspace(_values, context) {
     }
     activeProfileId = profileId;
     preferences = { ...defaults, ...stored };
+    if (preferences.startup === 'home') preferences = preference(preferences, 'startup', 'home', tr);
     keepActive = await read(profileId, 'keep-active', []);
     performance = await engine.browserPerformance?.({ energy: preferences.energy, preload: 'off' });
     nextCheck = 0;
@@ -167,18 +168,16 @@ export async function openWorkspace(_values, context) {
     closedTabs = Array.isArray(session.closedTabs) ? session.closedTabs.slice(0, 20) : [];
     tabs = (fresh ? [] : session.tabs ?? []).map(t => ({ ...t, profileId, loading: false, canGoBack: false, canGoForward: false,
       adblockPaused: false, scriptsPaused: false }));
-    activeTabId = session.activeTabId;
+    if (fresh && !openingLink && !profile.ephemeral && preferences.startup === 'pages') {
+      tabs = preferences.startPages.map(url => ({ tabId: id(), profileId, url, title: '', stack: [url], cursor: 0,
+        loading: false, canGoBack: false, canGoForward: false, adblockPaused: false, scriptsPaused: false }));
+    }
+    activeTabId = fresh ? undefined : session.activeTabId;
     if (!current()) activeTabId = tabs[0]?.tabId;
     if (!tabs.length && !openingLink) insertBlank();
     show();
     const tab = current();
-    if (fresh && !openingLink) {
-      if (preferences.startup === 'home' && preferences.home) {
-        tab.url = preferences.home;
-        tab.stack = [tab.url];
-      }
-      await save();
-    }
+    if (fresh && !openingLink) await save();
     if (tab && tab.url !== 'about:blank') {
       try { await attach(tab); await save(); }
       catch (reason) { tab.crashed = true; show('tabs'); throw reason; }
@@ -413,6 +412,14 @@ export async function openWorkspace(_values, context) {
         }
         show();
         return save();
+      }
+      case 'startPages': {
+        if (data.profileId !== activeProfileId || preferences.startup !== 'pages' ||
+            profiles.find(item => item.profileId === activeProfileId)?.ephemeral) throw workspaceMessage(tr('profileChanged'));
+        const next = updateStartPages(preferences, data, tabs, tr);
+        await write('preferences', next);
+        preferences = next;
+        break;
       }
       case 'preference': {
         if (data.profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
@@ -822,7 +829,8 @@ export async function openWorkspace(_values, context) {
         crashed: t.crashed, video: t.video })) };
     return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, closedTabs,
       preferences, languages, userAgents: engine.userAgents, settingsId: tabs.find(item => item.settings)?.tabId,
-      performance, keepActive, ephemeral: profiles.find(item => item.profileId === activeProfileId)?.ephemeral,
+      performance, keepActive, hasWebPages: tabs.some(item => item.url !== 'about:blank'),
+      ephemeral: profiles.find(item => item.profileId === activeProfileId)?.ephemeral,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
       engines: choices(), namedProfiles: engine.namedProfiles && !engine.privateWindow, privateProfiles: engine.privateProfiles,
       privateWindow: engine.privateWindow,

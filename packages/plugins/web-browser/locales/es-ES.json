@@ -249,5 +249,13 @@
   "standard": "Estándar",
   "extended": "Ampliada",
   "preloadHint": "Solo en el mismo sitio HTTPS. La estándar comienza al pulsar y la ampliada también al pasar el cursor.",
-  "hardwareAcceleration": "Usar aceleración por hardware si está disponible"
+  "hardwareAcceleration": "Usar aceleración por hardware si está disponible",
+  "openNewTab": "Abrir la página de nueva pestaña",
+  "specificPages": "Abrir una página o un conjunto de páginas",
+  "useCurrentPages": "Usar páginas actuales",
+  "addPage": "Añadir página",
+  "replacePages": "¿Sustituir las páginas de inicio por las páginas abiertas?",
+  "duplicatePage": "Esta página ya está en la lista.",
+  "moveUp": "Subir",
+  "moveDown": "Bajar"
 }

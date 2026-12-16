@@ -249,5 +249,13 @@
   "standard": "標準",
   "extended": "拡張",
   "preloadHint": "同じ HTTPS サイト内で、標準はリンクを押した時、拡張はポインターを重ねた時にも先読みします。",
-  "hardwareAcceleration": "可能な場合はハードウェア アクセラレーションを使用"
+  "hardwareAcceleration": "可能な場合はハードウェア アクセラレーションを使用",
+  "openNewTab": "新しいタブを開く",
+  "specificPages": "指定したページまたは複数のページを開く",
+  "useCurrentPages": "現在のページを使用",
+  "addPage": "ページを追加",
+  "replacePages": "起動時のページを現在開いているページに置き換えますか？",
+  "duplicatePage": "このページは追加済みです。",
+  "moveUp": "上へ移動",
+  "moveDown": "下へ移動"
 }

@@ -249,5 +249,13 @@
   "standard": "Standard",
   "extended": "Erweitert",
   "preloadHint": "Nur auf derselben HTTPS-Website. Standard beim Drücken, erweitert auch beim Zeigen auf Links.",
-  "hardwareAcceleration": "Hardwarebeschleunigung verwenden, wenn verfügbar"
+  "hardwareAcceleration": "Hardwarebeschleunigung verwenden, wenn verfügbar",
+  "openNewTab": "Seite „Neuer Tab“ öffnen",
+  "specificPages": "Eine oder mehrere bestimmte Seiten öffnen",
+  "useCurrentPages": "Aktuelle Seiten verwenden",
+  "addPage": "Seite hinzufügen",
+  "replacePages": "Startseiten durch die aktuell geöffneten Seiten ersetzen?",
+  "duplicatePage": "Diese Seite steht bereits in der Liste.",
+  "moveUp": "Nach oben",
+  "moveDown": "Nach unten"
 }
