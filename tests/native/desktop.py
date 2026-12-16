@@ -72,6 +72,14 @@ def magenta_pixel():
     return p if min(p[0], p[2]) > 150 and p[1] < 65 else None
 
 
+def visible_page_fraction():
+    # Sample inside the solid page, excluding the title bar and the address bar.
+    x, y, w, h = geometry()
+    image = ImageGrab.grab((x + 8, y + 118, x + w - 8, y + h - 8)).convert("RGB")
+    points = [image.getpixel((i, j)) for i in range(0, image.width, 8) for j in range(0, image.height, 8)]
+    return sum(min(r, b) > 150 and g < 65 for r, g, b in points) / len(points)
+
+
 def click(x_fraction=None, *, left=None, right=None, offset=36):
     x, y, w, h = geometry()
     cx = x + (left if left is not None else w - right if right else round(w * x_fraction))
@@ -320,10 +328,12 @@ window.scriptDone = GM.xmlHttpRequest({url: '/events', onprogress(event) {
             assert server.first.is_set(), "The page did not receive streaming script events"
             assert server.agents and set(server.agents) == {override}, server.agents
             assert "control" in server.scripts and "advert" not in server.scripts, server.scripts
+            wait_for("The page did not fill its viewport", lambda: visible_page_fraction() > .95)
             command("xdotool", "mousemove", str(x + w // 4), str(y + h // 2), "click", "3")
-            wait_for("Right click did not cover the child surface", lambda: not magenta_pixel())
+            wait_for("Expected a local context menu with the page still visible",
+                     lambda: .25 < visible_page_fraction() < .97)
             command("xdotool", "key", "Escape")
-            wait_for("Dismissal did not resume the same child surface", magenta_pixel)
+            wait_for("Escape did not dismiss the menu over the same page", lambda: visible_page_fraction() > .98)
             command("xdotool", "mousemove", str(x + 24), str(y + 26), "click", "1")
             wait_for("The workspace did not release the stage", lambda: not magenta_pixel())
         finally:

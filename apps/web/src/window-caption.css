@@ -1,5 +1,9 @@
 /* One native title area for the lifetime of the app, including while views load. */
 html[data-window-caption] { --caption-width: 44px; --caption-reserve: calc(3 * var(--caption-width) + 12px); }
+/* The library scrolls the document. Reserve the same clear title area as
+   the browser, whose scroll container already begins below the toolbar. */
+html[data-window-caption] body::-webkit-scrollbar-track:vertical,
+html[data-window-caption]::-webkit-scrollbar-track:vertical { margin-top: var(--mm-bar-top, 48px); }
 .window-caption, .window-caption * { -webkit-app-region: no-drag; app-region: no-drag; }
 .window-caption {
   position: fixed; top: 0; right: 0; height: var(--mm-bar-top, 48px); z-index: 98;

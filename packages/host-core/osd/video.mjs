@@ -139,6 +139,9 @@ export function mountControls(player, video, adapter, mountTransport) {
       return true;
     }
     if (section) { close(true); return true; }
+    // Key events focused inside the shadow controls never bubble out to
+    // the page's theater listener. Respect the same back stack here.
+    if (theater.active() && !fullPlayer()) { theater.set(false); return true; }
     return false;
   }
   function seek(target) {

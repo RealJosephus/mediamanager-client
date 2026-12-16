@@ -3185,7 +3185,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await button('More').click();
   const menuSheet = page.locator('.space-sheet');
   await menuSheet.getByRole('button', { name: 'Recently closed' }).click();
-  await page.locator('.recent-tabs').getByRole('button', { name: 'Settings' }).click();
+  await page.locator('.recent-tabs').getByRole('button', { name: 'Settings', exact: true }).click();
   await settings.waitFor();
   await page.keyboard.press('Control+w');
   await button('Edit address').waitFor();
@@ -3315,7 +3315,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();
   const reopen = page.locator('.browser-reopen');
   await reopen.click({ button: 'right' });
-  await page.locator('.recent-tabs').getByRole('button', { name: 'New tab' }).waitFor();
+  await page.locator('.recent-tabs').getByRole('button', { name: 'New tab', exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await reopen.click();
   await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
