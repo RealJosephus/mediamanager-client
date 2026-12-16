@@ -10,6 +10,7 @@ mod find;
 mod fullscreen;
 mod headers;
 mod menu;
+mod shortcuts;
 mod tools;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1220,6 +1221,9 @@ impl SystemWebViewBackend {
                     return Err("Web acceleration policy unavailable".into());
                 }
                 tab.auth_probe = auth_probe;
+                if tab.site_hosts.is_none() {
+                    shortcuts::attach(&tab.view, window, &tab_id)?;
+                }
                 tab.events.borrow_mut().tab_id = tab_id.clone();
                 tab.suspend(true)?;
                 tab.events.borrow_mut().requested_url = url.clone();

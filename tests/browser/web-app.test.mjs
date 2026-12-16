@@ -3145,6 +3145,15 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.keyboard.press('Escape');
   await find.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.operations.filter(call => call.operation === 'clearMatches').length), 1);
+  const childShortcut = (tabId, key) => page.evaluate(detail => {
+    window.dispatchEvent(new CustomEvent('host-web-shortcut', { detail }));
+  }, { tabId, key });
+  await childShortcut('inactive-tab', 'F12');
+  await childShortcut(open.tabId, 'F6');
+  await omnibox.waitFor();
+  assert.equal(await page.evaluate(() => window.operations.some(r => r.operation === 'pageTool')), false);
+  await page.keyboard.press('Escape');
+  await omnibox.waitFor({ state: 'detached' });
   await page.keyboard.press('F12');
   await page.waitForFunction(() => window.operations.some(call => call.operation === 'pageTool' && call.tool === 'devtools'));
   await page.keyboard.press('Control+p');

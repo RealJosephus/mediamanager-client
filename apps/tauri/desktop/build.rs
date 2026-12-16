@@ -18,6 +18,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/network_cost.m");
         println!("cargo:rerun-if-changed=src/web_engine/data.m");
         println!("cargo:rerun-if-changed=src/web_engine/menu.m");
+        println!("cargo:rerun-if-changed=src/web_engine/shortcuts.m");
         println!("cargo:rerun-if-changed=src/web_engine/filters.m");
         println!("cargo:rerun-if-changed=src/web_engine/certificates.m");
         println!("cargo:rerun-if-changed=src/web_engine/tools.m");
@@ -27,6 +28,7 @@ fn main() {
             .file("src/network_cost.m")
             .file("src/web_engine/data.m")
             .file("src/web_engine/menu.m")
+            .file("src/web_engine/shortcuts.m")
             .file("src/web_engine/filters.m")
             .file("src/web_engine/certificates.m")
             .file("src/web_engine/tools.m")

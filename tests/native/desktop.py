@@ -275,6 +275,12 @@ def exercise_workspace():
                 wait_for("Missing engine download " + name,
                          lambda: any(path.read_bytes() == content for path in downloads.rglob(name)))
                 assert len(list(downloads.rglob(name))) == 1, "Download routed to more than one tab"
+            # The last click was in the child WebKit view, not in the host toolbar.
+            command("xdotool", "key", "ctrl+t")
+            wait_for("New tab shortcut did not leave the focused web page",
+                     lambda: not magenta_pixel() and workspace_ready())
+            command("xdotool", "key", "ctrl+w")
+            wait_for("Closing the new tab did not restore its opener", magenta_pixel)
             command("xdotool", "mousemove", str(x + 40), str(y + 26), "click", "1")
             wait_for("The workspace did not release its web surface", lambda: not workspace_ready() and not magenta_pixel())
             assert "advert" in server.scripts and "control" in server.scripts

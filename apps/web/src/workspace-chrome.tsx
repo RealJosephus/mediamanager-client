@@ -443,8 +443,9 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
           document.querySelector('dialog[open]:not(.space-sheet)')) return;
       const key = event.key.toLowerCase(), mod = event.metaKey || event.ctrlKey;
       const editing = event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true]');
-      if (isBrowser && !manage && !event.altKey) {
-        const command = tools.find(item => item.id === (key === 'f12' && !mod || mod && event.shiftKey && key === 'i' ? 'devtools'
+      const inspector = key === 'i' && event.metaKey && event.altKey && !event.shiftKey;
+      if (isBrowser && !manage && (!event.altKey || inspector)) {
+        const command = tools.find(item => item.id === (key === 'f12' && !mod || inspector || mod && event.shiftKey && key === 'i' ? 'devtools'
           : mod && !event.shiftKey && key === 'p' ? 'print' : mod && event.shiftKey && key === 's' ? 'screenshot' : ''));
         if (command) { event.preventDefault(); void action(command); return; }
         if (chrome.find && !chrome.findBar?.open && (key === 'f3' && !mod || mod && key === 'g')) {
@@ -503,8 +504,19 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
         if (key === 'arrowright' && forward && !forward.disabled) { event.preventDefault(); void run(forward); }
       }
     };
+    // The document in a native child view cannot bubble key events into this window.
+    // Drop shortcuts queued before a tab switch or while a panel covers the child.
+    const shortcut = (event: Event) => {
+      const { tabId, key, ctrlKey, shiftKey } = (event as CustomEvent).detail;
+      if (!isBrowser || !page || tabId !== page.tabId || internal || manage || overlay || document.querySelector('dialog[open]')) return;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, shiftKey, cancelable: true }));
+    };
     window.addEventListener('keydown', keys);
-    return () => window.removeEventListener('keydown', keys);
+    window.addEventListener('host-web-shortcut', shortcut);
+    return () => {
+      window.removeEventListener('keydown', keys);
+      window.removeEventListener('host-web-shortcut', shortcut);
+    };
   });
   useBackAction('drawer', !suspended && overlay === undefined && chrome.findBar?.open ? () => { void run(chrome.findBar!.close); } : undefined);
   const editor = ui.primary?.fields[0] && <AddressEditor key={ui.primary.key} chrome={chrome} snapshot={snapshot}
