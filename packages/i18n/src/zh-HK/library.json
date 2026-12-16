@@ -54,6 +54,8 @@
   "disableSourceHint": "這將停止播放，並從本裝置移除以下帳戶。",
   "disableDiscoveryTitle": "停用 {name}？",
   "disableDiscoveryHint": "「探索」將不再顯示此目錄，並清除此裝置上的相關設定和快取。",
+  "restoreDefaults": "還原預設值",
+  "discoveryKeySaved": "密鑰留空時會沿用已儲存的密鑰。更改 API 網址後請重新輸入。",
   "disableSourceConfirm": "停止並斷開連接",
   "disableSourceFailed": "無法停止播放。插件仍處於啓用狀態。",
   "managePlugins": "插件",

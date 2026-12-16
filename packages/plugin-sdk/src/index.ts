@@ -772,6 +772,8 @@ export interface SourceRealtimeConnection {
 export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Public settings for an anonymous discovery catalog, keyed by its input schema. */
   readonly discoverySettings?: SourcePluginFieldValues;
+  /** Only the provider can reuse its saved API key, and only at the same endpoint. */
+  reconfigureDiscovery?(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<SourceSession>;
   /** Exposed only when this connection is configured to read comment sidecars. */
   readDanmakuSidecar?(itemId: string, signal?: AbortSignal): Promise<string>;
   readonly serverId: string;

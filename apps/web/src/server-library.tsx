@@ -597,7 +597,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setCatalogOptions({ plugin, slot: target ?? slots.find(slot => slot.pluginId === plugin.id) });
   }
 
-  function openCatalog(pluginId: string, settings?: { values: ConnectSlotRequest['values']; slotId?: string }) {
+  function openCatalog(pluginId: string, settings?: { values: ConnectSlotRequest['values']; slotId?: string; reset?: boolean }) {
     void run(async active => {
       const catalog = await active.call('openDiscoveryCatalog', pluginId, settings);
       if (!settings || !connected) {
@@ -1684,8 +1684,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </div>
     </Modal>}
     {!covered && catalogOptions && <CatalogSettings plugin={catalogOptions.plugin} slotId={catalogOptions.slot?.slotId} locale={locale} busy={busy}
-      error={error && t(error)} close={() => { if (!busy) { setCatalogOptions(undefined); setError(undefined); } }}
-      save={values => openCatalog(catalogOptions.plugin.id, { values, slotId: catalogOptions.slot?.slotId })} />}
+      error={error && t(error)} clearError={() => setError(undefined)}
+      close={() => { if (!busy) { setCatalogOptions(undefined); setError(undefined); } }}
+      save={(values, reset) => openCatalog(catalogOptions.plugin.id, { values, reset, slotId: catalogOptions.slot?.slotId })} />}
     {busy && !detail && !connecting && !catalogOptions && <p className="catalog-pending" role="status">{t('library:loading')}</p>}
     {error && !detail && !sourcesOpen && !connecting && <p role="alert" className="error">{t(error)}</p>}
   </section>);

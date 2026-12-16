@@ -54,6 +54,8 @@
   "disableSourceHint": "Se detendrá la reproducción y se quitarán de este dispositivo las cuentas indicadas.",
   "disableDiscoveryTitle": "¿Desactivar {name}?",
   "disableDiscoveryHint": "Se ocultará este catálogo y se borrarán sus ajustes y su caché de este dispositivo.",
+  "restoreDefaults": "Restablecer",
+  "discoveryKeySaved": "Deja el campo en blanco para conservar la clave guardada. Si cambias la dirección de la API, vuelve a introducir la clave.",
   "disableSourceConfirm": "Detener y desconectar",
   "disableSourceFailed": "No se pudo detener la reproducción. El complemento sigue activo.",
   "managePlugins": "Complementos",

@@ -54,6 +54,8 @@
   "disableSourceHint": "La lecture s’arrêtera et les comptes ci-dessous seront retirés de cet appareil.",
   "disableDiscoveryTitle": "Désactiver {name} ?",
   "disableDiscoveryHint": "Ce catalogue sera masqué et ses paramètres et son cache seront supprimés de cet appareil.",
+  "restoreDefaults": "Réglages par défaut",
+  "discoveryKeySaved": "Laissez le champ vide pour conserver la clé enregistrée. Si vous modifiez l’adresse de l’API, saisissez à nouveau la clé.",
   "disableSourceConfirm": "Arrêter et déconnecter",
   "disableSourceFailed": "Impossible d’arrêter la lecture. L’extension reste activée.",
   "managePlugins": "Extensions",

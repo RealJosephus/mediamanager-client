@@ -54,6 +54,8 @@
   "disableSourceHint": "ההפעלה תיעצר והחשבונות הבאים יוסרו מהמכשיר.",
   "disableDiscoveryTitle": "להשבית את {name}?",
   "disableDiscoveryHint": "הקטלוג יוסתר וההגדרות והמטמון שלו יימחקו מהמכשיר הזה.",
+  "restoreDefaults": "שחזור ברירות המחדל",
+  "discoveryKeySaved": "כדי להמשיך להשתמש במפתח השמור, יש להשאיר את שדה המפתח ריק. לאחר שינוי כתובת ה־API יש להזין את המפתח מחדש.",
   "disableSourceConfirm": "עצירה וניתוק",
   "disableSourceFailed": "עצירת ההפעלה נכשלה. התוסף עדיין פעיל.",
   "managePlugins": "תוספים",

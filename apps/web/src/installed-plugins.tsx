@@ -19,12 +19,16 @@ function catalogTitle(plugin: Plugin, locale: string) {
   return schemaText(plugin.uiSchema, section?.titleKey, section?.title || plugin.name, locale);
 }
 
-export function CatalogSettings({ plugin, slotId, locale, busy, error, close, save }: {
-  plugin: Plugin; slotId?: string; locale: string; busy: boolean; error?: string; close(): void;
-  save(values: SourcePluginFieldValues): void;
+export function CatalogSettings({ plugin, slotId, locale, busy, error, clearError, close, save }: {
+  plugin: Plugin; slotId?: string; locale: string; busy: boolean; error?: string; clearError(): void; close(): void;
+  save(values: SourcePluginFieldValues, reset: boolean): void;
 }) {
   const t = useMessages(), schema = plugin.uiSchema;
   const [values, change] = useState<PluginFieldValues>(() => restoreSchemaValues(schema, slotId && plugin.discoverySettings?.[slotId]));
+  const [reset, setReset] = useState(false);
+  const defaults = restoreSchemaValues(schema, undefined);
+  const savedKey = !reset && slotId && plugin.discoverySlotsWithKey?.includes(slotId);
+  const canReset = savedKey || Object.keys(defaults).some(id => values[id] !== defaults[id]);
   const [issue, report] = useState<string>();
   const title = catalogTitle(plugin, locale);
   return <Modal title={title} hideTitle className="mm-connect-wizard" dismissOnBackdrop onCancel={close}>
@@ -37,12 +41,18 @@ export function CatalogSettings({ plugin, slotId, locale, busy, error, close, sa
         event.preventDefault();
         const message = schemaError(schema, values);
         if (message) { report(message); return; }
-        save(pluginInputValues(schema, values));
+        save(pluginInputValues(schema, values), reset);
       }}>
+        {savedKey && <p className="mm-settings-note">{t('library:discoveryKeySaved')}</p>}
         {schema && <PluginFields schema={schema} scope={plugin.id} locale={locale} busy={busy} values={values}
-          change={(id, value) => { report(undefined); change(prev => ({ ...prev, [id]: value })); }} />}
+          change={(id, value) => { report(undefined); clearError(); change(prev => ({ ...prev, [id]: value })); }} />}
         {(issue || error) && <p role="alert" className="login-error">{issue || error}</p>}
-        <div className="login-actions"><button type="submit" className="primary" disabled={busy}>{t('common:apply')}</button></div>
+        <div className="login-actions">
+          <button type="button" className="secondary" disabled={busy || !canReset} onClick={() => {
+            setReset(true); change(defaults); report(undefined); clearError();
+          }}>{t('library:restoreDefaults')}</button>
+          <button type="submit" className="primary" disabled={busy}>{t('common:apply')}</button>
+        </div>
       </form>
     </div>
   </Modal>;

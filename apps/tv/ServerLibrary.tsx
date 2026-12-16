@@ -128,6 +128,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [overview, setOverview] = useState<ConnectionOverview>();
   const [revision, setRevision] = useState(0);
   const [renewing, setRenewing] = useState<ProfileRenewal>();
+  const [resetDiscovery, setResetDiscovery] = useState(false);
   const [location, navigate] = useState<HomeLocation>({ path: [] });
   const [legacy, setLegacy] = useState(false);
   const [targetCard, setTargetCard] = useState<CatalogCard>();
@@ -721,7 +722,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const request = { pluginId: login.id, deviceId: device.current, values: inputs, reauthenticateSlotId: renewing?.slotId,
       serverName: renewing ? undefined : alias.trim() || undefined };
     void run(async () => {
-      const connected = login.directDiscovery ? await hub.openDiscoveryCatalog(login.id, { values: inputs, slotId: renewing?.slotId })
+      const connected = login.directDiscovery ? await hub.openDiscoveryCatalog(login.id, { values: inputs, slotId: renewing?.slotId, reset: resetDiscovery })
         : withCode ? await deviceSignIn.connect(hub, request) : await hub.connectSlot(request);
       if (!connected) return;
       if (connected.playable && (!renewing || renewing.selectAfterSignIn)) await hub.selectSlot(connected.slotId);
@@ -735,6 +736,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     });
   };
   const startLogin = (plugin: RegisteredSourcePluginInfo, target?: ProfileRenewal) => {
+    setResetDiscovery(false);
     setAlias(''); setEditingAlias(undefined);
     setRenewing(target); setError('');
     setValues({ ...restoreSchemaValues(plugin.uiSchema, target && plugin.discoverySettings?.[target.slotId]), ...target?.address && { address: target.address },
@@ -954,6 +956,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       <Text className="text-secondary text-lg">{t('library:deviceSignInPending')}</Text>
       <Action label={t('common:cancel')} preferred press={deviceSignIn.cancel} />
     </View> : hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
+      {!resetDiscovery && renewing && login.discoverySlotsWithKey?.includes(renewing.slotId) &&
+        <Text className="text-secondary text-lg">{t('library:discoveryKeySaved')}</Text>}
       {login.uiSchema && <PluginFields key={login.id} scope={JSON.stringify([login.id, device.current])} schema={login.uiSchema} locale={locales.uiLocale}
         values={values} busy={busy} change={(id, value) => setValues(prev => ({ ...prev, [id]: value }))}
         inputRef={(id, input) => { if (input) credentials.current.set(id, input); else credentials.current.delete(id); }}
@@ -967,6 +971,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       <View className="flex-row gap-2">
         {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && login.capabilities.includes('deviceSignIn') && <Action primary label={t('library:deviceSignIn')} disabled={busy} press={() => signIn(true)} />}
         <Action label={t(login.directDiscovery ? 'common:apply' : renewing ? 'home:reconnect' : 'library:signIn')} disabled={busy} press={() => signIn()} />
+        {login.directDiscovery && <Action label={t('library:restoreDefaults')} disabled={busy} press={() => {
+          setResetDiscovery(true); setValues(restoreSchemaValues(login.uiSchema, undefined)); setError('');
+        }} />}
       </View>
     </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={{ gap: 14, padding: 3 }}>
       <View className="flex-row flex-wrap gap-3 pb-1">

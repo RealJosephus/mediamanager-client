@@ -386,6 +386,15 @@ async function openSource(values, context, restoring) {
     accountKind: /** @type {const} */ ('anonymous'),
     serverName: 'TMDB',
     discoverySettings: { baseUrl: baseUrl ?? '', locale: override, ttlSeconds: ttlMs / 1000 },
+    ...apiToken && {
+      /** @param {Parameters<typeof connectSource>[0]} next @param {Parameters<typeof connectSource>[1]} target
+       * @returns {Promise<import('../../plugin-sdk/src/index.ts').SourceSession>} */
+      reconfigureDiscovery(next, target) {
+        const address = normalizeApiBase(String(next.baseUrl ?? '').trim() || DEFAULT_API_BASE);
+        const keep = !String(next.apiToken ?? '').trim() && address === normalizeApiBase(baseUrl ?? DEFAULT_API_BASE);
+        return openSource(keep ? { ...next, apiToken } : next, target, false);
+      },
+    },
     address: normalizeApiBase(baseUrl ?? DEFAULT_API_BASE),
     playable: false,
     /** @param {string} search @param {number} [offset] @param {boolean} [_resume] @param {string} [language] @param {DiscoveryOrder} [order] */

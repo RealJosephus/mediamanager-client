@@ -54,6 +54,8 @@
   "disableSourceHint": "这将停止播放，并从本设备移除以下账号。",
   "disableDiscoveryTitle": "禁用 {name}？",
   "disableDiscoveryHint": "「发现」将不再显示此目录，同时清除它在本机的设置和缓存。",
+  "restoreDefaults": "恢复默认",
+  "discoveryKeySaved": "密钥留空时沿用已保存的密钥。更换 API 地址后请重新填写。",
   "disableSourceConfirm": "停止并断开连接",
   "disableSourceFailed": "无法停止播放。插件仍处于启用状态。",
   "managePlugins": "插件",

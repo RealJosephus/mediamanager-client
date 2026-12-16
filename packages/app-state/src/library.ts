@@ -63,6 +63,7 @@ export interface RegisteredSourcePluginInfo {
   directDiscovery?: boolean;
   onDemand?: boolean;
   discoverySettings?: Record<string, SourcePluginFieldValues>;
+  discoverySlotsWithKey?: string[];
   playable: boolean;
   capabilities: readonly SourceDomainCapability[];
   sourceMark?: string;
@@ -78,6 +79,7 @@ export interface ConnectSlotRequest {
   serverName?: string;
   detectedName?: string;
   reauthenticateSlotId?: string;
+  reuseDiscoveryKey?: boolean;
 }
 
 export interface DeviceSignInChallenge {
@@ -497,7 +499,8 @@ export function createLibraryHub(
         version: plugin.manifest.version,
         defaultEnabled: plugin.manifest.defaultEnabled !== false,
         enabled: enabledPlugins.has(id),
-        ...directDiscovery && { directDiscovery, discoverySettings, onDemand: !enabledPlugins.has(id) && !disabledPlugins.has(id) },
+        ...directDiscovery && { directDiscovery, discoverySettings, onDemand: !enabledPlugins.has(id) && !disabledPlugins.has(id),
+          discoverySlotsWithKey: Object.keys(discoverySettings ?? {}).filter(slotId => runtimes.get(slotId)?.session.reconfigureDiscovery) },
         playable: caps.includes('playback'),
         capabilities: caps,
         sourceMark: plugin.manifest.sourceMark,
@@ -1208,7 +1211,7 @@ export function createLibraryHub(
       return pluginInfos();
     },
 
-    async openDiscoveryCatalog(pluginId: string, settings?: { values: SourcePluginFieldValues; slotId?: string }): Promise<ConnectionSlot> {
+    async openDiscoveryCatalog(pluginId: string, settings?: { values: SourcePluginFieldValues; slotId?: string; reset?: boolean }): Promise<ConnectionSlot> {
       const provider = pluginInfos().find(item => item.id === pluginId && item.directDiscovery);
       if (!provider || !(provider.enabled || provider.onDemand)) throw new Error('forbidden');
       const previous = (await hub.connectionOverview()).slots.find(slot => slot.pluginId === pluginId
@@ -1217,7 +1220,8 @@ export function createLibraryHub(
       if (settings?.slotId && !previous) throw new Error('unavailable');
       if (provider.onDemand) await hub.setPluginEnabled(pluginId, true);
       const values = pluginInputValues(provider.uiSchema, settings?.values ?? defaultValuesForSchema(provider.uiSchema));
-      return hub.connectSlot({ pluginId, deviceId: previous?.deviceId ?? newLibraryId(), values, reauthenticateSlotId: previous?.slotId });
+      return hub.connectSlot({ pluginId, deviceId: previous?.deviceId ?? newLibraryId(), values,
+        reauthenticateSlotId: previous?.slotId, reuseDiscoveryKey: !settings?.reset });
     },
 
     async connectSlot(input: ConnectSlotRequest): Promise<ConnectionSlot> {
@@ -1228,7 +1232,10 @@ export function createLibraryHub(
       const slotId = createId();
       const context = await beginAuthentication(plugin, slotId, input);
       try {
-        const session = await plugin.connect(input.values, context);
+        const prior = input.reuseDiscoveryKey && input.reauthenticateSlotId ? runtimes.get(input.reauthenticateSlotId) : undefined;
+        const session = prior?.slot.pluginId === input.pluginId && prior.session.accountKind === 'anonymous' && prior.session.reconfigureDiscovery
+          ? await prior.session.reconfigureDiscovery(input.values, context)
+          : await plugin.connect(input.values, context);
         return await registerConnection(plugin, input, slotId, session, context.signal);
       }
       catch (error) {

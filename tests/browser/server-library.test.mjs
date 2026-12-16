@@ -2689,7 +2689,7 @@ test('a standalone discovery source has a searchable home, real details and seas
 
 test('one personal account can combine a discovery catalog or browse it in isolation across reloads', async t => {
   const player = await listen(t, await createPlayerServer());
-  const user = 'a'.repeat(32), reads = [];
+  const user = 'a'.repeat(32), reads = [], catalogChecks = [];
   const discovery = { id: 88, title: 'The lagoon', release_date: '2021-01-02', overview: 'A marine expedition.' };
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -2700,6 +2700,7 @@ test('one personal account can combine a discovery catalog or browse it in isola
     const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (url.pathname === '/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
     if (url.pathname === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava' }, AccessToken: 'account' });
+    if (url.pathname.endsWith('/discover/movie')) catalogChecks.push([url.pathname, req.headers.authorization]);
     if (url.pathname === '/metadata/discover/movie' || url.pathname === '/metadata/movie/popular')
       return json({ total_pages: 1, results: [discovery] });
     if (url.pathname === '/metadata/trending/all/day' || url.pathname === '/metadata/tv/popular')
@@ -2727,6 +2728,27 @@ test('one personal account can combine a discovery catalog or browse it in isola
   await options.getByLabel(/TMDB API key/).fill('catalog-key');
   await options.getByLabel('API base URL (optional)').fill(api + '/metadata');
   await options.getByRole('button', { name: 'Apply' }).click();
+  await librarySettings(page, 2).click();
+  await button('TMDB · Settings').click();
+  const address = options.getByLabel('API base URL (optional)');
+  assert.equal(await options.getByLabel(/TMDB API key/).inputValue(), '');
+  assert.equal(await address.inputValue(), api + '/metadata');
+  await address.fill(api + '/other');
+  await options.getByRole('button', { name: 'Apply' }).click();
+  await options.getByRole('alert').waitFor();
+  await address.fill(api + '/metadata/');
+  await options.getByRole('spinbutton').fill('7200');
+  await options.getByRole('button', { name: 'Apply' }).click();
+  await options.waitFor({ state: 'hidden' });
+  assert.deepEqual(catalogChecks, Array(2).fill(['/metadata/discover/movie', 'Bearer catalog-key']));
+  await librarySettings(page, 2).click();
+  await button('TMDB · Settings').click();
+  assert.equal(await options.getByRole('spinbutton').inputValue(), '7200');
+  await options.getByRole('button', { name: 'Restore defaults' }).click();
+  assert.equal(await address.inputValue(), '');
+  assert.equal(await options.getByRole('spinbutton').inputValue(), '3600');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   await button('Library').click();
   await button('All movies').click();
   await cards.filter({ hasText: discovery.title }).waitFor();
