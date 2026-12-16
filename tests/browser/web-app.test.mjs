@@ -3528,7 +3528,8 @@ test('a private window uses the app palette without loading the account library'
   const page = await browser.newPage({ locale: 'en-US' });
   await page.addInitScript(() => {
     window.appTheme = 'light';
-    window.__TAURI_INTERNALS__ = { invoke: async (method, { request } = {}) => {
+    window.__TAURI_INTERNALS__ = { invoke: async (method, { request, action } = {}) => {
+      if (method === 'window_caption') return action === 'attach' ? { platform: 'windows', maximized: false } : false;
       if (method === 'playback_status') return { title: null, paused: true, ended: false, time: 0, duration: 0 };
       if (method === 'library_storage') {
         if (request.operation === 'readPreference') return request.name === 'settings_theme' ? window.appTheme : null;
@@ -3544,15 +3545,32 @@ test('a private window uses the app palette without loading the account library'
   await page.locator('.workspace .private-notice').waitFor();
   assert.equal(await page.locator('.native-library').count(), 0);
   assert.equal(await page.locator('button.space-home-scope').count(), 0);
-  await page.evaluate(() => {
-    document.documentElement.dataset.windowCaption = 'windows';
-    window.dispatchEvent(new Event('caption-change'));
-  });
-  await page.setViewportSize({ width: 320, height: 455 });
+  await page.locator('.window-caption').waitFor();
   const strip = page.locator('.browser-tab-bar');
-  await strip.locator('[data-symbol=tabs]').waitFor();
-  await strip.locator('.space-home-scope svg').waitFor();
-  assert.ok(await strip.evaluate(bar => bar.scrollWidth <= bar.clientWidth));
+  for (const width of [320, 459, 460, 639, 640, 1024]) {
+    await page.setViewportSize({ width, height: 455 });
+    await strip.locator('[data-symbol=tabs]').waitFor();
+    if (width < 640) await strip.locator('.space-home-scope svg').waitFor();
+    const overlaps = await strip.evaluate(bar => {
+      const root = document.documentElement, original = [root.dir, root.dataset.windowCaption];
+      const errors = [];
+      try {
+        for (const platform of ['macos', 'windows', 'linux']) for (const dir of ['ltr', 'rtl']) {
+          root.dataset.windowCaption = platform;
+          root.dir = dir;
+          const caption = document.querySelector('.window-caption').getBoundingClientRect();
+          for (const child of bar.children) {
+            const box = child.getBoundingClientRect();
+            if (box.width && Math.min(caption.right, box.right) > Math.max(caption.left, box.left) + .5)
+              errors.push([platform, dir, child.className]);
+          }
+          if (bar.scrollWidth > bar.clientWidth) errors.push([platform, dir, 'overflow']);
+        }
+      } finally { [root.dir, root.dataset.windowCaption] = original; }
+      return errors;
+    });
+    assert.deepEqual(overlaps, [], 'Private tab bar at ' + width + 'px: ' + JSON.stringify(overlaps));
+  }
   const expectTheme = theme => page.waitForFunction(value =>
     getComputedStyle(document.querySelector('.workspace')).colorScheme === value, theme);
   await expectTheme('light');

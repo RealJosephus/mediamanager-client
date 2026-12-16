@@ -106,18 +106,19 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
 @media (max-width: 1100px) {
   html[data-window-caption] .workspace .browser-tab-bar .browser-profile .space-action span { display: none; }
 }
-@media (max-width: 799px) {
+@media (width < 800px) {
   html[data-window-caption] .workspace .browser-tab-bar .space-home--capsule { width: 130px; }
   html[data-window-caption] .workspace .browser-tab-bar .browser-tab-end { padding-inline-start: 22px; }
 }
-@media (max-width: 639px) {
-  html[data-window-caption] .workspace .browser-tab-bar { padding-inline-start: 6px; gap: 2px; }
+@media (width < 640px) {
+  /* The caption stays on its platform edge when the page direction changes. */
+  html[data-window-caption] .workspace .browser-tab-bar { padding-left: 6px; gap: 2px; }
   html[data-window-caption] .workspace .browser-tab-bar .space-home--capsule { width: 74px; }
   html[data-window-caption] .workspace .browser-tab-bar .space-home-scope { padding-inline: 5px; }
   html[data-window-caption] .workspace .browser-tab-bar :is(.space-home-scope bdi,.browser-profile,.browser-reopen,.browser-private) { display: none; }
   html[data-window-caption] .workspace .browser-tab-bar span.space-home-scope .icon { display: block; }
 }
-@media (max-width: 459px) {
+@media (width < 460px) {
   html[data-window-caption] .workspace .browser-tab-bar .browser-tabs { display: none; }
   html[data-window-caption] .workspace .browser-tab-bar .browser-tab-end { padding-inline-start: 0; gap: 0; }
   html[data-window-caption] .workspace .browser-tab-bar .browser-tab-end button,

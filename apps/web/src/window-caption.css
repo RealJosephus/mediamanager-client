@@ -36,7 +36,7 @@ html[data-window-caption=macos] #root :is(.workspace .browser-tab-bar, .workspac
   .native-library .mm-topbar, .native-stage[data-empty] .mm-topbar, .native-stage:not([data-immersive]) > .player-strip) {
   padding-left: var(--caption-reserve); padding-right: var(--shell-inset, 12px);
 }
-@media (max-width: 639px) {
+@media (width < 640px) {
   html[data-window-caption] { --caption-width: 34px; }
   html[data-window-caption] .mm-topbar .mm-pill-btn span { display: none; }
   html[data-window-caption] .mm-topbar .mm-brand-capsule { max-width: calc(100vw - var(--caption-reserve) - 100px); }

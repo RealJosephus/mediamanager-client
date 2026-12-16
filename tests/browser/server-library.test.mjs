@@ -2906,7 +2906,7 @@ test('changes the server for a merged series before selecting an episode', async
     await login.getByRole('button', { name: index ? 'Add source' : 'Sign in', exact: true }).click();
   }
   const label = name => 'MediaManager (' + new URL(api).host + ') · ' + name;
-  await login.waitFor({ state: 'hidden' });
+  await librarySettings(page, accounts.length).waitFor();
   await page.getByRole('dialog', { name: 'Sources', exact: true }).waitFor({ state: 'hidden' });
   await button('Switch source or view').click();
   await button('Reorder sources').click();
