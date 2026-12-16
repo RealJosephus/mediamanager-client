@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import {
   applyLocaleEnvironment, createMediaCollator, formatDateShort, formatNumber, formatWallClockTime,
   i18n, message, resolveCjkGlyphVariant, resolveFormatLocale, resolveMetadataLocale, resolveUiLocale,
-  preferredTracks, textDirection, type HourCyclePreference, type TrackPreferences,
+  preferredTracks, systemLocale, textDirection, type HourCyclePreference, type TrackPreferences,
 } from './index.ts';
 
 function useInterfaceLanguage() {
@@ -34,8 +34,10 @@ export interface LocalePreferenceInputs extends TrackPreferences {
 }
 
 const observers = new Set<() => void>();
-let device = { formatLocale: resolveFormatLocale(), hourCycle: 'auto' as HourCyclePreference,
-  collator: createMediaCollator(), cjk: resolveCjkGlyphVariant() };
+// Local media and private browser windows can render before the preference store opens.
+const initialLocale = systemLocale();
+let device = { formatLocale: initialLocale, hourCycle: 'auto' as HourCyclePreference,
+  collator: createMediaCollator(undefined, initialLocale), cjk: resolveCjkGlyphVariant(undefined, undefined, initialLocale) };
 function observeDevice(update: () => void) {
   observers.add(update);
   return () => { observers.delete(update); };
