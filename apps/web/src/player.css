@@ -482,6 +482,7 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 @media (min-width: 640px) { .reader-surface { --side: 40px; --block: 32px; } }
 @media (min-width: 1024px) { .reader-surface { --side: 64px; --block: 48px; } }
 .reader-surface:focus-visible { outline: 2px solid var(--mm-focus-ring); outline-offset: -2px; }
+:where(html:not([data-gamepad])) .book-reader.expanded:not([data-input=tab]) .reader-surface:focus { outline: none; }
 .reader-comic { background: #000; }
 .reader-surface foliate-view { display: block; width: 100%; height: 100%; }
 .reader-leaf { display: flex; flex: none; align-items: safe center; justify-content: safe center; height: 100%; }

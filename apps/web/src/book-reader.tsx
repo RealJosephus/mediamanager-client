@@ -80,8 +80,8 @@ export default function BookReader({ book, source, release, back }: {
   const [page, setPage] = useState(book.format === 'epub' ? 0 : book.position ?? 0);
   const [fraction, setFraction] = useState(book.format === 'epub' ? book.position ?? 0 : 0);
   const [width, setWidth] = useState(0), [zoom, setZoom] = useState(100);
-  const tap = useRef<(x: number) => void>(() => {});
-  const pointer = useRef<{ x: number; y: number } | undefined>(undefined);
+  const tap = useRef<(x: number, wasInactive: boolean) => void>(() => {});
+  const pointer = useRef<{ x: number; y: number; inactive: boolean } | undefined>(undefined);
   const mounted = useRef(false);
   const acceptedPage = useRef<number | undefined>(undefined), keyboard = useRef<(event: KeyboardEvent) => void>(() => {});
   const closeReader = useRef<(() => Promise<void>) | undefined>(undefined);
@@ -93,7 +93,7 @@ export default function BookReader({ book, source, release, back }: {
   const [height, setHeight] = useState(0);
   const [viewport, setViewport] = useState(() => [innerWidth, innerHeight] as const);
   const { stage, expanded, explicit, inactive, toggle, wake, hide } = useReaderDisplay(
-    reader && !busy && !prompt && !error && !progress.confirm && !contents && !settings ? book.id : null, surface);
+    reader && !prompt && !error && !progress.confirm && !contents && !settings ? book.id : null, surface);
   useWindowAppearance(expanded ? theme : undefined, inactive);
   const total = reader?.mode === 'epub' ? undefined : reader?.book.count;
   const paired = spreadsEnabled(pageMode.value, viewport[0], viewport[1], width);
@@ -173,7 +173,7 @@ export default function BookReader({ book, source, release, back }: {
           const epub = await openEpub(book, host, signal, fraction => {
             setFraction(fraction);
             accept({ fraction }, initialized);
-          }, event => keyboard.current(event), { paper: theme, cjk, wake, tap: x => tap.current(x) });
+          }, event => keyboard.current(event), { paper: theme, cjk, wake, tap: (x, hidden) => tap.current(x, hidden) });
           activeReader = { mode: 'epub', book: epub };
         } else if (book.format === 'pdf') {
           const { openPdf } = await import('./pdf-reader');
@@ -277,15 +277,19 @@ export default function BookReader({ book, source, release, back }: {
     if (reader.mode === 'epub') showSection(forward ? reader.book.view.next() : reader.book.view.prev());
     else setPage((forward ? spread.next : spread.previous)!);
   }
-  tap.current = x => {
+  // The shared overlay wakes on click before React handles the tap. Use the
+  // visibility at pointer-down so the first center tap can reveal the toolbar.
+  tap.current = (x, wasInactive) => {
     const rect = surface.current?.getBoundingClientRect();
     if (!rect || !rect.width) return;
     const action = pageTap((x - rect.left) / rect.width, direction);
     if (action === undefined) {
-      if (expanded && !inactive) hide();
+      if (expanded && !wasInactive) hide();
       else wake();
+    } else {
+      if (expanded && wasInactive) hide();
+      navigate(action, true);
     }
-    else navigate(action, true);
   };
   keyboard.current = event => {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
@@ -324,7 +328,7 @@ export default function BookReader({ book, source, release, back }: {
   return <article ref={stage} className={'book-reader' + (expanded ? ' expanded' : '') + (inactive ? ' inactive' : '')}
     data-paper={theme} data-theme={expanded ? theme : 'dark'} style={{ '--paper': paper, '--paper-ink': ink } as CSSProperties}
     aria-busy={busy} onPointerDownCapture={event => { event.currentTarget.dataset.input = 'pointer'; }}
-    onKeyDownCapture={event => { event.currentTarget.dataset.input = 'keyboard'; }}
+    onKeyDownCapture={event => { event.currentTarget.dataset.input = event.key === 'Tab' ? 'tab' : 'keyboard'; }}
     onKeyDown={event => keyboard.current(event.nativeEvent)}>
     <header className="library-heading">
       <button className="secondary" disabled={exiting} aria-label={closeLabel} title={closeLabel} onClick={() => void exit()}>
@@ -343,13 +347,13 @@ export default function BookReader({ book, source, release, back }: {
     </header>
     <div className={'reader-surface reader-' + (reader?.mode ?? book.format) + (paired ? ' paired' : '')} ref={surface}
       dir={direction} tabIndex={0} aria-label={t('library:readerContent')}
-      onPointerDown={e => { pointer.current = e.isPrimary && !e.button ? { x: e.clientX, y: e.clientY } : undefined; }}
+      onPointerDown={e => { pointer.current = e.isPrimary && !e.button ? { x: e.clientX, y: e.clientY, inactive } : undefined; }}
       onPointerCancel={() => { pointer.current = undefined; }}
       onClick={event => {
         const down = pointer.current;
         pointer.current = undefined;
         if (down && !event.defaultPrevented && window.getSelection()?.isCollapsed &&
-            Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 8) tap.current(event.clientX);
+            Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 8) tap.current(event.clientX, down.inactive);
       }} />
     {reader && <div className="reader-controls">
       <div className="reader-paging" dir={direction}>

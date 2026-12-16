@@ -344,7 +344,7 @@ test('local books use the same six decoders and restore a file position after a 
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ locale: 'en-US', hasTouch: true, viewport: { width: 390, height: 844 } });
   page.on('pageerror', error => t.diagnostic(error.stack));
   page.setDefaultTimeout(15000);
   await page.goto('http://127.0.0.1:' + server.address().port);
@@ -358,8 +358,21 @@ test('local books use the same six decoders and restore a file position after a 
     else {
       await content.getByRole('img', { name: 'Page 1', exact: true }).waitFor();
       assert.equal(await content.evaluate(el => getComputedStyle(el).paddingLeft), '20px');
-      await page.getByRole('button', { name: 'Next page' }).click();
+      if (format === 'cbz') {
+        await page.locator('.book-reader.inactive').waitFor();
+        await page.touchscreen.tap(335, 420);
+      } else await page.getByRole('button', { name: 'Next page' }).click();
       await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
+    }
+    if (format === 'cbz' || format === 'epub') {
+      if (format === 'cbz') assert.equal(await page.locator('.book-reader.inactive').count(), 1);
+      else await page.locator('.book-reader.inactive').waitFor();
+      await page.touchscreen.tap(195, 420);
+      await page.locator('.book-reader:not(.inactive)').waitFor();
+      await page.touchscreen.tap(195, 420);
+      await page.locator('.book-reader.inactive').waitFor();
+      await page.touchscreen.tap(195, 420);
+      await page.locator('.book-reader:not(.inactive)').waitFor();
     }
     await page.getByRole('button', { name: 'Close book' }).click();
     await content.waitFor({ state: 'detached' });

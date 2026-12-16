@@ -50,7 +50,7 @@ function fontRules(cjk?: string) {
 
 export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: AbortSignal,
   position: (fraction: number) => void, navigate: (event: KeyboardEvent) => void,
-  initial: { paper: ReadingTheme; cjk?: string; wake?: () => void; tap?: (x: number) => void }) {
+  initial: { paper: ReadingTheme; cjk?: string; wake?: () => void; tap?: (x: number, wasInactive: boolean) => void }) {
   const { wake, tap } = initial;
   let paper = initial.paper, hidePointer = false, fonts = fontRules(initial.cjk);
   const styles = new WeakMap<Document, HTMLElement>();
@@ -110,9 +110,9 @@ export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: A
         doc.addEventListener(name, wake, { passive: true, signal });
       }
       if (tap) {
-        let start: { x: number; y: number } | undefined;
+        let start: { x: number; y: number; inactive: boolean } | undefined;
         doc.addEventListener('pointerdown', event => {
-          start = event.isPrimary && !event.button ? { x: event.clientX, y: event.clientY } : undefined;
+          start = event.isPrimary && !event.button ? { x: event.clientX, y: event.clientY, inactive: hidePointer } : undefined;
         }, { signal });
         doc.addEventListener('pointercancel', () => { start = undefined; }, { signal });
         doc.addEventListener('click', event => {
@@ -122,7 +122,7 @@ export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: A
               Math.hypot(event.clientX - down.x, event.clientY - down.y) > 8 ||
               (event.target as Element)?.closest('a,button,input,textarea,select,video,audio,[contenteditable]')) return;
           const frame = doc.defaultView?.frameElement;
-          if (frame) tap(frame.getBoundingClientRect().left + event.clientX * frame.getBoundingClientRect().width / frame.clientWidth);
+          if (frame) tap(frame.getBoundingClientRect().left + event.clientX * frame.getBoundingClientRect().width / frame.clientWidth, down.inactive);
         }, { signal });
       }
       paint(doc);
