@@ -19,6 +19,7 @@ import { MediaImage } from './media-image';
 import { AnchoredPopover, ChoiceMenu, moveMenuFocus } from './selection-controls';
 import type { ConnectionSlot } from './library-source';
 import { AppSettingsButton, BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
+import { useWindowCaption } from './window-caption';
 import './library-home.css';
 
 export type HomeFeedTarget = 'resume' | 'nextUp' | 'movies' | 'shows' | 'music' | 'books' | 'photos';
@@ -198,7 +199,58 @@ function HomeContent({ home, actions, hero, edit, open, manage, browse, resolveR
   </>;
 }
 
+// A small desktop window still has a draggable title bar. Measure the real
+// labels, source picker and actions before moving any navigation to the bottom.
+function useTitleNavigation() {
+  const ref = useRef<HTMLElement>(null);
+  const desktop = useWindowCaption();
+  useLayoutEffect(() => {
+    const header = ref.current;
+    const nav = header?.querySelector('nav');
+    if (!desktop || !header || !nav) return;
+    const reset = () => {
+      delete header.dataset.inlineNav;
+      for (const button of nav.querySelectorAll('button[data-compact-label]')) {
+        button.removeAttribute('title');
+        button.removeAttribute('data-compact-label');
+      }
+    };
+    const update = () => {
+      reset();
+      if (window.innerWidth < 640 || !header.clientWidth) return;
+      const buttons = [...nav.querySelectorAll('button')];
+      for (const mode of ['labels', 'icons']) {
+        header.dataset.inlineNav = mode;
+        const first = buttons[0]?.getBoundingClientRect(), last = buttons.at(-1)?.getBoundingClientRect();
+        if (!first || !last) return;
+        const width = Math.max(first.right, last.right) - Math.min(first.left, last.left);
+        if (width + 36 > nav.clientWidth) continue;
+        if (mode === 'icons') for (const button of buttons) {
+          if (button.title) continue;
+          button.title = button.textContent ?? '';
+          button.dataset.compactLabel = '';
+        }
+        return;
+      }
+      reset();
+    };
+    const sizes = new ResizeObserver(update);
+    sizes.observe(header);
+    for (const child of header.children) if (child !== nav) sizes.observe(child);
+    const labels = new MutationObserver(update);
+    labels.observe(nav, { subtree: true, childList: true, characterData: true });
+    update();
+    return () => {
+      sizes.disconnect();
+      labels.disconnect();
+      reset();
+    };
+  }, [desktop]);
+  return ref;
+}
+
 export function LibraryHomeScreen(props: Props) {
+  const header = useTitleNavigation();
   const { home, active, merged, files, tools, live, source, sources } = props;
   const t = useMessages();
   const [drawer, showDrawer] = useState(false);
@@ -462,7 +514,7 @@ export function LibraryHomeScreen(props: Props) {
       restoreThumbnail(photo.row, key, index); viewPhoto(undefined);
     }} />}
     <div ref={root} className="home-sentinel" />
-    <header className="home-bar mm-topbar">
+    <header className="home-bar mm-topbar" ref={header}>
       {props.capsule ? <BrandScopeCapsule {...props.capsule} /> : <BrandScopeCapsule
         scopeLabel={merged ? t('library:allSources') : props.profile}
         onStartHub={() => { props.onHome(); setPath([]); }}

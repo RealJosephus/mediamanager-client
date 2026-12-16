@@ -40,4 +40,7 @@ html[data-window-caption=macos] #root :is(.workspace .browser-tab-bar, .workspac
   html[data-window-caption] { --caption-width: 34px; }
   html[data-window-caption] .mm-topbar .mm-pill-btn span { display: none; }
   html[data-window-caption] .mm-topbar .mm-brand-capsule { max-width: calc(100vw - var(--caption-reserve) - 100px); }
+  html[data-window-caption] .home-bar:has(.mm-topbar-end > :only-child) .mm-brand-capsule {
+    max-width: calc(100vw - var(--caption-reserve) - 84px);
+  }
 }

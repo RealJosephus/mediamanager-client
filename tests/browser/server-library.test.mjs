@@ -2591,6 +2591,23 @@ test('a standalone discovery source has a searchable home, real details and seas
   await card(series.name).waitFor();
   await card('Daily show').waitFor();
   const trending = page.locator('[data-discovery=trending]');
+  const originalViewport = page.viewportSize();
+  await page.setViewportSize({ width: 768, height: 455 });
+  const caption = platform => page.evaluate(value => {
+    if (value) document.documentElement.dataset.windowCaption = value;
+    else delete document.documentElement.dataset.windowCaption;
+    window.dispatchEvent(new Event('caption-change'));
+  }, platform);
+  for (const platform of ['macos', 'linux', 'windows']) {
+    await caption(platform);
+    await page.locator('.home-bar[data-inline-nav]').waitFor();
+    assert.ok(await page.locator('.home-bar nav').evaluate(nav =>
+      nav.getBoundingClientRect().top < 48 && nav.scrollWidth <= nav.clientWidth));
+  }
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.waitForFunction(() => document.querySelector('.home-bar nav').getBoundingClientRect().top > 600);
+  await caption(null);
+  await page.setViewportSize(originalViewport);
   assert.deepEqual(await trending.locator('.card-caption bdi').allTextContents(), ['Daily show', 'Daily film']);
   assert.equal(await trending.locator('.card-caption small').first().textContent(), '2021');
   await trending.getByRole('button', { name: 'This week', exact: true }).click();
@@ -2889,6 +2906,8 @@ test('changes the server for a merged series before selecting an episode', async
     await login.getByRole('button', { name: index ? 'Add source' : 'Sign in', exact: true }).click();
   }
   const label = name => 'MediaManager (' + new URL(api).host + ') · ' + name;
+  await login.waitFor({ state: 'hidden' });
+  await page.getByRole('dialog', { name: 'Sources', exact: true }).waitFor({ state: 'hidden' });
   await button('Switch source or view').click();
   await button('Reorder sources').click();
   const priorities = page.getByRole('dialog', { name: 'Reorder sources' });
