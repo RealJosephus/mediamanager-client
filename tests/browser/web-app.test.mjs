@@ -3417,6 +3417,15 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   });
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native&mobile');
   const button = name => page.getByRole('button', { name, exact: true });
+  // Match the usable area of the small Android emulator after system insets.
+  await page.setViewportSize({ width: 274, height: 420 });
+  const hub = page.locator('.mm-start-hub');
+  await hub.getByRole('button', { name: 'Browser', exact: true }).waitFor();
+  for (const name of ['Media library', 'Browser', 'Open file', 'Open by media type']) {
+    const box = await hub.getByRole('button', { name, exact: true }).boundingBox();
+    assert.ok(box && box.y >= 0 && box.height >= 44 && box.y + box.height <= 420, name + ' should be reachable on first launch');
+  }
+  await page.setViewportSize({ width: 390, height: 800 });
   const pick = async title => {
     await button('Open by media type').click();
     await page.getByRole('dialog', { name: 'Open by media type' }).getByRole('button', { name: title }).click();

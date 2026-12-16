@@ -486,7 +486,7 @@ export function StartHubView({
   }
 
   return (
-    <div className="mm-start-content">
+    <div className="mm-start-content" data-setup={!connected || undefined}>
       <h1>{t(connected ? 'home:startHub' : 'home:welcome')}</h1>
 
       <section inert={busy} aria-busy={busy} className="mm-start-section" aria-label={t('home:contentSources')}>
@@ -518,7 +518,7 @@ export function StartHubView({
             type="button"
             className="mm-connect-hero-card"
             aria-label={t('library:library')}
-            aria-description={products?.join(' · ')}
+            aria-description={[t('home:connectServerTitle'), ...products ?? []].join(' · ')}
             onClick={onConnect}
           >
             <span className="tile-icon-box mm-connect-hero-icon">
