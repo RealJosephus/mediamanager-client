@@ -6,7 +6,9 @@ import tailwind from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 import { rendererSource } from './viewport-renderer.mjs';
 import { sitePlayerSource } from '../../tools/viewport-player.mjs';
-import { feedbackStyles } from '@mediamanager/host-core/player-feedback';
+// Bundle this workspace input with the config so a dev-server restart
+// also picks up changes to the shell's copy of the shared player styles.
+import { feedbackStyles } from '../../packages/host-core/osd/feedback.mjs';
 import { attachEngine, enginePath, offlineEngineFiles } from './engine-assets.mjs';
 import { videoPluginAssets } from './mask-assets.mjs';
 import { publicAssets } from './public-assets.mjs';

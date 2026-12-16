@@ -288,7 +288,7 @@ function PlaybackContext({ toolbar, commands, playLabel, fullLabel }: {
     node.style.left = Math.max(6, Math.min(maxX, x + 3 <= maxX ? x + 3 : x - node.offsetWidth - 3)) + 'px';
     node.style.top = Math.max(6, Math.min(maxY, y + 3 <= maxY ? y + 3 : y - node.offsetHeight - 3)) + 'px';
     const previous = (node.getRootNode() as ShadowRoot | Document).activeElement;
-    const buttons = [...node.querySelectorAll('button:enabled')];
+    const buttons = [...node.querySelectorAll<HTMLButtonElement>('button:enabled')];
     (point.keyboard ? buttons[0] : node)?.focus({ preventScroll: true });
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
