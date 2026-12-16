@@ -13,6 +13,7 @@ import type { SourceCardKind, SourceCardShape, SourceLibraryRequest, SourceLibra
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, type CatalogActions } from './catalog-card';
 import { CatalogTabs } from './catalog-rail';
+import { moveInGrid } from './gamepad-navigation';
 import { Icon } from './icon';
 import { Modal, useModal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
@@ -40,7 +41,7 @@ export function BrowseGrid({ landscape = false, children }: { landscape?: boolea
     observer.observe(node);
     return () => observer.disconnect();
   }, [landscape]);
-  return <div ref={list} className="catalog-grid" data-shape={landscape ? 'landscape' : 'poster'}>{children}</div>;
+  return <div ref={list} className="catalog-grid" onKeyDown={moveInGrid} data-shape={landscape ? 'landscape' : 'poster'}>{children}</div>;
 }
 
 function resultShape(kind?: SourceSearchGroup | SourceCardKind): 'landscape' | 'square' | 'poster' {
@@ -372,7 +373,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       </nav>}
     </>}
     {pages.previous.length > 0 && <button className="secondary" onClick={() => { rememberAnchor(); pages.loadPrevious(); }}>{t('home:previous')}</button>}
-    {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" aria-busy={loading} ref={items} style={{
+    {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" onKeyDown={moveInGrid} aria-busy={loading} ref={items} style={{
       '--columns': columns, '--user-cards-size-adjust': size,
     } as CSSProperties}>
       {pages.entries.map(entry => <div data-card={cardKey(entry)} key={cardKey(entry)}>

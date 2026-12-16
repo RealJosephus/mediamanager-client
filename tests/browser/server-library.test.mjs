@@ -2582,6 +2582,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   let frenchRequests = 0;
   const termReads = [];
   const languages = new Set();
+  let failGenre = true;
   const reads = [];
   const api = await listen(t, createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -2596,6 +2597,7 @@ test('a standalone discovery source has a searchable home, real details and seas
       termReads.push([url.pathname, with_genres, with_companies, page]);
       if (url.pathname === '/discover/tv') return json({ total_pages: 1, results: with_genres === '99' ? [series] : [] });
       if (with_companies === '45') return json({ total_pages: 1, results: [film] });
+      if (failGenre) { failGenre = false; return res.writeHead(503).end(); }
       return json({ total_pages: 2, total_results: 21, results: page === '2' ? [film] :
         Array.from({ length: 20 }, (_, i) => ({ id: i + 1, title: 'Expedition ' + i })) });
     }
@@ -2719,6 +2721,16 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.equal(await sheet.locator('.detail-genres button').count(), 1);
   await genre.click();
   await person.getByText(series.name).waitFor();
+  await person.getByRole('alert').waitFor();
+  assert.equal(await person.locator('.credit-all').count(), 1);
+  await person.getByRole('button', { name: 'Retry' }).click();
+  const firstWork = person.locator('.card-link').filter({ hasText: 'Expedition 0' });
+  await firstWork.waitFor();
+  assert.ok(await firstWork.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('ArrowRight');
+  assert.ok(await person.locator('.card-link:focus').getByText('Expedition 1', { exact: true }).isVisible());
+  await page.keyboard.press('Home');
+  assert.ok(await firstWork.evaluate(node => node === document.activeElement));
   assert.equal(await person.locator('.credit-all small').first().textContent(), '21');
   await person.locator('.credit-all').first().click();
   await person.locator('.credits-more:visible').click();
@@ -2743,13 +2755,14 @@ test('a standalone discovery source has a searchable home, real details and seas
   await page.keyboard.press('Escape');
   assert.ok(await studio.evaluate(node => node === document.activeElement));
   assert.deepEqual(termReads.sort(), [
-    ['/discover/movie', '99', undefined, '1'], ['/discover/movie', '99', undefined, '2'],
+    ['/discover/movie', '99', undefined, '1'], ['/discover/movie', '99', undefined, '1'], ['/discover/movie', '99', undefined, '2'],
     ['/discover/movie', undefined, '45', '1'], ['/discover/tv', '99', undefined, '1'], ['/discover/tv', undefined, '45', '1'],
   ].sort());
   assert.deepEqual([...languages], ['fr-FR']);
   const anna = cast.getByRole('button', { name: /Anna/ });
   await anna.click();
   await person.getByText('A deep sea diver.').waitFor();
+  await person.locator('.credit-grid button').nth(1).waitFor();
   assert.equal(await person.locator('.credit-grid button').count(), 2);
   await person.locator('.credit-grid button').filter({ hasText: series.name }).click();
   await sheet.locator('.season-grid').waitFor();

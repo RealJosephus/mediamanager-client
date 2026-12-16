@@ -10,6 +10,7 @@ import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, Sourc
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail } from './catalog-rail';
 import { BrowseCard } from './catalog-card';
+import { moveInGrid } from './gamepad-navigation';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { AnchoredPopover, ChoiceMenu, observeScrollEdges } from './selection-controls';
 import { CardFlag } from './card-flag';
@@ -178,7 +179,7 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
       </header>
       {children}
       <Synopsis text={item.overview} language={'overviewLanguage' in item ? item.overviewLanguage : undefined} />
-      {!!groups.length && <dl className="detail-credits">
+      {!!groups.length && <dl className="detail-credits" onKeyDown={moveInGrid}>
         {groups.map(({ kind, label, terms }) => <div key={kind}>
           <dt>{t(label)}</dt>
           <dd className={'detail-' + kind + 's'}>
@@ -251,7 +252,7 @@ export function Seasons({ title, seasons, poster, busy, select }: {
   if (!seasons.length) return <p>{t('library:noEpisodes')}</p>;
   return <section className="extra-row season-grid">
     <h2>{t('catalog:seasons')}</h2>
-    <div className="season-cards">{seasons.map(season => {
+    <div className="season-cards" onKeyDown={moveInGrid}>{seasons.map(season => {
       const { label, caption } = seasonName(t, season, title);
       const facts = seasonFacts(t, season);
       return <button key={season.id} className="season-card" type="button" disabled={busy}
@@ -718,25 +719,27 @@ function PersonProfile({ person }: { person: NonNullable<ReturnType<typeof useEx
 
 type CreditPage = ReturnType<typeof useExtra>;
 
-function CreditMore({ page }: { page: CreditPage }) {
+function CreditMore({ page, preview }: { page: CreditPage; preview?: boolean }) {
   const t = useMessages(), next = useRef<number | undefined>(undefined);
   const footer = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (next.current === undefined || page.busy) return;
-    const target = footer.current?.previousElementSibling?.querySelectorAll<HTMLButtonElement>('.card-link, .episode-link')[next.current];
-    if (target && target.getClientRects().length) {
+    const row = footer.current;
+    const target = row?.previousElementSibling?.querySelectorAll<HTMLButtonElement>('.card-link, .episode-link')[next.current]
+      ?? row?.querySelector('button') ?? row?.closest('dialog')?.querySelector<HTMLButtonElement>('.person-header button');
+    if (target && target.getClientRects().length && (document.activeElement === document.body || row?.contains(document.activeElement))) {
       target.scrollIntoView({ block: 'nearest' });
       target.focus({ preventScroll: true });
     }
     next.current = undefined;
   }, [page.entries.length, page.busy]);
-  return <div ref={footer} className="credits-footer">
+  return <div ref={footer} className="credits-footer" hidden={preview && !!page.entries.length}>
     {page.failed && <p role="alert">{t('library:requestError')}</p>}
     {page.busy ? <p role="status">{t('library:loading')}</p> : page.more &&
       <button type="button" className="secondary credits-more" onClick={() => {
         next.current = page.entries.length;
         page.load();
-      }}>{t(page.failed ? 'common:retry' : 'home:more')}<Icon name="down" size={16} /></button>}
+      }}>{t(page.failed ? 'common:retry' : 'home:more')}<Icon name={page.failed ? 'reload' : 'down'} size={16} /></button>}
   </div>;
 }
 
@@ -753,10 +756,10 @@ function CreditGroup({ page, kind, choose, viewAll }: {
   const label = <>{t(series ? 'library:shows' : 'library:movies')}
     {count != null && count > 0 && !page.failed && <small>{formatNumber(count, formatLocale)}</small>}</>;
   return <section className="credit-group">
-    <h3>{viewAll ? <button className="credit-all" type="button" data-detail-entry={kind} onClick={event => viewAll(kind, event.currentTarget)}>
+    <h3>{viewAll && works.length ? <button className="credit-all" type="button" data-detail-entry={kind} onClick={event => viewAll(kind, event.currentTarget)}>
       {label}<span>{t('library:viewAllCredits')}<Icon name="chevron-right" size={16} /></span>
     </button> : label}</h3>
-    <ul className="credit-grid" data-preview={!!viewAll || undefined}>
+    <ul className="credit-grid" onKeyDown={moveInGrid} data-preview={!!viewAll || undefined}>
       {(viewAll ? works.slice(0, 6) : works).map(entry => {
         const years = entry.year && entry.endYear && entry.endYear > entry.year ? entry.year + '–' + entry.endYear : entry.year;
         return <li key={entry.id} data-detail-entry={kind + ':' + entry.id}>
@@ -765,7 +768,7 @@ function CreditGroup({ page, kind, choose, viewAll }: {
         </li>;
       })}
     </ul>
-    {(!viewAll || !works.length) && <CreditMore page={page} />}
+    <CreditMore page={page} preview={!!viewAll} />
   </section>;
 }
 

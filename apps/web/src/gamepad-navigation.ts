@@ -1,10 +1,11 @@
 import { backStack } from '@mediamanager/app-state/back-stack';
 import { directionalTarget, gamepadReader, type Direction, type PadAction } from '@mediamanager/app-state/gamepad';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 const controls = 'button, a[href], input:not([type=hidden]), summary, textarea, [tabindex], [contenteditable=true]';
 const modal = 'dialog[open], [aria-modal=true]:not(dialog)';
 const lists = '[role=listbox], [role=menu]';
-const grid = '.catalog-grid, .home-strip, .library-tiles, [role=grid]';
+const grid = '.catalog-grid, .home-strip, .library-tiles, .credit-grid, .detail-credits, .season-cards, [role=grid]';
 
 function visible(node: HTMLElement) {
   return !node.closest('[inert], [hidden], [aria-hidden=true], dialog:not([open])') &&
@@ -43,15 +44,34 @@ function measure(node: HTMLElement) {
   return { node, left: box.left, top: box.top, width: box.width, height: box.height };
 }
 
-function move(root: HTMLElement, from: HTMLElement, direction: Direction) {
+function move(root: HTMLElement, from: HTMLElement, direction: Direction, selector = controls) {
   const origin = measure(from), parent = from.closest(grid);
   const acrossRows = (direction === 'up' || direction === 'down') && from.matches('.card-link') && from.closest('.home-row');
-  const items = [...root.querySelectorAll<HTMLElement>(controls)]
+  const items = [...root.querySelectorAll<HTMLElement>(selector)]
     .filter(node => node !== from && !node.matches('.card-actions') && enabled(node)).map(measure);
   // The fixed bottom bar can be closer than the next shelf on narrow screens.
   const next = directionalTarget(origin, items, direction, parent ? item =>
     item.node.closest(grid) === parent || !!acrossRows && item.node.matches('.home-row .card-link') : undefined);
   if (next) focus(next.node);
+}
+
+const arrows: Record<string, Direction> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+const gridEntries = '.card-link, .detail-term, .season-card';
+
+export function moveInGrid(event: ReactKeyboardEvent<HTMLElement>) {
+  const root = event.currentTarget, from = event.target;
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      !(from instanceof HTMLElement) || !from.matches(gridEntries) || from.closest(grid) !== root) return;
+  const direction = arrows[event.key];
+  if (direction) {
+    event.preventDefault();
+    move(root, from, direction, gridEntries);
+  } else if (event.key === 'Home' || event.key === 'End') {
+    event.preventDefault();
+    const items = [...root.querySelectorAll<HTMLElement>(gridEntries)];
+    const next = event.key === 'Home' ? items.find(enabled) : items.findLast(enabled);
+    if (next) focus(next);
+  }
 }
 
 function adjust(input: HTMLInputElement, direction: 'left' | 'right') {

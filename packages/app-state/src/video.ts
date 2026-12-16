@@ -314,8 +314,8 @@ export function useCredits(client: VideoClient, slotId: string, itemId: string, 
   const id = visit.person?.id ?? itemId;
   const movies = useWorks(client, slotId, id, 'movie', visit.term, visit.movies);
   const series = useWorks(client, slotId, id, 'series', visit.term, visit.series);
-  const loading = [movies, series].some(page => page.busy && !page.entries.length);
-  const empty = [movies, series].every(page => !page.entries.length && !page.failed && !page.more);
+  const loading = [movies, series].every(page => page.busy && !page.entries.length);
+  const empty = [movies, series].every(page => !page.busy && !page.entries.length && !page.failed && !page.more);
   return { id, movies, series, loading, empty, name: (visit.person ?? visit.term).name };
 }
 

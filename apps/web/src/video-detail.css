@@ -542,6 +542,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .credit-group h3, .credit-all, .credit-all > span { display: flex; align-items: center; gap: 8px; }
 .credit-group h3, .credit-all { min-height: 44px; font-size: 1.0625rem; font-weight: 600; }
 .credit-all { width: 100%; text-align: start; border-radius: var(--mm-radius-sm); }
+.credit-group .credit-all { width: calc(100% + 16px); margin-inline: -8px; padding-inline: 8px; }
+.credit-all:focus-visible { outline-offset: -2px; }
 .credit-group h3 small, .credit-all > span { color: var(--mm-ink-secondary); font-size: .875rem; font-weight: 400; }
 .credit-group h3 small { font-variant-numeric: tabular-nums; }
 .credit-all > span { margin-inline-start: auto; gap: 2px; }
@@ -566,7 +568,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .credit-grid[data-preview] .card-caption { font-size: .8125rem; }
 }
 .credit-grid .media-card { scroll-margin-block: 4px; }
-@media (hover: none) {
+@media (hover: none), (max-width: 520px) {
   .credit-grid :is(.media-card, .card-link) { height: 100%; }
   .credit-grid .card-link { grid-template-rows: auto 1fr; }
   .credit-grid .card-caption > small { margin-block-start: auto; }
@@ -583,6 +585,14 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .person-art, .person-art img { width: 44px; height: 55px; }
   .person-modal .person-header h2 { font-size: 1.0625rem; }
   .modal.person-modal { scroll-padding-block-start: 88px; }
+}
+@media (orientation: landscape) and (max-height: 420px) {
+  .modal.person-modal { scroll-padding-block-start: 64px; }
+  .person-header { padding-block: 4px; }
+  .person-art, .person-art img { width: 36px; height: 45px; }
+  .credit-grid[data-preview] { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+  .credit-grid[data-preview] > :nth-child(n+4) { display: list-item; }
+  .credit-grid[data-preview] .card-caption { font-size: .8125rem; line-height: 17px; min-height: 36px; }
 }
 .extra-row .rail-track { display: flex; gap: var(--panel-gap); }
 .extra-row .rail-track > * {
