@@ -10,7 +10,7 @@ import { FlashList } from '@shopify/flash-list';
 import { useEffect, useMemo, useRef, type Ref } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, Image, Pressable, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
-import { Action, LibraryHeading } from './Action';
+import { Action, CatalogTabs, LibraryHeading } from './Action';
 import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
 import { MusicLyrics } from './MusicLyrics';
 
@@ -116,10 +116,8 @@ function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useL
     {slots.length > 1 && <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) => <Action key={value}
       label={label} checked={library.slot.slotId === value}
       press={() => library.chooseSource(value)} />)}</View>}
-    <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {library.shelves.map(shelf => <Action key={shelf} label={t(musicShelfLabel[shelf]) + (shelf === 'queue' && library.count ? ' (' + library.count + ')' : '')}
-        checked={route.shelf === shelf} press={() => library.chooseShelf(shelf)} />)}
-    </TVFocusGuideView>
+    <CatalogTabs items={library.shelves} selected={route.shelf} select={library.chooseShelf}
+      label={shelf => t(musicShelfLabel[shelf]) + (shelf === 'queue' && library.count ? ' (' + library.count + ')' : '')} />
     {!route.album && !library.queueView && <View className="flex-row items-center gap-3">
       <TextInput className="flex-1 bg-stage text-ink rounded-lg px-4 py-2 text-xl" accessibilityLabel={t('library:search')}
         value={library.draft} onChangeText={library.setDraft} onSubmitEditing={library.search} />

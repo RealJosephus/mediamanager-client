@@ -230,6 +230,7 @@ final class FocusTests: XCTestCase {
         openLibrary()
         selectButton("Live TV")
         checkNavigationIcon("Back")
+        checkNavigationIcon("Refresh")
         selectButton("Studio broadcast · .+")
         selectButton("Watch live")
         XCTAssertTrue(focused("Pause").waitForExistence(timeout: 20), app.debugDescription)

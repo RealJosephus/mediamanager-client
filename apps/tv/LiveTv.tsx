@@ -13,7 +13,7 @@ import { Text } from './LocalizedText';
 import { AppState, BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { ProgramGrid } from './ProgramGrid';
-import { Action, ConfirmationActions, LibraryHeading, NavigationAction } from './Action';
+import { Action, CatalogTabs, ConfirmationActions, LibraryHeading, NavigationAction } from './Action';
 import type { openLibrary } from './library';
 import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 
@@ -55,15 +55,14 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
   const title = program?.title ?? timer?.title ?? (channel ? channelLabel(channel) : t('library:liveTv'));
   const detail = program ?? timer;
   return <View style={insets} className="flex-1 bg-canvas gap-3">
-    <LibraryHeading title={title} back={back} preferred />
+    <LibraryHeading title={title} back={back} preferred>
+      {!detail && <Action iconOnly icon="reload" label={t('library:guideRefresh')} press={guide.refresh} />}
+    </LibraryHeading>
     {!detail && !channel && slots.length > 1 && <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) =>
       <Action key={value} checked={slot.slotId === value} label={label}
         press={() => choose(value)} />)}</View>}
-    {!detail && !channel && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
-      contentContainerStyle={{ alignItems: 'center', gap: 12, padding: 8 }}>
-      {guide.sections.map(name => <Action rail key={name} label={t(guideSections[name])}
-        checked={guide.section === name} press={() => guide.setSection(name)} />)}
-    </ScrollView>}
+    {!detail && !channel && <CatalogTabs items={guide.sections} selected={guide.section}
+      label={name => t(guideSections[name])} select={guide.setSection} />}
     {guide.error && <View className="flex-row gap-2"><Text accessibilityRole="alert" className="text-ink text-lg">{t(guide.error)}</Text>
       <Action label={t('common:retry')} press={guide.refresh} /></View>}
     {guide.notice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(guide.notice)}</Text>}
@@ -113,11 +112,10 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
       </>}
       {guide.saving && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
     </ScrollView> : guide.isRecordings ? <>
-      <View className="flex-row gap-2">
-        <Action label={t('library:guideRefresh')} press={guide.refresh} />
+      {(guide.hasPrevious || guide.next !== null) && <View className="flex-row gap-2">
         {guide.hasPrevious && <Action label={t('library:previousRecordings')} disabled={guide.loading} press={guide.previousPage} />}
         {guide.next !== null && <Action label={t('library:nextRecordings')} disabled={guide.loading} press={guide.nextPage} />}
-      </View>
+      </View>}
       {guide.loading ? <Text className="text-secondary text-lg">{t('library:loading')}</Text> : !guide.error && <FlashList
         data={guide.recordings} keyExtractor={row => row.id}
         ListEmptyComponent={<Text className="text-secondary text-lg">{t('library:noRecordings')}</Text>}
@@ -126,7 +124,6 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
           item.recordedAt && guide.formats.date.format(new Date(item.recordedAt))].filter(Boolean).join(' · ')}
           disabled={!supportsVideo || !item.canPlay} press={() => watch(item)} /></View>} />}
     </> : guide.timersOpen ? <>
-      <Action label={t('library:guideRefresh')} press={guide.refresh} />
       {guide.loading ? <Text className="text-secondary text-lg">{t('library:loading')}</Text> : !guide.error && <FlashList
         data={guide.timers} keyExtractor={row => String(row.series) + row.id}
         ListEmptyComponent={<Text className="text-secondary text-lg">{t(guide.section === 'series' ? 'library:noSeriesTimers' : 'library:noRecordingTimers')}</Text>}
@@ -134,15 +131,12 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
           item.channelName, item.startIso && guide.formats.date.format(new Date(item.startIso)), programTime(guide, item, true)].filter(Boolean).join(' · ')}
           press={() => { setConfirm(false); guide.chooseTimer(item); }} /></View>} />}
     </> : <>
-      <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {(channel || guide.section === 'grid') && <>
+      {(channel || guide.section === 'grid') && <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Action label={t(channel ? 'library:guidePreviousDay' : 'library:guideEarlier')} press={() => guide.move(-1)} />
         <Action label={t('library:guideNow')} press={guide.now} />
         <Action label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} press={() => guide.move(1)} />
-        </>}
-        <Action label={t('library:guideRefresh')} press={guide.refresh} />
         {channel && supportsVideo && <Action label={t('library:watchChannel')} primary press={() => watch(channel)} />}
-      </TVFocusGuideView>
+      </TVFocusGuideView>}
       <Text className="text-ink text-xl">{guide.formats.date.format(new Date(guide.startIso))} · {channel
         ? t('library:channelSchedule') : programTime(guide, guide, true)}</Text>
       {guide.loading && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}

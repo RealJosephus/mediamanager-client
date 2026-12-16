@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action } from './Action';
+import { Action, CatalogTabs } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVCard, televisionGrid, type TVCardActions } from './TVCard';
 
@@ -124,11 +124,9 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
       </ScrollView>}
       {!term && history.length > 0 && pages.entries.length > 0 && <Action label={t('catalog:clearHistory')} press={() => void clearHistory()} />}
     </> : <>
-      {!(route.type === 'library' && (route.parentId || route.filters)) && <ScrollView horizontal style={{ maxHeight: 76 }}
-        contentContainerStyle={{ gap: 12, padding: 8 }}>
-        {tabs.map(value => <Action key={value} label={t(`catalog:${value}` as const)} checked={tab === value}
-          press={() => { if (tab !== value) { setTab(value); filter({}); jump(undefined); remember(undefined); } }} />)}
-      </ScrollView>}
+      {!(route.type === 'library' && (route.parentId || route.filters)) && <CatalogTabs items={tabs} selected={tab}
+        label={value => t(`catalog:${value}` as const)}
+        select={value => { if (tab !== value) { setTab(value); filter({}); jump(undefined); remember(undefined); } }} />}
       <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8, alignItems: 'center' }}>
         <Text className="text-secondary text-lg">{t('catalog:shown', { count: pages.entries.length })}</Text>
         {tab !== 'suggestions' && tab !== 'upcoming' && <>

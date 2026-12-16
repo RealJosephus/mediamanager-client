@@ -70,6 +70,16 @@ def navigation_icon(label, name):
             assert right < image.width / 2 and bottom < image.height / 3, node.attrib
 
 
+def check_home_rail():
+    heights = {}
+    for node in window():
+        label = node.get("content-desc")
+        if label in ("Home", "Customize home") and node.get("focusable") == "true":
+            _, top, _, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+            heights[label] = bottom - top
+    assert heights["Home"] > 0 and abs(heights["Home"] - heights["Customize home"]) <= 2, heights
+
+
 def select_button(pattern, activate=True, scroll=False):
     """Follow rendered rows with the D-pad and select only after observing input focus."""
     deadline = time.monotonic() + 30
@@ -260,6 +270,7 @@ def test_network_library():
             wait_input(label, credential)
         remote("ENTER")
     wait_focus("Network television")
+    check_home_rail()
     remote("DPAD_CENTER")
     wait_focus("Resume playback · 0:32")
     navigation_icon("Back", "library-detail-navigation")
@@ -478,6 +489,7 @@ def test_live_guide():
     select_button("Live TV")
     wait_button(r"Studio broadcast · .+")
     navigation_icon("Back", "live-guide-navigation")
+    navigation_icon("Refresh", "live-guide-refresh")
     select_button(r"Studio broadcast · .+")
     select_button("Watch live")
     wait_focus("Pause")

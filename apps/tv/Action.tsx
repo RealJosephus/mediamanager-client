@@ -4,7 +4,7 @@ import { createContext, useContext, useState, type ComponentProps, type ReactNod
 import { useMessages } from '@mediamanager/i18n/react';
 import { navigationLabels } from '@mediamanager/app-state/back-stack';
 import { Text } from './LocalizedText';
-import { Pressable, StyleSheet, TVFocusGuideView, View, type LayoutChangeEvent, type PressableInstance } from "react-native";
+import { Pressable, ScrollView, StyleSheet, TVFocusGuideView, View, type LayoutChangeEvent, type PressableInstance } from "react-native";
 
 export const TVControlsActive = createContext(true);
 
@@ -26,11 +26,23 @@ export function LibraryHeading({ title, back, label, lang, children, ...props }:
   </TVFocusGuideView>;
 }
 
-export function PanelHeading({ title, close, ...props }: Omit<NavigationProps, 'press'> & { title: string; close(): void }) {
+export function PanelHeading({ title, close, nested, ...props }: Omit<NavigationProps, 'press'> & { title: string; close(): void; nested?: boolean }) {
+  const action = <NavigationAction icon={nested ? 'back' : 'close'} press={close} {...props} />;
   return <View className="flex-row items-center gap-3">
-    <Text accessibilityRole="header" className="flex-1 text-osd text-xl font-semibold" numberOfLines={2}>{title}</Text>
-    <NavigationAction icon="close" press={close} {...props} />
+    {nested && action}
+    <Text accessibilityRole="header" className={props.overlay ? 'flex-1 text-osd text-xl font-semibold' : 'flex-1 text-ink text-2xl font-semibold'}
+      numberOfLines={props.overlay ? 2 : undefined}>{title}</Text>
+    {!nested && action}
   </View>;
+}
+
+export function CatalogTabs<T extends string>({ items, selected, label, select }: {
+  items: readonly T[]; selected?: T; label(item: T): string; select(item: T): void;
+}) {
+  return <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
+    contentContainerStyle={{ alignItems: 'center', gap: 12, padding: 8 }}>
+    {items.map(item => <Action rail key={item} label={label(item)} selected={item === selected} press={() => select(item)} />)}
+  </ScrollView>;
 }
 
 // A modal has its own focus environment. Its initial focus can be chosen by
@@ -56,6 +68,7 @@ const styles = StyleSheet.create({
   button: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 8, paddingHorizontal: 18, borderWidth: 2, borderRadius: 28, borderColor: "transparent", backgroundColor: colors.dark.surfaceHover },
   iconBox: { width: 52, height: 52, flexShrink: 0 },
   iconFace: { paddingHorizontal: 0, paddingVertical: 0, borderRadius: 26 },
+  tab: { paddingHorizontal: 10 },
   focused: { outlineColor: tv.focusRingColor, outlineOffset: ringGap, outlineWidth: tv.focusRingWidth },
   primary: { backgroundColor: "#ffffff", borderRadius: 999 },
   primaryFocused: { outlineColor: tv.focusRingColor, outlineOffset: ringGap, outlineWidth: tv.focusRingWidth, backgroundColor: colors.primaryHover },
@@ -71,25 +84,26 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ["tabular-nums"] },
 });
 
-export function Action({ ref, icon, iconOnly, label, accessibilityLabel, description, option, rail, press, onFocus, onBlur, onLayout, nextFocusUp, nextFocusDown, preferred = false, focusable = true, overlay = false, primary = false, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false }: {
+export function Action({ ref, icon, iconOnly, label, accessibilityLabel, description, option, rail, press, onFocus, onBlur, onLayout, nextFocusUp, nextFocusDown, preferred = false, focusable = true, overlay = false, selected, primary = !!selected, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false }: {
   iconOnly?: boolean;
+  selected?: boolean;
   ref?: Ref<PressableInstance>; icon?: IconName; label: string; accessibilityLabel?: string; description?: string; option?: boolean; rail?: boolean; press: () => void; preferred?: boolean; overlay?: boolean; checked?: boolean;
   tabularNums?: boolean; onFocus?: () => void; onBlur?: () => void; primary?: boolean; nextFocusUp?: number; nextFocusDown?: number;
   onLayout?: (event: LayoutChangeEvent) => void;
   light?: boolean; toggle?: boolean; multiple?: boolean; disabled?: boolean; focusable?: boolean;
 }) {
   const active = useContext(TVControlsActive);
-  const glyph = checked && !toggle ? "check" : icon;
+  const glyph = checked && !toggle && !iconOnly ? "check" : icon;
   const ink = light ? (primary ? colors.primary : colors.light.ink) : primary ? colors.onPrimary : overlay ? colors.dark.inkOsd : colors.dark.ink;
-  return <Pressable ref={ref} accessibilityRole={toggle ? "switch" : checked === undefined ? "button" : multiple ? "checkbox" : "radio"} accessibilityLabel={accessibilityLabel ?? label} accessibilityHint={description}
-    focusable={active && focusable && !disabled} disabled={!active || disabled} accessibilityState={{ checked, disabled }} hasTVPreferredFocus={active && preferred && !disabled}
+  return <Pressable ref={ref} accessibilityRole={selected !== undefined ? 'tab' : toggle ? "switch" : checked === undefined ? "button" : multiple ? "checkbox" : "radio"} accessibilityLabel={accessibilityLabel ?? label} accessibilityHint={description}
+    focusable={active && focusable && !disabled} disabled={!active || disabled} accessibilityState={{ checked, selected, disabled }} hasTVPreferredFocus={active && preferred && !disabled}
     nextFocusUp={nextFocusUp} nextFocusDown={nextFocusDown} onLayout={onLayout} onFocus={active ? onFocus : undefined} onBlur={onBlur} onPress={active ? press : undefined}
     style={iconOnly ? styles.iconBox : rail ? railFocusBounds : undefined}>
-    {({ focused }) => <View style={[styles.button, iconOnly && styles.iconBox, iconOnly && styles.iconFace,
+    {({ focused }) => <View style={[styles.button, selected !== undefined && styles.tab, iconOnly && styles.iconBox, iconOnly && styles.iconFace,
       light && styles.light, primary && (light ? styles.lightPrimary : styles.primary),
       focused && (light ? (primary ? styles.lightPrimaryFocus : styles.lightFocus) : (primary ? styles.primaryFocused : styles.focused)),
       toggle && styles.toggleRow, option && { minHeight: 64, justifyContent: "flex-start" }, disabled && { opacity: 0.4 }]}>
-      {glyph && <Icon name={glyph} color={ink} size={glyph === "check" ? 24 : 32} />}
+      {glyph && <Icon name={glyph} color={ink} size={glyph === "check" && !iconOnly ? 24 : 32} />}
       {!iconOnly && <Text numberOfLines={checked === undefined ? undefined : 1} style={[styles.label, tabularNums && styles.tabular]}
         className={light ? (primary ? "text-white text-lg font-semibold" : "text-black text-lg font-semibold")
           : primary ? "text-black text-lg font-semibold" : overlay ? "text-osd text-lg font-semibold" : "text-ink text-lg font-semibold"}>
