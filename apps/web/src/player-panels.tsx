@@ -84,6 +84,7 @@ export function PlayerPanels(props: Props) {
   const [available, setAvailable] = useState<Group[]>([]);
   const [values, setValues] = useState<Partial<Record<Group, string>>>({});
   const [layout, setLayout] = useState<'phone' | 'medium' | 'wide'>('phone');
+  const [shallow, setShallow] = useState(false);
   const [directory, setDirectory] = useState<Group[]>([]);
   const [transport, setTransport] = useState<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -135,7 +136,11 @@ export function PlayerPanels(props: Props) {
     refresh();
     const observer = new MutationObserver(refresh);
     for (const section of panel.querySelectorAll('[data-group]')) observer.observe(section, { childList: true });
-    const resize = () => sizePlayer(host, header.current!);
+    const resize = () => {
+      sizePlayer(host, header.current!);
+      // The title stops playback. Keep it out of the center tap zone above the transport.
+      setShallow(host.clientHeight < 360);
+    };
     const size = new ResizeObserver(resize);
     size.observe(host);
     size.observe(header.current!);
@@ -233,7 +238,7 @@ export function PlayerPanels(props: Props) {
       const target = event.pointerType === 'touch' ? document.elementFromPoint(event.clientX, event.clientY) : event.target;
       if (!(target instanceof Element) || drawer.current?.contains(target) ||
           target.closest('dialog[open]') && !target.closest('dialog[open]')?.contains(host) ||
-          target.closest('.player-tools, .transport-menus')) return;
+          target.closest('.player-tools, .transport-menus, .episode-return')) return;
       if (target === host || target.closest('.surface')?.parentElement === host) {
         event.preventDefault();
         event.stopPropagation();
@@ -252,6 +257,16 @@ export function PlayerPanels(props: Props) {
       <Icon name={icons[group]} size={24} /></button>;
   }
   const atBottom = (group: Group) => !!transport && panelAtBottom(layout, group);
+  const inStrip = shallow && props.inlineDetail;
+  const titleAction = t(active ? 'common:close' : 'player:stop');
+  const playbackTitle = transport && <div className="osd-title">
+    {props.returnToDetail && exitPlayback
+      ? <h1><button type="button" className="episode-return" onClick={active ? close : exitPlayback} title={titleAction} aria-description={titleAction}>
+        <HoverTitle as="span">{title}</HoverTitle>
+        {props.episode && <HoverTitle>{props.episode}</HoverTitle>}
+      </button></h1>
+      : <><HoverTitle as="h1">{title}</HoverTitle>{props.episode && <HoverTitle>{props.episode}</HoverTitle>}</>}
+  </div>;
   return <StageContext.Provider value={stage}><ClosePanelContext.Provider value={close}>
     {/* Keep the strip identifiable in a newly attached WebView accessibility tree,
         including when the visible title is truncated on a phone. */}
@@ -261,9 +276,9 @@ export function PlayerPanels(props: Props) {
         {exitPlayback && !props.inlineDetail && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
           aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>}
       </>}
-      <span className="osd-brand">
+      {inStrip && playbackTitle ? playbackTitle : <span className="osd-brand">
         {props.logo && props.logo !== failedLogo && <MediaImage variant="logo" src={props.logo} onError={() => setFailedLogo(props.logo)} />}
-      </span>
+      </span>}
       {!transport && <h1 title={title} dir="auto">{title}</h1>}
       {!exitImmersive && props.leading}
       {files}
@@ -274,14 +289,7 @@ export function PlayerPanels(props: Props) {
         {available.filter(group => group !== 'comments' && group !== 'effects' && group !== 'chapterList' && !atBottom(group)).map(button)}
       </div>
     </header>
-    {transport && createPortal(<div className="osd-title">
-      {props.returnToDetail && exitPlayback
-        ? <h1><button type="button" className="episode-return" onClick={exitPlayback} title={t('player:stop')} aria-description={t('player:stop')}><HoverTitle as="span">{title}</HoverTitle></button></h1>
-        : <HoverTitle as="h1">{title}</HoverTitle>}
-      {props.episode && (props.returnToDetail && exitPlayback
-        ? <button type="button" className="episode-return" onClick={exitPlayback} title={t('player:stop')} aria-description={t('player:stop')}><HoverTitle>{props.episode}</HoverTitle></button>
-        : <HoverTitle>{props.episode}</HoverTitle>)}
-    </div>, transport.closest('.controls')!)}
+    {transport && !inStrip && createPortal(playbackTitle, transport.closest('.controls')!)}
     {transport && createPortal((['episodes', 'queue', 'quality', 'tracks', 'settings'] as const)
       .filter(group => atBottom(group) && available.includes(group)).map(button), transport)}
     <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={labels[active ?? 'settings']}

@@ -135,8 +135,13 @@ export const transportStyles = `
   outline: 2px solid transparent; outline-offset: -2px; background: #fff; color: #101013; box-shadow: none;
 }
 @media (forced-colors: active) { .player-rate button:enabled:focus-visible { outline-color: Highlight; } }
-:is(.player-strip.native-header,.transport-row) :is(.panel-button,.choice-trigger,button):is(:hover, :focus-visible, [aria-expanded=true]):not([role=option]) {
+:is(.player-strip.native-header,.transport-row) :is(.panel-button,.choice-trigger,button):is(:active, :focus-visible, [aria-expanded=true]):not([role=option],.episode-return) {
   background-color: rgb(68 68 74 / 88%);
+}
+@media (hover: hover) {
+  :is(.player-strip.native-header,.transport-row) :is(.panel-button,.choice-trigger,button):hover:not([role=option],.episode-return) {
+    background-color: rgb(68 68 74 / 88%);
+  }
 }
 .transport-row :is(.mm-vol-group > button, .transport-skip):active { background-color: #626269; }
 .mm-vol-group { position: relative; display: inline-flex; flex: none; }

@@ -1793,10 +1793,28 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.waitForFunction(() => !document.fullscreenElement && !document.querySelector('.stage[data-immersive]'));
   await pause.tap();
   const desktop = page.viewportSize();
+  const playbackTitle = page.locator('.detail-playing .osd-title');
+  assert.equal(await playbackTitle.getByRole('button').count(), 1);
+  assert.ok(await playbackTitle.locator('h1').evaluate(title => {
+    const style = getComputedStyle(title);
+    return parseFloat(style.fontSize) <= 28 && style.marginBlockStart === '0px' && style.marginBlockEnd === '0px';
+  }), 'Inline playback uses the player title scale and spacing inside a library page');
   const lock = page.getByRole('button', { name: 'Lock controls' });
   for (const width of [320, 360, 390, 430]) {
     await page.setViewportSize({ width, height: 780 });
     await page.waitForFunction(() => document.querySelector('.detail-playing .stage[data-short-picture]'));
+    await page.locator('.detail-playing .player-strip .episode-return').waitFor();
+    assert.ok(await playbackTitle.evaluate(title => {
+      const button = title.querySelector('button').getBoundingClientRect();
+      const tools = title.closest('.stage').querySelector('.player-tools').getBoundingClientRect();
+      return button.height >= 44 && button.right <= tools.left && title.querySelector('.hover-title').clientWidth > 0;
+    }), 'The title fits beside the tools at ' + width);
+    await page.waitForFunction(() => {
+      const stage = document.querySelector('.detail-playing .stage');
+      const picture = stage.getBoundingClientRect();
+      const center = document.elementFromPoint(picture.x + picture.width / 2, picture.y + picture.height / 2);
+      return center === stage || center?.closest('.surface')?.parentElement === stage;
+    });
     assert.ok(await page.locator('.detail-summary').evaluate(summary => {
       const title = summary.querySelector('.detail-title').getBoundingClientRect();
       const stage = summary.querySelector('.stage').getBoundingClientRect();
@@ -1816,6 +1834,13 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     }), 'Lock is reachable above the timeline or docked beside playback on short pictures at ' + width);
     await lock.tap();
     await page.getByRole('button', { name: 'Unlock controls' }).tap();
+    if (width === 390) {
+      await page.locator('.player-strip [data-panel=settings]').tap();
+      await page.locator('.player-drawer[data-menu=settings]').waitFor();
+      await playbackTitle.getByRole('button').tap();
+      await page.locator('.player-drawer[data-player-drawer=closed]').waitFor({ state: 'attached' });
+      assert.equal(await playbackTitle.getByTitle('Stop playback').count(), 1);
+    }
   }
   await page.setViewportSize(desktop);
   await page.locator('.detail-title .detail-return').last().click();

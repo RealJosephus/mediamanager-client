@@ -94,10 +94,10 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .empty { max-width: 600px; margin: clamp(24px, 30dvh - 80px, 240px) auto 0; text-align: center; }
 .empty-symbol { display: grid; place-items: center; margin: 0 auto var(--mm-space-lg); width: 64px; height: 64px; background: var(--mm-surface-2); border-radius: var(--mm-radius-lg); }
 .empty-symbol svg { width: 32px; height: 32px; }
-h1 { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap: anywhere; }
+h1:not(:where(.osd-title *)) { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap: anywhere; }
 .empty h1 { margin-block-end: 24px; font-size: clamp(24px, 4vw, 32px); letter-spacing: -.024em; }
 .server-library { max-width: 48rem; margin: clamp(32px, 7vh, 84px) auto; }
-.server-library h1 { margin-block: 1rem 1.5rem; font-size: clamp(26px, 4vw, 48px); }
+.server-library h1:not(:where(.osd-title *)) { margin-block: 1rem 1.5rem; font-size: clamp(26px, 4vw, 48px); }
 .server-library label { display: grid; gap: .35rem; font-size: .9rem; }
 .server-library input { width: 100%; min-width: 0; min-height: 44px; padding: .5rem .75rem; border: 1px solid var(--mm-outline-subtle); border-radius: 6px; }
 .server-login { display: grid; max-width: 26rem; gap: 1rem; }
@@ -163,6 +163,8 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .library-detail > dl { display: grid; grid-template-columns: max-content auto; gap: .35rem 1rem; font-variant-numeric: tabular-nums; }
 .content { padding-top: clamp(16px, 3vh, 36px); }
 .stage { isolation: isolate; position: relative; aspect-ratio: 16 / 9; background: #000; color: #e5e5ea; border-radius: 0; filter: none; backdrop-filter: none; }
+/* The stage receives shortcuts programmatically. Only its controls are tab stops. */
+:is(.stage,.native-stage)[tabindex="-1"]:focus { outline: none; }
 /* Leave a separate touch row between the 56px header and 96px transport area. */
 .stage:not([data-immersive]) { min-height: calc(198px + var(--safe-bottom)); }
 @media (pointer: coarse), (max-width: 639px), (max-height: 540px) {
@@ -325,12 +327,21 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
 [data-short-picture] > .center-transport { display: none; }
 @media (max-height: 480px) { .stage .center-transport { top: calc(50% - 20px); } }
 @media (max-height: 320px) { .center-transport { display: none; } }
+.osd-title h1:has(.episode-return) { overflow: visible; min-width: 0; }
 .osd-title .episode-return {
-  display: grid; max-width: 100%; min-width: 0; padding: 0; border: 0; color: inherit; background: none;
+  display: grid; justify-items: start; align-content: center; gap: 3px; max-width: 100%; min-width: 0; min-height: 44px;
+  padding: 0; border: 0; color: inherit; background: none;
   font: inherit; line-height: inherit; text-shadow: inherit; text-align: start;
 }
-.stage:not(.inactive) .osd-title .episode-return { pointer-events: auto; }
-.osd-title .episode-return:focus-visible :is(bdi, .hover-title) { color: white; text-decoration: underline; text-underline-offset: .15em; }
+.osd-title .episode-return > .hover-title { max-width: 100%; }
+.player-strip .osd-title { position: static; flex: 1; min-width: 0; padding-inline-start: 10px; }
+.player-strip.native-header .osd-title h1 { padding: 0; color: white; background: none; font-weight: 650; }
+.player-strip .osd-title bdi { font-size: 13px; color: #ffffffe6; }
+.player-strip .osd-title .episode-return { gap: 1px; }
+.player-strip:has(.osd-title)::before { bottom: -16px; }
+:is(.stage,.native-stage):not(.inactive) .osd-title .episode-return { pointer-events: auto; }
+.osd-title .episode-return:focus-visible { border-radius: var(--mm-radius-sm); }
+.osd-title .episode-return:focus-visible bdi { color: white; }
 @media (hover: hover) {
   .osd-title .episode-return:hover :is(bdi, .hover-title) { color: white; text-decoration: underline; text-underline-offset: .15em; }
 }
@@ -428,11 +439,11 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .native-header h1, .native-error { padding: .5rem .85rem; background: #0a0a0ad9; font-size: 15px; }
 .native-header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .native-header button { flex: none; }
-.native-header button:first-of-type { margin-inline-start: auto; }
+.native-header > button:first-of-type { margin-inline-start: auto; }
 @media (max-width: 600px) {
   .native-header:has(.brand) { column-gap: 6px; }
-  .native-header button { padding: 0; width: 44px; height: 44px; justify-content: center; }
-  .native-header button > span { display: none; }
+  .native-header > button { padding: 0; width: 44px; height: 44px; justify-content: center; }
+  .native-header > button > span { display: none; }
   .native-header { column-gap: 6px; }
 }
 .native-library:not(:has(.catalog-shell)) .top { padding-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px)); }
