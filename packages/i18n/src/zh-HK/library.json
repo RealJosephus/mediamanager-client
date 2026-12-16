@@ -52,6 +52,8 @@
   "commentPlugin": "彈幕",
   "disableSourceTitle": "禁用此來源插件？",
   "disableSourceHint": "這將停止播放，並從本裝置移除以下帳戶。",
+  "disableDiscoveryTitle": "停用 {name}？",
+  "disableDiscoveryHint": "「探索」將不再顯示此目錄，並清除此裝置上的相關設定和快取。",
   "disableSourceConfirm": "停止並斷開連接",
   "disableSourceFailed": "無法停止播放。插件仍處於啓用狀態。",
   "managePlugins": "插件",

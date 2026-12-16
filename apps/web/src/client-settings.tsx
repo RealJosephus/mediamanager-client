@@ -33,7 +33,7 @@ export type SettingsTabId = 'sources' | 'display' | 'i18n' | 'quality';
 type RenameSlot = (id: string, alias: string, done: () => void) => void;
 
 function SourceMenu({ slot, busy, error, rename, children }: {
-  slot: ConnectionSlot; busy: boolean; error?: LibraryMessage; rename: RenameSlot; children: ReactNode;
+  slot: ConnectionSlot; busy: boolean; error?: LibraryMessage; rename?: RenameSlot; children: ReactNode;
 }) {
   const t = useMessages(), trigger = useRef<HTMLButtonElement>(null);
   const [view, setView] = useState<'actions' | 'alias'>();
@@ -44,7 +44,7 @@ function SourceMenu({ slot, busy, error, rename, children }: {
   const save = (alias: string) => {
     if (busy) return;
     setSubmitted(true);
-    rename(slot.slotId, alias, close);
+    rename?.(slot.slotId, alias, close);
   };
   const title = t('library:editAlias');
   return <>
@@ -54,9 +54,9 @@ function SourceMenu({ slot, busy, error, rename, children }: {
     {view && <AnchoredPopover title={view === 'alias' ? title : slot.serverName} trigger={trigger} centerCompact
       align="end" className="mm-source-menu" onClose={() => { if (!busy) close(); }}>
       {view === 'actions' ? <>
-        <button type="button" className="anchored-popover-item" onClick={() => {
+        {rename && <button type="button" className="anchored-popover-item" onClick={() => {
           setDraft(slot.reportedServerName ? slot.serverName : ''); setView('alias');
-        }}><Icon name="edit" size={17} />{title}</button>
+        }}><Icon name="edit" size={17} />{title}</button>}
         <div className="mm-source-commands" onClick={event => {
           if (event.target instanceof Element && event.target.closest('button:enabled')) close();
         }}>{children}</div>
@@ -171,6 +171,8 @@ export function ClientSettingsModal({
   const [trackSyncBusy, setTrackSyncBusy] = useState(false);
 
   const catalogs = slots.filter(slot => !slot.isApiKeyAdmin);
+  const discoveryIds = new Set(plugins.filter(plugin => plugin.directDiscovery).map(plugin => plugin.id));
+  const hasAccounts = slots.some(slot => !discoveryIds.has(slot.pluginId));
   const watchRooms = accountChoices(groupSlots);
   const catalogLabels = sourceLabels(catalogs, resolveFormatLocale(localePrefs.formatLocale.value));
   const hasMultipleSlots = catalogs.length > 1;
@@ -219,7 +221,7 @@ export function ClientSettingsModal({
           <span>{item.label}</span>
         </button>
       ))}
-      {(adminSlots.length === 1 || slots.length > 0) && (
+      {(adminSlots.length === 1 || hasAccounts) && (
         <div className="mm-settings-sidebar-foot">
           {adminSlots.length === 1 && (
             <button
@@ -232,7 +234,7 @@ export function ClientSettingsModal({
               <span>{t('admin:title')}</span>
             </button>
           )}
-          {slots.length > 0 && (
+          {hasAccounts && (
             <button
               type="button"
               className="mm-settings-tab"
@@ -298,8 +300,10 @@ export function ClientSettingsModal({
                   />
                 )}
 
-                <ol className="mm-source-list">
+                {/* A standalone catalog is managed in Discover. Mixed views also need its position in the source order. */}
+                {(hasAccounts || slots.length > 1) && <ol className="mm-source-list">
                   {slots.map((slot, index) => {
+                    const discovery = discoveryIds.has(slot.pluginId);
                     const watchDestination = watchDestinations.find(choice => choice.originSlotId === slot.slotId);
                     const room = watchRooms.find(choice => choice.value === slot.slotId);
                     return (
@@ -318,7 +322,7 @@ export function ClientSettingsModal({
                               <span className="source-badge mm-source-badge">{t('home:preferred')}</span>
                             )}
                           </div>
-                          <SourceMenu slot={slot} busy={busy} error={error} rename={onRenameSlot}>
+                          <SourceMenu slot={slot} busy={busy} error={error} rename={discovery ? undefined : onRenameSlot}>
                             {slot.playable && preferredSlotId !== slot.slotId && <button type="button"
                               className="anchored-popover-item" disabled={busy || unavailable.includes(slot.slotId)}
                               onClick={() => onPreferSlot(slot.slotId)}><Icon name="pin" size={17} />{t('home:setPreferred')}</button>}
@@ -332,8 +336,9 @@ export function ClientSettingsModal({
                               <button type="button" className="anchored-popover-item" disabled={busy || index === slots.length - 1}
                                 onClick={() => onReorderSlot(slot.slotId, 1)}><Icon name="down" size={17} />{t('library:moveDown')}</button>
                             </>}
-                            <button type="button" className="anchored-popover-item" data-danger="true" disabled={busy}
-                              onClick={() => onRemoveSlot(slot.slotId)}><Icon name="trash" size={17} />{t('library:removeSource')}</button>
+                            {(!discovery || slots.some(other => other !== slot && other.pluginId === slot.pluginId)) &&
+                              <button type="button" className="anchored-popover-item" data-danger="true" disabled={busy}
+                                onClick={() => onRemoveSlot(slot.slotId)}><Icon name="trash" size={17} />{t(discovery ? 'common:delete' : 'library:removeSource')}</button>}
                           </SourceMenu>
                         </div>
                         <div className="source-actions mm-source-actions">
@@ -386,7 +391,7 @@ export function ClientSettingsModal({
                       </li>
                     );
                   })}
-                </ol>
+                </ol>}
               </section>
 
               {(groupChoices.length > 1 || searchScope.custom.length > 0 || searchScope.failed) && (

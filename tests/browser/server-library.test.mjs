@@ -2663,6 +2663,11 @@ test('a standalone discovery source has a searchable home, real details and seas
   await card(series.name).waitFor();
   await page.setViewportSize({ width: 1280, height: 760 });
   await librarySettings(page, 1).click();
+  assert.equal(await button('Sign out').count(), 0);
+  assert.equal(await page.locator('.mm-source-more').count(), 0);
+  await page.getByRole('switch', { name: 'TMDB', exact: true }).click();
+  const disable = page.getByRole('alertdialog', { name: 'Disable TMDB?' });
+  await disable.getByRole('button', { name: 'Cancel' }).click();
   await button('Display and playback').click();
   const blur = page.getByRole('switch', { name: 'Blur unplayed episode synopses' });
   assert.equal(await blur.getAttribute('aria-checked'), 'false');

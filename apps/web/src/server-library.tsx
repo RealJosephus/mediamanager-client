@@ -1401,17 +1401,19 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </LibraryHomeScreen>
       </div>}
       {notice && <p role="status">{notice}</p>}
-      {!covered && disablePlugin && <Modal alert title={t('library:disableSourceTitle')} onCancel={() => setDisablePlugin(undefined)}>
-        <p>{disablePlugin.name}</p>
-        <p>{t('library:disableSourceHint')}</p>
-        <ul>{slots.filter(slot => slot.pluginId === disablePlugin.id).map(slot => <li key={slot.slotId} dir="auto">
-          {[slot.serverName, slot.username].filter(Boolean).join(' · ')}</li>)}</ul>
-        <div className="library-detail-actions">
+      {!covered && disablePlugin && <Modal alert className="source-confirm"
+        title={disablePlugin.directDiscovery ? t('library:disableDiscoveryTitle', { name: disablePlugin.name }) : t('library:disableSourceTitle')}
+        onCancel={() => setDisablePlugin(undefined)}>
+        {!disablePlugin.directDiscovery && <p>{disablePlugin.name}</p>}
+        <p>{t(disablePlugin.directDiscovery ? 'library:disableDiscoveryHint' : 'library:disableSourceHint')}</p>
+        {!disablePlugin.directDiscovery && <ul>{slots.filter(slot => slot.pluginId === disablePlugin.id).map(slot => <li key={slot.slotId} dir="auto">
+          {[slot.serverName, slot.username].filter(Boolean).join(' · ')}</li>)}</ul>}
+        <footer>
           <button type="button" className="secondary" autoFocus onClick={() => setDisablePlugin(undefined)}>{t('common:cancel')}</button>
           <button type="button" className="primary" disabled={busy} onClick={() => {
             setDisablePlugin(undefined); togglePlugin(disablePlugin.id, false, true);
-          }}>{t('library:disableSourceConfirm')}</button>
-        </div>
+          }}>{t(disablePlugin.directDiscovery ? 'library:blockPlugin' : 'library:disableSourceConfirm')}</button>
+        </footer>
       </Modal>}
       {!covered && prompt && <Modal title={t(prompt.title)} onCancel={prompt.close}>
         <form className="server-login" onSubmit={event => { event.preventDefault(); void prompt.submit(); }}>

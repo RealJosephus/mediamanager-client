@@ -52,6 +52,8 @@
   "commentPlugin": "Commentaires flottants",
   "disableSourceTitle": "Désactiver cette extension de source ?",
   "disableSourceHint": "La lecture s’arrêtera et les comptes ci-dessous seront retirés de cet appareil.",
+  "disableDiscoveryTitle": "Désactiver {name} ?",
+  "disableDiscoveryHint": "Ce catalogue sera masqué et ses paramètres et son cache seront supprimés de cet appareil.",
   "disableSourceConfirm": "Arrêter et déconnecter",
   "disableSourceFailed": "Impossible d’arrêter la lecture. L’extension reste activée.",
   "managePlugins": "Extensions",

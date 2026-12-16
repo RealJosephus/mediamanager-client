@@ -52,6 +52,8 @@
   "commentPlugin": "Comentarios flotantes",
   "disableSourceTitle": "¿Desactivar este complemento de fuente?",
   "disableSourceHint": "Se detendrá la reproducción y se quitarán de este dispositivo las cuentas indicadas.",
+  "disableDiscoveryTitle": "¿Desactivar {name}?",
+  "disableDiscoveryHint": "Se ocultará este catálogo y se borrarán sus ajustes y su caché de este dispositivo.",
   "disableSourceConfirm": "Detener y desconectar",
   "disableSourceFailed": "No se pudo detener la reproducción. El complemento sigue activo.",
   "managePlugins": "Complementos",

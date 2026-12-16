@@ -52,6 +52,8 @@
   "commentPlugin": "Laufkommentare",
   "disableSourceTitle": "Dieses Quell-Plugin deaktivieren?",
   "disableSourceHint": "Die Wiedergabe wird beendet und die unten aufgeführten Konten werden von diesem Gerät entfernt.",
+  "disableDiscoveryTitle": "{name} deaktivieren?",
+  "disableDiscoveryHint": "Der Katalog wird ausgeblendet. Seine Einstellungen und sein Cache werden auf diesem Gerät gelöscht.",
   "disableSourceConfirm": "Stoppen und trennen",
   "disableSourceFailed": "Wiedergabe konnte nicht beendet werden. Das Plugin bleibt aktiviert.",
   "managePlugins": "Plugins",

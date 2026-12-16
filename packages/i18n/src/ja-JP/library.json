@@ -52,6 +52,8 @@
   "commentPlugin": "弾幕コメント",
   "disableSourceTitle": "このソースプラグインを無効にしますか？",
   "disableSourceHint": "再生を停止し、以下のアカウントをこの端末から削除します。",
+  "disableDiscoveryTitle": "{name} を無効にしますか？",
+  "disableDiscoveryHint": "このカタログを非表示にし、端末に保存された設定とキャッシュを削除します。",
   "disableSourceConfirm": "停止して切断",
   "disableSourceFailed": "再生を停止できませんでした。プラグインは引き続き有効です。",
   "managePlugins": "プラグイン",

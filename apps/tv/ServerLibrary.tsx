@@ -194,6 +194,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }, [sensitive, suspend]);
   const originSlots = overview ? accessibleMediaSlots(overview) : [];
   const accounts = accountChoices(slots, locales.formatLocale);
+  const discoveryIds = new Set(plugins.filter(plugin => plugin.directDiscovery).map(plugin => plugin.id));
   const syncApi = useMemo<SyncLibraryView | undefined>(() => hub ? ({
     open: id => openTvGroup(hub, id), details: (id, slotId) => hub.details(id, undefined, slotId),
     search: (term, offset, slotId, seriesId) => hub.searchSyncItems(slotId, term, offset, seriesId),
@@ -800,16 +801,18 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     </View>;
   }
   if (disablePlugin) return withMusic(<View className="flex-1 bg-canvas gap-5 justify-center" style={insets}>
-    <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t('library:disableSourceTitle')}</Text>
-    <Text className="text-ink text-2xl">{disablePlugin.name}</Text>
-    <Text className="text-secondary text-xl">{t('library:disableSourceHint')}</Text>
-    <ScrollView style={{ maxHeight: 220 }}>
+    <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">
+      {disablePlugin.directDiscovery ? t('library:disableDiscoveryTitle', { name: disablePlugin.name }) : t('library:disableSourceTitle')}
+    </Text>
+    {!disablePlugin.directDiscovery && <Text className="text-ink text-2xl">{disablePlugin.name}</Text>}
+    <Text className="text-secondary text-xl">{t(disablePlugin.directDiscovery ? 'library:disableDiscoveryHint' : 'library:disableSourceHint')}</Text>
+    {!disablePlugin.directDiscovery && <ScrollView style={{ maxHeight: 220 }}>
       {slots.filter(slot => slot.pluginId === disablePlugin.id).map(slot => <Text key={slot.slotId} className="text-ink text-xl">
         {[slot.serverName, slot.username].filter(Boolean).join(' · ')}</Text>)}
-    </ScrollView>
+    </ScrollView>}
     <View className="flex-row gap-3">
       <Action preferred label={t('common:cancel')} press={() => setDisablePlugin(undefined)} />
-      <Action disabled={busy} label={t('library:disableSourceConfirm')} press={() => togglePlugin(disablePlugin, true)} />
+      <Action disabled={busy} label={t(disablePlugin.directDiscovery ? 'library:blockPlugin' : 'library:disableSourceConfirm')} press={() => togglePlugin(disablePlugin, true)} />
     </View>
   </View>);
   if (prompt) return withMusic(<View className="flex-1 bg-canvas gap-5 justify-center" style={insets}>
@@ -978,7 +981,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       </View>
       {settingsTab === 'sources' ? <>
         {Platform.OS === 'ios' && <Text className="text-secondary text-lg">{t('library:tvStorageWarning')}</Text>}
-        {slots.map((slot, index) => <View key={slot.slotId} className="gap-2 rounded-xl bg-stage p-4 border border-[#262628]">
+        {slots.map((slot, index) => slots.length === 1 && discoveryIds.has(slot.pluginId) ? null : <View key={slot.slotId} className="gap-2 rounded-xl bg-stage p-4 border border-[#262628]">
           <Text className="text-ink text-xl font-semibold">{accounts[index]!.label}</Text>
           {editingAlias === slot.slotId && <>
             <TextInput autoFocus accessibilityLabel={t('library:sourceLabel')} placeholder={slot.reportedServerName ?? slot.serverName}
@@ -991,7 +994,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             </View>
           </>}
           <View className="flex-row flex-wrap gap-2">
-            {editingAlias !== slot.slotId && <Action label={t('library:editAlias')} disabled={busy}
+            {!discoveryIds.has(slot.pluginId) && editingAlias !== slot.slotId && <Action label={t('library:editAlias')} disabled={busy}
               press={() => { setEditingAlias(slot.slotId); setAlias(slot.reportedServerName ? slot.serverName : ''); }} />}
             {!slot.isApiKeyAdmin && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
               press={() => changeScope(slot.slotId)} />}
@@ -1008,11 +1011,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             {index > 0 && <Action label={t('library:moveUp')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, -1); return refreshSlots(hub); }, applySlots)} />}
             {index < slots.length - 1 && <Action label={t('library:moveDown')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, 1); return refreshSlots(hub); }, applySlots)} />}
             {!overview?.unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <Action label={t('home:manage')} press={() => setAdminSlotId(slot.slotId)} />}
-            <Action label={t('library:removeSource')} press={() => void run(async () => { await hub.removeSlot(slot.slotId); return refreshSlots(hub); }, result => {
+            {(!discoveryIds.has(slot.pluginId) || slots.some(other => other !== slot && other.pluginId === slot.pluginId)) &&
+            <Action label={t(discoveryIds.has(slot.pluginId) ? 'common:delete' : 'library:removeSource')} press={() => void run(async () => { await hub.removeSlot(slot.slotId); return refreshSlots(hub); }, result => {
               const [next] = result, selected = next.slots.find(item => item.slotId === next.preferredSlotId);
               if (overview?.preferredSlotId === slot.slotId && selected) setNotice(t('home:preferredChanged', { name: home.sourceName(selected) }));
               applySlots(result);
-            })} />
+            })} />}
           </View>
           {originSlots.some(origin => origin.slotId === slot.slotId) && slot.capabilities.includes('approveDeviceSignIn')
             && <ApproveDeviceCode approve={code => hub.approveDeviceSignIn(slot.slotId, code)} />}

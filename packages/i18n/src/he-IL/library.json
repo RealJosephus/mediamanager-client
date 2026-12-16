@@ -52,6 +52,8 @@
   "commentPlugin": "תגובות צפות",
   "disableSourceTitle": "להשבית את תוסף המקור הזה?",
   "disableSourceHint": "ההפעלה תיעצר והחשבונות הבאים יוסרו מהמכשיר.",
+  "disableDiscoveryTitle": "להשבית את {name}?",
+  "disableDiscoveryHint": "הקטלוג יוסתר וההגדרות והמטמון שלו יימחקו מהמכשיר הזה.",
   "disableSourceConfirm": "עצירה וניתוק",
   "disableSourceFailed": "עצירת ההפעלה נכשלה. התוסף עדיין פעיל.",
   "managePlugins": "תוספים",

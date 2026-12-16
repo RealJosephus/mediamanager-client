@@ -52,6 +52,8 @@
   "commentPlugin": "Danmaku",
   "disableSourceTitle": "Disable this source plugin?",
   "disableSourceHint": "This will stop playback and remove the accounts listed below from this device.",
+  "disableDiscoveryTitle": "Disable {name}?",
+  "disableDiscoveryHint": "This will remove the catalog from Discover and clear its settings and cache on this device.",
   "disableSourceConfirm": "Stop and disconnect",
   "disableSourceFailed": "Could not stop playback. The plugin is still enabled.",
   "managePlugins": "Plugins",
