@@ -4,10 +4,10 @@ import { Image, Linking, Pressable, type PressableInstance, ScrollView, StyleShe
 import { Modal } from './LocalizedModal';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';
-import { diagnosticValue, formatMeasurement, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
+import { diagnosticValue, formatMeasurement, formatNumber, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, finishTime, mediaBadges, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
-  useWatchHistory, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
+  useCredits, useWatchHistory, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { Action } from './Action';
@@ -18,7 +18,8 @@ import type { openLibrary } from './library';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type Item = LibraryMovie | LibrarySeries;
-type Open = (card: SourceMediaCard) => void;
+export type TVWork = WorkSelection & { target?: string };
+type Open = (card: SourceMediaCard, visit?: TVWork) => void;
 export type VideoIssue = {
   stage: string; retry(): void; skip?(): void; transcode?(): void;
   problem?: ReturnType<typeof import('@mediamanager/app-state/video').playbackFailure>;
@@ -26,6 +27,7 @@ export type VideoIssue = {
 type Common = {
   hub: Hub; busy: boolean; context?: SourceDisplaySettings; error: string; close(): void;
   insets: { paddingHorizontal: number; paddingVertical: number }; name?: string; related: Open;
+  work?: TVWork; selectWork(visit?: TVWork): void;
   alternatives?: MergedSourceRef[]; switchSource(source: MergedSourceRef): void;
   sourceName: import('@mediamanager/app-state/accounts').SourceName;
   formatLocale?: string; hourCycle?: 'auto' | 'h23' | 'h12';
@@ -48,15 +50,15 @@ function code(t: ReturnType<typeof useMessages>, episode: LibraryMovie | Library
     t('library:episodeCode', { season, episode: number });
 }
 
-function Panel({ title, children, close }: { title: string; children: ReactNode; close(): void }) {
+function Panel({ title, children, close, restoring }: { title: string; children: ReactNode; close(): void; restoring?: boolean }) {
   const t = useMessages();
   return <Modal transparent onRequestClose={close}>
     <View className="flex-1 items-center justify-center bg-black/70">
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
         style={[styles.modal, { width: '76%', maxHeight: '85%' }]}>
         <View className="flex-row gap-5 items-center">
+          <Action icon="back" label={t('library:musicBack')} preferred={!restoring} press={close} />
           <Text className="flex-1 text-ink text-2xl font-semibold" accessibilityRole="header">{title}</Text>
-          <Action label={t('common:close')} preferred press={close} />
         </View>
         <ScrollView contentContainerStyle={{ padding: 10, gap: 16 }}>{children}</ScrollView>
       </TVFocusGuideView>
@@ -88,7 +90,7 @@ function Summary({ item, context, poster, end, formatLocale, hourCycle = 'auto' 
   const seasonCount = 'seasons' in item && item.seasons ? item.seasons.filter(row => row.number !== 0).length : 0;
   const parts = [item.year, seasonCount ? t('library:seasonCount', { count: seasonCount }) : '',
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount', { count: item.episodeCount }) : '',
-    item.contentRating, item.communityRating ? '★ ' + formatMeasurement(item.communityRating, formatLocale, 1) : '', ...(item.genres ?? []).slice(0, 3),
+    item.contentRating, item.communityRating ? '★ ' + formatMeasurement(item.communityRating, formatLocale, 1) : '',
     'duration' in item && item.duration > 0 && formatPlaybackTime(item.duration), finish && t('library:endsAt', { time: finish })];
   const badges = movie ? mediaBadges(editionFor(movie)) : [];
   return <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 28 }}>
@@ -137,12 +139,14 @@ function History({ hub, movie }: { hub: Hub; movie: LibraryMovie }) {
   </View>;
 }
 
-function Thumb({ url, name, subtitle, person, open }: { url?: string; name: string; subtitle?: string; person?: boolean; open(): void }) {
+function Thumb({ url, name, subtitle, person, poster, preferred, disabled, open }: {
+  url?: string; name: string; subtitle?: string; person?: boolean; poster?: boolean; preferred?: boolean; disabled?: boolean; open(): void;
+}) {
   const [failed, fail] = useState(false);
-  const width = person ? 156 : 258;
-  return <Pressable onPress={open} accessibilityLabel={name} accessibilityRole="imagebutton"
+  const width = person ? 156 : poster ? 176 : 258;
+  return <Pressable onPress={open} hasTVPreferredFocus={preferred} disabled={disabled} accessibilityLabel={name} accessibilityRole="imagebutton"
     style={({ focused }) => [{ width, padding: 4, gap: 8 }, focused && styles.focused]}>
-    <View style={[styles.frame, { width: width - 8, aspectRatio: person ? 1 : 16 / 9, borderRadius: person ? 90 : 12 }]}>
+    <View style={[styles.frame, { width: width - 8, aspectRatio: person ? 1 : poster ? 2 / 3 : 16 / 9, borderRadius: person ? 90 : 12 }]}>
       {url && !failed ? <Image source={{ uri: url }} onError={() => fail(true)} style={StyleSheet.absoluteFill} />
         : <Icon name={person ? 'user' : 'film'} color="#a1a1a6" />}
     </View>
@@ -153,12 +157,23 @@ function Thumb({ url, name, subtitle, person, open }: { url?: string; name: stri
 
 function Extra({ hub, id, slot, kind, title, open, optional }: { hub: Hub; id: string; slot: string; kind: SourceVideoExtra;
   title: string; open: Open; optional?: boolean }) {
-  const t = useMessages(), page = useExtra(hub, slot, id, kind);
+  const page = useExtra(hub, slot, id, kind);
+  return <ExtraRow page={page} title={title} open={open} optional={optional} />;
+}
+
+function ExtraRow({ page, title, open, optional, poster, target }: {
+  page: ReturnType<typeof useExtra>; title: string; open: Open; optional?: boolean; poster?: boolean; target?: string;
+}) {
+  const t = useMessages();
   if (!page.entries.length && (optional || !page.failed && !page.busy)) return null;
+  const count = poster && page.total && !page.failed ? ' · ' + formatNumber(page.total) : '';
   return <View className="gap-2">
-    <Text accessibilityRole="header" className="text-ink text-2xl font-semibold">{title}</Text>
+    <Text accessibilityRole="header" className="text-ink text-2xl font-semibold">{title + count}</Text>
     <ScrollView horizontal contentContainerStyle={styles.row}>
-      {page.entries.map((entry, i) => <Thumb key={entry.id + i} url={entry.thumbUrl ?? entry.posterUrl} name={entry.title} open={() => open(entry)} />)}
+      {page.entries.map((entry, i) => <Thumb key={entry.id + ':' + i} poster={poster} disabled={entry.missing}
+        preferred={target === entry.kind + ':' + entry.id} subtitle={poster && entry.year ? String(entry.year) : undefined}
+        url={poster ? entry.posterUrl ?? entry.thumbUrl : entry.thumbUrl ?? entry.posterUrl} name={entry.title} open={() => open(entry)} />)}
+      {page.failed && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>}
       {page.busy && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
       {page.more && <Action label={t(page.failed ? 'common:retry' : 'home:more')} press={page.load} />}
     </ScrollView>
@@ -179,8 +194,50 @@ function RemoteTrailers({ item }: { item: Item | SourceCatalogDetail }) {
   </View>;
 }
 
-function Related({ hub, item, open, enabled }: { hub: Hub; item: Item; open: Open; enabled: boolean }) {
-  const t = useMessages(), [person, select] = useState<{ id: string; name: string }>();
+function WorkPanel({ hub, slotId, item, visit, open, close, busy, error }: {
+  hub: Hub; slotId: string; item: VideoItem; visit: TVWork; open: Open; close(): void; busy: boolean; error: string;
+}) {
+  const t = useMessages();
+  const { movies, series, name, loading, empty } = useCredits(hub, slotId, item.id, visit);
+  function choose(entry: SourceMediaCard) {
+    if (busy) return;
+    if (item.id === entry.id && (!('discovery' in item) || item.discovery === entry.kind)) { close(); return; }
+    open(entry, { ...visit, target: entry.kind + ':' + entry.id, movies: movies.snapshot, series: series.snapshot });
+  }
+  return <Panel title={name} close={close} restoring={!!visit.target}>
+    {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
+    {!!error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{error}</Text>}
+    {visit.person && <View className="flex-row gap-5 items-center">
+      {visit.person.imageUrl && <Image source={{ uri: visit.person.imageUrl }} style={{ height: 156, width: 104, borderRadius: 12 }} />}
+      <View className="flex-1 gap-2">
+        {!!visit.person.role && <Text className="text-ink text-xl">{visit.person.role}</Text>}
+        {!!movies.person?.overview && <Synopsis text={movies.person.overview} />}
+      </View>
+    </View>}
+    {loading || empty ? <Text className="text-secondary text-lg" accessibilityLiveRegion="polite">
+      {t(loading ? 'library:loading' : 'home:noResults')}</Text> : <>
+      <ExtraRow title={t('library:movies')} page={movies} poster target={visit.target} open={choose} />
+      <ExtraRow title={t('library:shows')} page={series} poster target={visit.target} open={choose} />
+    </>}
+  </Panel>;
+}
+
+function Terms({ item, select }: { item: VideoItem; select(visit: TVWork): void }) {
+  const t = useMessages();
+  return workTerms(item).map(({ label, terms }) => <View key={label} className="gap-2">
+    <Text accessibilityRole="header" className="text-secondary text-lg">{t(label)}</Text>
+    <ScrollView horizontal contentContainerStyle={styles.row}>
+      {terms.map(({ term, available }) => available
+        ? <Action key={term.name} label={term.name} press={() => select({ term })} />
+        : <Text key={term.name} className="text-ink text-xl">{term.name}</Text>)}
+    </ScrollView>
+  </View>);
+}
+
+function Related({ hub, item, open, enabled, select }: {
+  hub: Hub; item: VideoItem; open: Open; enabled: boolean; select(visit: TVWork): void;
+}) {
+  const t = useMessages();
   if (!item.slotId || item.spoilerHidden) return null;
   const shared = { hub, slot: item.slotId, id: item.id, open };
   const edition = 'versions' in item ? editionFor(item) : undefined;
@@ -193,12 +250,9 @@ function Related({ hub, item, open, enabled }: { hub: Hub; item: Item; open: Ope
     {!!item.people?.length && <View className="gap-2">
       <Text accessibilityRole="header" className="text-ink text-2xl font-semibold">{t('library:people')}</Text>
       <ScrollView horizontal contentContainerStyle={styles.row}>
-        {item.people.map((row, i) => <Thumb key={i} url={row.imageUrl} person name={row.name} subtitle={row.role} open={() => select(row)} />)}
+        {item.people.map((row, i) => <Thumb key={i} url={row.imageUrl} person name={row.name} subtitle={row.role} open={() => select({ person: row })} />)}
       </ScrollView>
     </View>}
-    {person && <Panel close={() => select(undefined)} title={person.name}>
-      <Extra {...shared} kind="filmography" id={person.id} title={t('library:filmography')} open={card => { select(undefined); open(card); }} />
-    </Panel>}
     {enabled && <Extra {...shared} kind="similar" optional title={t('library:similar')} />}
   </View>;
 }
@@ -225,14 +279,14 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
   const primary = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
   const entered = useRef(false);
   useEffect(() => {
-    if (busy || movie.missing || entered.current) return;
+    if (busy || movie.missing || props.work || entered.current) return;
     const frame = requestAnimationFrame(() => {
       if (!primary.current) return;
       entered.current = true;
       primary.current.requestTVFocus?.();
     });
     return () => cancelAnimationFrame(frame);
-  }, [busy, movie.missing]);
+  }, [busy, movie.missing, props.work]);
   const details = <View className="gap-2">
     {!!info && <Text className="text-ink text-xl">{info}</Text>}
     {version?.tracks?.map(track => <Text className="text-secondary text-lg" key={track.kind + track.index}>
@@ -242,7 +296,7 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
   return <View className="gap-5">
     <View className="flex-row items-center flex-wrap gap-4">
       {!movie.missing && <>
-        <Action ref={primary} primary icon="play" preferred disabled={busy} label={movie.position ? t('library:resume') + ' · ' + formatPlaybackTime(movie.position) : t('common:play')}
+        <Action ref={primary} primary icon="play" preferred={!props.work} disabled={busy} label={movie.position ? t('library:resume') + ' · ' + formatPlaybackTime(movie.position) : t('common:play')}
           press={() => play(resumeAt(movie, props.context))} />
         {movie.position > 0 && <Action label={t('library:startOver')} disabled={busy} press={() => play(0)} />}
         {props.next && <Action icon="next" label={t('library:nextEpisode')} press={props.next} disabled={busy} />}
@@ -348,87 +402,69 @@ function DetailBackdrop({ art }: { art?: string }) {
     </View>;
 }
 
-export function TVDiscoveryDetail({ hub, entry, insets, close, formatLocale }: Pick<Common, 'hub' | 'insets' | 'close' | 'formatLocale'> & {
-  entry: MergedCatalogEntry;
-}) {
-  const t = useMessages(), prefs = useVideoPreferences(hub, true), height = useWindowDimensions().height;
-  const [person, select] = useState<NonNullable<SourceCatalogDetail['people']>[number]>();
-  const item = discoveryVideo(entry), art = item.backdropUrl ?? item.thumbUrl;
-  const { season, choices, episodes, error, retry, select: change } = useDiscoverySeasons(entry, hub.discoveryEpisodes);
-  const header = <View className="gap-5" style={{ padding: 10, paddingTop: art ? Math.min(148, height * 0.15) : 10 }}>
-    <Summary item={item} poster={prefs.poster.value === 'true' || !art} end={false} formatLocale={formatLocale} />
-    <Synopsis text={item.overview} />
-    {season && choices.length > 1 && <TVChoices label={t('library:season')} selected={[season]} choices={choices} disabled={false} choose={change} />}
-    {season && (error ? <View className="flex-row items-center gap-4">
-      <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>
-      <Action label={t('common:retry')} press={retry} />
-    </View> : !episodes || !episodes.length ? <Text className="text-secondary text-lg">
-      {t(episodes ? 'library:noEpisodes' : 'library:loading')}</Text> : null)}
-  </View>;
-  const footer = <View style={{ padding: 10, gap: 20 }}>
-    <RemoteTrailers item={item} />
-    {!!item.people?.length && <View className="gap-2">
-      <Text accessibilityRole="header" className="text-ink text-2xl font-semibold">{t('library:people')}</Text>
-      <ScrollView horizontal contentContainerStyle={styles.row}>
-        {item.people.map(row => <Thumb key={row.id} url={row.imageUrl} person name={row.name} subtitle={row.role} open={() => select(row)} />)}
-      </ScrollView>
-    </View>}
-    {person && <Panel close={() => select(undefined)} title={person.name}>
-      <View className="items-center gap-4">
-        {person.imageUrl && <Image source={{ uri: person.imageUrl }} resizeMode="contain" style={{ height: Math.min(380, height / 2), width: 260 }} />}
-        {!!person.role && <Text className="text-ink text-xl">{person.role}</Text>}
-      </View>
-    </Panel>}
-  </View>;
-  return <View className="flex-1 bg-canvas" style={insets}>
-    <DetailBackdrop art={art} />
-    <View className="flex-row gap-5 items-center justify-between p-2">
-      <Action label={t('library:musicBack')} preferred press={close} />
-    </View>
-    {season ? <FlashList data={episodes ?? []} keyExtractor={row => row.id} ListHeaderComponent={header} ListFooterComponent={footer}
-      renderItem={({ item: row }) => <Episode key={row.id} entry={row} preferred={false} spoilerBlur={prefs.spoilerBlur.value === 'true'} />} />
-      : <ScrollView>{header}{footer}</ScrollView>}
-  </View>;
+export function TVDiscoveryDetail({ entry, ...props }: Common & { entry: MergedCatalogEntry }) {
+  const seasons = useDiscoverySeasons(entry, props.hub.discoveryEpisodes);
+  return <TVVideoDetail {...props} discovery={discoveryVideo(entry)} seasons={seasons} />;
 }
 
-export function TVVideoDetail(props: Common & (MovieProps | ShowProps)) {
-  const { hub, busy, context, insets } = props, t = useMessages();
-  const item = 'movie' in props ? props.movie : props.show.detail;
+type DiscoveryProps = { discovery: DiscoveryVideo; seasons: ReturnType<typeof useDiscoverySeasons> };
+
+function DiscoverySeasons({ seasons, busy }: { seasons: DiscoveryProps['seasons']; busy: boolean }) {
+  const t = useMessages(), { season, choices, episodes, error, retry, select } = seasons;
+  if (!season) return null;
+  return <>
+    {choices.length > 1 && <TVChoices label={t('library:season')} selected={[season]} choices={choices} disabled={busy} choose={select} />}
+    {error ? <View className="flex-row items-center gap-4">
+      <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>
+      <Action label={t('common:retry')} press={retry} />
+    </View> : !episodes?.length ? <Text className="text-secondary text-lg">
+      {t(episodes ? 'library:noEpisodes' : 'library:loading')}</Text> : null}
+  </>;
+}
+
+export function TVVideoDetail(props: Common & (MovieProps | ShowProps | DiscoveryProps)) {
+  const { hub, busy, context, insets, work, selectWork } = props, t = useMessages();
+  const item = 'movie' in props ? props.movie : 'show' in props ? props.show.detail : props.discovery;
   const prefs = useVideoPreferences(hub, true), art = item.backdropUrl ?? item.thumbUrl;
   const height = useWindowDimensions().height;
-  const preferred = 'show' in props ? props.show.episodes.find(row => !row.missing && row.id === props.selected)
-    ?? props.show.episodes.find(row => !row.missing) : undefined;
+  const show = 'show' in props ? props : undefined;
+  const episodes = show?.show.episodes ?? ('seasons' in props && props.seasons.season ? props.seasons.episodes ?? [] : undefined);
+  const preferred = show?.show.episodes.find(row => !row.missing && row.id === show.selected)
+    ?? show?.show.episodes.find(row => !row.missing);
   const header = <View className="gap-5" style={{ padding: 10, paddingTop: art ? Math.min(148, height * 0.15) : 10 }}>
-    <Summary item={item} context={context} poster={prefs.poster.value === 'true'} end={prefs.showFinish.value === 'true'}
+    <Summary item={item} context={context} poster={prefs.poster.value === 'true' || !art} end={prefs.showFinish.value === 'true'}
       formatLocale={props.formatLocale} hourCycle={props.hourCycle} />
-    {'movie' in props ? <Controls props={props} inline={prefs.showMedia.value === 'true'} />
-      : <>
-        <Synopsis text={item.overview} />
-        <View className="flex-row items-center gap-5">
-          <Sources item={item} props={props} />
-          {props.show.detail.display !== 'episodes' && props.show.detail.seasons.length > 1 && <TVChoices
-            label={t('library:season')} selected={[props.show.seasonId ?? '']} disabled={busy}
-            choices={props.show.detail.seasons.map(row => ({ label: row.name, value: row.id }))} choose={props.season} />}
-        </View>
-        {!props.show.episodes.length && <Text className="text-secondary text-lg">{t('library:noEpisodes')}</Text>}
-      </>}
+    {'movie' in props ? <Controls props={props} inline={prefs.showMedia.value === 'true'} /> : <Synopsis text={item.overview} />}
+    <Terms item={item} select={selectWork} />
+    {'seasons' in props && <DiscoverySeasons seasons={props.seasons} busy={busy} />}
+    {show && <>
+      <View className="flex-row items-center gap-5">
+        <Sources item={show.show.detail} props={show} />
+        {show.show.detail.display !== 'episodes' && show.show.detail.seasons.length > 1 && <TVChoices
+          label={t('library:season')} selected={[show.show.seasonId ?? '']} disabled={busy}
+          choices={show.show.detail.seasons.map(row => ({ label: row.name, value: row.id }))} choose={show.season} />}
+      </View>
+      {!show.show.episodes.length && <Text className="text-secondary text-lg">{t('library:noEpisodes')}</Text>}
+    </>}
   </View>;
   const footer = <View style={{ padding: 10, gap: 20 }}>
-    <Related hub={hub} item={item} enabled={!!context} open={props.related} />
+    <Related hub={hub} item={item} enabled={!!context} open={props.related} select={selectWork} />
     {'movie' in props && props.history && <History movie={props.movie} hub={hub} />}
   </View>;
   return <View className="flex-1 bg-canvas" style={insets}>
     <DetailBackdrop art={art} />
     <View className="flex-row gap-5 items-center justify-between p-2">
+      <Action icon="back" label={t('library:musicBack')} preferred={!work && ('movie' in props ? props.movie.missing : !preferred)} press={props.close} />
       <View className="flex-1">
         {!!props.error && <Text accessibilityRole="alert" className="text-red-200 text-xl">{props.error}</Text>}
         {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-xl">{t('library:loading')}</Text>}
       </View>
-      <Action label={t('common:close')} preferred={'movie' in props ? props.movie.missing : !preferred} press={props.close} />
     </View>
-    {'movie' in props ? <ScrollView>{header}{footer}</ScrollView> :
-      <FlashList data={props.show.episodes} keyExtractor={row => row.id} ListHeaderComponent={header} ListFooterComponent={footer}
-        initialScrollIndex={props.selected && preferred?.id === props.selected ? props.show.episodes.indexOf(preferred) : undefined}
-        renderItem={({ item: entry }) => <Episode key={entry.id} props={props} entry={entry} preferred={preferred?.id === entry.id} spoilerBlur={prefs.spoilerBlur.value === 'true'} />} />}
+    {episodes ? <FlashList data={episodes} keyExtractor={row => row.id} ListHeaderComponent={header} ListFooterComponent={footer}
+      initialScrollIndex={show?.selected && preferred?.id === show.selected ? episodes.indexOf(preferred) : undefined}
+      renderItem={({ item: entry }) => <Episode key={entry.id} props={show} entry={entry} preferred={!work && preferred?.id === entry.id}
+        spoilerBlur={prefs.spoilerBlur.value === 'true'} />} /> : <ScrollView>{header}{footer}</ScrollView>}
+    {work && item.slotId && <WorkPanel hub={hub} slotId={item.slotId} item={item} visit={work} busy={busy} error={props.error}
+      open={props.related} close={props.close} />}
   </View>;
 }

@@ -135,6 +135,7 @@ const server = createServer(async (req, res) => {
     return res.writeHead(204).end();
   }
   const movie = { Id: movieId, Type: 'Movie', Name: title, ProductionYear: 2020, RunTimeTicks: 60 * 10_000_000,
+    GenreItems: [{ Name: 'Ocean stories', Id: 'c'.repeat(32) }], Studios: [{ Name: 'Harbor Films', Id: 'd'.repeat(32) }],
     ProviderIds: { Tmdb: '221' }, UserData: { Played: false, IsFavorite: false, PlaybackPositionTicks: position } };
   if (path === 'Users/' + userId) return json(200, {
     Id: userId, Configuration: { HidePlayedInLatest: true }, Policy: { EnableLiveTvAccess: true, EnableLiveTvManagement: true },
@@ -152,6 +153,11 @@ const server = createServer(async (req, res) => {
   if (path === `Users/${userId}/Items`) {
     const type = query.get('IncludeItemTypes');
     record({ type });
+    if (query.get('GenreIds') === movie.GenreItems[0].Id || query.get('StudioIds') === movie.Studios[0].Id) {
+      if (type === 'Movie') return list([movie]);
+      return list(type === 'Series' ? [{ Id: 'e'.repeat(32), Type: 'Series',
+        Name: query.has('GenreIds') ? 'Distant coast' : 'Harbor lights', ProductionYear: 2022 }] : []);
+    }
     if (type === 'MusicAlbum') return list(query.get('ArtistIds') === artist.Id ? [album] : []);
     if (type === 'AudioBook' && query.get('Fields')?.includes('Chapters')) return list([spoken]);
     if (type === 'Audio') return list(query.get('ParentId') === album.Id ? [...tracks].reverse() : []);

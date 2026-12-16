@@ -9,9 +9,9 @@ import type { DeviceTransport, MergedBrowseCursor } from '@mediamanager/app-stat
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
-import { deviceVideoOptions, firstSeasonId, followingEpisode, hasWatchHistory, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
+import { deviceVideoOptions, discoveryWork, firstSeasonId, followingEpisode, hasWatchHistory, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
   subtitleTitles, useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
-import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, type VideoIssue } from './TVVideoDetail';
+import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { playbackSlotLabels } from '@mediamanager/app-state/playback-plugins';
@@ -64,6 +64,11 @@ type ResumeOptions = { levels?: import('@mediamanager/app-state/playback-levels'
 
 function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): Card {
   return { key: `${slotId ?? ''}:${entry.id}`, id: entry.id, title: entry.title, kind, slotId, poster: entry.posterUrl };
+}
+
+function mergedCard(entry: MergedCatalogEntry): Card {
+  return { key: entry.key, id: entry.targetItemId, kind: entry.domain, title: entry.title,
+    slotId: entry.targetSlotId, poster: entry.posterUrl, merged: entry };
 }
 
 function QualitySettings({ hub, autoLoad = false }: { hub: Hub; autoLoad?: boolean }) {
@@ -150,7 +155,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [movie, setMovie] = useState<LibraryMovie>();
   const [alternatives, setAlternatives] = useState<MergedCatalogEntry>();
   const [issue, setIssue] = useState<VideoIssue>();
-  const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: Series; alternatives?: MergedCatalogEntry; selected?: string }[]>([]);
+  const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: Series; alternatives?: MergedCatalogEntry;
+    discovery?: MergedCatalogEntry; selected?: string; work?: TVWork }[]>([]);
+  const [work, selectWork] = useState<TVWork>();
   const [lastEpisode, selectEpisode] = useState<string>();
   const changed = useRef(false);
   const [discovery, setDiscovery] = useState<MergedCatalogEntry>();
@@ -247,8 +254,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if ((!slotId || overview?.landing === 'discovery') && kind !== 'resume') {
       const result = await target.browseMerged(kind, term, { cursor, discoverySlotId: slotId || undefined,
         discoveryOrder: kind === 'trending' ? period.value : overview?.landing === 'discovery' ? discoveryOrder.value : undefined });
-      return { next: result.nextOffset, cursor: result.cursor, warnings: result.warnings, entries: result.entries.map(entry => ({ key: entry.key, id: entry.targetItemId,
-        kind: entry.domain, title: entry.title, slotId: entry.targetSlotId, poster: entry.posterUrl, merged: entry })) };
+      return { next: result.nextOffset, cursor: result.cursor, warnings: result.warnings, entries: result.entries.map(mergedCard) };
     }
     const result = kind === 'series' ? await target.browseSeries(term, offset, slotId)
       : await target.browse(term, offset, kind === 'resume', slotId || undefined);
@@ -352,23 +358,28 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }, saved => { applySlots(saved); setSources(false); });
   }
 
-  function open(entry: Card, explicitSource = false) {
+  function open(entry: Card, options: { explicitSource?: boolean; related?: SourceMediaCard; visit?: TVWork } = {}) {
     if (!hub) return;
-    focus.current = entry.key;
+    if (!options.related && !options.explicitSource) focus.current = entry.key;
     void run(async () => {
       let target = entry;
-      if (!explicitSource && entry.merged?.allSources.some(source => !source.playable)) {
+      if (!options.explicitSource && entry.merged?.allSources.some(source => !source.playable)) {
         const merged = await hub.resolveMergedEntry(entry.merged);
         if (!merged.playable) return { discovery: merged };
         target = { ...entry, id: merged.targetItemId, slotId: merged.targetSlotId, merged };
       }
-      if (target.kind !== 'series') return { movie: await hub.details(target.id, undefined, target.slotId), alternatives: target.merged };
+      if (target.kind !== 'series') return { movie: await hub.details(target.id, entry.merged ? undefined : options.related?.versionId, target.slotId), alternatives: target.merged };
       const detail = await hub.seriesSeasons(target.id, target.slotId), seasonId = firstSeasonId(detail);
       return { series: { detail, seasonId, episodes: await hub.seasonEpisodes(detail.id, seasonId, target.slotId), alternatives: target.merged } };
     }, result => {
-      if (result.discovery) setDiscovery(result.discovery);
-      if (result.movie) { setMovie(result.movie); setAlternatives(result.alternatives); }
-      if (result.series) { setSeries(result.series); selectEpisode(undefined); }
+      if (options.related) setTrail(rows => [...rows, { movie, series, alternatives, discovery, selected: lastEpisode, work: options.visit }]);
+      selectWork(undefined);
+      setDiscovery(result.discovery); setMovie(result.movie); setSeries(result.series);
+      setAlternatives(result.alternatives); selectEpisode(undefined);
+      const target = result.movie;
+      if (target && (options.related?.kind === 'trailer' || options.related?.kind === 'video')) queueMicrotask(() => {
+        if (mounted.current) begin(target, 0, {}, 'skip');
+      });
     });
   }
 
@@ -633,29 +644,25 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       });
     } else if (movie) void run(() => hub.details(target.itemId, undefined, target.slotId), setMovie);
     else if (series) open({ key: series.alternatives?.key ?? target.itemId, id: target.itemId,
-      slotId: target.slotId, kind: 'series', title: series.detail.title, merged: series.alternatives }, true);
+      slotId: target.slotId, kind: 'series', title: series.detail.title, merged: series.alternatives }, { explicitSource: true });
   }
 
-  function related(item: SourceMediaCard) {
+  function related(item: SourceMediaCard, visit?: TVWork) {
+    if (!hub || operation.current) return;
+    if (discovery) {
+      const next = discoveryWork(discovery, item);
+      if (next) open(mergedCard(next), { related: item, visit });
+      return;
+    }
     const slot = slots.find(row => row.slotId === (movie?.slotId ?? series?.detail.slotId));
-    if (!hub || !slot || operation.current) return;
+    if (!slot) return;
     if (item.kind === 'track') { setTargetCard({ slot, card: item }); setMusicOpen(true); return; }
-    void run(async () => {
-      if (item.kind !== 'series') return { movie: await hub.details(item.id, item.versionId, slot.slotId) };
-      const detail = await hub.seriesSeasons(item.id, slot.slotId), seasonId = firstSeasonId(detail);
-      return { series: { detail, seasonId, episodes: await hub.seasonEpisodes(detail.id, seasonId, slot.slotId) } };
-    }, result => {
-      setTrail(rows => [...rows, { movie, series, alternatives, selected: lastEpisode }]);
-      setMovie(result.movie); setSeries(result.series); selectEpisode(undefined); setAlternatives(undefined);
-      const target = result.movie;
-      if (target && (item.kind === 'trailer' || item.kind === 'video')) queueMicrotask(() => {
-        if (mounted.current) begin(target, 0, {}, 'skip');
-      });
-    });
+    open(card(item, item.kind === 'series' ? 'series' : 'movie', slot.slotId), { related: item, visit });
   }
 
   function closeDetail() {
     if (operation.current) return;
+    if (work) { selectWork(undefined); return; }
     setIssue(undefined); setError('');
     if (movie && series && hub) {
       setMovie(undefined);
@@ -664,6 +671,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       return;
     }
     const previous = trail.at(-1);
+    setDiscovery(previous?.discovery); selectWork(previous?.work);
     setMovie(previous?.movie); setSeries(previous?.series); setAlternatives(previous?.alternatives);
     selectEpisode(previous?.selected); setTrail(stack => stack.slice(0, -1));
     if (!previous && changed.current) { changed.current = false; home.refresh(); }
@@ -682,9 +690,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }
     else if (editingAlias) { setEditingAlias(undefined); setAlias(''); }
     else if (sources) { if (overview?.landing === 'administration') close(); else setSources(false); }
-    else if (discovery) setDiscovery(undefined);
     else if (issue) setIssue(undefined);
-    else if (movie || series) closeDetail();
+    else if (movie || series || discovery) closeDetail();
     else if (legacy && overview?.landing === 'home') setLegacy(false);
     else if (location.path.length) navigate({ path: location.path.slice(0, -1) });
     else return false;
@@ -855,15 +862,15 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   if (booksOpen && hub && readerSlots.length) return withMusic(<BookLibrary hub={hub} slots={readerSlots} insets={insets}
     initialBook={targetCard?.card.id} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setBooksOpen(false); setTargetCard(undefined); }} />);
 
-  if (hub && !sources && !login && discovery) return withMusic(
-    <TVDiscoveryDetail key={discovery.key} entry={discovery} insets={insets} hub={hub} close={() => setDiscovery(undefined)} formatLocale={locales.formatLocale} />);
-  if (hub && !sources && !login && (movie || series)) {
+  if (hub && !sources && !login && (movie || series || discovery)) {
+    const navigation = { hub, busy, error, insets, work, selectWork, sourceName: home.sourceName, switchSource, related, close: closeDetail,
+      formatLocale: locales.formatLocale, hourCycle: locales.hourCycle };
+    if (discovery) return withMusic(<TVDiscoveryDetail key={discovery.key} entry={discovery} {...navigation} />);
     const item = movie ?? series!.detail;
     const slot = slots.find(row => row.slotId === item.slotId);
     const choices = alternatives ?? series?.alternatives;
-    const shared = { hub, busy, error, insets, context: displayFor(item), name: [slot?.serverName, slot?.username].filter(Boolean).join(' · '),
-      alternatives: choices?.playableSources, sourceName: home.sourceName, switchSource, related, close: closeDetail,
-      formatLocale: locales.formatLocale, hourCycle: locales.hourCycle };
+    const shared = { ...navigation, context: displayFor(item), name: [slot?.serverName, slot?.username].filter(Boolean).join(' · '),
+      alternatives: choices?.playableSources };
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
     return withMusic(<>
       {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie} trackPreferences={localePrefs.values}
