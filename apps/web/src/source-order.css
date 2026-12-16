@@ -1,4 +1,8 @@
-.source-order ol { padding: 0; margin: 0; list-style: none; }
+@media (min-height: 320px) {
+  .modal.source-order[open] { display: flex; flex-direction: column; }
+  .source-order ol { overflow-y: auto; overscroll-behavior: contain; }
+}
+.source-order ol { padding: 0 8px; margin: 0 -8px; list-style: none; }
 .source-order li {
   display: flex; position: relative; align-items: center; min-height: 60px;
   padding: 4px 0; border-top: 1px solid var(--mm-hairline);
@@ -18,7 +22,7 @@
 .source-order [data-drop=before]::after { top: -1px; }
 .source-order [data-drop=after]::after { bottom: -1px; }
 .source-order .mm-icon-button[aria-disabled=true] { opacity: .35; cursor: default; background: transparent; }
-.source-order footer { display: flex; justify-content: flex-end; border-top: 1px solid var(--mm-hairline); padding-top: 16px; }
+.source-order footer { display: flex; flex: none; justify-content: flex-end; border-top: 1px solid var(--mm-hairline); padding-top: 16px; }
 @media (max-width: 440px) {
   .source-order.modal { padding: 16px; }
   .source-order footer button { width: 100%; }

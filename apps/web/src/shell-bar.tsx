@@ -268,7 +268,7 @@ export function ScopeMenu({
         {onAddSource && <>
           <div className="mm-scope-divider" role="separator" />
           {slots.length > 1 && onOrderSources && <button type="button" className="mm-scope-item" aria-haspopup="dialog"
-            onClick={() => act(onOrderSources)}>
+            onClick={() => { close(); onOrderSources(); }}>
             <Icon name="sort" size={18} />
             <span className="mm-scope-item-text"><span className="mm-scope-item-title">{t('library:reorderSources')}</span></span>
           </button>}

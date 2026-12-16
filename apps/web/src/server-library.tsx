@@ -1103,6 +1103,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       inStartHub={false} activeSlotId={undefined} mergedMode={false}
       onStartHub={connected ? capsuleProps.onStartHub : showStart}
       onAddSource={connected ? capsuleProps.onAddSource : () => setShowForm(true)} />, document.body)}
+    {ordering && createPortal(<SourceOrder slots={slots} preferred={preferredSlotId} busy={busy}
+      error={error && t(error)} move={reorderSlot} close={() => setOrdering(false)} />, document.body)}
     </>;
   }
   function secondary() {
@@ -1426,8 +1428,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </LibraryHomeScreen>
       </div>}
       {notice && <p role="status">{notice}</p>}
-      {!covered && ordering && <SourceOrder slots={slots} preferred={preferredSlotId} busy={busy}
-        error={error && t(error)} move={reorderSlot} close={() => setOrdering(false)} />}
       {!covered && disablePlugin && <Modal alert className="source-confirm"
         title={disablePlugin.directDiscovery ? t('library:disableDiscoveryTitle', { name: disablePlugin.name }) : t('library:disableSourceTitle')}
         onCancel={() => setDisablePlugin(undefined)}>

@@ -1,7 +1,7 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { sourceRank } from '@mediamanager/app-state/accounts';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './icon';
 import { IconButton } from './library-heading';
 import { Modal } from './modal';
@@ -13,13 +13,29 @@ export function SourceOrder({ slots, preferred, busy, error, move, close }: {
 }) {
   const t = useMessages();
   const [drag, setDrag] = useState<{ pointer: number; from: number; to: number }>();
+  const moved = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (busy) return;
+    const button = moved.current;
+    moved.current = null;
+    // Reordering a keyed row can detach the focused control. Keep repeat
+    // keyboard moves on the same account without overriding a later Tab.
+    if (button?.isConnected && (document.activeElement === button || document.activeElement === document.body)) {
+      button.focus({ preventScroll: true });
+      button.closest('li')?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [busy, slots]);
   return <Modal title={t('library:reorderSources')} className="source-order" onCancel={close} dismissOnBackdrop>
     <ol aria-live="polite" aria-busy={busy}>
       {slots.map((slot, index) => {
         const detail = [slot.username, slot.slotId === preferred && t('home:preferred'),
           slot.isApiKeyAdmin && t('home:admin')].filter(Boolean).join(' · ');
         const shift = (delta: number) => {
-          if (!busy && delta && index + delta >= 0 && index + delta < slots.length) move(slot.slotId, delta);
+          if (busy || !delta || index + delta < 0 || index + delta >= slots.length) return;
+          const focused = document.activeElement;
+          moved.current = !drag && focused instanceof HTMLButtonElement &&
+            focused.closest('.source-order li')?.getAttribute('data-index') === String(index) ? focused : null;
+          move(slot.slotId, delta);
         };
         return <li key={slot.slotId} data-index={index} data-dragging={drag?.from === index || undefined}
           data-drop={drag && drag.to === index && drag.from !== index ? (drag.from < index ? 'after' : 'before') : undefined}
