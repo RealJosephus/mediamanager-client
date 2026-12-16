@@ -205,7 +205,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [playing, setPlaying] = useState(false);
   const [preselection, chooseTrack] = useState<{ key: string; selected: Preselection }>();
   const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: LibrarySeries; seasonId?: string;
-    episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry }[]>([]);
+    episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry; episodeLink?: boolean }[]>([]);
   const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
   useLayoutEffect(() => {
     if (showForm && pluginsPanelOpen) connectionBack.current?.focus({ preventScroll: true });
@@ -219,7 +219,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [adminRevisions, setAdminRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
 
   const title = useRef<HTMLHeadingElement>(null), seriesTitle = useRef<HTMLHeadingElement>(null);
-  const selected = useRef<HTMLButtonElement | null>(null), selectedSeries = useRef<HTMLButtonElement | null>(null);
+  // DetailSheet restores its own nested selections. Keep the original library card until the sheet closes.
+  const libraryOpener = useRef<HTMLButtonElement | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
 
   const enabledPlugins = plugins.filter(plugin => plugin.enabled && !plugin.directDiscovery);
@@ -313,7 +314,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setPage(undefined); setMergedPage(undefined); setBookPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined);
     setSeasonId(undefined); setEpisodes(undefined); setAutoplay(false);
     setDraft(''); setSearch(''); setSeriesDraft(''); setSeriesSearch(''); setBookDraft(''); setBookSearch('');
-    selected.current = null; selectedSeries.current = null;
+    libraryOpener.current = null;
   }
   const discoverySlotId = !mergedMode && activeSlot && !activeSlot.playable && !activeSlot.isApiKeyAdmin ? activeSlot.slotId : undefined;
   const discovery = mediaSlots.length > 0 && (!!discoverySlotId || !mediaSlots.some(slot => slot.playable));
@@ -441,7 +442,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     async function refresh() {
       if (!worker) return;
       if (showId) {
-        const { show, season, list } = await readSeries(worker, showId, scopedSlotId, { id: seasonId });
+        const { show, season, list } = await readSeries(worker, showId, scopedSlotId, seasonId ? { id: seasonId } : undefined);
         if (active) { setSeries(show); setSeasonId(season); setEpisodes(list); }
       } else if (mergedView) {
         const domain = section === 'shows' ? 'series' : 'movie';
@@ -489,11 +490,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   useEffect(() => {
     if (document.activeElement?.hasAttribute('data-detail-entry')) return;
     if (movie || metadataOnlyItem) title.current?.focus();
-    else if (series) {
-      if (selected.current?.isConnected) selected.current.focus();
-      else seriesTitle.current?.focus();
-    } else if (selectedSeries.current) (selectedSeries.current.isConnected ? selectedSeries.current : listHeading.current)?.focus();
-    else if (selected.current) (selected.current.isConnected ? selected.current : listHeading.current)?.focus();
+    else if (series) seriesTitle.current?.focus();
+    else if (libraryOpener.current) (libraryOpener.current.isConnected ? libraryOpener.current : listHeading.current)?.focus();
   }, [movie?.id, movie?.slotId, metadataOnlyItem, showId, series?.slotId, book]);
 
   function reauthenticate(slot: ProfileRenewal) {
@@ -524,7 +522,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setBook(undefined); setBookPage(undefined); setBookDraft(''); setBookSearch('');
     setDraft(''); setSearch(''); setSeriesDraft(''); setSeriesSearch('');
     resetForm();
-    selected.current = null; selectedSeries.current = null;
+    libraryOpener.current = null;
   }
 
   async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void) {
@@ -693,16 +691,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   function openSeries(id: string, slotId = activeSlotId, requested?: { id?: string; number?: number }) {
     void run(active => readSeries(active, id, slotId, requested), ({ show, season, list }) => {
-      selected.current = null;
       setSeries(show); setSeasonId(season); setEpisodes(list);
     });
   }
 
   function openDiscovery(entry: MergedCatalogEntry, trigger: HTMLButtonElement) {
-    if (!metadataOnlyItem) {
-      selectedSeries.current = entry.domain === 'series' ? trigger : null;
-      selected.current = entry.domain === 'movie' ? trigger : null;
-    }
+    if (!metadataOnlyItem) libraryOpener.current = trigger;
     if (entry.allSources.some(source => !source.playable)) {
       void run(async active => {
         const updatedEntry = await active.call('resolveMergedEntry', entry);
@@ -720,7 +714,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         if (!resolved) { setMetadataOnlyItem(nextEntry); return; }
         setMetadataOnlyItem(undefined);
         if (resolved.kind === 'series') {
-          selected.current = null;
           setSeries(resolved.show); setSeasonId(resolved.season); setEpisodes(resolved.list);
         } else {
           setMovie(resolved.detail);
@@ -800,7 +793,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   function openCard(entry: CatalogCard, action: 'open' | 'play' | 'series' | 'download', trigger: HTMLButtonElement | null) {
     const { card, slot: { slotId } } = entry;
-    selected.current = trigger;
+    libraryOpener.current = trigger;
     if (groupPlaying && (['channel', 'recording', 'program'].includes(card.kind) || action === 'download')) {
       setNotice(t('library:groupLiveError')); sync.resume(); return;
     }
@@ -809,7 +802,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       return;
     }
     if (action === 'series' && card.seriesId || card.kind === 'series' || card.kind === 'season') {
-      selectedSeries.current = trigger;
       setActiveMergedEntry(entry.merged);
       openSeries(card.seriesId ?? card.id, slotId, card.kind === 'season' || card.kind === 'episode'
         ? { id: card.kind === 'season' ? card.id : card.seasonId, number: card.seasonNumber } : undefined);
@@ -894,7 +886,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
               await release.current?.();
               return next;
             }, result => {
-              selected.current = null;
               setSeries(result.detail); setSeasonId(result.seasonId ??
                 detailSeasons(result.detail, result.episodes).find(row => row.rows?.some(ep => ep.id === result.movie?.id))?.id);
               setEpisodes(result.episodes);
@@ -947,6 +938,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setError(undefined);
     setSeasonId(undefined);
   }
+  const episodeLink = trail.at(-1)?.episodeLink;
+  function showEpisodeParent({ show, season, list }: Awaited<ReturnType<typeof readSeries>>) {
+    if (episodeLink) setTrail(stack => [...stack.slice(0, -1), { ...stack.at(-1), episodeLink: false }]);
+    setAutoplay(false); setMovie(undefined); setSeries(show); setSeasonId(season); setEpisodes(list);
+  }
   function openEpisodeParent(current: LibraryMovie, level: 'season' | 'series') {
     const seriesId = current.seriesId ?? series?.id;
     if (!seriesId) return;
@@ -961,9 +957,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       }
       return readSeries(active, seriesId, current.slotId,
         { id: current.seasonId, number: current.seasonNumber });
-    }, ({ show, season, list }) => {
-      setAutoplay(false); setMovie(undefined); setSeries(show); setSeasonId(season); setEpisodes(list);
-    });
+    }, showEpisodeParent);
   }
   function popRelated() {
     const previous = trail.at(-1);
@@ -975,7 +969,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     });
     return true;
   }
-  function related(card: SourceMediaCard, trigger: HTMLButtonElement) {
+  function related(card: SourceMediaCard) {
     if (!detailSlot || busy) return;
     if (card.kind === 'track') {
       void run(async () => { await release.current?.(); }, () => {
@@ -989,12 +983,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       if (card.kind === 'series') return readSeries(active, card.id, slot);
       return { next: await active.call('details', card.id, card.versionId, slot) };
     }, result => {
-      setTrail(stack => [...stack, { movie, series, episodes, seasonId, merged: activeMergedEntry }]);
+      setTrail(stack => [...stack, { movie, series, episodes, seasonId, merged: activeMergedEntry, episodeLink: card.kind === 'episode' }]);
       const target = 'show' in result ? result : undefined;
       setSeries(target?.show); setSeasonId(target?.season); setEpisodes(target?.list);
       setMovie('next' in result ? result.next : undefined);
       setActiveMergedEntry(undefined); setAutoplay(!group && (card.kind === 'trailer' || card.kind === 'video'));
-      selected.current = trigger;
     });
   }
   function advance(selectedEpisode?: EpisodeContext & { next: LibraryEpisode }, play = true) {
@@ -1220,7 +1213,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </form>
         {bookPage.entries.length ? <BrowseGrid>{bookPage.entries.map(entry => <BrowseCard key={entry.id}
           title={entry.title} poster={entry.posterUrl} fallback="book-open" busy={busy} open={button => {
-            selected.current = button;
+            libraryOpener.current = button;
             void run(active => active.call('bookManifest', entry.id, bookPage.slotId), setBook);
           }} />)}</BrowseGrid> : <EmptyState icon={bookSearch ? 'search' : 'book-open'} title={t('library:noBooks')} />}
         {bookPage.next != null && <button className="secondary" disabled={busy}
@@ -1249,7 +1242,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
         return <BrowseCard key={entry.id} title={cardTitle} lang={entry.titleLanguage} subtitle={sub}
           poster={entry.posterUrl} fallback="film" progress={progress} busy={busy} open={button => {
-            selected.current = button;
+            libraryOpener.current = button;
             setActiveMergedEntry(undefined);
             void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
           }} />;
@@ -1260,7 +1253,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {!showMergedList && section === 'shows' && seriesPage && (seriesPage.entries.length ? <BrowseGrid>{seriesPage.entries.map(entry =>
         <BrowseCard key={entry.id} title={entry.title} lang={entry.titleLanguage} subtitle={entry.year}
           poster={entry.posterUrl} fallback="tv" busy={busy} open={button => {
-          selectedSeries.current = button;
+          libraryOpener.current = button;
           setActiveMergedEntry(undefined);
           openSeries(entry.id, activeSlotId);
         }} />
@@ -1275,7 +1268,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
         return <BrowseCard key={entry.id} title={subtitle} subtitle={timeText}
           poster={entry.posterUrl} fallback="film" progress={progress} busy={busy} open={button => {
-            selected.current = button;
+            libraryOpener.current = button;
             setActiveMergedEntry(undefined);
             void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
           }} />;
@@ -1530,8 +1523,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             key={entry.id} entry={entry} season={season.number} busy={busy}
             spoilerBlur={videoPrefs.spoilerBlur.value === 'true'}
             reveal={() => source.current!.call('details', entry.id, undefined, series.slotId, true)}
-            open={trigger => {
-              selected.current = trigger;
+            open={() => {
               void run(active => active.call('details', entry.id, undefined, series.slotId), value => { setMovie(value); setAutoplay(false); });
             }} />)}</ul> : <p role="status">{t(seasonRows?.length ? 'library:allPlayed' : 'library:noEpisodes')}</p>)
           : <>
@@ -1543,23 +1535,19 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <div className="library-detail-actions" data-episode={hasParent || undefined}>
           {hasParent ? <SeasonSplitBackNav
             label={movieParent}
+            backToWork={episodeLink}
             current={movie}
             compact={compactEpisodeNav}
             initialContext={series && episodes ? { detail: series, seasonId: flatSeries(series) ? undefined : seasonId, episodes } : undefined}
             load={loadEpisodes}
             busy={busy}
-            onBack={() => openEpisodeParent(movie, 'season')}
+            onBack={() => { if (!episodeLink || !popRelated()) openEpisodeParent(movie, 'season'); }}
             selectSeason={(show, targetSeason) => {
               void run(async active => {
                 await release.current?.();
-                return targetSeason.rows ?? await active.call('seasonEpisodes', show.id, flatSeries(show) ? undefined : targetSeason.id, movie.slotId);
-              }, list => {
-                setAutoplay(false);
-                setMovie(undefined);
-                setSeries(show);
-                setSeasonId(targetSeason.id);
-                setEpisodes(list);
-              });
+                const list = targetSeason.rows ?? await active.call('seasonEpisodes', show.id, flatSeries(show) ? undefined : targetSeason.id, movie.slotId);
+                return { show, season: targetSeason.id, list };
+              }, showEpisodeParent);
             }}
           /> : <button className="secondary detail-back" disabled={busy} title={movieParent} onClick={() => {
             if (!popRelated()) dismissDetail();

@@ -63,13 +63,15 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
     if (saved) saved.work = work;
   }
   const seasonPage = !item ? season?.id : undefined;
-  const episode = item && 'type' in item && item.type === 'episode' ? item.id : undefined;
+  const episode = item && 'type' in item && item.type === 'episode' && (series || item.seriesId) ? item.id : undefined;
   useLayoutEffect(() => {
     const scroll = screen.host.current;
     if (!scroll) return;
     const saved = positions.current.get(depth);
     for (const key of positions.current.keys()) if (key >= depth) positions.current.delete(key);
     const target = restorePosition(scroll, saved, scroll.querySelector('h1'), scroll.querySelector<HTMLElement>('.library-detail-actions'));
+    // Reopening a works dialog skips the original click. Keep its anchor for the next selection.
+    if (target && saved?.work) positions.current.set(depth, { entry: saved.entry, top: saved.top });
     select(target ? saved?.work : undefined);
     scroll.toggleAttribute('data-scrolled', scroll.scrollTop > 8);
   }, [depth, seasonPage, screen.host]);
@@ -567,8 +569,9 @@ export function SeriesSeasonSplitNav<T extends SourceSeasonEntry>({ seriesTitle,
   </div>;
 }
 
-export function SeasonSplitBackNav({ label, current, compact, initialContext, load, busy, onBack, selectSeason }: {
+export function SeasonSplitBackNav({ label, backToWork, current, compact, initialContext, load, busy, onBack, selectSeason }: {
   label: string;
+  backToWork?: boolean;
   current: LibraryMovie;
   compact: boolean;
   initialContext?: EpisodeContext;
@@ -587,7 +590,7 @@ export function SeasonSplitBackNav({ label, current, compact, initialContext, lo
   useEffect(() => { if (compact) setOpen(false); }, [compact]);
   useCenteredCurrentFocus(open && seasons.length > 0, listRef, `${current.id}:${seasons.length}`);
 
-  const backLabel = t('library:musicBack') + ' · ' + label;
+  const backLabel = backToWork ? t('library:musicBack') : t('library:musicBack') + ' · ' + label;
   if (compact) {
     return <button type="button" className="secondary detail-back" data-parent data-compact-back disabled={busy}
       aria-label={backLabel} title={backLabel} onClick={onBack}>
