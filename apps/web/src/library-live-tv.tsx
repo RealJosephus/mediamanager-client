@@ -1,6 +1,6 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { adjacentProgram, channelLabel, guideSections, offsetChanges, programTags, programTime, recordingDays, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
+import { adjacentProgram, channelLabel, groupGuidePrograms, guideSections, offsetChanges, programTags, programTime, recordingDays, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceMediaCard, SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
@@ -255,8 +255,21 @@ function AiringProgress({ start, end, clock }: { start: number; end: number; clo
 }
 
 function ProgramGrid({ guide, grid }: { guide: LiveGuide; grid: RefObject<HTMLDivElement | null> }) {
-  const t = useMessages(), { rows, ticks, now } = useGuideGrid(guide);
-  const [slot, setSlot] = useState<{ index: number; start: number }>();
+  const t = useMessages(), { rows: listings, ticks, now } = useGuideGrid(guide);
+  const axis = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const node = axis.current!;
+    const measure = () => setWidth(node.clientWidth);
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  const rows = useMemo(() => listings.map(({ channel, cells }) => ({
+    channel, ...groupGuidePrograms(cells, ticks, width),
+  })), [listings, ticks, width]);
+  const [slot, setSlot] = useState<{ index: number; start: number; id: string }>();
   const targets = useRef(new Map<string, HTMLButtonElement>());
   const cursor = useRef<number | undefined>(undefined);
   const moving = useRef(false);
@@ -295,44 +308,47 @@ function ProgramGrid({ guide, grid }: { guide: LiveGuide; grid: RefObject<HTMLDi
     node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     moving.current = false;
   }
-  const bucket = slot && rows[slot.index];
+  const bucket = slot && listings[slot.index];
   return <div className="live-scroll" ref={grid}><div className="live-grid">
-    <div className="live-axis-corner" aria-hidden="true">{!changes && zone}</div><div className="live-axis">
+    <div className="live-axis-corner" aria-hidden="true">{!changes && zone}</div><div className="live-axis" ref={axis}>
       {ticks.map(tick => <time dateTime={new Date(tick).toISOString()} key={tick}>{(changes ? guide.formats.time : guide.formats.wall).format(tick)}</time>)}
       {now !== undefined && <i className="live-now" aria-hidden="true" style={{ insetInlineStart: now + '%' }} />}
     </div>
-    {rows.map(({ channel, cells, lanes }, index) => <div className="live-row" key={channel.id}>
+    {rows.map(({ channel, cells, lanes, hasBrief }, index) => <div className="live-row" key={channel.id}>
       <button ref={target(index)} className="live-channel" data-live-item={'channel-' + channel.id} onClick={() => guide.setChannel(channel)}
         onFocus={() => { if (!moving.current) cursor.current = undefined; }}
         onKeyDown={event => arrow(event, index)} aria-label={channelLabel(channel)} title={channelLabel(channel)}>
         {channel.number && <small>{channel.number}</small>}<bdi>{channel.name}</bdi></button>
-      <div className="live-programs" style={{ height: 'calc(' + lanes + ' * var(--lane))' }}>
+      <div className="live-programs" style={{ height: 'calc(' + (cells.length ? lanes : 1) + ' * var(--lane)' + (hasBrief ? ' + var(--brief)' : '') + ')' }}>
         {!guide.loading && !guide.error && !cells.length && <span>{t('library:noGuidePrograms')}</span>}
         {cells.map(item => {
-          const { program, first, left, lane, width } = item;
-          const name = [program.title, programTime(guide, program), ...programTags(program).map(id => t(id))].join(' · ');
+          const { program, first, left, lane, width, brief } = item;
+          const extra = brief && brief.count > 1 ? ' +' + (brief.count - 1) : '';
+          const name = [program.title + extra, programTime(guide, program), ...programTags(program).map(id => t(id))].join(' · ');
           return <button key={program.id} data-live-item={'show-' + program.id} ref={target(index, item)} title={name} aria-label={name}
+            className={brief ? 'live-brief' : undefined} aria-haspopup={brief ? 'dialog' : undefined}
             onKeyDown={event => arrow(event, index, item)}
             onFocus={() => { if (!moving.current) cursor.current = undefined; }}
-            onClick={event => {
-              if (event.currentTarget.getBoundingClientRect().width < 44) {
-                setSlot({ index, start: ticks.findLast(tick => tick <= first)! });
-              } else guide.chooseProgram(program);
-            }}
-            style={{ insetInlineStart: left + '%', top: 'calc(' + lane + ' * var(--lane))', width: width + '%' }}>
-            <span className="live-cell-text"><b dir="auto">{program.title}</b><small>{programTime(guide, program, true)}</small>
-              <ProgramTags program={program} /></span>
-            <AiringProgress start={first} end={item.last} clock={guide.clock} />
+            onClick={() => brief ? setSlot({ index, start: brief.start, id: program.id }) : guide.chooseProgram(program)}
+            style={{ insetInlineStart: left + '%', top: 'calc(' + (brief ? lanes : lane) + ' * var(--lane))', width: width + '%' }}>
+            {brief ? <>
+              <span><b dir="auto">{program.title}</b><small>{programTime(guide, program, true)}</small></span>
+              {extra && <bdi>{extra}</bdi>}<Icon name="chevron-right" size={16} />
+            </> : <>
+              <span className="live-cell-text"><b dir="auto">{program.title}</b><small>{programTime(guide, program, true)}</small>
+                <ProgramTags program={program} /></span>
+              <AiringProgress start={first} end={item.last} clock={guide.clock} />
+            </>}
           </button>;
         })}
       </div>
     </div>)}
   </div>
-    {slot && bucket && <Modal title={channelLabel(bucket.channel) + ' · ' + guide.formats.time.format(slot.start)}
+    {slot && bucket && <Modal title={channelLabel(bucket.channel) + ' · ' + (changes ? guide.formats.time : guide.formats.wall).format(slot.start)}
       onCancel={() => setSlot(undefined)}>
-      <ul className="library-movies">{bucket.cells.filter(item => item.first < slot.start + 1800000 && item.last > slot.start)
-        .map(({ program }) => <li key={program.id}><button data-live-item={'show-' + program.id} onClick={() => { setSlot(undefined); guide.chooseProgram(program); }}>
-          <bdi>{program.title}</bdi><small>{programTime(guide, program)}</small><ProgramTags program={program} />
+      <ul className="live-slot-list">{bucket.cells.filter(item => item.first < slot.start + 1800000 && item.last > slot.start)
+        .map(({ program }) => <li key={program.id}><button data-live-item={'show-' + slot.id} onClick={() => { setSlot(undefined); guide.chooseProgram(program); }}>
+          <strong dir="auto">{program.title}</strong><small>{programTime(guide, program, true)}</small><ProgramTags program={program} />
         </button></li>)}</ul>
       <button className="secondary" onClick={() => setSlot(undefined)}>{t('common:close')}</button>
     </Modal>}

@@ -72,7 +72,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
     {guide.notice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(guide.notice)}</Text>}
     {detail ? <ScrollView contentContainerStyle={{ gap: 12, padding: 4 }}>
       <Text className="text-secondary text-xl">{[selectedChannel && channelLabel(selectedChannel), timer?.channelName,
-        detail.startIso && guide.formats.date.format(new Date(detail.startIso)), programTime(guide, detail)].filter(Boolean).join(' · ')}</Text>
+        detail.startIso && guide.formats.date.format(new Date(detail.startIso)), programTime(guide, detail, true)].filter(Boolean).join(' · ')}</Text>
       {!!program?.overview && <Text className="text-ink text-lg">{program.overview}</Text>}
       {!!timer?.status && <Text className="text-ink text-lg">{timer.status}</Text>}
       {timer?.series && <Text className="text-ink text-lg">{[t('library:seriesTimer'),
@@ -134,7 +134,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
         data={guide.timers} keyExtractor={row => String(row.series) + row.id}
         ListEmptyComponent={<Text className="text-secondary text-lg">{t(guide.section === 'series' ? 'library:noSeriesTimers' : 'library:noRecordingTimers')}</Text>}
         renderItem={({ item }) => <View className="p-1"><Action label={[item.title, item.series ? t('library:seriesTimer') : item.status,
-          item.channelName, item.startIso && guide.formats.date.format(new Date(item.startIso)), programTime(guide, item)].filter(Boolean).join(' · ')}
+          item.channelName, item.startIso && guide.formats.date.format(new Date(item.startIso)), programTime(guide, item, true)].filter(Boolean).join(' · ')}
           press={() => { setConfirm(false); guide.chooseTimer(item); }} /></View>} />}
     </> : <>
       <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -147,12 +147,12 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
         {channel && supportsVideo && <Action label={t('library:watchChannel')} primary press={() => watch(channel)} />}
       </TVFocusGuideView>
       <Text className="text-ink text-xl">{guide.formats.date.format(new Date(guide.startIso))} · {channel
-        ? t('library:channelSchedule') : programTime(guide, guide)}</Text>
+        ? t('library:channelSchedule') : programTime(guide, guide, true)}</Text>
       {guide.loading && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
       {(!guide.loading && !guide.error || guide.channels.length > 0) && (channel
         ? <FlashList data={guide.byChannel.get(channel.id) ?? []} keyExtractor={row => row.id}
           ListEmptyComponent={guide.loading || guide.error ? undefined : <Text className="text-secondary text-lg">{t('library:noGuidePrograms')}</Text>}
-          renderItem={({ item }) => <View className="p-1"><Action label={programTime(guide, item) + ' · ' + item.title}
+          renderItem={({ item }) => <View className="p-1"><Action label={programTime(guide, item, true) + ' · ' + item.title}
             press={() => guide.chooseProgram(item)} /></View>} />
         : guide.section === 'grid' ? <ProgramGrid guide={guide} />
         : <FlashList data={guide.channels} keyExtractor={row => row.id}
@@ -166,7 +166,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
                 {guide.section === 'channels' && <Text className="text-ink text-lg">{item.currentProgramTitle}</Text>}
               </View>
               {!airing.length && guide.section === 'onNow' && !guide.loading && <Text className="text-secondary text-lg">{t('library:noGuidePrograms')}</Text>}
-              {airing.map(row => <Action key={row.id} label={[programTime(guide, row), ...programTags(row).map(id => t(id)), row.title].join(' · ')}
+              {airing.map(row => <Action key={row.id} label={[row.title, programTime(guide, row, true), ...programTags(row).map(id => t(id))].join(' · ')}
                 press={() => guide.chooseProgram(row)} />)}
             </View>;
           }} />)}

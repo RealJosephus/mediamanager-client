@@ -115,8 +115,9 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.deepEqual(await broadcast.locator('.live-tags > span').allTextContents(), ['News', 'LIVE']);
     assert.equal(await broadcast.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(26, 26, 28)');
     const firstBox = await broadcast.boundingBox(), tinyBox = await bulletin.boundingBox();
-    assert.ok(tinyBox.width < 44 && tinyBox.y >= firstBox.y + firstBox.height);
-    assert.equal(await bulletin.locator('b').isVisible(), false);
+    assert.ok(tinyBox.width >= 44 && tinyBox.height >= 44 && tinyBox.y >= firstBox.y + firstBox.height);
+    assert.equal(await bulletin.locator('b').innerText(), 'Bulletin');
+    assert.equal(await bulletin.getAttribute('aria-haspopup'), 'dialog');
     await broadcast.focus();
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.getByRole('button', { name: /Morning show/ }).evaluate(el => el === document.activeElement), true);
@@ -130,6 +131,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByRole('dialog').getByRole('button', { name: /Bulletin/ }).click();
     await page.getByRole('heading', { name: 'Bulletin' }).waitFor();
     await button('Back').click();
+    await bulletin.and(page.locator(':focus')).waitFor();
     await page.getByRole('button', { name: /Studio broadcast/ }).click();
     await button('Record series').click();
     await page.getByRole('status').filter({ hasText: 'Recording scheduled' }).waitFor();

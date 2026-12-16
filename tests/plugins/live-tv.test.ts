@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
-import { adjacentProgram, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, recordingDays, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
+import { adjacentProgram, groupGuidePrograms, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, recordingDays, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
 import { createMemoryBackend, createScopedStorage, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource as mediaManager, restoreSource as restoreMediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -260,6 +260,14 @@ test('guide placements sort ties deterministically, clip windows and retain navi
   assert.deepEqual(cells.map(cell => [cell.program.id, cell.lane]), [['early', 0], ['short', 0], ['a', 1], ['b', 2], ['late', 0]]);
   assert.equal(input[0]?.id, 'late');
   assert.equal(cells.at(-1)?.width, 25);
+  const crowded = positionPrograms([...input, row('next', 66, 67), row('later', 92, 93)], guideStart, guideEnd);
+  const grouped = groupGuidePrograms(crowded, guideTicks(guideStart, guideEnd), 960);
+  assert.equal(grouped.lanes, 2, 'Removing short broadcasts also frees their original lanes');
+  assert.deepEqual(grouped.cells.filter(cell => cell.brief).map(cell => [cell.program.id, cell.brief?.count]),
+    [['short', 2], ['later', 1]]);
+  assert.deepEqual(grouped.cells.filter(cell => !cell.brief).map(cell => cell.lane), [0, 0, 1, 0]);
+  assert.equal(grouped.cells.find(cell => cell.brief)?.width, 100 / 6);
+  assert.ok(crowded.some(cell => cell.program.id === 'next'), 'The slot dialog retains the full schedule');
   for (const [minute, id] of [[60, 'short'], [65, 'a'], [121, 'a'], [133, 'late']] as const) {
     assert.equal(adjacentProgram(cells, Date.parse(guideStart) + minute * 60000)?.program.id, id);
   }

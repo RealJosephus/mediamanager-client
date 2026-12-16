@@ -235,6 +235,30 @@ export function positionPrograms(programs: readonly SourceEpgProgram[], startIso
 
 export type Placement = ReturnType<typeof positionPrograms>[number];
 
+/** Brief broadcasts share one touch target per half hour without stretching the time scale. */
+export function groupGuidePrograms(cells: Placement[], ticks: number[], pixels: number) {
+  const visible: (Placement & { brief?: { start: number; count: number } })[] = [];
+  const groups = new Map<number, { start: number; count: number }>();
+  const ends: number[] = [];
+  for (const cell of cells) {
+    if (pixels > 0 && pixels * cell.width / 100 < 60 && ticks.length) {
+      const index = ticks.findLastIndex(tick => tick <= cell.first);
+      const group = groups.get(index);
+      if (group) { group.count++; continue; }
+      const brief = { start: ticks[index]!, count: 1 };
+      groups.set(index, brief);
+      visible.push({ ...cell, brief, left: index * 100 / ticks.length, width: 100 / ticks.length });
+      continue;
+    }
+    // Repack the remaining overlaps so a short listing cannot leave an empty lane.
+    let lane = ends.findIndex(end => end <= cell.first);
+    if (lane < 0) lane = ends.length;
+    ends[lane] = cell.last;
+    visible.push({ ...cell, lane });
+  }
+  return { cells: visible, lanes: ends.length, hasBrief: !!groups.size };
+}
+
 export function adjacentProgram(placements: readonly Placement[], time: number) {
   const distance = (item: Placement) => time < item.first ? item.first - time : time >= item.last ? time - item.last + 1 : 0;
   let best: Placement | undefined;

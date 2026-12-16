@@ -1,4 +1,4 @@
-import { adjacentProgram, channelLabel, programTags, programTime, useGuideGrid, type LiveGuide, type Placement } from '@mediamanager/app-state/live-tv';
+import { adjacentProgram, channelLabel, offsetChanges, programTags, programTime, useGuideGrid, type LiveGuide, type Placement } from '@mediamanager/app-state/live-tv';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import { Text } from './LocalizedText';
@@ -18,7 +18,8 @@ const styles = StyleSheet.create({
   ink: { color: '#0A0A0A' },
   badges: { flexDirection: 'row', gap: 6, marginTop: 6 },
   badge: { color: '#A1A1A6', fontSize: 17, borderRadius: 5, paddingHorizontal: 7, borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.22)' },
-  now: { position: 'absolute', top: 0, bottom: 0, width: 3, backgroundColor: '#FFF', borderColor: '#0A0A0A', borderWidth: 0.5 },
+  now: { position: 'absolute', bottom: 0, width: 10, height: 10, borderRadius: 5, backgroundColor: '#FFF' },
+  elapsed: { position: 'absolute', bottom: 0, start: 0, height: 4 },
 });
 
 const key = (row: number, item?: Placement) => row + ':' + (item?.program.id ?? '');
@@ -74,15 +75,18 @@ export function ProgramGrid({ guide }: { guide: LiveGuide }) {
 
   if (!rows.length) return <Text className="text-secondary text-lg">{t('library:noLiveChannels')}</Text>;
   const selected = focus?.item?.program;
+  const changes = offsetChanges(guide.startIso, guide.endIso);
+  const zone = guide.formats.time.formatToParts(Date.parse(guide.startIso)).find(part => part.type === 'timeZoneName')?.value;
   return <View style={styles.frame}>
     <Text numberOfLines={1} accessibilityLiveRegion="polite" style={styles.title}>
-      {selected && [programTime(guide, selected), ...programTags(selected).map(k => t(k)), selected.title].join(' · ')}
+      {selected && [selected.title, programTime(guide, selected, true), ...programTags(selected).map(k => t(k))].join(' · ')}
     </Text>
     <View style={styles.row}>
-      <View style={{ width: channelWidth }} />
+      <Text numberOfLines={1} style={[styles.axis, { width: channelWidth }]}>{!changes && zone}</Text>
       <View style={{ flexGrow: 1, flexBasis: 0, overflow: 'hidden' }}>
         <View style={[styles.row, { width: span, transform: [{ translateX: rtl ? span - viewport - offset : -offset }] }]}>
-          {ticks.map(tick => <Text numberOfLines={1} key={tick} style={[styles.axis, { width: slot }]}>{guide.formats.time.format(tick)}</Text>)}
+          {ticks.map(tick => <Text numberOfLines={1} key={tick} style={[styles.axis, { width: slot }]}>{(changes ? guide.formats.time : guide.formats.wall).format(tick)}</Text>)}
+          {now !== undefined && <View pointerEvents="none" style={[styles.now, { start: now * span / 100 - 5 }]} />}
         </View>
       </View>
     </View>
@@ -106,15 +110,19 @@ export function ProgramGrid({ guide }: { guide: LiveGuide }) {
                 accessibilityLabel={[programTime(guide, program), ...tags, program.title].join(' · ')}
                 onFocus={() => select(i, item)} onPress={() => guide.chooseProgram(program)}
                 style={({ focused }) => [styles.cell, { start: span * left / 100, top: laneHeight * lane, width: cellWidth }, focused && styles.selected]}>
-                {({ focused }) => cellWidth < 44 ? null : <View style={{ paddingHorizontal: 10 }}>
-                  <Text style={[styles.title, focused && styles.ink]} numberOfLines={1}>{program.title}</Text>
-                  <View style={styles.badges}>{tags.map(tag => <Text key={tag} numberOfLines={1}
-                    style={[styles.badge, focused && styles.ink, focused && { borderColor: '#0A0A0A40' }]}>{tag}</Text>)}</View>
-                </View>}
+                {({ focused }) => cellWidth < 44 ? null : <>
+                  <View style={{ paddingHorizontal: 10 }}>
+                    <Text style={[styles.title, focused && styles.ink]} numberOfLines={1}>{program.title}</Text>
+                    <View style={styles.badges}>{tags.map(tag => <Text key={tag} numberOfLines={1}
+                      style={[styles.badge, focused && styles.ink, focused && { borderColor: '#0A0A0A40' }]}>{tag}</Text>)}</View>
+                  </View>
+                  {guide.clock >= item.first && guide.clock < item.last && <View style={[styles.elapsed, {
+                    width: cellWidth * (guide.clock - item.first) / (item.last - item.first), backgroundColor: focused ? '#0A0A0A' : '#FFF',
+                  }]} />}
+                </>}
               </Pressable>;
             })}
           </View>)}
-          {now !== undefined && <View pointerEvents="none" style={[styles.now, { start: now * span / 100 }]} />}
         </View>
       </ScrollView>
     </ScrollView>
