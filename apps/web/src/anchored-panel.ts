@@ -36,11 +36,12 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
         stage.querySelector<HTMLElement>('[data-panel=settings]') ?? trigger : trigger;
     const bounds = stage?.getBoundingClientRect();
     const viewportBottom = y + visibleHeight(window);
-    // A taller 4:3 picture still leaves the lower half of a portrait detail sheet free.
-    const inline = stage?.matches('.detail-playing > .stage:not([data-immersive])');
-    const belowBoundary = bounds && bounds.top >= y && viewportBottom - bounds.bottom >= 240
-      && (bounds.height < 250 || inline && viewportBottom - bounds.bottom >= bounds.height);
-    const edges = bounds && (belowBoundary || bounds.height >= 250) ? bounds : undefined;
+    // In a portrait sheet the top strip owns its menus. Keep their origin at the
+    // pressed button even if the list needs to extend past the inline picture.
+    const inlineStrip = bounds && stage?.matches('.stage:not([data-immersive])') && target.closest('.player-strip')
+      && window.matchMedia('(orientation: portrait)').matches;
+    const belowBoundary = !inlineStrip && bounds && bounds.top >= y && viewportBottom - bounds.bottom >= 240 && bounds.height < 250;
+    const edges = !inlineStrip && bounds && (belowBoundary || bounds.height >= 250) ? bounds : undefined;
     const bar = controls?.getBoundingClientRect();
     const margin = stage ? 14 : 8;
     const left = Math.max(x + margin, (bounds?.left ?? x) + margin, bar?.left ?? x);
@@ -72,8 +73,8 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     const fromRight = (options.align === 'end') !== rtl;
     let centeredTop: number | undefined;
     if (episodes) {
-      const start = belowBoundary ? top : Math.max(y, header?.top ?? edges?.top ?? y) + 10;
-      const end = belowBoundary ? bottom : Math.min(viewportBottom, edges?.bottom ?? Infinity, bar?.bottom ?? Infinity) - 10;
+      const start = belowBoundary || inlineStrip ? top : Math.max(y, header?.top ?? edges?.top ?? y) + 10;
+      const end = belowBoundary || inlineStrip ? bottom : Math.min(viewportBottom, edges?.bottom ?? Infinity, bar?.bottom ?? Infinity) - 10;
       const shortSide = Math.min(bounds?.width ?? innerWidth, edges && !belowBoundary ? edges.height : visibleHeight(window));
       // Use the short edge so rotation keeps the same proportions and type scale.
       const baseWidth = 362, baseHeight = 384;
@@ -99,6 +100,7 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     panel.style.left = (centeredTop === undefined ? anchoredLeft : rtl ? left : right - width) + 'px';
     panel.style.top = (centeredTop ?? Math.max(top, Math.min(bottom - panel.offsetHeight, upwards ? box.top - 8 - panel.offsetHeight : box.bottom + 8))) + 'px';
     panel.dataset.side = upwards ? 'above' : 'below';
+    panel.toggleAttribute('data-inline-strip', !!inlineStrip);
     if (stage && panel instanceof HTMLDialogElement) {
       const size = panel.clientWidth + 'x' + panel.clientHeight;
       if (lastSize !== size) {
@@ -136,5 +138,6 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     panel.style.removeProperty('left');
     panel.style.removeProperty('top');
     delete panel.dataset.side;
+    panel.removeAttribute('data-inline-strip');
   };
 }

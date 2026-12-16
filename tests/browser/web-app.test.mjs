@@ -1276,8 +1276,10 @@ test('switches subtitles without jumping to the next keyframe in a Matroska file
   const before = await position();
   await control('Audio and subtitles').tap();
   const drawer = page.locator('[data-player-drawer=open]');
-  assert.ok((await drawer.boundingBox()).y >= await page.locator('.stage').evaluate(node => node.getBoundingClientRect().bottom));
+  const anchor = await control('Audio and subtitles').boundingBox();
+  assert.ok(Math.abs((await drawer.boundingBox()).y - anchor.y - anchor.height - 8) <= 1);
   await control('Subtitle track Main').tap();
+  assert.ok(Math.abs((await page.getByRole('dialog', { name: 'Subtitle track' }).boundingBox()).y - anchor.y - anchor.height - 8) <= 1);
   await page.getByRole('option', { name: 'Translation', exact: true }).tap();
   await control('Subtitle track Translation').waitFor();
   await control('Play').waitFor();

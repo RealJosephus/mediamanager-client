@@ -189,6 +189,20 @@ for (const scenario of ['quest', 'renewal', 'phone']) test(scenario === 'phone'
     });
     assert.equal(await sheet.evaluate(node => getComputedStyle(node, '::backdrop').backgroundImage), 'none');
     assert.ok((await stage.boundingBox()).y > (await sheet.boundingBox()).y);
+    for (const group of ['comments', 'tracks', 'settings']) {
+      const opener = stage.locator('[data-panel="' + group + '"]');
+      await opener.tap();
+      const drawer = stage.locator('[data-menu="' + group + '"]');
+      const anchor = await opener.boundingBox(), box = await drawer.boundingBox();
+      assert.ok(Math.abs(box.y - anchor.y - anchor.height - 8) <= 1);
+      assert.ok(box.x <= anchor.x + anchor.width / 2 && box.x + box.width >= anchor.x + anchor.width / 2);
+      assert.ok(await sheet.locator('.detail-back').evaluate(button => {
+        const bounds = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2));
+      }));
+      await back();
+      await drawer.waitFor({ state: 'detached' });
+    }
     await stage.getByRole('button', { name: 'Enter immersive view' }).tap();
     await page.waitForFunction(() => window.fixture.bounds.at(-1) === null && !!document.querySelector('[data-immersive]'));
     await back();

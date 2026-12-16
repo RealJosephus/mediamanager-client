@@ -228,6 +228,7 @@ export const transportStyles = `
 @container transport (width < 820px) { .transport-menus { gap: 0; } }
 @container transport (width < 452px) { .transport-menus { display: none; } }
 
+:is(.player-strip.native-header,.transport-row) .panel-button:enabled[aria-expanded=true],
 :is(.player-strip.native-header,.transport-row) :is(.panel-button,.choice-trigger,button):enabled:focus-visible:not([role=option]),
 .timeline-row > button.time:focus-visible, .locked-actions button:focus-visible {
   outline: 2px solid transparent; outline-offset: -2px; color: #0a0a0a; background-color: white; text-shadow: none;

@@ -292,10 +292,16 @@
   .season-options button:hover, .episode-options li:has(.episode-text:hover) { background: var(--mm-surface-3); }
 }
 :is(.stage,.native-stage):has(.player-drawer[data-player-drawer=open]) > .skip-media-segment { visibility: hidden; }
-.stage:has(.player-drawer[data-player-drawer=open]) { z-index: 10; }
+.stage:not([data-native-inline]):has(.player-drawer[data-player-drawer=open]) { z-index: 10; }
 :is(.stage,.native-stage):has(.player-drawer[data-player-drawer=open]) .controls { opacity: 1; pointer-events: auto; }
 :is(.stage,.native-stage):has(.player-drawer[data-over-bars]) :is(.player-tools,.controls,.locked-actions,.transport-lock) {
   opacity: 0; pointer-events: none;
+}
+.stage:has(.player-drawer[data-inline-strip]) :is(.controls,.transport-lock,.locked-actions) {
+  opacity: 0; pointer-events: none;
+}
+.stage:has(.player-drawer[data-inline-strip])::after {
+  content: ""; position: fixed; inset: 0; z-index: 3; background: rgb(0 0 0 / 42%); pointer-events: none;
 }
 :is(.stage,.native-stage).inactive:not(:has(.player-drawer[data-player-drawer=open],dialog[open])) .player-strip {
   opacity: 0; pointer-events: none;
