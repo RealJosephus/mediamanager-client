@@ -68,7 +68,6 @@
   font-size: 12px; line-height: 16px; opacity: 1; visibility: hidden; border-radius: inherit;
 }
 .workspace .history-swipe:is([data-open],[data-dragging]) > button.swipe-delete { visibility: visible; }
-.workspace .history-swipe[data-commit] { background: #991824; }
 .workspace .history-swipe > button.swipe-delete:hover:enabled { background: #991824; }
 .workspace .history-undo {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; border-radius: var(--mm-radius-md);

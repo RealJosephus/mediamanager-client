@@ -12,7 +12,6 @@ export function HistorySwipe({ children, label, remove }: { children: ReactNode;
     start.current = undefined;
     host.current?.style.removeProperty('--swipe-x');
     host.current?.removeAttribute('data-dragging');
-    host.current?.removeAttribute('data-commit');
     setOpen(false);
   };
   useLayoutEffect(() => {
@@ -35,9 +34,8 @@ export function HistorySwipe({ children, label, remove }: { children: ReactNode;
   }, [open]);
   function distance(x: number) {
     const press = start.current!;
-    return Math.max(0, (open ? reveal : 0) + (press.x - x) * press.direction);
+    return Math.min(reveal, Math.max(0, (open ? reveal : 0) + (press.x - x) * press.direction));
   }
-  function threshold() { return Math.max(120, host.current!.clientWidth * .6); }
   return <div ref={host} className="history-swipe" data-open={open || undefined}
     onPointerDown={event => {
       suppress.current = false;
@@ -61,9 +59,8 @@ export function HistorySwipe({ children, label, remove }: { children: ReactNode;
         press.dragging = suppress.current = true;
         node.setAttribute('data-dragging', '');
       }
-      const offset = Math.min(node.clientWidth, distance(event.clientX));
+      const offset = distance(event.clientX);
       node.style.setProperty('--swipe-x', -offset * press.direction + 'px');
-      node.toggleAttribute('data-commit', offset >= threshold());
     }}
     onPointerCancel={close}
     onLostPointerCapture={event => { if (event.target === event.currentTarget && start.current?.id === event.pointerId) close(); }}
@@ -74,8 +71,7 @@ export function HistorySwipe({ children, label, remove }: { children: ReactNode;
       start.current = undefined;
       if (!press.dragging) return;
       close();
-      if (offset >= threshold()) remove();
-      else if (offset >= reveal / 2) setOpen(true);
+      if (offset >= reveal / 2) setOpen(true);
     }}
     onClickCapture={event => {
       if (event.detail && (suppress.current || open && !(event.target as Element).closest('.swipe-delete'))) {

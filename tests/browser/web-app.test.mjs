@@ -3213,6 +3213,20 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await omnibox.getByRole('status').textContent(), 'Search with Bing');
   assert.equal(await omnibox.getByRole('heading', { name: 'Address and search' }).count(), 0);
   await omnibox.getByText('The current page').first().waitFor();
+  const swipe = page.locator('.history-swipe:has(.address-result)').first();
+  await swipe.scrollIntoViewIfNeeded();
+  const rowBox = await swipe.boundingBox();
+  const rowY = rowBox.y + rowBox.height / 2;
+  await page.mouse.move(rowBox.x + rowBox.width - 80, rowY);
+  await page.mouse.down();
+  await page.mouse.move(rowBox.x, rowY, { steps: 6 });
+  assert.ok(await swipe.evaluate(row =>
+    Math.abs(row.lastElementChild.getBoundingClientRect().left - row.getBoundingClientRect().left +
+      row.querySelector('.swipe-delete').getBoundingClientRect().width) < 1));
+  await page.mouse.up();
+  await swipe.locator('.swipe-delete:enabled').waitFor();
+  await page.keyboard.press('Escape');
+  await swipe.locator('.swipe-delete:disabled').waitFor({ state: 'attached' });
   await page.keyboard.press('Escape');
   await omnibox.waitFor({ state: 'detached' });
   await page.keyboard.press('Control+f');
