@@ -178,7 +178,7 @@ test('aggregate home preserves template order, section multiplicity and source-l
   assert.deepEqual(homeRows([a], account('empty'), true), []);
 });
 
-test('new episodes use the air date across servers and libraries while an explicit landing is preserved', () => {
+test('series use posters and a shared order for each library, independent of the combined category', () => {
   const a = account('a', 'latest', 'latest'), b = account('b', 'latest');
   for (const owner of [a, b]) {
     owner.model.library.views = owner.model.home.sections.map(section => {
@@ -189,9 +189,9 @@ test('new episodes use the air date across servers and libraries while an explic
     });
   }
   const rows = homeRows([a, b], b, true);
-  assert.deepEqual(rows.map(row => row.section.kind), ['episode-releases']);
+  assert.deepEqual(rows.map(row => row.section.kind), ['latest']);
   assert.equal(rows[0]!.section.libraryName, undefined);
-  assert.equal(rows[0]!.section.viewType, 'landscape-cards');
+  assert.equal(rows[0]!.section.viewType, 'poster-cards');
   const releases = rows[0]!.sources;
   assert.deepEqual(releases.map(row => [row.slot.slotId, row.order]), [['a', 'release'], ['a', 'release'], ['b', 'release']]);
   const added = homeRows([a, b], b, true, { movies: 'release', series: 'date-added' });
@@ -209,6 +209,14 @@ test('new episodes use the air date across servers and libraries while an explic
   assert.deepEqual(orderCatalogCards(entries, 'release', false).map(row => row.card.id), ['old', 'new', 'unknown']);
   assert.deepEqual(populateRows(added, pages, true)[0]!.entries.map(row => row.card.id), ['old', 'new', 'unknown']);
   assert.equal(homeRows([a], a, false).length, 2);
+  a.model.libraryOrders = { 'view:0': { sort: 'title', descending: false }, 'category:series': { sort: 'rating', descending: true } };
+  const single = homeRows([a], a, false);
+  assert.deepEqual(single.flatMap(row => row.sources.map(item => [item.order, item.descending])), [['title', false], ['release', true]]);
+  const grouped = homeRows([a, b], b, true);
+  assert.ok(grouped[0]!.sources.every(item => item.order === 'rating' && item.descending));
+  assert.equal(homeRows([b], b, false)[0]!.sources[0]!.order, 'release');
+  a.model.libraryOrders['view:0']!.descending = true;
+  assert.notEqual(homeRows([a], a, false)[0]!.sources[0]!.key, single[0]!.sources[0]!.key);
   const views = [a, b].map(owner => ({ ...owner, view: owner.model.library.views[0]! }));
   const route = { type: 'category', kind: 'series' } as const;
   assert.deepEqual(libraryTabs(views), ['series', 'favorites']);

@@ -140,9 +140,9 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   }
 
   /** @type {Contract['fetchPage']} */
-  const fetchPage = async (revision, sectionId, offset, order) => {
+  const fetchPage = async (revision, sectionId, offset, order, descending) => {
     const state = check(revision);
-    const page = await fetchSection({ ...state, root, sectionId, offset, order, userId, variant, get, map: (row, section) => {
+    const page = await fetchSection({ ...state, root, sectionId, offset, order, descending, userId, variant, get, map: (row, section) => {
       const resume = ['resume-video', 'resume-audio', 'next-up'].includes(section.kind);
       const episodeImages = resume ? section.imagePreference === 'primary' ||
         section.imagePreference === 'auto' && state.settings.useEpisodeImages === true : true;

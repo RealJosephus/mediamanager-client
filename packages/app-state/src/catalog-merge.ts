@@ -68,16 +68,26 @@ function identity(domain: string, slot: string, item: string) {
 // Each server sorts its own page. Interleave loaded pages without using account priority
 // as a substitute for a date, or changing the selected playback source of a merged card.
 export function orderCatalogCards(entries: CatalogCard[], sort: SourceLibrarySort | undefined, descending = false) {
-  if (sort !== 'release' && sort !== 'date-added') return entries;
+  if (!sort || sort === 'order' || sort === 'random') return entries;
+  const titles = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const byName = (a: CatalogCard, b: CatalogCard) => titles.compare(a.card.title, b.card.title);
+  if (sort === 'title') return [...entries].sort((a, b) => descending ? byName(b, a) : byName(a, b));
   const rows = entries.map(entry => {
     const { card } = entry;
-    const date = sort === 'date-added' ? card.dateAdded : card.premiereDate ?? entry.merged?.premiereDate;
-    const time = date && Date.parse(date);
+    if (sort === 'rating') return { entry, value: card.communityRating };
+    if (sort === 'year') return { entry, value: card.year };
+    if (sort === 'duration') return { entry, value: card.duration || undefined };
+    const date = sort === 'date-added' ? card.dateAdded : sort === 'recent' ? card.activityAt : card.premiereDate ?? entry.merged?.premiereDate;
+    const time = date ? Date.parse(date) : NaN;
     const fallback = sort === 'release' && card.year ? Date.UTC(card.year, 0) : undefined;
-    return { entry, time: typeof time === 'number' && Number.isFinite(time) ? time : fallback };
+    return { entry, value: Number.isFinite(time) ? time : fallback };
   });
-  rows.sort((a, b) => a.time === undefined ? Number(b.time !== undefined) : b.time === undefined ? -1
-    : descending ? b.time - a.time : a.time - b.time);
+  rows.sort((a, b) => {
+    if (a.value === b.value) return byName(a.entry, b.entry);
+    if (a.value === undefined) return 1;
+    if (b.value === undefined) return -1;
+    return descending ? b.value - a.value : a.value - b.value;
+  });
   return rows.map(row => row.entry);
 }
 

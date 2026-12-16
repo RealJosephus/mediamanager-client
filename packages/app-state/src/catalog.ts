@@ -2,6 +2,7 @@ import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { appendCards, cardKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
 import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
+import { orderKey, selectedOrder } from './library-orders.ts';
 
 type Folder = { id: string; title: string };
 export type LibraryRoute = {
@@ -115,15 +116,20 @@ export function useCatalogOrder(route: CatalogRoute, views: readonly CatalogView
   const [picked, setTab] = useState<SourceLibraryTab>();
   const tab = picked && tabs.includes(picked) ? picked : catalogLanding(route, views, tabs);
   const [choices, set] = useState<Partial<Record<SourceLibraryTab, { sort: SourceLibrarySort; descending: boolean }>>>({});
-  const pref = tab === 'episodes' ? orders.series : tab === 'movies' ? orders.movies : undefined;
+  const pref = tab === 'episodes' || tab === 'series' ? orders.series : tab === 'movies' ? orders.movies : undefined;
+  const library = (tab === 'movies' || tab === 'series') && views[0]?.view.kind === tab &&
+    (route.type === 'category' || route.type === 'library' && !route.filters && !route.parentId);
+  const key = library ? orderKey(views[0]!.view.id, views.length > 1 ? tab : undefined) : undefined;
+  const saved = key && selectedOrder(views, key);
   const routeSort = !picked && (route.type === 'library' || route.type === 'category') ? route.sort : undefined;
   const { sort, descending } = tab && choices[tab] || (routeSort ? {
     sort: routeSort, descending: routeSort !== 'title',
-  } : {
-    sort: tab === 'series' ? 'release' : pref?.value ?? views[0]?.view.defaultSort ?? 'title', descending: tab === 'series' || !!pref,
+  } : saved || {
+    sort: pref?.value ?? views[0]?.view.defaultSort ?? 'title', descending: !!pref,
   });
   function order(next: SourceLibrarySort, down = next === sort ? descending : next !== 'title') {
     if (tab) set(current => ({ ...current, [tab]: { sort: next, descending: down } }));
+    if (library && next !== 'random' && next !== 'order') orders.saveOrder(views, { sort: next, descending: down });
   }
   const releaseLabel = tab === 'episodes' || tab === 'series' ? 'airDate' : tab === 'movies' ? 'movieDate' : 'release';
   return { tabs, tab, setTab, sort, descending, order, releaseLabel } as const;

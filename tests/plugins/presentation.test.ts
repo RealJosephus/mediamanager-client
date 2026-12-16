@@ -52,14 +52,14 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   return { session, calls, prefs, config };
 }
 
-test('a release shelf queries the visible parent for aired episodes and keeps the original addition feed selectable', async () => {
+test('a series shelf queries whole shows and shares each library ordering with the grid', async () => {
   for (const connect of [jellyfin, mediaManager, emby]) {
     const { session, calls } = await fixture(connect, {
       version: connect === emby ? '4.8.11.0' : undefined,
       views: [{ Id: a, Name: 'Shows', CollectionType: 'tvshows' }, ...defaults.slice(0, 1)],
       pager(path) {
         return path.endsWith('/Latest') ? Response.json([]) : Response.json({ Items: [
-          { ...showCard, TopParentId: a, PremiereDate: '2025-04-04T00:00:00Z', DateCreated: '2025-04-11T08:13:00Z' },
+          { Id: show, Type: 'Series', Name: 'A new beginning', TopParentId: a, PremiereDate: '2025-04-04T00:00:00Z', DateCreated: '2025-04-11T08:13:00Z' },
         ], TotalRecordCount: 18 });
       },
     });
@@ -71,7 +71,8 @@ test('a release shelf queries the visible parent for aired episodes and keeps th
     const { query, path } = calls.at(-1)!;
     assert.ok(path.endsWith('/Items'));
     assert.equal(query.get('ParentId'), a);
-    assert.equal(query.get('IncludeItemTypes'), 'Episode');
+    assert.equal(query.get('IncludeItemTypes'), 'Series');
+    assert.equal(page.entries[0]!.kind, 'series');
     assert.equal(query.get('SortBy'), 'PremiereDate,SortName');
     assert.equal(query.get('SortOrder'), 'Descending,Ascending');
     assert.equal(query.get('IsMissing'), 'false');
@@ -82,7 +83,17 @@ test('a release shelf queries the visible parent for aired episodes and keeps th
     await session.fetchPage!(model.revision, sections[0]!.id, 12, 'release');
     assert.equal(calls.at(-1)!.query.get('StartIndex'), '12');
     await session.fetchPage!(model.revision, sections[0]!.id, 0, 'date-added');
-    assert.ok(calls.at(-1)!.path.endsWith('/Items/Latest'));
+    assert.equal(calls.at(-1)!.query.get('SortBy'), 'DateCreated,SortName');
+    for (const [sort, descending] of [['release', false], ['title', false], ['title', true], ['rating', true], ['date-added', true]] as const) {
+      await session.fetchPage!(model.revision, sections[0]!.id, 0, sort, descending);
+      const shelf = calls.at(-1)!.query;
+      assert.equal(shelf.get('IncludeItemTypes'), 'Series');
+      assert.equal(shelf.get('SortOrder')?.split(',')[0], descending ? 'Descending' : 'Ascending');
+      await session.libraryPage!(model.revision, { viewId: a, tab: 'series', offset: 0, limit: 48, sort, descending });
+      for (const field of ['IncludeItemTypes', 'ParentId', 'SortBy', 'SortOrder', 'IsMissing']) {
+        assert.equal(calls.at(-1)!.query.get(field), shelf.get(field));
+      }
+    }
     await session.libraryPage!(model.revision, { viewId: a, tab: 'episodes', offset: 0, limit: 48, sort: 'release', descending: true });
     assert.ok(calls.at(-1)!.query.has('MaxPremiereDate'));
     assert.equal(calls.at(-1)!.query.get('IsMissing'), 'false');

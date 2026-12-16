@@ -30,6 +30,7 @@ export interface SourceMediaCard extends SourceCatalogEntry {
   played?: boolean;
   favorite?: boolean;
   activityAt?: string;
+  communityRating?: number;
   dateAdded?: string;
   missing?: boolean;
   spoilerHidden?: boolean;
@@ -214,7 +215,7 @@ export interface SourceItemRefreshRequest {
 /** Only data crosses the source boundary. Page plans and authorization remain in the session that issued the revision. */
 export interface SourcePresentationContract extends SourcePlaylistContract {
   presentation(request: SourcePresentationRequest): Promise<SourcePresentation>;
-  fetchPage(revision: string, sectionId: string, offset: number, order?: 'release' | 'date-added'): Promise<SourceCardPage>;
+  fetchPage(revision: string, sectionId: string, offset: number, order?: SourceLibrarySort, descending?: boolean): Promise<SourceCardPage>;
   libraryPage(revision: string, query: SourceLibraryRequest): Promise<SourceCardPage>;
   searchCatalog(revision: string, query: SourceSearchRequest): Promise<SourceCardPage>;
   recordSearch(revision: string, ids: readonly string[], selected: boolean): Promise<void>;

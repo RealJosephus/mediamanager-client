@@ -26,6 +26,22 @@ const named = {
 const sorts = { title: 'SortName', 'date-added': 'DateCreated', release: 'PremiereDate', year: 'ProductionYear',
   rating: 'CommunityRating', recent: 'DatePlayed', duration: 'Runtime', random: 'Random', order: 'IndexNumber' };
 
+/** The home shelf is the first page of the same movie or series library.
+ * @param {URLSearchParams} params @param {'movies' | 'series'} kind
+ * @param {NonNullable<Query['sort']>} sort @param {boolean} descending */
+export function videoLibraryQuery(params, kind, sort, descending) {
+  if (!Object.hasOwn(sorts, sort)) throw new Error('request');
+  params.set('IncludeItemTypes', kind === 'series' ? 'Series' : 'Movie');
+  const direction = descending ? 'Descending' : 'Ascending';
+  const tie = sort !== 'title' && sort !== 'random' && sort !== 'order';
+  params.set('SortBy', sorts[sort] + (tie ? ',SortName' : ''));
+  params.set('SortOrder', direction + (tie ? ',Ascending' : ''));
+  if (sort === 'release') {
+    params.set('MaxPremiereDate', new Date().toISOString());
+    params.set('IsMissing', 'false');
+  }
+}
+
 /**
  * @param {{variant: boolean; userId: string; views: View[]; hideMissing: boolean; hidePlayed: boolean;
  *   query: Query; get(path: string): Promise<any>; map(row: Row, kind?: Card['kind']): Card | undefined}} input
@@ -64,7 +80,8 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
     if (hidePlayed) params.set('IsPlayed', 'false');
   }
   if (types) params.set('IncludeItemTypes', types);
-  if (sort === 'release' && (tab === 'episodes' || types === 'Movie' && view.kind === 'movies')) {
+  if ((tab === 'series' || tab === 'movies') && tab === view.kind) videoLibraryQuery(params, tab, sort, !!descending);
+  else if (sort === 'release' && (tab === 'episodes' || types === 'Movie' && view.kind === 'movies')) {
     params.set('MaxPremiereDate', new Date().toISOString());
     params.set('IsMissing', 'false');
   }

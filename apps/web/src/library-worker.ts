@@ -144,6 +144,7 @@ async function execute(command: LibraryRequest) {
     case 'mediaList': return hub.mediaList(...command.args);
     case 'editPlaylist': return hub.editPlaylist(...command.args);
     case 'presentation': return hub.presentation(...command.args);
+    case 'saveLibraryOrders': return hub.saveLibraryOrders(...command.args);
     case 'fetchPage': return hub.fetchPage(...command.args);
     case 'libraryPage': return hub.libraryPage(...command.args);
     case 'searchCatalog': return hub.searchCatalog(...command.args);
@@ -271,7 +272,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     || data.method === 'loadAdminView' || data.method === 'saveAdminView' || data.method === 'performAdminAction'
     || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled' || data.method === 'setPlaybackPlugin'
     || data.method === 'setProfileLock' || data.method === 'unlockProfile' || data.method === 'lockProfiles'
-    || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'setServerAlias'
+    || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'setServerAlias' || data.method === 'saveLibraryOrders'
     || data.method === 'restorePersistedState' || data.method === 'setWatchSyncDestination') {
     // Finish an in-flight sign-in before a closing view relinquishes its session.
     const next = authLifecycle.then(() => execute(data));

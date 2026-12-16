@@ -1,5 +1,6 @@
 // @ts-check
 import { cardPage, checkedId, included, key, record, validId } from './presentation-cards.mjs';
+import { videoLibraryQuery } from './library-query.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceHomeKind} Kind */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceHomeSection} Section */
@@ -131,7 +132,8 @@ export function homePlan({ variant, server, views, sources, prefs, options, dyna
       id, originId, kind, viewType: view, ...sectionStyle(row),
       text: typeof text === 'string' ? text : undefined, title: typeof title === 'string' && title.trim() ? title : undefined,
       libraryId: parent?.id, libraryName: parent?.name, temporary: row.temporary === true,
-      releaseCategory: kind === 'latest' && (parent?.kind === 'movies' || parent?.kind === 'series') ? parent.kind : undefined,
+      releaseCategory: parent?.kind === 'series' && (kind === 'latest' || kind === 'episode-releases') ? 'series'
+        : parent?.kind === 'movies' && (kind === 'latest' || kind === 'movie-releases') ? 'movies' : undefined,
     };
     sections.push(section);
     const excluded = kind === 'libraries' ? excludedParents(sources, row.ExcludedFolders)
@@ -189,12 +191,12 @@ function parentKeys(row) {
 }
 
 /**
- * @param {{plan: ReturnType<typeof homePlan>; sectionId: string; offset: number; order?: 'release' | 'date-added'; options: Options; userId: string;
+ * @param {{plan: ReturnType<typeof homePlan>; sectionId: string; offset: number; order?: import('../plugin-sdk/src/index.ts').SourceLibrarySort; descending?: boolean; options: Options; userId: string;
  *   root: URL | string; server: boolean; variant: boolean; supportsNextUpOptions: boolean; views: View[]; settings: import('../plugin-sdk/src/index.ts').SourceDisplaySettings;
  *   get: (path: string) => Promise<any>; map: (item: Row, section: Section) => Card | undefined}} input
  * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceCardPage>}
  */
-export async function fetchSection({ plan, sectionId, offset, order, options, userId, server, variant, supportsNextUpOptions, views, settings, get, map }) {
+export async function fetchSection({ plan, sectionId, offset, order, descending = true, options, userId, server, variant, supportsNextUpOptions, views, settings, get, map }) {
   const request = plan.plans.get(sectionId);
   if (!request || !Number.isSafeInteger(offset) || offset < 0) throw new Error('request');
   const { section, seed } = request, { kind } = section;
@@ -249,20 +251,16 @@ export async function fetchSection({ plan, sectionId, offset, order, options, us
   /** @param {View} view @returns {Card} */
   const tile = view => ({ kind: 'library', id: view.id, title: view.name, overview: '', position: 0, duration: 0,
     playable: false, posterUrl: view.posterUrl, thumbUrl: view.thumbUrl });
-  if (section.releaseCategory && order === 'release') {
+  if (section.releaseCategory && order) {
     const parent = views.find(view => view.id === section.libraryId);
     if (!parent || parent.excludeFromHome || parent.kind !== section.releaseCategory) return empty;
     query.set('ParentId', parent.id);
     query.set('Recursive', 'true');
-    query.set('IncludeItemTypes', parent.kind === 'series' ? 'Episode' : 'Movie');
-    query.set('IsMissing', 'false');
-    query.set('MaxPremiereDate', new Date().toISOString());
-    query.set('SortBy', 'PremiereDate,SortName');
-    query.set('SortOrder', 'Descending,Ascending');
+    videoLibraryQuery(query, section.releaseCategory, order, descending);
     if (settings.hidePlayedInLatest) query.set('IsPlayed', 'false');
     return recommendations(await get(user + '/Items?' + query));
   }
-  if (server) {
+  if (server && kind !== 'episode-releases') {
     query.set('RandomSeed', String(seed));
     const page = await get(user + '/Sections/' + encodeURIComponent(section.originId) + '/Items?' + query);
     if (kind !== 'libraries') return recommendations(page);
@@ -318,7 +316,7 @@ export async function fetchSection({ plan, sectionId, offset, order, options, us
     case 'episode-releases': {
       path = user + '/Items';
       query.set('Recursive', 'true');
-      query.set('IncludeItemTypes', { playlists: 'Playlist', collections: 'BoxSet', 'movie-releases': 'Movie', 'episode-releases': 'Episode' }[kind]);
+      query.set('IncludeItemTypes', { playlists: 'Playlist', collections: 'BoxSet', 'movie-releases': 'Movie', 'episode-releases': 'Series' }[kind]);
       if (kind.endsWith('-releases')) {
         const date = new Date(); date.setFullYear(date.getFullYear() - 1);
         query.set('MaxPremiereDate', new Date().toISOString());

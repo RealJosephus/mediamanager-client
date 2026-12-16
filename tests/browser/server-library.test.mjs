@@ -2212,7 +2212,7 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava' }, ServerId: 'tv', AccessToken: 'login' });
     if (path === '/Users/' + user) return json({ Id: user, Configuration: {} });
     if (path === '/UserViews') return json({ Items: [{ Id: library, Name: 'Drama', CollectionType: 'tvshows' }] });
-    if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: { homesection0: 'smalllibrarytiles' } });
+    if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: { homesection0: 'smalllibrarytiles', homesection1: 'latestmedia' } });
     if (path === '/UserFavoriteItems/' + episode || path === '/Users/' + user + '/PlayedItems/' + episode) {
       mutations.push([req.method, path]);
       if (path.includes('FavoriteItems')) favorite = true;
@@ -2258,6 +2258,14 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   assert.equal(await page.locator('.catalog-tools button[aria-pressed]').first().getAttribute('aria-pressed'), 'true');
   await button('Sort by Air date').click();
   await page.getByRole('option', { name: 'Title', exact: true }).click();
+  await page.locator('.catalog-grid .card-link').first().waitFor();
+  await button('Home').click();
+  const seriesShelf = page.locator('.home-row[data-shelf=series] .card-link').first();
+  await seriesShelf.getByText('Drama 0', { exact: true }).waitFor();
+  await page.reload();
+  await seriesShelf.getByText('Drama 0', { exact: true }).waitFor();
+  await button('Drama').click();
+  await button('Sort by Title').waitFor();
   const indexPicker = button('A–Z');
   await indexPicker.waitFor();
   for (const width of [320, 390, 910]) {
@@ -3345,8 +3353,8 @@ test('restores a filtered home, browses the selected library and renews an expir
   const gridCard = page.locator('.catalog-grid .card-link');
   await gridCard.waitFor();
   assert.equal(reads.at(-1).searchParams.get('ParentId'), library);
-  assert.equal(reads.at(-1).searchParams.get('SortBy'), 'PremiereDate');
-  assert.equal(reads.at(-1).searchParams.get('SortOrder'), 'Descending');
+  assert.equal(reads.at(-1).searchParams.get('SortBy'), 'PremiereDate,SortName');
+  assert.equal(reads.at(-1).searchParams.get('SortOrder'), 'Descending,Ascending');
   const loaded = reads.filter(url => url.pathname.endsWith('/Items')).length;
   const catalogViewport = page.viewportSize();
   const countLabel = page.locator('.catalog-heading .catalog-summary');

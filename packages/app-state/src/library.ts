@@ -25,7 +25,8 @@ import {
 } from '@mediamanager/plugin-sdk';
 import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
 import { searchGroupStore } from './search-scope.ts';
-import type { SourceItemRefreshRequest, SourcePlaylistEdit, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest } from '@mediamanager/plugin-sdk';
+import type { SourceItemRefreshRequest, SourcePlaylistEdit, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest, SourceLibrarySort } from '@mediamanager/plugin-sdk';
+import { libraryOrders, type LibraryOrders, type OrderedPresentation } from './library-orders.ts';
 import type { SourceRecordingEdit, SourceRecordingScheduleRequest } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
@@ -1016,21 +1017,26 @@ export function createLibraryHub(
       return value?.account === account && Array.isArray(value.views) &&
         value.views.every((type: SourceHomeView) => shapes.includes(type)) ? value.views : [];
     },
-    async presentation(slotId: string, options: SourcePresentationRequest, merged = false) {
+    async saveLibraryOrders(slotId: string, orders: LibraryOrders) {
+      const { storage } = layoutCache(slotId, false, false);
+      await storage.set('library.orders', JSON.stringify(libraryOrders(orders)));
+    },
+    async presentation(slotId: string, options: SourcePresentationRequest, merged = false): Promise<OrderedPresentation> {
       const session = requirePlayable(slotId).session;
       if (!session.presentation || !session.fetchPage) throw new Error('unsupported');
-      const model = await session.presentation(options);
-      if (requirePlayable(slotId).session !== session) throw new Error('configuration-changed');
       const { storage, key, account } = layoutCache(slotId, options.television, merged);
+      const [model, orders] = await Promise.all([session.presentation(options),
+        storage.get('library.orders').then(raw => libraryOrders(JSON.parse(raw ?? '{}'))).catch(() => ({}))]);
+      if (requirePlayable(slotId).session !== session) throw new Error('configuration-changed');
       // The persisted layout is geometry only. Names, titles, images and playback URLs require live authorization.
       const views = model.home.sections.map(section => section.viewType);
       void storage.set(key, JSON.stringify({ account, views })).catch(() => {});
-      return model;
+      return { ...model, libraryOrders: orders };
     },
-    async fetchPage(slotId: string, revision: string, sectionId: string, offset: number, order?: 'release' | 'date-added') {
+    async fetchPage(slotId: string, revision: string, sectionId: string, offset: number, order?: SourceLibrarySort, descending?: boolean) {
       const session = requirePlayable(slotId).session;
       if (!session.fetchPage) throw new Error('unsupported');
-      return session.fetchPage(revision, sectionId, offset, order);
+      return session.fetchPage(revision, sectionId, offset, order, descending);
     },
     async libraryPage(slotId: string, revision: string, query: SourceLibraryRequest) {
       const session = requirePlayable(slotId).session;

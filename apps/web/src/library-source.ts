@@ -156,6 +156,7 @@ export function openLibrarySource(host?: LibraryHost) {
     home: {
       photo: (...args) => call('photo', ...args),
       presentation: (...args) => call('presentation', ...args),
+      saveLibraryOrders: (...args) => call('saveLibraryOrders', ...args),
       homeStructure: (...args) => call('homeStructure', ...args),
       fetchPage: (...args) => call('fetchPage', ...args),
       libraryPage: (...args) => call('libraryPage', ...args),

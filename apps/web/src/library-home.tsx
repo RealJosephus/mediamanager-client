@@ -150,7 +150,8 @@ function HomeStrip({ row, actions, home, browse, openRow, edit }: {
       {columns ? <div className="library-tiles">{cards.map((card, i) => <div key={card.key}
         style={{ '--compact-cols': columns[0]![i], '--medium-cols': columns[1]![i], '--large-cols': columns[2]![i] } as CSSProperties}>{card}</div>)}</div>
         : section.direction === 'vertical' || shape === 'list' ? <div className="home-strip" data-direction="vertical" data-shape={shape}
-          data-view={section.viewType}>{cards}</div> : <CatalogRail shape={shape} count={cards.length}>{cards}</CatalogRail>}
+          data-view={section.viewType}>{cards}</div> : <CatalogRail key={JSON.stringify([row.sources[0]?.order, row.sources[0]?.descending])}
+            shape={shape} count={cards.length}>{cards}</CatalogRail>}
     </>}
     {row.failed.map(item => <div className="catalog-notice" key={item.key}>
       <span>{t('library:sourceUnavailable', { names: home.sourceName(item.slot) })}</span>
@@ -493,7 +494,7 @@ export function LibraryHomeScreen(props: Props) {
       {drawerBody}
     </aside>}
     {props.children}
-    {(pin.failed || hero.failed || home.orders.movies.failed || home.orders.series.failed) && <p role="alert">{t('common:preferenceError')}</p>}
+    {(pin.failed || hero.failed || home.orders.failed || home.orders.movies.failed || home.orders.series.failed) && <p role="alert">{t('common:preferenceError')}</p>}
     {home.failed.map(slot => home.scope.locked?.includes(slot.slotId) ? <div role="status" key={slot.slotId} className="catalog-notice">
       <span><bdi>{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</bdi> · {t('library:profileLocked')}</span>
       <button className="secondary" disabled={props.busy} onClick={() => props.reconnect(slot)}>{t('library:unlockProfile')}</button>
