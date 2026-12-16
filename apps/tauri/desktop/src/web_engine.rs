@@ -1086,8 +1086,9 @@ impl SystemWebViewBackend {
         use Request::*;
         match request {
             Capabilities => {
-                let inline = crate::with_player(|state| Ok(state.player.surface().supports_inline()))
-                    .unwrap_or(false);
+                let inline =
+                    crate::with_player(|state| Ok(state.player.surface().supports_inline()))
+                        .unwrap_or(false);
                 #[cfg(target_os = "macos")]
                 let extensions = extensions::available();
                 #[cfg(not(target_os = "macos"))]

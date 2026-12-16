@@ -176,7 +176,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
       const stage = capabilities && item.manifest.requiredHostCapabilities?.includes('webEngine')
         ? nativeWebStage(pluginId + '::default') : undefined;
       let activation: typeof registry | undefined, session: WorkspaceSession | undefined;
-        let playback: ((tabId?: string, resume?: boolean) => Promise<void>) | undefined;
+      let playback: ((tabId?: string, resume?: boolean) => Promise<void>) | undefined;
       let shaders: ReturnType<typeof openPluginWorker> | undefined;
       async function shutdown() {
         shaders?.close();
@@ -257,9 +257,13 @@ export async function nativeWorkspaces(host: LibraryHost) {
           },
           async present(next: WebPresentation) {
             if (!engine) return;
-            if (stage && next.menuClip && visible && visible === next.tabId) {
+            if (stage && next.menuClip && next.bounds && visible && visible === next.tabId) {
               try {
+                // Keep the child in sync if the window resizes under a menu.
+                // The engine deduplicates unchanged geometry.
+                await engine.present(visible, next.bounds, false);
                 await stage.request({ operation: 'menuClip', tabId: visible, clip: next.menuClip });
+                await playback?.(visible);
                 clipped = visible;
                 if (!signal.aborted) document.documentElement.setAttribute('data-mm-menu', '');
                 return;

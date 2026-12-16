@@ -147,7 +147,12 @@ export function viewportPlayback(stage: Stage, policy: Policy) {
     });
   }
   return async (tab?: string, resume = false) => {
-    if (tab && tab === current?.tab) return;
+    if (current && tab === current.tab) {
+      // The WebView can move (e.g. a find bar opens) while its video stays
+      // at exactly the same document-relative coordinates.
+      current.bounds = undefined;
+      return;
+    }
     const old = current;
     current = undefined;
     clearTimeout(timer);

@@ -2985,8 +2985,11 @@ test('native workspace covers a playing tab and restores its downloads after an 
       if (method !== 'web_engine') throw Error('Unsupported ' + method);
       entries.push(r);
       switch (r.operation) {
-        case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true, downloadTargets: 'http', webHeadset: true,
+        case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true, downloadTargets: 'http', webHeadset: true, menuClip: true,
           pageTools: ['print', 'screenshot', 'devtools'] };
+        case 'menuClip':
+          if (!window.liveMenus) throw Error('Clipping unavailable');
+          return;
         case 'pageTool': return r.tool === 'screenshot' ? {
           png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
         } : {};
@@ -3266,6 +3269,21 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.locator('.page-capture').waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1024, height: 800 });
   await page.getByRole('tab', { name: 'The current page' }).waitFor();
+  await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds?.width === 1536);
+  const marker = await page.evaluate(() => { window.liveMenus = true; return window.operations.length; });
+  await button('More').click();
+  await page.locator('html[data-mm-menu]').waitFor();
+  const firstClip = await page.evaluate(() => window.operations.filter(call => call.operation === 'menuClip').at(-1).clip);
+  assert.ok(firstClip[0] > 0 && firstClip[2] <= 1536 && firstClip[4] > 0);
+  await page.setViewportSize({ width: 960, height: 800 });
+  await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds?.width === 1440 &&
+    window.operations.filter(call => call.operation === 'menuClip').at(-1)?.clip?.[2] <= 1440);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.operations.filter(call => call.operation === 'menuClip').at(-1)?.clip === null);
+  assert.equal(await page.evaluate(start => window.operations.slice(start).some(call =>
+    call.operation === 'present' && (call.occluded || call.pauseMedia)), marker), false);
+  await page.evaluate(() => { window.liveMenus = false; });
+  await page.setViewportSize({ width: 1024, height: 800 });
   await page.keyboard.press('Control+h');
   await records.locator('time').first().waitFor();
   assert.ok(await filter.evaluate(input => input === document.activeElement));
