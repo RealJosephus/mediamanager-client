@@ -11,6 +11,7 @@ import { BrowserSettings } from './browser-settings';
 import { HistoryUndo, linkActions, RecordMenu } from './browser-records';
 import { PageScreenshot } from './page-screenshot';
 import { useWindowCaption } from './window-caption';
+import { useShellActions } from './shell-bar';
 import type { ActiveWorkspace } from './native-workspace';
 import { Modal, useModal } from './modal';
 import { visibleHeight } from './window-appearance';
@@ -340,18 +341,21 @@ export function WorkspaceHome({ title, mobile, leave, privateWindow, children }:
     title={label} onClick={leave}>{privateWindow ? <Icon name="close" /> : <FolioSymbol size={20} />}</button>;
   return mobile ? home : <div className="space-home--capsule mm-brand-capsule">
     {home}<span className="mm-brand-capsule-sep" aria-hidden="true" />
-    {children || <span className="space-home-scope"><bdi>{title}</bdi></span>}
+    {children || <span className="space-home-scope" title={title}>
+      {privateWindow && <Icon name="incognito" size={17} />}<bdi>{title}</bdi>
+    </span>}
   </div>;
 }
 
 export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, panelHeader, error, suspended, openShader, viewport, videoSettings,
   pageTools, invokeTool, privateWindow }: {
   pageTools?: ActiveWorkspace['pageTools']; invokeTool?: ActiveWorkspace['pageTool']; privateWindow?: boolean;
-  snapshot: WorkspaceSnapshot; chrome: WorkspaceChrome; run: Execute; leave(): void; panelBody?: ReactNode; error?: string;
+  snapshot: WorkspaceSnapshot; chrome: WorkspaceChrome; run: Execute; leave(): Promise<void>; panelBody?: ReactNode; error?: string;
   panelHeader?: ReactNode;
   suspended: boolean; openShader(): void; viewport: RefObject<HTMLDivElement | null>; videoSettings?: ReactNode;
 }) {
   const ui = snapshot.controls!, meta = chrome.omnibox;
+  const shell = useShellActions();
   const [overlay, show] = useState<'more' | 'address' | 'recent' | 'recentMore' | 'scripts' | 'scriptsMore' | 'shield'>();
   const scriptTrigger = useRef<HTMLButtonElement>(null);
   const shieldTrigger = useRef<HTMLButtonElement>(null);
@@ -514,9 +518,13 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     chrome.activeSheet === 'profiles' && tabs && secondary && chrome.profile ? profileMenu :
     ['profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
   const homeLabel = localText(privateWindow ? 'workspace:closePrivate' : 'workspace:returnHome');
+  const switchScope = !privateWindow && !mobile && isBrowser ? shell.showWorkspaceMenu : undefined;
   const openHome = <WorkspaceHome title={chrome.title} mobile={mobile} privateWindow={privateWindow} leave={leave}>
-    {tabs && tabButton ? <button ref={tabMenu} className="space-home-scope" type="button" title={tabButton.label} aria-label={tabButton.label}
-      aria-haspopup="dialog" aria-expanded={chrome.activeSheet === 'tabs'} onClick={() => void action(tabButton)}>
+    {switchScope ? <button className="space-home-scope" type="button" title={localText('home:scopeSwitcher')}
+      aria-label={localText('home:scopeSwitcher')} aria-haspopup="dialog" aria-expanded={!!shell.workspaceMenu}
+      onClick={event => switchScope(event.currentTarget, leave)} onKeyDown={event => {
+        if (event.key === 'ArrowDown') { event.preventDefault(); switchScope(event.currentTarget, leave); }
+      }}>
       <bdi>{chrome.title}</bdi><Icon name="down" size={14} /></button>
       : null}
   </WorkspaceHome>;
@@ -655,7 +663,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       </div>
       {chrome.newTab && <Action item={chrome.newTab} run={action} />}
       <div className="browser-tab-end">
-      {privateWindow && <span className="browser-private"><Icon name="incognito" size={17} />{localText('workspace:privateMode')}</span>}
+      {tabButton && <Action item={tabButton} trigger={tabMenu} expanded={!!switchingTabs} run={action} />}
+      {privateWindow && <span className="browser-private"><Icon name="incognito" size={17} /><bdi>{localText('workspace:privateMode')}</bdi></span>}
       {chrome.reopenTab && !chrome.reopenTab.disabled && <button className="browser-reopen" type="button" ref={reopenButton}
         aria-label={chrome.reopenTab.label} aria-haspopup={recent ? 'dialog' : undefined} aria-expanded={recent ? overlay === 'recent' : undefined}
         title={chrome.reopenTab.label + (chrome.reopenTab.shortcut ? ' (' + chrome.reopenTab.shortcut + ')' : '')}

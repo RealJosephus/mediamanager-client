@@ -26,7 +26,7 @@ import { VideoShaderControls } from './video-shader-controls';
 import { BookPicker, LocalReader, readerExtensions, type DownloadBook } from './local-reader';
 import { useLocalPhotos } from './local-photos';
 import { ServerLibrary } from './server-library';
-import { BrandScopeCapsule, FileActions, NetworkStreamModal, ShellActionsProvider } from './shell-bar';
+import { BrandScopeCapsule, FileActions, NetworkStreamModal, ShellActionsProvider, type WorkspaceMenu } from './shell-bar';
 import { HeadsetOptions } from './headset-options';
 import { NativeDirectQuality, NativeTrackMenus } from './native-tracks';
 import { nativeWorkspaces, type WorkspaceCatalog } from './native-workspace';
@@ -141,6 +141,7 @@ export function NativePlayerApp() {
   const [workspacePlugins, setEntries] = useState<ReturnType<WorkspaceCatalog['list']>>([]);
   const entries = useMemo(() => workspacePlugins.map(item => ({ ...item, name: pluginLabel(item.manifest) })), [workspacePlugins, t]);
   const [workspace, setWorkspace] = useState<{ id: string; initialMedia?: string }>();
+  const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenu>();
   const [workspacesReady, ready] = useState(false);
   useEffect(() => {
     if (import.meta.env.PROD || !workspacesReady || catalog?.privateWindow) return;
@@ -278,6 +279,26 @@ export function NativePlayerApp() {
   };
   const nativeShellActions = {
     isNative: true,
+    workspaceMenu,
+    showWorkspaceMenu: (button: HTMLButtonElement, leave: () => Promise<void>) => {
+      if (!workspace || catalog?.privateWindow) return;
+      let leaving = false;
+      setWorkspaceMenu({
+        workspaceId: workspace.id,
+        trigger: { current: button }, anchor: { current: button.parentElement },
+        close: () => setWorkspaceMenu(undefined),
+        choose: action => {
+          if (leaving) return;
+          leaving = true;
+          // A workspace owns the video surface until its tabs are released.
+          void leave().then(() => {
+            setConnectOnEntry(false);
+            setLibraryOpen(true);
+            action();
+          });
+        },
+      });
+    },
     activeLocalLabel: state.title ?? undefined,
     localError: error || undefined,
     workspaces: entries,
@@ -331,9 +352,10 @@ export function NativePlayerApp() {
         {error && <p role="alert" className="error">{error}</p>}
       </section>} />
   </main>}
-  {workspace && catalog && <BackScope active={workspaceVisible}><WorkspaceStage catalog={catalog} pluginId={workspace.id} initialMedia={workspace.initialMedia} style={safeArea}
+  {workspace && catalog && <BackScope active={workspaceVisible}><WorkspaceStage key={workspace.id} catalog={catalog} pluginId={workspace.id} initialMedia={workspace.initialMedia} style={safeArea}
     suspended={!!download || !!reading} onRead={setReading} onPlay={resume => { setError(''); setDownload({ resume }); }}
     onLeave={() => {
+      setWorkspaceMenu(undefined);
       if (catalog.privateWindow) void catalog.closePrivateWindow();
       else setWorkspace(undefined);
     }} /></BackScope>}

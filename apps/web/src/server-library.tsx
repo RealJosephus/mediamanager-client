@@ -46,7 +46,8 @@ import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields } from './library-search';
 import { CatalogSettings, InstalledPlugins } from './installed-plugins';
-import { AppSettingsButton, BrandScopeCapsule, StartHubView, useShellActions, type DiscoveryLink, type ScopeCapsuleProps } from './shell-bar';
+import { createPortal } from 'react-dom';
+import { AppSettingsButton, BrandScopeCapsule, ScopeMenu, StartHubView, useShellActions, type DiscoveryLink, type ScopeCapsuleProps } from './shell-bar';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
@@ -222,7 +223,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   const enabledPlugins = plugins.filter(plugin => plugin.enabled && !plugin.directDiscovery);
   const connected = slots.length > 0;
-  const keepLibrary = foreground || connected || standaloneSearch;
+  const keepLibrary = foreground || connected || standaloneSearch || !!shell.workspaceMenu;
   const canSearchHere = !connected && !showForm && !busy &&
     (!!localItems?.length || !!shell.workspaces?.some(item => item.enabled && item.manifest.mediaLinks?.length));
   useEffect(() => {
@@ -1078,7 +1079,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const panel = foreground && secondary();
   const covered = !foreground || expanded || !!panel;
   function withMusic(page: ReactNode) {
-    return <BackScope active={foreground}>
+    return <><BackScope active={foreground}>
       <ForegroundPlayback.Provider value={musicPriority.claim}>
         <div hidden={covered} inert={covered} style={covered ? undefined : { display: 'contents' }}>{page}</div>
         <div hidden={!panel || expanded} inert={expanded} style={panel && !expanded ? { display: 'contents' } : undefined}>{panel}</div>
@@ -1097,7 +1098,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <LibraryPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.itemIds, lists.account.model.revision])}
           account={lists.account} client={source.current.playlists} navigation={lists} route={lists.route}
           busy={busy} problem={error ? t(error) : undefined} open={entry => openCard(entry, 'open', null)} />}
-    </BackScope>;
+    </BackScope>
+    {shell.workspaceMenu && createPortal(<ScopeMenu {...capsuleProps} {...shell.workspaceMenu}
+      inStartHub={false} activeSlotId={undefined} mergedMode={false}
+      onStartHub={connected ? capsuleProps.onStartHub : showStart}
+      onAddSource={connected ? capsuleProps.onAddSource : () => setShowForm(true)} />, document.body)}
+    </>;
   }
   function secondary() {
     if (adminSlot && source.current) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>

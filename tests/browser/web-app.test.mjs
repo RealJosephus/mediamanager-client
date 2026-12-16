@@ -3272,7 +3272,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds?.width === 1536);
   const marker = await page.evaluate(() => { window.liveMenus = true; return window.operations.length; });
   await button('More').click();
-  await page.locator('html[data-mm-menu]').waitFor();
+  await page.locator('html[data-mm-menu]').waitFor({ state: 'attached' });
+  await page.waitForFunction(() => window.operations.some(call => call.operation === 'menuClip' && call.clip));
   const firstClip = await page.evaluate(() => window.operations.filter(call => call.operation === 'menuClip').at(-1).clip);
   assert.ok(firstClip[0] > 0 && firstClip[2] <= 1536 && firstClip[4] > 0);
   await page.setViewportSize({ width: 960, height: 800 });
@@ -3298,6 +3299,13 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.ok(await page.locator('.browser-profile button').getAttribute('aria-label'));
   assert.deepEqual(await page.locator('.browser-tab-bar .space-home--capsule').boundingBox(),
     { x: 20, y: 7, width: 171, height: 34 });
+  const sourcePicker = page.locator('.browser-tab-bar .space-home-scope');
+  assert.equal(await sourcePicker.getAttribute('aria-label'), 'Switch source or view');
+  await sourcePicker.click();
+  await page.locator('.mm-scope-menu').getByRole('button', { name: 'Local media' }).waitFor();
+  await page.locator('.mm-scope-menu [aria-current=page]').filter({ hasText: 'Browser' }).click();
+  await page.locator('.mm-scope-menu').waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('tab', { name: 'The current page', selected: true }).count(), 1);
   await page.keyboard.press('Control+l');
   await page.locator('.space-bar').getByRole('textbox').waitFor();
   await address.fill('video.ex');
@@ -3528,6 +3536,16 @@ test('a private window uses the app palette without loading the account library'
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
   await page.locator('.workspace .private-notice').waitFor();
   assert.equal(await page.locator('.native-library').count(), 0);
+  assert.equal(await page.locator('button.space-home-scope').count(), 0);
+  await page.evaluate(() => {
+    document.documentElement.dataset.windowCaption = 'windows';
+    window.dispatchEvent(new Event('caption-change'));
+  });
+  await page.setViewportSize({ width: 320, height: 455 });
+  const strip = page.locator('.browser-tab-bar');
+  await strip.locator('[data-symbol=tabs]').waitFor();
+  await strip.locator('.space-home-scope svg').waitFor();
+  assert.ok(await strip.evaluate(bar => bar.scrollWidth <= bar.clientWidth));
   const expectTheme = theme => page.waitForFunction(value =>
     getComputedStyle(document.querySelector('.workspace')).colorScheme === value, theme);
   await expectTheme('light');

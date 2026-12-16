@@ -22,6 +22,9 @@
 }
 .space-home--capsule button.space-home-scope::after { content: ''; position: absolute; inset-block: -8px; inset-inline: -1px -3px; }
 .space-home-scope .icon { color: var(--mm-ink-secondary); }
+.workspace .browser-tab-bar span.space-home-scope .icon { display: none; }
+.workspace .browser-tab-bar span.space-home-scope bdi,
+.browser-tab-end .browser-private bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .workspace .space-bar button:is([aria-pressed=true], [aria-checked=true], [aria-expanded=true]),
 .workspace .browser-tab-bar button[aria-expanded=true] { color: var(--mm-ink); background: var(--mm-surface-3); }
 .workspace button:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px currentColor; }
@@ -111,13 +114,17 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
   html[data-window-caption] .workspace .browser-tab-bar { padding-inline-start: 6px; gap: 2px; }
   html[data-window-caption] .workspace .browser-tab-bar .space-home--capsule { width: 74px; }
   html[data-window-caption] .workspace .browser-tab-bar .space-home-scope { padding-inline: 5px; }
-  html[data-window-caption] .workspace .browser-tab-bar :is(.space-home-scope bdi,.browser-profile,.browser-reopen) { display: none; }
+  html[data-window-caption] .workspace .browser-tab-bar :is(.space-home-scope bdi,.browser-profile,.browser-reopen,.browser-private) { display: none; }
+  html[data-window-caption] .workspace .browser-tab-bar span.space-home-scope .icon { display: block; }
 }
 @media (max-width: 459px) {
   html[data-window-caption] .workspace .browser-tab-bar .browser-tabs { display: none; }
+  html[data-window-caption] .workspace .browser-tab-bar .browser-tab-end { padding-inline-start: 0; gap: 0; }
+  html[data-window-caption] .workspace .browser-tab-bar .browser-tab-end button,
+  html[data-window-caption] .workspace .browser-tab-bar > .space-action { width: 34px; min-width: 34px; }
 }
 .browser-private { display: inline-flex; align-items: center; flex: none; gap: 7px; color: var(--mm-ink-secondary); font-size: 13px; }
-.browser-tab-end .browser-private { background: var(--mm-surface-2); padding: 7px 12px; border-radius: 999px; }
+.browser-tab-end .browser-private { max-width: 20vw; background: var(--mm-surface-2); padding: 7px 12px; border-radius: 999px; }
 .workspace .space-start .private-notice { width: min(100%, 480px); text-align: center; margin: 20px auto; font-size: 14px; line-height: 1.55; color: var(--mm-ink-secondary); }
 .workspace .page-capture[open] { width: min(90vw, 840px); }
 .page-capture img { display: block; width: 100%; max-height: 58dvh; object-fit: contain; background: var(--mm-canvas); border-radius: 10px; }

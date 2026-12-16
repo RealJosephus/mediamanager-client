@@ -1,7 +1,7 @@
 import { breakpoints, tileColumns, type IconName } from '@mediamanager/design-tokens';
 import type { ConnectionSlot, RegisteredPluginStatus } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
-import { createContext, useContext, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { LocalShelves } from './local-shelves';
@@ -15,6 +15,8 @@ import './shell-bar.css';
 export { parseDirectStreamUrl, type ParsedDirectStream } from './direct-stream';
 
 export interface ShellActionsContextValue {
+  workspaceMenu?: WorkspaceMenu;
+  showWorkspaceMenu?(button: HTMLButtonElement, leave: () => Promise<void>): void;
   readonly isNative?: boolean;
   readonly activeLocalLabel?: string;
   readonly localError?: string;
@@ -88,38 +90,23 @@ export interface ScopeCapsuleProps {
   onAddSource?(): void;
 }
 
-export function BrandScopeCapsule({
-  discoveryLinks = [],
-  disabled,
-  onBack,
-  onNavigate,
-  scopeLabel,
-  inStartHub = false,
-  inLocalMedia = false,
-  slots = [],
-  activeSlotId,
-  preferredSlotId,
-  mergedMode = false,
-  onStartHub,
-  onLocalMedia,
-  onSelectScope,
-  onOrderSources,
-  onAddSource,
-}: ScopeCapsuleProps) {
+interface ScopeMenuAnchor {
+  trigger: RefObject<HTMLElement | null>;
+  anchor: RefObject<HTMLElement | null>;
+  close(): void;
+}
+
+export interface WorkspaceMenu extends ScopeMenuAnchor {
+  workspaceId: string;
+  choose(action: () => void): void;
+}
+
+export function BrandScopeCapsule(props: ScopeCapsuleProps) {
+  const { disabled, onBack, onNavigate, scopeLabel, inStartHub, onStartHub } = props;
   const t = useMessages();
-  const shell = useShellActions();
   const [open, setOpen] = useState(false);
   const capsuleRef = useRef<HTMLDivElement>(null);
   const peerRef = useRef<HTMLButtonElement>(null);
-  const catalogSlots = slots.filter(slot => !slot.isApiKeyAdmin);
-  const enabledWorkspaces = (shell.workspaces ?? []).filter(entry => entry.enabled);
-  const localStage = (!inStartHub || shell.isNative || shell.activeLocalLabel) && (onLocalMedia ?? shell.onOpenLocalStage);
-
-  function act(fn?: () => void) {
-    setOpen(false);
-    onNavigate?.();
-    fn?.();
-  }
 
   const leadingLabel = t(onBack ? 'library:musicBack' : 'home:startHub');
   return <>
@@ -131,7 +118,7 @@ export function BrandScopeCapsule({
         title={leadingLabel}
         data-active={!onBack && inStartHub ? 'true' : undefined}
         disabled={disabled}
-        onClick={onBack ?? (() => act(onStartHub))}
+        onClick={onBack ?? (() => { setOpen(false); onNavigate?.(); onStartHub(); })}
       >
         {onBack ? <Icon name="back" size={18} /> : <FolioSymbol size={20} />}
       </button>
@@ -153,13 +140,33 @@ export function BrandScopeCapsule({
         <span className="mm-brand-capsule-chevron"><Icon name="down" size={14} /></span>
       </button>
     </div>
-    {open && <AnchoredPopover
+    {open && <ScopeMenu {...props} trigger={peerRef} anchor={capsuleRef} close={() => setOpen(false)} />}
+  </>;
+}
+
+export function ScopeMenu({
+  discoveryLinks = [], inStartHub = false, inLocalMedia = false, slots = [], activeSlotId,
+  preferredSlotId, mergedMode = false, onStartHub, onNavigate, onLocalMedia, onSelectScope,
+  onOrderSources, onAddSource, trigger, anchor, close, workspaceId, choose,
+}: ScopeCapsuleProps & ScopeMenuAnchor & Partial<Pick<WorkspaceMenu, 'workspaceId' | 'choose'>>) {
+  const t = useMessages();
+  const shell = useShellActions();
+  const catalogSlots = slots.filter(slot => !slot.isApiKeyAdmin);
+  const enabledWorkspaces = (shell.workspaces ?? []).filter(entry => entry.enabled);
+  const localStage = (!inStartHub || shell.isNative || shell.activeLocalLabel) && (onLocalMedia ?? shell.onOpenLocalStage);
+  function act(fn: () => void) {
+    if (choose) { choose(fn); return; }
+    close();
+    onNavigate?.();
+    fn();
+  }
+  return <AnchoredPopover
       title={t('home:scopeSwitcher')}
       hideHeader
-      trigger={peerRef}
-      anchor={capsuleRef}
+      trigger={trigger}
+      anchor={anchor}
       sheetOnCompact={false}
-      onClose={() => setOpen(false)}
+      onClose={close}
       width={slots.length || enabledWorkspaces.length || discoveryLinks.length ? 300 : 224}
     >
       <div className="mm-scope-menu">
@@ -191,10 +198,10 @@ export function BrandScopeCapsule({
         )}
         {!!discoveryLinks.length && <div className="mm-scope-group-label">{t('library:discover')}</div>}
         {discoveryLinks.map(link => <button key={link.id} type="button" className="mm-scope-item"
-          data-active={!inStartHub && link.active ? 'true' : undefined} onClick={() => act(link.open)}>
+          data-active={!workspaceId && !inStartHub && link.active ? 'true' : undefined} onClick={() => act(link.open)}>
           <Icon name="film" size={18} />
           <span className="mm-scope-item-text"><bdi className="mm-scope-item-title">{link.name}</bdi></span>
-          {!inStartHub && link.active && <span className="mm-scope-check"><Icon name="check" size={16} /></span>}
+          {!workspaceId && !inStartHub && link.active && <span className="mm-scope-check"><Icon name="check" size={16} /></span>}
         </button>)}
         {!!enabledWorkspaces.length && <div className="mm-scope-group-label">{t('home:onlineSites')}</div>}
         {enabledWorkspaces.map(entry => (
@@ -202,12 +209,15 @@ export function BrandScopeCapsule({
             key={entry.id}
             type="button"
             className="mm-scope-item"
-            onClick={() => act(() => shell.onOpenWorkspace?.(entry.id))}
+            data-active={entry.id === workspaceId || undefined}
+            aria-current={entry.id === workspaceId ? 'page' : undefined}
+            onClick={() => entry.id === workspaceId ? close() : act(() => shell.onOpenWorkspace?.(entry.id))}
           >
             <Icon name={entry.manifest.webMatches ? 'online-video' : 'globe'} size={18} />
             <span className="mm-scope-item-text">
               <span className="mm-scope-item-title"><bdi>{entry.name}</bdi></span>
             </span>
+            {entry.id === workspaceId && <span className="mm-scope-check"><Icon name="check" size={16} /></span>}
           </button>
         ))}
 
@@ -270,8 +280,7 @@ export function BrandScopeCapsule({
           </button>
         </>}
       </div>
-    </AnchoredPopover>}
-  </>;
+    </AnchoredPopover>;
 }
 
 export function NetworkStreamModal({ open, onClose, onPlay }: {
