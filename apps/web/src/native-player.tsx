@@ -176,7 +176,6 @@ export function NativePlayerApp() {
     }, () => { if (active) setError(localText('workspace:openFailed')); }).finally(() => { if (active) ready(true); });
     return () => { active = false; stopThemeSync?.(); };
   }, []);
-  useEffect(() => { if (!state.title) setImmersive(false); }, [state.title]);
   const { stage, inactive, wake, hide } = useIdleControls(!state.paused && !state.ended && !error && !state.notice && !state.buffering && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
     if (workspaceVisible || reading) return;
@@ -213,10 +212,30 @@ export function NativePlayerApp() {
     if (state.ended) await command('seek', { seconds: 0 });
     await command('set_paused', { paused: !state.paused && !state.ended });
   }
+  const fullscreen = useRef({ requested: false, applied: false, revision: 0 });
   const full = useCallback(async (enabled: boolean) => {
-    try { await panelCommand<Status>('fullscreen', { enabled }); setImmersive(enabled); }
-    catch { setError(localText('diagnostics:fullscreenFailed')); }
+    // The window can resize before the bridge returns its playback status. Escape
+    // must already target fullscreen, even while the enter command is pending.
+    const request = fullscreen.current;
+    const revision = ++request.revision;
+    request.requested = enabled;
+    setImmersive(enabled);
+    try {
+      await panelCommand<Status>('fullscreen', { enabled });
+      request.applied = enabled;
+      return true;
+    } catch {
+      if (request.revision === revision) {
+        request.requested = request.applied;
+        setImmersive(request.applied);
+        setError(localText('diagnostics:fullscreenFailed'));
+      }
+      return false;
+    }
   }, []);
+  useEffect(() => {
+    if (!state.title && fullscreen.current.requested) void full(false);
+  }, [state.title, full]);
   const { automatic } = useDevicePreferences();
   const openedVideo = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -228,11 +247,11 @@ export function NativePlayerApp() {
   }, [state.title, state.displayAspect, state.headsetPanel, workspaceVisible, libraryOpen, automatic.value, immersive, full]);
   useBackAction('files', libraryOpen === false && !workspace ? () => enterLibrary(false) : undefined);
   async function stopOrReturn() {
-    if (!download) return command('stop');
     if (switching) return;
     setSwitching(true);
     try {
-      if (immersive) await full(false);
+      if (fullscreen.current.requested && !await full(false)) return;
+      if (!download) return await command('stop');
       await download.resume();
       setState({ title: null, time: 0, duration: 0, paused: true, ended: false, safeAreaPixels: state.safeAreaPixels });
       setError('');
@@ -240,14 +259,15 @@ export function NativePlayerApp() {
     } catch { setError(localText('workspace:restoreFailed')); }
     finally { setSwitching(false); }
   }
-  useBackAction('stage', download || !libraryOpen && state.title && !workspace ? stopOrReturn : undefined);
+  useBackAction('stage', download || !libraryOpen && state.title && !workspace
+    ? () => fullscreen.current.requested ? full(false) : stopOrReturn() : undefined);
   useBackAction('immersive', immersive ? () => full(false) : undefined);
   const safeArea = hostSafeArea(state.safeAreaPixels);
   useWindowAppearance(download || !libraryOpen && !workspace && state.title ? 'video' : undefined, immersive, useVideoDirection(state.displayAspect));
   async function enterLibrary(connect = true) {
     setSwitching(true);
     try {
-      if (immersive) await full(false);
+      if (fullscreen.current.requested && !await full(false)) return;
       await leaveLocalStage();
       setState(previous => ({ title: null, time: 0, duration: 0, paused: true, ended: false, safeAreaPixels: previous.safeAreaPixels }));
       setConnectOnEntry(connect);

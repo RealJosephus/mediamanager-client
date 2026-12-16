@@ -925,6 +925,8 @@ test('desktop transport keys respect editing, focus, delayed clocks, live media 
       else if (name === 'stop') window.transport.title = null;
       else if (!['fullscreen', 'seek'].includes(name)) throw Error('Unexpected command ' + name);
       window.keys.push([name, args?.seconds ?? args?.paused ?? args?.enabled]);
+      if (name === 'fullscreen' && args.enabled && !window.confirmEntry)
+        await new Promise(resolve => { window.confirmEntry = resolve; });
     } };
   });
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
@@ -941,8 +943,10 @@ test('desktop transport keys respect editing, focus, delayed clocks, live media 
   assert.equal(await page.locator('.playback-flash').count(), 1);
   await page.locator('.playback-flash').waitFor({ state: 'detached' });
   await press('f');
-  await control('Exit immersive view').waitFor();
+  await page.waitForFunction(() => !!window.confirmEntry);
   await press('Escape');
+  await page.evaluate(() => window.confirmEntry());
+  await page.waitForFunction(() => window.keys.length >= 4);
   await control('Enter immersive view').waitFor();
   assert.deepEqual(await page.evaluate(() => window.keys), [
     ['set_paused', false], ['set_paused', true], ['fullscreen', true], ['fullscreen', false],
@@ -981,10 +985,13 @@ test('desktop transport keys respect editing, focus, delayed clocks, live media 
   await press('ArrowRight');
   await press('Control+k');
   assert.deepEqual(await page.evaluate(() => window.keys.slice(12)), [['set_paused', false]]);
+  await press('f');
+  await control('Exit immersive view').waitFor();
   await page.locator('body').dispatchEvent('keydown', { key: 'MediaStop', bubbles: true, cancelable: true });
   await control('Pause').waitFor({ state: 'detached' });
   await press('k');
-  assert.equal(await page.evaluate(() => window.keys.at(-1)[0]), 'stop');
+  assert.deepEqual(await page.evaluate(() => window.keys.slice(-3).map(([name]) => name)), ['fullscreen', 'fullscreen', 'stop']);
+  assert.equal(await page.evaluate(() => window.keys.at(-2)[1]), false);
 });
 
 test('touching hidden web and native controls reveals them before a second tap pauses the movie', async t => {
