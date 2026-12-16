@@ -2640,7 +2640,7 @@ test('a standalone discovery source has a searchable home, real details and seas
       credits: { cast: [{ id: 1, name: 'Anna', character: 'Guide' },
         ...Array.from({ length: 10 }, (_, i) => ({ id: i + 2, name: 'Diver ' + i }))] },
       videos: { results: [{ type: 'Trailer', site: 'YouTube', key: 'ABcdef12345', name: 'Trailer' }] } });
-    if (url.pathname === '/person/1') return json({ id: 1, biography: 'A deep sea diver.',
+    if (url.pathname === '/person/1' || url.pathname === '/person/11') return json({ id: Number(url.pathname.split('/').pop()), biography: 'A deep sea diver.',
       combined_credits: { cast: [{ ...film, media_type: 'movie' }, { ...series, media_type: 'tv' }],
         crew: [{ ...film, media_type: 'movie' }] } });
     if (url.pathname === '/tv/88') return json({ ...series, number_of_episodes: 12, seasons: [
@@ -2796,6 +2796,16 @@ test('a standalone discovery source has a searchable home, real details and seas
   await nextPerson.waitFor({ state: 'hidden' });
   assert.ok(await cast.locator('.rail-track').evaluate(node => node.scrollLeft > 0));
   assert.ok(await cast.getByRole('button', { name: 'Previous', exact: true }).isVisible());
+  const lastActor = cast.locator('.rail-track > button').last();
+  await lastActor.click();
+  const castOffset = await cast.locator('.rail-track').evaluate(node => node.scrollLeft);
+  await person.locator('.credit-grid button').filter({ hasText: series.name }).click();
+  await sheet.locator('.season-grid').waitFor();
+  await page.keyboard.press('Escape');
+  await person.locator('.credit-grid').first().waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(await lastActor.evaluate(node => node === document.activeElement));
+  assert.equal(await cast.locator('.rail-track').evaluate(node => node.scrollLeft), castOffset);
   assert.equal(await sheet.locator('.trailer-links a').getAttribute('href'), 'https://www.youtube.com/watch?v=ABcdef12345');
   await page.waitForFunction(() => document.querySelector('.detail-backdrop')?.naturalWidth > 0);
   assert.equal(await sheet.locator('.detail-start, .detail-controls').count(), 0);

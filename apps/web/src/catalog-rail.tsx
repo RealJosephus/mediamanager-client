@@ -107,7 +107,10 @@ function revealTab(element: HTMLElement, keepFocus = false) {
   if (element.scrollWidth <= element.clientWidth) return;
   const tab = (keepFocus && element.querySelector(':scope > button:focus-visible')) ||
     element.querySelector('[aria-pressed=true], [aria-current=page]');
-  if (!tab) return;
+  if (tab) revealRailItem(element, tab);
+}
+
+export function revealRailItem(element: HTMLElement, tab: Element) {
   // Only pan the rail. A resize or a changing queue count must not scroll the page.
   const bounds = element.getBoundingClientRect(), item = tab.getBoundingClientRect();
   if (item.left < bounds.left) element.scrollLeft += item.left - bounds.left;

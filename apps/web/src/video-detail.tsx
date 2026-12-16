@@ -8,7 +8,7 @@ import { describeTrack, detailSeasons, displayTrack, editionFor, episodeTitle, f
   useCredits, useVideoPreferences, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceTrackSummary, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
-import { CatalogRail } from './catalog-rail';
+import { CatalogRail, revealRailItem } from './catalog-rail';
 import { BrowseCard } from './catalog-card';
 import { moveInGrid } from './gamepad-navigation';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
@@ -23,21 +23,30 @@ import './video-detail.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type Open = (card: SourceMediaCard, button: HTMLButtonElement) => void;
-type DetailPosition = { top: number; entry: string };
+type DetailPosition = { top: number; entry: string; offsets?: Map<string, number> };
+type DetailRows = Map<SourceVideoExtra, NonNullable<CreditPage['snapshot']>>;
 type WorkVisit = WorkSelection & {
   category?: CreditKind; show?: SourceMediaCard; positions?: Map<number, DetailPosition>;
   episodes?: CreditPage['snapshot'];
 };
 const WorkNavigation = createContext<{
-  visit?: WorkVisit; select(visit?: WorkVisit): void; remember(visit: WorkVisit): void;
+  rows: DetailRows; visit?: WorkVisit; select(visit?: WorkVisit): void; remember(visit: WorkVisit): void;
 } | null>(null);
+
+function detailRails(scroll: HTMLElement) {
+  return Array.from(scroll.querySelectorAll<HTMLElement>('[data-detail-row] .rail-track'),
+    rail => [rail.closest<HTMLElement>('[data-detail-row]')!.dataset.detailRow!, rail] as const);
+}
 
 function restorePosition(scroll: HTMLElement, saved: DetailPosition | undefined, fallback?: HTMLElement | null, header?: HTMLElement | null) {
   const target = saved && Array.from(scroll.querySelectorAll<HTMLButtonElement>('button:enabled'))
     .find(button => button.closest<HTMLElement>('[data-detail-entry]')?.dataset.detailEntry === saved.entry && button.getClientRects().length);
   scroll.scrollTop = target ? saved.top : 0;
+  if (saved?.offsets) for (const [name, rail] of detailRails(scroll)) rail.scrollLeft = saved.offsets.get(name) ?? 0;
   (target ?? fallback)?.focus({ preventScroll: true });
   if (target) {
+    const rail = target.closest<HTMLElement>('.rail-track');
+    if (rail) revealRailItem(rail, target);
     const row = target.getBoundingClientRect(), view = scroll.getBoundingClientRect();
     if (row.top < (header?.getBoundingClientRect().bottom ?? view.top) || row.bottom > view.bottom) {
       target.scrollIntoView({ block: 'center', inline: 'nearest' });
@@ -56,10 +65,11 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
   // just like tapping the backdrop, even when the episode fills the screen.
   const screen = useEpisodeScreen(() => { if (!busy) return dismiss(); });
   useModal(panel, undefined, true, 'detail', depth, screen.dismiss);
-  const positions = useRef(new Map<number, DetailPosition & { work?: WorkVisit }>());
+  const [positions] = useState(() => new Map<number, DetailPosition & { work?: WorkVisit; rows?: DetailRows }>());
+  const rows = useMemo<DetailRows>(() => positions.get(depth)?.rows ?? new Map(), [positions, depth]);
   const [visit, select] = useState<WorkVisit>();
   function remember(work: WorkVisit) {
-    const saved = positions.current.get(depth);
+    const saved = positions.get(depth);
     if (saved) saved.work = work;
   }
   const seasonPage = !item ? season?.id : undefined;
@@ -67,18 +77,18 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
   useLayoutEffect(() => {
     const scroll = screen.host.current;
     if (!scroll) return;
-    const saved = positions.current.get(depth);
-    for (const key of positions.current.keys()) if (key >= depth) positions.current.delete(key);
+    const saved = positions.get(depth);
+    for (const key of positions.keys()) if (key >= depth) positions.delete(key);
     const target = restorePosition(scroll, saved, scroll.querySelector('h1'), scroll.querySelector<HTMLElement>('.library-detail-actions'));
     // Reopening a works dialog skips the original click. Keep its anchor for the next selection.
-    if (target && saved?.work) positions.current.set(depth, { entry: saved.entry, top: saved.top });
+    if (target && saved?.work) positions.set(depth, { ...saved, work: undefined });
     select(target ? saved?.work : undefined);
     scroll.toggleAttribute('data-scrolled', scroll.scrollTop > 8);
-  }, [depth, seasonPage, screen.host]);
+  }, [depth, seasonPage, screen.host, positions]);
   // The next button and the episode picker replace the current detail in place.
   useLayoutEffect(() => {
-    if (episode) positions.current.set(depth - 1, { entry: episode, top: positions.current.get(depth - 1)?.top ?? 0 });
-  }, [depth, episode]);
+    if (episode) positions.set(depth - 1, { entry: episode, top: positions.get(depth - 1)?.top ?? 0 });
+  }, [depth, episode, positions]);
   function back() {
     const node = panel.current;
     if (!node || busy) return;
@@ -98,15 +108,16 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
     {!screen.active && <div className="sheet-handle" data-handle="" aria-hidden="true" />}
     <div ref={screen.host} className="detail-scroll" data-episode-full={screen.active || undefined} onClickCapture={event => {
       if ((event.target as Element).closest('dialog') !== panel.current) return;
-      const entry = (event.target as Element).closest<HTMLElement>('[data-detail-entry]')?.dataset.detailEntry;
-      if (entry) positions.current.set(depth, { entry, top: event.currentTarget.scrollTop });
+      const node = (event.target as Element).closest<HTMLElement>('[data-detail-entry]');
+      if (node?.dataset.detailEntry) positions.set(depth, { entry: node.dataset.detailEntry, top: event.currentTarget.scrollTop,
+        offsets: new Map(detailRails(event.currentTarget).map(([name, rail]) => [name, rail.scrollLeft])), rows });
     }} onScroll={({ currentTarget }) => {
       currentTarget.toggleAttribute('data-scrolled', currentTarget.scrollTop > 8);
     }}>
       <DetailBackdrop item={item ?? season ?? series} series={series} season={season} />
       <div className="detail-tools">{tools}</div>
       <EpisodeScreen.Provider value={screen}>
-        <WorkNavigation.Provider value={{ visit, select, remember }}>{children}</WorkNavigation.Provider>
+        <WorkNavigation.Provider value={{ rows, visit, select, remember }}>{children}</WorkNavigation.Provider>
       </EpisodeScreen.Provider>
     </div>
   </dialog>;
@@ -376,7 +387,7 @@ function creditRole(t: ReturnType<typeof useMessages>, role?: string) {
 export function CastList({ people, select }: { people?: readonly Person[]; select?(person: Person): void }) {
   const t = useMessages();
   if (!people?.length) return null;
-  return <section className="extra-row cast"><h2>{t('library:people')}</h2><CatalogRail count={people.length}>
+  return <section className="extra-row cast" data-detail-row="cast"><h2>{t('library:people')}</h2><CatalogRail count={people.length}>
     {people.map((entry, index) => {
       const role = creditRole(t, entry.role);
       const person = <><span className="cast-avatar"><Artwork lazy variant="avatar" url={entry.imageUrl} fallback={<Icon name="user" size={28} />} /></span>
@@ -875,9 +886,14 @@ function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
 function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
   source: Source; slotId: string; id: string; kind: SourceVideoExtra; open: Open; title: string; optional?: boolean;
 }) {
-  const t = useMessages(), page = useExtra(source.video, slotId, id, kind);
+  const t = useMessages(), rows = useContext(WorkNavigation)?.rows;
+  const page = useExtra(source.video, slotId, id, kind, true, undefined, rows?.get(kind));
+  // Restore loaded rows with the detail so the scroll range exists before focus is restored.
+  useLayoutEffect(() => {
+    if (page.snapshot) rows?.set(kind, page.snapshot);
+  }, [rows, kind, page.snapshot]);
   if (!page.entries.length && (optional || !page.failed && !page.busy)) return null;
-  return <section className="extra-row">
+  return <section className="extra-row" data-detail-row={kind}>
       <div className="extra-heading">
         <h2>{title}</h2>
         {page.busy && <span role="status">{t('library:loading')}</span>}
@@ -888,7 +904,7 @@ function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
       {!!page.entries.length && <CatalogRail count={page.entries.length}>
         {page.entries.map((entry, i) => {
           const info = entry.kind === 'episode' ? [entry.seriesName, formatEpisodeTag(t, entry)].filter(Boolean).join(' · ') : entry.year;
-          return <button key={entry.id + i} disabled={entry.missing} onClick={event => open(entry, event.currentTarget)}>
+          return <button key={entry.id + i} data-detail-entry={kind + ':' + entry.id} disabled={entry.missing} onClick={event => open(entry, event.currentTarget)}>
             <span className="extra-thumb">
               <Artwork lazy variant="card" url={entry.thumbUrl ?? entry.posterUrl} fallback={<Icon name={entry.kind === 'track' ? 'music' : 'film'} />} />
             </span>
