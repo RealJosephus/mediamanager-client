@@ -38,12 +38,12 @@ function useSystemFullscreen(stage: RefObject<HTMLElement | null>, active: boole
 }
 
 // Keep the browser's fullscreen element mounted while a new episode replaces the decoder.
-export function useEpisodeScreen() {
+export function useEpisodeScreen(dismiss: () => void) {
   const host = useRef<HTMLDivElement>(null);
   const stop = useRef<(() => void) | null>(null);
   const [active, setActive] = useState(false);
   const system = useSystemFullscreen(host, active, () => setActive(false));
-  return { host, stop, active, setActive, system };
+  return { host, stop, active, setActive, system, dismiss };
 }
 export const EpisodeScreen = createContext<ReturnType<typeof useEpisodeScreen> | undefined>(undefined);
 

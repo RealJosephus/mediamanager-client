@@ -356,9 +356,29 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 .detail-sheet:has(.native-library-playback), .detail-sheet:has(.native-library-playback) .detail-scroll {
   background: transparent; padding: 0; width: 100%; height: 100%; max-height: none; overflow: visible;
 }
-.detail-sheet:has(.native-library-playback)::backdrop { background: transparent; }
+.detail-sheet:has(.native-library-playback)::backdrop { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .detail-sheet:has(.native-library-playback) { visibility: hidden; }
 .detail-sheet:has(.native-library-playback) .native-library-playback { visibility: visible; }
+/* Mobile video is decoded into a sibling underneath the transparent WebView.
+   Paint the sheet around its stage, leaving the picture and only the picture clear. */
+:root:has(.stage[data-native-inline]) { background: transparent; }
+.native-library:has(.stage[data-native-inline]) { visibility: hidden; }
+.media-sheet:has(.stage[data-native-inline]) {
+  visibility: visible; background: transparent; box-shadow: 0 0 0 100vmax #080808;
+}
+.media-sheet:has(.stage[data-native-inline])::backdrop {
+  background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.detail-playing > .stage[data-native-inline] {
+  isolation: auto; background: transparent;
+  --safe-top: 0px; --safe-bottom: 0px; --safe-left: 0px; --safe-right: 0px;
+}
+.stage[data-native-inline]::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  border-radius: inherit; box-shadow: 0 0 0 100vmax var(--mm-surface-modal);
+}
+.stage[data-native-inline] > .surface { pointer-events: none; }
+.stage[data-native-inline][aria-busy=true] { background: #000; }
 .detail-synopsis { line-height: 1.6; margin-block-start: var(--panel-gap); font-size: 15px; color: var(--mm-ink); }
 .clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .detail-synopsis button {
@@ -616,7 +636,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
     inset-block: auto 0; width: 100vw; max-width: 100vw; height: calc(100dvh - var(--reveal)); max-height: none;
     border: 0; border-radius: 20px 20px 0 0;
   }
-  .media-sheet:not(:has(.stage[data-immersive], .native-library-playback, [data-episode-full]))::backdrop {
+  .media-sheet:not(:has(.stage[data-immersive], .stage[data-native-inline], .native-library-playback, [data-episode-full]))::backdrop {
     background: linear-gradient(180deg, rgb(0 0 0 / 28%), rgb(0 0 0 / 78%) 10%);
   }
   .media-sheet:not(:has(.stage[data-immersive], .native-library-playback, [data-episode-full])) .detail-scroll {

@@ -87,8 +87,29 @@ export function nativeShaderTarget(status: NativePlaybackStatus): ShaderTarget |
   } };
 }
 
+// A single native picture sits behind the WebView. Serialize layout changes
+// across episode changes, dropping intermediate scroll positions when busy.
+type Viewport = Parameters<NonNullable<LibraryPlaybackBackend['presentInline']>>[0];
+let nextViewport: Viewport | undefined;
+let moving = false;
+async function presentInline(bounds: Viewport) {
+  nextViewport = bounds;
+  if (moving) return;
+  moving = true;
+  try {
+    while (nextViewport !== undefined) {
+      const current: Viewport = nextViewport;
+      nextViewport = undefined;
+      await invoke('playback_viewport', { bounds: current }).catch(() => {
+        // The window can go away while an outstanding position is in flight.
+      });
+    }
+  } finally { moving = false; }
+}
+
 export const nativeLibraryPlayback: LibraryPlaybackBackend = {
   nativeSurface: true,
+  presentInline: new URLSearchParams(location.search).has('mobile') ? presentInline : undefined,
   supportedTypes: () => [],
   decoderAvailable: () => true,
   directVideoProfiles: nativeDirectVideoProfiles,

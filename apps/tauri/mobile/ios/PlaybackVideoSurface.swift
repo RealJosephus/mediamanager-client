@@ -11,6 +11,7 @@ final class PlaybackVideoSurface: UIView {
     var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
     let sampleLayer = AVSampleBufferDisplayLayer()
     private weak var webView: WKWebView?
+    private var edges: [NSLayoutConstraint] = []
     private let wasOpaque: Bool
     private let webBackground: UIColor?
     private let scrollBackground: UIColor?
@@ -31,10 +32,20 @@ final class PlaybackVideoSurface: UIView {
         web.backgroundColor = .clear
         web.scrollView.backgroundColor = .clear
         parent.insertSubview(self, belowSubview: web)
-        NSLayoutConstraint.activate([
+        edges = [
             topAnchor.constraint(equalTo: web.topAnchor), bottomAnchor.constraint(equalTo: web.bottomAnchor),
-            leadingAnchor.constraint(equalTo: web.leadingAnchor), trailingAnchor.constraint(equalTo: web.trailingAnchor),
-        ])
+            leftAnchor.constraint(equalTo: web.leftAnchor), rightAnchor.constraint(equalTo: web.rightAnchor),
+        ]
+        NSLayoutConstraint.activate(edges)
+    }
+
+    func setViewport(_ rect: CGRect?) {
+        guard let web = webView else { return }
+        let frame = rect ?? web.bounds
+        edges[0].constant = frame.minY - web.bounds.minY
+        edges[1].constant = frame.maxY - web.bounds.maxY
+        edges[2].constant = frame.minX - web.bounds.minX
+        edges[3].constant = frame.maxX - web.bounds.maxX
     }
 
     required init?(coder: NSCoder) { fatalError("Use init(below:)") }

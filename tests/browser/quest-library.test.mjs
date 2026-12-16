@@ -4,9 +4,12 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 
-for (const renewal of [false, true]) test(renewal
+for (const scenario of ['quest', 'renewal', 'phone']) test(scenario === 'phone'
+  ? 'a native phone keeps the episode sheet through opening, scrolling and fullscreen, then closes it on Back'
+  : scenario === 'renewal'
   ? 'a source can rotate short-lived URLs without losing the paused clock, captions or playback identity'
   : 'the Quest library negotiates once, reports the immersive clock and restores the selected stream', async t => {
+  const renewal = scenario === 'renewal', phone = scenario === 'phone';
   const server = await createPlayerServer(process.env.QUEST_PLAYER_DIST);
   if (renewal) {
     // Give the packaged source a short-lived URL using the standard source
@@ -42,15 +45,17 @@ for (const renewal of [false, true]) test(renewal
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ locale: 'en-US' });
+  const page = await browser.newPage({ locale: 'en-US', ...(phone ? {
+    viewport: { width: 382, height: 854 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3,
+  } : {}) });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.addInitScript(() => {
+  await page.addInitScript(phone => {
     const user = 'a'.repeat(32), movie = 'b'.repeat(32), session = 'd'.repeat(32);
     const token = 'library-fixture-key', item = { Id: movie, Name: 'Gallery', Type: 'Movie', RunTimeTicks: 600_000_000 };
     const limits = { maxWidth: 8192, maxHeight: 8192, maxFrameRate: 60, maxBitDepth: 10, videoCodecs: ['hevc', 'av1', 'vp9', 'h264'] };
     const idle = () => ({ title: null, paused: true, ended: false, time: 0, duration: 0, videoLimits: limits });
-    const fixture = window.fixture = { grants: [], entries: [], profiles: [], reports: [], captions: [], orphanStops: 0,
+    const fixture = window.fixture = { grants: [], entries: [], profiles: [], reports: [], captions: [], orphanStops: 0, bounds: [],
       state: { ...idle(), title: 'Previous owner', immersiveActive: true, libraryMovieActive: true }, mode: 'stereo' };
     const slots = new Map(), kv = new Map(), linked = new Set();
     let activeSlot, revision = 0, externalId = 0;
@@ -93,7 +98,11 @@ for (const renewal of [false, true]) test(renewal
         if (r.method === 'HEAD') return { status: 200, body: null, headers: [['x-stream-strip-mode', 'server']], redirected: false };
         if (!new Headers(r.headers).get('authorization')?.includes('Token="' + token + '"')) throw Error('Missing source authorization');
         if (path === 'Users/' + user + '/Items') return reply({ Items: [item], TotalRecordCount: 1 });
-        if (path === 'Users/' + user + '/Items/' + movie) return reply(item);
+        if (path === 'Users/' + user + '/Items/' + movie) return reply(phone ? {
+          ...item, Type: 'Episode', Name: 'A very long episode name that must never push a stop button onto a second line',
+          SeriesName: 'Gallery', SeriesId: '4'.repeat(32), SeasonId: '5'.repeat(32),
+          ParentIndexNumber: 1, IndexNumber: 1, Overview: 'The episode synopsis stays in the same sheet.',
+        } : item);
         if (path === 'Items/' + movie + '/PlaybackInfo') {
           fixture.profiles.push(JSON.parse(r.body).DeviceProfile);
           return reply({ PlaySessionId: session, MediaSources: [{ Id: movie, Container: 'mkv', SupportsDirectPlay: true,
@@ -108,11 +117,14 @@ for (const renewal of [false, true]) test(renewal
         return reply({}, 404);
       }
       if (method === 'playback_status') return { ...fixture.state };
+      if (phone && method === 'playback_viewport') { fixture.bounds.push(args.bounds); return; }
+      if (phone && (method === 'fullscreen' || method === 'host_navigation')) return;
       if (method === 'open_network') {
+        if (phone) await new Promise(resolve => { fixture.ready = resolve; });
         fixture.grants.push(args.media);
         externalId = 0;
         fixture.state = { ...idle(), title: args.media.title, time: args.media.seconds, duration: 60, seekable: true,
-          trackRevision: ++revision, documentRevision: revision, displayAspect: 16 / 9,
+          trackRevision: ++revision, documentRevision: revision, displayAspect: phone ? 4 / 3 : 16 / 9,
           immersiveAvailable: !!args.media.headsetMovie, spatialDepthAvailable: args.media.headsetMovie?.allowsDepth };
       } else if (method === 'playback_tracks') {
         return { revision: fixture.state.trackRevision, tracks: [{ id: 1, kind: 'audio', sourceIndex: 3, selected: true },
@@ -142,9 +154,9 @@ for (const renewal of [false, true]) test(renewal
       else if (method === 'playback_statistics') return { output: 'gpu-next' };
       else throw Error('Unexpected playback command ' + method);
     } };
-  });
+  }, phone);
   const origin = 'http://127.0.0.1:' + server.address().port;
-  await page.goto(origin + '/?native');
+  await page.goto(origin + (phone ? '/?native&mobile' : '/?native'));
   await page.waitForFunction(() => window.fixture.orphanStops === 1);
   await page.getByRole('button', { name: 'Media library' }).click();
   await page.getByLabel('Server URL').fill(origin + '/media');
@@ -154,6 +166,42 @@ for (const renewal of [false, true]) test(renewal
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Gallery', exact: true }).click();
   const play = page.locator('.detail-start button.start'), panel = page.locator('[data-panel="headset"]');
+  if (phone) {
+    const sheet = page.locator('.media-sheet');
+    const back = () => page.evaluate(() => dispatchEvent(new Event('host-back')));
+    await sheet.locator('.detail-back').waitFor();
+    await back();
+    await sheet.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: 'Gallery', exact: true }).click();
+    await play.click();
+    const stage = sheet.locator('.stage[data-native-inline]');
+    await stage.locator('.playback-opening [role=status]').waitFor();
+    await stage.getByRole('button', { name: 'Cancel' }).waitFor();
+    assert.equal(await sheet.locator('.native-header').count(), 0);
+    await page.waitForFunction(() => window.fixture.ready && window.fixture.bounds.at(-1)?.width > 0);
+    await page.evaluate(() => window.fixture.ready());
+    await page.waitForFunction(() => {
+      const box = document.querySelector('.stage[data-native-inline]')?.getBoundingClientRect();
+      const bounds = window.fixture.bounds.at(-1);
+      return box && Math.abs(box.width / box.height - 4 / 3) < 0.01 && bounds?.height === Math.round(box.height * devicePixelRatio)
+        && bounds.width === Math.round(box.width * devicePixelRatio) && bounds.y === Math.round(box.top * devicePixelRatio);
+    });
+    assert.equal(await sheet.evaluate(node => getComputedStyle(node, '::backdrop').backgroundImage), 'none');
+    assert.ok((await stage.boundingBox()).y > (await sheet.boundingBox()).y);
+    await stage.getByRole('button', { name: 'Enter immersive view' }).tap();
+    await page.waitForFunction(() => window.fixture.bounds.at(-1) === null && !!document.querySelector('[data-immersive]'));
+    await back();
+    await stage.waitFor();
+    await sheet.locator('.detail-scroll').evaluate(node => node.scrollBy(0, 340));
+    await page.waitForFunction(() => window.fixture.bounds.at(-1)?.y < 0);
+    await back();
+    await sheet.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => window.fixture.bounds.at(-1) === null);
+    assert.deepEqual(await page.evaluate(() => [window.fixture.grants.length,
+      window.fixture.reports.filter(entry => entry.path === 'Sessions/Playing/Stopped').length]), [1, 1]);
+    assert.deepEqual(errors, []);
+    return;
+  }
   await play.click();
   await openPanel(page, 'tracks');
   await page.getByRole('button', { name: /^Subtitle track/ }).click();

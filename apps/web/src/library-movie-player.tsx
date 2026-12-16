@@ -53,6 +53,7 @@ export interface LibraryPlaybackBackend {
   directVideoProfiles?: readonly SourceDirectVideoProfile[];
   videoLimits?(): Promise<SourceVideoLimits | undefined>;
   nativeSurface?: boolean;
+  presentInline?(bounds: { x: number; y: number; width: number; height: number } | null): void;
   openOffline?(item: import('./offline-media').DownloadItem, signal: AbortSignal, onError: (message: string) => void): Promise<LibraryPlayer>;
 }
 const browserPlayback: LibraryPlaybackBackend = {
@@ -94,7 +95,7 @@ type PlayerError = ReturnType<typeof playbackFailure> | 'library:reportError' | 
 const idle = { time: 0, duration: 0, paused: true, ended: false };
 
 // Only the two edges of the inline player are scroll targets. Keep small wheel steps free elsewhere.
-function alignInlinePlayer(frame: HTMLElement) {
+function alignInlinePlayer(frame: HTMLElement, present?: LibraryPlaybackBackend['presentInline']) {
   const scroll = frame.closest<HTMLElement>('.detail-scroll');
   const article = frame.closest<HTMLElement>('.library-detail');
   const toolbar = article?.querySelector<HTMLElement>('.library-detail-actions');
@@ -104,6 +105,23 @@ function alignInlinePlayer(frame: HTMLElement) {
   let anim = 0;
   let expectedTop: number | null = null;
   let holding = false;
+  let previous = '';
+  const placeVideo = () => {
+    if (!present) return;
+    const box = frame.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const viewport = window.visualViewport;
+    const scale = devicePixelRatio * (viewport?.scale ?? 1);
+    // Keep the entire picture's aspect ratio when scrolled partially out of view.
+    // The sheet clips it. Resizing the decoder at the scroll edge would stretch it.
+    const bounds = {
+      x: Math.round((box.left - (viewport?.offsetLeft ?? 0)) * scale),
+      y: Math.round((box.top - (viewport?.offsetTop ?? 0)) * scale),
+      width: Math.round(box.width * scale), height: Math.round(box.height * scale),
+    };
+    const key = JSON.stringify(bounds);
+    if (previous !== key) { previous = key; present(bounds); }
+  };
 
   const setProgrammaticTop = (value: number) => {
     expectedTop = value;
@@ -179,6 +197,7 @@ function alignInlinePlayer(frame: HTMLElement) {
     if (atStart || atEnd) snapImmediate(atStart ? start : end);
     else if (first) origin = here;
     first = false;
+    placeVideo();
   };
 
   const pickTarget = (here: number): number | undefined => {
@@ -236,6 +255,7 @@ function alignInlinePlayer(frame: HTMLElement) {
   };
 
   const delayed = () => {
+    placeVideo();
     if (expectedTop !== null && Math.abs(scroll.scrollTop - expectedTop) <= 1) {
       if (!anim) expectedTop = null;
       return;
@@ -280,6 +300,9 @@ function alignInlinePlayer(frame: HTMLElement) {
   observer.observe(toolbar);
   const title = article.querySelector('.detail-title');
   if (title) observer.observe(title);
+  window.visualViewport?.addEventListener('resize', placeVideo);
+  window.visualViewport?.addEventListener('scroll', placeVideo);
+  window.addEventListener('resize', placeVideo);
   measure();
   scroll.addEventListener('wheel', onUserInterrupt, { passive: true });
   scroll.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -293,6 +316,10 @@ function alignInlinePlayer(frame: HTMLElement) {
   if ('onscrollend' in window) scroll.addEventListener('scrollend', settle);
   return () => {
     observer.disconnect();
+    window.visualViewport?.removeEventListener('resize', placeVideo);
+    window.visualViewport?.removeEventListener('scroll', placeVideo);
+    window.removeEventListener('resize', placeVideo);
+    present?.(null);
     clearTimeout(timer);
     cancelGlide();
     scroll.removeEventListener('wheel', onUserInterrupt);
@@ -440,7 +467,11 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     source.retainPlaybackStop(done);
     return done.then(() => true);
   }
-  useBackAction('stage', !group && (phase !== 'idle' || failure) ? () => phase === 'stopping' ? undefined : finish() : undefined);
+  useBackAction('stage', !group && (phase !== 'idle' || failure) ? input => {
+    if (phase === 'stopping') return;
+    if (input === 'system' && screen) return screen.dismiss();
+    return finish();
+  } : undefined);
   useBackAction(group ? 'modal' : 'immersive', immersive ? () => {
     attempt.current?.player?.setImmersive(false);
     setImmersive(false);
@@ -829,6 +860,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const captionName = temporary !== undefined && player?.captions?.tracks.find(track => track.id === player.captions?.selected())?.label;
   const inHeadset = !!player?.nativeDisplay?.immersiveActive;
   const nativeActive = playback.nativeSurface && phase !== 'idle';
+  const inline = nativeActive && sharedScreen && !immersive && !inHeadset && !group ? playback.presentInline : undefined;
+  const windowSurface = nativeActive && !inline;
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
   useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive, useVideoDirection(player?.nativeDisplay?.displayAspect));
   const { toggle: full } = useVideoFullscreen(stage, player, immersive, setImmersive, screen?.system);
@@ -837,8 +870,15 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   }, [player, immersive, sharedScreen]);
   useLayoutEffect(() => {
     const frame = stage.current;
-    if (!immersive && !nativeActive && !group && frame) return alignInlinePlayer(frame);
-  }, [immersive, nativeActive, group, stage]);
+    if (!immersive && !windowSurface && !group && frame) return alignInlinePlayer(frame, inline);
+  }, [immersive, windowSurface, group, stage, inline]);
+  const aspect = player?.nativeDisplay?.displayAspect;
+  useLayoutEffect(() => {
+    const frame = stage.current;
+    if (!inline || !frame || !aspect || !Number.isFinite(aspect) || aspect < 0) return;
+    frame.style.setProperty('--video-aspect', String(Math.max(9 / 16, Math.min(16 / 9, aspect))));
+    return () => { frame.style.removeProperty('--video-aspect'); };
+  }, [stage, inline, aspect]);
   const rendition = player?.renditions;
   const negotiated = rendition?.videoQualityIds ? rendition.current() : stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}
@@ -861,7 +901,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const panels = phase === 'playing' && player && !inHeadset && <PlayerPanels stage={stage} wake={wake}
     exitImmersive={immersive && !sharedScreen ? full : undefined}
     returnToDetail={!!sharedScreen && !group}
-    inlineDetail={!!sharedScreen && !group && !nativeActive && !immersive}
+    inlineDetail={!!sharedScreen && !group && !windowSurface && !immersive}
     exitPlayback={stopFromControls} title={episode && movie.seriesName || movie.title} chapters={chapters} time={state.time}
     episode={episode ? [episodeCode, movie.seriesName && !movie.spoilerHidden ? episodeTitle(movie, episodeCode) : ''].filter(Boolean).join(' - ') : undefined}
     logo={live || movie.spoilerHidden ? undefined : movie.logoUrl || seriesLogo}
@@ -913,15 +953,15 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const diagnosticSummary = diagnosticRows?.map(([label, value]) => label + '  ' + value).join('\n');
   const recovery = failure && !group && phase === 'idle';
   return <>
-    <section className={(nativeActive ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
+    <section className={(windowSurface ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
+      data-native-inline={inline ? true : undefined}
       ref={stage} data-immersive={immersive || undefined} tabIndex={-1} style={safeArea} aria-label={t('player:mediaPlayer')} aria-busy={phase === 'opening' || phase === 'stopping'}>
       <div className="surface" ref={surface} />
       {panels}
-      {nativeActive && !panels && <header className="native-header">
-        <h1 title={movie.title} dir="auto">{movie.title}</h1>
-        {(phase === 'opening' || inHeadset) && <button className="secondary" onClick={stopFromControls}>{t('player:stop')}</button>}
+      {inHeadset && <header className="native-header">
+        <button className="secondary" aria-label={t('player:stop')} onClick={stopFromControls}><Icon name="back" /></button>
       </header>}
-      {phase === 'opening' && !nativeActive && <PlaybackOpening cancel={group ? undefined : stopFromControls} />}
+      {phase === 'opening' && <PlaybackOpening cancel={group ? undefined : stopFromControls} />}
       {phase === 'idle' && (!group || error === 'library:tapToPlay') && <button className="start play-disc" disabled={disabled} onClick={() => void start()}
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {captionName && !inactive && <output className="rewind-caption" dir="auto">{t('player:rewoundSubtitle', { track: captionName })}</output>}
@@ -935,9 +975,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           if (active === attempt.current) setError('library:outputError');
         }) : undefined}
         onFull={full} onStop={stopFromControls} onNext={onNext} />}
-      {nativeActive && alert}
+      {windowSurface && alert}
     </section>
-    {!nativeActive && <>{!immersive && groupControls}{message ? <div className="mm-player-error-card">
+    {!windowSurface && <>{!immersive && groupControls}{message ? <div className="mm-player-error-card">
       {alert}
       <div className="mm-player-error-actions">
         {recovery && failure.transcode && <button type="button" className="secondary" disabled={disabled}

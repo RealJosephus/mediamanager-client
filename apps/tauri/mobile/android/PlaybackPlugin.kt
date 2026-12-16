@@ -169,6 +169,33 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         if (barsHidden) bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
     }
 
+    // Both views share a parent. Move the entire playback surface (including
+    // subtitles) without replacing its decoder or resizing it as it scrolls.
+    @Command fun playbackViewport(invoke: Invoke) {
+        host.runOnUiThread {
+            try {
+                val web = checkNotNull(panel)
+                val surface = checkNotNull(video)
+                val bounds = invoke.getArgs().optJSONObject("bounds")
+                val w = bounds?.getInt("width") ?: ViewGroup.LayoutParams.MATCH_PARENT
+                val h = bounds?.getInt("height") ?: ViewGroup.LayoutParams.MATCH_PARENT
+                if (surface.layoutParams.width != w || surface.layoutParams.height != h) {
+                    surface.layoutParams = surface.layoutParams.apply { width = w; height = h }
+                }
+                if (bounds == null) {
+                    surface.translationX = 0f
+                    surface.translationY = 0f
+                } else {
+                    surface.x = web.x + bounds.getInt("x")
+                    surface.y = web.y + bounds.getInt("y")
+                }
+                invoke.resolve()
+            } catch (error: Exception) {
+                invoke.reject(error.message ?: error.toString())
+            }
+        }
+    }
+
     @Command fun hostNavigation(invoke: Invoke) {
         host.runOnUiThread {
             try {

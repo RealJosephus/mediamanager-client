@@ -10,6 +10,10 @@ private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; 
 private struct RenditionArgs: Decodable { let revision: UInt64; let id: UInt32 }
 private struct SeekArgs: Decodable { let seconds: Double }
 private struct FullscreenArgs: Decodable { let enabled: Bool }
+private struct ViewportArgs: Decodable {
+    struct Bounds: Decodable { let x, y, width, height: Int }
+    let bounds: Bounds?
+}
 private struct NavigationArgs: Decodable { let enabled: Bool; let light: Bool; let hidden: Bool; let rtl: Bool
     let edgeLocked: Bool?
     let orientation: String?
@@ -45,6 +49,7 @@ final class PlaybackPlugin: Plugin {
     @MainActor private weak var web: WKWebView?
     @MainActor private var originalWebAppearance: (opaque: Bool, webBg: UIColor?, scrollBg: UIColor?)?
     @MainActor private var surface: PlaybackVideoSurface?
+    @MainActor private var inlineFrame: CGRect?
     @MainActor private var session: NativePlaybackSession?
     @MainActor private var webStage: WebStage?
     @MainActor private var backGesture: UIScreenEdgePanGestureRecognizer?
@@ -161,6 +166,7 @@ final class PlaybackPlugin: Plugin {
         session = nil
         surface?.detach()
         surface = nil
+        inlineFrame = nil
         if let web, let saved = originalWebAppearance {
             web.isOpaque = saved.opaque
             web.backgroundColor = saved.webBg
@@ -176,6 +182,7 @@ final class PlaybackPlugin: Plugin {
         }
         web.superview?.backgroundColor = .black
         surface.isHidden = true
+        surface.setViewport(inlineFrame)
         self.surface = surface
         let session = NativePlaybackSession(surface: surface)
         self.session = session
@@ -390,6 +397,22 @@ final class PlaybackPlugin: Plugin {
         guard selectors.allSatisfy({ host.responds(to: $0) }) else { throw NativePlaybackError("System fullscreen is unavailable") }
         typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
         for selector in selectors { unsafeBitCast(host.method(for: selector), to: Setter.self)(host, selector, enabled) }
+    }
+
+    @objc func playbackViewport(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            do {
+                let args = try invoke.parseArgs(ViewportArgs.self)
+                guard let web = self.web else { throw NativePlaybackError("No active playback window") }
+                let scale = web.window?.screen.scale ?? web.traitCollection.displayScale
+                self.inlineFrame = args.bounds.map { rect in
+                    CGRect(x: CGFloat(rect.x) / scale, y: CGFloat(rect.y) / scale,
+                           width: CGFloat(rect.width) / scale, height: CGFloat(rect.height) / scale)
+                }
+                self.surface?.setViewport(self.inlineFrame)
+                invoke.resolve()
+            } catch { invoke.reject(error.localizedDescription) }
+        }
     }
 
     @objc func hostNavigation(_ invoke: Invoke) {

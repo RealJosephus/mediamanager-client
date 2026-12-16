@@ -57,6 +57,27 @@ async fn host_navigation(
     .await
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+struct VideoBounds {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+#[tauri::command]
+async fn playback_viewport(webview: Webview, bounds: Option<VideoBounds>) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
+    if bounds.as_ref().is_some_and(|rect| {
+        !(1..=32768).contains(&rect.width) || !(1..=32768).contains(&rect.height)
+    }) {
+        return Err("Invalid playback viewport".into());
+    }
+    call(webview, "playbackViewport", json!({ "bounds": bounds })).await
+}
+
 #[tauri::command]
 async fn web_engine(webview: Webview, request: Value) -> Result<Value, String> {
     if webview.label() != "player" {
@@ -491,6 +512,7 @@ pub fn run() {
         .plugin(playback)
         .invoke_handler(tauri::generate_handler![
             host_navigation,
+            playback_viewport,
             web_engine,
             script_http::web_script_http,
             library_storage,

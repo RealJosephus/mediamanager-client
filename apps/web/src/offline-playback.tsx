@@ -158,9 +158,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       ref={stage} data-immersive={immersive || undefined} tabIndex={-1} aria-label={t('player:mediaPlayer')} style={safeArea}>
       <div className="surface" ref={surface} />
       {panels}
-      {native && !player && <header className="native-header"><h1 dir="auto">{item.title}</h1>
-        {opening && <button className="secondary" onClick={back}>{t('player:stop')}</button>}</header>}
-      {opening && !player && !native && <PlaybackOpening cancel={back} />}
+      {opening && !player && <PlaybackOpening cancel={back} />}
       {!opening && !player && !native && <button className="start play-disc" disabled={file ? prepared?.file !== file : !playback?.openOffline}
         aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')} onClick={() => void start()}><Icon name="play" /></button>}
       {prompt && <SkipSegment prompt={prompt} />}

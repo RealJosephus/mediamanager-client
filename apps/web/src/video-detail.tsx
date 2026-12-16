@@ -29,8 +29,10 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
 }) {
   const panel = useRef<HTMLDialogElement>(null);
   const outside = useRef(false);
-  const screen = useEpisodeScreen();
-  useModal(panel, undefined, true, 'detail', depth);
+  // The season button navigates within this sheet. Native Back dismisses it
+  // just like tapping the backdrop, even when the episode fills the screen.
+  const screen = useEpisodeScreen(() => { if (!busy) dismiss(); });
+  useModal(panel, undefined, true, 'detail', depth, screen.dismiss);
   const positions = useRef(new Map<number, { top: number; entry: string }>());
   const seasonPage = !item ? season?.id : undefined;
   const episode = item && 'type' in item && item.type === 'episode' ? item.id : undefined;
