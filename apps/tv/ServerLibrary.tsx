@@ -32,9 +32,9 @@ import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityO
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import { Text } from './LocalizedText';
-import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, TextInput, TVEventControl, TVFocusGuideView, View, type PressableInstance } from 'react-native';
+import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
-import { Action } from './Action';
+import { Action, LibraryHeading, NavigationAction } from './Action';
 import { TVFolioAppIcon } from './Brand';
 import { closeLibrary, createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
@@ -942,12 +942,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       shelf={changeShelf} groups={groupSlots} group={sync.open} />);
   }
   return withMusic(<View className="flex-1 gap-4 bg-canvas" style={insets}>
-    <TVFocusGuideView autoFocus style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
-      <Text accessibilityRole="header" lang={discovery?.titleLanguage} className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{heading}</Text>
+    <LibraryHeading title={heading} lang={discovery?.titleLanguage} preferred={!!discovery || !!login && !challenge}
+      nextFocusDown={login && !challenge ? formEntry : undefined} back={() => { if (!backAction()) close(); }}>
       {hub && !sources && !movie && !series && !discovery && <Action label={t('library:sources')} press={() => setSources(true)} />}
-      <Action label={t('common:close')} preferred={!!discovery || !!login && !challenge}
-        nextFocusDown={login && !challenge ? formEntry : undefined} press={() => { if (!backAction()) close(); }} />
-    </TVFocusGuideView>
+    </LibraryHeading>
     {visibleError}
     {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
     {challenge ? <View className="items-start gap-3">
@@ -1176,7 +1174,8 @@ function ApproveDeviceCode({ approve }: { approve(code: string): Promise<void> }
     } finally { pending.current = false; }
   }
   return <View className="items-start gap-2">
-    <Action label={t(open ? 'common:close' : 'library:approveDeviceSignIn')} press={() => setOpen(!open)} />
+    {open ? <NavigationAction icon="close" press={() => setOpen(false)} />
+      : <Action label={t('library:approveDeviceSignIn')} press={() => setOpen(true)} />
     {open && <>
       <TextInput className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
         accessibilityLabel={t('library:deviceSignInCode')} placeholder={t('library:deviceSignInCode')}

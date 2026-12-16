@@ -58,6 +58,18 @@ def control_label(node):
         child.get("text") for child in node.iter("node") if child.get("text"))
 
 
+def navigation_icon(label, name):
+    node = next(n for n in window() if n.get("content-desc") == label and n.get("focusable") == "true")
+    left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+    assert right > left and abs((right - left) - (bottom - top)) <= 2, node.attrib
+    assert not any(child.get("text") for child in node.iter("node")), node.attrib
+    data = adb("exec-out", "screencap", "-p")
+    (out / (name + ".png")).write_bytes(data)
+    if label == "Back":
+        with Image.open(io.BytesIO(data)) as image:
+            assert right < image.width / 2 and bottom < image.height / 3, node.attrib
+
+
 def select_button(pattern, activate=True, scroll=False):
     """Follow rendered rows with the D-pad and select only after observing input focus."""
     deadline = time.monotonic() + 30
@@ -239,7 +251,7 @@ def test_network_library():
     reopen_library()
     select_button("Media library")
     select_button("Sign in to MediaManager Server")
-    wait_focus("Close")
+    wait_focus("Back")
     remote("DPAD_DOWN")
     for label, credential in [("Server URL", address), ("Username", "viewer"), ("Password", "tv-fixture-password")]:
         wait_focus(label)
@@ -250,6 +262,7 @@ def test_network_library():
     wait_focus("Network television")
     remote("DPAD_CENTER")
     wait_focus("Resume playback · 0:32")
+    navigation_icon("Back", "library-detail-navigation")
     select_button("Ocean stories", scroll=True)
     select_button("Distant coast", activate=False, scroll=True)
     remote("BACK")
@@ -266,6 +279,7 @@ def test_network_library():
     wait_focus("Play")
     select_button("Audio and subtitles")
     wait_focus("Close")
+    navigation_icon("Close", "track-panel-navigation")
     track_below("Main · English")
     press_track(track_below("Commentary · French"))
     press_track(track_below("Off"))
@@ -462,6 +476,8 @@ def test_music():
 def test_live_guide():
     open_saved_library()
     select_button("Live TV")
+    wait_button(r"Studio broadcast · .+")
+    navigation_icon("Back", "live-guide-navigation")
     select_button(r"Studio broadcast · .+")
     select_button("Watch live")
     wait_focus("Pause")

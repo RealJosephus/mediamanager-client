@@ -14,7 +14,7 @@ import { memo, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Text } from './LocalizedText';
 import { Platform, ScrollView, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action } from './Action';
+import { Action, NavigationAction } from './Action';
 import { canExportRules, canImportRules, exportRuleFile, importRuleFile, PluginFields } from './PluginFields';
 import type { CommentDisplay } from './DanmakuOverlay';
 import { commentFiles, readXml, type CommentMedia } from './danmaku-media';
@@ -249,7 +249,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
           <TVFocusGuideView autoFocus focusable={!restoring} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Text className="text-ink text-xl" accessibilityRole="header">{t(panel === 'xml' ? 'danmaku:commentFile' : panel === 'online'
               ? 'danmaku:online' : panel === 'connection' ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : panel === 'appearance' ? 'danmaku:appearance' : 'danmaku:title')}</Text>
-            <Action focusable={!restoring} preferred={!returning} label={t('common:close')} press={close} />
+            <NavigationAction icon="close" focusable={!restoring} preferred={!returning} press={close} />
           </TVFocusGuideView>
           <ScrollView key={panel} ref={scroll} contentContainerStyle={{ gap: 8, padding: 3 }}>
             {panel === 'main' && <>

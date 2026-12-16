@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Text } from '../LocalizedText';
 import { TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from '../LocalizedModal';
-import { Action } from '../Action';
+import { Action, PanelHeading } from '../Action';
 import type { Location, ReaderGo } from './session';
 
 export function ReaderContents({ chapters, location, close, go }: {
@@ -25,10 +25,7 @@ export function ReaderContents({ chapters, location, close, go }: {
     <View className="flex-1 bg-black/70">
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
         style={{ width: '56%', flex: 1, backgroundColor: '#141416', padding: 32, gap: 18 }}>
-        <View className="flex-row justify-between items-center">
-          <Text accessibilityRole="header" className="text-ink text-2xl">{t('library:readerContents')}</Text>
-          <Action label={t('common:close')} press={close} />
-        </View>
+        <PanelHeading title={t('library:readerContents')} close={close} />
         <View className="flex-row items-center gap-3">
           <TextInput value={text} onChangeText={setText} keyboardType="numeric" selectTextOnFocus
             accessibilityLabel={title} onSubmitEditing={e => jump(e.nativeEvent.text)} returnKeyType="go"

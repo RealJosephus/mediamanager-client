@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { AccessibilityInfo, Animated, Image, Pressable, ScrollView, StyleSheet, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action, ConfirmationActions } from './Action';
+import { Action, ConfirmationActions, PanelHeading } from './Action';
 import { TVFolioSymbol } from './Brand';
 import { Icon } from './Icon';
 import { TVCatalog } from './TVCatalog';
@@ -112,7 +112,8 @@ function TVCardMenu({ entry, actions, hub, home, lists, close }: {
   return <Modal transparent onRequestClose={() => { if (!busy) close(); }}>
     <View className="flex-1 bg-black/70 justify-center items-center">
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={styles.modal}>
-        <Text accessibilityRole="header" className="text-ink text-2xl">{card.title}</Text>
+        {confirm ? <Text accessibilityRole="header" className="text-ink text-2xl">{card.title}</Text>
+          : <PanelHeading title={card.title} disabled={busy} close={close} />}
         {confirm ? <>
           <Text className="text-ink text-lg">{t('home:removeWarning')}</Text>
           <ConfirmationActions label={t('home:removeResume')} busy={busy} cancel={close} confirm={() => void save(true)} />
@@ -129,7 +130,6 @@ function TVCardMenu({ entry, actions, hub, home, lists, close }: {
             press={() => { close(); lists.add(slot.slotId, [card.id], card.title); }} />}
           {card.canSetPlayed && <Action label={t(card.played ? 'home:markUnplayed' : 'home:markPlayed')} disabled={busy} press={() => void save(false)} />}
           {card.canHideFromResume && <Action label={t('home:removeResume')} disabled={busy} press={() => ask(true)} />}
-          <Action label={t('common:close')} disabled={busy} press={close} />
         </>}
         {error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>}
       </TVFocusGuideView>

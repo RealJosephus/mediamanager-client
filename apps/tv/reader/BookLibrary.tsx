@@ -8,7 +8,7 @@ import { BackHandler, Image, Pressable, StyleSheet, TextInput, useWindowDimensio
 import { useMessages } from '@mediamanager/i18n/react';
 import { Icon } from '../Icon';
 import { styles, televisionGrid } from '../TVCard';
-import { Action } from '../Action';
+import { Action, LibraryHeading } from '../Action';
 import type { openLibrary } from '../library';
 import { BookReader, type Insets } from './BookReader';
 
@@ -61,10 +61,7 @@ function Shelf({ hub, initialBook, slot, slots, insets, close, choose }: Props &
 
   const index = Math.max(0, page?.entries.findIndex(entry => entry.id === returning.current) ?? 0);
   return <View style={insets} className="flex-1 gap-3 bg-canvas">
-    <View className="flex-row items-center gap-3">
-      <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold">{t('library:books')}</Text>
-      <Action label={t('reader:library')} press={close} />
-    </View>
+    <LibraryHeading title={t('library:books')} label={t('reader:library')} back={close} />
     <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) => <Action key={value}
       label={label} checked={value === slotId}
       press={() => choose(value)} />)}</View>

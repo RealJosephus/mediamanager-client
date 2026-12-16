@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 import { Text } from './LocalizedText';
 import { BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action, ConfirmationActions } from './Action';
+import { Action, ConfirmationActions, LibraryHeading } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVLocaleSettings } from './TVLocaleSettings';
 
@@ -39,10 +39,7 @@ export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
     return () => listener.remove();
   });
   return <View className="flex-1 gap-4">
-    <View className="flex-row items-center gap-4">
-      <Text accessibilityRole="header" className="flex-1 text-ink text-3xl font-semibold">{t('home:customize')}</Text>
-      <Action label={t('common:close')} preferred disabled={saving} press={() => change(close)} />
-    </View>
+    <LibraryHeading title={t('home:customize')} preferred disabled={saving} back={() => change(close)} />
     <View className="flex-row flex-wrap gap-3">
       <TVChoices label={t('home:server')} selected={[account.slot.slotId]} disabled={saving}
         choices={accountChoices(home.accounts.map(row => row.slot))}

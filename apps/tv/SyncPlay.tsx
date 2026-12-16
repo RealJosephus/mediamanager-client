@@ -9,7 +9,7 @@ import type { GroupPlayback, SyncPlayRoom } from '@mediamanager/app-state/sync-p
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
-import { Action } from './Action';
+import { Action, LibraryHeading } from './Action';
 import type { openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 import { libraryCommentMedia } from './danmaku-media';
@@ -27,11 +27,9 @@ export function SyncPlay({ hub, slot, seed, insets, close, api, room, visible, o
   const inputStyle = 'bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl';
   return <View style={[insets, !visible && { display: 'none' }]} className="flex-1 gap-2 bg-canvas"
     accessibilityElementsHidden={!visible} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
-    <View className="flex-row items-center gap-3">
-      <Text accessibilityRole="header" className="flex-1 text-ink text-3xl">{state.group?.name || t('library:syncPlay')}</Text>
-      <Text className="text-secondary text-lg">{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</Text>
-      <Action label={t('common:close')} preferred={visible && !state.rejoinAvailable} press={close} />
-    </View>
+    <LibraryHeading title={state.group?.name || t('library:syncPlay')} preferred={visible && !state.rejoinAvailable} back={close}>
+      <Text numberOfLines={1} className="text-secondary text-lg max-w-[40%]">{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</Text>
+    </LibraryHeading>
     <ScrollView style={state.playback && movie ? { maxHeight: '40%' } : undefined} contentContainerStyle={{ gap: 8, padding: 3 }}>
       {view.error && <Text accessibilityRole="alert" className="text-ink text-lg">{t(view.error)}</Text>}
       {state.error === 'group-in-use' && <Text className="text-secondary text-lg">{t('library:groupOriginalTab')}</Text>}

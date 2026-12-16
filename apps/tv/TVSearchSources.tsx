@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Text } from './LocalizedText';
 import { ScrollView, TextInput, TVFocusGuideView } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action } from './Action';
+import { Action, PanelHeading } from './Action';
 import { createLibraryDeviceId } from './library';
 
 export function TVSearchSources({ scope }: { scope: ReturnType<typeof useSearchScope> }) {
@@ -27,7 +27,8 @@ export function TVSearchSources({ scope }: { scope: ReturnType<typeof useSearchS
     </ScrollView>
     {open && <Modal visible onRequestClose={close}><TVFocusGuideView autoFocus className="flex-1 bg-canvas">
       <ScrollView contentContainerStyle={{ gap: 12, padding: 48 }}>
-        <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{t(draft ? 'catalog:editGroups' : 'catalog:searchScope')}</Text>
+        {draft ? <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{t('catalog:editGroups')}</Text>
+          : <PanelHeading title={t('catalog:searchScope')} overlay disabled={busy} close={close} />}
         {draft && <TextInput value={draft.name} onChangeText={name => edit({ ...draft, name })} maxLength={100}
           placeholder={t('library:groupName')} accessibilityLabel={t('library:groupName')} className="bg-stage text-ink p-4 text-xl" />}
         {choices.map(({ id, name }) => <Action key={id} label={name} overlay multiple disabled={busy}
@@ -45,7 +46,7 @@ export function TVSearchSources({ scope }: { scope: ReturnType<typeof useSearchS
           <Action label={t('catalog:createGroup')} overlay press={() => edit({ id: 'group-' + createLibraryDeviceId(), name: '', members: [] })} />
         </>}
         {(failed || scope.failed) && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('common:preferenceError')}</Text>}
-        <Action label={t(draft ? 'common:cancel' : 'common:close')} overlay disabled={busy} press={close} />
+        {draft && <Action label={t('common:cancel')} overlay disabled={busy} press={close} />}
       </ScrollView></TVFocusGuideView></Modal>}
   </>;
 }

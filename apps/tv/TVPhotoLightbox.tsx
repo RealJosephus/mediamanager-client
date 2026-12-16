@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, Image, Pressable, ScrollView, StyleSheet, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action } from './Action';
+import { Action, NavigationAction } from './Action';
 
 export function TVPhotoLightbox({ feed, first, close }: {
   feed: PhotoFeed; first: string; close(key: string, index: number): void;
@@ -40,7 +40,7 @@ export function TVPhotoLightbox({ feed, first, close }: {
         accessibilityLabel={photo.title} style={StyleSheet.absoluteFill} onLoad={() => viewer.mark(false)} onError={() => viewer.mark(true)} />}
       <View className="flex-1 gap-3" style={insets}>
         {chrome && <TVFocusGuideView style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
-          <Action label={t('player:backToPhotos')} preferred={!!feed.wrap} press={exit} />
+          <NavigationAction label={t('player:backToPhotos')} preferred={!!feed.wrap} press={exit} />
           {viewer.previous && <Action label={t('player:previousPhoto')} press={() => viewer.step(-1)} />}
           {viewer.next && <Action label={t('player:nextPhoto')} press={() => viewer.step(1)} />}
           {(viewer.next || playing) && <Action label={t(playing ? 'player:photoStop' : 'player:photoSlideshow')} press={viewer.togglePlayback} />}

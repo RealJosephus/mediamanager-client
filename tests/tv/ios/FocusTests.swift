@@ -70,6 +70,19 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func checkNavigationIcon(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons[label].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+        let bounds = button.frame
+        XCTAssertGreaterThan(bounds.width, 0, file: file, line: line)
+        XCTAssertEqual(bounds.width, bounds.height, accuracy: 2, file: file, line: line)
+        if label == "Back" {
+            XCTAssertLessThan(bounds.maxX, app.frame.midX, file: file, line: line)
+            XCTAssertLessThan(bounds.maxY, app.frame.height / 3, file: file, line: line)
+        }
+    }
+
+    @MainActor
     func testBooksRenderTurnAndResumeOnAppleTV() throws {
         try exerciseBooks()
     }
@@ -81,6 +94,7 @@ final class FocusTests: XCTestCase {
         openLibrary()
         remote.press(.select)
         XCTAssertTrue(focused("Resume playback · 0:32").waitForExistence(timeout: 15), app.debugDescription)
+        checkNavigationIcon("Back")
         selectButton("Ocean stories")
         selectButton("Distant coast", type: .any, activate: false)
         remote.press(.menu)
@@ -96,6 +110,7 @@ final class FocusTests: XCTestCase {
         remote.press(.playPause)
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Audio and subtitles")
+        checkNavigationIcon("Close")
         selectButton("Commentary · French", type: .any)
         selectButton("Off", type: .any)
         selectButton("Audio delay [(]ms[)] · [+]10 ms")
@@ -214,6 +229,7 @@ final class FocusTests: XCTestCase {
         let remote = XCUIRemote.shared
         openLibrary()
         selectButton("Live TV")
+        checkNavigationIcon("Back")
         selectButton("Studio broadcast · .+")
         selectButton("Watch live")
         XCTAssertTrue(focused("Pause").waitForExistence(timeout: 20), app.debugDescription)

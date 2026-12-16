@@ -1,26 +1,35 @@
 import { colors, tvDesignTokens as tv, type IconName } from "@mediamanager/design-tokens";
 import { Icon } from "./Icon";
-import { createContext, useContext, useState, type Ref } from "react";
+import { createContext, useContext, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { useMessages } from '@mediamanager/i18n/react';
 import { Text } from './LocalizedText';
 import { Pressable, StyleSheet, TVFocusGuideView, View, type LayoutChangeEvent, type PressableInstance } from "react-native";
 
 export const TVControlsActive = createContext(true);
 
-export function BackAction({ press, label, preferred, disabled }: {
-  press(): void; label?: string; preferred?: boolean; disabled?: boolean;
-}) {
+type NavigationProps = Pick<ComponentProps<typeof Action>,
+  'press' | 'ref' | 'light' | 'preferred' | 'disabled' | 'focusable' | 'onFocus' | 'nextFocusDown' | 'overlay'>;
+
+export function NavigationAction({ icon = 'back', label, ...props }: NavigationProps & { icon?: 'back' | 'close'; label?: string }) {
   const t = useMessages();
-  return <Action icon="back" label={label ?? t('library:musicBack')} press={press} preferred={preferred} disabled={disabled} />;
+  return <Action {...props} icon={icon} iconOnly label={label ?? t(icon === 'back' ? 'library:musicBack' : 'common:close')} />;
 }
 
-export function LibraryHeading({ title, back, label, preferred }: {
-  title: string; back(): void; label?: string; preferred?: boolean;
+export function LibraryHeading({ title, back, label, lang, children, ...props }: Omit<NavigationProps, 'press'> & {
+  title: string; back(): void; label?: string; lang?: string; children?: ReactNode;
 }) {
   return <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-    <BackAction label={label} press={back} preferred={preferred} />
-    <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{title}</Text>
+    <NavigationAction label={label} press={back} {...props} />
+    <Text accessibilityRole="header" lang={lang} className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{title}</Text>
+    {children}
   </TVFocusGuideView>;
+}
+
+export function PanelHeading({ title, close, ...props }: Omit<NavigationProps, 'press'> & { title: string; close(): void }) {
+  return <View className="flex-row items-center gap-3">
+    <Text accessibilityRole="header" className="flex-1 text-osd text-xl font-semibold" numberOfLines={2}>{title}</Text>
+    <NavigationAction icon="close" press={close} {...props} />
+  </View>;
 }
 
 // A modal has its own focus environment. Its initial focus can be chosen by
@@ -44,6 +53,8 @@ export const railFocusBounds = { padding: gutter, margin: -gutter };
 const styles = StyleSheet.create({
   label: { fontSize: tv.typography.buttonLabel.fontSizePx, lineHeight: Math.ceil(tv.typography.buttonLabel.lineHeight * tv.typography.buttonLabel.fontSizePx), flexShrink: 1 },
   button: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 8, paddingHorizontal: 18, borderWidth: 2, borderRadius: 28, borderColor: "transparent", backgroundColor: colors.dark.surfaceHover },
+  iconBox: { width: 52, height: 52, flexShrink: 0 },
+  iconFace: { paddingHorizontal: 0, paddingVertical: 0, borderRadius: 26 },
   focused: { outlineColor: tv.focusRingColor, outlineOffset: ringGap, outlineWidth: tv.focusRingWidth },
   primary: { backgroundColor: "#ffffff", borderRadius: 999 },
   primaryFocused: { outlineColor: tv.focusRingColor, outlineOffset: ringGap, outlineWidth: tv.focusRingWidth, backgroundColor: colors.primaryHover },
@@ -59,7 +70,8 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ["tabular-nums"] },
 });
 
-export function Action({ ref, icon, label, accessibilityLabel, description, option, rail, press, onFocus, onBlur, onLayout, nextFocusUp, nextFocusDown, preferred = false, focusable = true, overlay = false, primary = false, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false }: {
+export function Action({ ref, icon, iconOnly, label, accessibilityLabel, description, option, rail, press, onFocus, onBlur, onLayout, nextFocusUp, nextFocusDown, preferred = false, focusable = true, overlay = false, primary = false, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false }: {
+  iconOnly?: boolean;
   ref?: Ref<PressableInstance>; icon?: IconName; label: string; accessibilityLabel?: string; description?: string; option?: boolean; rail?: boolean; press: () => void; preferred?: boolean; overlay?: boolean; checked?: boolean;
   tabularNums?: boolean; onFocus?: () => void; onBlur?: () => void; primary?: boolean; nextFocusUp?: number; nextFocusDown?: number;
   onLayout?: (event: LayoutChangeEvent) => void;
@@ -71,16 +83,17 @@ export function Action({ ref, icon, label, accessibilityLabel, description, opti
   return <Pressable ref={ref} accessibilityRole={toggle ? "switch" : checked === undefined ? "button" : multiple ? "checkbox" : "radio"} accessibilityLabel={accessibilityLabel ?? label} accessibilityHint={description}
     focusable={active && focusable && !disabled} disabled={!active || disabled} accessibilityState={{ checked, disabled }} hasTVPreferredFocus={active && preferred && !disabled}
     nextFocusUp={nextFocusUp} nextFocusDown={nextFocusDown} onLayout={onLayout} onFocus={active ? onFocus : undefined} onBlur={onBlur} onPress={active ? press : undefined}
-    style={rail ? railFocusBounds : undefined}>
-    {({ focused }) => <View style={[styles.button, light && styles.light, primary && (light ? styles.lightPrimary : styles.primary),
+    style={iconOnly ? styles.iconBox : rail ? railFocusBounds : undefined}>
+    {({ focused }) => <View style={[styles.button, iconOnly && styles.iconBox, iconOnly && styles.iconFace,
+      light && styles.light, primary && (light ? styles.lightPrimary : styles.primary),
       focused && (light ? (primary ? styles.lightPrimaryFocus : styles.lightFocus) : (primary ? styles.primaryFocused : styles.focused)),
       toggle && styles.toggleRow, option && { minHeight: 64, justifyContent: "flex-start" }, disabled && { opacity: 0.4 }]}>
       {glyph && <Icon name={glyph} color={ink} size={glyph === "check" ? 24 : 32} />}
-      <Text numberOfLines={checked === undefined ? undefined : 1} style={[styles.label, tabularNums && styles.tabular]}
+      {!iconOnly && <Text numberOfLines={checked === undefined ? undefined : 1} style={[styles.label, tabularNums && styles.tabular]}
         className={light ? (primary ? "text-white text-lg font-semibold" : "text-black text-lg font-semibold")
           : primary ? "text-black text-lg font-semibold" : overlay ? "text-osd text-lg font-semibold" : "text-ink text-lg font-semibold"}>
         {label}{description ? <Text style={{ fontWeight: "400", color: light ? colors.light.inkSecondary : tv.colors.inkSecondary }}>{"\n" + description}</Text> : null}
-      </Text>
+      </Text>}
       {toggle && <View accessible={false} style={[styles.track, checked && styles.trackOn, light && checked && styles.lightPrimary]}>
         <View style={[styles.thumb, !light && checked && styles.darkThumb, light && !checked && styles.darkThumb]} />
       </View>}

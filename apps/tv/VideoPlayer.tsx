@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { useTvOverlay } from "./useTvOverlay";
 import { Text } from './LocalizedText';
 import { Animated, AppState, findNodeHandle, Platform, Pressable, type PressableInstance, StyleSheet, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
-import { Action, TVControlsActive } from "./Action";
+import { Action, NavigationAction, TVControlsActive } from "./Action";
 import { TVTimeline } from "./TVTimeline";
 import { nativeLibraryAudio } from '../tauri/playback/library-audio';
 import { PlaybackMenus, type SleepMenu, type LibraryAudioControls, type TrackControls } from "./PlaybackMenus";
@@ -717,6 +717,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     <Animated.View pointerEvents={inactive ? 'none' : 'box-none'} importantForAccessibility={inactive ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={inactive} style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
       <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}>
+        {!group && <NavigationAction overlay onFocus={wakeOsd} label={t('player:backToVideos')} press={close} />}
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
         {comments && maskRevision && !!eligibleMasks?.length && <ForegroundMask key={pluginKey('video-mask') + maskRevision}
           available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} preparing={!!activePlan && activePlan !== readyMask} failed={maskError}
@@ -724,7 +725,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           interact={wakeOsd} onOpen={setMenuOpen} />}
         {commentMedia && !network?.stream.isLive && <DanmakuControls allowed={allowed} maskUnavailable={!eligibleMasks?.length || maskError} key={pluginKey('danmaku') + commentMedia.scope + '/' + item.uri}
           media={commentMedia} duration={duration} interact={wakeOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />}
-        <Action overlay onFocus={wakeOsd} label={t(group ? 'player:stop' : 'player:backToVideos')} press={close} />
+        {group && <Action overlay onFocus={wakeOsd} label={t('player:stop')} press={close} />}
       </TVFocusGuideView>
       <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.transportGroup}>
         {error ? <View style={styles.errorBanner}>

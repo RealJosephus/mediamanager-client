@@ -11,7 +11,7 @@ import { Modal } from './LocalizedModal';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
 import type { SourceChapter, QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
-import { Action } from './Action';
+import { Action, PanelHeading } from './Action';
 import { sourceTracks } from './source-tracks';
 
 const systemNames = requireOptionalNativeModule<{ displayLanguage(tag: string, locale: string): string | null }>('TVPlayback');
@@ -273,10 +273,7 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
     <Modal visible={open !== null} transparent onRequestClose={() => setOpen(null)} onDismiss={() => returnFocus.current?.requestTVFocus?.()}>
       <View style={styles.backdrop}>
         <View className="h-full w-1/2 gap-3" style={[styles.panel, insets]}>
-          <View className="flex-row items-center justify-between gap-2">
-            <Text accessibilityRole="header" className="flex-1 text-osd text-xl font-semibold">{menuTitle}</Text>
-            <Action overlay preferred label={t('common:close')} press={() => setOpen(null)} />
-          </View>
+          <PanelHeading title={menuTitle} overlay preferred close={() => setOpen(null)} />
           {open === 'levels' && levels && <ScrollView contentContainerStyle={{ gap: 12, padding: 3 }}>
             {values.failed && <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{t('player:levelFailed')}</Text>}
             {values.volume !== undefined && <View className="flex-row items-center gap-3">

@@ -10,7 +10,7 @@ import {
   AppState, BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, TextInput, TVEventControl, TVFocusGuideView, useWindowDimensions, View, type ViewProps,
 } from "react-native";
 import { TVPhotoLightbox } from "./TVPhotoLightbox";
-import { Action } from "./Action";
+import { Action, LibraryHeading } from "./Action";
 import { VideoPlayer, supportsVideo } from "./VideoPlayer";
 import { ServerLibrary } from "./ServerLibrary";
 import { CachedFileExists, cacheMedia, cacheVersion, listMedia, removeCachedMedia } from "./media-cache";
@@ -210,10 +210,7 @@ function Television() {
     }} />;
   }
   if (screen.kind === "notices") return <View className="flex-1 bg-canvas gap-4" style={insets}>
-    <View style={styles.libraryHeader}>
-      <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t('player:thirdPartyNotices')}</Text>
-      <Action label={t('common:close')} press={back} preferred />
-    </View>
+    <LibraryHeading title={t('player:thirdPartyNotices')} back={back} preferred />
     <ScrollView className="flex-1">
       <Text className="text-secondary text-base">{screen.text || t('player:licensesUnavailable')}</Text>
     </ScrollView>

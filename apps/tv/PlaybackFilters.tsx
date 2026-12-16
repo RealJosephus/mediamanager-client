@@ -8,7 +8,7 @@ import { nativeFilterTarget, type FilterTarget } from '@mediamanager/host-core/p
 import { usePlaybackFilters } from '@mediamanager/app-state/playback-filters';
 import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
 import { openFilterCatalog } from './playback-filter-catalog';
-import { Action } from './Action';
+import { Action, PanelHeading } from './Action';
 
 export function PlaybackFilters({ revision, kinds, dispatch, interact, onOpen }: {
   revision: number; kinds: PlaybackFilterKind[]; dispatch(revision: number, request: string): Promise<string>;
@@ -30,8 +30,7 @@ function Settings({ target, visible, close }: { target: FilterTarget; visible: b
   return <Modal visible={visible} transparent onRequestClose={close}>
     <View className="flex-1 justify-center items-center bg-black/70">
       <ScrollView className="bg-black p-6" contentContainerStyle={{ gap: 8 }}>
-        <Text accessibilityRole="header" className="text-osd text-xl">{localText('library:filterPlugin')}</Text>
-        <Action preferred overlay label="Back" press={close} />
+        <PanelHeading title={localText('library:filterPlugin')} preferred overlay close={close} />
         <Action overlay label={localText('player:filtersOff')} checked={!s.provider} disabled={s.busy} press={() => s.changeProvider('')} />
         {s.providers.map(p => <Action key={p.id} overlay label={pluginLabel(p)} checked={s.provider === p.id}
           disabled={s.busy} press={() => s.changeProvider(p.id)} />)}

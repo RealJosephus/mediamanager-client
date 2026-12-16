@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { ScrollView, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action } from './Action';
+import { Action, PanelHeading } from './Action';
 import { PluginFields } from './PluginFields';
 
 export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 'local', allowed }: {
@@ -75,8 +75,7 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
     <Modal visible={open} transparent onRequestClose={close}>
       <View className="flex-1 justify-center items-center bg-black/70">
         <ScrollView className="bg-black p-6" contentContainerStyle={{ gap: 8 }}>
-          <Text accessibilityRole="header" className="text-osd text-xl">{localText('library:shaderPlugin')}</Text>
-          <Action label="Back" preferred overlay press={close} />
+          <PanelHeading title={localText('library:shaderPlugin')} preferred overlay close={close} />
           <Action label={localText('common:off')} overlay checked={!selected} disabled={busy} press={() => choose()} />
           {catalog.providers.map(p => <Action key={p.id} label={pluginLabel(p)} overlay checked={provider === p.id} disabled={busy} press={() => {
             interact();

@@ -13,7 +13,7 @@ import { Text } from './LocalizedText';
 import { AppState, BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { ProgramGrid } from './ProgramGrid';
-import { Action, BackAction, ConfirmationActions, LibraryHeading } from './Action';
+import { Action, ConfirmationActions, LibraryHeading, NavigationAction } from './Action';
 import type { openLibrary } from './library';
 import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 
@@ -277,6 +277,6 @@ function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId
     <Text accessibilityRole={error ? 'alert' : 'header'} className="text-ink text-xl">
       {typeof error === 'object' ? t('diagnostics:mediaHttp', error) : t(error ?? 'library:loading')}
     </Text>
-    <BackAction preferred press={close} />
+    <NavigationAction preferred press={close} />
   </View>;
 }

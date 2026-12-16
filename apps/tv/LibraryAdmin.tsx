@@ -13,7 +13,7 @@ import { AppState, ScrollView, TVFocusGuideView, useColorScheme, View } from 're
 import { Modal } from './LocalizedModal';
 import { ScopedTheme } from 'uniwind';
 import { PluginFields } from './PluginFields';
-import { Action } from './Action';
+import { Action, NavigationAction } from './Action';
 import type { openLibrary } from './library';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
@@ -59,11 +59,13 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
   const exit = useAdminExit(admin, close, () => selectSection(undefined));
   useBackAction('administration', exit.back, admin.trail.length + 1);
   return <ScopedTheme theme={light ? 'light' : 'dark'}><View className="flex-1 gap-4 bg-admin-canvas" style={insets}>
-    <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+    <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <NavigationAction light={light} label={admin.trail.length ? t('admin:back', { name: pageTitle(-2) ?? t('admin:root') }) : t('admin:library')}
+        disabled={admin.busy} press={exit.back} />
       <Text accessibilityRole="header" className="flex-1 text-admin-ink text-4xl font-semibold" numberOfLines={1}>
         {pageTitle(-1) ?? t('admin:title')}</Text>
       <Action light={light} label={t('admin:light')} checked={light} toggle press={() => appearance.update(light ? 'dark' : 'light')} />
-      <Action light={light} label={t('admin:library')} disabled={admin.busy} press={exit.library} />
+      {admin.trail.length > 0 && <Action light={light} label={t('admin:library')} disabled={admin.busy} press={exit.library} />
     </TVFocusGuideView>
     <Text className="text-admin-secondary text-xl">{slot.serverName}</Text>
     {appearance.failed && <Text accessibilityRole="alert" className="text-admin-ink">{t('common:preferenceError')}</Text>}
@@ -72,8 +74,6 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
     </Text>}
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
       {admin.error && (!admin.view || admin.conflict?.unavailable) && <Action light={light} label={t('common:retry')} press={admin.retryLoad} />}
-      {admin.trail.length > 0 && <Action light={light} label={t('admin:back', { name: pageTitle(-2) ?? t('admin:root') })}
-        disabled={admin.busy} press={exit.back} />}
       <View className="flex-row flex-wrap gap-2">{admin.pages?.map(page => <Action light={light} key={page.value} disabled={admin.busy}
         label={schemaText(schema, page.labelKey, page.label, locale)} press={() => exit.open(page)} />)}</View>
       {section && <>

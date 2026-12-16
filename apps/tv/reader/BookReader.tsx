@@ -12,7 +12,7 @@ import { Modal } from '../LocalizedModal';
 import { Text } from '../LocalizedText';
 import { Animated, AppState, BackHandler, findNodeHandle, Platform, Pressable, TextInput,
   TVFocusGuideView, useTVEventHandler, useWindowDimensions, View, type PressableInstance } from 'react-native';
-import { Action } from '../Action';
+import { Action, NavigationAction } from '../Action';
 import { TVChoices } from '../PluginFields';
 import { BookSurface, type SurfaceHandle } from './BookSurface';
 import { ReaderContents } from './ReaderContents';
@@ -202,7 +202,7 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
     <Animated.View style={{ gap: 10, opacity }}>
       {Platform.OS === 'ios' && book.format === 'epub' && <Text className="text-secondary text-lg">{t('reader:simplified')}</Text>}
       <View className="flex-row flex-wrap gap-3 items-center">
-        <Action ref={footerRef} label={t('library:backToBooks')} press={() => void back()} />
+        <NavigationAction ref={footerRef} label={t('library:backToBooks')} press={() => void back()} />
         <Action label={t('library:readerPrevious')} disabled={!previous || locked} press={() => turn(-1)} />
         <Action label={t('library:readerNext')} disabled={!next || locked} press={() => turn(1)} />
         <Action label={t('library:readerContents')} disabled={!location || locked} press={() => setDrawer(true)} />

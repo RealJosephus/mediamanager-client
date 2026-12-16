@@ -10,7 +10,7 @@ import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, finishTi
   useCredits, useWatchHistory, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
-import { Action, BackAction, railFocusBounds } from './Action';
+import { Action, NavigationAction, railFocusBounds } from './Action';
 import { TVChoices } from './PluginFields';
 import { Icon } from './Icon';
 import { styles } from './TVCard';
@@ -56,7 +56,7 @@ function Panel({ title, children, close, restoring }: { title: string; children:
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
         style={[styles.modal, { width: '76%', maxHeight: '85%' }]}>
         <View className="flex-row gap-5 items-center">
-          <BackAction preferred={!restoring} press={close} />
+          <NavigationAction preferred={!restoring} press={close} />
           <Text className="flex-1 text-ink text-2xl font-semibold" accessibilityRole="header">{title}</Text>
         </View>
         <ScrollView contentContainerStyle={{ padding: 10, gap: 16 }}>{children}</ScrollView>
@@ -455,7 +455,7 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps | Discover
   return <View className="flex-1 bg-canvas" style={insets}>
     <DetailBackdrop art={art} />
     <View className="flex-row gap-5 items-center justify-between p-2">
-      <BackAction preferred={!work && ('movie' in props ? props.movie.missing : !preferred)} press={props.close} />
+      <NavigationAction preferred={!work && ('movie' in props ? props.movie.missing : !preferred)} press={props.close} />
       <View className="flex-1">
         {!!props.error && <Text accessibilityRole="alert" className="text-red-200 text-xl">{props.error}</Text>}
         {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-xl">{t('library:loading')}</Text>}

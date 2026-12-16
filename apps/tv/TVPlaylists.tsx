@@ -6,7 +6,7 @@ import { Text } from './LocalizedText';
 import { Image, Pressable, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { Action, BackAction, ConfirmationActions } from './Action';
+import { Action, ConfirmationActions, NavigationAction } from './Action';
 import { styles } from './TVCard';
 
 export function TVPlaylists(props: ListProps) {
@@ -37,7 +37,7 @@ export function TVPlaylists(props: ListProps) {
           </View>
         </View> : <>
           <View className="flex-row gap-4 items-center">
-            <BackAction preferred={selected < 0} disabled={state.saving} press={state.back} />
+            <NavigationAction preferred={selected < 0} disabled={state.saving} press={state.back} />
             <View className="flex-1 gap-1">
               <Text accessibilityRole="header" className="text-ink text-3xl font-semibold" numberOfLines={2}>{title}</Text>
               <Text className="text-secondary text-lg">{[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}</Text>
