@@ -73,12 +73,20 @@ export function WindowCaption() {
     const observer = new ResizeObserver(measure);
     observer.observe(button);
     observer.observe(root);
+    // A closing dialog can be unmounted before its queued toggle event.
+    // Sample after the transition has actually changed the top layer.
+    let frame = 0;
+    const changed = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
     window.addEventListener('resize', measure);
-    document.addEventListener('toggle', measure, true);
+    document.addEventListener('beforetoggle', changed, true);
     return () => {
       observer.disconnect();
+      cancelAnimationFrame(frame);
       window.removeEventListener('resize', measure);
-      document.removeEventListener('toggle', measure, true);
+      document.removeEventListener('beforetoggle', changed, true);
       command('layout');
     };
   }, [windows]);

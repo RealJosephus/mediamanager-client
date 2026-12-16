@@ -21,7 +21,7 @@ async function untilClock(page, predicate) {
 export async function playNativeMusic(page, fixture) {
   await button(page, 'Back').click();
   await button(page, 'Files').click();
-  await button(page, 'Media library').click();
+  await page.locator('.native-stage[data-empty] .native-header').getByRole('button', { name: 'Back', exact: true }).click();
   await button(page, 'Library').click();
   await button(page, 'Music').click();
   await button(page, 'The Quartet').click();

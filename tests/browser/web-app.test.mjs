@@ -3469,10 +3469,18 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.deepEqual(await lifecycle(), ['begin', 'open', 'playDownload', 'stop', 'shutdown']);
   await page.setViewportSize({ width: 660, height: 425 });
   await button('Switch source or view').click();
+  const acceptsContextMenu = node => node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  assert.equal(await button('Local media').evaluate(acceptsContextMenu), false);
   await button('Local media').click();
   const shortcut = page.locator('.native-header').getByRole('button', { name: 'Browser', exact: true });
   await shortcut.waitFor();
   assert.equal(await shortcut.evaluate(node => node === document.activeElement), true);
+  assert.ok(await page.locator('.native-stage[data-empty]').evaluate(element =>
+    !['transparent', 'rgba(0, 0, 0, 0)'].includes(getComputedStyle(element).backgroundColor)));
+  await page.locator('.native-header .mm-brand-capsule-home').click();
+  await button('Switch source or view').click();
+  await button('Local media').click();
+  await shortcut.waitFor();
   await page.keyboard.press('Enter');
   await page.locator('.space-bar').waitFor();
   assert.deepEqual(errors, []);

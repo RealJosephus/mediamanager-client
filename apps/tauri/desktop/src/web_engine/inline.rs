@@ -242,10 +242,20 @@ impl super::Tab {
                 ))
                 .map_err(|e| e.to_string())?;
             window.shape_combine_region(Some(&visible), 0, 0);
-            window.input_shape_combine_region(Some(&Region::create()), 0, 0);
+            window.input_shape_combine_region(&Region::create(), 0, 0);
         } else {
             window.shape_combine_region(None, 0, 0);
-            window.input_shape_combine_region(None, 0, 0);
+            // GDK takes NULL to resume following the window's size. The
+            // safe wrapper only accepts a region of fixed dimensions.
+            use gtk::glib::translate::ToGlibPtr;
+            unsafe {
+                gtk::gdk::ffi::gdk_window_input_shape_combine_region(
+                    window.to_glib_none().0,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                );
+            }
         }
         self.menu_clipped.set(bounds.is_some());
         Ok(())
