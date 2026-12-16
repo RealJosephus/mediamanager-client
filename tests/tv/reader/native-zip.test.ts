@@ -85,3 +85,27 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
     assert.deepEqual(requests, ['bytes=0-0']);
   }
 });
+
+test('a stalled cross-origin book length probe times out without cancelling the reader', async t => {
+  const { bookHttpReader } = await import('../../../apps/web/src/book-reader-io.ts');
+  const owner = new AbortController();
+  const started = Promise.withResolvers<AbortSignal>();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const reader = bookHttpReader({
+    id: 'book', title: 'Book', url: 'https://reader.invalid/book', format: 'cbz', durationKnown: true,
+    async fetchRange(_url, signal, init) {
+      if (new Headers(init?.headers).get('Range') === 'bytes=0-') {
+        started.resolve(signal);
+        return new Promise<Response>(() => {});
+      }
+      const firstByte = new Response(new Uint8Array(1), { status: 206, headers: { 'Content-Length': '1' } });
+      return Object.defineProperty(firstByte, 'type', { value: 'cors' });
+    },
+  }, owner.signal);
+  const failed = assert.rejects(async () => reader.init?.(), { name: 'AbortError' });
+  const probe = await started.promise;
+  t.mock.timers.tick(15000);
+  await failed;
+  assert.equal(probe.aborted, true);
+  assert.equal(owner.signal.aborted, false);
+});

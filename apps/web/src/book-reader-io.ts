@@ -66,6 +66,21 @@ class FileReader extends Reader<Blob | BookBytes> {
   }
 }
 
+// A headers-only response can leave WebKit waiting for the first byte even on abort.
+// Bound the length probe independently of the actual page transfers.
+async function probeLength(request: (signal: AbortSignal) => Promise<Response>, signal: AbortSignal) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([request(AbortSignal.any([signal, controller.signal])), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(controller.signal.reason);
+      }, 15000);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
   if (book.bytes) return new FileReader(book.bytes, signal);
   const fetchRange = book.fetchRange ?? fetchBook;
@@ -79,15 +94,15 @@ export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
       if (sizeOnly) headers.set('Range', 'bytes=0-');
       const range = headers.get('Range');
       if (!range) throw new Error('This book requires byte-range support');
-      const response = await fetchRange(url, signal, { ...init, method: 'GET', headers });
+      const request = (owner: AbortSignal) => fetchRange(url, owner, { ...init, method: 'GET', headers });
+      const response = await (sizeOnly ? probeLength(request, signal) : request(signal));
+      if (sizeOnly || response.status !== 206) void response.body?.cancel().catch(() => undefined);
       if (response.status !== 206) {
-        await response.body?.cancel();
         if (response.status === 200) throw new BookRangeUnavailable('The server did not return a book range');
         throw new Error('Book range request failed with HTTP ' + response.status);
       }
       const length = Number(response.headers.get('Content-Length'));
       if (sizeOnly) {
-        await response.body?.cancel();
         if (!Number.isSafeInteger(length) || length < 1) throw new Error('Missing book length');
       } else if (!response.headers.get('Content-Range')) {
         const bounds = /^bytes=(\d+)-(\d+)$/.exec(range);
