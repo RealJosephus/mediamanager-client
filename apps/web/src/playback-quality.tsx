@@ -10,10 +10,11 @@ export function qualityLabel(entry: QualityOption, t: ReturnType<typeof useMessa
     : entry.auto ? t(entry.deliveryKind === 'rendition' ? 'library:abrQuality' : 'common:automatic') : entry.label;
 }
 
-export function PlaybackQuality({ options, selected, renditions, disabled, select, selectLocal }: {
+export function PlaybackQuality({ options, selected, renditions, audioOnly, disabled, select, selectLocal }: {
   options: readonly QualityOption[];
   selected: string;
   renditions?: Renditions;
+  audioOnly?: boolean;
   disabled?: boolean;
   select?(entry: QualityOption): void;
   selectLocal?(id: string): void;
@@ -22,10 +23,11 @@ export function PlaybackQuality({ options, selected, renditions, disabled, selec
   const menu = qualityMenu(options, selected, renditions);
   const choices = menu.options.map(entry => ({ value: entry.id, label: qualityLabel(entry, t) }));
   if (!choices.length) return null;
+  const label = t(audioOnly ? 'library:audioQuality' : 'library:quality');
   return <fieldset className="audio-options" disabled={disabled}>
-    <legend>{t('library:quality')}</legend>
+    <legend>{label}</legend>
     {choices.length === 1 ? <span className="quality-static">{choices[0]!.label}<Icon name="check" size={16} /></span> :
-      <ChoiceMenu<string> label={t('library:quality')} hideLabel value={menu.selected} disabled={disabled}
+      <ChoiceMenu<string> label={label} hideLabel value={menu.selected} disabled={disabled}
         choices={choices} onChange={id => {
           if (id === menu.selected) return;
           if (renditions && id.startsWith('local:')) {

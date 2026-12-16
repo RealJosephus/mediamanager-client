@@ -20,6 +20,7 @@ import { IconButton } from './library-heading';
 import { MediaImage } from './media-image';
 import { MiniPlayer } from './music-mini-player';
 import { Icon } from './transport';
+import { SkipButton } from './core-player';
 
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
 type Controls = { beforeStop?(): Promise<void>; play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
@@ -340,11 +341,13 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
   const expandedTitle = (
     <div className="mm-listening-header">
       <span className="mm-listening-cover" aria-hidden="true">
-        <MediaImage variant="micro" src={entry.track.posterUrl} fallback={<Icon name="music" size={24} />} />
+        <MediaImage variant="micro" src={entry.track.posterUrl} fallback={<Icon name={entry.track.isAudiobook ? 'book-open' : 'music'} size={24} />} />
       </span>
       <div className="mm-listening-meta">
         <strong dir="auto" title={entry.track.title}>{entry.track.title}</strong>
-        {(entry.track.artist || entry.track.albumTitle) && (
+        {entry.track.isAudiobook && chapter >= 0 ? <span className="mm-listening-sub" dir="auto">
+          {chapters[chapter]!.title || t('player:numberedChapter', { number: chapter + 1 })}
+        </span> : (entry.track.artist || entry.track.albumTitle) && (
           <span className="mm-listening-sub" dir="auto">{[entry.track.artist, entry.track.albumTitle].filter(Boolean).join(' · ')}</span>
         )}
       </div>
@@ -373,7 +376,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       : library.attached && !output && <p role="status">{t('library:loading')}</p>)}
     <AnchoredPopover visible={settingsOpen && hasOptions && !compact} trigger={settings} align="end"
       title={optionsLabel} className="music-listening-options" onClose={() => setSettingsOpen(false)}>
-      {output && <PlaybackQuality options={output.stream.qualities} selected={output.stream.selectedQualityId}
+      {output && <PlaybackQuality audioOnly options={output.stream.qualities} selected={output.stream.selectedQualityId}
         disabled={!ready} select={quality => output.selectQuality(quality.id)} />}
       {chapters.length > 0 && <fieldset className="audio-options">
         <legend>{t('player:chapters')}</legend>
@@ -404,10 +407,10 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
     {!compact && <div className="music-transport">
       {!skips && stopButton}
       <IconButton icon="previous" size={21} disabled={!previous} onClick={previous} label={t('library:previousTrack')} />
-      {skips && <button onClick={() => seek(time - 15)} aria-label={t('player:backSeconds', { value: 15 })}><bdi>−15s</bdi></button>}
+      {skips && <SkipButton seconds={15} skip={seconds => seek(time + seconds)} label={t('player:backSeconds', { value: 15 })} />}
       <IconButton className="music-toggle" disabled={!toggle} onClick={toggle} label={t(playPaused ? 'common:play' : 'common:pause')}
         icon={playPaused ? 'play' : 'pause'} size={23} />
-      {skips && <button onClick={() => seek(time + 30)} aria-label={t('player:forwardSeconds', { value: 30 })}><bdi>+30s</bdi></button>}
+      {skips && <SkipButton forward seconds={30} skip={seconds => seek(time + seconds)} label={t('player:forwardSeconds', { value: 30 })} />}
       <IconButton icon="next" size={21} disabled={!next} onClick={next} label={t('library:nextTrack')} />
       {listening.readingLyrics && <IconButton icon="menu" onClick={listening.openQueue} label={queueLabel} />}
       {!entry.track.isAudiobook && !listening.readingLyrics && <IconButton icon="subtitles" onClick={listening.openLyrics} label={t('library:lyrics')} />}

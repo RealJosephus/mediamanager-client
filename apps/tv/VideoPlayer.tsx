@@ -689,7 +689,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   if (network?.audioOnly) return <View className={compactAudio ? 'flex-row items-center gap-2' : audioContent ? 'flex-1 gap-2' : 'gap-2'}>
     {Surface && <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} style={styles.audioSurface} />}
     {filterControls}
-    {!compactAudio && <PlaybackMenus chapterTime={canSeek ? rawTime : undefined} bookChapters={network.chapters} sleep={sleep} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
+    {!compactAudio && <PlaybackMenus audioOnly chapterTime={canSeek ? rawTime : undefined} bookChapters={network.chapters} sleep={sleep} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
       seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd} quality={quality} />}
     {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}
     <View className="flex-row items-center gap-3">

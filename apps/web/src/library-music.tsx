@@ -74,7 +74,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   const back = listening.readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;
   useBackAction('page', expanded && !occupied ? back : undefined, 1 + Number(library.nested) + Number(listening.readingLyrics));
   if (occupied || (!expanded && !current)) return null;
-  return <>
+  return <div className={expanded ? 'music-stage' : 'music-background'} data-lyrics={listening.readingLyrics || undefined}>
     {expanded && <section className="server-library library-page music-library" onKeyDown={event => event.stopPropagation()}>
       <LibraryHeading heading={heading}
         title={listening.readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
@@ -94,7 +94,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     </section>}
     {current && <LibraryMusicPlayer entry={current} library={library} listening={listening} playback={playback} host={source.host}
       compact={!expanded} restore={() => expand(true)} formatTime={formatTime} />}
-  </>;
+  </div>;
 }
 
 function MusicCatalog({ library, lists, field }: {
@@ -160,7 +160,7 @@ function MusicCatalog({ library, lists, field }: {
             </span>}
             {!route.album && (!library.queueView || item.posterUrl) && <span className={'music-cover-frame' + (item.kind === 'artist' ? ' artist' : '')}>
               <MediaImage variant={item.kind === 'artist' ? 'avatar' : 'micro'} lazy className={'music-cover ' + item.kind} src={item.posterUrl}
-                fallback={<Icon name={item.kind === 'artist' ? 'user' : 'music'} size={20} />} />
+                fallback={<Icon name={item.kind === 'artist' ? 'user' : item.kind === 'track' && item.isAudiobook ? 'book-open' : 'music'} size={20} />} />
               {selected && !library.queueView && <span className="music-current"><Icon name="volume" size={18} /></span>}
             </span>}
             <span className="music-meta"><strong dir="auto">{item.title}</strong>{detail && <small dir="auto">{detail}</small>}

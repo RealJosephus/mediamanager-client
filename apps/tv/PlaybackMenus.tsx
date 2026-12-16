@@ -67,7 +67,8 @@ function TrackDelay({ kind, revision, surface, delays }: {
 
 type Menu = 'tracks' | 'chapters' | 'quality' | 'sleep' | 'levels';
 
-export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, onAnchor, timeline, enteringFromTimeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, subtitleTitles }: {
+export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, onAnchor, timeline, enteringFromTimeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, subtitleTitles }: {
+  audioOnly?: boolean;
   sleep?: SleepMenu;
   levels?: LevelController;
   expectTracks?: boolean;
@@ -242,7 +243,8 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
   if (!showTracks && !showChapters && !selectedQuality && !showLevels && !sleep && !open) return null;
   const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
   const active = (next < 0 ? chapters.length : next) - 1;
-  const menuTitle = open === 'sleep' ? localText('library:sleepTimer') : t(open === 'levels' ? 'player:playbackSettings' : open === 'chapters' ? 'player:chapters' : open === 'quality' ? 'library:quality' : 'player:audioAndSubtitles');
+  const qualityTitle = audioOnly ? 'library:audioQuality' : 'library:quality';
+  const menuTitle = open === 'sleep' ? localText('library:sleepTimer') : t(open === 'levels' ? 'player:playbackSettings' : open === 'chapters' ? 'player:chapters' : open === 'quality' ? qualityTitle : 'player:audioAndSubtitles');
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
     label={temporary && track.kind === 'subtitle' && track.selected ? t('player:rewoundSubtitle', { track: track.label }) : track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
   const rewindTrack = temporary && current && subtitles.find(track => track.selected);
@@ -254,7 +256,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, te
       onInteract?.(); returnFocus.current = chaptersButton.current; setOpen('chapters');
     }} />}
     {quality && selectedQuality && (quality.options.length > 1 ?
-      <Action {...trigger('quality')} overlay onFocus={onInteract} label={t('library:quality')} press={() => {
+      <Action {...trigger('quality')} overlay onFocus={onInteract} label={t(qualityTitle)} press={() => {
         onInteract?.(); returnFocus.current = qualityButton.current; setOpen('quality');
       }} /> :
       <Text className="self-center text-osd text-lg px-3 py-1 rounded-xl" style={styles.panel}>{qualityLabel(selectedQuality)}</Text>)}

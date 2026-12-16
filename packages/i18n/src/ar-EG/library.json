@@ -247,6 +247,7 @@
   "version": "الإصدار",
   "versionResume": "{name} · {position}",
   "quality": "الجودة",
+  "audioQuality": "جودة الصوت",
   "originalQuality": "الأصلية",
   "abrQuality": "تلقائي (ABR)",
   "duration": "المدة",

@@ -247,6 +247,7 @@
   "version": "版本",
   "versionResume": "{name} · {position}",
   "quality": "畫質",
+  "audioQuality": "音質",
   "originalQuality": "原始",
   "abrQuality": "自動（自適應碼率）",
   "duration": "時長",

@@ -247,6 +247,7 @@
   "version": "גרסה",
   "versionResume": "{name} · {position}",
   "quality": "איכות",
+  "audioQuality": "איכות שמע",
   "originalQuality": "מקורית",
   "abrQuality": "אוטומטי (ABR)",
   "duration": "משך",

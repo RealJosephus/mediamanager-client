@@ -71,7 +71,7 @@ export async function restoreNativeMusic(page, fixture) {
   await button(page, 'Coda').click();
   await untilClock(page, clock => clock.paused && Math.abs(clock.time - 18.5) < 0.1);
   await button(page, 'Playback settings').click();
-  const field = page.getByRole('group', { name: 'Quality' });
+  const field = page.getByRole('group', { name: 'Audio quality' });
   await field.getByRole('button', { expanded: false }).click();
   const [[original]] = await Promise.all([
     once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(15000) }),

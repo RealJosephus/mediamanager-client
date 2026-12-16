@@ -247,6 +247,7 @@
   "version": "バージョン",
   "versionResume": "{name}・{position}",
   "quality": "画質",
+  "audioQuality": "音質",
   "originalQuality": "オリジナル",
   "abrQuality": "自動（ABR）",
   "duration": "再生時間",

@@ -247,6 +247,7 @@
   "version": "버전",
   "versionResume": "{name} · {position}",
   "quality": "화질",
+  "audioQuality": "음질",
   "originalQuality": "원본",
   "abrQuality": "자동(ABR)",
   "duration": "길이",

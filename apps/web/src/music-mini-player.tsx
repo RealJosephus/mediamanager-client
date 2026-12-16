@@ -96,7 +96,7 @@ export function MiniPlayer({ track, time, duration, seek, restoreButton, restore
     <button className="music-playing-title mm-mini-player-lead" ref={restoreButton} onClick={restore}
       title={t('library:nowPlaying') + ' · ' + track.title}>
       <span className="mm-mini-player-cover" aria-hidden="true">
-        <MediaImage variant="micro" src={track.posterUrl} fallback={<Icon name="music" size={18} />} />
+        <MediaImage variant="micro" src={track.posterUrl} fallback={<Icon name={track.isAudiobook ? 'book-open' : 'music'} size={18} />} />
       </span>
       <span className="mm-mini-player-meta">
         <strong className="mm-mini-player-title" dir="auto">{track.title}</strong>

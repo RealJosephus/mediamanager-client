@@ -241,12 +241,14 @@ function LevelControls({ controller, t }: { controller?: LevelController; t: Mes
   </>;
 }
 
-function SkipButton({ label, forward, skip }: { label: string; forward?: boolean; skip(seconds: number): void }) {
+export function SkipButton({ label, forward, seconds = skipSeconds, skip }: {
+  label: string; forward?: boolean; seconds?: number; skip(seconds: number): void;
+}) {
   return <button type="button" className="transport-skip" data-direction={forward ? 'forward' : 'back'}
-    aria-label={label} title={label} onClick={() => skip(forward ? skipSeconds : -skipSeconds)}>
+    aria-label={label} title={label} onClick={() => skip(forward ? seconds : -seconds)}>
     <svg viewBox="0 0 32 32" width={30} height={30} fill="currentColor" aria-hidden="true">
       <path d="M17 1 9.5 6 17 11V7.5a9.5 9.5 0 1 1-9.17 5.57l-2.45-1.13A12.2 12.2 0 1 0 17 4.8Z" />
-      <text x={16} y={21.5} textAnchor="middle" fontSize={12} fontWeight={750}>{skipSeconds}</text>
+      <text x={16} y={21.5} textAnchor="middle" fontSize={12} fontWeight={750}>{seconds}</text>
     </svg>
   </button>;
 }

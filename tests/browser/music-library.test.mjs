@@ -109,7 +109,7 @@ for (const quality of [false, true]) test(quality
     await page.waitForFunction(() => window.scheduled.at(-1)?.offset === 8.25 && window.scheduled[0].context.state === 'suspended');
     async function choose(label) {
       await button('Playback settings').click();
-      const field = page.getByRole('group', { name: 'Quality' });
+      const field = page.getByRole('group', { name: 'Audio quality' });
       await field.getByRole('button', { expanded: false }).click();
       await field.getByRole('option', { name: label, exact: true }).click();
       await page.keyboard.press('Escape');
@@ -153,7 +153,7 @@ for (const quality of [false, true]) test(quality
       return !audio?.currentSrc.includes('Static=true') && audio?.readyState >= 2 && audio.paused && !audio.seeking;
     });
     await button('Playback settings').click();
-    await page.getByRole('group', { name: 'Quality' }).getByRole('button', { name: /96 kbps/, disabled: false }).waitFor();
+    await page.getByRole('group', { name: 'Audio quality' }).getByRole('button', { name: /96 kbps/, disabled: false }).waitFor();
     await page.keyboard.press('Escape');
     const tail = fixture.plans.at(-1);
     assert.equal(tail.StartTimeTicks, 150_000_000);
@@ -223,11 +223,14 @@ for (const quality of [false, true]) test(quality
     assert.equal(fixture.opened.at(-1), fixture.spoken);
     assert.equal(fixture.plans.at(-1).StartTimeTicks, 70_000_000);
     assert.equal(await button('Lyrics').count(), 0);
+    await page.locator('.mm-listening-sub').filter({ hasText: 'Arrival' }).waitFor();
+    assert.deepEqual(await page.locator('.music-transport .transport-skip text').allTextContents(), ['15', '30']);
     await button('Playback settings').click();
     const chapters = page.getByRole('group', { name: 'Chapters' });
     await chapters.getByRole('button', { name: /Arrival/ }).click();
     await chapters.getByRole('option', { name: /Return/ }).click();
     await page.waitForFunction(() => Math.abs(document.querySelector('audio').currentTime - 25) < 0.02);
+    await page.locator('.mm-listening-sub').filter({ hasText: 'Return' }).waitFor();
     const sleep = page.getByRole('group', { name: 'Sleep timer' });
     const setSleep = async name => {
       await sleep.getByRole('button', { expanded: false }).click();
@@ -260,6 +263,8 @@ for (const quality of [false, true]) test(quality
   });
   const bar = await page.locator('.music-player').boundingBox();
   assert.ok(bar.height <= 180);
+  assert.ok(bar.y + bar.height >= 740 && bar.y + bar.height <= 780, 'A short album still docks the controls at the bottom');
+  assert.ok((await page.locator('.mm-music-seek-row input').boundingBox()).height >= 44);
   assert.equal(await page.locator('.music-transport button').evaluateAll(nodes =>
     new Set(nodes.map(button => button.getBoundingClientRect().top)).size), 1);
   await button('Minimize player').click();
@@ -289,9 +294,13 @@ for (const quality of [false, true]) test(quality
   await page.getByRole('alert').filter({ hasText: 'This account does not have access.' }).waitFor();
   fixture.lyrics = 'timed';
   await button('Retry').click();
+  await button('Last verse').waitFor();
+  const lyricHeights = () => page.locator('.music-lyrics button').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height));
+  const beforeSeek = await lyricHeights();
   await button('Last verse').click();
   await page.waitForFunction(audio => audio === document.querySelector('audio') && audio.paused && Math.abs(audio.currentTime - 8.25) < 0.01, original);
   assert.equal(await page.locator('.music-lyrics [aria-current="time"] .current-word').innerText(), 'Last');
+  assert.deepEqual(await lyricHeights(), beforeSeek, 'Highlighting a lyric must not reflow the other lines');
   await button('Play').click();
   await page.locator('.music-lyrics [aria-current="time"]').filter({ hasText: 'Echo' }).waitFor();
   await button('Pause').click();

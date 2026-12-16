@@ -247,6 +247,7 @@
   "version": "Versión",
   "versionResume": "{name} · {position}",
   "quality": "Calidad",
+  "audioQuality": "Calidad de audio",
   "originalQuality": "Original",
   "abrQuality": "Automático (ABR)",
   "duration": "Duración",
