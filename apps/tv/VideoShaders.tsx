@@ -14,6 +14,7 @@ import { Text } from './LocalizedText';
 import { ScrollView, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { Action, PanelHeading } from './Action';
+import { playerPanels } from '@mediamanager/app-state/player-controls';
 import { PluginFields } from './PluginFields';
 
 export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 'local', allowed }: {
@@ -69,7 +70,8 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
   }
   if (!catalog?.providers.length) return null;
   return <>
-    <Action ref={trigger} overlay label={localText('library:shaderPlugin') + ' · ' + (selected ? pluginLabel(selected) : localText('common:off'))} onFocus={interact} press={() => {
+    <Action ref={trigger} overlay iconOnly icon={playerPanels.effects.icon} primary={!!selected}
+      label={localText('library:shaderPlugin') + ' · ' + (selected ? pluginLabel(selected) : localText('common:off'))} onFocus={interact} press={() => {
       interact(); menuOpen.current = true; setOpen(true); onOpen(true);
     }} />
     <Modal visible={open} transparent onRequestClose={close}>

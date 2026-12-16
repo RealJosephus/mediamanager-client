@@ -1,5 +1,5 @@
-import { message as localText } from '@mediamanager/i18n';
 import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
+import { playerPanels } from '@mediamanager/app-state/player-controls';
 import { delayLimitMs, useTrackDelay, type TrackDelays } from '@mediamanager/app-state/track-delay';
 import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -229,9 +229,21 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
   useEffect(() => {
     onAnchor?.(anchor?.current ? findNodeHandle(anchor.current) ?? undefined : undefined);
   }, [anchor, onAnchor]);
+  const panels = {
+    tracks: playerPanels.tracks, chapters: playerPanels.chapterList, levels: playerPanels.settings,
+    quality: audioOnly ? { icon: 'music', label: 'library:audioQuality' } : playerPanels.quality,
+    sleep: { icon: 'moon', label: 'library:sleepTimer' },
+  } as const;
   function trigger(key: Menu) {
     return {
-      ref: buttons[key],
+      ref: buttons[key], iconOnly: true, icon: panels[key].icon, overlay: true, onFocus: onInteract,
+      label: t(panels[key].label) + (key === 'sleep' && sleep?.selected ? ' · ' + sleepLabel(sleep.selected) : ''),
+      press() {
+        onInteract?.();
+        returnFocus.current = buttons[key].current;
+        setOpen(key);
+        if (key === 'tracks') void load();
+      },
       focusable: !enteringFromTimeline || key === first,
       nextFocusDown: (rows[key] ?? 0) === last ? timeline : undefined,
       onLayout: timeline === undefined ? undefined : (event: LayoutChangeEvent) => {
@@ -240,33 +252,15 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
       },
     };
   }
-  if (!showTracks && !showChapters && !selectedQuality && !showLevels && !sleep && !open) return null;
+  if (!triggers.length && !open) return null;
   const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
   const active = (next < 0 ? chapters.length : next) - 1;
-  const qualityTitle = audioOnly ? 'library:audioQuality' : 'library:quality';
-  const menuTitle = open === 'sleep' ? localText('library:sleepTimer') : t(open === 'levels' ? 'player:playbackSettings' : open === 'chapters' ? 'player:chapters' : open === 'quality' ? qualityTitle : 'player:audioAndSubtitles');
+  const menuTitle = open ? t(panels[open].label) : '';
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
     label={temporary && track.kind === 'subtitle' && track.selected ? t('player:rewoundSubtitle', { track: track.label }) : track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
   const rewindTrack = temporary && current && subtitles.find(track => track.selected);
   return <View className="flex-row flex-wrap gap-3">
-    {showTracks && <Action {...trigger('tracks')} overlay onFocus={onInteract} label={t('player:audioAndSubtitles')} press={() => {
-      onInteract?.(); returnFocus.current = tracksButton.current; setOpen('tracks'); void load();
-    }} />}
-    {showChapters && <Action {...trigger('chapters')} overlay onFocus={onInteract} label={t('player:chapters')} press={() => {
-      onInteract?.(); returnFocus.current = chaptersButton.current; setOpen('chapters');
-    }} />}
-    {quality && selectedQuality && (quality.options.length > 1 ?
-      <Action {...trigger('quality')} overlay onFocus={onInteract} label={t(qualityTitle)} press={() => {
-        onInteract?.(); returnFocus.current = qualityButton.current; setOpen('quality');
-      }} /> :
-      <Text className="self-center text-osd text-lg px-3 py-1 rounded-xl" style={styles.panel}>{qualityLabel(selectedQuality)}</Text>)}
-    {showLevels && <Action {...trigger('levels')} overlay onFocus={onInteract} label={t('player:playbackSettings')} press={() => {
-      onInteract?.(); returnFocus.current = levelButton.current; setOpen('levels');
-    }} />}
-    {sleep && <Action {...trigger('sleep')} overlay onFocus={onInteract}
-      label={localText('library:sleepTimer') + (sleep.selected ? ' · ' + sleepLabel(sleep.selected) : '')} press={() => {
-        onInteract?.(); returnFocus.current = sleepButton.current; setOpen('sleep');
-      }} />}
+    {triggers.map(key => <Action key={key} {...trigger(key)} />)}
     {rewindTrack && <Text numberOfLines={1} className="self-center text-osd text-lg px-3 py-1 rounded-xl" style={styles.panel}>
       {t('player:rewoundSubtitle', { track: rewindTrack.label })}
     </Text>}

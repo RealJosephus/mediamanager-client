@@ -95,6 +95,7 @@ final class FocusTests: XCTestCase {
         remote.press(.select)
         XCTAssertTrue(focused("Resume playback · 0:32").waitForExistence(timeout: 15), app.debugDescription)
         checkNavigationIcon("Back")
+        checkNavigationIcon("Start over")
         selectButton("Ocean stories")
         selectButton("Distant coast", type: .any, activate: false)
         remote.press(.menu)
@@ -435,10 +436,15 @@ final class FocusTests: XCTestCase {
         remote.press(.down)
         let transport = app.buttons.matching(NSPredicate(format: "hasFocus == YES AND label IN %@", ["Play", "Back 10 s"])).firstMatch
         XCTAssertTrue(transport.waitForExistence(timeout: 5), app.debugDescription)
-        if transport.label == "Play" { remote.press(.right) }
+        if transport.label == "Play" { remote.press(.left) }
         XCTAssertTrue(focused("Back 10 s").waitForExistence(timeout: 5))
+        checkNavigationIcon("Back 10 s")
+        remote.press(.right)
+        XCTAssertTrue(focused("Play").waitForExistence(timeout: 5))
+        checkNavigationIcon("Play")
         remote.press(.right)
         XCTAssertTrue(focused("Forward 30 s").waitForExistence(timeout: 5))
+        checkNavigationIcon("Forward 30 s")
         remote.press(.select)
         let magenta = try pixel([255, 0, 254], name: "Paused seek")
         remote.press(.right)

@@ -1,11 +1,11 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { canSeekMedia } from '@mediamanager/app-state/player-controls';
 import { pictureGestures } from '@mediamanager/host-core/picture-gestures';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { CorePlayerProps } from './core-player';
 import { skipFeedback, skipTarget } from '@mediamanager/host-core/player-osd';
 
-const valid = ({ state }: CorePlayerProps) => state.seekable !== false && Number.isFinite(state.duration) &&
-  state.duration > 0 && Number.isFinite(state.time);
+const valid = ({ state }: CorePlayerProps) => canSeekMedia(state) && Number.isFinite(state.time);
 function picture(stage: HTMLElement, event: Event) {
   if (stage.closest('[hidden], [inert]') || document.hidden) return false;
   const target = event.target;

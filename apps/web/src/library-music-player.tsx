@@ -21,6 +21,7 @@ import { MediaImage } from './media-image';
 import { MiniPlayer } from './music-mini-player';
 import { Icon } from './transport';
 import { SkipButton } from './core-player';
+import { TransportButtons } from '@mediamanager/app-state/player-controls';
 
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
 type Controls = { beforeStop?(): Promise<void>; play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
@@ -406,10 +407,11 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
     {!compact && <div className="music-transport">
       {!skips && stopButton}
       <IconButton icon="previous" size={21} disabled={!previous} onClick={previous} label={t('library:previousTrack')} />
-      {skips && <SkipButton seconds={15} skip={seconds => seek(time + seconds)} label={t('player:backSeconds', { value: 15 })} />}
-      <IconButton className="music-toggle" disabled={!toggle} onClick={toggle} label={t(playPaused ? 'common:play' : 'common:pause')}
-        icon={playPaused ? 'play' : 'pause'} size={23} />
-      {skips && <SkipButton forward seconds={30} skip={seconds => seek(time + seconds)} label={t('player:forwardSeconds', { value: 30 })} />}
+      <TransportButtons t={t} state={{ time, duration, paused: playPaused, ended: false, seekable: !!skips }}
+        back={15} forward={30} skip={seconds => seek(time + seconds)} toggle={() => toggle?.()}>
+        {button => button.kind === 'skip' ? <SkipButton {...button} /> :
+          <IconButton className="music-toggle" disabled={!toggle} onClick={button.press} label={button.label} icon={button.icon} size={23} />}
+      </TransportButtons>
       <IconButton icon="next" size={21} disabled={!next} onClick={next} label={t('library:nextTrack')} />
       {listening.readingLyrics && <IconButton icon="menu" onClick={listening.openQueue} label={queueLabel} />}
       {!entry.track.isAudiobook && !listening.readingLyrics && <IconButton icon="subtitles" onClick={listening.openLyrics} label={t('library:lyrics')} />}

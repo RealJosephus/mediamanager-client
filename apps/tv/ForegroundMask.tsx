@@ -55,7 +55,8 @@ export function ForegroundMask({ available, selected, preparing, change, scope, 
   }
   if (!eligible.length) return null;
   return <>
-    <Action ref={trigger} overlay label={preparing ? t('danmaku:pendingMask') : localText('library:maskPlugin') + ' · ' + (selected ? localText('common:on') : localText('common:off'))} onFocus={interact}
+    <Action ref={trigger} overlay iconOnly icon="layers" primary={!!selected}
+      label={preparing ? t('danmaku:pendingMask') : localText('library:maskPlugin') + ' · ' + (selected ? localText('common:on') : localText('common:off'))} onFocus={interact}
       press={() => { interact(); menuOpen.current = true; setOpen(true); onOpen(true); }} />
     {failed && <Text accessibilityRole="alert" className="text-osd">{t('danmaku:maskUnavailable')}</Text>}
     <Modal visible={open} transparent onRequestClose={close}>

@@ -265,15 +265,6 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
     version?.bitrate && formatMeasurement(version.bitrate / 1000000, formatLocale, 1) + ' Mbps'].filter(Boolean).join(' · ');
   const [manual, choose] = useState<Preselection>({}), [technical, explain] = useState(false);
   const values = { ...preferredTracks(version?.tracks, props.trackPreferences, manual.audio), ...manual };
-  const [tool, preview] = useState<'playlist' | 'favorite' | 'played'>();
-  const labels = {
-    playlist: t('catalog:addToPlaylist'), favorite: t(movie.favorite ? 'library:unfavorite' : 'library:favorite'),
-    played: t(movie.played ? 'home:markUnplayed' : 'home:markPlayed'),
-  };
-  const describe = (key: keyof typeof labels) => ({
-    iconOnly: true, disabled: busy, label: labels[key], onFocus: () => preview(key),
-    onBlur: () => preview(current => current === key ? undefined : current),
-  });
   const play = (position: number) => props.play(position, values);
   const primary = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
   const entered = useRef(false);
@@ -297,17 +288,15 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
       {!movie.missing && <>
         <Action ref={primary} primary icon="play" preferred={!props.work} disabled={busy} label={movie.position ? t('library:resume') + ' · ' + formatPlaybackTime(movie.position) : t('common:play')}
           press={() => play(resumeAt(movie, props.context))} />
-        {movie.position > 0 && <Action icon="reload" label={t('library:startOver')} disabled={busy} press={() => play(0)} />}
-        {props.next && <Action icon="next" label={t('library:nextEpisode')} press={props.next} disabled={busy} />}
-        {props.watchTogether && <Action icon="people" label={props.groupMember ? t('library:groupAdd', { name: props.movie.title })
+        {movie.position > 0 && <Action iconOnly icon="reload" label={t('library:startOver')} disabled={busy} press={() => play(0)} />}
+        {props.next && <Action iconOnly icon="next" label={t('library:nextEpisode')} press={props.next} disabled={busy} />}
+        {props.watchTogether && <Action iconOnly icon="people" label={props.groupMember ? t('library:groupAdd', { name: props.movie.title })
           : t('library:syncPlay')} disabled={busy || props.groupBusy} press={props.watchTogether} />}
-        <View className="flex-row items-center gap-3" style={{ flexGrow: 1 }}>
-          {props.add && <Action {...describe('playlist')} icon="plus" press={props.add} />}
-          {movie.favorite !== undefined && <Action {...describe('favorite')} multiple checked={movie.favorite} primary={movie.favorite}
-            icon={movie.favorite ? 'heart-filled' : 'heart'} press={props.favorite} />}
-          <Action {...describe('played')} icon="check" multiple checked={!!movie.played} primary={!!movie.played} press={props.played} />
-          <Text accessible={false} className="flex-1 text-secondary text-lg" numberOfLines={1}>{tool && labels[tool]}</Text>
-        </View>
+        {props.add && <Action iconOnly icon="queue-add" disabled={busy} label={t('catalog:addToPlaylist')} press={props.add} />}
+        {movie.favorite !== undefined && <Action iconOnly icon={movie.favorite ? 'heart-filled' : 'heart'} multiple checked={movie.favorite}
+          primary={movie.favorite} disabled={busy} label={t(movie.favorite ? 'library:unfavorite' : 'library:favorite')} press={props.favorite} />}
+        <Action iconOnly icon="check" multiple checked={!!movie.played} primary={!!movie.played} disabled={busy}
+          label={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} press={props.played} />
       </>}
       {movie.spoilerHidden && <Action label={t('library:showSpoiler')} disabled={busy} press={props.showSpoiler} />}
       {movie.missing && <Text className="text-secondary text-xl">{t('library:missing')}</Text>}
@@ -330,7 +319,6 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
             ...tracks.map(row => ({ value: String(row.index), label: displayTrack(row) }))]}
           choose={id => choose({ ...manual, [kind]: id === '-2' ? undefined : Number(id) })} />;
       })}
-      {!movie.missing && !version?.tracks?.length && <Text className="text-secondary text-lg">{t('library:trackAtPlayback')}</Text>}
       {!movie.missing && movie.positionKnown === false && <Text className="text-secondary text-lg">{t('library:progressUnknown')}</Text>}
     </View>
     {movie.position > 0 && movie.duration > movie.position && <Text className="text-secondary text-xl">

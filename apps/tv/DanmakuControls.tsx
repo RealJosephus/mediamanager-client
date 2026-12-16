@@ -15,6 +15,7 @@ import { Text } from './LocalizedText';
 import { Platform, ScrollView, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { Action, PanelHeading, actionListContent, focusBounds } from './Action';
+import { playerPanels } from '@mediamanager/app-state/player-controls';
 import { canExportRules, canImportRules, exportRuleFile, importRuleFile, PluginFields } from './PluginFields';
 import type { CommentDisplay } from './DanmakuOverlay';
 import { commentFiles, readXml, type CommentMedia } from './danmaku-media';
@@ -238,7 +239,8 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   const lookupDisabled = unavailable || !!fieldError || !query.trim() || (!!episode && !/^[1-9]\d*$/.test(episode));
   if (!providers.length) return null;
   return <>
-    <Action ref={trigger} overlay label={t('danmaku:title')} onFocus={interact} press={() => { interact(); onOpen(true); setPanel('main'); }} />
+    <Action ref={trigger} overlay iconOnly icon={playerPanels.comments.icon} primary={enabled}
+      label={t(playerPanels.comments.label)} onFocus={interact} press={() => { interact(); onOpen(true); setPanel('main'); }} />
     <Modal key={presentation} visible={!!panel} transparent onRequestClose={() => goBack(true)}
       onShow={() => parentAction.current?.requestTVFocus?.()}
       onDismiss={() => { if (!panel) trigger.current?.requestTVFocus?.(); }}>

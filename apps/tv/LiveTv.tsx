@@ -132,9 +132,9 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
           press={() => { setConfirm(false); guide.chooseTimer(item); }} /></View>} />}
     </> : <>
       {(channel || guide.section === 'grid') && <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Action label={t(channel ? 'library:guidePreviousDay' : 'library:guideEarlier')} press={() => guide.move(-1)} />
+        <Action iconOnly icon="chevron-left" label={t(channel ? 'library:guidePreviousDay' : 'library:guideEarlier')} press={() => guide.move(-1)} />
         <Action label={t('library:guideNow')} press={guide.now} />
-        <Action label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} press={() => guide.move(1)} />
+        <Action iconOnly icon="chevron-right" label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} press={() => guide.move(1)} />
         {channel && supportsVideo && <Action label={t('library:watchChannel')} primary press={() => watch(channel)} />}
       </TVFocusGuideView>}
       <Text className="text-ink text-xl">{guide.formats.date.format(new Date(guide.startIso))} · {channel
@@ -153,7 +153,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
             return <View className="p-2 gap-3">
               <View className="flex-row gap-3 items-center">
                 <Action label={channelLabel(item)} press={() => guide.setChannel(item)} />
-                {supportsVideo && <Action label={t('library:watchChannel')} press={() => watch(item)} />}
+                {supportsVideo && <Action iconOnly icon="play" label={t('library:watchChannel')} press={() => watch(item)} />}
                 {guide.section === 'channels' && <Text className="text-ink text-lg">{item.currentProgramTitle}</Text>}
               </View>
               {!airing.length && guide.section === 'onNow' && !guide.loading && <Text className="text-secondary text-lg">{t('library:noGuidePrograms')}</Text>}

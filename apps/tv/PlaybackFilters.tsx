@@ -20,7 +20,7 @@ export function PlaybackFilters({ revision, kinds, dispatch, interact, onOpen }:
   useEffect(() => () => { if (visible) onOpen(false); }, [onOpen, visible]);
   const close = () => { setVisible(false); onOpen(false); interact(); requestAnimationFrame(() => trigger.current?.requestTVFocus?.()); };
   return <>
-    <Action ref={trigger} overlay label={localText('library:filterPlugin')} press={() => { interact(); setOpened(true); setVisible(true); onOpen(true); }} onFocus={interact} />
+    <Action ref={trigger} overlay iconOnly icon="sliders" label={localText('library:filterPlugin')} press={() => { interact(); setOpened(true); setVisible(true); onOpen(true); }} onFocus={interact} />
     {opened && <Settings target={target} visible={visible} close={close} />}
   </>;
 }

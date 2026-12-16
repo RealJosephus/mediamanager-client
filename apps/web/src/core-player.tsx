@@ -1,5 +1,6 @@
 import { usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import { boostCycle, holdDelay, osdPaths, rateLabel, skipSeconds } from '@mediamanager/host-core/player-osd';
+import { boostCycle, holdDelay, osdPaths, rateLabel, skipGlyph } from '@mediamanager/host-core/player-osd';
+import { playAction, TransportButtons, type TransportState } from '@mediamanager/app-state/player-controls';
 import type { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -15,13 +16,7 @@ function Icon({ name, size = 20 }: { name: keyof typeof osdPaths; size?: number 
   </svg>;
 }
 
-export interface TransportState {
-  time: number;
-  duration: number;
-  seekable?: boolean;
-  paused: boolean;
-  ended: boolean;
-}
+export type { TransportState };
 
 export interface TransportProps extends TimelineProps {
   hide(): void;
@@ -241,14 +236,15 @@ function LevelControls({ controller, t }: { controller?: LevelController; t: Mes
   </>;
 }
 
-export function SkipButton({ label, forward, seconds = skipSeconds, skip }: {
-  label: string; forward?: boolean; seconds?: number; skip(seconds: number): void;
+export function SkipButton({ label, seconds, press }: {
+  label: string; seconds: number; press(): void;
 }) {
+  const forward = seconds > 0;
   return <button type="button" className="transport-skip" data-direction={forward ? 'forward' : 'back'}
-    aria-label={label} title={label} onClick={() => skip(forward ? seconds : -seconds)}>
-    <svg viewBox="0 0 32 32" width={30} height={30} fill="currentColor" aria-hidden="true">
-      <path d="M17 1 9.5 6 17 11V7.5a9.5 9.5 0 1 1-9.17 5.57l-2.45-1.13A12.2 12.2 0 1 0 17 4.8Z" />
-      <text x={16} y={21.5} textAnchor="middle" fontSize={12} fontWeight={750}>{seconds}</text>
+    aria-label={label} title={label} onClick={press}>
+    <svg viewBox={skipGlyph.viewBox} width={30} height={30} fill="currentColor" aria-hidden="true">
+      <path d={skipGlyph.path} transform={forward ? skipGlyph.forward : undefined} />
+      <text x={skipGlyph.x} y={skipGlyph.y} textAnchor="middle" fontSize={skipGlyph.fontSize} fontWeight={750}>{Math.abs(seconds)}</text>
     </svg>
   </button>;
 }
@@ -326,7 +322,7 @@ function PlaybackContext({ toolbar, commands, playLabel, fullLabel }: {
     </button>;
   return createPortal(<div className="playback-context" role="menu" aria-label={t('player:playbackSettings')}
     ref={menu} tabIndex={-1} onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
-    {item(state.paused || state.ended ? 'play' : 'pause', playLabel, onToggle, 'K')}
+    {item(playAction(state).icon, playLabel, onToggle, 'K')}
     {levels && current.muted !== undefined && item(current.muted ? 'volume' : 'mute',
       t(current.muted ? 'player:unmute' : 'player:mute'), () => void levels.toggleMute(), 'M')}
     {levels && current.rate !== undefined && !commands.liveLabel && item('speed', t('player:playbackSpeed'),
@@ -363,12 +359,22 @@ export function CorePlayer(props: CorePlayerProps) {
     if (locked || boosting || hint) setFlash(undefined);
   }, [locked, boosting, hint]);
   const { t } = props;
-  const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
-  const canSeek = state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0;
-  const nextChapter = canSeek && props.chapters?.find(chapter => chapter.start > state.time && chapter.start <= state.duration);
+  const playLabel = t(playAction(state).label);
+  const nextChapter = props.chapters?.find(chapter => chapter.start > state.time && chapter.start <= state.duration);
   const fullLabel = immersive ? t('player:exitImmersive') : t('player:enterImmersive');
-  const backLabel = t('player:backSeconds', { value: skipSeconds });
-  const forwardLabel = t('player:forwardSeconds', { value: skipSeconds });
+  const buttons = (center: boolean) => <TransportButtons state={state} t={t} center={center} skip={skip} toggle={onToggle}
+    next={props.onNext} chapter={nextChapter && (() => props.onSeek(nextChapter.start))}>
+    {button => {
+      if (button.kind === 'skip') return <SkipButton {...button} />;
+      const { kind, icon, label, press } = button;
+      const toggle = kind === 'toggle';
+      return <button type="button" className={toggle ? center ? 'picture-play' : 'transport-play' : kind}
+        title={center ? undefined : label} aria-label={label} onClick={press}
+        aria-keyshortcuts={center ? undefined : toggle ? 'Space K MediaPlayPause' : kind === 'next-chapter' ? 'PageUp' : undefined}>
+        <Icon name={icon} size={center ? 32 : toggle ? 27 : kind === 'next-episode' ? 23 : 20} />
+      </button>;
+    }}
+  </TransportButtons>;
   return <>
     {!locked && <PlaybackContext toolbar={toolbar} commands={commands} playLabel={playLabel} fullLabel={fullLabel} />}
     {pictureLight < 100 && <div className="picture-dimmer" aria-hidden="true" style={{ opacity: (100 - pictureLight) * .0085 }} />}
@@ -389,10 +395,7 @@ export function CorePlayer(props: CorePlayerProps) {
         <span>{t('player:speedBoost')}</span><b className="sr-only"> {rateLabel(rate)}</b>
       </output>}
     {!props.embedded && !locked && <div className="center-transport" role="group" aria-label={t('player:mediaPlayer')}>
-      {canSeek && <SkipButton label={backLabel} skip={skip} />}
-      <button className="picture-play" aria-label={t(state.ended ? 'player:replayVideo' : state.paused ? 'player:playVideo' : 'player:pauseVideo')} onClick={onToggle}>
-        <Icon name={state.paused || state.ended ? 'play' : 'pause'} size={32} /></button>
-      {canSeek && <SkipButton label={forwardLabel} forward skip={skip} />}
+      {buttons(true)}
     </div>}
     {locked && <div className="locked-actions">
       <button onClick={unlock}><Icon name="unlock" size={20} />{t('player:unlockControls')}</button>
@@ -403,16 +406,7 @@ export function CorePlayer(props: CorePlayerProps) {
         <TimelineScrubber {...props} swipeTime={swipe?.cancel ? state.time : swipe?.seconds} />
       </div>
       <div className="transport-row">
-        {canSeek && <SkipButton label={backLabel} skip={skip} />}
-        <button type="button" className="transport-play" title={playLabel} aria-label={playLabel}
-          aria-keyshortcuts="Space K MediaPlayPause" onClick={onToggle}>
-          <Icon name={state.paused || state.ended ? 'play' : 'pause'} size={27} />
-        </button>
-        {canSeek && <SkipButton label={forwardLabel} forward skip={skip} />}
-        {props.onNext ? <button className="next-episode" aria-label={t('library:nextEpisode')} title={t('library:nextEpisode')}
-          onClick={props.onNext}><Icon name="next" size={23} /></button> :
-          nextChapter && <button className="next-chapter" aria-label={t('player:nextChapter')} title={t('player:nextChapter')}
-            aria-keyshortcuts="PageUp" onClick={() => props.onSeek(nextChapter.start)}><Icon name="next" /></button>}
+        {buttons(false)}
         <LevelControls controller={props.levels} t={t} />
         <span className="transport-spacer" />
         {props.levels && !props.liveLabel && <PlayerRate controller={props.levels} label={t('player:playbackSpeed')}

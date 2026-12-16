@@ -184,8 +184,10 @@ def track_below(pattern):
 def focus_forward_from_tracks():
     track_below("Seek.*")
     if track_below("Play|Back 10 s") == "Play":
-        remote("DPAD_RIGHT")
+        remote("DPAD_LEFT")
         wait_focus("Back 10 s")
+    remote("DPAD_RIGHT")
+    wait_focus("Play")
     remote("DPAD_RIGHT")
     wait_focus("Forward 30 s")
 
@@ -275,6 +277,7 @@ def test_network_library():
     remote("DPAD_CENTER")
     wait_focus("Resume playback · 0:32")
     navigation_icon("Back", "library-detail-navigation")
+    navigation_icon("Start over", "library-start-over")
     select_button("Ocean stories", scroll=True)
     select_button("Distant coast", activate=False, scroll=True)
     remote("BACK")
@@ -289,6 +292,8 @@ def test_network_library():
     wait_pixel("network-resume", (255, 0, 254))
     remote("MEDIA_PAUSE")
     wait_focus("Play")
+    navigation_icon("Play", "network-transport")
+    navigation_icon("Audio and subtitles", "network-panel-icons")
     select_button("Audio and subtitles")
     wait_focus("Close")
     panel = navigation_icon("Close", "track-panel-navigation")
@@ -663,7 +668,7 @@ def test_cached_media():
     wait_transport("Pause", "Audio and subtitles")
     focused_control = next(node for node in window() if node.get("focused") == "true" and control_label(node) == "Audio and subtitles")
     x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", focused_control.get("bounds")))
-    # Observe the picture under the focused pill, then confirm it stays clear until remote input.
+    # Observe the picture under the focused icon, then confirm it stays clear until remote input.
     time.sleep(3.9)
     for check in range(2):
         data = adb("exec-out", "screencap", "-p")

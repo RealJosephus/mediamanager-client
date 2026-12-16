@@ -27,6 +27,7 @@
     "./playback-filters": "./src/playback-filters.ts",
     "./playback-recovery": "./src/playback-recovery.ts",
     "./playback-levels": "./src/playback-levels.ts",
+    "./player-controls": "./src/player-controls.tsx",
     "./photos": "./src/photos.ts",
     "./reader-session": "./src/reader-session.ts",
     "./reading": "./src/reading.ts",

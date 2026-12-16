@@ -1,6 +1,6 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { panelAtBottom, playerLayout, sizePlayer } from '@mediamanager/host-core/player-osd';
-import type { IconName } from '@mediamanager/design-tokens';
+import { playerPanels, panelOrder as order, type PlayerPanel as Group } from '@mediamanager/app-state/player-controls';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
@@ -39,10 +39,6 @@ export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void, ownSt
   }, [key, stage]);
 }
 
-const icons = { tracks: 'subtitles', comments: 'comments', effects: 'shader', headset: 'vr-headset', quality: 'quality',
-  episodes: 'list-tree', queue: 'list-tree', chapterList: 'list-tree', settings: 'settings', room: 'people', cast: 'tv' } satisfies Record<string, IconName>;
-type Group = keyof typeof icons;
-const order = Object.keys(icons) as Group[];
 type Props = Partial<Record<Group, ReactNode>> & {
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
   returnToDetail?: boolean; inlineDetail?: boolean;
@@ -71,9 +67,7 @@ export function PlayerPanels(props: Props) {
   const t = useMessages();
   const { direction } = useDevicePreferences();
   const canRotate = navigator.maxTouchPoints > 0 && ('__TAURI_INTERNALS__' in window || 'lock' in (screen.orientation ?? {}));
-  const labels = { cast: t('library:cast'), room: t('library:syncPlay'), tracks: t('player:audioAndSubtitles'), comments: t('danmaku:title'), effects: t('player:effects'),
-    headset: t('vr:headsetPlayback'), quality: t('library:quality'), queue: t('player:queue'), episodes: t('player:selectEpisode'),
-    chapterList: t('player:chapters'), settings: t('player:playbackSettings') };
+  const label = (group: Group) => t(playerPanels[group].label);
   const id = useId();
   const [failedLogo, setFailedLogo] = useState<string>();
   const hasCast = !!props.cast;
@@ -250,11 +244,11 @@ export function PlayerPanels(props: Props) {
   }, [active, close, stage]);
 
   function button(group: Group) {
-    return <button key={group} className="panel-button" aria-label={labels[group]}
+    return <button key={group} className="panel-button" aria-label={label(group)}
       aria-expanded={fromDirectory && active ? group === 'settings' : group === active} aria-haspopup="dialog"
       aria-controls={id} aria-keyshortcuts={group === 'tracks' ? 'C' : undefined}
-      title={labels[group]} data-panel={group} onClick={event => open(group, event.currentTarget)}>
-      <Icon name={icons[group]} size={24} /></button>;
+      title={label(group)} data-panel={group} onClick={event => open(group, event.currentTarget)}>
+      <Icon name={playerPanels[group].icon} size={24} /></button>;
   }
   const atBottom = (group: Group) => !!transport && panelAtBottom(layout, group);
   const inStrip = shallow && props.inlineDetail;
@@ -284,15 +278,15 @@ export function PlayerPanels(props: Props) {
       {files}
       <div className="player-tools">
         {available.includes('comments') && button('comments')}
-        {props.onSyncPlay && <button className="panel-button" aria-label={labels.room} title={labels.room}
-          aria-haspopup="dialog" onClick={props.onSyncPlay}><Icon name="people" size={23} /></button>}
+        {props.onSyncPlay && <button className="panel-button" aria-label={label('room')} title={label('room')}
+          aria-haspopup="dialog" onClick={props.onSyncPlay}><Icon name={playerPanels.room.icon} size={23} /></button>}
         {available.filter(group => group !== 'comments' && group !== 'effects' && group !== 'chapterList' && !atBottom(group)).map(button)}
       </div>
     </header>
     {transport && !inStrip && createPortal(playbackTitle, transport.closest('.controls')!)}
     {transport && createPortal((['episodes', 'queue', 'quality', 'tracks', 'settings'] as const)
       .filter(group => atBottom(group) && available.includes(group)).map(button), transport)}
-    <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={labels[active ?? 'settings']}
+    <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={label(active ?? 'settings')}
       data-player-drawer={active ? 'open' : 'closed'} data-menu={active} data-expanded={expanded} inert={!active} aria-hidden={!active}>
       <div className="player-drawer-title" onPointerDown={event => {
         if (event.pointerType === 'mouse' || (event.target as Element).closest('button')) return;
@@ -307,13 +301,13 @@ export function PlayerPanels(props: Props) {
       }}>
         {fromDirectory && <button className="panel-button" aria-label={t('player:allControls')}
           title={t('player:allControls')} onClick={showDirectory}><Icon name="back" size={21} /></button>}
-        <h2>{labels[active ?? 'settings']}</h2>
+        <h2>{label(active ?? 'settings')}</h2>
         <button className="panel-button resize-panel" aria-label={t(expanded ? 'player:reducePanel' : 'player:expandPanel')}
           onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'shrink' : 'expand'} size={20} /></button>
       </div>
       {order.map(group => <div data-group={group} key={group} hidden={active !== group}>
         {group === 'settings' && active === 'settings' && directory.length > 0 && <div className="player-directory">{directory.map(item =>
-          <button key={item} data-go={item} onClick={() => open(item)}><Icon name={icons[item]} size={20} /><span>{labels[item]}</span>
+          <button key={item} data-go={item} onClick={() => open(item)}><Icon name={playerPanels[item].icon} size={20} /><span>{label(item)}</span>
             {values[item] && <bdi title={values[item]} aria-hidden="true">{values[item]}</bdi>}
             <Icon name="chevron-right" size={16} /></button>)}</div>}
         {group === 'settings' && active === 'settings' && canRotate && <div className="track-group">

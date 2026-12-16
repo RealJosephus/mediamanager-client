@@ -1,4 +1,6 @@
 import { rewindSubtitles, useRewindTrack } from '@mediamanager/app-state/rewind-subtitles';
+import { canSeekMedia, TransportButtons, type TransportState } from '@mediamanager/app-state/player-controls';
+import { skipTarget } from '@mediamanager/host-core/player-osd';
 import { maximumPlaybackRate, playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import type { LibraryMovie, LibraryStream } from '@mediamanager/app-state/library';
@@ -41,7 +43,6 @@ import type { PlaybackTracks } from '../tauri/playback/tracks';
 
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
 type OutputMode = keyof typeof outputs;
-const SEEK_ACCUMULATION_WINDOW_MS = 1000;
 
 interface PlaybackHandle extends TrackControls, NetworkSurface {
   selectLibraryVideo(revision: number, url: string): Promise<void>;
@@ -58,7 +59,7 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   queueMusic(revision: number, url: string, gainDb: number, sourcePluginId: string): Promise<void>;
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
-export interface PlaybackState {
+export interface PlaybackState extends TransportState {
   levels?: PlaybackLevels;
   videoMaskProviders?: string[];
   playbackFilters?: PlaybackFilterKind[];
@@ -68,11 +69,6 @@ export interface PlaybackState {
   error?: string;
   trackRevision?: number;
   musicFrom?: number | null;
-  time: number;
-  duration: number;
-  seekable?: boolean;
-  paused: boolean;
-  ended: boolean;
   outputMode?: OutputMode;
   outputNotice?: string;
   statistics?: { output?: string; hardwareDecoder?: string; videoCodec?: string; context?: string; mediaType?: string;
@@ -250,7 +246,7 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
     playButton.current = button;
     setTransportAnchor(button ? findNodeHandle(button) ?? undefined : undefined);
   }, []);
-  const pendingSeek = useRef<{ from: number; target: number; expiresAt: number } | null>(null);
+  const pendingSeek = useRef<ReturnType<typeof skipTarget> | null>(null);
   const remoteOpen = useRef<Promise<void> | null>(null);
   const triedFallback = useRef(false);
   const externalIds = useRef(new Map<number, number>());
@@ -592,7 +588,7 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
       });
   }, [t, wakeOsd]);
 
-  const canSeek = Boolean(!network?.stream.isLive && state && (network?.reposition || state.seekable !== false) && Number.isFinite(state.duration) && state.duration > 0);
+  const canSeek = !!state && !network?.stream.isLive && canSeekMedia(network?.reposition ? { ...state, seekable: true } : state);
   const dispatchFilter = useCallback(async (revision: number, request: string) => {
     if (!surface.current) throw new Error('Playback surface unavailable');
     return surface.current.playbackFilter(revision, request);
@@ -607,18 +603,14 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
   const forward = network?.audioOnly ? 30 : network?.playbackSettings?.skipForwardSeconds ?? 30;
   const seekTo = useCallback((seconds: number) => {
     if (!canSeek) return;
-    pendingSeek.current = { from: rawTime, target: seconds, expiresAt: Date.now() + SEEK_ACCUMULATION_WINDOW_MS };
+    pendingSeek.current = skipTarget(null, rawTime, duration, seconds - rawTime, Date.now());
     if (network?.reposition) return network.reposition(seconds);
     command(handle => group ? group.request({ type: 'seek', position: seconds }) : handle.seek(seconds));
-  }, [command, group, network, canSeek, rawTime]);
-  const step = useCallback((delta: number) => {
-    const pending = pendingSeek.current;
-    const base = pending && Date.now() < pending.expiresAt &&
-      (Math.abs(rawTime - pending.from) < 1 || Math.abs(rawTime - pending.target) < 0.1) ? pending.target : rawTime;
-    return Math.max(0, Math.min(duration, base + delta));
-  }, [rawTime, duration]);
+  }, [command, group, network, canSeek, rawTime, duration]);
+  const step = useCallback((delta: number) => skipTarget(pendingSeek.current, rawTime, duration, delta, Date.now()), [rawTime, duration]);
   const seekBy = useCallback((delta: number) => {
-    const base = step(0), target = step(delta);
+    const { base, target } = step(delta);
+    if (target === base) return;
     seekTo(target);
     if (canSeek && target < base) void rewind?.skip(base - target);
   }, [seekTo, step, canSeek, rewind]);
@@ -659,13 +651,12 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
   };
   useTVEventHandler(useCallback<Parameters<typeof useTVEventHandler>[0]>(event => onRemote.current(event), []));
 
-  const playLabel = state?.ended ? 'common:replay' : state && !state.paused ? 'common:pause' : 'common:play';
   const output = typeof surface.current?.setVideoOutputMode === 'function' ? state?.outputMode : undefined;
   const prompt = useSegmentSkip(network?.segments, canSeek && (!group || group.active) ? network?.segments : undefined,
     state && { ...state, seekable: canSeek }, network?.playbackSettings, seekTo);
   function peek(delta: number) {
     wakeOsd();
-    setPreviewTime(step(delta));
+    setPreviewTime(step(delta).target);
   }
   const displayTime = state?.ended && duration > 0 ? duration : Math.floor(rawTime);
   const formattedNotice = state?.outputNotice
@@ -687,6 +678,20 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
     <PlaybackFilters key={pluginKey('playback-filter') + state.trackRevision} revision={state.trackRevision} kinds={state.playbackFilters}
       dispatch={dispatchFilter} interact={wakeOsd} onOpen={setMenuOpen} />;
 
+  const audio = !!network?.audioOnly;
+  const transport = <TransportButtons t={t} back={back} forward={forward}
+    state={{ time: rawTime, duration, paused: state?.paused ?? true, ended: !!state?.ended, seekable: canSeek && !(audio && compactAudio) }}
+    skip={delta => { if (!audio) peek(delta); seekBy(delta); }} toggle={() => setPaused(null)}>
+    {button => {
+      const props = { iconOnly: true, overlay: true, label: button.label, press: button.press };
+      if (button.kind === 'skip') return <Action {...props} icon={{ skip: button.seconds }} focusable={!leavingTimeline}
+        onFocus={audio ? undefined : () => peek(button.seconds)} onBlur={() => setPreviewTime(undefined)} />;
+      if (audio) return <Action {...props} icon={button.icon} />;
+      return <Action {...props} icon={button.icon} ref={attachPlay} nextFocusUp={canSeek ? timelineAnchor : optionsAnchor}
+        preferred={preferTransport} onFocus={() => { playFocused.current = true; setPreferTransport(false); wakeOsd(); }}
+        onBlur={() => { playFocused.current = false; }} />;
+    }}
+  </TransportButtons>;
   if (network?.audioOnly) return <View className={compactAudio ? 'flex-row items-center gap-2' : audioContent ? 'flex-1 gap-2' : 'gap-2'}>
     {Surface && <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} style={styles.audioSurface} />}
     {filterControls}
@@ -694,11 +699,7 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
       seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd} quality={quality} />}
     {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}
     <View className="flex-row items-center gap-3">
-      <Action icon={playLabel === 'common:pause' ? 'pause' : 'play'} label={t(playLabel)} press={() => command(handle => handle.setPaused(null))} />
-      {canSeek && !compactAudio && <>
-        <Action label={t('player:backThirty')} press={() => seekBy(-30)} />
-        <Action label={t('player:forwardThirty')} press={() => seekBy(30)} />
-      </>}
+      {transport}
       {!compactAudio && <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>}
     </View>
     {error && <Text accessibilityRole="alert" className="text-osd">{error}</Text>}
@@ -706,14 +707,14 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
 
   return <View className="flex-1 bg-black">
     {Surface ? <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} source={device?.file} style={StyleSheet.absoluteFill} /> : null}
-    {comments && state?.trackRevision && !pollError && (maskTarget || !(pendingSeek.current && Date.now() < pendingSeek.current.expiresAt
+    {comments && state?.trackRevision && !pollError && (maskTarget || !(pendingSeek.current && Date.now() < pendingSeek.current.expires
       && Math.abs(state.time - pendingSeek.current.target) > 1))
       ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} mask={maskTarget} /> : null}
     <TVControlsActive.Provider value={!inactive}>
     {prompt && !menuOpen && <View className="absolute z-10 flex-row items-center gap-3" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
       <Action primary onFocus={wakeOsd} label={prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}
         press={() => { returnToPlay(); prompt.skip(); }} />
-      <Action onFocus={wakeOsd} label={t('player:dismissSkip')} press={() => { returnToPlay(); prompt.dismiss(); }} />
+      <NavigationAction overlay icon="close" onFocus={wakeOsd} label={t('player:dismissSkip')} press={() => { returnToPlay(); prompt.dismiss(); }} />
     </View>}
     {/* Keep the trigger mounted for focus restoration. Only the native modal should show a focus ring. */}
     <Animated.View pointerEvents={inactive ? 'none' : 'box-none'} importantForAccessibility={inactive ? 'no-hide-descendants' : 'auto'}
@@ -729,7 +730,7 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
           interact={wakeOsd} onOpen={setMenuOpen} />}
         {commentMedia && !network?.stream.isLive && <DanmakuControls allowed={allowed} maskUnavailable={!eligibleMasks?.length || maskError} key={pluginKey('danmaku') + commentMedia.scope + '/' + item.uri}
           media={commentMedia} duration={duration} interact={wakeOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />}
-        {group && <Action overlay onFocus={wakeOsd} label={t('player:stop')} press={close} />}
+        {group && <Action overlay iconOnly icon="stop" onFocus={wakeOsd} label={t('player:stop')} press={close} />}
       </TVFocusGuideView>
       <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.transportGroup}>
         {error ? <View style={styles.errorBanner}>
@@ -750,38 +751,35 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
               .map(([label, value]) => label + ' ' + value)].filter(Boolean).join(" · ")}
         </Text>}
         {statistics && formattedNotice ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">{formattedNotice}</Text> : null}
-        {filterControls}
-        {!!state?.trackRevision && state.videoShaderAvailable && !network?.stream.protectedContent &&
-          <VideoShaders key={pluginKey('video-shader') + state.trackRevision} allowed={allowed} revision={state.trackRevision} tier={state.videoShaderTier ?? 'fast'} scope={network?.stream.slotId}
-            interact={wakeOsd} onOpen={setMenuOpen} apply={applyShader} />}
         {/* Up from the transport reaches the track and chapter controls on either video output. */}
-        <PlaybackMenus key={'menu/' + item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
-          chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
-          levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
-          temporary={temporary !== undefined} manualSubtitle={rewind?.cancel}
-          expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
-          quality={quality} delays={delays} onAnchor={setOptionsAnchor} enteringFromTimeline={leavingTimeline}
-          timeline={canSeek ? timelineAnchor : undefined} onChapters={setLocalChapters}
-          bookChapters={network?.chapters} hideChapters={network?.hideChapters}
-          libraryAudio={audioControls} external={network?.stream.externalSubtitles}
-          stream={network?.stream} subtitleTitles={network?.subtitleTitles}
-          attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined} />
+        <View className="flex-row items-center gap-3">
+          <PlaybackMenus key={'menu/' + item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
+            chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
+            levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
+            temporary={temporary !== undefined} manualSubtitle={rewind?.cancel}
+            expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
+            quality={quality} delays={delays} onAnchor={setOptionsAnchor} enteringFromTimeline={leavingTimeline}
+            timeline={canSeek ? timelineAnchor : undefined} onChapters={setLocalChapters}
+            bookChapters={network?.chapters} hideChapters={network?.hideChapters}
+            libraryAudio={audioControls} external={network?.stream.externalSubtitles}
+            stream={network?.stream} subtitleTitles={network?.subtitleTitles}
+            attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined} />
+          <TVControlsActive.Provider value={!inactive && (!leavingTimeline || !optionsAnchor)}>
+            {filterControls}
+            {!!state?.trackRevision && state.videoShaderAvailable && !network?.stream.protectedContent &&
+              <VideoShaders key={pluginKey('video-shader') + state.trackRevision} allowed={allowed} revision={state.trackRevision} tier={state.videoShaderTier ?? 'fast'} scope={network?.stream.slotId}
+                interact={wakeOsd} onOpen={setMenuOpen} apply={applyShader} />}
+          </TVControlsActive.Provider>
+        </View>
         {duration > 0 && <TVTimeline key={'timeline/' + item.uri} onAnchor={setTimelineAnchor} time={state?.ended ? duration : rawTime} duration={duration} seekable={canSeek}
           back={back} forward={forward} preview={network?.timelinePreview} peek={previewTime}
           chapters={network?.hideChapters ? undefined : network?.chapters?.length ? network.chapters : localChapters}
           up={optionsAnchor} down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}
         <View className="flex-row gap-3 items-center">
-          <Action ref={attachPlay} nextFocusUp={canSeek ? timelineAnchor : optionsAnchor} overlay icon={playLabel === 'common:pause' ? 'pause' : 'play'} label={t(playLabel)} preferred={preferTransport}
-            onFocus={() => { playFocused.current = true; setPreferTransport(false); wakeOsd(); }}
-            onBlur={() => { playFocused.current = false; }} press={() => setPaused(null)} />
-          {canSeek && <>
-            <Action overlay focusable={!leavingTimeline} onFocus={() => peek(-back)} onBlur={() => setPreviewTime(undefined)} label={t('player:backSeconds', { value: back })}
-              press={() => { peek(-back); seekBy(-back); }} />
-            <Action overlay focusable={!leavingTimeline} onFocus={() => peek(forward)} onBlur={() => setPreviewTime(undefined)} label={t('player:forwardSeconds', { value: forward })}
-              press={() => { peek(forward); seekBy(forward); }} />
-          </>}
-          <Action overlay focusable={!leavingTimeline} onFocus={wakeOsd} label={t('common:statistics')} press={() => { wakeOsd(); setStatistics(value => !value); }} />
+          {transport}
           <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>
+          <Action overlay iconOnly icon="info" primary={statistics} focusable={!leavingTimeline} onFocus={wakeOsd}
+            label={t('common:statistics')} press={() => { wakeOsd(); setStatistics(value => !value); }} />
         </View>
         {statistics && output ? <Action overlay onFocus={wakeOsd} label={t('player:outputMode', { mode: t(outputs[output]) })} press={() =>
           command(handle => handle.setVideoOutputMode(output === "auto" ? "gpu" : output === "gpu" ? "direct" : "auto"))} /> : null}

@@ -26,7 +26,7 @@ for (const name of Object.keys(chunk.modules)) {
   const id = name.replaceAll('\\', '/');
   if (id === 'rolldown:runtime' || id === '\0rolldown/runtime.js' || /\/node_modules\/(react|react-dom|scheduler)\//.test(id) ||
       /\/host-core\/osd\/[\w-]+\.mjs$/.test(id) ||
-      /\/app-state\/src\/(playback-levels|back-stack|timeline)\.ts$/.test(id) ||
+      /\/app-state\/src\/(?:(playback-levels|back-stack|timeline)\.ts|player-controls\.tsx)$/.test(id) ||
       /\/libmedia-custom\/src\/chapters\.ts$/.test(id) ||
       /\/apps\/web\/src\/(viewport-player|playback-info|setting-switch|core-player|player-rate|transport-gestures|timeline-scrubber|played-frames)\.tsx?$/.test(id)) continue;
   throw Error('Unexpected dependency in the isolated player: ' + id);

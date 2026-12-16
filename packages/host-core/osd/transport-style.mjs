@@ -58,7 +58,6 @@ export const transportStyles = `
   [data-low-picture] .transport-row:has(.transport-lock:not([hidden])):has(.next-episode,.next-chapter) .transport-skip { display: none; }
 }
 .transport-skip svg { direction: ltr; }
-.transport-skip[data-direction=forward] path { transform: translateX(32px) scaleX(-1); }
 .transport-feedback { left: 50%; top: 38%; transform: translate(-50%, -50%); pointer-events: none; white-space: nowrap;
   padding: 8px 16px; font-size: 16px; font-variant-numeric: tabular-nums; }
 .playback-flash {

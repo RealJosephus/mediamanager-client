@@ -1,4 +1,10 @@
 export const skipSeconds = 5;
+export const skipGlyph = {
+  viewBox: '0 0 32 32',
+  path: 'M17 1 9.5 6 17 11V7.5a9.5 9.5 0 1 1-9.17 5.57l-2.45-1.13A12.2 12.2 0 1 0 17 4.8Z',
+  forward: 'translate(32 0) scale(-1 1)',
+  x: 16, y: 21.5, fontSize: 12,
+};
 export const holdDelay = 400;
 export const maximumPlaybackRate = 4;
 
