@@ -41,7 +41,25 @@ fn main() {
         );
     }
     let mut code = String::from("&[\n");
+    let mut adapters = String::from("&[\n");
     for (id, manifest) in entries {
+        if manifest["slot"] == "workspace" {
+            for rule in manifest["webMatches"].as_array().into_iter().flatten() {
+                let media = fields(rule, "mediaHosts");
+                if media.is_empty() || !rule["playerAdapter"].is_string() {
+                    continue;
+                }
+                for pattern in fields(rule, "matches") {
+                    let Some((host, _)) = pattern
+                        .strip_prefix("https://")
+                        .and_then(|s| s.split_once('/'))
+                    else {
+                        continue;
+                    };
+                    writeln!(adapters, "({host:?}, &{media:?}),").unwrap();
+                }
+            }
+        }
         let origins = fields(&manifest, "networkOrigins");
         let mut delivery = String::new();
         if let Some(rules) = manifest.get("deliveryRedirects") {
@@ -93,4 +111,6 @@ fn main() {
     code.push(']');
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("network.rs"), code).unwrap();
+    adapters.push(']');
+    fs::write(out.join("adapters.rs"), adapters).unwrap();
 }

@@ -12,7 +12,7 @@ pub(crate) struct PageSource {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn site_request(source: PageSource) -> Result<SiteRequest, String> {
+pub(crate) fn site_request(source: PageSource, _: &tauri::Url) -> Result<SiteRequest, String> {
     let _ = (source.tab_id, source.url, source.video);
     Err("Inline video unavailable".into())
 }
@@ -35,13 +35,7 @@ fn visible<'a>(
     if tab.site_hosts.is_none() {
         let current = tab.view.url().map_err(super::error)?;
         let page = tauri::Url::parse(&current).map_err(super::error)?;
-        if page.scheme() != "https"
-            || page.port().is_some()
-            || !matches!(
-                page.host_str(),
-                Some("www.bilibili.com" | "m.bilibili.com" | "www.youtube.com" | "m.youtube.com")
-            )
-        {
+        if !mediamanager_plugin_policy::allows_page_media(&page, &[]) {
             return Err("Unsupported player host".into());
         }
     }
@@ -49,7 +43,7 @@ fn visible<'a>(
 }
 
 #[cfg(windows)]
-pub(crate) fn site_request(source: PageSource) -> Result<SiteRequest, String> {
+pub(crate) fn site_request(source: PageSource, media: &tauri::Url) -> Result<SiteRequest, String> {
     super::ENGINE.with(|state| {
         let engine = state.try_borrow().map_err(super::error)?;
         let tab = visible(&engine, &source.tab_id)?;
@@ -63,14 +57,13 @@ pub(crate) fn site_request(source: PageSource) -> Result<SiteRequest, String> {
             .map(tauri::Url::parse)
             .transpose()
             .map_err(super::error)?;
-        if video
-            .as_ref()
-            .is_some_and(|url| url.scheme() != "https" || url.port().is_some())
-        {
+        let page = tauri::Url::parse(&current).map_err(super::error)?;
+        let resources = [media, video.as_ref().unwrap_or(media)];
+        if !mediamanager_plugin_policy::allows_page_media(&page, &resources) {
             return Err("Invalid site video".into());
         }
         Ok(SiteRequest {
-            page: tauri::Url::parse(&current).map_err(super::error)?,
+            page,
             user_agent: super::headers::current_agent(&tab.view).map_err(super::error)?,
             language: tab.accept_language.clone(),
             video,

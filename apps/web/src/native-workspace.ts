@@ -138,10 +138,11 @@ export async function nativeWorkspaces(host: LibraryHost) {
   async function browserPlayer(locale: string) {
     const rules: WebViewportMatchRule[] = [];
     const assets = new Map<string, () => Promise<string>>();
-    for (const id of ['source-bilibili', 'source-youtube']) {
-      const source = list().find(record => record.id === id);
+    for (const source of list()) {
+      const { id } = source;
+      if (!source.manifest.webMatches?.some(rule => rule.playerAdapter && rule.mediaHosts?.length)) continue;
       const reader = entries.find(record => (record.manifest as { id: string }).id === id)?.readTextAsset;
-      if (!source || !reader) continue;
+      if (!reader) continue;
       for (const rule of source.manifest.webMatches ?? []) {
         if (!rule.playerAdapter || !rule.mediaHosts) continue;
         const path = (name: string) => {

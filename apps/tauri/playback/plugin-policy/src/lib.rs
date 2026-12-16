@@ -19,6 +19,34 @@ pub struct Policy {
 }
 
 const POLICIES: &[Policy] = include!(concat!(env!("OUT_DIR"), "/network.rs"));
+const ADAPTERS: &[(&str, &[&str])] = include!(concat!(env!("OUT_DIR"), "/adapters.rs"));
+
+/// Scope native media requests to the adapter for the current top-level page.
+pub fn allows_page_media(page: &Url, resources: &[&Url]) -> bool {
+    fn host(url: &Url) -> Option<&str> {
+        if url.scheme() != "https"
+            || url.port().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return None;
+        }
+        url.host_str()
+    }
+    fn under(name: &str, domain: &str) -> bool {
+        name == domain || name.strip_suffix(domain).is_some_and(|s| s.ends_with('.'))
+    }
+    let Some(name) = host(page) else { return false };
+    ADAPTERS.iter().any(|(pattern, cdns)| {
+        let matches = pattern
+            .strip_prefix("*.")
+            .map_or(name == *pattern, |suffix| under(name, suffix));
+        matches
+            && resources.iter().all(|url| {
+                host(url).is_some_and(|cdn| cdns.iter().any(|allowed| under(cdn, allowed)))
+            })
+    })
+}
 const STANDARD_RESPONSE: &[&str] = &[
     "content-type",
     "content-length",

@@ -101,7 +101,9 @@ fn open_network(
     {
         return Err("Invalid site resource".into());
     }
-    let site_request = site.map(web_engine::site_request).transpose()?;
+    let site_request = site
+        .map(|source| web_engine::site_request(source, &url))
+        .transpose()?;
     with_player(|state| {
         state.player.open_at_with_options(
             url.as_str(),
