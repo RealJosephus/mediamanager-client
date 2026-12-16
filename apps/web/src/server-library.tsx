@@ -221,6 +221,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const title = useRef<HTMLHeadingElement>(null), seriesTitle = useRef<HTMLHeadingElement>(null);
   // DetailSheet restores its own nested selections. Keep the original library card until the sheet closes.
   const libraryOpener = useRef<HTMLButtonElement | null>(null);
+  const listing = useRef<AbortController>(undefined);
   const listHeading = useRef<HTMLHeadingElement>(null);
 
   const enabledPlugins = plugins.filter(plugin => plugin.enabled && !plugin.directDiscovery);
@@ -308,6 +309,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setMergedMode(saved.merged);
   }
   function returnHome() {
+    // A pending search, clear or page fetch must not reopen a list the user has left.
+    listing.current?.abort();
     setStartHubOpen(false);
     setTrail([]); setSection('home'); setMovie(undefined); setSeries(undefined); setBook(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
@@ -623,9 +626,18 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     });
   }
 
+  function browse<T>(read: (active: Source) => Promise<T>, apply: (result: T) => void) {
+    if (busy) return;
+    const request = new AbortController();
+    listing.current = request;
+    void run(read, apply, request.signal).finally(() => {
+      if (listing.current === request) listing.current = undefined;
+    });
+  }
+
   function browseMovies(query: string, offset = 0, resumeList = section === 'resume', targetSlotId = activeSlotId, useMerged = mergedMode, order = discoveryOrder.value) {
     if (!resumeList && (useMerged && hasMultipleSlots || discovery)) {
-      void run(active => active.call('browseMerged', 'movie', query, { discoverySlotId, discoveryOrder: discovery ? order : undefined, cursor: offset ? mergedPage?.cursor : undefined }), result => {
+      browse(active => active.call('browseMerged', 'movie', query, { discoverySlotId, discoveryOrder: discovery ? order : undefined, cursor: offset ? mergedPage?.cursor : undefined }), result => {
         setSearch(query); setSection('movies');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
         setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
@@ -633,7 +645,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       });
       return;
     }
-    void run(active => active.call('browse', query, offset, resumeList, targetSlotId), result => {
+    browse(active => active.call('browse', query, offset, resumeList, targetSlotId), result => {
       if (!resumeList) setSearch(query);
       setSection(resumeList ? 'resume' : 'movies');
       setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
@@ -648,7 +660,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   function browseShows(query: string, offset = 0, targetSlotId = activeSlotId, useMerged = mergedMode, order = seriesOrder.value) {
     if (useMerged && hasMultipleSlots || discovery) {
-      void run(active => active.call('browseMerged', 'series', query, { discoverySlotId, discoveryOrder: discovery ? order : undefined, cursor: offset ? mergedPage?.cursor : undefined }), result => {
+      browse(active => active.call('browseMerged', 'series', query, { discoverySlotId, discoveryOrder: discovery ? order : undefined, cursor: offset ? mergedPage?.cursor : undefined }), result => {
         setSeriesSearch(query); setSection('shows');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
         setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
@@ -656,7 +668,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       });
       return;
     }
-    void run(active => active.call('browseSeries', query, offset, targetSlotId), result => {
+    browse(active => active.call('browseSeries', query, offset, targetSlotId), result => {
       setSeriesSearch(query);
       setSection('shows');
       setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
@@ -670,7 +682,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }
 
   function browseNextUp(offset = 0, targetSlotId = activeSlotId) {
-    void run(active => active.call('nextUp', offset, targetSlotId), result => {
+    browse(active => active.call('nextUp', offset, targetSlotId), result => {
       setSection('nextUp');
       setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
       setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
@@ -683,7 +695,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }
 
   function browseBooks(query: string, offset = 0, slot?: string) {
-    void run(active => active.call('browseBooks', query, offset, slot), result => {
+    browse(active => active.call('browseBooks', query, offset, slot), result => {
       setSection('books');
       setBookSearch(query);
       setBookPage(current => {

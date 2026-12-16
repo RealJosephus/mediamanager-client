@@ -2876,13 +2876,25 @@ test('a standalone discovery source has a searchable home, real details and seas
   await page.locator('.discovery-view .catalog-grid .card-link').filter({ hasText: 'Recent but second' }).waitFor();
   assert.ok(await search.evaluate(node => node.matches(':focus') && !node.value));
   assert.equal(await ranking.locator('[aria-pressed=true]').innerText(), 'Trending today');
+  const pendingSearch = Promise.withResolvers();
+  await page.route('**/search/movie?**', async route => {
+    await pendingSearch.promise;
+    await route.continue();
+  }, { times: 1 });
+  const searching = page.waitForRequest('**/search/movie?**');
   await search.fill('coast');
   await search.press('Enter');
+  await searching;
   await search.press('Escape');
   await page.locator('.discovery-view .catalog-grid .card-link').filter({ hasText: 'Recent but second' }).waitFor();
   assert.ok(await search.evaluate(node => node.matches(':focus') && !node.value));
   await page.keyboard.press('Escape');
   await card(series.name).waitFor();
+  assert.equal(await page.locator('.catalog-pending').count(), 0);
+  const received = page.waitForResponse('**/search/movie?**');
+  pendingSearch.resolve();
+  await received;
+  await page.locator('.catalog-pending').waitFor({ state: 'hidden' });
   assert.equal(await search.inputValue(), 'coast');
   await page.reload();
   await card(film.title).waitFor();
