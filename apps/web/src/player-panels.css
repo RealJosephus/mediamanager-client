@@ -136,6 +136,11 @@
   color: var(--mm-ink); font-size: 14px; font-weight: 500;
 }
 .player-drawer .track-group .choice-trigger:is(:hover, [aria-expanded=true]) { background-color: var(--mm-surface-3); }
+.single-audio-track {
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 8px;
+  min-height: 36px; padding: 4px 10px; font-size: 14px; font-weight: 500; overflow-wrap: anywhere;
+}
+.single-audio-track bdi { text-align: end; color: var(--mm-ink-secondary); font-weight: 400; }
 .track-group .choice-trigger .choice-kind { flex: 0 1 auto; max-width: 40%; }
 .track-group .choice-trigger span[dir] { text-align: end; color: var(--mm-ink-secondary); font-weight: 400; }
 .track-group .choice-trigger svg:first-child { width: 18px; height: 18px; }

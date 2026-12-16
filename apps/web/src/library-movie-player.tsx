@@ -934,7 +934,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         disabled={disabled} select={quality => void switchStream({ quality })}
         selectLocal={id => { if (rendition) changeTrack(() => rendition.select(id)); }} />}
     tracks={<>
-      <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />
+      <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay}
+        single={player.captions && stream?.audioTracks.length === 1 ? stream.audioTracks[0] : undefined} />
       {player.captions && <SubtitleTracks captions={player.captions} titles={titles} temporary={temporary !== undefined}
         select={change => { active?.rewind?.cancel(); changeTrack(change); }} delay={subtitleDelay}
         onDelay={setSubtitleDelay} />}

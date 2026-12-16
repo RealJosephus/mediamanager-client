@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
 import { ChoiceMenu } from './selection-controls';
-import { TrackDelayField } from './playback-tracks';
+import { SingleAudioTrack, TrackDelayField } from './playback-tracks';
 import { DirectQuality } from './playback-quality';
 
 /** Reuse the open decoder and its track IDs. A clock refresh or an audio-track
@@ -95,6 +95,7 @@ export function NativeTrackMenus({ revision, media, onRead }: {
   return <div className="native-tracks">
     <fieldset aria-busy={busy} aria-label={t('player:audioAndSubtitles')}>
       {audio.length > 0 && <div className="track-group">
+        {audio.length === 1 && <SingleAudioTrack track={audio[0]!} />}
         {audio.length > 1 && <ChoiceMenu label={t('player:audioTrack')} inlineLabel={t('player:audioTrack')} hideLabel triggerIcon="volume" choices={audio.map(choice)} disabled={busy}
           value={audio.find(track => track.selected)?.id} onChange={id => void select('audio', id)} />}
         <TrackDelayField value={media?.audioDelayMs ?? 0} write={ms => delay('audio', ms)} />

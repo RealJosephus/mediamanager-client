@@ -1797,6 +1797,11 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   for (const width of [320, 360, 390, 430]) {
     await page.setViewportSize({ width, height: 780 });
     await page.waitForFunction(() => document.querySelector('.detail-playing .stage[data-short-picture]'));
+    assert.ok(await page.locator('.detail-summary').evaluate(summary => {
+      const title = summary.querySelector('.detail-title').getBoundingClientRect();
+      const stage = summary.querySelector('.stage').getBoundingClientRect();
+      return title.top - summary.getBoundingClientRect().top <= 76 && stage.top - title.bottom > 8;
+    }), 'Inline playback drops the empty backdrop and clears the title at ' + width);
     assert.ok(await lock.evaluate(button => {
       const bounds = button.getBoundingClientRect();
       const stage = button.closest('.stage');

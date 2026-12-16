@@ -1465,7 +1465,8 @@ test('switches native tracks by kind and discards late results after reopening t
         window.trackReads++;
         const revision = window.trackRevision;
         const result = { revision, chapters: chapters[revision - 1] ?? [], tracks: revision === 1 ? structuredClone(tracks)
-          : [{ kind: 'subtitle', id: 1, title: 'Replacement', language: null, selected: true }] };
+          : [{ kind: 'audio', id: 1, title: 'Original', language: 'eng', selected: true },
+            { kind: 'subtitle', id: 1, title: 'Replacement', language: null, selected: true }] };
         if (window.delayTracks && revision === 1) await new Promise(resolve => { window.releaseTracks = resolve; });
         return result;
       }
@@ -1539,6 +1540,7 @@ test('switches native tracks by kind and discards late results after reopening t
   await page.getByRole('button', { name: 'Subtitle track Replacement' }).waitFor();
   await page.evaluate(() => window.releaseTracks());
   assert.equal(await page.getByRole('button', { name: /Audio track/ }).count(), 0);
+  assert.equal(await page.locator('.single-audio-track bdi').innerText(), 'Original · English');
   assert.equal(await slider.getAttribute('aria-valuetext'), '0:04 of 0:12, New chapter');
   await closePanel(page);
   await page.evaluate(() => { window.trackRevision = 3; });

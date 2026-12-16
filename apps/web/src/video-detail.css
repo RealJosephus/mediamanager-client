@@ -269,6 +269,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   object-fit: cover;
 }
 .detail-summary:has(.detail-playing) .detail-poster-frame { display: none; }
+.detail-summary:has(.detail-playing) .detail-title { margin-block-end: max(12px, var(--panel-gap)); }
 .detail-scroll:has(.detail-playing, .stage[data-immersive], .native-library-playback) > .detail-backdrop,
 .detail-scroll:has(.detail-playing, .stage[data-immersive], .native-library-playback)::before { display: none; }
 .detail-body { flex: 1; min-width: 0; }
@@ -708,7 +709,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) .detail-body { display: contents; }
   .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) .detail-body > :not(.detail-title) { grid-column: 1 / -1; }
   .detail-summary { padding-block-start: calc(68px + var(--top)); }
-  .detail-scroll:has(> .detail-backdrop) .detail-summary {
+  .detail-scroll:has(> .detail-backdrop) .detail-summary:not(:has(.detail-playing)) {
     padding-block-start: max(calc(74px + var(--top)), calc(var(--art-height) - 50px));
   }
   .detail-scroll:has(> .detail-backdrop)::before {

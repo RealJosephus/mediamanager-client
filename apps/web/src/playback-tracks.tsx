@@ -1,5 +1,5 @@
 import { delayLimitMs, useTrackDelay } from '@mediamanager/app-state/track-delay';
-import { mediaLanguageTitle } from '@mediamanager/i18n';
+import { mediaLanguageName, mediaLanguageTitle, mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useId } from 'react';
 import { audioTrackLabel, type FilePlayback } from './file-player';
@@ -35,8 +35,18 @@ export function TrackDelayField({ subtitle, value, write, changed }: {
 
 type SelectTrack = (change: () => Promise<void>) => void;
 
-export function AudioTracks({ audio, select, delay, onDelay, more, disabled }: {
+export function SingleAudioTrack({ track }: { track: { title?: string | null; language?: string | null } }) {
+  const t = useMessages();
+  const language = !track.title?.trim() && mediaLanguageName(track.language);
+  return <div className="single-audio-track">
+    <Icon name="volume" size={18} /><span>{t('player:audioTrack')}</span>
+    <bdi dir="auto">{language || mediaTrackLabel(track, 1)}</bdi>
+  </div>;
+}
+
+export function AudioTracks({ audio, single, select, delay, onDelay, more, disabled }: {
   audio?: FilePlayback['audio'];
+  single?: { title?: string; language?: string };
   select: SelectTrack;
   delay: number;
   onDelay(value: number): void;
@@ -44,9 +54,11 @@ export function AudioTracks({ audio, select, delay, onDelay, more, disabled }: {
   disabled?: boolean;
 }) {
   const t = useMessages();
-  const showMenu = audio && (audio.tracks.length > 1 || Boolean(audio.delay));
-  if (!showMenu && !more) return null;
+  const showMenu = audio && audio.tracks.length > 1;
+  const fixed = single ?? (audio?.tracks.length === 1 && (audio.delay || more) ? audio.tracks[0] : undefined);
+  if (!showMenu && !fixed && !audio?.delay && !more) return null;
   return <fieldset className="audio-options track-group" disabled={disabled} aria-label={t('player:audioTracks')}>
+    {!showMenu && fixed && <SingleAudioTrack track={fixed} />}
     {showMenu && <ChoiceMenu<number> label={t('player:audioTrack')} inlineLabel={t('player:audioTrack')} hideLabel triggerIcon="volume" value={audio.selected()}
       choices={audio.tracks.map(track => ({ value: track.id, label: audioTrackLabel(track) }))}
       onChange={next => select(() => audio.select(next))} />}
