@@ -485,7 +485,7 @@ export function createLibraryHub(
       const directDiscovery = !caps.includes('playback') && caps.includes('catalog') && caps.includes('metadata')
         && !schemaInputError(schema, defaultValuesForSchema(schema));
       const discoverySettings = directDiscovery ? Object.fromEntries([...runtimes.values()]
-        .filter(({ slot, session }) => slot.pluginId === id && session.discoverySettings && slot.accountKind === 'anonymous')
+        .filter(({ slot, session }) => slot.pluginId === id && session.discoverySettings && session.accountKind === 'anonymous')
         .map(({ slot, session }) => [slot.slotId, Object.fromEntries((schema?.sections ?? []).flatMap(section =>
           section.fields.filter(field => isInputField(field) && field.kind !== 'secret')
             .map(field => [field.id, session.discoverySettings![field.id]]))) ])) : undefined;
@@ -877,7 +877,7 @@ export function createLibraryHub(
         if (!renewal || renewal.target.slotId !== input.reauthenticateSlotId) throw new Error('unavailable');
         const { target } = renewal;
         const changeMirror = target.address !== slot.address && !target.playable && !target.isApiKeyAdmin && !target.userId
-          && target.accountKind === 'anonymous' && slot.accountKind === 'anonymous'
+          && runtimes.get(target.slotId)?.session.accountKind === 'anonymous' && session.accountKind === 'anonymous'
           && pluginInfos().some(item => item.id === target.pluginId && item.directDiscovery);
         if (target.serverId !== slot.serverId || target.userId !== slot.userId || (!changeMirror && target.address !== slot.address)
           || target.playable !== slot.playable || target.isApiKeyAdmin !== slot.isApiKeyAdmin) throw new Error('identity-mismatch');
