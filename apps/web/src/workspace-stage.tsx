@@ -399,7 +399,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   const panelBody = panel && (chrome?.activeSheet === 'privacy' && panel.removal ?
     <ClearBrowsingData panel={panel} key={snapshot?.activeProfileId} run={run} /> : chrome?.activeSheet === 'shields' && panel.filterLists ?
     <WorkspaceFilters panel={panel} run={run} /> : records && snapshot ?
-    <BrowserRecords key={snapshot.activeProfileId} kind={records} snapshot={snapshot} panel={panel} run={run} /> : <>
+    <BrowserRecords key={records + ':' + snapshot.activeProfileId} kind={records} snapshot={snapshot} panel={panel} run={run} /> : <>
     {!!commands?.length && <section className="script-commands">
       <h3>{localText('workspace:scriptCommands')}</h3>
       {commands.map(command => <button type="button" key={command.token} onClick={() => {

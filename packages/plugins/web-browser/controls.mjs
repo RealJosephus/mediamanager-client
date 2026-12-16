@@ -7,6 +7,10 @@ const field = (name, label, value = '', required = true, focus = false) => ({ na
 const form = (key, fields, submit) => ({ key, fields, submit });
 const section = (name, label) => button('panel', label, { name });
 const match = (row, query) => !query || [row.title, row.url, row.folder].join(' ').toLowerCase().includes(query.toLowerCase());
+function downloadSite(url) {
+  try { return new URL(url.replace(/^blob:/i, '')).hostname; }
+  catch { return ''; }
+}
 
 export function controls(state, ui) {
   const tr = ui.tr;
@@ -192,8 +196,9 @@ export function controls(state, ui) {
   let title = '', empty, scriptImport, bookmarkImport, removal;
   if (panel === 'history' || panel === 'profiles') actions.push(section('privacy', tr('clearBrowsingData')));
   if (['context', 'profiles', 'privacy'].includes(panel)) actions.push(section('permissions', tr('sitePermissions')));
-  if (panel === 'history' || panel === 'bookmarks') {
-    forms.push(form('filter-' + panel, [field('query', tr('filterPlaceholder'), ui.query, false)], button('filter', tr('filter'))));
+  if (panel === 'history' || panel === 'bookmarks' || panel === 'downloads') {
+    const placeholder = panel === 'downloads' ? tr('downloadFilterPlaceholder') : tr('filterPlaceholder');
+    forms.push(form('filter-' + panel, [field('query', placeholder, ui.query, false)], button('filter', tr('filter'))));
   }
   switch (panel) {
     case 'settings':
@@ -290,15 +295,15 @@ export function controls(state, ui) {
     }
     case 'downloads':
       title = tr('downloads');
-      empty = tr('emptyDownloads');
-      actions.push(button('clearDownloads', tr('clearList'), {}, {
+      empty = tr(ui.query ? 'noMatchingDownloads' : 'emptyDownloads');
+      if (!ui.query) actions.push(button('clearDownloads', tr('clearList'), {}, {
         disabled: !downloads.some(item => item.status !== 'downloading'),
         confirmation: tr('clearListConfirm'),
       }));
       for (const item of downloads) {
-        const { id, profileId, fileName, receivedBytes, totalBytes, status } = item;
-        const size = tr(totalBytes > 0 ? 'downloadProgress' : 'downloadSize',
-          { size: receivedBytes.toLocaleString(ui.formatLocale ?? ui.locale), total: totalBytes?.toLocaleString(ui.formatLocale ?? ui.locale) });
+        const { id, profileId, fileName, status } = item;
+        const host = downloadSite(item.url);
+        if (!match({ title: fileName, url: host }, ui.query)) continue;
         const progress = { downloading: tr('downloading'), completed: tr('completed'), cancelled: tr('cancelled'), failed: tr('failed'), missing: tr('fileMissing') };
         const options = [];
         if (status === 'completed' && item.playableInClient) options.push(button('play', tr('play'), {},
@@ -308,7 +313,7 @@ export function controls(state, ui) {
         if (status !== 'downloading') options.push(button('forgetDownload', tr('removeFromList'), { id }));
         if (status === 'completed') options.push(button('forgetDownload', tr('deleteFile'), { id },
           { download: { id, profileId, operation: 'delete' } }));
-        rows.push({ key: id, title: fileName, notes: progress[status] ?? status, detail: [progress[status] ?? status, size, item.url].join(' · '),
+        rows.push({ key: id, title: fileName, notes: progress[status] ?? status, detail: host,
           actions: options });
       }
       break;

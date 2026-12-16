@@ -940,6 +940,17 @@ test('download metadata follows the owning profile and removing a record never d
   await session.getSnapshot();
   const panel = await session.executeAction('panel', { name: 'downloads' });
   assert.equal(panel.controls?.panel?.rows[0]?.actions[0]?.download?.operation, 'play');
+  assert.equal(panel.controls?.panel?.rows[0]?.detail, 'example.org');
+  assert.equal(panel.controls?.panel?.forms?.[0]?.submit.id, 'filter');
+  for (const query of ['MOVIE', 'Example.ORG', '.mp4']) {
+    const filtered = await session.executeAction('filter', { query });
+    assert.deepEqual(filtered.controls?.panel?.rows.map(row => row.key), [file.id]);
+    assert.ok(!filtered.controls?.panel?.actions.some(action => action.id === 'clearDownloads'));
+  }
+  const unmatched = await session.executeAction('filter', { query: '/id' });
+  assert.equal(unmatched.controls?.panel?.rows.length, 0);
+  assert.equal(unmatched.downloads.length, 1);
+  assert.equal((await session.executeAction('panel', { name: 'history' })).searchQuery, '');
   assert.equal((await session.executeAction('createProfile', { ephemeral: true })).downloads.length, 0);
   await session.executeAction('profile', { id: 'default' });
   assert.equal((await session.executeAction('clearDownloads')).downloads.length, 0);

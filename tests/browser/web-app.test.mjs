@@ -3496,12 +3496,27 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await button('Downloads (2)').click();
   const play = button('Play in player');
   await play.waitFor();
+  const fileFilter = records.getByRole('textbox');
+  await fileFilter.fill('unknown');
+  await records.getByRole('status').filter({ hasText: 'No matching downloads' }).waitFor();
+  await fileFilter.fill('.MP4');
+  await play.waitFor();
+  assert.equal(await records.locator('.record-open').count(), 1);
+  assert.ok((await play.textContent()).includes('downloads.test'));
+  await fileFilter.press('ArrowDown');
+  assert.ok(await play.evaluate(node => node.matches(':focus')));
+  await page.keyboard.press('Control+f');
+  assert.ok(await fileFilter.evaluate(node => node.matches(':focus') &&
+    node.selectionStart === 0 && node.selectionEnd === node.value.length));
+  await fileFilter.press('Escape');
+  await button('Open in reader').waitFor();
+  assert.equal(await fileFilter.inputValue(), '');
   await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.occluded);
   const covered = await presentation();
   assert.equal(covered.tabId, open.tabId);
   assert.equal(covered.pauseMedia, false);
   assert.equal(covered.bounds, undefined);
-  await play.click();
+  await play.getByText('Sample.mp4', { exact: true }).click();
   await page.getByRole('alertdialog').getByText('Sample.mp4', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await play.click();

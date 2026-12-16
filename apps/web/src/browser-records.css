@@ -40,7 +40,8 @@
   margin: 14px 8px 4px; font-variant-numeric: tabular-nums;
 }
 .record-results > h3:first-child { margin-block-start: 4px; }
-.record-results > p { font-size: 14px; color: var(--mm-ink-secondary); text-align: center; padding: 32px 16px; }
+.record-results .mm-empty-state[role=status] { margin-block: clamp(24px, 9vh, 88px); }
+.record-results .mm-empty-state > strong { font-size: 15px; }
 .browser-record { gap: 2px; border-radius: var(--mm-radius-md); }
 .workspace .browser-record .record-open {
   display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; min-height: 58px;
@@ -48,6 +49,10 @@
 }
 .record-open > :is(time, svg) { color: var(--mm-ink-secondary); flex: none; }
 .record-open > svg { margin-inline: 3px; }
+.record-launch {
+  display: grid; place-items: center; flex: none; width: 34px; height: 34px;
+  border-radius: var(--control-radius); color: inherit; background: color-mix(in srgb, currentColor 7%, transparent);
+}
 .record-open > time { font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums; }
 .record-label { display: grid; gap: 3px; min-width: 0; flex: 1; text-align: start; }
 .record-label > :is(bdi, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
@@ -115,6 +120,7 @@
 .record-open:is(:focus-visible, [data-gamepad] :focus) :is(time, svg, small) { color: inherit; }
 .workspace-confirm .download-name { overflow-wrap: anywhere; font-size: 14px; color: var(--mm-ink-secondary); margin-block: 12px 16px; }
 @media (max-width: 639px), (pointer: coarse) {
+  .workspace .browser-filter input { min-height: 44px; font-size: 16px; }
   .workspace :is(.browser-records, .record-tools) :is(.record-more, .record-media, .browser-filter button, .record-clear, .record-actions button) { min-width: 44px; min-height: 44px; }
   .record-label > bdi { font-size: 15px; }
   .record-label > small { font-size: 13px; }

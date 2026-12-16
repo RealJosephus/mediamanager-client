@@ -5,6 +5,7 @@ import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapsh
 import { BookmarkTransfer } from './bookmark-transfer';
 import { formatBytes } from './download-size';
 import { Icon } from './icon';
+import { EmptyState } from './empty-state';
 import { HistorySwipe } from './history-swipe';
 import { AnchoredPopover, ChoiceMenu } from './selection-controls';
 import type { Execute } from './workspace-chrome';
@@ -123,8 +124,9 @@ function moveBetweenRecords(event: KeyboardEvent<HTMLDivElement>) {
   if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey ||
       !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
   const target = event.target as HTMLElement;
-  if (!target.matches('.browser-filter input, button.record-open')) return;
-  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('.browser-filter input, button.record-open:enabled')];
+  const selector = '.browser-filter input, button.record-open:enabled, .browser-record:not(:has(button.record-open:enabled)) > button.record-more:enabled';
+  if (!target.matches(selector)) return;
+  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(selector)];
   const next = rows[rows.indexOf(target) + (event.key === 'ArrowDown' ? 1 : -1)];
   if (next) { event.preventDefault(); next.focus(); }
 }
@@ -179,12 +181,15 @@ export function BrowserRecords({ kind, snapshot, panel, run }: {
     <div className="record-results" ref={results}>
       {panel.rows.map((row, index) => {
         const visit = visits.get(row.key), bookmark = bookmarks.get(row.key), file = downloads.get(row.key);
-        const date = visit && day.format(visit.visitedAt);
+        const time = visit?.visitedAt ?? file?.startedAt;
+        const date = time && Number.isFinite(new Date(time).getTime()) ? day.format(time) : undefined;
         const heading = date !== lastDay && date;
         lastDay = date;
-        const open = row.actions.find(action => action.id === 'open');
         const url = visit?.url ?? bookmark?.url;
         const fileActions = row.actions.filter(action => action.download && action.download.operation !== 'delete');
+        const open = fileActions[0] ?? row.actions.find(action => action.id === 'open');
+        const media = open?.download?.operation;
+        const mediaLabel = media && t(media === 'play' ? 'workspace:playFile' : 'workspace:readFile');
         const other = row.actions.filter(action => action !== open && !fileActions.includes(action));
         const size = file && [formatBytes(file.receivedBytes, formatLocale),
           file.totalBytes && file.status === 'downloading' ? formatBytes(file.totalBytes, formatLocale) : ''].filter(Boolean).join(' / ');
@@ -193,7 +198,7 @@ export function BrowserRecords({ kind, snapshot, panel, run }: {
             <Icon name={file ? file.playableInClient ? 'film' : 'file' : 'bookmark'} size={19} />}
           <span className="record-label">
             <bdi>{row.title}</bdi>
-            {file && row.notes ? <small>{row.notes} · {size}</small> :
+            {file && row.notes ? <small>{row.notes} · <bdi>{size}</bdi>{row.detail && <> · <bdi dir="ltr">{row.detail}</bdi></>}</small> :
               <small>{bookmark?.folder && <><bdi>{bookmark.folder}</bdi> · </>}<bdi dir="ltr">{url ?? row.detail}</bdi></small>}
             {file?.status === 'downloading' && <progress aria-label={row.title}
               max={file.totalBytes} value={file.totalBytes ? file.receivedBytes : undefined} />}
@@ -205,9 +210,12 @@ export function BrowserRecords({ kind, snapshot, panel, run }: {
             ? [...linkActions(snapshot, url).slice(0, bookmark ? 2 : 3), ...other] : other} run={run}
             onFocus={() => { focused.current = { key: row.key, index }; }}>
             {open ? <button className="record-open" type="button" disabled={open.disabled}
-              title={[row.title, row.detail].filter(Boolean).join('\n')} onClick={() => void run(open)}>{text}</button>
-              : <div className="record-open" title={row.detail}>{text}</div>}
-            {fileActions.map(action => {
+              aria-label={mediaLabel} aria-description={media ? row.title : undefined}
+              title={[mediaLabel, row.title, row.detail].filter(Boolean).join('\n')} onClick={() => void run(open)}>
+              {text}
+              {media && <span className="record-launch"><Icon name={media === 'play' ? 'play' : 'book-open'} size={18} /></span>}
+            </button> : <div className="record-open" title={[row.title, row.detail].filter(Boolean).join('\n')}>{text}</div>}
+            {fileActions.slice(1).map(action => {
               const play = action.download?.operation === 'play';
               const name = t(play ? 'workspace:playFile' : 'workspace:readFile');
               return <button key={action.id} type="button" className="record-media" title={name}
@@ -217,7 +225,8 @@ export function BrowserRecords({ kind, snapshot, panel, run }: {
           </RecordMenu>
         </Fragment>;
       })}
-      {!panel.rows.length && panel.empty && <p role="status">{panel.empty}</p>}
+      {!panel.rows.length && panel.empty && <EmptyState title={panel.empty}
+        icon={filter?.fields[0]?.value ? 'search' : kind === 'bookmarks' ? 'bookmark' : kind === 'downloads' ? 'download' : 'history'} />}
     </div>
     {kind === 'history' && <HistoryUndo snapshot={snapshot} run={run} />}
     {panel.bookmarkImport && <BookmarkTransfer snapshot={snapshot} action={panel.bookmarkImport} run={run} />}

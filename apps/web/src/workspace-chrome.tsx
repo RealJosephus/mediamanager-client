@@ -77,7 +77,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
     const node = ref.current!, display = window.visualViewport;
     if (!suspended) {
       const field = node.querySelector<HTMLInputElement | HTMLTextAreaElement>('input[autofocus], textarea[autofocus], .address-editor input, .bookmark-editor input, .browser-filter input');
-      if (!field?.closest('.tab-search') || !matchMedia('(pointer: coarse)').matches) {
+      if (!field?.closest('.tab-search, .browser-filter') || !matchMedia('(pointer: coarse)').matches) {
         field?.focus(); field?.select();
       }
     }
@@ -554,6 +554,12 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       if (event.defaultPrevented || event.isComposing || event.repeat ||
           document.querySelector('dialog[open]:not(.space-sheet)')) return;
       const key = event.key.toLowerCase(), mod = event.metaKey || event.ctrlKey;
+      if (mod && key === 'f' && !event.altKey && !event.shiftKey) {
+        const filter = document.querySelector<HTMLInputElement>('dialog.space-sheet[open] :is(.browser-filter, .tab-search) input');
+        if (filter?.getClientRects().length) {
+          event.preventDefault(); filter.focus(); filter.select(); return;
+        }
+      }
       const editing = event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true]');
       const inspector = key === 'i' && event.metaKey && event.altKey && !event.shiftKey;
       if (isBrowser && !manage && (!event.altKey || inspector)) {
