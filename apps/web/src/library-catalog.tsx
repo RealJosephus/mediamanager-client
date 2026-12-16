@@ -1,7 +1,7 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { defaultSearchExclusions, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
-import { cardKey, type LibraryHome } from '@mediamanager/app-state/home';
+import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
 import { useShellActions } from './shell-bar';
@@ -158,7 +158,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const activeGroup = term && included.length === 1 && groups.length > 1 ? included[0] : undefined;
   const excludeGroups = search && term && !activeGroup ? excluded : undefined;
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
-    excludeGroups, text: link ? undefined : term, limit: 48, letter, sourceIds: link ? [] : search ? scope.selected : undefined }, foreground, visitFolder);
+    excludeGroups, text: link ? undefined : term, limit: catalogPageSize, letter, sourceIds: link ? [] : search ? scope.selected : undefined }, foreground, visitFolder);
   const offlineKey = JSON.stringify(local && foreground ? actions.offline?.slots ?? [] : []);
   const [stored, setStored] = useState<{ key: string; items: DownloadItem[]; failed: string[] }>();
   const [attempt, retryLocal] = useState(0);

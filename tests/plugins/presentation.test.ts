@@ -102,6 +102,11 @@ test('a series shelf queries whole shows and shares each library ordering with t
     assert.equal(calls.at(-1)!.query.get('IsMissing'), 'false');
     await session.libraryPage!(model.revision, { viewId: a, tab: 'upcoming', offset: 0, limit: 48 });
     assert.equal(calls.at(-1)!.query.has('MaxPremiereDate'), false);
+    const merged = await session.presentation!({ television: false, videoShelfLimit: 48 });
+    const shelf = merged.home.sections.find(section => section.releaseCategory === 'series')!;
+    await session.fetchPage!(merged.revision, shelf.id, 0, 'title', false);
+    assert.equal(calls.at(-1)!.query.get('Limit'), '48');
+    assert.equal(calls.at(-1)!.query.get('IsPlayed'), 'false');
   }
 });
 

@@ -2,7 +2,7 @@ import { backStack, useBackAction } from '@mediamanager/app-state/back-stack';
 import { RetainedPage } from './retained-page';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { cardKey, homeSectionTitle, homeSlots, mediaCategories, useSearchLibrary, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
+import { cardKey, catalogPageSize, homeSectionTitle, homeSlots, mediaCategories, useSearchLibrary, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
 import { moved } from '@mediamanager/app-state/home-editor';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { tileColumns, breakpoints, type IconName } from '@mediamanager/design-tokens';
@@ -109,6 +109,7 @@ function HomeStrip({ row, actions, home, browse, openRow, edit }: {
 }) {
   const t = useMessages(), { section, entries } = row;
   const [picked, select] = useState('');
+  const [shown, showMore] = useState(catalogPageSize);
   const title = homeSectionTitle(section, t);
   if (section.kind === 'downloads') return actions.download && <button className="secondary" onClick={actions.download}>{title}</button>;
   if (section.kind === 'information') return <section className="home-row"><h2 dir="auto">{title}</h2><p dir="auto">{section.text}</p></section>;
@@ -119,7 +120,8 @@ function HomeStrip({ row, actions, home, browse, openRow, edit }: {
   const grouped = section.kind === 'libraries' && actions.merged && homeSlots(home.scope).length > 1;
   const sources = grouped ? home.accounts.filter(({ slot }) => entries.some(entry => entry.slot.slotId === slot.slotId)) : [];
   const selected = sources.find(({ slot }) => slot.slotId === picked);
-  const visible = selected ? entries.filter(entry => entry.slot.slotId === picked) : entries;
+  const buffered = section.releaseCategory && actions.merged && entries.length > shown;
+  const visible = selected ? entries.filter(entry => entry.slot.slotId === picked) : buffered ? entries.slice(0, shown) : entries;
   const categories = grouped && !selected ? mediaCategories(visible, home.views) : undefined;
   const libraryArt = !categories && section.kind === 'libraries' && section.viewType === 'tiles' &&
     visible.some(({ card }) => artwork(card, 'landscape'));
@@ -134,7 +136,10 @@ function HomeStrip({ row, actions, home, browse, openRow, edit }: {
     </button>) : visible.map(entry => <CardButton key={cardKey(entry)} entry={entry}
       actions={selected ? { ...actions, merged: false } : actions} compact={tiles} shape={shape}
       resume={section.kind === 'resume-video'} />);
-  if (row.more.length) cards.push(<button key="more" className="load-card" onClick={() => row.more.forEach(home.request)}>
+  if (buffered || row.more.length) cards.push(<button key="more" className="load-card" onClick={() => {
+    if (section.releaseCategory && actions.merged) showMore(count => count + catalogPageSize);
+    if (!buffered) row.more.forEach(home.request);
+  }}>
     <Icon name="plus" />{t('home:more')}</button>);
   const columns = tiles && [0, breakpoints.medium, breakpoints.expanded].map(width => tileColumns(cards.length, width));
   return <section className="home-row" data-row-key={section.id} data-library-art={libraryArt || undefined} data-shelf={section.releaseCategory}>

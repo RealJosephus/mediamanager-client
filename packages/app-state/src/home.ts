@@ -11,6 +11,7 @@ import { usePreference, type PreferenceStore } from './preferences.ts';
 import { sourceBadge, sourceNames, type SourceName } from './accounts.ts';
 
 type Hub = ReturnType<typeof createLibraryHub>;
+export const catalogPageSize = 48;
 export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'homeEditor'
   | 'editHome' | 'updatePresentation' | 'refreshItem' | 'setPlayed' | 'hideFromResume' | 'setFavorite' | 'saveLibraryOrders'>;
 export type ConnectionOverview = Awaited<ReturnType<Hub['connectionOverview']>>;
@@ -287,10 +288,13 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
       });
       if (value.model) setRevalidated(n => n + 1);
     }
+    // Interleaving and deduplicating several sorted pages needs the same
+    // candidates as the grid, even when servers collate titles differently.
+    const request = scope.merged && slots.length > 1 ? { ...options, videoShelfLimit: catalogPageSize } : options;
     for (const { slotId } of slots) {
       if (scope.unavailable.includes(slotId)) { put(slotId, { error: 'unavailable' }); continue; }
       if (!background) void client.homeStructure(slotId, options.television, scope.merged).then(structure => put(slotId, { structure }), () => {});
-      void client.presentation(slotId, options, scope.merged).then(
+      void client.presentation(slotId, request, scope.merged).then(
         model => put(slotId, { model }), error => put(slotId, { error: reason(error) }));
     }
     return () => { ++epoch.current; };

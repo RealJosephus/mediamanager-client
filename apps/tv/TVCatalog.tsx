@@ -1,7 +1,7 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { catalogIdentifiers, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
-import { cardKey, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
+import { cardKey, catalogPageSize, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore } from '@mediamanager/app-state/search-scope';
 import { TVSearchSources } from './TVSearchSources';
 import { listMedia } from './media-cache';
@@ -57,7 +57,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   const matches = term && local && !identifiers ? cache.filter(item => (!currentGroup || currentGroup === (item.kind === 'video' ? 'videos' : 'photos')) &&
     item.name.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
   const pages = useCatalogPages(hub, home, route, { tab, sort, descending, filters, group: identifiers ? 'videos' : currentGroup,
-    text: identifiers ? undefined : term, identifiers, limit: 48, letter,
+    text: identifiers ? undefined : term, identifiers, limit: catalogPageSize, letter,
     sourceIds: search ? scope.selected : undefined }, true, visitFolder);
   const singular = pages.single;
   const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && !!singular?.alphabet &&

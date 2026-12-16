@@ -220,6 +220,14 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 }
 @media (hover: none) {
   .catalog-rail .rail-track { scroll-snap-type: x proximity; scroll-padding-inline: 6px; }
+  /* A late server can insert higher-ranked posters at the start. Anchor
+     position zero to the rail, so the first response cannot pull it along. */
+  .home-row[data-shelf] .rail-track { position: relative; }
+  .home-row[data-shelf] .rail-track::before {
+    content: ""; position: absolute; inset-inline-start: var(--rail-bleed); top: 0;
+    width: 1px; height: 100%; pointer-events: none; scroll-snap-align: start;
+  }
+  .home-row[data-shelf] .rail-track > .media-card:first-child { scroll-snap-align: none; }
 }
 @media (max-width: 639px) and (hover: none) { .rail-paddle { display: none; } }
 .library-tiles { --tile-gap: var(--mm-space-md); display: flex; flex-wrap: wrap; gap: var(--tile-gap); }

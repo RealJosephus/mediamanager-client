@@ -177,6 +177,8 @@ export interface SourcePresentation {
 }
 export interface SourcePresentationRequest {
   television: boolean;
+  /** Size of the candidate page when merging video libraries across servers. */
+  videoShelfLimit?: number;
   maxDaysForNextUp?: number;
   enableRewatching?: boolean;
   overflow?: boolean;
