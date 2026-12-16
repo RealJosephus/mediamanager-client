@@ -3561,6 +3561,40 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await shortcut.waitFor();
   await page.keyboard.press('Enter');
   await page.locator('.space-bar').waitFor();
+  await page.setViewportSize({ width: 1080, height: 610 });
+  const tabStrip = page.locator('.browser-tabs');
+  await tabStrip.waitFor();
+  const previousTabs = await tabStrip.locator('[role=tab]').count();
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('Control+t');
+    await tabStrip.locator('[role=tab]').nth(previousTabs + i).waitFor();
+    await address.fill('Unsubmitted query ' + i);
+  }
+  await page.waitForFunction(() => {
+    const strip = document.querySelector('.browser-tabs');
+    const box = strip.getBoundingClientRect();
+    return strip.scrollWidth > strip.clientWidth && [...strip.children].every(tab => {
+      const { left, right } = tab.getBoundingClientRect();
+      return right <= box.left + 1 || left >= box.right - 1 || left >= box.left - 1 && right <= box.right + 1;
+    });
+  });
+  await tabStrip.locator('..').locator('[data-symbol=tabs]').click();
+  const searchTabs = switcher.getByRole('textbox', { name: 'Search open tabs' });
+  await searchTabs.fill('nothing matches');
+  await switcher.getByText('No matches').waitFor();
+  await searchTabs.press('Escape');
+  assert.equal(await searchTabs.inputValue(), '');
+  await searchTabs.fill('QUERY 2');
+  assert.equal(await switcher.getByRole('listitem').count(), 1);
+  await searchTabs.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await switcher.waitFor({ state: 'detached' });
+  assert.equal(await address.inputValue(), 'Unsubmitted query 2');
+  await address.evaluate(input => input.closest('.address-editor').dir = 'rtl');
+  for (const [value, direction] of [['', 'rtl'], ['\u0623\u0641\u0644\u0627\u0645', 'rtl'], ['https://video.example/', 'ltr']]) {
+    await address.fill(value);
+    assert.equal(await address.evaluate(input => getComputedStyle(input).direction), direction);
+  }
   assert.deepEqual(errors, []);
 });
 

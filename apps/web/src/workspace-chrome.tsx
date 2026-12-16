@@ -77,7 +77,9 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
     const node = ref.current!, display = window.visualViewport;
     if (!suspended) {
       const field = node.querySelector<HTMLInputElement | HTMLTextAreaElement>('input[autofocus], textarea[autofocus], .address-editor input, .bookmark-editor input, .browser-filter input');
-      field?.focus(); field?.select();
+      if (!field?.closest('.tab-search') || !matchMedia('(pointer: coarse)').matches) {
+        field?.focus(); field?.select();
+      }
     }
     if (anchor?.current && !suspended) {
       node.dataset.anchored = 'true';
@@ -136,6 +138,12 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
 
 type TabDrafts = Map<string, { value: string; start: number; end: number }>;
 
+function rememberDraft(drafts: TabDrafts | undefined, id: string | undefined, node: HTMLInputElement) {
+  if (!drafts || !id) return;
+  if (node.value) drafts.set(id, { value: node.value, start: node.selectionStart ?? 0, end: node.selectionEnd ?? 0 });
+  else drafts.delete(id);
+}
+
 function AddressEditor({ chrome, snapshot, form, run, done, inline, error, drafts }: {
   chrome: WorkspaceChrome; snapshot: WorkspaceSnapshot; form: WorkspaceForm; run: Execute; done(): void; inline?: boolean; error?: string;
   drafts?: TabDrafts;
@@ -184,17 +192,16 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, draft
     }
     if (draft) node.setSelectionRange(draft.start, draft.end);
     else if (node.value) node.select();
-    return () => {
-      if (!drafts || !tabId) return;
-      if (node.value) drafts.set(tabId, { value: node.value, start: node.selectionStart ?? 0, end: node.selectionEnd ?? 0 });
-      else drafts.delete(tabId);
-    };
+    return () => rememberDraft(drafts, tabId, node);
   }, [drafts, draft, tabId]);
   useLayoutEffect(() => {
     if (active >= 0) document.getElementById(list + '-' + active)?.scrollIntoView({ block: 'nearest' });
   }, [active, list]);
   const replace = (text: string) => {
-    if (input.current) input.current.value = text;
+    if (input.current) {
+      input.current.value = text;
+      rememberDraft(drafts, tabId, input.current);
+    }
     set(text); setHighlight(undefined);
   };
   function chooseEngine(name: string) {
@@ -229,7 +236,8 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, draft
         value={meta.searchEngine} renderIcon={engineIcon} disabled={busy}
         choices={meta.engines.map(item => ({ label: item.label, value: item.label, disabled: item.disabled }))}
         onChange={chooseEngine} /> : <Icon name="search" size={18} />}
-      <input ref={input} name={field.name} inputMode={matchMedia('(pointer: coarse)').matches ? meta ? 'url' : 'search' : undefined} type="text" enterKeyHint={meta ? 'go' : 'search'} dir={meta ? 'ltr' : 'auto'}
+      <input ref={input} name={field.name} inputMode={matchMedia('(pointer: coarse)').matches ? meta ? 'url' : 'search' : undefined} type="text" enterKeyHint={meta ? 'go' : 'search'}
+        dir={!value ? undefined : value === meta?.fullUrl ? 'ltr' : 'auto'}
         defaultValue={draft?.value ?? meta?.fullUrl ?? field.value ?? ''} aria-label={label} placeholder={localText(meta ? 'workspace:addressHint' : 'workspace:siteSearch')} disabled={busy} data-address={!!meta}
         autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} required
         aria-controls={results.length ? list : undefined} aria-autocomplete="list"
@@ -258,7 +266,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, draft
           const next = event.key === 'ArrowDown' ? active + 1 : active < 0 ? results.length - 1 : active - 1;
           setHighlight(results[next]?.id);
         }}
-        onInput={event => { set(event.currentTarget.value); setHighlight(undefined); }} />
+        onInput={event => { rememberDraft(drafts, tabId, event.currentTarget); set(event.currentTarget.value); setHighlight(undefined); }} />
       {value && <button className="address-clear" type="button" disabled={busy} aria-label={localText('catalog:clear')}
         onClick={() => { replace(''); input.current?.focus(); }}><Icon name="close" size={18} /></button>}
       {!!value.trim() && (!meta || value !== meta.fullUrl || active >= 0) && <button className="workspace-submit" aria-label={form.submit.label} title={form.submit.label} type="submit" disabled={busy}>
@@ -794,14 +802,9 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       </div>
     </Sheet>}
     {manage && !child && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={mobile ? undefined : anchor} back={!anchor || mobile}
-      headerAction={panelHeader}
+      headerAction={switchingTabs && chrome.newTab ? <Action item={chrome.newTab} run={action} /> : panelHeader}
       guard={chrome.activeSheet === 'script-editor' || chrome.activeSheet === 'bookmark-editor'} close={closePanel}>
-      {switchingTabs ? <>
-        <div className="space-grid">
-          {chrome.newTab && <Action item={chrome.newTab} run={action} text />}
-        </div>
-        <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} vertical />
-      </> : panelBody}
+      {switchingTabs ? <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} vertical drafts={drafts} /> : panelBody}
     </Sheet>}
   </>;
 }

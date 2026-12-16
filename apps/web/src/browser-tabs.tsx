@@ -10,12 +10,21 @@ type Tab = NonNullable<WorkspaceChrome['tabs']>[number];
 type Menu = { id: string; point?: { x: number; y: number } };
 type Move = { id: string; target: string; pointer: number; x: number; scroll: number; moved: boolean };
 
-export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
+export function BrowserTabs({ chrome, snapshot, run, vertical = false, drafts }: {
   chrome: WorkspaceChrome; snapshot: WorkspaceSnapshot; run: Execute; vertical?: boolean;
+  drafts?: ReadonlyMap<string, { value: string }>;
 }) {
-  const tabs = chrome.tabs!, labels = chrome.tabMenu, active = snapshot.activeTabId;
+  const all = chrome.tabs!, labels = chrome.tabMenu, active = snapshot.activeTabId;
+  // Keep the search field mounted even if closing a match makes the list short.
+  const [searchable] = useState(vertical && all.length >= 6);
+  const search = useRef<HTMLInputElement>(null);
+  const [filter, setFilter] = useState('');
+  const query = filter.trim().toLocaleLowerCase();
   const details = vertical ? new Map(snapshot.controls?.panel?.rows.map(row => [row.key, row.detail])) : undefined;
   const sites = new Map(snapshot.tabs.filter(row => row.url !== 'about:blank').map(row => [row.tabId, row.url]));
+  const tabs = query ? all.filter(tab =>
+    [tab.label, sites.get(tab.tabId), drafts?.get(tab.tabId)?.value].some(value => value?.toLocaleLowerCase().includes(query))) : all;
+  const reorder = !!labels && !query && tabs.length > 1;
   const list = useRef<HTMLElement | null>(null), trigger = useRef<HTMLButtonElement>(null);
   const [menu, show] = useState<Menu>();
   const menuIndex = tabs.findIndex(tab => tab.tabId === menu?.id);
@@ -37,7 +46,8 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
         if (tabs.length > slots) node.style.setProperty('--tab-fit', (node.clientWidth + gap) / slots - gap + 'px');
         else node.style.removeProperty('--tab-fit');
       }
-      selected()?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (query) node.scrollTop = 0;
+      else selected()?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     };
     reveal();
     if (vertical) return;
@@ -69,7 +79,12 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
       resize.disconnect(); node.removeEventListener('wheel', wheel);
       window.removeEventListener('keydown', cancel, true);
     };
-  }, [active, vertical, tabs.length]);
+  }, [active, vertical, tabs.length, query]);
+
+  function clearSearch() {
+    setFilter('');
+    search.current?.focus();
+  }
 
   function openMenu(tab: Tab, button: HTMLButtonElement, point?: Menu['point']) {
     trigger.current = button;
@@ -93,11 +108,16 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
     void Promise.resolve(run(tab.close)).then(() => requestAnimationFrame(() => {
       if (document.activeElement !== document.body) return;
       const rows = list.current?.querySelectorAll<HTMLButtonElement>('[data-tab-id] > button:first-child');
-      (vertical ? rows?.[index] ?? rows?.[index - 1] : selected())?.focus();
+      (vertical ? rows?.[index] ?? rows?.[index - 1] ?? search.current : selected())?.focus();
     }));
   }
   function key(event: KeyboardEvent<HTMLButtonElement>, tab: Tab, index: number) {
     if (event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape' && filter && !menu) {
+      event.preventDefault(); event.stopPropagation();
+      clearSearch();
+      return;
+    }
     if (labels && !event.altKey && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) {
       event.preventDefault(); event.stopPropagation();
       openMenu(tab, event.currentTarget);
@@ -106,7 +126,7 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
     const forward = getComputedStyle(event.currentTarget).direction === 'rtl' ? -1 : 1;
     const offset = vertical ? event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
       : event.key === 'ArrowRight' ? forward : event.key === 'ArrowLeft' ? -forward : 0;
-    if (labels && offset && event.altKey && (vertical || event.shiftKey)) {
+    if (reorder && offset && event.altKey && (vertical || event.shiftKey)) {
       event.preventDefault(); event.stopPropagation();
       const next = tabs[index + offset];
       if (next && !event.repeat) move(tab, next.tabId, event.currentTarget);
@@ -120,6 +140,7 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
     }
     if (!offset && event.key !== 'Home' && event.key !== 'End') return;
     event.preventDefault();
+    if (offset === -1 && index === 0 && search.current) { search.current.focus(); return; }
     const at = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + offset + tabs.length) % tabs.length;
     const next = list.current?.querySelectorAll<HTMLButtonElement>('[data-tab-id] > button:first-child')[at];
     next?.focus();
@@ -157,14 +178,38 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
     <button type="button" className="anchored-popover-item" disabled={action.disabled}
       onClick={() => { show(undefined); void run(action, data); }}><Icon name={icon} size={17} />{action.label}</button>;
   return <>
+    {searchable && <form className="browser-filter tab-search" role="search" autoComplete="off"
+      onSubmit={event => {
+        event.preventDefault();
+        if (tabs[0] && !tabs[0].select.disabled) void run(tabs[0].select);
+      }}>
+      <Icon name="search" size={17} />
+      <input ref={search} dir={filter ? 'auto' : undefined} spellCheck={false} autoCapitalize="off" enterKeyHint="go"
+        aria-label={t('workspace:searchTabs')} placeholder={t('workspace:searchTabs')}
+        value={filter} onChange={event => setFilter(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.key === 'Escape' && filter) {
+            event.preventDefault(); event.stopPropagation(); clearSearch();
+          } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            const rows = list.current?.querySelectorAll<HTMLButtonElement>('[data-tab-id] > button:first-child:enabled');
+            if (rows?.length) rows[event.key === 'ArrowDown' ? 0 : rows.length - 1]?.focus();
+          }
+        }} />
+      <button type="button" aria-label={t('catalog:clear')} onClick={clearSearch}><Icon name="close" size={16} /></button>
+    </form>}
+    {searchable && !tabs.length && <p className="tab-empty" role="status">{t('home:noResults')}</p>}
     <List ref={(node: HTMLUListElement | HTMLDivElement | null) => { list.current = node; }}
       className={vertical ? 'space-tab-list' : 'browser-tabs'}
       role={vertical ? undefined : 'tablist'} aria-label={t('workspace:openTabs')}>
       {tabs.map((tab, index) => {
         const current = tab.tabId === active;
-        const detail = details?.get(tab.tabId);
-        const more = t('home:moreActions', { name: tab.label });
-        const closeLabel = tab.close.label + ' ' + tab.label;
+        const draft = drafts?.get(tab.tabId)?.value.trim();
+        const name = draft || tab.label;
+        const detail = draft ? tab.label : details?.get(tab.tabId);
+        const more = t('home:moreActions', { name });
+        const closeLabel = tab.close.label + ' ' + name;
         return <Row key={tab.tabId} data-state={tab.status} data-selected={current} data-tab-id={tab.tabId}
           data-dragging={drop?.from === tab.tabId || undefined}
           data-drop={drop?.to === tab.tabId && from !== index ? from < index ? 'after' : 'before' : undefined}
@@ -176,15 +221,15 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
             openMenu(tab, event.currentTarget.querySelector('button')!,
               event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
           }}>
-          <button type="button" title={[tab.label, tab.statusLabel].filter(Boolean).join(' · ')}
+          <button type="button" title={[name, tab.statusLabel].filter(Boolean).join(' · ')}
             role={vertical ? undefined : 'tab'} aria-description={tab.statusLabel} disabled={tab.select.disabled}
             aria-selected={vertical ? undefined : current} aria-current={vertical && current || undefined}
-            aria-keyshortcuts={labels && tabs.length > 1 ? vertical ? 'Alt+ArrowUp Alt+ArrowDown' :
+            aria-keyshortcuts={reorder ? vertical ? 'Alt+ArrowUp Alt+ArrowDown' :
               'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : undefined}
             tabIndex={vertical || current ? 0 : -1} onKeyDown={event => key(event, tab, index)}
             onPointerDown={event => {
               skipClick.current = false;
-              if (vertical || !labels || tabs.length < 2 || event.button || !event.isPrimary || event.pointerType === 'touch') return;
+              if (vertical || !reorder || event.button || !event.isPrimary || event.pointerType === 'touch') return;
               event.currentTarget.setPointerCapture(event.pointerId);
               drag.current = { id: tab.tabId, pointer: event.pointerId, x: event.clientX,
                 scroll: list.current!.scrollLeft, moved: false, target: tab.tabId };
@@ -196,12 +241,13 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
             }}
             onLostPointerCapture={() => { drag.current = undefined; mark(undefined); }}
             onClick={event => { if (!skipClick.current || !event.detail) void run(tab.select); }}>
-            {tab.tabId === chrome.preferences?.settingsId ? <Icon name="settings" size={16} /> :
+            {draft ? <Icon name="edit" size={16} /> :
+              tab.tabId === chrome.preferences?.settingsId ? <Icon name="settings" size={16} /> :
               tab.status === 'sleeping' ? <Icon name="moon" size={15} /> :
               tab.status === 'crashed' ? <Icon name="warning" size={15} /> :
               tab.status === 'loading' ? <span className="tab-loading" aria-hidden="true" /> :
               <Icon name={sites.has(tab.tabId) ? 'globe' : 'tabs'} size={16} />}
-            <span className="tab-label"><bdi>{tab.label}</bdi>{detail && <small><bdi>{detail}</bdi></small>}</span>
+            <span className="tab-label"><bdi>{name}</bdi>{detail && <small><bdi>{detail}</bdi></small>}</span>
           </button>
           {vertical && labels && <button className="tab-more" type="button" aria-label={more} title={more}
             aria-haspopup="dialog" aria-expanded={menu?.id === tab.tabId}
@@ -211,12 +257,12 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
         </Row>;
       })}
     </List>
-    {menu && labels && item && <AnchoredPopover trigger={trigger} title={item.label} point={menu.point} width={252}
+    {menu && labels && item && <AnchoredPopover trigger={trigger} title={drafts?.get(item.tabId)?.value.trim() || item.label} point={menu.point} width={252}
       sheetOnCompact={vertical} className="tab-actions" hideHeader={!vertical} onClose={() => show(undefined)}>
       {chrome.newTab && perform(chrome.newTab, 'plus', { after: item.tabId })}
       {url && perform({ id: 'duplicateTab', label: labels.duplicate, payload: { tabId: item.tabId } }, 'tabs')}
       {url && chrome.linkMenu && perform({ id: 'copy', label: chrome.linkMenu.copy, copyAddress: url }, 'copy')}
-      {tabs.length > 1 && <>
+      {reorder && <>
         <hr />
         {([-1, 1] as const).map(offset => {
           const target = tabs[menuIndex + offset];
