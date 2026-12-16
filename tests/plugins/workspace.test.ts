@@ -520,6 +520,38 @@ test('tabs open beside their opener and a closed tab restores its position and h
   await session.dispose();
 });
 
+test('moving a tab preserves its live view, opener, selection and position across sessions', async () => {
+  const { transport, pages, commands } = environment();
+  const { session, registry } = await packaged(transport);
+  const first = await session.executeAction('go', { address: 'example.org/home' });
+  const opened = await session.executeAction('background', { url: 'https://example.org/next' });
+  const tabId = opened.tabs[1]!.tabId, targetId = first.activeTabId!;
+  const initial = pages.get(tabId);
+  const calls = commands.length;
+  const moved = await session.executeAction('moveTab', { tabId, targetId });
+  assert.equal(moved.activeTabId, targetId);
+  assert.equal(moved.tabs[0]!.tabId, tabId);
+  assert.equal(moved.tabs[0]!.parentTabId, targetId);
+  assert.equal(pages.get(tabId), initial);
+  assert.equal(moved.controls!.chrome!.tabs![0]!.status, 'ready');
+  assert.ok(!commands.slice(calls).some(call => ['open', 'close', 'navigate'].includes(String(call.operation))));
+  await assert.rejects(session.executeAction('moveTab', { tabId, targetId: 'stale' }));
+  await registry.disposeAll();
+  const restored = await packaged(transport);
+  try {
+    const state = await restored.session.getSnapshot();
+    assert.deepEqual(state.tabs.map(tab => new URL(tab.url).pathname), ['/next', '/home']);
+    const copy = await restored.session.executeAction('duplicateTab', { tabId: state.tabs[0]!.tabId });
+    assert.equal(copy.tabs[1]!.url, state.tabs[0]!.url);
+    assert.equal(copy.activeTabId, copy.tabs[1]!.tabId);
+    assert.notEqual(copy.activeTabId, copy.tabs[0]!.tabId);
+    assert.equal(copy.tabs[0]!.sleeping, true);
+    const blank = await restored.session.executeAction('panel', { name: 'new', after: copy.tabs[0]!.tabId });
+    assert.equal(blank.tabs[1]!.tabId, blank.activeTabId);
+    await assert.rejects(restored.session.executeAction('duplicateTab', { tabId: blank.activeTabId }));
+  } finally { await restored.registry.disposeAll(); }
+});
+
 test('optional subscriptions survive a bad refresh and restore before the first navigation', async () => {
   const { transport, storage, commands } = environment();
   const key = 'filter-subscriptions-v1';

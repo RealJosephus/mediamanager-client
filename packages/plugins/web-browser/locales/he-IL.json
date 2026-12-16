@@ -1,4 +1,7 @@
 {
+  "duplicateTab": "שכפול הכרטיסייה",
+  "moveTabEarlier": "הזזת הכרטיסייה לכיוון ההתחלה",
+  "moveTabLater": "הזזת הכרטיסייה לכיוון הסוף",
   "undo": "ביטול",
   "historyRemoved": "הוסר מההיסטוריה",
   "removeHistory": "הסרה מההיסטוריה",

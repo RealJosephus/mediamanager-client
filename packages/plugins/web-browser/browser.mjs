@@ -81,7 +81,7 @@ export async function openWorkspace(_values, context) {
   const savedTab = ({ tabId, parentTabId, url, title, stack, cursor, settings }) =>
     ({ tabId, parentTabId, url, title, stack, cursor, settings });
   const pageId = () => current()?.settings ? current().parentTabId : activeTabId;
-  const save = () => write('session', { activeTabId, search: selectedEngine, tabs: tabs.map(savedTab), closedTabs });
+  const save = (ordered = tabs) => write('session', { activeTabId, search: selectedEngine, tabs: ordered.map(savedTab), closedTabs });
 
   function show(next) {
     const restore = next === 'bookmarks' && panel === 'edit' ? bookmarkList : undefined;
@@ -195,15 +195,17 @@ export async function openWorkspace(_values, context) {
     await save();
   }
 
-  function insertBlank() {
-    const index = tabs.findIndex(tab => tab.tabId === activeTabId);
-    const blank = { tabId: id(), parentTabId: pageId(), profileId: activeProfileId, url: 'about:blank', title: '', stack: [], cursor: 0 };
+  function insertBlank(after = activeTabId) {
+    const index = tabs.findIndex(tab => tab.tabId === after);
+    const parentTabId = tabs[index]?.settings ? tabs[index].parentTabId : after;
+    const blank = { tabId: id(), parentTabId, profileId: activeProfileId, url: 'about:blank', title: '', stack: [], cursor: 0 };
     tabs.splice(index === -1 ? tabs.length : index + 1, 0, blank);
     activeTabId = blank.tabId;
   }
 
-  async function newTab() {
-    insertBlank();
+  async function newTab(after) {
+    if (after !== undefined && !tabs.some(tab => tab.tabId === after)) throw workspaceMessage(tr('tabClosed'));
+    insertBlank(after);
     show();
     await save();
   }
@@ -400,7 +402,7 @@ export async function openWorkspace(_values, context) {
 
   async function act(action, data) {
     const tab = current();
-    if (finding && !['find', 'match', 'videoShaders'].includes(action)) await clearFind(tab);
+    if (finding && !['find', 'match', 'videoShaders', 'moveTab'].includes(action)) await clearFind(tab);
     switch (action) {
       case 'settings': {
         const existing = tabs.find(item => item.settings);
@@ -450,7 +452,7 @@ export async function openWorkspace(_values, context) {
         break;
       }
       case 'panel':
-        if (data.name === 'new') return newTab();
+        if (data.name === 'new') return newTab(data.after);
         if (data.name === 'extensions' && !extensions) throw workspaceMessage(tr('extensionsUnavailable'));
         if (data.name === 'context' && !tab) throw workspaceMessage(tr('tabClosed'));
         if (data.name === 'downloads') await transfers(true);
@@ -644,6 +646,22 @@ export async function openWorkspace(_values, context) {
       }
       case 'stop': return engine.controlTab(tab.tabId, 'stop');
       case 'select': return activate(tabs.find(t => t.tabId === data.tabId));
+      case 'moveTab': {
+        const from = tabs.findIndex(item => item.tabId === data.tabId);
+        const to = tabs.findIndex(item => item.tabId === data.targetId);
+        if (from < 0 || to < 0) throw workspaceMessage(tr('tabClosed'));
+        if (from === to) return;
+        const ordered = tabs.slice();
+        ordered.splice(to, 0, ...ordered.splice(from, 1));
+        await save(ordered);
+        tabs = ordered;
+        break;
+      }
+      case 'duplicateTab': {
+        const original = tabs.find(item => item.tabId === data.tabId);
+        if (!original || original.url === 'about:blank') throw workspaceMessage(tr('tabClosed'));
+        return open(original.url, original.tabId);
+      }
       case 'close': return close(data.tabId);
       case 'reopen': return reopen(data);
       case 'forgetClosed':

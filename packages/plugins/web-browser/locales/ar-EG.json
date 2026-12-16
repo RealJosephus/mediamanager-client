@@ -1,4 +1,7 @@
 {
+  "duplicateTab": "تكرار علامة التبويب",
+  "moveTabEarlier": "نقل علامة التبويب نحو البداية",
+  "moveTabLater": "نقل علامة التبويب نحو النهاية",
   "undo": "تراجع",
   "historyRemoved": "تمت الإزالة من السجل",
   "removeHistory": "إزالة من السجل",

@@ -57,7 +57,18 @@
 [dir=rtl] .space-bar[data-loading=true]::after { transform-origin: right center; }
 .workspace .browser-tab-bar { padding-inline: 20px; gap: 6px; box-shadow: inset 0 -1px var(--mm-hairline); }
 .workspace .browser-tab-bar button { width: 34px; height: 32px; border-radius: 9999px; }
-.workspace .browser-tabs { overflow-x: auto; scrollbar-width: none; gap: 4px; flex: 0 1 auto; }
+.workspace .browser-tabs { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; gap: 4px; flex: 0 1 auto; }
+.tab-label { display: block; min-width: 0; }
+.browser-tabs .tab-label bdi { display: block; }
+.browser-tabs [role=tab] { user-select: none; }
+.workspace .browser-tabs > [data-dragging] { opacity: .6; cursor: grabbing; }
+.workspace .browser-tabs > [data-dragging] button { cursor: grabbing; }
+.browser-tabs > [data-drop] { position: relative; }
+.browser-tabs > [data-drop]::after {
+  content: ''; position: absolute; inset-block: 3px; width: 3px; border-radius: 2px; background: var(--mm-ink);
+}
+.browser-tabs > [data-drop=before]::after { inset-inline-start: 0; }
+.browser-tabs > [data-drop=after]::after { inset-inline-end: 0; }
 .workspace .browser-tabs > div {
   flex: 0 1 200px; width: 200px; min-width: 112px; max-width: 220px; height: 32px; border-radius: var(--control-radius);
   color: var(--mm-ink-secondary); padding-inline: 1px 3px;
@@ -84,6 +95,7 @@
 .workspace .browser-tab-bar .browser-tabs [role=tab]:hover:enabled { background: transparent; }
 .workspace .browser-tabs [data-selected=true] .space-action:hover:enabled { background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; }
 .workspace .browser-tabs [role=tab] svg { flex: none; margin-inline-end: 8px; }
+.workspace .browser-tabs [data-state=ready] [role=tab] svg { opacity: .8; }
 .workspace .browser-tabs [role=tab] { flex: 1; justify-content: start; min-width: 0; width: auto; height: 30px; padding-inline: 12px 4px; color: inherit; font-size: 12.5px; }
 .workspace .browser-tabs .space-action { width: 26px; height: 26px; flex: none; }
 .workspace .browser-tabs .space-action svg { width: 13px; height: 13px; }
@@ -139,7 +151,7 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
 .recent-tabs span { display: block; min-width: 0; }
 .recent-tabs bdi { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .recent-tabs small { font-size: 12px; display: block; font-weight: 400; color: var(--mm-ink-secondary); margin-top: 2px; }
-.space-tab-list bdi svg { display: inline-block; margin-inline-end: 8px; vertical-align: text-bottom; }
+.space-tab-list button > svg { flex: none; }
 .workspace .browser-profile .space-action:has(span) {
   gap: 6px; width: auto; max-width: 120px; padding-inline: 9px; font-size: 13px; background: var(--mm-surface-2);
 }
@@ -380,10 +392,41 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
 .space-tab-list li { display: flex; align-items: center; border-radius: 10px; padding-inline-end: 4px; }
 .workspace .space-tab-list li[data-selected=true] button { color: inherit; }
 .workspace .space-tab-list li[data-selected=true] small { color: inherit; opacity: .72; }
-.workspace .space-tab-list li:hover { background: var(--mm-surface-2); }
-.workspace .space-tab-list li[data-selected=true] button:hover:enabled { background: color-mix(in srgb, currentColor 6%, transparent); }
+.workspace .space-tab-list li button:first-child:hover:enabled { background: transparent; }
+@media (hover: hover) {
+  .workspace .space-tab-list li[data-selected=false]:hover { background: var(--mm-surface-2); }
+}
 .workspace .space-tab-list button { background: transparent; border-radius: 9px; padding: 0; }
-.workspace .space-tab-list button:first-child { display: block; min-width: 0; flex: 1; text-align: start; padding: var(--menu-padding); font-size: 14px; }
+.workspace .space-tab-list button:first-child {
+  display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; text-align: start;
+  min-height: 48px; padding: 9px 10px; font-size: 14px;
+}
+.workspace .space-tab-list button:not(:first-child) {
+  display: grid; place-items: center; width: 36px; height: 36px; min-height: 0; color: var(--mm-ink-secondary);
+}
+.workspace .space-tab-list button:not(:first-child):is(:hover, [aria-expanded=true]) {
+  background: color-mix(in srgb, currentColor 9%, transparent); color: var(--mm-ink);
+}
+.workspace .tab-actions button.anchored-popover-item {
+  display: flex; justify-content: flex-start; gap: 12px; width: 100%; height: auto; min-height: 36px;
+  padding: 8px 10px; font-size: 14px; line-height: 20px; border-radius: var(--control-radius);
+  white-space: normal; overflow-wrap: anywhere; background: transparent;
+}
+.workspace .tab-actions button svg { flex: none; }
+.workspace .tab-actions .anchored-popover-head { padding-inline: calc(var(--menu-padding) + 10px); }
+.workspace .space-tab-list button:first-child > svg { color: var(--mm-ink-secondary); }
+.workspace .space-tab-list li[data-selected=true] button:first-child { font-weight: 600; }
+.workspace .space-tab-list .tab-loading { margin: 0; }
+.workspace .tab-actions hr { flex: none; height: 1px; border: 0; margin: 5px 10px; background: var(--mm-hairline); }
+.workspace .tab-actions button.anchored-popover-item:hover:enabled { background: var(--mm-surface-3); }
+.workspace .tab-actions button.anchored-popover-item:focus-visible,
+.workspace .space-tab-list button.tab-more:focus-visible {
+  background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); box-shadow: none;
+}
+@media (max-width: 639px), (pointer: coarse) {
+  .workspace .tab-actions button.anchored-popover-item { min-height: 44px; }
+  .workspace .space-tab-list button:not(:first-child) { width: 44px; height: 44px; }
+}
 .space-tab-list bdi { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .space-tab-list small { display: block; margin-top: 3px; font-weight: 400; color: var(--mm-ink-secondary); }
 .workspace :is(.space-grid, .space-tab-list, .browser-tab-bar, .space-bar, .space-find) button.space-action:focus-visible:enabled,

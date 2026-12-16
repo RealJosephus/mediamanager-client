@@ -1,4 +1,7 @@
 {
+  "duplicateTab": "複製標籤頁",
+  "moveTabEarlier": "將標籤頁前移",
+  "moveTabLater": "將標籤頁後移",
   "undo": "復原",
   "historyRemoved": "已從瀏覽紀錄中移除",
   "removeHistory": "從瀏覽紀錄中移除",

@@ -22,7 +22,9 @@ export function controls(state, ui) {
     const url = new URL(item.url);
     return url.host + (url.pathname === '/' ? '' : url.pathname);
   };
-  const tabState = item => item.crashed ? tr('unresponsive') : item.sleeping ? tr('sleeping') : item.loading ? tr('loading') : undefined;
+  // Only the foreground view is polled. A background load flag may be stale.
+  const isLoading = item => item.tabId === activeTabId && item.loading;
+  const tabState = item => item.crashed ? tr('unresponsive') : item.sleeping ? tr('sleeping') : isLoading(item) ? tr('loading') : undefined;
   const profile = profiles.find(item => item.profileId === activeProfileId);
   const panel = ui.panel || (!tab ? 'new' : undefined);
   const blank = !tab && activeTabId !== ui.settingsId || panel === 'new';
@@ -137,11 +139,12 @@ export function controls(state, ui) {
       { label: tr('settings'), actions: ui.privateWindow ? [settings] : [profileAction, settings] },
     ],
     tabs: tabs.map(item => ({ tabId: item.tabId, label: tabLabel(item), depth: 0, statusLabel: tabState(item),
-      status: item.crashed ? 'crashed' : item.sleeping ? 'sleeping' : item.loading ? 'loading' : item.tabId === activeTabId ? 'active' : 'ready',
+      status: item.crashed ? 'crashed' : item.sleeping ? 'sleeping' : isLoading(item) ? 'loading' : item.tabId === activeTabId ? 'active' : 'ready',
       select: button('select', item.crashed ? tr('restore') : tr('view'), { tabId: item.tabId }, { pressed: item.tabId === activeTabId }),
       close: button('close', tr('closeTab'), { tabId: item.tabId }, { icon: 'close', disabled: !profile.ephemeral && !tab && !ui.settingsId && tabs.length === 1 }) })),
     find, bookmark, siteActions, scriptMenu, profile: ui.privateWindow ? undefined : profile.builtInDefault ? profileAction : { ...profileAction, label: profileName(profile) },
     newTab, reopenTab, recentlyClosed, back: backAction, startPage,
+    tabMenu: { duplicate: tr('duplicateTab'), earlier: tr('moveTabEarlier'), later: tr('moveTabLater') },
     linkMenu: { background: tr('openBackground'), copy: tr('copyAddress'), edit: tr('editBookmark'),
       bookmark: tr('bookmark'), remove: tr('remove'), removeHistory: tr('removeHistory'), delete: tr('delete') },
     historyUndo: ui.undoToken ? { message: tr('historyRemoved'), action: button('undoVisits', tr('undo'), { token: ui.undoToken }) } : undefined,

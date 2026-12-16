@@ -1,4 +1,7 @@
 {
+  "duplicateTab": "탭 복제",
+  "moveTabEarlier": "탭을 앞으로 이동",
+  "moveTabLater": "탭을 뒤로 이동",
   "undo": "실행 취소",
   "historyRemoved": "방문 기록에서 삭제했습니다",
   "removeHistory": "방문 기록에서 삭제",

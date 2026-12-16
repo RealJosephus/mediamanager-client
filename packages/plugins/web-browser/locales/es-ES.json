@@ -1,4 +1,7 @@
 {
+  "duplicateTab": "Duplicar pestaña",
+  "moveTabEarlier": "Mover pestaña hacia el inicio",
+  "moveTabLater": "Mover pestaña hacia el final",
   "undo": "Deshacer",
   "historyRemoved": "Se ha eliminado del historial",
   "removeHistory": "Eliminar del historial",

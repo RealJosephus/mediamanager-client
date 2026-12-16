@@ -1,4 +1,7 @@
 {
+  "duplicateTab": "Duplicate tab",
+  "moveTabEarlier": "Move tab earlier",
+  "moveTabLater": "Move tab later",
   "undo": "Undo",
   "historyRemoved": "Removed from history",
   "removeHistory": "Remove from history",

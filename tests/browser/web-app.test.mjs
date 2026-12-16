@@ -3327,6 +3327,17 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await engine('Bing').waitFor();
   await address.fill('unfinished search');
   await address.evaluate(input => input.setSelectionRange(2, 8));
+  const firstTab = page.getByRole('tab', { name: 'The current page' });
+  const blankTab = page.getByRole('tab', { name: 'New tab' });
+  await firstTab.click({ button: 'right' });
+  await page.locator('.tab-actions').getByRole('button', { name: 'Move tab later' }).click();
+  const stripOrder = () => page.getByRole('tab').allInnerTexts();
+  await page.locator('.browser-tabs > [data-selected=true]:first-child').waitFor();
+  assert.deepEqual(await stripOrder(), ['New tab', 'The current page']);
+  await firstTab.dragTo(blankTab);
+  await page.locator('.browser-tabs > [data-selected=true]:last-child').waitFor();
+  assert.deepEqual(await stripOrder(), ['The current page', 'New tab']);
+  assert.equal(await address.inputValue(), 'unfinished search');
   const switcherButton = await button('Tabs (2)').boundingBox();
   await button('Tabs (2)').click();
   const switcher = page.getByRole('dialog', { name: 'Open tabs' });

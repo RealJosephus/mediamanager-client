@@ -1,4 +1,7 @@
 {
+  "duplicateTab": "複製分頁",
+  "moveTabEarlier": "將分頁前移",
+  "moveTabLater": "將分頁後移",
   "undo": "還原",
   "historyRemoved": "已從瀏覽記錄移除",
   "removeHistory": "從瀏覽記錄移除",

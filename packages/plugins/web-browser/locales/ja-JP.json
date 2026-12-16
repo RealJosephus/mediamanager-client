@@ -1,4 +1,7 @@
 {
+  "duplicateTab": "タブを複製",
+  "moveTabEarlier": "タブを前に移動",
+  "moveTabLater": "タブを後ろに移動",
   "undo": "元に戻す",
   "historyRemoved": "履歴から削除しました",
   "removeHistory": "履歴から削除",

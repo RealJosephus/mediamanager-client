@@ -1,4 +1,7 @@
 {
+  "duplicateTab": "复制标签页",
+  "moveTabEarlier": "前移标签页",
+  "moveTabLater": "后移标签页",
   "undo": "撤销",
   "historyRemoved": "已从历史记录中删除",
   "removeHistory": "从历史记录中删除",

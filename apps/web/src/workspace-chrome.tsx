@@ -8,6 +8,7 @@ import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { ChoiceMenu, observeScrollEdges } from './selection-controls';
 import { BrowserSettings } from './browser-settings';
+import { BrowserTabs } from './browser-tabs';
 import { HistoryUndo, linkActions, RecordMenu } from './browser-records';
 import { PageScreenshot } from './page-screenshot';
 import { useWindowCaption } from './window-caption';
@@ -404,7 +405,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const windowed = useWindowCaption() && chrome.mode === 'browser';
   const desktop = available >= 1024 || windowed, mobile = !windowed && available < 640;
   const tabs = desktop && chrome.tabs;
-  const tabList = useRef<HTMLDivElement>(null), more = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   const tabMenu = useRef<HTMLButtonElement>(null), profileMenu = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null), [inline, setInline] = useState(false);
   const swipe = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -470,22 +471,6 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     switchingScripts.current = undefined;
   }, [snapshot.activeTabId, snapshot.activeProfileId]);
   useLayoutEffect(() => {
-    const list = tabList.current;
-    if (!list) return;
-    const reveal = () => list.querySelector('[data-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    const resize = new ResizeObserver(reveal);
-    resize.observe(list);
-    const wheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY || list.scrollWidth <= list.clientWidth) return;
-      event.preventDefault();
-      const step = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? list.clientWidth : 1;
-      list.scrollLeft += event.deltaY * step * (getComputedStyle(list).direction === 'rtl' ? -1 : 1);
-    };
-    list.addEventListener('wheel', wheel, { passive: false });
-    reveal();
-    return () => { resize.disconnect(); list.removeEventListener('wheel', wheel); };
-  }, [snapshot.activeTabId, desktop, chrome.tabs?.length]);
-  useLayoutEffect(() => {
     const node = bar.current!;
     const observer = new ResizeObserver(() => setAvailable(node.clientWidth));
     observer.observe(node);
@@ -536,11 +521,6 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const secondary = desktop && available >= 640;
   const switchingTabs = chrome.activeSheet === 'tabs' && chrome.tabs;
   const settingsAction = chrome.overflowSections.flatMap(group => group.actions).find(item => item.id === 'settings');
-  useLayoutEffect(() => {
-    if (switchingTabs) {
-      document.querySelector('.space-tab-list [aria-current=true]')?.scrollIntoView({ block: 'nearest' });
-    }
-  }, [chrome.activeSheet, snapshot.activeTabId]);
   const anchor = switchingTabs && tabButton ? tabMenu :
     chrome.activeSheet === 'bookmark-editor' && secondary ? bookmarkTrigger :
     chrome.activeSheet === 'profiles' && tabs && secondary && chrome.profile ? profileMenu :
@@ -653,43 +633,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     </Modal>}
     {tabs && <div className="browser-tab-bar">
       {openHome}
-      <div className="browser-tabs" role="tablist" aria-label={localText('workspace:openTabs')} ref={tabList}>
-        {tabs.map((item, index) => <div key={item.tabId} data-state={item.status} data-selected={item.tabId === snapshot.activeTabId}
-          onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
-          onAuxClick={event => { if (event.button === 1) { event.preventDefault(); if (!item.close.disabled) void action(item.close); } }}>
-          <button title={[item.label, item.statusLabel].filter(Boolean).join(' · ')} role="tab" aria-description={item.statusLabel}
-            aria-selected={item.tabId === snapshot.activeTabId} tabIndex={item.tabId === snapshot.activeTabId ? 0 : -1}
-            onKeyDown={event => {
-              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
-              if (event.key === 'Delete' && !item.close.disabled) {
-                event.preventDefault();
-                if (!event.repeat) void Promise.resolve(action(item.close)).then(() =>
-                  requestAnimationFrame(() => tabList.current?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus()));
-                return;
-              }
-              const forward = getComputedStyle(event.currentTarget).direction === 'rtl' ? -1 : 1;
-              const offset = event.key === 'ArrowRight' ? forward : event.key === 'ArrowLeft' ? -forward : 0;
-              const at = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + offset + tabs.length) % tabs.length;
-              if (!offset && event.key !== 'Home' && event.key !== 'End') return;
-              event.preventDefault();
-              const next = tabList.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[at];
-              next?.focus();
-              void Promise.resolve(action(tabs[at]!.select)).then(() => requestAnimationFrame(() => {
-                // Waking a discarded view gives it a new native ID and replaces the tab button.
-                if (!next?.isConnected && document.activeElement === document.body) {
-                  tabList.current?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus();
-                }
-              }));
-            }} onClick={() => void action(item.select)}>
-            {item.tabId === prefs?.settingsId ? <Icon name="settings" size={16} /> :
-              item.status === 'sleeping' ? <Icon name="moon" size={15} /> :
-              item.status === 'crashed' ? <Icon name="warning" size={15} /> :
-              item.status === 'loading' ? <span className="tab-loading" aria-hidden="true" /> : null}
-            <bdi>{item.label}</bdi>
-          </button>
-          {!item.close.disabled && <Action item={item.close} label={item.close.label + ' ' + item.label} run={action} />}
-        </div>)}
-      </div>
+      <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} />
       {chrome.newTab && <Action item={chrome.newTab} run={action} />}
       <div className="browser-tab-end">
       {tabButton && <Action item={tabButton} trigger={tabMenu} expanded={!!switchingTabs} run={action} />}
@@ -849,17 +793,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         <div className="space-grid">
           {chrome.newTab && <Action item={chrome.newTab} run={action} text />}
         </div>
-        <ul className="space-tab-list">{switchingTabs.map(item => {
-          const current = item.tabId === snapshot.activeTabId;
-          const detail = ui.panel?.rows.find(row => row.key === item.tabId)?.detail;
-          return <li key={item.tabId} data-selected={current}>
-            <button type="button" aria-current={current || undefined} disabled={item.select.disabled}
-              onClick={() => void action(item.select)} title={item.select.label + ' ' + item.label}>
-              <bdi>{item.tabId === prefs?.settingsId && <Icon name="settings" size={15} />}{item.label}</bdi>{detail && <small><bdi>{detail}</bdi></small>}
-            </button>
-            {!item.close.disabled && <Action item={item.close} label={item.close.label + ' ' + item.label} run={action} />}
-          </li>;
-        })}</ul>
+        <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} vertical />
       </> : panelBody}
     </Sheet>}
   </>;

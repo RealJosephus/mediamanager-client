@@ -1,4 +1,7 @@
 {
+  "duplicateTab": "Tab duplizieren",
+  "moveTabEarlier": "Tab nach vorne verschieben",
+  "moveTabLater": "Tab nach hinten verschieben",
   "undo": "Rückgängig",
   "historyRemoved": "Aus dem Verlauf entfernt",
   "removeHistory": "Aus dem Verlauf entfernen",

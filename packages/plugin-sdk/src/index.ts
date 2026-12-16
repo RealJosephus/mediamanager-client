@@ -1331,6 +1331,7 @@ export interface WorkspaceChrome {
   tabs?: readonly { tabId: string; label: string; depth: number; status: 'active' | 'loading' | 'sleeping' | 'crashed' | 'ready';
     statusLabel?: string; select: WorkspaceAction; close: WorkspaceAction }[];
   newTab?: WorkspaceAction;
+  tabMenu?: { duplicate: string; earlier: string; later: string };
   reopenTab?: WorkspaceAction;
   recentlyClosed?: {
     title: string; restoreAll?: WorkspaceAction;

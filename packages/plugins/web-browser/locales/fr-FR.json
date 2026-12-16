@@ -1,4 +1,7 @@
 {
+  "duplicateTab": "Dupliquer l’onglet",
+  "moveTabEarlier": "Déplacer l’onglet vers le début",
+  "moveTabLater": "Déplacer l’onglet vers la fin",
   "undo": "Annuler",
   "historyRemoved": "Suppression de l’historique effectuée",
   "removeHistory": "Supprimer de l’historique",
