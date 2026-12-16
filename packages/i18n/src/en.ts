@@ -51,6 +51,7 @@ export const messageFields = {
   'reader:spread': ["end", "start", "total"],
   'reader:of': ["page", "total"],
   'library:born': ["date"],
+  'library:disableDiscoveryTitle': ['name'],
   'library:versionUnknown': ["name"],
   'library:endsAt': ["time"],
   'library:remaining': ["time"],
