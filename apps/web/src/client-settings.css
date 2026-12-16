@@ -518,7 +518,7 @@ dialog.modal.mm-connect-wizard[open] { display: flex; flex-direction: column; }
 .connection-form input[aria-invalid=true] { border-color: var(--mm-status-err-fg); }
 .connection-form input[aria-invalid=true]:focus { border-color: var(--mm-status-err-fg); box-shadow: 0 0 0 1px var(--mm-status-err-fg); }
 .login-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; min-width: 0; }
-.login-field input { width: 100%; }
+.login-field input { width: 100%; min-width: 0; min-height: 44px; padding: .5rem .75rem; border-width: 1px; border-style: solid; }
 .login-secret { position: relative; display: grid; min-width: 0; }
 .login-secret input { padding-inline-end: 48px; }
 .login-secret button { position: absolute; inset-inline-end: 0; bottom: 0; }

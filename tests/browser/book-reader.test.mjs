@@ -299,9 +299,22 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     await page.getByRole('button', { name: 'Open PDF', exact: true }).click();
   }
   await open('Protected PDF');
-  await page.getByLabel('PDF password', { exact: true }).fill('incorrect');
+  const password = page.getByLabel('PDF password', { exact: true });
+  await password.fill('incorrect');
+  await page.getByRole('button', { name: 'Show password', exact: true }).click();
+  assert.equal(await password.getAttribute('type'), 'text');
   await page.getByRole('button', { name: 'Open PDF', exact: true }).click();
-  assert.equal(await page.getByLabel(/^Incorrect password/).inputValue(), '');
+  const warning = page.locator('.reader-password [role=alert]');
+  await warning.filter({ hasText: /^Incorrect password/ }).waitFor();
+  assert.equal(await password.inputValue(), '');
+  assert.equal(await password.getAttribute('type'), 'password');
+  assert.equal(await password.getAttribute('aria-describedby'), await warning.getAttribute('id'));
+  assert.ok(await password.evaluate(input => {
+    const box = input.getBoundingClientRect();
+    return box.height >= 44 && box.top > input.labels[0].getBoundingClientRect().bottom;
+  }));
+  await password.fill('retry');
+  assert.equal(await warning.count(), 0);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await open('Protected PDF');
   await unlock();

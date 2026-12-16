@@ -11,6 +11,7 @@ import type { ReaderBook } from './book-reader-io';
 import Contents from './reader-contents';
 import { Modal } from './modal';
 import { Icon } from './icon';
+import { CredentialField } from './credential-field';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type RefObject } from 'react';
 import type { openLibrarySource } from './library-source';
 import type { ComicReader } from './comic-reader';
@@ -391,11 +392,14 @@ export default function BookReader({ book, source, release, back }: {
         <progress value={phase.done} max={phase.total} aria-label={t('reader:progress', { percent: Math.round(100 * phase.done / phase.total) })} />}</div>}
     {error && <p className="error" role="alert">{t(error)}</p>}
     {prompt && <Modal title={t('reader:password')} alert className="reader-password" onCancel={() => void exit()}>
-      <form onSubmit={passwordForm}>
-        <label>{t(prompt.wrong ? 'library:readerWrongPassword' : 'library:readerPassword')}
-          <input name="password" type="password" autoComplete="off" autoFocus required aria-invalid={prompt.wrong} /></label>
-        <button className="primary">{t('library:readerUnlock')}</button>
-        <button className="secondary" type="button" onClick={() => void exit()}>{t('common:cancel')}</button>
+      <form className="connection-form" onSubmit={passwordForm}>
+        <CredentialField kind="password" name="password" label={t('library:readerPassword')} autoComplete="off" autoFocus required
+          issue={prompt.wrong ? t('library:readerWrongPassword') : undefined}
+          onChange={() => { if (prompt.wrong) setPrompt({ ...prompt, wrong: false }); }} />
+        <div className="login-actions">
+          <button type="submit" className="primary">{t('library:readerUnlock')}</button>
+          <button className="secondary" type="button" onClick={() => void exit()}>{t('common:cancel')}</button>
+        </div>
       </form>
     </Modal>}
     {progress.confirm && <Modal title={t('reader:unsaved')} alert onCancel={() => { if (!exiting) progress.stay(); }}>

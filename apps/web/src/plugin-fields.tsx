@@ -1,9 +1,10 @@
 import { message as localText } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { createContext, useContext, useEffect, useId, useState } from 'react';
+import { createContext, useContext } from 'react';
 import { SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
 import { Icon } from './icon';
+import { CredentialField } from './credential-field';
 import { Modal } from './modal';
 import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 
@@ -94,32 +95,19 @@ const LoginIssue = createContext<{ id: string; message: string } | undefined>(un
 const loginControls: FieldControls = {
   ...controls,
   Input(props) {
-    const t = useMessages(), id = useId(), [visible, reveal] = useState(false), issue = useContext(LoginIssue);
-    useEffect(() => { if (props.disabled) reveal(false); }, [props.disabled]);
+    const issue = useContext(LoginIssue);
     const { field } = props;
     if (!field || field.autocomplete !== 'username' && field.kind !== 'secret') return <controls.Input {...props} />;
     const username = field.autocomplete === 'username', password = field.autocomplete === 'current-password';
-    const invalid = issue?.id === field.id;
-    const action = t(visible ? 'library:hidePassword' : 'library:showPassword');
-    return <div className="login-field">
-      <label htmlFor={id}>{props.label}</label>
-      <div className={password ? 'login-secret' : undefined}>
-        <input id={id} type={username || password && visible && !props.disabled ? 'text' : 'password'} required={field.required}
-          autoComplete={field.autocomplete ?? 'off'} autoCapitalize="none" spellCheck={false} disabled={props.disabled}
-          enterKeyHint={username ? 'next' : 'go'} aria-invalid={invalid || undefined} aria-describedby={invalid ? id + '-error' : undefined}
-          value={props.value} onChange={event => props.change(event.currentTarget.value)}
-          onKeyDown={event => {
-            if (!username || !props.value.trim() || event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            const next = event.currentTarget.form?.querySelector<HTMLInputElement>('input[autocomplete=current-password]:enabled');
-            if (next) { event.preventDefault(); next.focus(); }
-          }} />
-        {password && <button type="button" disabled={props.disabled} title={action} aria-controls={id}
-          onMouseDown={event => event.preventDefault()} onClick={() => reveal(!visible)}>
-          <Icon name={visible ? 'eye-off' : 'eye'} size={18} /><span className="sr-only">{action}</span>
-        </button>}
-      </div>
-      {invalid && <span className="server-address-error" role="alert" id={id + '-error'}><Icon name="warning" size={14} />{issue.message}</span>}
-    </div>;
+    return <CredentialField label={props.label} kind={username ? 'username' : password ? 'password' : 'secret'}
+      issue={issue?.id === field.id ? issue.message : undefined} required={field.required}
+      autoComplete={field.autocomplete ?? 'off'} disabled={props.disabled}
+      value={props.value} onChange={event => props.change(event.currentTarget.value)}
+      onKeyDown={event => {
+        if (!username || !props.value.trim() || event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        const next = event.currentTarget.form?.querySelector<HTMLInputElement>('input[autocomplete=current-password]:enabled');
+        if (next) { event.preventDefault(); next.focus(); }
+      }} />;
   },
 };
 
