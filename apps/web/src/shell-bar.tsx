@@ -381,7 +381,7 @@ function LocalFileButton() {
   const shell = useShellActions(), t = useMessages();
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const file = <button type="button" className="secondary" onClick={shell.onChooseFiles}>
+  const file = <button type="button" className="secondary" data-reader-entry="files" onClick={shell.onChooseFiles}>
     <Icon name="file" size={16} />{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}
   </button>;
   if (!shell.isNative) return file;
@@ -394,7 +394,7 @@ function LocalFileButton() {
   const label = t('home:localFilterHint');
   return <div className="mm-local-file-group">
     {file}
-    <button type="button" className="secondary" ref={trigger} title={label} aria-label={label}
+    <button type="button" className="secondary" ref={trigger} data-reader-entry="formats" title={label} aria-label={label}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
       <Icon name="down" size={16} />
     </button>
@@ -607,7 +607,7 @@ export function StartHubView({
               )}
               {shell.onChooseFiles && <LocalFileButton />}
               {shell.onOpenFolder && (
-                <button type="button" className="secondary" onClick={shell.onOpenFolder}>
+                <button type="button" className="secondary" data-reader-entry="folder" onClick={shell.onOpenFolder}>
                   <Icon name="folder" size={16} />{t('player:openFolder')}
                 </button>
               )}

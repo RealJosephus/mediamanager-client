@@ -321,7 +321,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         <bdi dir="ltr">{id}</bdi><Icon name="forward" size={18} />
       </button>)}
       {localItems.length > 0 && <section><h2>{t('catalog:localFiles')}</h2><div className="local-search-results">{localItems.map(item =>
-        <button key={item.key} className="secondary" onClick={item.open}><Icon name={localIcons[item.group]} /><bdi>{item.title}</bdi></button>)}</div></section>}
+        <button key={item.key} className="secondary" data-reader-entry={item.group === 'books' ? item.key : undefined}
+          onClick={item.open}><Icon name={localIcons[item.group]} /><bdi>{item.title}</bdi></button>)}</div></section>}
       {stored?.key === offlineKey && stored.failed.length > 0 && <p role="alert">{t('library:downloadError')} <button onClick={() => retryLocal(n => n + 1)}>{t('common:retry')}</button></p>}
       {!term && pages.entries.length > 0 && <div className="library-nav">
         <h2>{t(hasHistory ? 'catalog:recentSearch' : 'catalog:suggestions')}</h2>

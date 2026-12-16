@@ -73,7 +73,7 @@ export function LocalShelves({ items }: { items: readonly LocalSearchItem[] }) {
           const name = item.file?.name ?? item.title;
           const folder = item.title.slice(0, Math.max(0, item.title.lastIndexOf('/')));
           return <div key={item.key} className="media-card">
-            <button type="button" className="card-link" title={item.title} onClick={item.open}>
+            <button type="button" className="card-link" title={item.title} data-reader-entry={group === 'books' ? item.key : undefined} onClick={item.open}>
               <span className="card-art">
                 <Icon name={icon} size={32} />
                 {item.file && (group === 'photos' || group === 'videos') &&

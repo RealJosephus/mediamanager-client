@@ -513,7 +513,7 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 }
 .book-reader.expanded { position: fixed; inset: 0; z-index: 20; background: var(--paper); isolation: isolate; overflow: hidden; }
 .book-reader.expanded .reader-surface { height: 100%; min-height: 0; }
-.book-reader.expanded > :is(.library-heading, .reader-controls, .error) {
+.book-reader.expanded > :is(.library-heading, .reader-controls) {
   position: absolute; z-index: 1; inset-inline: 0; margin: 0; background: var(--mm-canvas); color: var(--mm-ink);
   padding: .65rem max(12px, var(--safe-right)) .65rem max(12px, var(--safe-left));
 }
@@ -521,7 +521,15 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
   padding-block: calc(4px + var(--safe-top)) 4px; border-block-end: 1px solid var(--mm-hairline); }
 .book-reader.expanded .library-heading h1 { font-size: 16px; }
 .book-reader.expanded .reader-controls { bottom: 0; padding-block: 4px max(4px, var(--safe-bottom)); max-height: 46%; overflow: auto; border-block-start: 1px solid var(--mm-hairline); }
-.book-reader.expanded .error { top: 42%; color: var(--mm-status-err-fg); }
+.reader-failure { display: flex; overflow: auto; overscroll-behavior: contain; background: var(--paper); }
+.reader-failure .mm-empty-state[role] { margin: auto; padding-block: 16px; }
+.book-reader.expanded .reader-failure {
+  position: absolute; inset: calc(var(--mm-bar-reader, 52px) + var(--safe-top)) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+.book-reader.expanded:has(.reader-controls) .reader-failure { bottom: calc(var(--mm-bar-reader, 52px) + var(--safe-bottom)); }
+.book-reader:not(.expanded):has(.reader-failure) { display: grid; grid-template-columns: minmax(0, 1fr); }
+.book-reader:not(.expanded):has(.reader-failure) > :is(.reader-failure, .reader-surface) { grid-area: 2 / 1; }
+.book-reader:has(.reader-failure) .reader-surface { visibility: hidden; }
 .book-reader.expanded:is([data-theme=light], [data-theme=sepia]) { color-scheme: light; }
 .book-reader.expanded .secondary { color: var(--mm-ink); background: var(--mm-surface-1); border: 1px solid var(--mm-hairline); }
 .book-reader.expanded .secondary:is(:hover, [aria-pressed=true]) { color: var(--mm-canvas); background: var(--mm-ink); }
@@ -586,6 +594,9 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 
 .local-reader { position: fixed; inset: 0; z-index: 20; overflow: auto; background: var(--mm-canvas); color: var(--mm-ink); }
 .local-reader:not(:has(.expanded)) { padding: max(20px, env(safe-area-inset-top)) 5vw; }
+.local-reader:has(> .mm-empty-state) { display: flex; }
+.local-reader > .mm-empty-state[role] { margin: auto; }
+:is(.local-reader, .reader-failure) .mm-empty-state button { min-height: 44px; min-width: 88px; }
 .book-files { display: flex; flex-wrap: wrap; gap: 12px; }
 .book-files h2 { flex-basis: 100%; }
 .book-files button { max-width: 100%; overflow-wrap: anywhere; }

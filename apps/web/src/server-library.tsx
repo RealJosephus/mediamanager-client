@@ -96,6 +96,7 @@ async function refreshVisiblePages<T>(
 interface ServerLibraryProps {
   localItems?: readonly import('./search-sources').LocalSearchItem[];
   foreground?: boolean;
+  retainForReader?: boolean;
   connectOnEntry?: boolean;
   openStartHub?: number;
   quickStart?: ReactNode;
@@ -111,7 +112,7 @@ export function ServerLibrary(props: ServerLibraryProps = {}) {
 }
 
 function LibrarySession({ openSource = openLibrarySource, playback, quickStart, files, localItems, connectOnEntry,
-  openStartHub, foreground = true, suspend }: ServerLibraryProps & { suspend(): void }) {
+  openStartHub, foreground = true, retainForReader, suspend }: ServerLibraryProps & { suspend(): void }) {
   const t = useMessages();
   const source = useRef<Source | null>(null);
   const localePrefs = useLocalePreferences(source.current);
@@ -224,7 +225,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   const enabledPlugins = plugins.filter(plugin => plugin.enabled && !plugin.directDiscovery);
   const connected = slots.length > 0;
-  const keepLibrary = foreground || connected || standaloneSearch || !!shell.workspaceMenu;
+  // Keep the hub and its controls mounted under a local book, including before sign-in.
+  const keepLibrary = foreground || retainForReader || connected || standaloneSearch || !!shell.workspaceMenu;
   const canSearchHere = !connected && !showForm && !busy &&
     (!!localItems?.length || !!shell.workspaces?.some(item => item.enabled && item.manifest.mediaLinks?.length));
   useEffect(() => {

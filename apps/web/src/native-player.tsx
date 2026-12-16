@@ -364,7 +364,8 @@ export function NativePlayerApp() {
       />
       <FileActions library stream={() => setStreamModalOpen(true)} toggle={() => setLibraryOpen(false)} />
     </header>
-    <ServerLibrary foreground={libraryActive} connectOnEntry={connectOnEntry} openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
+    <ServerLibrary foreground={libraryActive} retainForReader={libraryOpen && !workspace && !!reading}
+      connectOnEntry={connectOnEntry} openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
       localItems={photos.items.length ? photos.items : undefined}
       quickStart={<section><Icon name="folder" size={40} /><h2>{t('home:quick')}</h2>
         <button className="primary" disabled={switching} onClick={() => void chooseNativeFile()}>{t('player:openFile')}</button>

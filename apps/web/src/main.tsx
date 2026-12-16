@@ -364,7 +364,8 @@ function PlayerApp() {
         <button className="secondary" aria-label={t('common:close')} onClick={() => explain([])}><Icon name="close" /></button>
       </section>}
       {reading && <LocalReader file={reading} back={() => setReading(undefined)} />}
-      <ServerLibrary foreground={libraryOpen && !reading} connectOnEntry={connectOnEntry} openStartHub={startHubNonce} files={() => setLibraryOpen(false)}
+      <ServerLibrary foreground={libraryOpen && !reading} retainForReader={libraryOpen && !!reading}
+        connectOnEntry={connectOnEntry} openStartHub={startHubNonce} files={() => setLibraryOpen(false)}
         localItems={[...titles.map(({ file }, i) => ({ key: 'media-' + i, file, title: file.webkitRelativePath || file.name,
             group: localAudio(file) ? 'songs' as const : 'videos' as const, open: () => { select(i); setLibraryOpen(false); } })),
           ...books.map((book, i) => ({ key: 'book-' + i, file: book, title: book.webkitRelativePath || book.name,
@@ -380,15 +381,15 @@ function PlayerApp() {
       </section>}
       {!libraryOpen && !reading && books.length > 0 && <section aria-label={t('reader:collection')} className="book-files">
         <h2>{t('reader:collection')}</h2>
-        {books.map((item, index) => <button key={index} className="secondary"
+        {books.map((item, index) => <button key={index} className="secondary" data-reader-entry={'book-' + index}
           onClick={() => { void stop(); setReading(item); }}><Icon name="book-open" /><bdi>{item.name}</bdi></button>)}
       </section>}
       {!libraryOpen && !reading && !file && !networkStream && <section className="empty">
         <div className="empty-symbol"><Icon name="film" /></div>
         <h1>{t('player:localPlayback')}</h1>
         <div className="mm-start-actions mm-local-hub-actions">
-          <button className="primary" onClick={() => picker.current?.click()}><Icon name="file" size={16} />{t('player:chooseFiles')}</button>
-          <button className="secondary" onClick={() => folder.current?.click()}><Icon name="folder" size={16} />{t('player:openFolder')}</button>
+          <button className="primary" data-reader-entry="files" onClick={() => picker.current?.click()}><Icon name="file" size={16} />{t('player:chooseFiles')}</button>
+          <button className="secondary" data-reader-entry="folder" onClick={() => folder.current?.click()}><Icon name="folder" size={16} />{t('player:openFolder')}</button>
           <button className="secondary" onClick={() => setStreamModalOpen(true)}><Icon name="link" size={16} />{t('home:openNetworkUrl')}</button>
         </div>
         {error && <p role="alert" className="error">{error}</p>}

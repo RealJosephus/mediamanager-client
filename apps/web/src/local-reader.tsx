@@ -5,6 +5,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { Icon } from './icon';
+import { EmptyState } from './empty-state';
 import { openPluginWorker } from './library-source';
 import type { LibraryHost } from './library-host-port';
 import type { BookBytes } from './book-reader-io';
@@ -31,7 +32,7 @@ export function BookPicker({ select, disabled }: { select(file: File): void; dis
         event.target.value = '';
         if (file) select(file);
       }} />
-    <button className="secondary" disabled={disabled} onClick={() => input.current?.click()} aria-label={t('reader:open')}>
+    <button className="secondary" data-reader-entry="picker" disabled={disabled} onClick={() => input.current?.click()} aria-label={t('reader:open')}>
       <Icon name="book-open" /><span>{t('reader:open')}</span></button>
   </>;
 }
@@ -81,6 +82,8 @@ async function prepare(file: File | DownloadBook, host: LibraryHost | undefined,
 
 export function LocalReader({ file, host, back }: { file: File | DownloadBook; host?: LibraryHost; back(): void }) {
   const t = useMessages(), release = useRef<(() => Promise<boolean>) | null>(null);
+  // Some entry points (including the local stage) remount after reading.
+  const [entry] = useState(() => document.activeElement?.getAttribute('data-reader-entry'));
   const [session, setSession] = useState<Session>(), [error, setError] = useState(false);
   const [returning, setReturning] = useState(false);
   useEffect(() => {
@@ -96,7 +99,16 @@ export function LocalReader({ file, host, back }: { file: File | DownloadBook; h
   }, [file, host]);
   async function leave() {
     if (returning) return;
-    if (file instanceof File) { back(); return; }
+    if (file instanceof File) {
+      back();
+      if (entry) requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return;
+        const trigger = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-reader-entry]:enabled'))
+          .find(button => button.dataset.readerEntry === entry && button.getClientRects().length && !button.closest('[inert]'));
+        trigger?.focus();
+      });
+      return;
+    }
     setSession(undefined); setReturning(true);
     try { await file.resume(); back(); }
     catch { setReturning(false); setError(true); }
@@ -105,8 +117,9 @@ export function LocalReader({ file, host, back }: { file: File | DownloadBook; h
   const loading = <p role="status">{t('reader:loading')}</p>;
   return <section className="local-reader">
     {session ? <Suspense fallback={loading}><BookReader {...session} release={release} back={() => void leave()} /></Suspense> :
-      error ? <><p role="alert">{t('library:readerError')}</p>
-        <button className="secondary" disabled={returning} onClick={() => void leave()}>
-          {t(file instanceof File ? 'common:close' : 'library:backToDownloads')}</button></> : loading}
+      error ? <EmptyState role="alert" icon="book-open" title={t('library:readerError')} hint={file.name}>
+        <button className="secondary" autoFocus disabled={returning} onClick={() => void leave()}>
+          {t(file instanceof File ? 'common:close' : 'library:backToDownloads')}</button>
+      </EmptyState> : loading}
   </section>;
 }

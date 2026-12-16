@@ -30,7 +30,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   const reads = [], saves = [];
   const server = await createPlayerServer(process.env.MM_WEB_DIST);
   const library = crossOrigin ? createServer() : server;
-  let cancelledSizeReads = 0, offline = false;
+  let cancelledSizeReads = 0, offline = false, fileUnavailable = false;
   const serveApp = server.listeners('request')[0];
   if (!crossOrigin) server.off('request', serveApp);
   library.on('request', async (request, response) => {
@@ -52,6 +52,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     const progressRoute = /^\/media\/UserItems\/([0-9]+)\/UserData$/.exec(path);
     const book = contents.get((fileRoute ?? detailRoute ?? progressRoute)?.[1]);
     if (book && fileRoute && url.searchParams.get('ApiKey') === token) {
+      if (fileUnavailable) return response.writeHead(503).end();
       if (crossOrigin && request.method === 'HEAD') return response.writeHead(405).end();
       const { bytes, format } = book;
       const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
@@ -187,7 +188,15 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   assert.equal(await volume.getAttribute('data-paper'), 'sepia');
   await back();
   for (const title of ['Ranged Comic', 'RAR Comic', 'Solid Archive Comic', 'TAR Comic']) {
+    fileUnavailable = title === 'Ranged Comic' && !crossOrigin;
     await open(title);
+    if (fileUnavailable) {
+      const failure = volume.getByRole('alert');
+      await failure.getByText(title, { exact: true }).waitFor();
+      fileUnavailable = false;
+      await failure.getByRole('button', { name: 'Retry' }).click();
+      await failure.waitFor({ state: 'detached' });
+    }
     await content.getByRole('img', { name: 'Page 1', exact: true }).waitFor();
     if (title !== 'Ranged Comic') await layout('Two pages');
     await checkPair();
@@ -382,4 +391,19 @@ test('local books use the same six decoders and restore a file position after a 
   await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await content.waitFor({ state: 'detached' });
+
+  const choose = page.getByRole('button', { name: 'Choose files', exact: true });
+  const [picker] = await Promise.all([page.waitForEvent('filechooser'), choose.click()]);
+  const name = 'Damaged local book with a missing first chapter.epub';
+  await picker.setFiles({ name, mimeType: 'application/epub+zip', buffer: Buffer.from('invalid') });
+  const failure = page.locator('.local-reader').getByRole('alert');
+  await failure.getByText(name, { exact: true }).waitFor();
+  await failure.locator('button:focus').waitFor();
+  await page.keyboard.press('Enter');
+  await choose.and(page.locator(':focus')).waitFor();
+  const card = page.getByRole('button').filter({ hasText: name });
+  await card.click();
+  await failure.locator('button:focus').waitFor();
+  await page.keyboard.press('Escape');
+  await card.and(page.locator(':focus')).waitFor();
 });

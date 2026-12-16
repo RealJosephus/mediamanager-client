@@ -12,6 +12,7 @@ import Contents from './reader-contents';
 import { Modal } from './modal';
 import { Icon } from './icon';
 import { CredentialField } from './credential-field';
+import { EmptyState } from './empty-state';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type RefObject } from 'react';
 import type { openLibrarySource } from './library-source';
 import type { ComicReader } from './comic-reader';
@@ -69,6 +70,8 @@ export default function BookReader({ book, source, release, back }: {
   const [prompt, setPrompt] = useState<PasswordPrompt>();
   const [reader, setReader] = useState<Reader>();
   const [error, setError] = useState<'library:readerError' | 'reader:limit'>();
+  const [openAttempt, retryOpen] = useState(0), [pageAttempt, retryPage] = useState(0);
+  const recovery = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(true), [contents, setContents] = useState(false);
   const [settings, setSettings] = useState(false);
   const preferences = useRef<HTMLButtonElement>(null), outline = useRef<HTMLButtonElement>(null);
@@ -204,7 +207,7 @@ export default function BookReader({ book, source, release, back }: {
       }
     })();
     return () => { void shutdown().catch(() => undefined); };
-  }, [book, wake, accept]);
+  }, [book, wake, accept, openAttempt]);
 
   useEffect(() => {
     const host = surface.current;
@@ -252,7 +255,7 @@ export default function BookReader({ book, source, release, back }: {
       }
     })();
     return () => { controller.abort(); for (const url of urls) URL.revokeObjectURL(url); };
-  }, [reader, page, width, height, zoom, paired, expanded, theme, t, accept]);
+  }, [reader, page, width, height, zoom, paired, expanded, theme, t, accept, pageAttempt]);
 
   const previous = reader?.mode === 'epub' ? !reader.book.view.renderer.atStart : spread.previous !== undefined;
   const next = reader?.mode === 'epub' ? !reader.book.view.renderer.atEnd : spread.next !== undefined;
@@ -323,6 +326,21 @@ export default function BookReader({ book, source, release, back }: {
   useBackAction('stage', () => !exiting ? exit() : undefined);
   useBackAction('immersive', explicit ? toggle : undefined);
   const closeLabel = t(book.bytes ? 'reader:back' : 'library:backToBooks');
+  const retryable = error !== 'reader:limit' && (reader ? reader.mode !== 'epub' : !book.bytes);
+  useLayoutEffect(() => {
+    if (error && !busy && (document.activeElement === document.body || document.activeElement === surface.current)) {
+      recovery.current?.focus({ preventScroll: true });
+    }
+  }, [error, busy]);
+  useLayoutEffect(() => {
+    if (pageAttempt || openAttempt) surface.current?.focus({ preventScroll: true });
+  }, [pageAttempt, openAttempt]);
+  function retry() {
+    setError(undefined);
+    setBusy(true);
+    if (reader) retryPage(value => value + 1);
+    else retryOpen(value => value + 1);
+  }
   const fullscreenLabel = t(expanded ? 'reader:exitFullscreen' : 'reader:fullscreen');
   const finishLabel = t(progress.finished ? 'library:readerFinished' : 'library:readerMarkFinished');
   return <article ref={stage} className={'book-reader' + (expanded ? ' expanded' : '') + (inactive ? ' inactive' : '')}
@@ -394,7 +412,12 @@ export default function BookReader({ book, source, release, back }: {
     {busy && !prompt && <div className="reader-progress" role="status">{t(`reader:${phase.stage}`)}
       {phase.total && phase.done !== undefined && phase.total >= phase.done &&
         <progress value={phase.done} max={phase.total} aria-label={t('reader:progress', { percent: Math.round(100 * phase.done / phase.total) })} />}</div>}
-    {error && <p className="error" role="alert">{t(error)}</p>}
+    {error && !busy && <div className="reader-failure">
+      <EmptyState role="alert" icon="book-open" title={t(error)} hint={book.title}>
+        <button ref={recovery} type="button" className="secondary" disabled={exiting}
+          onClick={retryable ? retry : () => void exit()}>{t(retryable ? 'common:retry' : 'common:close')}</button>
+      </EmptyState>
+    </div>}
     {prompt && <Modal title={t('reader:password')} alert className="input-prompt reader-password" onCancel={() => void exit()}>
       <form className="connection-form" onSubmit={passwordForm}>
         <CredentialField kind="password" name="password" label={t('library:readerPassword')} autoComplete="off" autoFocus required
