@@ -424,7 +424,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
     ['history', 'downloads', 'profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
   const homeLabel = localText(privateWindow ? 'workspace:closePrivate' : 'workspace:returnHome');
   const home = <button className="space-home" type="button" aria-label={homeLabel}
-    title={homeLabel} onClick={leave}>{privateWindow ? <Icon name="incognito" /> : <FolioSymbol size={20} />}</button>;
+    title={homeLabel} onClick={leave}>{privateWindow ? <Icon name="close" /> : <FolioSymbol size={20} />}</button>;
   const openHome = mobile ? home : <div className="space-home--capsule mm-brand-capsule">
     {home}<span className="mm-brand-capsule-sep" aria-hidden="true" />
     {tabs && tabButton ? <button ref={tabMenu} className="space-home-scope" type="button" title={tabButton.label} aria-label={tabButton.label}

@@ -212,7 +212,10 @@ test('phone settings center over the start screen and dismiss only the active me
   const bounds = await settings.boundingBox();
   assert.ok(bounds.x > 0 && bounds.y > 0 && bounds.width < 980 && bounds.height < 600);
   await menu.getByRole('button', { name: 'Display and playback' }).click();
-  const appearance = settings.getByRole('switch', { name: 'Light appearance' });
+  const appearance = settings.getByRole('radiogroup', { name: 'Appearance' });
+  const light = appearance.getByRole('radio', { name: 'Light' });
+  const dark = appearance.getByRole('radio', { name: 'Dark' });
+  assert.equal(await dark.isChecked(), true);
   const automatic = settings.getByRole('switch', { name: 'Start playback in fullscreen' });
   assert.equal(await automatic.getAttribute('aria-checked'), 'false');
   await automatic.click();
@@ -229,7 +232,7 @@ test('phone settings center over the start screen and dismiss only the active me
   await setMotion('Off');
   await expectReduced(false);
   assert.ok(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches));
-  await appearance.click();
+  await light.check();
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   await back.click();
   await settings.waitFor({ state: 'detached' });
@@ -243,7 +246,7 @@ test('phone settings center over the start screen and dismiss only the active me
   await page.reload();
   await opener.click();
   await menu.getByRole('button', { name: 'Display and playback' }).click();
-  await page.locator('[role=switch][aria-checked=true]').filter({ hasText: 'Light appearance' }).waitFor();
+  await appearance.getByRole('radio', { name: 'Light', checked: true }).waitFor();
   assert.equal(await automatic.getAttribute('aria-checked'), 'true');
   assert.match(await motion.innerText(), /Off/);
   await expectReduced(false);
@@ -253,7 +256,8 @@ test('phone settings center over the start screen and dismiss only the active me
   await setMotion('Follow system');
   await expectReduced(false);
   assert.deepEqual(await palette(), ['light', '#1d1d1f', '#f5f5f7']);
-  await appearance.click();
+  await light.press('ArrowLeft');
+  await appearance.getByRole('radio', { name: 'Dark', checked: true }).waitFor();
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   assert.deepEqual(await palette(), ['dark', '#ffffff', '#0a0a0a']);
 });
@@ -3393,6 +3397,39 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.keyboard.press('Enter');
   await page.locator('.space-bar').waitFor();
   assert.deepEqual(errors, []);
+});
+
+test('a private window uses the app palette without loading the account library', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US' });
+  await page.addInitScript(() => {
+    window.appTheme = 'light';
+    window.__TAURI_INTERNALS__ = { invoke: async (method, { request } = {}) => {
+      if (method === 'playback_status') return { title: null, paused: true, ended: false, time: 0, duration: 0 };
+      if (method === 'library_storage') {
+        if (request.operation === 'readPreference') return request.name === 'settings_theme' ? window.appTheme : null;
+        if (request.operation === 'get' || request.operation === 'activeSlot') return null;
+        return [];
+      }
+      if (method !== 'web_engine') throw Error('Unsupported ' + method);
+      if (request.operation === 'capabilities') return { privateWindow: true, privateProfiles: true, namedProfiles: true, documentScripts: true };
+      if (request.operation === 'downloads') return [];
+    } };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  await page.locator('.workspace .private-notice').waitFor();
+  assert.equal(await page.locator('.native-library').count(), 0);
+  const expectTheme = theme => page.waitForFunction(value =>
+    getComputedStyle(document.querySelector('.workspace')).colorScheme === value, theme);
+  await expectTheme('light');
+  await page.evaluate(() => { window.appTheme = 'dark'; window.dispatchEvent(new Event('focus')); });
+  await expectTheme('dark');
+  await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'mediamanager.theme', newValue: 'light' })));
+  await expectTheme('light');
 });
 
 test('phone site toolbar hosts a single account-aware page without an address bar', { timeout: 50000 }, async t => {

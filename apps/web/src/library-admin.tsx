@@ -4,12 +4,11 @@ import { Modal } from './modal';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
 import { schemaText } from '@mediamanager/app-state/schema-fields';
 import type { UiSchemaField } from '@mediamanager/plugin-sdk';
-import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage } from '@mediamanager/i18n';
 import { useEffect, useMemo, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
-import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { ChoiceMenu } from './selection-controls';
 import { PluginFields } from './plugin-fields';
 import { AdminDocument } from './admin-document';
 import { BrandScopeCapsule } from './shell-bar';
@@ -31,9 +30,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
   }), [source]);
   const admin = useLibraryAdmin(host, slot.slotId, undefined, revision);
   const t = useMessages();
-  const theme = usePreference(source, 'admin_theme', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-  const light = theme.value === 'light';
-  useWindowAppearance(light ? 'administration' : 'dark');
+  useWindowAppearance('canvas');
   const [selectedSection, setSelectedSection] = useState<string>();
   const exit = useAdminExit(admin, close, () => setSelectedSection(undefined));
   useBackAction('administration', exit.back, admin.trail.length + 1);
@@ -62,11 +59,10 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
       .map(item => schemaText(schema, item.labelKey, item.label, locale)).join(', ') || '—';
     return typeof value === 'string' ? value : JSON.stringify(value) ?? '—';
   };
-  return <section className="server-library admin-panel" data-theme={theme.value} data-polarity={theme.value}>
+  return <section className="server-library admin-panel">
     <header className="mm-topbar admin-topbar">
       <BrandScopeCapsule scopeLabel={slot.serverName} onStartHub={exit.library} onOpenSettings={exit.library} />
       <div className="mm-topbar-end">
-        <SettingSwitch label={t('admin:light')} checked={light} onChange={next => theme.update(next ? 'light' : 'dark')} />
         <button type="button" className="mm-pill-btn" disabled={admin.busy} onClick={exit.library}>{t('admin:library')}</button>
       </div>
     </header>
@@ -74,7 +70,6 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
     <div className="library-heading">
       <div><h1>{title}</h1><p dir="auto">{slot.serverName}</p></div>
     </div>
-    {theme.failed && <p role="alert">{t('common:preferenceError')}</p>}
     {admin.error && <div role="alert" className="admin-error">
       <p>{t(adminErrorKey(admin.error))}</p>
       {(!admin.view || admin.conflict?.unavailable) && <button className="secondary" disabled={admin.busy}

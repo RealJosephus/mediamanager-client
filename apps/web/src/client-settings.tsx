@@ -250,7 +250,6 @@ export function ClientSettingsModal({
     <Modal
       title={t('library:sources')}
       hideTitle
-      polarity={theme.value}
       className="mm-settings-modal"
       dismissOnBackdrop
       onCancel={() => { if (!busy) onClose(); }}
@@ -413,7 +412,31 @@ export function ClientSettingsModal({
               )}
             </>}
 
-            {tab === 'display' && (
+            {tab === 'display' && <>
+              <section className="mm-settings-card mm-appearance-card" aria-label={t('home:appearance')}>
+                <div className="mm-theme-picker" role="radiogroup" aria-label={t('home:appearance')}>
+                  <span>{t('home:appearance')}</span>
+                  <div>
+                    {(['dark', 'light'] as const).map(mode => <label key={mode}>
+                      <input type="radio" name="app-appearance" checked={theme.value === mode}
+                        onChange={() => theme.update(mode)} />
+                      <span><Icon name={mode === 'dark' ? 'moon' : 'sun'} size={17} />
+                        {t(mode === 'dark' ? 'home:settingsDark' : 'home:settingsLight')}</span>
+                    </label>)}
+                  </div>
+                </div>
+                <ChoiceMenu<typeof motion.value>
+                  label={t('home:reduceMotion')}
+                  value={motion.value}
+                  choices={[
+                    { value: 'system', label: t('common:system') },
+                    { value: 'on', label: t('common:on') },
+                    { value: 'off', label: t('common:off') },
+                  ]}
+                  onChange={motion.update}
+                />
+                {(theme.failed || motion.failed) && <p role="alert">{t('common:preferenceError')}</p>}
+              </section>
               <section className="mm-settings-card" aria-label={t('home:display')}>
                 <SettingSwitch
                   label={t('home:hero')}
@@ -460,27 +483,12 @@ export function ClientSettingsModal({
                   checked={videoPrefs.cinema.value === 'true'}
                   onChange={next => videoPrefs.cinema.update(next ? 'true' : 'false')}
                 />
-                <SettingSwitch
-                  label={t('home:settingsLight')}
-                  checked={theme.value === 'light'}
-                  onChange={next => theme.update(next ? 'light' : 'dark')}
-                />
-                <ChoiceMenu<typeof motion.value>
-                  label={t('home:reduceMotion')}
-                  value={motion.value}
-                  choices={[
-                    { value: 'system', label: t('common:system') },
-                    { value: 'on', label: t('common:on') },
-                    { value: 'off', label: t('common:off') },
-                  ]}
-                  onChange={motion.update}
-                />
-                {(hero.failed || home.sourceBadges.failed || theme.failed || automatic.failed || motion.failed || videoPrefs.poster.failed || videoPrefs.showFinish.failed
+                {(hero.failed || home.sourceBadges.failed || automatic.failed || videoPrefs.poster.failed || videoPrefs.showFinish.failed
                   || videoPrefs.showMedia.failed || videoPrefs.spoilerBlur.failed || videoPrefs.cinema.failed || danmaku.failed) && (
                   <p role="alert">{t('common:preferenceError')}</p>
                 )}
               </section>
-            )}
+            </>}
 
             {tab === 'i18n' && (
               <section className="mm-locale-settings" aria-label={t('home:languageAndRegion')}>

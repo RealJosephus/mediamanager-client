@@ -497,6 +497,12 @@ test('administrator API keys create backups through the native route and surface
   t.after(() => browser.close());
   const page = await openTrackedPage(t, browser);
   await page.goto(player);
+  await page.locator('.mm-start-hub').getByRole('button', { name: 'Settings', exact: true }).click();
+  const appSettings = page.locator('.mm-settings-modal');
+  await appSettings.getByRole('button', { name: 'Display and playback' }).click();
+  await appSettings.getByRole('radio', { name: 'Light', exact: true }).check();
+  await appSettings.getByRole('button', { name: 'Back', exact: true }).click();
+  await appSettings.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Media library' }).click();
   await page.getByLabel('Server URL').fill(api);
   await page.locator('.login-options summary').click();
@@ -505,11 +511,12 @@ test('administrator API keys create backups through the native route and surface
   await page.getByLabel('API key', { exact: true }).fill(token);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('heading', { name: 'Server administration' }).waitFor();
-  const appearance = page.getByRole('switch', { name: 'Light appearance' });
-  const initialLight = await appearance.getAttribute('aria-checked') === 'true';
-  await appearance.click();
-  assert.equal(await page.locator('.admin-panel').getAttribute('data-theme'), initialLight ? 'dark' : 'light');
-  assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), initialLight ? '#0A0A0A' : '#F5F5F7');
+  assert.equal(await page.locator('.admin-topbar [role=switch]').count(), 0);
+  assert.deepEqual(await page.locator('.admin-panel').evaluate(panel => {
+    const style = getComputedStyle(panel);
+    return [style.colorScheme, style.getPropertyValue('--mm-canvas').trim().toLowerCase()];
+  }), ['light', '#f5f5f7']);
+  assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#F5F5F7');
   await page.setViewportSize({ width: 354, height: 720 });
   await page.getByRole('button', { name: 'Settings section Server settings' }).click();
   await page.getByRole('option', { name: 'Storage', exact: true }).click();

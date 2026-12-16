@@ -66,6 +66,32 @@ const nativeHost: LibraryHost = {
 };
 function openNativeLibrary() { return openLibrarySource(nativeHost); }
 
+// Private windows don't mount ServerLibrary. They only read the app's appearance,
+// never a separate theme from the temporary browsing profile.
+function followAppTheme() {
+  let revision = 0;
+  const refresh = () => {
+    const request = ++revision;
+    void nativeHost.storage({ operation: 'readPreference', name: 'settings_theme' }).then(theme => {
+      if (request === revision && (theme === 'light' || theme === 'dark')) document.documentElement.dataset.theme = theme;
+    }).catch(() => { /* Keep the launch palette while the preference store is unavailable. */ });
+  };
+  const changed = (event: StorageEvent) => {
+    if (event.key === 'mediamanager.theme' && (event.newValue === 'light' || event.newValue === 'dark')) {
+      revision++;
+      document.documentElement.dataset.theme = event.newValue;
+    }
+  };
+  refresh();
+  window.addEventListener('focus', refresh);
+  window.addEventListener('storage', changed);
+  return () => {
+    revision++;
+    window.removeEventListener('focus', refresh);
+    window.removeEventListener('storage', changed);
+  };
+}
+
 function ServerCertificatePrompts() {
   const [queue, setQueue] = useState<CertificateChallenge[]>([]);
   useEffect(() => {
@@ -123,10 +149,12 @@ export function NativePlayerApp() {
   const workspaceVisible = !!workspace && !download && !reading;
   useEffect(() => {
     let active = true;
+    let stopThemeSync: (() => void) | undefined;
     void nativeWorkspaces(nativeHost).then(result => {
       if (active && result) {
         setCatalog(result); setEntries(result.list());
         if (result.privateWindow) {
+          stopThemeSync = followAppTheme();
           setLibraryOpen(false);
           const id = result.browser();
           if (id) setWorkspace({ id });
@@ -134,7 +162,7 @@ export function NativePlayerApp() {
         }
       }
     }, () => { if (active) setError(localText('workspace:openFailed')); }).finally(() => { if (active) ready(true); });
-    return () => { active = false; };
+    return () => { active = false; stopThemeSync?.(); };
   }, []);
   useEffect(() => { if (!state.title) setImmersive(false); }, [state.title]);
   const { stage, inactive, wake, hide } = useIdleControls(!state.paused && !state.ended && !error && !state.notice && !state.buffering && !state.keepControlsVisible ? state.title : null);
