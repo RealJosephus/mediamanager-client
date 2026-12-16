@@ -525,16 +525,18 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     libraryOpener.current = null;
   }
 
-  async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void) {
-    if (busy) return;
+  async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void, signal?: AbortSignal) {
+    if (busy || signal?.aborted) return;
     setError(undefined); setBusy(true);
     let active = source.current;
+    const finish = () => { if (source.current === active) setBusy(false); };
+    signal?.addEventListener('abort', finish, { once: true });
     try {
       active = source.current ??= openSource();
       const result = await work(active);
-      if (source.current === active) apply(result);
+      if (!signal?.aborted && source.current === active) apply(result);
     } catch (reason) {
-      if (source.current !== active) return;
+      if (signal?.aborted || source.current !== active) return;
       const code = reason instanceof Error ? reason.message : '';
       if (catalogOptions) {
         setError(code === 'address' ? 'library:addressError' : 'library:requestError');
@@ -548,7 +550,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
           : code === 'device-sign-in-unavailable' ? 'library:deviceSignInUnavailable' : 'library:requestError');
       }
-    } finally { if (source.current === active) setBusy(false); }
+    } finally {
+      signal?.removeEventListener('abort', finish);
+      if (!signal?.aborted) finish();
+    }
   }
 
   function togglePlugin(pluginId: string, enabled: boolean, confirmed = false) {
@@ -695,11 +700,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     });
   }
 
-  function openDiscovery(entry: MergedCatalogEntry, trigger: HTMLButtonElement) {
+  function openDiscovery(entry: MergedCatalogEntry, trigger: HTMLButtonElement, signal?: AbortSignal) {
     if (!metadataOnlyItem) libraryOpener.current = trigger;
     if (entry.allSources.some(source => !source.playable)) {
       void run(async active => {
         const updatedEntry = await active.call('resolveMergedEntry', entry);
+        signal?.throwIfAborted();
         const primary = updatedEntry.playableSources[0];
         if (!primary) return { entry: updatedEntry, resolved: undefined };
         if (entry.domain === 'series') {
@@ -718,7 +724,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         } else {
           setMovie(resolved.detail);
         }
-      });
+      }, signal);
       return;
     }
     if (entry.domain === 'series') {
@@ -969,7 +975,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     });
     return true;
   }
-  function related(card: SourceMediaCard) {
+  function related(card: SourceMediaCard, _trigger: HTMLButtonElement, signal?: AbortSignal) {
     if (!detailSlot || busy) return;
     if (card.kind === 'track') {
       void run(async () => { await release.current?.(); }, () => {
@@ -980,6 +986,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     const slot = detailSlot.slotId;
     void run(async active => {
       await release.current?.();
+      signal?.throwIfAborted();
       if (card.kind === 'series') return readSeries(active, card.id, slot);
       return { next: await active.call('details', card.id, card.versionId, slot) };
     }, result => {
@@ -988,7 +995,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       setSeries(target?.show); setSeasonId(target?.season); setEpisodes(target?.list);
       setMovie('next' in result ? result.next : undefined);
       setActiveMergedEntry(undefined); setAutoplay(!group && (card.kind === 'trailer' || card.kind === 'video'));
-    });
+    }, signal);
   }
   function advance(selectedEpisode?: EpisodeContext & { next: LibraryEpisode }, play = true) {
     if (!movie) return;
@@ -1459,6 +1466,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </form>
       </Modal>}
       {!covered && detail && <DetailSheet dismiss={dismissDetail} depth={detailDepth} name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
+        error={error && !sourcesOpen ? t(error) : undefined} clearError={() => setError(undefined)}
         item={movie ?? (metadataOnlyItem?.domain !== 'series' ? discoveryArt : undefined)}
         series={series ?? (metadataOnlyItem?.domain === 'series' ? discoveryArt : undefined)}
         season={season ?? discoveryArt?.seasons?.find(entry => entry.id === seasonId)}
@@ -1648,8 +1656,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         {hasWatchHistory(movie, slots, watchDestinations)
           && <LibraryWatchHistory key={(movie.slotId ?? '') + ':' + movie.id + ':' + movie.versionId} movie={movie} source={source.current} />}
       </article>}
-      {busy && <p role="status">{t('library:loading')}</p>}
-      {error && !sourcesOpen && <p role="alert" className="error">{t(error)}</p>}
       </DetailSheet>}
     </>}
     {!covered && sourcesOpen && source.current && (

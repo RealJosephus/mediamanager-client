@@ -22,7 +22,7 @@ import { Icon } from './icon';
 import './video-detail.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
-type Open = (card: SourceMediaCard, button: HTMLButtonElement) => void;
+type Open = (card: SourceMediaCard, button: HTMLButtonElement, signal?: AbortSignal) => void;
 type DetailPosition = { top: number; entry: string; offsets?: Map<string, number> };
 type DetailRows = Map<SourceVideoExtra, NonNullable<CreditPage['snapshot']>>;
 type WorkVisit = WorkSelection & {
@@ -30,6 +30,7 @@ type WorkVisit = WorkSelection & {
   episodes?: CreditPage['snapshot'];
 };
 const WorkNavigation = createContext<{
+  busy: boolean; error?: string; clearError(): void;
   rows: DetailRows; visit?: WorkVisit; select(visit?: WorkVisit): void; remember(visit: WorkVisit): void;
 } | null>(null);
 
@@ -55,11 +56,12 @@ function restorePosition(scroll: HTMLElement, saved: DetailPosition | undefined,
   return target;
 }
 
-export function DetailSheet({ children, name, tools, busy, depth, dismiss, item, series, season }: {
+export function DetailSheet({ children, name, tools, busy, error, clearError, depth, dismiss, item, series, season }: {
+  error?: string; clearError(): void;
   item?: LibraryMovie | SourceCatalogDetail; series?: LibrarySeries | SourceCatalogDetail; season?: SourceSeasonEntry;
   depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean; dismiss(): void | Promise<void>;
 }) {
-  const panel = useRef<HTMLDialogElement>(null);
+  const t = useMessages(), panel = useRef<HTMLDialogElement>(null);
   const outside = useRef(false);
   // The season button navigates within this sheet. Native Back dismisses it
   // just like tapping the backdrop, even when the episode fills the screen.
@@ -67,7 +69,12 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
   useModal(panel, undefined, true, 'detail', depth, screen.dismiss);
   const [positions] = useState(() => new Map<number, DetailPosition & { work?: WorkVisit; rows?: DetailRows }>());
   const rows = useMemo<DetailRows>(() => positions.get(depth)?.rows ?? new Map(), [positions, depth]);
-  const [visit, select] = useState<WorkVisit>();
+  const [selection, setSelection] = useState<{ depth: number; work: WorkVisit }>();
+  const visit = selection?.depth === depth ? selection.work : undefined;
+  function select(work?: WorkVisit) {
+    if (work && error) clearError();
+    setSelection(work && { depth, work });
+  }
   function remember(work: WorkVisit) {
     const saved = positions.get(depth);
     if (saved) saved.work = work;
@@ -82,7 +89,7 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
     const target = restorePosition(scroll, saved, scroll.querySelector('h1'), scroll.querySelector<HTMLElement>('.library-detail-actions'));
     // Reopening a works dialog skips the original click. Keep its anchor for the next selection.
     if (target && saved?.work) positions.set(depth, { ...saved, work: undefined });
-    select(target ? saved?.work : undefined);
+    setSelection(target && saved?.work ? { depth, work: saved.work } : undefined);
     scroll.toggleAttribute('data-scrolled', scroll.scrollTop > 8);
   }, [depth, seasonPage, screen.host, positions]);
   // The next button and the episode picker replace the current detail in place.
@@ -117,8 +124,10 @@ export function DetailSheet({ children, name, tools, busy, depth, dismiss, item,
       <DetailBackdrop item={item ?? season ?? series} series={series} season={season} />
       <div className="detail-tools">{tools}</div>
       <EpisodeScreen.Provider value={screen}>
-        <WorkNavigation.Provider value={{ rows, visit, select, remember }}>{children}</WorkNavigation.Provider>
+        <WorkNavigation.Provider value={{ rows, visit, select, remember, busy, error, clearError }}>{children}</WorkNavigation.Provider>
       </EpisodeScreen.Provider>
+      {!visit && busy && <p role="status">{t('library:loading')}</p>}
+      {!visit && error && <p role="alert" className="error">{error}</p>}
     </div>
   </dialog>;
 }
@@ -792,7 +801,14 @@ function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
 }) {
   const { person, term } = visit;
   const navigation = useContext(WorkNavigation)!;
-  const close = () => navigation.select();
+  const attempt = useRef<{ controller: AbortController; trigger: HTMLButtonElement }>(undefined);
+  useLayoutEffect(() => () => attempt.current?.controller.abort(), []);
+  function reset() {
+    attempt.current?.controller.abort();
+    attempt.current = undefined;
+    if (navigation.error) navigation.clearError();
+  }
+  function close() { reset(); navigation.select(); }
   const t = useMessages(), [show, setShow] = useState(visit.show);
   const { id, name, movies, series, loading, empty } = useCredits(source.video, slotId, itemId, visit);
   const selectedSeries = useMemo(() => show && { seriesId: show.id }, [show]);
@@ -816,27 +832,36 @@ function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
     if (entry) positions.current.set(depth, { top: button.closest('dialog')!.scrollTop, entry });
   }
   function viewAll(kind: CreditKind, trigger: HTMLButtonElement) {
+    if (navigation.busy) return;
+    reset();
     remember(trigger);
     setCategory(kind);
   }
   function choose(entry: SourceMediaCard, trigger: HTMLButtonElement) {
+    if (navigation.busy) return;
     if (person && !discovery && entry.kind === 'series') {
+      reset();
       remember(trigger);
       setShow(entry);
     } else openWork(entry, trigger);
   }
   function openWork(entry: SourceMediaCard, trigger: HTMLButtonElement) {
-    close();
-    if (entry.id === itemId && (!discovery || entry.kind === discovery)) return;
+    if (navigation.busy) return;
+    if (entry.id === itemId && (!discovery || entry.kind === discovery)) { close(); return; }
+    trigger.focus({ preventScroll: true });
     remember(trigger);
     navigation.remember({ ...visit, category, show, positions: positions.current,
       movies: movies.snapshot, series: series.snapshot, episodes: episodes.snapshot });
-    open(entry, trigger);
+    const controller = new AbortController();
+    attempt.current = { controller, trigger };
+    open(entry, trigger, controller.signal);
   }
   function back() {
+    reset();
+    if (navigation.busy) return;
     if (show) setShow(undefined);
     else if (category) setCategory(undefined);
-    else close();
+    else navigation.select();
   }
   return <Modal title={name} className={person ? 'person-modal' : 'person-modal term-modal'} hideTitle dismissOnBackdrop={close} onCancel={back}>
     <header className="person-header" ref={header}>
@@ -880,6 +905,11 @@ function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
       <CreditMore page={episodes} />
       {count === 0 && !episodes.failed && <p>{t('library:noEpisodeCredits')}</p>}
     </section>}
+    {navigation.busy && <p className="catalog-pending" role="status">{t('library:loading')}</p>}
+    {navigation.error && <div role="alert" className="catalog-notice">
+      <span>{navigation.error}</span>
+      <button className="secondary" onClick={() => attempt.current?.trigger.click()}>{t('common:retry')}</button>
+    </div>}
   </Modal>;
 }
 

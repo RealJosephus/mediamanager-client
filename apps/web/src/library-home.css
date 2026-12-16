@@ -716,14 +716,14 @@ dialog.catalog-filter-modal[open] {
 }
 :is(.catalog-tabs, .scope-chips).rail-track[data-feather] { --fade: 24px; }
 .discovery-view > .catalog-grid { margin-block: var(--panel-gap); }
-.server-library > .catalog-pending {
+.catalog-pending {
   position: fixed; inset: 0; z-index: 20; margin: auto; width: fit-content; height: fit-content;
   padding: 12px 18px; border-radius: var(--mm-radius-full); font-size: 14px; font-weight: 500;
   color: var(--mm-ink); background: var(--mm-surface-modal); box-shadow: var(--mm-shadow-elevated);
   pointer-events: none; animation: catalog-wait 100ms 260ms backwards;
 }
 @keyframes catalog-wait { from { opacity: 0; } to { opacity: 1; } }
-[data-reduced-motion] .server-library > .catalog-pending { animation-duration: 0s; }
+[data-reduced-motion] .catalog-pending { animation-duration: 0s; }
 .discovery-view .catalog-tabs button svg, .home-shell[data-pinned] .discovery-view .catalog-tabs { display: none; }
 .discovery-view .library-search { max-width: 640px; margin-block: var(--mm-space-md); }
 @media (max-width: 799px) {

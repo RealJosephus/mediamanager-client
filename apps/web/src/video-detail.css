@@ -538,6 +538,13 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .person-modal .filmography { border-top: 1px solid var(--mm-hairline); margin-block-start: 14px; }
 .person-header + .filmography, .person-modal .filmography:first-child { margin-block-start: 0; }
 .person-modal > .filmography { margin-block-start: 0; }
+.person-modal > .catalog-notice {
+  --edge: calc(-1 * var(--person-inset));
+  position: sticky; inset-block-end: var(--edge); z-index: 1; margin: 0 var(--edge) var(--edge);
+  flex-wrap: nowrap; padding: 8px var(--person-inset); font-size: .875rem; border-block-start: 1px solid var(--mm-hairline); border-block-end: 0;
+}
+.person-modal > .catalog-notice span { min-width: 0; text-wrap: balance; }
+.person-modal > .catalog-notice button { flex: none; }
 .credit-group + .credit-group { margin-block-start: 8px; }
 .credit-group h3, .credit-all, .credit-all > span { display: flex; align-items: center; gap: 8px; }
 .credit-group h3, .credit-all { min-height: 44px; font-size: 1.0625rem; font-weight: 600; }

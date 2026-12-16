@@ -2596,7 +2596,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   let frenchRequests = 0;
   const termReads = [];
   const languages = new Set();
-  let failGenre = true;
+  let failGenre = true, failWork = false;
   const reads = [];
   const api = await listen(t, createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -2643,6 +2643,7 @@ test('a standalone discovery source has a searchable home, real details and seas
     if (url.pathname === '/person/1' || url.pathname === '/person/11') return json({ id: Number(url.pathname.split('/').pop()), biography: 'A deep sea diver.',
       combined_credits: { cast: [{ ...film, media_type: 'movie' }, { ...series, media_type: 'tv' }],
         crew: [{ ...film, media_type: 'movie' }] } });
+    if (url.pathname === '/tv/88' && failWork) return res.writeHead(503).end();
     if (url.pathname === '/tv/88') return json({ ...series, number_of_episodes: 12, seasons: [
       { season_number: 0, name: 'Specials' }, { season_number: 1, name: 'The coast' }, { season_number: 2, name: 'Season 2' },
     ] });
@@ -2752,10 +2753,18 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.equal(await person.locator('.credit-grid:not([data-preview]) .card-link').count(), 21);
   await page.keyboard.press('Escape');
   const linked = person.locator('.card-link').filter({ hasText: series.name });
+  failWork = true;
   await linked.click();
+  const failure = person.locator('.catalog-notice[role=alert]');
+  await failure.waitFor();
+  assert.ok(await linked.evaluate(node => node === document.activeElement));
+  assert.ok(await failure.evaluate(node => node.getBoundingClientRect().bottom <= node.closest('dialog').getBoundingClientRect().bottom));
+  failWork = false;
+  await failure.getByRole('button', { name: 'Retry' }).click();
   await sheet.locator('.season-grid').waitFor();
   await page.keyboard.press('Escape');
   await linked.waitFor();
+  assert.equal(await failure.count(), 0);
   assert.ok(await linked.evaluate(node => node === document.activeElement));
   await person.locator('.credit-all').first().click();
   assert.equal(await person.locator('.credit-grid:not([data-preview]) .card-link').count(), 21);

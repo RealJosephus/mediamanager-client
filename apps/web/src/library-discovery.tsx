@@ -14,7 +14,7 @@ import { Episode, Related, SeasonHeading, Seasons, SeriesSeasonSplitNav, Summary
 
 type Source = ReturnType<typeof openLibrarySource>;
 type Domain = MergedCatalogEntry['domain'];
-type Actions = { busy: boolean; open(entry: MergedCatalogEntry, button: HTMLButtonElement): void };
+type Actions = { busy: boolean; open(entry: MergedCatalogEntry, button: HTMLButtonElement, signal?: AbortSignal): void };
 
 export function DiscoveryCard({ entry, busy, open, sources, showBadge }: Actions & {
   entry: MergedCatalogEntry; sources?: SourceName; showBadge?: boolean;
@@ -134,9 +134,9 @@ export function DiscoveryDetails({ entry, source, locale, heading, seasonId, sel
       <Summary item={item} source={source} locale={locale} heading={heading} />
       {entry.domain === 'series' && !!item.seasons?.length &&
         <Seasons title={item.title} seasons={item.seasons} poster={item.posterUrl} select={select} />}
-      <Related source={source} item={item} enabled={false} open={(card, trigger) => {
+      <Related source={source} item={item} enabled={false} open={(card, trigger, signal) => {
         const next = discoveryWork(entry, card);
-        if (next) open(next, trigger);
+        if (next) open(next, trigger, signal);
       }} />
     </>}
   </article>;
