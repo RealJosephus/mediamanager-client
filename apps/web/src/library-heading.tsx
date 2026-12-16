@@ -31,7 +31,7 @@ export function LibraryHeading({ ref, id, title, subtitle, cover, heading, actio
     {!dismiss && button}
     {cover}
     <div className="library-page-title">
-      <Heading id={id} ref={heading} tabIndex={-1} dir="auto" title={title}>{title}</Heading>
+      <Heading id={id} ref={heading} tabIndex={heading ? -1 : undefined} dir="auto" title={title}>{title}</Heading>
       {subtitle && <bdi title={subtitle}>{subtitle}</bdi>}
     </div>
     {children}

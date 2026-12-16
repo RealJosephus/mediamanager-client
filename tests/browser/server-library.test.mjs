@@ -1497,6 +1497,21 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     await category.first().click();
     assert.equal(await modal.locator('.card-link:visible').count(), studio ? 1 : 7);
     await modal.getByText(studio ? 'Studio film' : 'Film 6').last().waitFor();
+    if (name === 'Adventure') {
+      const cards = modal.locator('.credit-grid:not([data-preview]) .card-link');
+      await cards.first().press('End');
+      for (const viewport of [{ width: 480, height: 320 }, { width: 375, height: 780 }]) {
+        await page.setViewportSize(viewport);
+        await page.waitForFunction(() => {
+          const dialog = document.querySelector('.term-modal'), focused = document.activeElement;
+          if (!dialog || focused !== [...dialog.querySelectorAll('.credit-grid:not([data-preview]) .card-link')].at(-1)) return false;
+          const bounds = focused.getBoundingClientRect();
+          return bounds.top > dialog.querySelector('header').getBoundingClientRect().bottom &&
+            bounds.bottom < dialog.getBoundingClientRect().bottom && dialog.scrollWidth <= dialog.clientWidth;
+        });
+      }
+      await page.setViewportSize(initialViewport);
+    }
     const back = modal.getByRole('button', { name: 'Back' });
     await back.click();
     assert.ok(await category.first().evaluate(node => node === document.activeElement));

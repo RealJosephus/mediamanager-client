@@ -532,10 +532,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .extra-row .rail-track button > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .modal.person-modal {
   width: min(840px, calc(100vw - 32px)); overflow-wrap: anywhere;
-  scroll-padding-block: 116px 12px; overscroll-behavior: contain;
 }
 .modal.person-modal > .library-page-head { gap: var(--panel-gap); padding-block: var(--modal-inset) var(--panel-gap); }
-.modal.term-modal { scroll-padding-block-start: 88px; }
 .person-modal .library-page-title bdi, .person-facts { font-size: .875rem; color: var(--mm-ink-secondary); margin-block-start: 4px; }
 .person-art { position: relative; display: grid; place-items: center; flex: none; width: 64px; height: 80px; background: var(--mm-surface-3); border-radius: var(--mm-radius-md); overflow: hidden; }
 .person-art img { width: 64px; height: 80px; object-fit: cover; object-position: center 26%; }
@@ -594,15 +592,15 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 @media (max-width: 520px), (max-height: 480px) {
   .modal.person-modal > .library-page-head { padding-block: 12px; }
   .person-art, .person-art img { width: 44px; height: 55px; }
-  .modal.person-modal { scroll-padding-block-start: 88px; }
 }
 @media (orientation: landscape) and (max-height: 420px) {
-  .modal.person-modal { scroll-padding-block-start: 64px; }
   .modal.person-modal > .library-page-head { padding-block: 4px; }
   .person-art, .person-art img { width: 36px; height: 45px; }
+  /* Keep the poster, two title lines and year visible below the pinned heading. */
+  .credit-grid { grid-template-columns: repeat(auto-fill, minmax(clamp(64px, 50dvh - 85px, 122px), 1fr)); gap: 8px; }
   .credit-grid[data-preview] { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
   .credit-grid[data-preview] > :nth-child(n+4) { display: list-item; }
-  .credit-grid[data-preview] .card-caption { font-size: .8125rem; line-height: 17px; min-height: 36px; }
+  .credit-grid .card-caption { font-size: .8125rem; line-height: 17px; min-height: 36px; }
 }
 .extra-row .rail-track { display: flex; gap: var(--panel-gap); }
 .extra-row .rail-track > * {
