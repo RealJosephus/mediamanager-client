@@ -152,11 +152,13 @@ const server = createServer(async (req, res) => {
   if (path === 'Artists' && req.method === 'GET') { record(); return list([artist]); }
   if (path === `Users/${userId}/Items`) {
     const type = query.get('IncludeItemTypes');
-    record({ type });
-    if (query.get('GenreIds') === movie.GenreItems[0].Id || query.get('StudioIds') === movie.Studios[0].Id) {
+    const filter = query.get('GenreIds') === movie.GenreItems[0].Id ? 'genre'
+      : query.get('StudioIds') === movie.Studios[0].Id ? 'studio' : undefined;
+    record({ type, filter });
+    if (filter) {
       if (type === 'Movie') return list([movie]);
       return list(type === 'Series' ? [{ Id: 'e'.repeat(32), Type: 'Series',
-        Name: query.has('GenreIds') ? 'Distant coast' : 'Harbor lights', ProductionYear: 2022 }] : []);
+        Name: filter === 'genre' ? 'Distant coast' : 'Harbor lights', ProductionYear: 2022 }] : []);
     }
     if (type === 'MusicAlbum') return list(query.get('ArtistIds') === artist.Id ? [album] : []);
     if (type === 'AudioBook' && query.get('Fields')?.includes('Chapters')) return list([spoken]);

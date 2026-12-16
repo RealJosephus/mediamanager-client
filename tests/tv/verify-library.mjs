@@ -46,7 +46,13 @@ const releases = requests.filter(r => r.path === 'Videos/ActiveEncodings');
 assert.deepEqual(releases.map(r => [r.method, r.session]), [['DELETE', decisions[1].session]]);
 assert.ok(requests.indexOf(releases[0]) > requests.indexOf(vod[0]) && requests.indexOf(releases[0]) < requests.indexOf(decisions[2]));
 const browse = requests.filter(r => /\/Items\/Resume$/.test(r.path) && r.type === 'Video');
-assert.equal(requests.some(r => /\/Items$/.test(r.path) && r.type === 'Movie'), false, 'Home must not scan the movie library');
+const works = requests.filter(r => /\/Items$/.test(r.path) && (r.type === 'Movie' || r.type === 'Series'));
+const detail = requests.findIndex(r => r.path.endsWith('/Items/' + '2'.repeat(32)));
+assert.ok(detail >= 0 && works.every(r => requests.indexOf(r) > detail && requests.indexOf(r) < requests.indexOf(denied)),
+  'Home must not scan the library before or after browsing related works');
+assert.deepEqual(works.map(r => [r.filter, r.type]).sort(), [
+  ['genre', 'Movie'], ['genre', 'Series'], ['studio', 'Movie'], ['studio', 'Series'],
+], 'Both filters must load exactly their own movie and series results');
 assert.ok(requests.indexOf(browse[0]) >= 0 && requests.indexOf(browse[0]) < requests.indexOf(movie[0]));
 assert.ok(requests.indexOf(browse.at(-1)) > requests.indexOf(original.at(-1)), 'The restarted app must re-open the resume section');
 assert.ok(requests.some(r => r.item === 'Network television' && r.method === 'GET' && r.range), 'libmpv must perform a ranged movie read');
