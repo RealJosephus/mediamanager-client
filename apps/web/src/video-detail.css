@@ -496,6 +496,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 }
 .episode-synopsis[data-spoiler-blurred="true"]:hover { opacity: .8; }
 .extra-row { min-width: 0; margin-block: var(--section-gap) 6px; }
+.detail-sheet .catalog-rail { --paddle-inset: max(-22px, 6px - var(--side)); }
 .extra-row h2 { font-size: 1.125rem; font-weight: 600; margin-block-end: var(--mm-space-xs); }
 .extra-heading { display: flex; align-items: center; gap: var(--mm-space-sm); }
 .extra-heading :is(button, [role=status]) { margin-inline-start: auto; font-size: .875rem; }

@@ -92,7 +92,7 @@ export function moveAlongRow(event: KeyboardEvent<HTMLElement>) {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
       !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   const row = event.currentTarget;
-  const buttons = [...row.querySelectorAll<HTMLButtonElement>(':scope > button:enabled')];
+  const buttons = [...row.querySelectorAll<HTMLButtonElement>(':scope > button:enabled, :scope > .media-card > button.card-link:enabled')];
   const index = buttons.findIndex(button => button === event.target);
   if (index < 0) return;
   event.preventDefault();
@@ -157,7 +157,7 @@ export function CatalogRail({ shape, children, count }: { shape?: SourceCardShap
     }
     function measure() {
       updateEdges();
-      const first = element.firstElementChild?.querySelector('.card-art, img, .icon') ?? element.firstElementChild;
+      const first = element.firstElementChild?.querySelector('.card-art, .cast-avatar, .extra-thumb, img, .icon') ?? element.firstElementChild;
       if (first) {
         const box = first.getBoundingClientRect();
         element.parentElement!.style.setProperty('--art-center', (box.top + box.height / 2 - element.parentElement!.getBoundingClientRect().top) + 'px');
@@ -186,7 +186,7 @@ export function CatalogRail({ shape, children, count }: { shape?: SourceCardShap
   }
   return <div className="catalog-rail">
     <button hidden ref={previous} className="rail-paddle" aria-label={t('home:previous')} onClick={() => page(-1)}><Icon name="chevron-left" /></button>
-    <div ref={track} className={shape ? 'rail-track home-strip' : 'rail-track'} data-shape={shape}>{children}</div>
+    <div ref={track} className={shape ? 'rail-track home-strip' : 'rail-track'} data-shape={shape} onKeyDown={moveAlongRow}>{children}</div>
     <button hidden ref={next} className="rail-paddle" aria-label={t('home:next')} onClick={() => page(1)}><Icon name="chevron-right" /></button>
   </div>;
 }

@@ -1395,7 +1395,8 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
         BackdropImageTags: ['series-art'],
         Genres: ['Adventure', 'Space & Time'], GenreItems: [{ Id: genreId, Name: 'Adventure' }],
         Studios: [{ Id: studioId, Name: 'Blue Planet' }, 'A & B', { Name: 'Blue Planet' }],
-        People: [{ Id: personId, Type: 'Actor', Name: 'Taylor', Role: 'Guide' }] });
+        People: [{ Id: personId, Type: 'Actor', Name: 'Taylor', Role: 'Guide' },
+          ...Array.from({ length: 5 }, (_, i) => ({ Id: String(i + 1).repeat(32), Type: 'Actor', Name: 'Cast ' + i }))] });
     } else if (url.pathname === '/media/Shows/' + seriesId + '/Seasons') {
       json(200, { Items: [
         { Id: s1Id, Type: 'Season', Name: 'Season 1', IndexNumber: 1, BackdropImageTags: ['season-art'] },
@@ -1473,6 +1474,9 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     node.parentElement.querySelector('.detail-synopsis').getBoundingClientRect().bottom));
   const initialViewport = page.viewportSize();
   await page.setViewportSize({ width: 360, height: 740 });
+  const castTrack = page.locator('.cast .rail-track[data-feather=end]');
+  await castTrack.locator('.cast-avatar').last().waitFor();
+  assert.ok(await castTrack.evaluate(track => track.scrollWidth > track.clientWidth && track.scrollLeft === 0));
   assert.ok(await terms.evaluate(node => {
     const buttons = Array.from(node.querySelectorAll('button'), button => button.getBoundingClientRect());
     return buttons.every((box, i) => box.height >= 44 && box.left >= 0 && box.right <= innerWidth &&
@@ -2664,6 +2668,10 @@ test('a standalone discovery source has a searchable home, real details and seas
   await page.keyboard.press('Escape');
   await person.locator('.credit-grid').first().waitFor();
   await page.keyboard.press('Escape');
+  assert.ok(await anna.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('ArrowRight');
+  assert.ok(await cast.locator('.rail-track > button').nth(1).evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Home');
   assert.ok(await anna.evaluate(node => node === document.activeElement));
   const nextPerson = cast.getByRole('button', { name: 'Next', exact: true });
   await cast.hover();

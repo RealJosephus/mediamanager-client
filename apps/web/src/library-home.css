@@ -197,12 +197,10 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   border-color: color-mix(in srgb, var(--mm-ink) 16%, transparent);
 }
 .rail-paddle:active { transform: translateY(-50%) scale(0.94); }
-.rail-paddle:first-child { inset-inline-start: 10px; }
-.rail-paddle:last-child { inset-inline-end: 10px; }
-@media (min-width: 1024px) {
-  .home-body .rail-paddle:first-child { inset-inline-start: -18px; }
-  .home-body .rail-paddle:last-child { inset-inline-end: -18px; }
-}
+.home-body .catalog-rail { --paddle-inset: max(-22px, 6px - var(--gutter)); }
+.rail-paddle:first-child { inset-inline-start: var(--paddle-inset, 10px); }
+.rail-paddle:last-child { inset-inline-end: var(--paddle-inset, 10px); }
+@media (pointer: coarse) { .rail-paddle { width: var(--tap-target); height: var(--tap-target); } }
 .rail-paddle[hidden] { display: none; }
 .rail-track[data-feather]:not([data-feather=none]) {
   --fade: clamp(10px, 3%, 20px);
@@ -216,13 +214,13 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .catalog-rail .rail-track:has(:focus-visible), [data-gamepad] .catalog-rail .rail-track:focus-within {
   -webkit-mask-image: none; mask-image: none;
 }
-.catalog-rail .rail-track :focus:not(dialog *) { outline-offset: 2px; scroll-margin-inline: var(--rail-bleed); }
+.catalog-rail .rail-track :focus:not(dialog *) { outline-offset: 2px; }
 [data-gamepad] .catalog-rail .rail-paddle { visibility: hidden; }
 @media (hover: hover) {
   .catalog-rail:not(:hover):not(:has(:focus-visible)) .rail-paddle { opacity: 0; }
 }
 @media (hover: none) {
-  .catalog-rail .rail-track { scroll-snap-type: x proximity; scroll-padding-inline: 6px; }
+  .catalog-rail .rail-track { scroll-snap-type: x proximity; }
   /* A late server can insert higher-ranked posters at the start. Anchor
      position zero to the rail, so the first response cannot pull it along. */
   .home-row[data-shelf] .rail-track { position: relative; }
@@ -269,6 +267,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   overflow-x: auto; overflow-y: hidden; overscroll-behavior-inline: contain; scrollbar-width: none;
   /* The poster action extends 4px below its card, plus 4px of hit area. */
   --rail-bleed: max(8px, .4vw);
+  scroll-padding-inline: var(--rail-bleed);
   padding: var(--rail-bleed); margin-inline: calc(-1 * var(--rail-bleed)); margin-block: calc(6px - var(--rail-bleed));
 }
 .home-strip {
