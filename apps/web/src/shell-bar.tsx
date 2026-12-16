@@ -568,11 +568,6 @@ export function StartHubView({
         {pluginsPanel && <div className="mm-start-plugins-card">{pluginsPanel}</div>}
       </section>
 
-      {discoveryTiles.length > 0 && <section className="mm-start-section" aria-label={t('library:discover')} inert={busy}>
-        <div className="mm-start-section-head"><h2>{t('library:discover')}</h2></div>
-        <BentoTileGrid items={discoveryTiles} />
-      </section>}
-
       {workspaceTiles.length > 0 && (
         <section className="mm-start-section" aria-label={t('home:onlineSites')}>
           <div className="mm-start-section-head">
@@ -615,8 +610,14 @@ export function StartHubView({
             {(localError ?? shell.localError) && <p role="alert" className="error">{localError ?? shell.localError}</p>}
           </>
         )}
-        {!!localItems?.length && <LocalShelves items={localItems} />}
       </section>
+
+      {discoveryTiles.length > 0 && <section className="mm-start-section" aria-label={t('library:discover')} inert={busy}>
+        <div className="mm-start-section-head"><h2>{t('library:discover')}</h2></div>
+        <BentoTileGrid items={discoveryTiles} />
+      </section>}
+
+      {!!localItems?.length && <LocalShelves items={localItems} />}
     </div>
   );
 }
