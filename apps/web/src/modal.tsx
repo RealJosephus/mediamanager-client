@@ -98,7 +98,7 @@ export function Modal({ title, alert, children, onCancel, className = '', hideTi
       outside.current = false;
     }}
     onKeyDown={event => {
-      if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
         event.preventDefault(); event.stopPropagation(); onCancel();
       }
     }}

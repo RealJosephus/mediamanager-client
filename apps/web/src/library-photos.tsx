@@ -28,6 +28,7 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
   const t = useMessages();
   const gallery = usePhotoLibrary(load, slot.slotId);
   const [draft, setDraft] = useState('');
+  const field = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLUListElement>(null);
 
   const back = () => {
@@ -45,7 +46,7 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
         choices={accountChoices(slots)} onChange={choose} />}
     </LibraryHeading>
     <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); gallery.setSearch(draft.trim()); }}>
-      <LibrarySearchFields value={draft} onChange={setDraft} resetResults={() => gallery.setSearch('')} />
+      <LibrarySearchFields ref={field} label={t('player:searchPhotos')} value={draft} onChange={setDraft} resetResults={() => gallery.setSearch('')} />
     </form>
     {gallery.loading && <p role="status">{t('library:loading')}</p>}
     {gallery.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={gallery.retry}>{t('common:retry')}</button></p>}
@@ -67,7 +68,11 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
       </li>)}
     </ul>}
     {!gallery.loading && !gallery.failed && !gallery.page.entries.length &&
-      <EmptyState icon={gallery.search ? 'search' : 'photo'} title={t('player:emptyPhotos')} />}
+      <EmptyState icon={gallery.search ? 'search' : 'photo'} title={t('player:emptyPhotos')}>
+        {gallery.search && <button className="secondary" onClick={() => {
+          setDraft(''); gallery.setSearch(''); field.current?.focus();
+        }}>{t('catalog:reset')}</button>}
+      </EmptyState>}
     {gallery.page.next !== null && <button className="secondary" disabled={gallery.loading} onClick={gallery.loadMore}>{t('home:more')}</button>}
   </section>;
 }

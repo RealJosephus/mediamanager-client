@@ -3,6 +3,9 @@ import type { PhotoFeed, Slide } from '@mediamanager/app-state/photos';
 import { localPhoto } from '@mediamanager/libmedia-custom/local-library';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { Icon } from './icon';
+import { EmptyState } from './empty-state';
+import { LibraryHeading } from './library-heading';
+import { LibrarySearchFields } from './library-search';
 import { Modal } from './modal';
 import { ChoiceMenu } from './selection-controls';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
@@ -31,7 +34,6 @@ type Album = ReturnType<typeof album>;
 function PhotoGrid({ entries, select, root }: {
   entries: Album['entries']; select(key: string): void; root: React.RefObject<HTMLDivElement | null>;
 }) {
-  const t = useMessages();
   useEffect(() => {
     const grid = root.current!;
     const urls = new Map<HTMLImageElement, string>();
@@ -39,6 +41,7 @@ function PhotoGrid({ entries, select, root }: {
       const url = urls.get(image);
       if (!url) return;
       image.removeAttribute('src');
+      delete image.dataset.failed;
       URL.revokeObjectURL(url);
       urls.delete(image);
     }
@@ -57,17 +60,22 @@ function PhotoGrid({ entries, select, root }: {
     grid.querySelectorAll('img').forEach(image => observer.observe(image));
     return () => { observer.disconnect(); urls.forEach((_, image) => release(image)); };
   }, [entries, root]);
-  return <div ref={root} className="local-photo-grid">
+  return <div ref={root} className="local-photo-grid library-photo-grid">
     {entries.map((entry, index) => <button key={entry.key} data-slide={entry.key} title={entry.path} onClick={() => select(entry.key)}>
-      <img alt="" decoding="async" data-index={index} />
-      <bdi>{entry.title}</bdi>
+      <span className="library-photo-thumbnail">
+        <img alt="" decoding="async" data-index={index} onError={event => {
+          if (event.currentTarget.hasAttribute('src')) event.currentTarget.dataset.failed = 'true';
+        }} />
+        <Icon name="photo" />
+      </span>
+      <span className="photo-caption"><bdi>{entry.title}</bdi></span>
     </button>)}
-    {!entries.length && <p role="status">{t('player:emptyPhotos')}</p>}
   </div>;
 }
 
 export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: () => void) {
   const t = useMessages(), input = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const [collection, setCollection] = useState(() => album([]));
   const { collator } = useDeviceFormats();
   const folders = useMemo(() => [...collection.folders].sort(collator.compare), [collection, collator]);
@@ -79,6 +87,10 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
     return collection.entries.filter(entry => (!folder || entry.directory === folder) && entry.path.toLocaleLowerCase().includes(term));
   }, [collection, visible, folder, query]);
   const feed: PhotoFeed = { slides, acquire: collection.acquire };
+  function reset() {
+    search(''); setFolder('');
+    field.current?.focus({ preventScroll: true });
+  }
   function replace(files: File[], display: boolean) {
     const next = album(files);
     setCollection(next); setFolder(''); search(''); select(undefined);
@@ -101,20 +113,29 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
         if (!files.every(localPhoto)) { onError(t('player:photoUnsupported')); return; }
         beforeOpen?.(); onError(''); replace(files, true);
       }} />
-    {visible && <Modal title={t('player:localPhotos')} className="local-photo-album" hideTitle onCancel={() => show(false)}>
+    {visible && <Modal title={t('player:localPhotos')} className="local-photo-album" hideTitle dismissOnBackdrop onCancel={() => show(false)}>
+      <LibraryHeading dialog title={t('player:localPhotos')} action={{ label: t('common:close'), run: () => show(false) }}>
+        <button className="primary" title={t('player:openPhotos')} aria-label={t('player:openPhotos')} onClick={() => input.current?.click()}>
+          <Icon name="folder" size={18} /><span>{t('player:openPhotos')}</span>
+        </button>
+      </LibraryHeading>
       <div className="local-photo-actions">
-        <button className="secondary" aria-label={t('common:close')} onClick={() => show(false)}><Icon name="back" /></button>
-        <h2>{t('player:localPhotos')}</h2>
-        <button className="primary" onClick={() => input.current?.click()}><Icon name="folder" />{t('player:openPhotos')}</button>
-      </div>
-      <div className="local-photo-actions">
-        <input type="search" aria-label={t('player:searchPhotos')} placeholder={t('player:searchPhotos')} value={query}
-          onChange={event => search(event.currentTarget.value)} />
+        <form className="library-search" role="search" onSubmit={event => {
+          event.preventDefault();
+          root.current?.querySelector('button')?.focus();
+        }}>
+          <LibrarySearchFields ref={field} label={t('player:searchPhotos')} value={query} onChange={search} />
+        </form>
         {folders.length > 0 && <ChoiceMenu<string> label={t('player:photoFolders')} hideLabel value={folder}
           choices={[{ value: '', label: t('player:allPhotos') }, ...folders.map(path => ({ value: path, label: path }))]}
           onChange={setFolder} />}
       </div>
-      <PhotoGrid entries={slides} root={root} select={select} />
+      <div className="local-photo-results">
+        {slides.length ? <PhotoGrid entries={slides} root={root} select={select} /> :
+          <EmptyState icon="search" title={t('player:emptyPhotos')}>
+            <button type="button" className="secondary" onClick={reset}>{t('catalog:reset')}</button>
+          </EmptyState>}
+      </div>
     </Modal>}
     {first && <PhotoLightbox feed={feed} first={first} close={(key, index) => {
       select(undefined);

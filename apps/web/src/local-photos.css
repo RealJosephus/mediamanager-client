@@ -1,37 +1,47 @@
 dialog.modal.local-photo-album {
-  width: min(1120px, 96vw);
-  padding: clamp(12px, 3vw, 28px);
-  overscroll-behavior: contain;
+  width: min(1040px, calc(100vw - 64px)); height: min(78dvh, 760px);
+  padding: var(--mm-space-sm) var(--menu-inset) 0;
+  overflow: hidden;
 }
+dialog.local-photo-album[open] { display: flex; flex-direction: column; }
+.local-photo-album .library-page-head { flex: none; }
+.local-photo-album .library-page-head .primary { max-width: 46%; }
+.local-photo-album .primary span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .local-photo-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  margin-block-end: 18px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--panel-gap);
+  margin-block-end: var(--panel-gap);
 }
-.local-photo-actions h2 { flex: 1; margin: 0; min-width: 7em; }
-.local-photo-actions :is(input, .choice-menu) { flex: 1 1 220px; width: 0; min-width: 0; max-width: 100%; min-height: 44px; }
-.local-photo-actions .choice-trigger { width: 100%; max-width: 100%; justify-content: space-between; }
+.local-photo-actions .library-search { flex: 1 1 180px; min-width: 0; }
+.local-photo-actions .choice-menu { flex: 0 1 auto; min-width: 0; max-width: min(44%, 360px); }
+.local-photo-actions .choice-trigger { min-width: 0; max-width: 100%; justify-content: space-between; }
 .local-photo-actions .choice-trigger span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.local-photo-grid {
-  display: grid;
-  gap: clamp(8px, 1.5vw, 16px);
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(100px, 24vw, 168px)), 1fr));
+.local-photo-results {
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  margin-inline: calc(-1 * var(--menu-inset)); padding-inline: var(--menu-inset);
+  padding-block: var(--mm-space-sm) var(--panel-padding); scroll-padding-block: var(--mm-space-sm);
 }
-.local-photo-grid button {
-  display: grid;
-  gap: 6px;
-  padding: 0;
-  min-width: 0;
-  color: inherit;
-  text-align: start;
-  border: 0;
-  background: transparent;
+.local-photo-grid.library-photo-grid { margin: 0; }
+.local-photo-grid .library-photo-thumbnail img { position: absolute; inset: 0; }
+.local-photo-grid img[data-failed], .local-photo-grid img:not([data-failed]) + svg { visibility: hidden; }
+.local-photo-grid svg { color: var(--mm-ink-secondary); }
+@media (max-width: 639px) {
+  dialog.modal.local-photo-album {
+    width: 100%; max-width: none; height: var(--visible-height, 100dvh); max-height: none;
+    border: 0; border-radius: 0; padding-block: var(--bar-top, 0px) var(--bar-bottom, env(safe-area-inset-bottom));
+  }
+  .local-photo-actions .choice-menu { max-width: 100%; flex: 1 1 100%; }
+  .local-photo-actions .choice-trigger { width: 100%; }
+  .local-photo-grid.library-photo-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-.local-photo-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--mm-surface-2); border-radius: var(--mm-radius-md); }
-.local-photo-grid bdi { font-size: .875rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.local-photo-grid p { grid-column: 1 / -1; }
+@media (max-width: 359px) {
+  .local-photo-album .primary { min-width: var(--tap-target); padding-inline: 0; }
+  .local-photo-album .primary span { display: none; }
+}
+@media (max-height: 380px) {
+  .local-photo-actions .choice-menu { flex: 0 1 auto; max-width: 42%; }
+  .local-photo-actions .library-search { flex-basis: 110px; }
+  .local-photo-album .library-page-head, .local-photo-actions { margin-block-end: 0; }
+}
 .local-search-results button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .local-search-results bdi { min-width: 0; }
 .local-search-results svg { flex-shrink: 0; }
