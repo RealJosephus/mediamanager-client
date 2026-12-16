@@ -119,7 +119,8 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
     <button type="button" className="anchored-popover-item" disabled={action.disabled}
       onClick={() => { show(undefined); void run(action, data); }}><Icon name={icon} size={17} />{action.label}</button>;
   return <>
-    <List ref={node => { list.current = node; }} className={vertical ? 'space-tab-list' : 'browser-tabs'}
+    <List ref={(node: HTMLUListElement | HTMLDivElement | null) => { list.current = node; }}
+      className={vertical ? 'space-tab-list' : 'browser-tabs'}
       role={vertical ? undefined : 'tablist'} aria-label={t('workspace:openTabs')}>
       {tabs.map((tab, index) => {
         const current = tab.tabId === active;
