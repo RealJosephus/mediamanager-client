@@ -3415,6 +3415,12 @@ test('restores a filtered home, browses the selected library and renews an expir
   const rail = page.locator('.catalog-rail').filter({ hasText: item.Name });
   const art = rail.locator('.card-art').first();
   const track = rail.locator('.home-strip');
+  assert.ok(await rail.getByRole('button', { name: item.Name + ' 1:00 remaining', exact: true }).isVisible());
+  assert.ok(await art.evaluate(node => {
+    const time = node.querySelector('.resume-caption').getBoundingClientRect();
+    const progress = node.querySelector('.card-progress').getBoundingClientRect();
+    return time.width > 0 && time.right < node.getBoundingClientRect().right && time.bottom < progress.top;
+  }));
   await track.locator('.card-link').first().hover();
   assert.ok(await track.evaluate(node =>
     getComputedStyle(node).overflowY === 'hidden' && node.scrollHeight === node.clientHeight));

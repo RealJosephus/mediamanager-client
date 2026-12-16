@@ -327,6 +327,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   :is(.catalog-rail, .home-skeleton) .home-strip[data-shape=poster] { --basis: min(38vw, 164px); }
   .home-row:not([data-library-art]) .catalog-rail .home-strip[data-shape=landscape],
   .home-skeleton .home-strip[data-shape=landscape]:not([data-view=tiles]) { --basis: min(72vw, 300px); }
+  .home-row:not([data-library-art]) .catalog-rail .home-strip[data-shape=landscape]:has(> .media-card:only-child) { --basis: 100%; }
 }
 .home-skeleton { overflow: clip; }
 .home-skeleton .skeleton-title { display: flex; align-items: center; margin-block-end: var(--mm-space-xs); }
@@ -461,6 +462,13 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .card-caption > * { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .card-caption small { color: var(--color-secondary-ink); font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .card-caption .resume-caption { display: flex; align-items: baseline; gap: var(--mm-space-xs); }
+.card-art > .resume-caption {
+  position: absolute; z-index: 2; bottom: 10px; inset-inline-end: 9px;
+  max-width: calc(100% - 18px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: white; background: #000b; padding: 2px 6px; border-radius: 4px; pointer-events: none;
+  font-size: 12px; font-weight: 550; line-height: 16px; font-variant-numeric: tabular-nums;
+  transition: opacity var(--mm-motion-press);
+}
 .card-caption .episode-caption { display: flex; gap: .3em; }
 .episode-caption > :not(.hover-title) { flex: none; }
 .resume-caption > span { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
@@ -537,6 +545,9 @@ dialog.anchored-popover.card-menu { padding: 0; }
   [data-shape=square] > .card-shortcuts { aspect-ratio: 1; }
   :where(html:not([data-gamepad])) .media-card:not([data-menu-open]):is(:has(.card-art:hover), :has(.card-shortcuts:hover)) > .card-shortcuts {
     visibility: visible; opacity: 1; transition: scale var(--mm-motion-card-lift), visibility 0s 120ms, opacity 130ms ease 120ms;
+  }
+  :where(html:not([data-gamepad])) .media-card:not([data-menu-open]):has(> .card-shortcuts):has(.card-art:hover, .card-shortcuts:hover) .card-art > .resume-caption {
+    opacity: 0;
   }
   .card-shortcuts button:not(.card-play) {
     display: grid; place-items: center; pointer-events: auto; width: 32px; height: 32px;

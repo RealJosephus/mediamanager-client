@@ -165,6 +165,7 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
   const title = episodeOf || seasonOf || card.title;
   const year = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
   const remaining = resume ? remainingTime(card) : undefined;
+  const timeOnArt = !!remaining && !compact && shape === 'landscape';
   const namedEpisode = episodeOf && card.title !== episodeOf &&
     episodeTitle(card, episode, t('library:episodeNumber', { episode: card.episodeNumber! }));
   const context = seasonOf ? seasonCaption(card, t) : namedEpisode ? [episode, card.title].join(' · ') :
@@ -240,6 +241,7 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
       show();
     }}>
     <button className={compact ? 'card-link mm-tile' : 'card-link'} data-item-key={cardKey(entry)} data-slide={card.kind === 'photo' ? cardKey(entry) : undefined} type="button" ref={trigger} disabled={busy}
+      aria-label={timeOnArt ? [title, [context, remaining].filter(Boolean).join(' · ')].join(' ') : undefined}
       aria-description={badge ? badge.title : undefined}
       onFocus={() => preview?.(entry)} onBlur={() => preview?.()}
       onPointerDown={event => {
@@ -264,13 +266,14 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
             : card.kind === 'series' ? 'tv' : card.kind === 'photo' ? 'photo'
             : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'}>
         <CardFlag played={progress > 0 ? undefined : card.played} unplayedCount={unplayed} />
+        {timeOnArt && <span className="resume-caption">{remaining}</span>}
       </CardArtwork>}
       {compact && <span className="tile-icon-box">
         <Icon name={card.kind === 'library' ? 'library' : 'folder'} size={18} />
         {badge && <SourceBadge badge={badge} compact />}
       </span>}
       <CardCaption title={title} lang={card.titleLanguage}>
-        {remaining ? <small className="resume-caption">
+        {remaining && !timeOnArt ? <small className="resume-caption">
           {context && <><HoverTitle>{String(context)}</HoverTitle>{' · '}</>}<span>{remaining}</span>
         </small> : namedEpisode ? <small className="episode-caption">
           <bdi>{episode}</bdi><span> · </span><HoverTitle>{card.title}</HoverTitle>
