@@ -98,23 +98,29 @@ function handle(action: PadAction) {
     backStack.consume('remote');
     return;
   }
-  if (current?.matches('.timeline-scrubber input') && action === 'up') {
-    const options = current.closest('.stage, .native-stage')?.querySelector<HTMLElement>('[data-panel=settings]');
-    if (options && enabled(options)) { focus(options); return; }
+  const bar = current?.closest('.controls');
+  if (bar && current?.closest('.transport-row') && action === 'up') {
+    const seek = bar.querySelector<HTMLElement>('.timeline-scrubber input');
+    if (seek && enabled(seek)) { focus(seek); return; }
+  }
+  if (bar && current?.matches('.timeline-scrubber input') && (action === 'down' || action === 'up')) {
+    const next = action === 'down' ? bar.querySelector<HTMLElement>('.transport-play')
+      : bar.closest('.stage, .native-stage')?.querySelector<HTMLElement>('[data-panel=settings]');
+    if (next && enabled(next)) { focus(next); return; }
   }
   const stage = [...root.querySelectorAll<HTMLElement>('.stage, .native-stage')].find(node =>
-    visible(node) && node.querySelector('.picture-play') && !node.hasAttribute('data-controls-locked'));
+    visible(node) && node.querySelector('.transport-play') && !node.hasAttribute('data-controls-locked'));
   if (stage?.matches('.inactive')) {
     stage.dispatchEvent(new Event('gamepad-wake'));
     requestAnimationFrame(() => {
-      const play = stage.querySelector<HTMLElement>('.picture-play');
+      const play = stage.querySelector<HTMLElement>('.transport-play');
       if (play && enabled(play) && scope().contains(play)) focus(play);
     });
     return;
   }
   stage?.dispatchEvent(new Event('gamepad-wake'));
   if (!current) {
-    const entry = stage?.querySelector<HTMLElement>('.picture-play') ??
+    const entry = stage?.querySelector<HTMLElement>('.transport-play') ??
       [...root.querySelectorAll<HTMLElement>(controls)].find(enabled);
     if (entry) focus(entry);
     return;

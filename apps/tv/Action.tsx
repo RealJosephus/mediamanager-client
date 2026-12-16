@@ -1,4 +1,5 @@
 import { colors, tvDesignTokens as tv } from "@mediamanager/design-tokens";
+import { osdControl } from '@mediamanager/host-core/player-osd';
 import { ActionGlyph, type ActionIcon } from "./Icon";
 import { createContext, useContext, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { useMessages } from '@mediamanager/i18n/react';
@@ -69,7 +70,7 @@ const styles = StyleSheet.create({
   button: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 8, paddingHorizontal: 18, borderWidth: 2, borderRadius: 28, borderColor: "transparent", backgroundColor: colors.dark.surfaceHover },
   iconBox: { width: 52, height: 52, flexShrink: 0 },
   iconFace: { paddingHorizontal: 0, paddingVertical: 0, borderRadius: 26 },
-  overlayFace: { backgroundColor: colors.dark.osdScrim },
+  overlayFace: { backgroundColor: osdControl },
   tab: { paddingHorizontal: 10 },
   focused: { outlineColor: tv.focusRingColor, outlineOffset: ringGap, outlineWidth: tv.focusRingWidth },
   primary: { backgroundColor: "#ffffff", borderRadius: 999 },

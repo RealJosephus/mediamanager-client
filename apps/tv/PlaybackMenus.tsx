@@ -1,5 +1,5 @@
 import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import { audioPanels, playerPanels } from '@mediamanager/app-state/player-controls';
+import { audioPanels, playerPanels, transportPanelOrder } from '@mediamanager/app-state/player-controls';
 import { qualityLabel } from '@mediamanager/app-state/renditions';
 import { delayLimitMs, useTrackDelay, type TrackDelays } from '@mediamanager/app-state/track-delay';
 import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
@@ -7,7 +7,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Text } from './LocalizedText';
-import { findNodeHandle, FlatList, ScrollView, StyleSheet, TextInput, View, type LayoutChangeEvent, type PressableInstance } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, TextInput, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
@@ -68,7 +68,7 @@ function TrackDelay({ kind, revision, surface, delays }: {
 
 type Menu = 'tracks' | 'chapters' | 'quality' | 'sleep' | 'levels';
 
-export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, onAnchor, timeline, enteringFromTimeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, subtitleTitles }: {
+export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, subtitleTitles }: {
   audioOnly?: boolean;
   sleep?: SleepMenu;
   levels?: LevelController;
@@ -78,9 +78,7 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
   delays?: TrackDelays;
   bookChapters?: readonly SourceChapter[];
   onChapters?: (chapters: readonly SourceChapter[] | undefined) => void;
-  onAnchor?: (tag: number | undefined) => void;
   timeline?: number;
-  enteringFromTimeline?: boolean;
   hideChapters?: boolean;
   quality?: { options: readonly QualityOption[]; selected: string; select(id: string): void };
   libraryAudio?: LibraryAudioControls;
@@ -101,7 +99,6 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
   const [list, setList] = useState<PlaybackTracks>();
   const [error, setError] = useState('');
   const [open, setOpen] = useState<Menu | null>(null);
-  const [rows, setRows] = useState<Partial<Record<Menu, number>>>({});
   type FocusButton = PressableInstance & { requestTVFocus?(): void };
   const tracksButton = useRef<FocusButton>(null), chaptersButton = useRef<FocusButton>(null);
   const levelButton = useRef<FocusButton>(null);
@@ -216,18 +213,14 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
   useEffect(() => onChapters?.(current && !hideChapters ? list?.chapters : undefined), [onChapters, current, list, hideChapters]);
   const showChapters = chapterTime !== undefined && chapters.length > 0;
   const selectedQuality = quality?.options.find(entry => entry.id === quality.selected);
-  // The center of a full-width timeline may be farther away than the play
-  // button. Link only the bottom row so wrapped controls stay reachable.
   const buttons = { tracks: tracksButton, chapters: chaptersButton, quality: qualityButton, levels: levelButton, sleep: sleepButton };
   const visible = { tracks: showTracks, chapters: showChapters, quality: selectedQuality && quality && quality.options.length > 1,
     levels: showLevels, sleep };
-  const triggers = (Object.keys(buttons) as Menu[]).filter(key => visible[key]);
-  const last = Math.max(0, ...triggers.map(key => rows[key] ?? 0));
-  const first = triggers.find(key => (rows[key] ?? 0) === last);
-  const anchor = first && buttons[first];
-  useEffect(() => {
-    onAnchor?.(anchor?.current ? findNodeHandle(anchor.current) ?? undefined : undefined);
-  }, [anchor, onAnchor]);
+  const shortcuts: Partial<Record<typeof transportPanelOrder[number], Menu>> = {
+    chapterList: 'chapters', quality: 'quality', tracks: 'tracks', settings: 'levels',
+  };
+  const triggers = transportPanelOrder.map(key => shortcuts[key]).filter((key): key is Menu => !!key && !!visible[key]);
+  if (sleep) triggers.push('sleep');
   const panels = {
     tracks: playerPanels.tracks, chapters: playerPanels.chapterList, levels: playerPanels.settings,
     quality: audioOnly ? audioPanels.quality : playerPanels.quality,
@@ -243,12 +236,7 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
         setOpen(key);
         if (key === 'tracks') void load();
       },
-      focusable: !enteringFromTimeline || key === first,
-      nextFocusDown: (rows[key] ?? 0) === last ? timeline : undefined,
-      onLayout: timeline === undefined ? undefined : (event: LayoutChangeEvent) => {
-        const { y } = event.nativeEvent.layout;
-        setRows(current => current[key] === y ? current : { ...current, [key]: y });
-      },
+      nextFocusUp: timeline,
     };
   }
   if (!triggers.length && !open) return null;

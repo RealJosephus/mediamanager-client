@@ -291,7 +291,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 :where(html:not([data-reduced-motion])) .playback-opening [role=status]::before { animation: media-opening .8s linear infinite; }
 :is(.stage, .native-stage) > .start svg { width: 32px; height: 32px; }
 :is(.stage,.native-stage):has(> .controls) { touch-action: none; -webkit-touch-callout: none; }
-[data-controls-locked] > :is(.controls,.native-header,.native-error,.rewind-caption,.player-drawer,.playback-stats,.center-transport,.skip-media-segment) { display: none !important; }
+[data-controls-locked] > :is(.controls,.native-header,.native-error,.rewind-caption,.player-drawer,.playback-stats,.skip-media-segment) { display: none !important; }
 [data-short-picture]:has(.skip-media-segment) .osd-title { visibility: hidden; }
 @media (min-width: 480px) {
   :is(.stage,.native-stage):not([data-short-picture]):has(> .skip-media-segment) .osd-title { inset-inline-end: max(18%, 220px); }
@@ -299,13 +299,12 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 @media (max-width: 479px) {
   :is(.stage,.native-stage):not([data-short-picture]) { --skip-bottom: var(--float-bottom); }
 }
-html[data-gamepad] .transport-row .transport-skip { display: none; }
 .rewind-caption { position: absolute; z-index: 3; inset-block-end: calc(var(--safe-bottom, 0px) + 116px);
   inset-inline-start: max(12px, var(--safe-left)); max-width: 48%; padding: 6px 12px; border-radius: 20px;
   pointer-events: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #0a0a0ad9; }
 .picture-dimmer { position: absolute; inset: 0; z-index: 21; background: black; pointer-events: none; }
 .stage > .gesture-level, .native-stage > .gesture-level { z-index: 22; }
-:is(.stage,.native-stage):has(> .gesture-level[data-active]) :is(.controls,.player-strip,.center-transport) {
+:is(.stage,.native-stage):has(> .gesture-level[data-active]) :is(.controls,.player-strip) {
   opacity: 0; pointer-events: none;
 }
 /* On short screens the toolbar lifts plain dialogue into the middle of the picture. */
@@ -313,20 +312,7 @@ html[data-gamepad] .transport-row .transport-skip { display: none; }
   bottom: clamp(0px, 500px - 100%, 24%);
   max-width: 20vh;
 }
-/* A directional controller needs a persistent focus target in the picture. */
-html:not([data-gamepad]) .center-transport { display: none; }
 html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden; }
-.center-transport { position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%);
-  display: flex; align-items: center; gap: clamp(12px, 3vw, 24px); pointer-events: none; }
-.center-transport button { display: grid; place-items: center; flex: none; width: 48px; height: 48px; padding: 0;
-  border-radius: 50%; color: #e5e5ea; background: #101012bd; font-size: 16px; font-variant-numeric: tabular-nums; pointer-events: auto; }
-.center-transport .picture-play { width: 64px; height: 64px; color: white; }
-.center-transport button:hover { background: #343436e0; }
-.inactive .center-transport button { pointer-events: none; }
-:is(.stage,.native-stage):has([data-player-drawer=open]) .center-transport { display: none; }
-[data-short-picture] > .center-transport { display: none; }
-@media (max-height: 480px) { .stage .center-transport { top: calc(50% - 20px); } }
-@media (max-height: 320px) { .center-transport { display: none; } }
 .osd-title h1:has(.episode-return) { overflow: visible; min-width: 0; }
 .osd-title .episode-return {
   display: grid; justify-items: start; align-content: center; gap: 3px; max-width: 100%; min-width: 0; min-height: 44px;
@@ -354,10 +340,10 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
 }
 .controls:has(.mm-vol-group :focus-visible, .mm-vol-group[data-volume-open]) .osd-title { visibility: hidden; }
 .level-error { position: absolute; inset-block-end: 100%; inset-inline: 4px; background: var(--mm-status-err-bg); color: var(--mm-status-err-fg); padding: 6px; border-radius: 6px; }
-:where(html:not([data-reduced-motion])) :is(.stage,.native-stage).inactive :is(.controls,.center-transport),
+:where(html:not([data-reduced-motion])) :is(.stage,.native-stage).inactive .controls,
 :where(html:not([data-reduced-motion])) .book-reader.inactive > :is(.library-heading, .reader-controls) { transition: opacity var(--overlay-fade, 500ms) ease-in-out; }
 .stage.inactive, .native-stage.inactive { cursor: none; }
-:is(.stage,.native-stage).inactive:not(:has([data-player-drawer=open],dialog[open])) :is(.controls,.center-transport) { opacity: 0; pointer-events: none; }
+:is(.stage,.native-stage).inactive:not(:has([data-player-drawer=open],dialog[open])) .controls { opacity: 0; pointer-events: none; }
 :is(.stage,.native-stage).inactive .mm-vol-group .mm-vol-wrap { visibility: hidden; pointer-events: none; }
 .seek-preview {
   --half-width: min(80px, 22vw, 50%);

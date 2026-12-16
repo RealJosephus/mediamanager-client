@@ -47,29 +47,29 @@ extension FocusTests {
         selectButton("Foreground mask · Off")
         selectButton("Apply foreground mask")
         XCTAssertTrue(app.buttons["Foreground mask · On"].waitForExistence(timeout: 35), app.debugDescription)
-        selectButton("Forward 30 s")
+        for _ in 0..<6 { selectButton("Forward 5 s") }
         // The first Metal inference can still be compiling when Select is delivered.
         // Require the decoded frame and playback clock before sampling the overlay.
-        let advanced = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", #"0:3[0-9] / 1:00"#)).firstMatch
+        let advanced = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", #"0:3[0-9]"#)).firstMatch
         XCTAssertTrue(advanced.waitForExistence(timeout: 35), app.debugDescription)
         _ = try pixel([255, 0, 254], name: "Paused mask seek")
         try commentInk(cyan, name: "Comments after seek")
         XCTAssertTrue(app.buttons["Foreground mask · On"].exists, app.debugDescription)
-        for _ in 0..<3 { selectButton("Back 10 s") }
+        for _ in 0..<6 { selectButton("Back 5 s") }
         _ = try pixel([0, 255, 0], name: "Paused mask rewind")
         try commentInk(red, name: "Comments after rewind")
         selectButton("Foreground mask · On")
         selectButton("Off", type: .any)
         XCTAssertTrue(app.buttons["Foreground mask · Off"].waitForExistence(timeout: 8))
-        selectButton("Back 10 s")
-        XCTAssertTrue(app.staticTexts["0:00 / 1:00"].waitForExistence(timeout: 10), app.debugDescription)
+        selectButton("Back 5 s")
+        XCTAssertTrue(app.staticTexts["0:00"].waitForExistence(timeout: 10), app.debugDescription)
         XCUIRemote.shared.press(.playPause)
         try commentInk([255, 255, 0], horizontal: 0.75...1, name: "Scrolling comment enters on the right")
         try commentInk([255, 255, 0], horizontal: 0...0.25, name: "Scrolling comment reaches the left")
         XCUIRemote.shared.press(.playPause)
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
-        selectButton("Back 10 s")
-        XCTAssertTrue(app.staticTexts["0:00 / 1:00"].waitForExistence(timeout: 10), app.debugDescription)
+        selectButton("Back 5 s")
+        XCTAssertTrue(app.staticTexts["0:00"].waitForExistence(timeout: 10), app.debugDescription)
         selectButton("Danmaku")
         selectButton("Comment filters")
         selectButton("Comments later")

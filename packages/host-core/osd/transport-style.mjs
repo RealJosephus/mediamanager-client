@@ -1,3 +1,7 @@
+import { osdControl, osdScrims } from './controls.mjs';
+
+const scrim = stops => stops.map(({ offset, opacity }) => `rgba(0,0,0,${opacity}) ${offset * 100}%`).join(', ');
+
 // One stylesheet for the app transport and the isolated video surface.
 export const transportStyles = `
 .transport-row > button { flex: none; padding: 0; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
@@ -7,7 +11,7 @@ export const transportStyles = `
   inset: calc(0px - var(--safe-top, 0px) - var(--strip-gap, 0px))
     calc(0px - var(--safe-right, 0px) - var(--strip-gap, 0px)) -24px
     calc(0px - var(--safe-left, 0px) - var(--strip-gap, 0px));
-  background: linear-gradient(180deg, rgb(0 0 0 / 68%), rgb(0 0 0 / 36%) 48%, transparent);
+  background: linear-gradient(180deg, ${scrim(osdScrims.top)});
 }
 [data-short-picture] .player-strip::before { bottom: 0; }
 .controls {
@@ -21,7 +25,7 @@ export const transportStyles = `
 .controls::before {
   content: ''; pointer-events: none; position: absolute; z-index: -1;
   inset: -50px calc(-1 * var(--bar-right)) calc(-1 * var(--bar-bottom)) calc(-1 * var(--bar-left));
-  background: linear-gradient(0deg, rgb(0 0 0 / 80%), rgb(0 0 0 / 49%) 46%, transparent);
+  background: linear-gradient(0deg, ${scrim(osdScrims.bottom)});
 }
 [data-short-picture] > .controls::before { top: -12px; }
 .locked-actions, .transport-feedback { position: absolute; z-index: 4; background: #0a0a0ae6; color: #e5e5ea; border-radius: 24px; }
@@ -47,7 +51,7 @@ export const transportStyles = `
   inset-inline-start: calc(max(var(--float-edge), var(--safe-left)) - var(--bar-left));
 }
 /* If back and lock no longer fit vertically, dock lock in the action row. */
-[data-low-picture] .transport-row .transport-lock { position: static; background-color: rgb(18 18 21 / 54%); }
+[data-low-picture] .transport-row .transport-lock { position: static; background-color: ${osdControl}; }
 [data-low-picture] .osd-title, [data-short-picture]:not(:has(.transport-lock:not([hidden]))) .osd-title { inset-inline-start: 14px; }
 [data-minimal-picture] .osd-title,
 [data-low-picture]:has(.playback-flash:not([hidden]), .transport-feedback:not([hidden])) .osd-title { visibility: hidden; }
@@ -98,7 +102,7 @@ export const transportStyles = `
 .transport-spacer { flex: 1 1 0; min-width: 0; }
 .player-strip.native-header .panel-button, .transport-row > button, .transport-row .mm-vol-group > button,
 .transport-row .panel-button, .transport-row .choice-trigger {
-  border: 2px solid transparent; border-radius: 999px; background: rgb(18 18 21 / 54%) padding-box;
+  border: 2px solid transparent; border-radius: 999px; background: ${osdControl} padding-box;
   color: #fff; box-sizing: border-box;
 }
 .transport-row > .transport-lock { background-color: #0a0a0ad9; }

@@ -1,7 +1,8 @@
 import { usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import { boostCycle, holdDelay, rateLabel, skipGlyph } from '@mediamanager/host-core/player-osd';
 import { OsdIcon as Icon, type OsdName } from './osd-icon';
-import { playAction, TransportButtons, type TransportState } from '@mediamanager/app-state/player-controls';
+import { playAction, PlayerOsd, type TransportButton, type TransportState } from '@mediamanager/app-state/player-controls';
+import { skipSteps } from '@mediamanager/host-core/player-osd';
 import type { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -356,19 +357,16 @@ export function CorePlayer(props: CorePlayerProps) {
   const playLabel = t(playAction(state).label);
   const nextChapter = props.chapters?.find(chapter => chapter.start > state.time && chapter.start <= state.duration);
   const fullLabel = immersive ? t('player:exitImmersive') : t('player:enterImmersive');
-  const buttons = (center: boolean) => <TransportButtons state={state} t={t} center={center} skip={skip} toggle={onToggle}
-    next={props.onNext} chapter={nextChapter && (() => props.onSeek(nextChapter.start))}>
-    {button => {
-      if (button.kind === 'skip') return <SkipButton {...button} />;
-      const { kind, icon, label, press } = button;
-      const toggle = kind === 'toggle';
-      return <button type="button" className={toggle ? center ? 'picture-play' : 'transport-play' : kind}
-        title={center ? undefined : label} aria-label={label} onClick={press}
-        aria-keyshortcuts={center ? undefined : toggle ? 'Space K MediaPlayPause' : kind === 'next-chapter' ? 'PageUp' : undefined}>
-        <Icon name={icon} size={center ? 32 : toggle ? 27 : kind === 'next-episode' ? 23 : 20} />
-      </button>;
-    }}
-  </TransportButtons>;
+  const renderButton = (button: TransportButton) => {
+    if (button.kind === 'skip') return <SkipButton {...button} />;
+    const { kind, icon, label, press } = button;
+    const toggle = kind === 'toggle';
+    return <button type="button" className={toggle ? 'transport-play' : kind}
+      title={label} aria-label={label} onClick={press}
+      aria-keyshortcuts={toggle ? 'Space K MediaPlayPause' : kind === 'next-chapter' ? 'PageUp' : undefined}>
+      <Icon name={icon} size={toggle ? 27 : kind === 'next-episode' ? 23 : 20} />
+    </button>;
+  };
   return <>
     {!locked && <PlaybackContext toolbar={toolbar} commands={commands} playLabel={playLabel} fullLabel={fullLabel} />}
     {pictureLight < 100 && <div className="picture-dimmer" aria-hidden="true" style={{ opacity: (100 - pictureLight) * .0085 }} />}
@@ -388,32 +386,31 @@ export function CorePlayer(props: CorePlayerProps) {
       <output className="playback-boost" style={{ '--boost-cycle': boostCycle(rate) } as React.CSSProperties}>
         <span>{t('player:speedBoost')}</span><b className="sr-only"> {rateLabel(rate)}</b>
       </output>}
-    {!props.embedded && !locked && <div className="center-transport" role="group" aria-label={t('player:mediaPlayer')}>
-      {buttons(true)}
-    </div>}
     {locked && <div className="locked-actions">
       <button onClick={unlock}><Icon name="unlock" size={20} />{t('player:unlockControls')}</button>
     </div>}
     <div className="controls" ref={toolbar}>
-      {props.title}
-      <div className="timeline-row">
-        <TimelineScrubber {...props} swipeTime={swipe?.cancel ? state.time : swipe?.seconds} />
-      </div>
-      <div className="transport-row">
-        {buttons(false)}
-        <LevelControls controller={props.levels} t={t} />
-        <span className="transport-spacer" />
-        {props.levels && !props.liveLabel && <PlayerRate controller={props.levels} label={t('player:playbackSpeed')}
+      <PlayerOsd state={state} t={t} skip={skip} toggle={onToggle} title={props.title}
+        {...skipSteps(props.settings)}
+        next={props.onNext} chapter={nextChapter && (() => props.onSeek(nextChapter.start))}
+        row={(kind, content) => <div className={kind + '-row'}>{content}</div>}
+        timeline={<TimelineScrubber {...props} swipeTime={swipe?.cancel ? state.time : swipe?.seconds} />}
+        levels={<LevelControls controller={props.levels} t={t} />}
+        spacer={<span className="transport-spacer" />}
+        rate={props.levels && !props.liveLabel && <PlayerRate controller={props.levels} label={t('player:playbackSpeed')}
           back={t('player:siteBack')} onMenu={props.embedded?.rateMenu} />}
-        <span className="transport-menus" />
-        {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')}
-          title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={20} /></button>}
-        {props.onPip && <button className="picture-in-picture" title={t('player:pictureInPicture')}
-          aria-label={t('player:pictureInPicture')} onClick={props.onPip}><Icon name="pip" size={24} /></button>}
-        {props.theater}
-        <button disabled={props.fullscreenPending} title={fullLabel} aria-keyshortcuts="F" aria-label={fullLabel}
-          onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
-      </div>
+        panels={<span className="transport-menus" />}
+        trailing={<>
+          {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')}
+            title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={20} /></button>}
+          {props.onPip && <button className="picture-in-picture" title={t('player:pictureInPicture')}
+            aria-label={t('player:pictureInPicture')} onClick={props.onPip}><Icon name="pip" size={24} /></button>}
+          {props.theater}
+          <button disabled={props.fullscreenPending} title={fullLabel} aria-keyshortcuts="F" aria-label={fullLabel}
+            onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
+        </>}>
+        {renderButton}
+      </PlayerOsd>
     </div>
   </>;
 }

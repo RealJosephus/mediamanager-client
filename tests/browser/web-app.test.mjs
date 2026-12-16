@@ -74,13 +74,19 @@ test('gamepad wakes before activation, previews mirrored seeks, and keeps focus 
   const focused = selector => page.waitForFunction(selector => document.activeElement?.matches(selector), selector);
   await page.locator('.native-stage.inactive').waitFor();
   await press(0);
-  await focused('.picture-play');
+  await focused('.transport-play');
+  assert.equal(await page.locator('.native-stage .transport-play').count(), 1);
+  assert.equal(await page.locator('.native-stage .transport-skip').count(), 2);
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.pauseChanges), []);
   await press(0);
   assert.deepEqual(await page.evaluate(() => window.pauseChanges), [true]);
   await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
-  await press([0, 0.9]);
+  await press([0, -0.9]);
+  await focused('.timeline-scrubber input');
+  await press(13);
+  await focused('.transport-play');
+  await press(12);
   await focused('.timeline-scrubber input');
   const value = () => page.getByRole('slider', { name: 'Seek' }).inputValue();
   await press(15);
@@ -2269,7 +2275,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     do {
       // The paused transport is centered over the authored bitmap. Sample the composed video and captions alone.
       const { data } = PNG.sync.read(await page.screenshot({ clip,
-        style: '.stage > :is(.player-drawer, .center-transport, .controls) { visibility: hidden !important }' }));
+        style: '.stage > :is(.player-drawer, .controls) { visibility: hidden !important }' }));
       white = 0;
       for (let i = 0; i < data.length; i += 4) if (Math.min(data[i], data[i + 1], data[i + 2]) > 220) white++;
       if (visible ? white > 80 : white === 0) return white;

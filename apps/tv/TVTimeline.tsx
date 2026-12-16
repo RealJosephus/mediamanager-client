@@ -9,7 +9,7 @@ import { AppState, BackHandler, findNodeHandle, Image, Pressable, type Pressable
 import { TVControlsActive } from './Action';
 
 const styles = StyleSheet.create({
-  row: { width: '100%', zIndex: 2 },
+  row: { flex: 1, minWidth: 0, zIndex: 2 },
   band: { height: 44, justifyContent: 'center', borderRadius: 8, paddingHorizontal: 8 },
   focus: { outlineColor: tv.focusRingColor, outlineWidth: tv.focusRingWidth, outlineOffset: 4, backgroundColor: '#0a0a0ad9' },
   rail: { height: 8, borderRadius: 4, backgroundColor: '#ffffff47', justifyContent: 'center' },
@@ -60,14 +60,14 @@ function Thumbnail({ tile, sheets }: { tile: TimelineFrame; sheets: Map<string, 
 interface Props {
   time: number; duration: number; seekable: boolean; peek?: number;
   chapters?: readonly SourceChapter[]; preview?: SourceTimelinePreview;
-  back: number; forward: number; up?: number; down?: number;
+  back: number; forward: number; down?: number;
   onAnchor(handle?: number): void;
   onFocusChange(focused: boolean): void;
   seek(position: number): void;
   returnFocus(): void;
 }
 
-export function TVTimeline({ time, duration, seekable, peek, chapters, preview, back, forward, up, down, onAnchor, onFocusChange, seek, returnFocus }: Props) {
+export function TVTimeline({ time, duration, seekable, peek, chapters, preview, back, forward, down, onAnchor, onFocusChange, seek, returnFocus }: Props) {
   const t = useMessages(), layout = useInterfaceDirection();
   const active = useContext(TVControlsActive) && seekable;
   const attach = useCallback((button: PressableInstance | null) => {
@@ -143,7 +143,7 @@ export function TVTimeline({ time, duration, seekable, peek, chapters, preview, 
   const offset = target === undefined ? 0 : Math.min(width - size, Math.max(0, 8 + (width - 16) * target / duration - size / 2));
   return <TVFocusGuideView trapFocusLeft trapFocusRight style={styles.row} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
     <Pressable ref={attach} focusable={active} disabled={!active} accessible={active} accessibilityRole="adjustable" accessibilityLabel={t('player:seek')}
-      accessibilityHint={t('player:seekRemoteKeys')} nextFocusUp={up} nextFocusDown={down}
+      accessibilityHint={t('player:seekRemoteKeys')} nextFocusDown={down}
       accessibilityValue={{ min: 0, max: Math.ceil(duration), now: Math.floor(current), text: description }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }, { name: 'activate' }]}
       onAccessibilityAction={event => {

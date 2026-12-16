@@ -6,7 +6,7 @@ import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-cus
 import type { watchMatroskaPreviews, MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { SourcePlaybackSettings, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import { durationDisplay, skipSeconds } from '@mediamanager/host-core/player-osd';
+import { durationDisplay, skipSteps } from '@mediamanager/host-core/player-osd';
 import { watchPlayedFrames } from './played-frames';
 
 export interface TimelineProps {
@@ -49,7 +49,7 @@ export function seekTarget(key: string, base: number, duration: number, chapters
     case 'j': case 'l': case 'arrowright': case 'arrowleft': {
       const arrow = key.startsWith('arrow');
       const forward = arrow ? (key === 'arrowright') !== rtl : key === 'l';
-      const step = forward ? settings?.skipForwardSeconds ?? skipSeconds : settings?.skipBackSeconds ?? skipSeconds;
+      const step = skipSteps(settings)[forward ? 'forward' : 'back'];
       seconds = base + (forward ? 1 : -1) * (arrow && shift ? 3 : step);
       break;
     }
@@ -218,7 +218,8 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
       if (action === 'left' || action === 'right') {
         event.preventDefault();
         const forward = (action === 'right') !== (getComputedStyle(input).direction === 'rtl');
-        const step = forward ? settings?.skipForwardSeconds ?? skipSeconds : -(settings?.skipBackSeconds ?? skipSeconds);
+        const steps = skipSteps(settings);
+        const step = forward ? steps.forward : -steps.back;
         const next = Math.min(duration, Math.max(0, (pending.current ?? current) + step));
         pending.current = next;
         keyboard.current = null;

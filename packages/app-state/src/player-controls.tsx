@@ -19,6 +19,7 @@ export const playerPanels = {
 } as const;
 export type PlayerPanel = keyof typeof playerPanels;
 export const panelOrder = Object.keys(playerPanels) as PlayerPanel[];
+export const transportPanelOrder = ['episodes', 'queue', 'chapterList', 'quality', 'tracks', 'settings'] as const;
 export const audioPanels = {
   quality: { icon: 'music', label: 'library:audioQuality' },
   sleep: { icon: 'moon', label: 'library:sleepTimer' },
@@ -38,29 +39,58 @@ export function playAction({ paused, ended }: Pick<TransportState, 'paused' | 'e
     icon: paused || ended ? 'play' : 'pause' } as const;
 }
 
-type Button = { label: string; press(): void } & (
+export type TransportButton = { label: string; press(): void } & (
   | { kind: 'skip'; seconds: number }
   | { kind: 'toggle'; icon: 'play' | 'pause' }
   | { kind: 'next-episode' | 'next-chapter'; icon: 'next' }
 );
 
-export function TransportButtons({ state, t, back = skipSeconds, forward = skipSeconds, center, skip, toggle, next, chapter, children }: {
-  state: TransportState; t: ReturnType<typeof useMessages>; back?: number; forward?: number; center?: boolean;
+type TransportProps = {
+  state: TransportState; t: ReturnType<typeof useMessages>; back?: number; forward?: number;
   skip(seconds: number): void; toggle(): void; next?(): void; chapter?(): void;
-  children(button: Button): ReactNode;
-}) {
+  children(button: TransportButton): ReactNode;
+};
+
+export function TransportButtons({ state, t, back = skipSeconds, forward = skipSeconds, skip, toggle, next, chapter, children }: TransportProps) {
   const seekable = canSeekMedia(state);
   const play = playAction(state);
-  const label = center ? state.ended ? 'player:replayVideo' : state.paused ? 'player:playVideo' : 'player:pauseVideo' : play.label;
   function jump(seconds: number) {
     return children({ kind: 'skip', seconds, label: t(seconds < 0 ? 'player:backSeconds' : 'player:forwardSeconds',
       { value: Math.abs(seconds) }), press: () => skip(seconds) });
   }
   return <>
     {seekable && jump(-back)}
-    {children({ kind: 'toggle', icon: play.icon, label: t(label), press: toggle })}
+    {children({ kind: 'toggle', icon: play.icon, label: t(play.label), press: toggle })}
     {seekable && jump(forward)}
-    {!center && (next ? children({ kind: 'next-episode', icon: 'next', label: t('library:nextEpisode'), press: next })
-      : seekable && chapter && children({ kind: 'next-chapter', icon: 'next', label: t('player:nextChapter'), press: chapter }))}
+    {next ? children({ kind: 'next-episode', icon: 'next', label: t('library:nextEpisode'), press: next })
+      : seekable && chapter && children({ kind: 'next-chapter', icon: 'next', label: t('player:nextChapter'), press: chapter })}
+  </>;
+}
+
+// The panel host can outlive the decoder, e.g. while opening a file or switching streams.
+export function OsdHeader({ navigation, identity, tools }: {
+  navigation?: ReactNode; identity: ReactNode; tools: ReactNode;
+}) {
+  return <>{navigation}{identity}{tools}</>;
+}
+
+// Render the same two rows for all video surfaces. Hosts supply the platform
+// primitives and available actions, never a separate row for an input device.
+export function PlayerOsd({ title, clock, timeline, row, levels, spacer, rate, panels, trailing, ...transport }: TransportProps & {
+  title?: ReactNode; clock?: ReactNode; timeline: ReactNode;
+  row(kind: 'timeline' | 'transport', content: ReactNode): ReactNode;
+  levels?: ReactNode; spacer: ReactNode; rate?: ReactNode; panels: ReactNode; trailing?: ReactNode;
+}) {
+  return <>
+    {title}
+    {row('timeline', <>{clock}{timeline}</>)}
+    {row('transport', <>
+      <TransportButtons {...transport} />
+      {levels}
+      {spacer}
+      {rate}
+      {panels}
+      {trailing}
+    </>)}
   </>;
 }

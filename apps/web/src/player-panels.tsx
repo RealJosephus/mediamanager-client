@@ -1,6 +1,6 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { panelAtBottom, playerLayout, sizePlayer } from '@mediamanager/host-core/player-osd';
-import { playerPanels, panelOrder as order, type PlayerPanel as Group } from '@mediamanager/app-state/player-controls';
+import { OsdHeader, playerPanels, panelOrder as order, transportPanelOrder, type PlayerPanel as Group } from '@mediamanager/app-state/player-controls';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
@@ -265,26 +265,30 @@ export function PlayerPanels(props: Props) {
     {/* Keep the strip identifiable in a newly attached WebView accessibility tree,
         including when the visible title is truncated on a phone. */}
     <header className="player-strip native-header" ref={header} role="group" aria-label={title}>
-      {exitImmersive ? <button className="panel-button" aria-label={t('library:musicBack')} title={t('player:exitImmersive')}
-        aria-description={t('player:exitImmersive')} onClick={exitImmersive}><Icon name="back" size={24} /></button> : <>
-        {exitPlayback && !props.inlineDetail && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
-          aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>}
-      </>}
-      {inStrip && playbackTitle ? playbackTitle : <span className="osd-brand">
-        {props.logo && props.logo !== failedLogo && <MediaImage variant="logo" src={props.logo} onError={() => setFailedLogo(props.logo)} />}
-      </span>}
-      {!transport && <h1 title={title} dir="auto">{title}</h1>}
-      {!exitImmersive && props.leading}
-      {files}
-      <div className="player-tools">
-        {available.includes('comments') && button('comments')}
-        {props.onSyncPlay && <button className="panel-button" aria-label={label('room')} title={label('room')}
-          aria-haspopup="dialog" onClick={props.onSyncPlay}><Icon name={playerPanels.room.icon} size={23} /></button>}
-        {available.filter(group => group !== 'comments' && group !== 'effects' && group !== 'chapterList' && !atBottom(group)).map(button)}
-      </div>
+      <OsdHeader navigation={exitImmersive ? <button className="panel-button" aria-label={t('library:musicBack')} title={t('player:exitImmersive')}
+          aria-description={t('player:exitImmersive')} onClick={exitImmersive}><Icon name="back" size={24} /></button> : <>
+          {exitPlayback && !props.inlineDetail && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
+            aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>}
+        </>}
+        identity={<>
+          {inStrip && playbackTitle ? playbackTitle : <span className="osd-brand">
+            {props.logo && props.logo !== failedLogo && <MediaImage variant="logo" src={props.logo} onError={() => setFailedLogo(props.logo)} />}
+          </span>}
+          {!transport && <h1 title={title} dir="auto">{title}</h1>}
+        </>}
+        tools={<>
+          {!exitImmersive && props.leading}
+          {files}
+          <div className="player-tools">
+            {available.includes('comments') && button('comments')}
+            {props.onSyncPlay && <button className="panel-button" aria-label={label('room')} title={label('room')}
+              aria-haspopup="dialog" onClick={props.onSyncPlay}><Icon name={playerPanels.room.icon} size={23} /></button>}
+            {available.filter(group => group !== 'comments' && group !== 'effects' && group !== 'chapterList' && !atBottom(group)).map(button)}
+          </div>
+        </>} />
     </header>
     {transport && !inStrip && createPortal(playbackTitle, transport.closest('.controls')!)}
-    {transport && createPortal((['episodes', 'queue', 'quality', 'tracks', 'settings'] as const)
+    {transport && createPortal(transportPanelOrder
       .filter(group => atBottom(group) && available.includes(group)).map(button), transport)}
     <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={label(active ?? 'settings')}
       data-player-drawer={active ? 'open' : 'closed'} data-menu={active} data-expanded={expanded} inert={!active} aria-hidden={!active}>

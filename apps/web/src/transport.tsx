@@ -26,7 +26,7 @@ export function useIdleControls(playingTitle: string | null | undefined) {
   const clearControlFocus = useCallback(() => {
     const current = document.activeElement;
     if (current instanceof HTMLElement && stage.current?.contains(current) &&
-      current.closest('.player-strip, .controls, .center-transport') && !current.closest('dialog[open]')) current.blur();
+      current.closest('.player-strip, .controls') && !current.closest('dialog[open]')) current.blur();
   }, []);
   const hide = useCallback(() => {
     clearControlFocus();
@@ -44,7 +44,7 @@ export function useIdleControls(playingTitle: string | null | undefined) {
     let tabbing = false, pressed: number | undefined;
     const update = () => setHolding(pressed !== undefined ||
       !!node.querySelector('[data-player-drawer="open"], dialog[open], [data-dragging=true], .osd-title [data-repeat], :scope > [role=alert]') ||
-      tabbing && !!node.querySelector('.controls :focus, .player-strip :focus, .center-transport :focus, .skip-media-segment :focus'));
+      tabbing && !!node.querySelector('.controls :focus, .player-strip :focus, .skip-media-segment :focus'));
     const key = (event: KeyboardEvent) => {
       if (tabbing || event.key === 'Tab') {
         tabbing = event.key === 'Tab';
@@ -53,7 +53,7 @@ export function useIdleControls(playingTitle: string | null | undefined) {
     };
     const pointer = (event: PointerEvent) => {
       if (tabbing) { tabbing = false; update(); }
-      if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('.controls,.player-strip,.center-transport')) {
+      if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('.controls,.player-strip')) {
         pressed = event.pointerId;
         update();
       }

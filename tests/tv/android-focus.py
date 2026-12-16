@@ -181,15 +181,41 @@ def track_below(pattern):
     return wait_focus(pattern)
 
 
+def focus_tracks_from_play():
+    remote("DPAD_UP")
+    wait_focus("Seek.*")
+    track_below("Play")
+    select_button("Audio and subtitles", activate=False)
+
+
 def focus_forward_from_tracks():
-    track_below("Seek.*")
-    if track_below("Play|Back 10 s") == "Play":
-        remote("DPAD_LEFT")
-        wait_focus("Back 10 s")
+    remote("DPAD_UP")
+    wait_focus("Seek.*")
+    track_below("Play")
+    remote("DPAD_LEFT")
+    wait_focus("Back 5 s")
     remote("DPAD_RIGHT")
     wait_focus("Play")
     remote("DPAD_RIGHT")
-    wait_focus("Forward 30 s")
+    wait_focus("Forward 5 s")
+
+
+def check_video_controls():
+    nodes = window()
+
+    def bounds(pattern):
+        matches = [node for node in nodes if node.get("focusable") == "true" and re.fullmatch(pattern, control_label(node))]
+        assert len(matches) == 1, (pattern, len(matches))
+        return list(map(int, re.findall(r"-?\d+", matches[0].get("bounds"))))
+
+    play, tracks, seek = bounds("Play"), bounds("Audio and subtitles"), bounds("Seek.*")
+    assert abs(play[1] - tracks[1]) <= 2 and seek[3] < play[1], (play, tracks, seek)
+    with Image.open(io.BytesIO(navigation_icon("Play", "network-transport"))) as image:
+        assert play[2] < image.width / 2 < tracks[0], (play, tracks)
+        # Green is absent from the magenta fixture except for the white outline and glyphs.
+        x = (play[0] + play[2]) // 2
+        ring = image.crop((x - 3, play[3], x + 3, play[3] + 14))
+        assert ring.getchannel("G").getextrema()[1] > 220, "Bottom of play focus ring clipped"
 
 
 def wait_transport(label, focus):
@@ -292,7 +318,7 @@ def test_network_library():
     wait_pixel("network-resume", (255, 0, 254))
     remote("MEDIA_PAUSE")
     wait_focus("Play")
-    navigation_icon("Play", "network-transport")
+    check_video_controls()
     navigation_icon("Audio and subtitles", "network-panel-icons")
     select_button("Audio and subtitles")
     wait_focus("Close")
@@ -408,25 +434,26 @@ def local_comments():
     # native scene acceptance and actual rendering while playback remains paused.
     wait_button("Foreground mask · On", timeout=40)
     visible_comment("comments-mask-paused", red, timeout=40)
-    select_button("Forward 30 s")
-    wait_text(r"0:3\d / 1:00")
+    for _ in range(6):
+        select_button("Forward 5 s")
+    wait_text(r"0:3\d")
     visible_comment("comments-after-seek", cyan)
-    for _ in range(3):
-        select_button("Back 10 s")
-    wait_text(r"0:0\d / 1:00")
+    for _ in range(6):
+        select_button("Back 5 s")
+    wait_text(r"0:0\d")
     visible_comment("comments-after-rewind", red)
     select_button("Foreground mask · On")
     select_button("Off")
     wait_button("Foreground mask · Off")
-    select_button("Back 10 s")
-    wait_text("0:00 / 1:00")
+    select_button("Back 5 s")
+    wait_text("0:00")
     remote("MEDIA_PLAY")
     visible_comment("scrolling-right", (255, 255, 0), horizontal=(0.75, 1))
     visible_comment("scrolling-left", (255, 255, 0), horizontal=(0, 0.25))
     remote("MEDIA_PAUSE")
     wait_button("Play")
-    select_button("Back 10 s")
-    wait_text("0:00 / 1:00")
+    select_button("Back 5 s")
+    wait_text("0:00")
     select_button("Danmaku")
     select_button("Comment filters")
     select_button("Comments later")
@@ -513,7 +540,7 @@ def test_live_guide():
     remote("MEDIA_PAUSE")
     wait_transport("Play", "Play")
     controls = [node.get("content-desc") for node in window()]
-    assert "Play" in controls and not {"Back 10 s", "Forward 30 s"}.intersection(controls), controls
+    assert "Play" in controls and not any(re.fullmatch(r"(Back|Forward) \d+ s", label) for label in controls), controls
     remote("BACK")
     select_button("Record this program")
     wait_text(r"Recording scheduled\.")
@@ -626,7 +653,8 @@ def test_cached_media():
     for commit in [False, True]:
         remote("DPAD_UP")
         wait_focus("Seek.*Opening.*")
-        remote("DPAD_RIGHT")
+        for _ in range(6):
+            remote("DPAD_RIGHT")
         wait_focus("Seek.*0:30.*Finale.*")
         wait_pixel("seek-preview", green)
         remote("DPAD_CENTER" if commit else "BACK")
@@ -634,23 +662,19 @@ def test_cached_media():
         wait_pixel("seek-commit" if commit else "seek-cancel", (255, 0, 254) if commit else green)
     remote("DPAD_UP")
     wait_focus("Seek.*Finale.*")
-    for _ in range(3):
+    for _ in range(6):
         remote("DPAD_LEFT")
     wait_focus("Seek.*0:00.*Opening.*")
     remote("DPAD_CENTER")
     wait_focus("Play")
     wait_pixel("seek-restored", green)
+    focus_tracks_from_play()
+    remote("DPAD_LEFT")
+    wait_focus("Chapters")
     remote("DPAD_UP")
     wait_focus("Seek.*")
-    remote("DPAD_UP")
-    wait_focus("Audio and subtitles")
-    remote("DPAD_RIGHT")
-    wait_focus("Chapters")
-    track_below("Seek.*")
-    remote("DPAD_UP")
-    wait_focus("Audio and subtitles")
-    remote("DPAD_RIGHT")
-    wait_focus("Chapters")
+    track_below("Play")
+    select_button("Chapters", activate=False)
     for chapter, expected_pixel in [("Finale", (255, 0, 254)), ("Opening", (0, 255, 0))]:
         remote("DPAD_CENTER")
         wait_focus("Close")
@@ -660,7 +684,7 @@ def test_cached_media():
         remote("DPAD_CENTER")
         wait_transport("Play", "Chapters")
         wait_pixel("chapter-" + chapter.lower(), expected_pixel)
-    remote("DPAD_LEFT")
+    remote("DPAD_RIGHT")
     wait_focus("Audio and subtitles")
     remote("MEDIA_PLAY")
     wait_transport("Pause", "Audio and subtitles")
@@ -682,10 +706,7 @@ def test_cached_media():
     wait_transport("Pause", "Pause")
     remote("MEDIA_PAUSE")
     wait_transport("Play", "Play")
-    remote("DPAD_UP")
-    wait_focus("Seek.*")
-    remote("DPAD_UP")
-    wait_focus("Audio and subtitles")
+    focus_tracks_from_play()
     remote("DPAD_CENTER")
     wait_focus("Close")
     track_below("Main · English")
@@ -698,7 +719,8 @@ def test_cached_media():
     caption = (240 / 320, 32 / 180)
     wait_pixel("paused-subtitle", (0, 0, 255), caption)
     focus_forward_from_tracks()
-    remote("DPAD_CENTER")
+    for _ in range(6):
+        remote("DPAD_CENTER")
     magenta = wait_pixel("video-seek", (255, 0, 254))
     remote("DPAD_RIGHT")
     wait_focus("Statistics")
@@ -740,11 +762,8 @@ def test_cached_media():
             select_button("Video output · " + mode, activate=False)
         wait_pixel("subtitle-" + output, (0, 0, 255), caption)
     remote("DPAD_UP")
-    wait_focus("Play|Back 10 s")
-    remote("DPAD_UP")
-    wait_focus("Seek.*")
-    remote("DPAD_UP")
-    wait_focus("Audio and subtitles")
+    wait_focus("Statistics")
+    select_button("Audio and subtitles", activate=False)
     remote("DPAD_CENTER")
     wait_focus("Close")
     track_below("Main · English")
@@ -756,13 +775,14 @@ def test_cached_media():
     wait_pixel("paused-subtitle-off", (255, 0, 254), caption)
     focus_forward_from_tracks()
     remote("MEDIA_PLAY_PAUSE")
-    wait_transport("Pause", "Forward 30 s")
-    remote("DPAD_CENTER")
-    wait_transport("Replay", "Forward 30 s")
+    wait_transport("Pause", "Forward 5 s")
+    for _ in range(6):
+        remote("DPAD_CENTER")
+    wait_transport("Replay", "Forward 5 s")
     remote("MEDIA_PLAY_PAUSE")
-    wait_transport("Pause", "Forward 30 s")
+    wait_transport("Pause", "Forward 5 s")
     wait_pixel("replayed-video", (0, 255, 0))
-    wait_focus("Forward 30 s")
+    wait_focus("Forward 5 s")
     remote("BACK")
     wait_focus(r"Television colors\.mkv")
     print(json.dumps({"video": "Television colors.mkv", "paused": green, "seek": magenta, "statistics": stats}), flush=True)

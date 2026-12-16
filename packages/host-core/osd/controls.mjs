@@ -1,4 +1,15 @@
 export const skipSeconds = 5;
+/** @param {{ skipBackSeconds?: number, skipForwardSeconds?: number }} [settings] */
+export function skipSteps(settings) {
+  return { back: settings?.skipBackSeconds ?? skipSeconds, forward: settings?.skipForwardSeconds ?? skipSeconds };
+}
+
+export const osdControl = 'rgba(18,18,21,0.54)';
+export const osdScrims = {
+  top: [{ offset: 0, opacity: .68 }, { offset: .48, opacity: .36 }, { offset: 1, opacity: 0 }],
+  bottom: [{ offset: 0, opacity: .80 }, { offset: .46, opacity: .49 }, { offset: 1, opacity: 0 }],
+};
+
 export const skipGlyph = {
   viewBox: '0 0 32 32',
   path: 'M17 1 9.5 6 17 11V7.5a9.5 9.5 0 1 1-9.17 5.57l-2.45-1.13A12.2 12.2 0 1 0 17 4.8Z',
