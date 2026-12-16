@@ -737,30 +737,3 @@
   gap: var(--panel-gap);
   pointer-events: none;
 }
-
-/* Network Stream URL Modal */
-.mm-stream-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--mm-space-sm);
-}
-
-.mm-stream-form input {
-  width: 100%;
-  min-width: 0;
-  min-height: var(--tap-target);
-  font-size: 16px;
-  padding: var(--mm-space-sm) var(--control-padding);
-  border-radius: var(--control-radius);
-  border: 1px solid var(--mm-outline-subtle);
-  background: var(--mm-surface-2);
-  color: var(--mm-ink);
-}
-.mm-stream-form input[aria-invalid=true] { border-color: var(--mm-status-err-fg); outline-color: var(--mm-status-err-fg); }
-.mm-stream-form p { margin: var(--mm-space-xs) 0 0; font-size: 13px; line-height: 1.5; text-wrap: pretty; overflow-wrap: anywhere; }
-.mm-stream-actions {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--mm-space-md);
-  margin-block-start: var(--mm-space-sm);
-}
-.mm-stream-actions button { --face-edge: 0px; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
-.mm-stream-actions svg { flex: none; }

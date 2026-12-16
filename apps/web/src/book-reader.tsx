@@ -395,14 +395,14 @@ export default function BookReader({ book, source, release, back }: {
       {phase.total && phase.done !== undefined && phase.total >= phase.done &&
         <progress value={phase.done} max={phase.total} aria-label={t('reader:progress', { percent: Math.round(100 * phase.done / phase.total) })} />}</div>}
     {error && <p className="error" role="alert">{t(error)}</p>}
-    {prompt && <Modal title={t('reader:password')} alert className="reader-password" onCancel={() => void exit()}>
+    {prompt && <Modal title={t('reader:password')} alert className="input-prompt reader-password" onCancel={() => void exit()}>
       <form className="connection-form" onSubmit={passwordForm}>
         <CredentialField kind="password" name="password" label={t('library:readerPassword')} autoComplete="off" autoFocus required
           issue={prompt.wrong ? t('library:readerWrongPassword') : undefined}
           onChange={() => { if (prompt.wrong) setPrompt({ ...prompt, wrong: false }); }} />
         <div className="login-actions">
-          <button type="submit" className="primary">{t('library:readerUnlock')}</button>
           <button className="secondary" type="button" onClick={() => void exit()}>{t('common:cancel')}</button>
+          <button type="submit" className="primary">{t('library:readerUnlock')}</button>
         </div>
       </form>
     </Modal>}

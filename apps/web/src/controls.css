@@ -340,6 +340,13 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   border-radius: var(--mm-radius-xxl);
 }
 .modal h2 { font-size: 1.25rem; font-weight: 600; margin-block-end: 16px; }
+.modal.input-prompt { width: min(390px, calc(100vw - 32px)); padding: clamp(16px, 5vw, 24px); }
+.input-prompt h2 { text-wrap: balance; overflow-wrap: anywhere; }
+.input-prompt form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-lg); }
+.input-prompt label { font-size: 14px; }
+.input-prompt .field-hint { margin: 0; color: var(--mm-ink-secondary); font-size: 13px; line-height: 1.45; text-wrap: balance; }
+.input-prompt .login-actions button { padding-inline: var(--mm-space-md); max-width: 100%; overflow-wrap: anywhere; }
+.input-prompt .login-actions svg { flex: none; }
 .modal::backdrop, .choice-panel[data-sheet=true]::backdrop, .anchored-popover[data-sheet=true]::backdrop { background: rgb(0 0 0 / 72%); }
 [data-theme=light] :is(.modal,.choice-panel[data-sheet=true],.anchored-popover[data-sheet=true])::backdrop { background: rgb(0 0 0 / 40%); }
 .choice-menu, .setting-switch {

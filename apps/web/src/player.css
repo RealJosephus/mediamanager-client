@@ -572,9 +572,6 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
   .book-reader.expanded .library-heading { padding-inline: max(4px, var(--safe-left)) max(4px, var(--safe-right)); }
   .book-reader.expanded .library-heading h1 { font-size: 15px; }
 }
-.modal.reader-password { width: min(390px, calc(100vw - 32px)); padding: clamp(16px, 5vw, 24px); }
-.reader-password form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-lg); }
-.reader-password label { font-size: 14px; }
 .library-photo-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(96px, 26vw, 160px)), 1fr));
   gap: var(--panel-padding) var(--panel-gap); margin-block: var(--panel-padding);

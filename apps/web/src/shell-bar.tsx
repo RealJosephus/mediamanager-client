@@ -296,9 +296,9 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
   if (!open) return null;
   function close() { setDraft(''); setInvalid(false); onClose(); }
   return (
-    <Modal title={t('home:networkUrlTitle')} onCancel={close} dismissOnBackdrop>
+    <Modal title={t('home:networkUrlTitle')} className="input-prompt" onCancel={close} dismissOnBackdrop>
       <form
-        className="mm-stream-form"
+        className="connection-form"
         noValidate
         onSubmit={event => {
           event.preventDefault();
@@ -312,27 +312,20 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
           onPlay(parsed);
         }}
       >
-        <input
-          ref={input}
-          type="url"
-          aria-label={t('home:networkUrlLabel')}
-          aria-description={invalid ? undefined : t('home:networkUrlHint')}
-          aria-describedby={invalid ? description : undefined}
-          aria-invalid={invalid || undefined}
-          required
-          autoComplete="off"
-          spellCheck={false}
-          autoFocus
-          dir="ltr"
-          placeholder="https://example.org/live"
-          value={draft}
-          onChange={event => {
-            setDraft(event.currentTarget.value);
-            if (invalid) setInvalid(false);
-          }}
-        />
-        {invalid && <p id={description} role="alert" className="error">{t('home:networkUrlError')}</p>}
-        <div className="mm-stream-actions">
+        <div className="login-field">
+          <input ref={input} type="url" inputMode="url" enterKeyHint="go" dir="ltr"
+            aria-label={t('home:networkUrlLabel')} aria-describedby={description} aria-invalid={invalid || undefined}
+            autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus required
+            placeholder="https://example.org/live" value={draft}
+            onChange={event => {
+              setDraft(event.currentTarget.value);
+              if (invalid) setInvalid(false);
+            }} />
+          {invalid
+            ? <p id={description} role="alert" className="server-address-error"><Icon name="warning" size={14} />{t('home:networkUrlError')}</p>
+            : <p id={description} className="field-hint">{t('home:networkUrlHint')}</p>}
+        </div>
+        <div className="login-actions">
           <button type="button" className="secondary" onClick={close}>{t('common:cancel')}</button>
           <button type="submit" className="primary"><Icon name="play" size={16} />{t('home:playStream')}</button>
         </div>

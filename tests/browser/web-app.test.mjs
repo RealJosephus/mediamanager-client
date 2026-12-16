@@ -602,11 +602,17 @@ test('plays an extensionless stream from the start hub while keeping its query o
   const open = page.locator('.mm-start-hub').getByRole('button', { name: 'Open stream URL' });
   await open.click();
   const input = page.getByLabel('HTTP or HTTPS stream URL');
+  const hint = page.locator('.input-prompt .field-hint');
+  await hint.filter({ hasText: 'HLS/DASH' }).waitFor();
+  assert.equal(await input.getAttribute('aria-describedby'), await hint.getAttribute('id'));
   await input.fill('not a URL');
   await page.getByRole('button', { name: 'Play stream' }).click();
   await page.getByRole('alert').waitFor();
+  assert.equal(await hint.count(), 0);
+  assert.equal(await input.getAttribute('aria-describedby'), await page.getByRole('alert').getAttribute('id'));
   assert.ok(await input.evaluate(node => node.matches(':focus[aria-invalid=true]')));
   await input.fill('https://user:pass@example.org/stream');
+  assert.equal(await hint.count(), 1);
   assert.equal(await input.getAttribute('aria-invalid'), null);
   await page.getByRole('button', { name: 'Play stream' }).click();
   await page.getByRole('alert').filter({ hasText: 'username' }).waitFor();
