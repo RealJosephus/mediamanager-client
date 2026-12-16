@@ -731,9 +731,20 @@ test('switches between movie versions with independent resume positions and chap
   await page.getByRole('button', { name: 'Play on another device' }).click();
   const receiver = page.getByRole('dialog', { name: 'Play on another device' });
   await receiver.getByRole('heading', { name: 'Living room' }).waitFor();
+  const transport = receiver.locator('.inline-transport');
+  const geometry = () => transport.locator('button').evaluateAll(nodes => nodes.map(button => {
+    const { width, height, top } = button.getBoundingClientRect();
+    return [button.getAttribute('aria-label'), width, height, top, button.querySelector('svg') !== null];
+  }));
+  const buttons = await geometry();
+  assert.deepEqual(buttons.map(([label]) => label), ['Back 5 s', 'Pause', 'Forward 5 s', 'Stop']);
+  assert.ok(buttons.every(([, width, height, top, icon]) => width === height && height >= 44 && top === buttons[0][3] && icon));
   await receiver.getByRole('button', { name: 'Resume at 0:15' }).click();
   await receiver.getByText('Request sent to Living room.').waitFor();
-  await receiver.getByRole('button', { name: 'Back 5 s' }).click();
+  assert.deepEqual(await geometry(), buttons);
+  const backward = receiver.getByRole('button', { name: 'Back 5 s' });
+  await backward.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.matches('.playback-devices .transport-skip:not([aria-disabled=true])'));
   await receiver.getByRole('button', { name: 'Pause' }).click();
   const stopped = page.waitForResponse(response => response.url().endsWith('/receiver/Playing/Stop') && response.status() === 204);
   await receiver.getByRole('button', { name: 'Stop' }).click();

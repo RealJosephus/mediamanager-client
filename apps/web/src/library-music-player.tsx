@@ -20,8 +20,8 @@ import { IconButton } from './library-heading';
 import { MediaImage } from './media-image';
 import { MiniPlayer } from './music-mini-player';
 import { Icon } from './transport';
-import { SkipButton } from './core-player';
-import { audioPanels, TransportButtons } from '@mediamanager/app-state/player-controls';
+import { InlineTransport } from './playback-buttons';
+import { audioPanels } from '@mediamanager/app-state/player-controls';
 
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
 type Controls = { beforeStop?(): Promise<void>; play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
@@ -403,17 +403,13 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
         onChange={event => seek(Number(event.target.value))} />
       <bdi>{formatPlaybackTime(duration)}</bdi>
     </label>}
-    {!compact && <div className="music-transport">
-      {!skips && stopButton}
-      <IconButton icon="previous" size={21} disabled={!previous} onClick={previous} label={t('library:previousTrack')} />
-      <TransportButtons t={t} state={{ time, duration, paused: playPaused, ended: false, seekable: !!skips }}
-        back={15} forward={30} skip={seconds => seek(time + seconds)} toggle={() => toggle?.()}>
-        {button => button.kind === 'skip' ? <SkipButton {...button} /> :
-          <IconButton className="music-toggle" disabled={!toggle} onClick={button.press} label={button.label} icon={button.icon} size={23} />}
-      </TransportButtons>
+    {!compact && <InlineTransport className="music-transport" state={{ time, duration, paused: playPaused, ended: false, seekable: !!skips }}
+      back={15} forward={30} skip={seconds => seek(time + seconds)} toggle={() => toggle?.()} disabled={!toggle}
+      before={<>{!skips && stopButton}
+        <IconButton icon="previous" size={21} disabled={!previous} onClick={previous} label={t('library:previousTrack')} /></>}>
       <IconButton icon="next" size={21} disabled={!next} onClick={next} label={t('library:nextTrack')} />
       {listening.readingLyrics && <IconButton icon="menu" onClick={listening.openQueue} label={queueLabel} />}
       {!entry.track.isAudiobook && !listening.readingLyrics && <IconButton icon="subtitles" onClick={listening.openLyrics} label={t('library:lyrics')} />}
-    </div>}
+    </InlineTransport>}
   </section>;
 }

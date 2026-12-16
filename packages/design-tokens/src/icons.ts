@@ -42,6 +42,7 @@ export const icons = {
   shuffle: line('M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5'),
   search: line('M17.5 10.5a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 5 5'),
   reload: line('M20 9a8.5 8.5 0 1 0 0 6M20 4v5h-5'),
+  restart: line('M4 9a8.5 8.5 0 1 1 0 6M4 4v5h5', 'M10.5 9.5 15 12l-4.5 2.5Z'),
   stop: line('M5 5h14v14H5Z'),
   close: line('m6 6 12 12M18 6 6 18'),
   minus: line('M4 12h16'),

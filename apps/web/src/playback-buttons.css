@@ -1,0 +1,8 @@
+.inline-transport { display: flex; justify-content: space-evenly; align-items: center; width: 100%; max-width: 360px; margin-inline: auto; }
+.inline-transport .transport-skip { display: grid; place-items: center; border-radius: var(--control-radius); }
+.inline-transport .transport-skip:is(:hover, :focus-visible, :active):not([aria-disabled=true]) { background: var(--mm-surface-3); }
+.inline-transport .transport-skip svg { width: 26px; height: 26px; }
+.inline-transport button { width: var(--tap-target); height: var(--tap-target); font-size: 14px; padding: 0; color: var(--mm-ink); }
+.inline-transport .inline-toggle { border-radius: 50%; background-color: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
+.inline-transport .inline-toggle:is(:focus-visible, :hover, :active):enabled:not([aria-disabled=true]) { background-color: var(--mm-btn-primary-hover); color: var(--mm-btn-primary-fg); }
+.inline-transport .transport-skip[aria-disabled=true] { opacity: .5; cursor: default; }

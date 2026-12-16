@@ -1,10 +1,11 @@
 import { message as localText } from '@mediamanager/i18n';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanager/app-state/library';
 import type { Preselection } from '@mediamanager/app-state/video';
 import type { openLibrarySource } from './library-source';
-import { skipSeconds } from '@mediamanager/host-core/player-osd';
+import { skipTarget } from '@mediamanager/host-core/player-osd';
+import { InlineTransport, PlaybackStart } from './playback-buttons';
 import { IconButton } from './library-heading';
 import { Modal } from './modal';
 import './device-playback.css';
@@ -30,10 +31,27 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
   const [devices, update] = useState<PlaybackDevice[]>();
   const [busy, setBusy] = useState(false);
   const [failed, fail] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ sent: string } | 'error'>();
   const [retry, refresh] = useState(0);
   const revision = useRef(0);
   const sending = useRef(false);
+  const reload = useRef<HTMLButtonElement>(null);
+  const restore = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    const section = restore.current;
+    restore.current = null;
+    if (!section || document.activeElement !== document.body) return;
+    const target = section.isConnected && (section.querySelector<HTMLButtonElement>('.inline-toggle') ??
+      section.querySelector<HTMLButtonElement>('.start'));
+    (target || reload.current)?.focus({ preventScroll: true });
+  }, [devices]);
+
+  useEffect(() => {
+    if (!notice || notice === 'error') return;
+    const timer = setTimeout(() => setNotice(undefined), 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -42,7 +60,13 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
       if (!sending.current && !document.hidden) {
         try {
           const values = await source.call('playbackDevices', slot);
-          if (revision.current === generation) { update(values); fail(false); }
+          if (revision.current === generation) {
+            const active = document.activeElement;
+            if (active && reload.current?.closest('.playback-devices')?.contains(active)) {
+              restore.current = active.closest<HTMLElement>('.playback-devices > section');
+            }
+            update(values); fail(false);
+          }
         } catch { if (revision.current === generation) fail(true); }
       }
       if (revision.current === generation) timer = setTimeout(read, 5000);
@@ -56,58 +80,59 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
     sending.current = true;
     const generation = ++revision.current;
     setBusy(true);
-    setNotice('');
+    setNotice(undefined);
     const target = { slotId: device.slotId, id: device.id };
     try {
       if (typeof command === 'number') {
         await source.call('playOnDevice', target, { id: movie.id, versionId: movie.versionId, slotId: slot }, command, tracks);
       } else await source.call('controlDevice', target, command);
-      if (revision.current === generation) setNotice(localText('library:requestSent', { name: device.name }));
+      if (revision.current === generation) setNotice({ sent: device.name });
     } catch {
-      if (revision.current === generation) setNotice(localText('library:castError'));
+      if (revision.current === generation) setNotice('error');
     } finally {
       sending.current = false;
       if (revision.current === generation) { setBusy(false); refresh(value => value + 1); }
     }
   }
 
+  const status = failed ? localText('library:deviceRefresh') : !devices ? localText('library:searchingDevices') :
+    !devices.length ? localText('library:noReceivers') : notice === 'error' ? localText('library:castError') :
+      notice && localText('library:requestSent', { name: notice.sent });
   return <>
-    <p><bdi>{movie.title}</bdi> · <bdi>{server}</bdi></p>
-    <p>{localText('library:castHelp')}</p>
-    <div role="status">{failed ? localText('library:deviceRefresh') : !devices ? localText('library:searchingDevices') :
-      !devices.length ? localText('library:noReceivers') : notice}</div>
+    <div className="receiver-source">
+      <p><bdi>{movie.title}</bdi>
+        <span role="status" data-error={failed || notice === 'error' || undefined} title={status || server}>{status || <bdi>{server}</bdi>}</span>
+      </p>
+      <IconButton icon="reload" ref={reload} label={localText('library:refreshDevices')} aria-disabled={busy}
+        onClick={() => { setNotice(undefined); refresh(value => value + 1); }} />
+    </div>
+    {!devices?.length && (devices || failed) && <p>{localText('library:castHelp')}</p>}
     {devices?.map(device => {
       const current = device.playing;
       const title = current?.title;
       return <section key={device.id}>
         <h3><bdi>{device.name}</bdi>{device.client && <> · <bdi>{device.client}</bdi></>}</h3>
-        {current && <p><bdi>{title}</bdi> · {formatPlaybackTime(current.position)}
-          {!!current.duration && <> / {formatPlaybackTime(current.duration)}</>}</p>}
-        <div>
-          {resume > 0 && <button className="primary" type="button" disabled={busy || failed} onClick={() => void send(device, resume)}>
-            {localText('library:resumeDevice', { time: formatPlaybackTime(resume) })}
-          </button>}
-          <button className={resume > 0 ? 'secondary' : 'primary'} type="button" disabled={busy || failed}
-            onClick={() => void send(device, 0)}>{localText('library:startOver')}</button>
-        </div>
-        {current && <div>
-          <button className="secondary" type="button" disabled={busy || failed}
-            onClick={() => void send(device, { type: current.paused ? 'resume' : 'pause' })}>
-            {current.paused ? localText('library:continueCast') : localText('common:pause')}
-          </button>
-          {current.canSeek && <>
-            <button type="button" className="secondary" disabled={busy || failed}
-              onClick={() => void send(device, { type: 'seek', position: Math.max(0, current.position - skipSeconds) })}>{localText('player:backSeconds', { value: skipSeconds })}</button>
-            <button type="button" className="secondary" disabled={busy || failed}
-              onClick={() => void send(device, { type: 'seek', position: Math.min(current.duration!, current.position + skipSeconds) })}>{localText('player:forwardSeconds', { value: skipSeconds })}</button>
-          </>}
-          <button className="secondary" type="button" disabled={busy || failed}
-            onClick={() => void send(device, { type: 'stop' })}>{localText('library:stopCast')}</button>
-        </div>}
+        <PlaybackStart resume={resume} pending={busy || failed} start={restart => void send(device, restart ? 0 : resume)} />
+        {current && <>
+          <p><bdi>{title}</bdi> · <bdi dir="ltr">{formatPlaybackTime(current.position)}
+            {!!current.duration && <> / {formatPlaybackTime(current.duration)}</>}</bdi></p>
+          <ReceiverTransport key={current.itemId} current={current} pending={busy || failed} send={command => void send(device, command)} />
+        </>}
       </section>;
     })}
-    <footer>
-      <button type="button" className="secondary" disabled={busy} onClick={() => refresh(value => value + 1)}>{localText('library:refreshDevices')}</button>
-    </footer>
   </>;
+}
+
+function ReceiverTransport({ current, pending, send }: {
+  current: NonNullable<PlaybackDevice['playing']>; pending: boolean; send(command: DeviceTransport): void;
+}) {
+  const step = useRef<ReturnType<typeof skipTarget> | undefined>(undefined);
+  const { position: time, duration = 0, paused, canSeek: seekable } = current;
+  return <InlineTransport state={{ time, duration, paused, ended: false, seekable }} pending={pending}
+    toggle={() => send({ type: paused ? 'resume' : 'pause' })} skip={seconds => {
+      const next = step.current = skipTarget(step.current, time, duration, seconds, performance.now());
+      if (next.target !== next.base) send({ type: 'seek', position: next.target });
+    }}>
+    <IconButton icon="stop" label={localText('library:stopCast')} aria-disabled={pending} onClick={() => send({ type: 'stop' })} />
+  </InlineTransport>;
 }

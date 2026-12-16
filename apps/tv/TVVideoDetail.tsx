@@ -294,7 +294,7 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
       {!movie.missing && <>
         <Action ref={primary} primary icon="play" preferred={!props.work} disabled={busy} label={movie.position ? t('library:resume') + ' · ' + formatPlaybackTime(movie.position) : t('common:play')}
           press={() => play(resumeAt(movie, props.context))} />
-        {movie.position > 0 && <Action iconOnly icon="reload" label={t('library:startOver')} disabled={busy} press={() => play(0)} />}
+        {movie.position > 0 && <Action iconOnly icon="restart" label={t('library:startOver')} disabled={busy} press={() => play(0)} />}
         {props.next && <Action iconOnly icon="next" label={t('library:nextEpisode')} press={props.next} disabled={busy} />}
         {props.watchTogether && <Action iconOnly icon="people" label={props.groupMember ? t('library:groupAdd', { name: props.movie.title })
           : t('library:syncPlay')} disabled={busy || props.groupBusy} press={props.watchTogether} />}

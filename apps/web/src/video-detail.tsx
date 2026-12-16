@@ -19,7 +19,7 @@ import { MediaImage, type MediaImageVariant } from './media-image';
 import { Modal, useModal } from './modal';
 import { useDevicePreferences } from './device-preferences';
 import { Icon } from './icon';
-import { IconButton } from './library-heading';
+import { PlaybackStart } from './playback-buttons';
 import './video-detail.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -1081,17 +1081,10 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
     </div>, source);
   }
   return <>
-    {children(<div className="detail-start">
-      <button ref={start} className="start primary" type="button" disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(position)}
-        aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}
-        aria-description={movie.position > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(movie.position) }) : undefined}>
-        <Icon name="play" /><span>{movie.position > 0
-          ? t('library:resumeDevice', { time: formatPlaybackTime(movie.position) }) : t('player:start')}</span>
-      </button>
-      {movie.position > 0 && <IconButton className="secondary detail-action" icon="reload" label={t('library:startOver')}
-        disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(0)} />}
+    {children(<PlaybackStart ref={start} resume={movie.position} disabled={busy || disabled || !cinema.loaded}
+      label={t(movie.position > 0 ? 'library:resume' : 'player:start')} start={restart => void begin(restart ? 0 : position)}>
       {busy && <p role="status">{t('library:loading')}</p>}
-    </div>, source)}
+    </PlaybackStart>, source)}
     {problem && <Modal alert title={t(problem.stage === 'parts' ? 'library:partsUnavailable' :
       problem.stage === 'intros' ? 'library:introsUnavailable' : 'library:requestError')} onCancel={() => setProblem(undefined)}>
       <button className="primary" onClick={problem.retry}>{t('common:retry')}</button>
