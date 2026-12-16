@@ -254,6 +254,37 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
     player.stop()?;
     until("the split resources did not close", || player.status().idle);
 
+    // Both DASH tracks must see the same page context. The next unrelated
+    // playlist entry must not inherit any site-specific request fields.
+    player.open_at_with_options(
+        &format!("{url}/site-audio.mp4"),
+        6.0,
+        true,
+        None,
+        None,
+        PlaybackOptions {
+            site_request: Some(mediamanager_native_playback::SiteRequest {
+                page: "https://media.example/watch/?private=1#fragment".parse()?,
+                user_agent: "Engine/1.0 (Platform, Browser)".into(),
+                language: Some("en-US,fr;q=0.9".into()),
+            }),
+            ..Default::default()
+        },
+    )?;
+    until("the page audio did not open", || {
+        assert!(player.take_error().is_none());
+        player.status().track_revision != 0
+    });
+    player.select_library_video(
+        player.status().track_revision,
+        &format!("{url}/site-high.mp4"),
+    )?;
+    until("the page video did not render", || {
+        surface.matches(160, 90, [0, 255, 255])
+    });
+    player.stop()?;
+    until("the page resources did not close", || player.status().idle);
+
     let music_source = "source-jellyfin";
     player.open_at_with_options(
         &format!("{url}/redirect.flac"),

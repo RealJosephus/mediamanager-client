@@ -221,6 +221,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
                         subtitle_delay_ms,
                         protected: protected == JNI_TRUE,
                         media_referrer: Some(referrer),
+                        site_request: None,
                         source_plugin_id: Some(plugin_id),
                         local_recovery: Some(recovery),
                     },

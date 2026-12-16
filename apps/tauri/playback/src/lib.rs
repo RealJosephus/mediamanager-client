@@ -83,12 +83,64 @@ pub enum TrackKind {
 pub struct PlaybackOptions {
     pub levels: PlaybackLevels,
     pub media_referrer: Option<String>,
+    pub site_request: Option<SiteRequest>,
     pub source_plugin_id: Option<String>,
     pub local_recovery: Option<String>,
     pub presentation_delay: std::time::Duration,
     pub audio_delay_ms: f64,
     pub subtitle_delay_ms: f64,
     pub protected: bool,
+}
+
+/// Only the owning WebView can supply these values. Scope them to one
+/// playlist entry (including its external video), never to the mpv instance.
+pub struct SiteRequest {
+    pub page: url::Url,
+    pub user_agent: String,
+    pub language: Option<String>,
+}
+
+impl SiteRequest {
+    fn options(&self) -> Result<String, String> {
+        let page = &self.page;
+        if page.scheme() != "https"
+            || !page.username().is_empty()
+            || page.password().is_some()
+            || page.port().is_some()
+            || page.host_str().is_none()
+            || page.path().len() > 2048
+            || self.user_agent.is_empty()
+            || self.user_agent.len() > 2048
+            || !self.user_agent.bytes().all(|c| (32..=126).contains(&c))
+        {
+            return Err("Invalid site request".into());
+        }
+        let origin = page.origin().ascii_serialization();
+        // Never forward the query, fragment, cookies, or arbitrary page-supplied headers.
+        let path = page.path().replace(',', "%2C");
+        let mut fields = format!("Referer: {origin}{path},Origin: {origin}");
+        if let Some(language) = &self.language {
+            if language.is_empty()
+                || language.len() > 2304
+                || !language
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-, ;=.".contains(&c))
+            {
+                return Err("Invalid site language".into());
+            }
+            fields.push_str(",Accept-Language: ");
+            fields.push_str(&language.replace(',', "\\,"));
+        }
+        // Length-quote values in loadfile's key/value list. The header list
+        // itself interprets escaped commas (e.g. a second preferred language).
+        Ok(format!(
+            ",user-agent=%{}%{},http-header-fields=%{}%{}",
+            self.user_agent.len(),
+            self.user_agent,
+            fields.len(),
+            fields
+        ))
+    }
 }
 
 // Only the packaged source ID crosses the bridge. Keep the value local to
@@ -209,6 +261,10 @@ impl<S: HasWindowHandle> NativePlayer<S> {
 }
 
 impl<S> NativePlayer<S> {
+    pub fn surface(&self) -> &S {
+        &self._surface
+    }
+
     /// Attaches Android/EGL to a Java Surface held by the caller.
     ///
     /// # Safety
@@ -467,7 +523,12 @@ impl<S> NativePlayer<S> {
             "hls" => options.push_str(",demuxer=lavf,demuxer-lavf-format=hls"),
             _ => return Err("Invalid playback recovery".into()),
         }
-        if let Some(agent) = entry.source_plugin_id.as_deref().and_then(media_user_agent) {
+        if let Some(request) = &entry.site_request {
+            if entry.media_referrer.is_some() || entry.source_plugin_id.is_some() {
+                return Err("Invalid site playback".into());
+            }
+            options.push_str(&request.options()?);
+        } else if let Some(agent) = entry.source_plugin_id.as_deref().and_then(media_user_agent) {
             options.push_str(&format!(",user-agent={agent}"));
         }
         if let Some(origin) = entry.media_referrer.as_deref().filter(|s| !s.is_empty()) {

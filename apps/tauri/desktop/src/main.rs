@@ -87,11 +87,21 @@ fn open(path: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn open_network(window: WebviewWindow, media: NetworkMedia) -> Result<(), String> {
+fn open_network(
+    window: WebviewWindow,
+    media: NetworkMedia,
+    site: Option<web_engine::PageSource>,
+) -> Result<(), String> {
     if window.label() != "player" {
         return Err("Network media requires the player window".into());
     }
     let url = media.validate()?;
+    if site.is_some()
+        && (url.scheme() != "https" || url.port().is_some() || media.protected_content)
+    {
+        return Err("Invalid site resource".into());
+    }
+    let site_request = site.map(web_engine::site_request).transpose()?;
     with_player(|state| {
         state.player.open_at_with_options(
             url.as_str(),
@@ -102,6 +112,7 @@ fn open_network(window: WebviewWindow, media: NetworkMedia) -> Result<(), String
             mediamanager_native_playback::PlaybackOptions {
                 protected: media.protected_content,
                 media_referrer: media.media_referrer,
+                site_request,
                 source_plugin_id: media.source_plugin_id,
                 local_recovery: media.local_recovery,
                 ..Default::default()
@@ -431,6 +442,8 @@ fn seek(seconds: f64) -> Result<(), String> {
 #[tauri::command]
 fn stop() -> Result<(), String> {
     with_player(|state| {
+        #[cfg(windows)]
+        state.player.surface().present(None);
         state.player.stop()?;
         state.title = None;
         state.local_file = None;

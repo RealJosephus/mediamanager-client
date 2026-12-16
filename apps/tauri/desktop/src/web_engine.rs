@@ -9,6 +9,8 @@ mod filters;
 mod find;
 mod fullscreen;
 mod headers;
+mod inline;
+pub(super) use inline::{PageSource, site_request};
 mod menu;
 mod shortcuts;
 mod tools;
@@ -122,6 +124,11 @@ pub(super) enum Request {
     ScriptExchange {
         tab_id: String,
         text: String,
+    },
+    #[cfg(windows)]
+    InlineVideo {
+        tab_id: String,
+        bounds: Option<inline::VideoRect>,
     },
     Present {
         tab_id: Option<String>,
@@ -1060,7 +1067,7 @@ impl SystemWebViewBackend {
                 let extensions = false;
                 return Ok(
                     json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": named_stores().then(data::capabilities), "webExtensions": extensions,
-                        "hardwareAcceleration": cfg!(target_os = "linux"),
+                        "hardwareAcceleration": cfg!(target_os = "linux"), "inlineVideo": cfg!(windows),
                         "pageTools": ["print", "screenshot", "devtools"], "privateWindows": true, "privateWindow": tools::private_window()}),
                 );
             }
@@ -1242,6 +1249,8 @@ impl SystemWebViewBackend {
                 pause_media,
             } => return self.present(window, tab_id.filter(|_| !pause_media), bounds, occluded),
             Read { tab_id } => return self.read(window, &tab_id),
+            #[cfg(windows)]
+            InlineVideo { tab_id, bounds } => inline::present(self, &tab_id, bounds)?,
             CertificateDecision { tab_id, id, allow } => {
                 let tab = self.tab(&tab_id)?;
                 tab.certificate.answer(&id, allow)?;

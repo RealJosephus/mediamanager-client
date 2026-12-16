@@ -8,15 +8,31 @@ use std::num::NonZeroIsize;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::{Arc, Mutex};
 use tauri::{WebviewWindow, WindowEvent};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::Graphics::Gdi::{
+    ClientToScreen, CreateRectRgn, DeleteObject, SetWindowRgn,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
-pub(super) struct Surface(NonZeroIsize);
+#[derive(Clone, Copy)]
+pub(super) struct Placement {
+    pub video: RECT,
+    pub viewport: RECT,
+}
+
+pub(super) struct Surface(NonZeroIsize, isize, Arc<Mutex<Option<Placement>>>);
+
+impl Surface {
+    pub(super) fn present(&self, rect: Option<Placement>) {
+        *self.2.lock().unwrap() = rect;
+        place(self.1 as HWND, self.0.get() as HWND, rect);
+    }
+}
 
 impl HasWindowHandle for Surface {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
@@ -35,7 +51,7 @@ impl Drop for Surface {
     }
 }
 
-fn place(front: HWND, back: HWND) {
+fn place(front: HWND, back: HWND, placement: Option<Placement>) {
     let mut bounds = RECT::default();
     let mut origin = POINT::default();
     unsafe {
@@ -46,14 +62,41 @@ fn place(front: HWND, back: HWND) {
             && bounds.right > 0
             && bounds.bottom > 0
         {
+            if let Some(Placement { video, viewport }) = placement {
+                // Clip, do not scale, when the document scrolls behind the toolbar.
+                let left = viewport.left.max(video.left).max(0);
+                let top = viewport.top.max(video.top).max(0);
+                let right = viewport.right.min(video.right).min(bounds.right);
+                let bottom = viewport.bottom.min(video.bottom).min(bounds.bottom);
+                if left >= right || top >= bottom {
+                    ShowWindow(back, SW_HIDE);
+                    return;
+                }
+                let region = CreateRectRgn(
+                    left - video.left,
+                    top - video.top,
+                    right - video.left,
+                    bottom - video.top,
+                );
+                if region.is_null() || SetWindowRgn(back, region, 1) == 0 {
+                    if !region.is_null() {
+                        DeleteObject(region);
+                    }
+                    ShowWindow(back, SW_HIDE);
+                    return;
+                }
+                bounds = video;
+            } else {
+                SetWindowRgn(back, null_mut(), 1);
+            }
             // Put only the video behind this WebView2 window without activating either window.
             SetWindowPos(
                 back,
                 front,
-                origin.x,
-                origin.y,
-                bounds.right,
-                bounds.bottom,
+                origin.x + bounds.left,
+                origin.y + bounds.top,
+                bounds.right - bounds.left,
+                bounds.bottom - bounds.top,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
         }
@@ -79,15 +122,17 @@ pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::err
         )
     };
     let back = NonZeroIsize::new(back as isize).ok_or_else(io::Error::last_os_error)?;
-    let surface = Surface(back);
-    place(front as HWND, back.get() as HWND);
+    let placement = Arc::new(Mutex::new(None));
+    let surface = Surface(back, front, placement.clone());
+    place(front as HWND, back.get() as HWND, None);
     window.on_window_event(move |event| match event {
         WindowEvent::Moved(_)
         | WindowEvent::Resized(_)
         | WindowEvent::ScaleFactorChanged { .. }
         | WindowEvent::Focused(_) => {
             if unsafe { IsWindow(back.get() as HWND) } != 0 {
-                place(front as HWND, back.get() as HWND);
+                let current = *placement.lock().unwrap();
+                place(front as HWND, back.get() as HWND, current);
             }
         }
         WindowEvent::Destroyed => PLAYBACK.with_borrow_mut(|state| {

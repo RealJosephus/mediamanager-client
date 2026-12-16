@@ -84,9 +84,9 @@ pub(super) fn configure(view: &super::WebView, mobile: bool) {
 }
 
 #[cfg(windows)]
-pub(super) fn configure(view: &super::WebView, mobile: bool) -> windows::core::Result<()> {
+pub(super) fn current_agent(view: &super::WebView) -> windows::core::Result<String> {
     use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2Settings2, take_pwstr};
-    use windows::core::{HSTRING, Interface, PWSTR};
+    use windows::core::{Interface, PWSTR};
     use wry::WebViewExtWindows;
     unsafe {
         let settings = view
@@ -96,7 +96,22 @@ pub(super) fn configure(view: &super::WebView, mobile: bool) -> windows::core::R
             .cast::<ICoreWebView2Settings2>()?;
         let mut current = PWSTR::null();
         settings.UserAgent(&mut current)?;
-        if let Some(clean) = layout_agent(&take_pwstr(current), mobile) {
+        Ok(take_pwstr(current))
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn configure(view: &super::WebView, mobile: bool) -> windows::core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings2;
+    use windows::core::{HSTRING, Interface};
+    use wry::WebViewExtWindows;
+    unsafe {
+        let settings = view
+            .controller()
+            .CoreWebView2()?
+            .Settings()?
+            .cast::<ICoreWebView2Settings2>()?;
+        if let Some(clean) = layout_agent(&current_agent(view)?, mobile) {
             settings.SetUserAgent(&HSTRING::from(clean))?;
         }
     }

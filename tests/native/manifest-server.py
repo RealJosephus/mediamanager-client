@@ -23,7 +23,8 @@ types = {".m3u8": "application/vnd.apple.mpegurl", ".mpd": "application/dash+xml
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
-        file = assets.get(path)
+        site = path.startswith("/site-")
+        file = assets.get(path.replace("/site-", "/split-", 1) if site else path)
         if not file:
             self.send_error(404)
             return
@@ -39,7 +40,16 @@ class Fixture(BaseHTTPRequestHandler):
             self.end_headers()
             return
         referrer = self.headers.get("Referer")
-        if file.name.startswith("split-") and referrer != "https://media.example/":
+        if site:
+            if (agents != ["Engine/1.0 (Platform, Browser)"] or referrer != "https://media.example/watch/"
+                    or self.headers.get("Origin") != "https://media.example"
+                    or self.headers.get("Accept-Language") != "en-US,fr;q=0.9"):
+                self.send_error(403, "Incorrect site request context")
+                return
+        elif self.headers.get("Origin") is not None or self.headers.get("Accept-Language") == "en-US,fr;q=0.9":
+            self.send_error(403, "Previous site request context leaked")
+            return
+        elif file.name.startswith("split-") and referrer != "https://media.example/":
             self.send_error(403, "Missing source referrer")
             return
         if file.suffix == ".flac" and referrer is not None:
