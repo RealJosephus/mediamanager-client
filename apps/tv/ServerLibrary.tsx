@@ -1084,7 +1084,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           if ((value === 'day' || value === 'week') && value !== period.value) { focus.current = null; setCatalog(undefined); period.update(value); }
         }} />}
       {overview?.landing === 'discovery' && shelf !== 'trending' && !query && <TVChoices label={t('catalog:sort')} disabled={busy} selected={[discoveryOrder.value]}
-        choices={discoveryOrders.map(value => ({ value, label: t(`catalog:rank-${value}` as const) }))}
+        choices={discoveryOrders.map(value => ({ value, label: t(shelf === 'series' && value === 'release' ? 'catalog:rank-series' : `catalog:rank-${value}` as const) }))}
         choose={value => {
           const order = discoveryOrders.find(option => option === value);
           if (order && order !== discoveryOrder.value) { focus.current = null; setCatalog(undefined); discoveryOrder.update(order); }

@@ -136,7 +136,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 }
 .home-title { margin-block: var(--panel-padding) var(--mm-space-sm); }
 .home-title h1 { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.catalog-shell :is(.home-title, .catalog-heading, .discovery-view .library-heading) h1 {
+.catalog-shell :is(.home-title, .catalog-heading) h1 {
   margin: 0; font-size: 23px; line-height: 30px; font-weight: 650; letter-spacing: -.025em;
 }
 .home-customize {
@@ -345,20 +345,18 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .card-art img, .spotlight-art { position: absolute; width: 100%; height: 100%; inset: 0; object-fit: cover; }
 .media-card[data-menu-open] .card-art { border-color: var(--mm-ink); }
 /* Frame the picture once. Captions and their separate menu stay outside the ring. */
-:is(.card-link, .mm-discovery-card):has(> :is(.card-art, .mm-discovery-art)):is(:focus-visible, [data-gamepad] :focus) {
+.card-link:has(> .card-art):is(:focus-visible, [data-gamepad] :focus) {
   outline: none;
 }
-:is(.card-link, .mm-discovery-card):is(:focus-visible, [data-gamepad] :focus) > :is(.card-art, .mm-discovery-art) {
+.card-link:is(:focus-visible, [data-gamepad] :focus) > .card-art {
   outline: 2px solid var(--mm-focus-ring); outline-offset: 2px; border-color: var(--mm-hairline);
 }
 .media-card[data-menu-open] .server-badge { opacity: 1; visibility: visible; }
 @media (hover: hover) {
-  .media-card:not([data-menu-open]):hover .card-art,
-  .mm-discovery-card:hover .mm-discovery-art { border-color: var(--mm-ink-secondary); }
+  .media-card:not([data-menu-open]):hover .card-art { border-color: var(--mm-ink-secondary); }
 }
 @media (hover: hover) {
-  :root:not([data-gamepad], [data-reduced-motion]) .media-card:is(:hover, [data-menu-open]):not(.rail-track[data-dragging] *, :has(.card-link:focus-visible)) :is(.card-art, .card-shortcuts),
-  :where(html:not([data-gamepad], [data-reduced-motion])) .mm-discovery-card:hover:not(:focus-visible) .mm-discovery-art { scale: 1.035; }
+  :root:not([data-gamepad], [data-reduced-motion]) .media-card:is(:hover, [data-menu-open]):not(.rail-track[data-dragging] *, :has(.card-link:focus-visible)) :is(.card-art, .card-shortcuts) { scale: 1.035; }
 }
 .server-badge {
   position: absolute; display: flex; gap: 3px; font-variant-numeric: tabular-nums;
@@ -372,11 +370,11 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   bottom: calc(50% - 28px); left: 0; gap: 2px; transform: none; z-index: 1;
 }
 .tile-icon-box:has(.server-badge[data-stacked]) { z-index: 1; }
-:is(.media-card, .card-link, .mm-discovery-card):is(:focus-within, :active) .server-badge {
+:is(.media-card, .card-link):is(:focus-within, :active) .server-badge {
   visibility: visible; opacity: 1;
 }
 @media (any-hover: hover) {
-  :is(.media-card, .card-link, .mm-discovery-card):hover .server-badge { visibility: visible; opacity: 1; }
+  :is(.media-card, .card-link):hover .server-badge { visibility: visible; opacity: 1; }
   .server-badge[data-stacked]:hover { --show-extra: grid; --layers: none; }
 }
 :where(html:not([data-reduced-motion])) .server-badge { transition: opacity var(--mm-motion-press); }
@@ -391,11 +389,11 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   display: grid; grid-auto-columns: max-content; grid-auto-rows: max-content; padding: 6px 6px 0 0;
   width: max-content; height: max-content;
 }
-:is(.card-link, .mm-discovery-card):focus-visible .server-badge[data-stacked] {
+.card-link:focus-visible .server-badge[data-stacked] {
   --show-extra: grid; --layers: none;
 }
 @media (hover: none) {
-  :is(.media-card, .card-link, .mm-discovery-card):is(:active, :focus-within) .server-badge[data-stacked] {
+  :is(.media-card, .card-link):is(:active, :focus-within) .server-badge[data-stacked] {
     --show-extra: grid; --layers: none;
   }
 }
@@ -419,7 +417,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 :is([data-shape=list], .tile-icon-box) .server-mark { width: 22px; height: 19px; }
 :is([data-shape=list], .tile-icon-box) .server-mark:not([data-more]) > svg { width: 13px; height: 13px; top: 2px; left: 2px; }
 :is([data-shape=list], .tile-icon-box) .server-mark > span { line-height: 12px; padding: 1px 2px; font-size: 11px; }
-:is(.card-art, .mm-discovery-art):has(.server-badge[data-stacked]) { container: source-art / size; }
+.card-art:has(.server-badge[data-stacked]) { container: source-art / size; }
 @container source-art (width < 96px) {
   .card-source.server-badge { left: 4px; gap: 2px; }
   .server-mark { width: min(24px, calc((100cqw - 12px) / 3)); height: 22px; }
@@ -438,7 +436,7 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   .server-badge[data-tall] .server-mark > span { font-size: 10px; line-height: 11px; padding: 0 1px; }
   .server-badge[data-tall] .server-mark[data-more] > svg { height: 12px; }
 }
-:is(.card-art, .episode-image, .mm-discovery-art):has(> .card-progress)::after {
+:is(.card-art, .episode-image):has(> .card-progress)::after {
   content: ""; position: absolute; inset: auto 0 0; height: 18px; pointer-events: none;
   background:
     linear-gradient(rgb(255 255 255 / .26), rgb(255 255 255 / .26)) bottom / 100% 3.5px no-repeat,
@@ -685,13 +683,18 @@ dialog.catalog-filter-modal[open] {
   scroll-padding-inline: 24px; overscroll-behavior-inline: contain; user-select: none; -webkit-user-select: none;
 }
 :is(.catalog-tabs, .scope-chips).rail-track[data-feather] { --fade: 24px; }
-.discovery-view .library-heading { min-height: var(--tap-target); margin-block: var(--mm-space-xs) 0; }
+.discovery-view > .catalog-grid { margin-block: var(--panel-gap); }
+.server-library > .catalog-pending {
+  position: fixed; inset: 0; z-index: 20; margin: auto; width: fit-content; height: fit-content;
+  padding: 12px 18px; border-radius: var(--mm-radius-full); font-size: 14px; font-weight: 500;
+  color: var(--mm-ink); background: var(--mm-surface-modal); box-shadow: var(--mm-shadow-elevated);
+  pointer-events: none; animation: catalog-wait 100ms 260ms backwards;
+}
+@keyframes catalog-wait { from { opacity: 0; } to { opacity: 1; } }
+[data-reduced-motion] .server-library > .catalog-pending { animation-duration: 0s; }
 .discovery-view .catalog-tabs button svg, .home-shell[data-pinned] .discovery-view .catalog-tabs { display: none; }
 .discovery-view .library-search { max-width: 640px; margin-block: var(--mm-space-xs) var(--mm-space-md); }
 .discovery-view > .choice-menu { max-width: 640px; margin-block: var(--mm-space-xs); }
-.discovery-more { display: flex; align-items: center; gap: var(--mm-space-xs); font: inherit; color: inherit; min-height: var(--tap-target); }
-.discovery-more .icon { color: var(--mm-ink-secondary); }
-.discovery-more:hover { color: var(--mm-ink); }
 .discovery-view > button.secondary { min-height: var(--control-height); padding: var(--mm-space-xs) var(--mm-space-md); }
 .catalog-tools { justify-content: end; min-width: 0; min-height: var(--control-height); margin-block: var(--mm-space-xs) var(--mm-space-sm); }
 .catalog-summary, .catalog-sort { display: flex; align-items: center; gap: var(--mm-space-sm); min-width: 0; }
@@ -889,7 +892,7 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   .home-bar .mm-brand-capsule-peer { max-width: 53vw; }
   .home-bar > nav button { font-size: 11px; }
   .home-title, .home-skeleton > .home-row:first-child .skeleton-title { margin-block: var(--mm-space-sm) var(--mm-space-xs); }
-  .catalog-shell :is(.home-title, .catalog-heading, .discovery-view .library-heading) h1 { font-size: 20px; line-height: 26px; }
+  .catalog-shell :is(.home-title, .catalog-heading) h1 { font-size: 20px; line-height: 26px; }
   .catalog-heading { margin-block: 4px 0; }
   .catalog-tabs button { font-size: 13px; }
   .catalog-tools { margin-block: 0 var(--mm-space-sm); }

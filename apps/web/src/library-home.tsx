@@ -41,7 +41,7 @@ export function HomeSkeleton({ structure = [] }: { structure?: readonly SourceHo
   </div>)}</div>;
 }
 
-function SkeletonRow({ view }: { view: SourceHomeView }) {
+export function SkeletonRow({ view }: { view: SourceHomeView }) {
   return <div aria-hidden="true" className="home-strip" data-shape={shapeOf(view)} data-view={view}>
     {Array.from({ length: 10 }, (_, i) => <div key={i} className="media-card skeleton-card"><div className="card-art" /></div>)}
   </div>;
@@ -88,15 +88,15 @@ const categoryIcon: Record<SourceLibraryKind, IconName> = {
 };
 type BrowseCategory = (route: CategoryRoute) => void;
 
-function HomeHeading({ title, edit, onOpen, children }: { title: string; edit?: () => void; onOpen?: () => void; children?: ReactNode }) {
+export function HomeHeading({ title, edit, onOpen, children, busy }: { title: string; edit?: () => void; onOpen?: () => void; children?: ReactNode; busy?: boolean }) {
   const t = useMessages(), Heading = edit ? 'h1' : 'h2';
   const clickable = !!onOpen && !edit;
   return <header className={edit ? 'home-title' : clickable ? 'home-row-head' : undefined}>
     <Heading dir="auto" title={title}>
-      {clickable ? <button type="button" role="link" className="home-row-title" onClick={onOpen}>{title}</button> : title}
+      {clickable ? <button type="button" role="link" className="home-row-title" disabled={busy} onClick={onOpen}>{title}</button> : title}
     </Heading>
     {children}
-    {clickable && <button type="button" className="home-row-all"
+    {clickable && <button type="button" className="home-row-all" disabled={busy}
       aria-label={t('library:viewAllCredits') + ' · ' + title} onClick={onOpen}>
       <span>{t('library:viewAllCredits')}</span><Icon name="chevron-right" size={15} />
     </button>}

@@ -26,7 +26,6 @@ img.mm-img[data-img-state="cached"] {
 
 :is(
   .card-art,
-  .mm-discovery-art,
   .season-art,
   .episode-image,
   .episode-still,
@@ -69,7 +68,7 @@ img.mm-img[data-img-state="cached"] {
 }
 
 /* Hide static fallback icons behind an actively loading image inside shared frames */
-:is(.season-poster, .card-art, .mm-discovery-art):has(> img.mm-img[data-img-state="loading"]) > svg.icon {
+:is(.season-poster, .card-art):has(> img.mm-img[data-img-state="loading"]) > svg.icon {
   opacity: 0;
 }
 
@@ -203,7 +202,7 @@ img.mm-img[data-img-variant="logo"][data-img-state="loaded"] {
 
 /* Honor app reduced-motion state (DevicePreferences mirrors OS prefers-reduced-motion unless overridden) */
 [data-reduced-motion] :is(
-  .card-art, .mm-discovery-art, .season-art, .episode-image, .episode-still,
+  .card-art, .season-art, .episode-image, .episode-still,
   .season-poster, .library-photo-thumbnail, .extra-thumb, .detail-poster-frame,
   .cast-avatar, .person-art, .music-cover-frame
 )::before,

@@ -6,42 +6,31 @@ import { discoveryVideo, useDiscoverySeasons } from '@mediamanager/app-state/vid
 import { useCallback, useEffect, useState, type ReactNode, type RefObject } from 'react';
 import type { MergedBrowseResult, MergedCatalogEntry, openLibrarySource } from './library-source';
 import { CatalogRail } from './catalog-rail';
-import { SourceBadge } from './catalog-card';
+import { BrowseCard } from './catalog-card';
+import { HomeHeading, SkeletonRow } from './library-home';
 import { Icon } from './icon';
 import { LibrarySearchFields } from './library-search';
-import { MediaImage } from './media-image';
 import { CastList, Episode, SeasonHeading, Seasons, SeriesSeasonSplitNav, Summary, TrailerLinks } from './video-detail';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type Domain = MergedCatalogEntry['domain'];
 type Actions = { busy: boolean; open(entry: MergedCatalogEntry, button: HTMLButtonElement): void };
 
-export function DiscoveryCard({ entry, busy, open, rail, sources, showBadge }: Actions & {
-  entry: MergedCatalogEntry; rail?: boolean; sources?: SourceName; showBadge?: boolean;
+export function DiscoveryCard({ entry, busy, open, sources, showBadge }: Actions & {
+  entry: MergedCatalogEntry; sources?: SourceName; showBadge?: boolean;
 }) {
-  const [broken, fail] = useState<string>();
   const badge = sources && showBadge && entry.playableSources.length ? sourceBadge(entry.playableSources, sources) : undefined;
-  const sub = entry.year;
-  return <button className={rail ? 'card-link' : 'mm-discovery-card'} disabled={busy} aria-description={badge?.title} onClick={event => open(entry, event.currentTarget)}>
-    <span className={rail ? 'card-art' : 'mm-discovery-art'}>
-      <MediaImage variant="card" lazy src={entry.posterUrl === broken ? undefined : entry.posterUrl}
-        onError={() => fail(entry.posterUrl)} fallback={<Icon name={entry.domain === 'movie' ? 'film' : 'tv'} size={28} />} />
-      {badge && <SourceBadge badge={badge} />}
-    </span>
-    <span className={rail ? 'card-caption' : 'mm-discovery-caption'}>
-      <bdi className={rail ? undefined : 'mm-discovery-title'} lang={entry.titleLanguage} title={entry.title}>{entry.title}</bdi>
-      {sub && <>{' '}<small className={rail ? undefined : 'mm-discovery-sub'} dir="auto">{sub}</small></>}
-    </span>
-  </button>;
+  return <BrowseCard title={entry.title} lang={entry.titleLanguage} subtitle={entry.year} poster={entry.posterUrl}
+    fallback={entry.domain === 'movie' ? 'film' : 'tv'} badge={badge} busy={busy} open={button => open(entry, button)} />;
 }
 
 type Browse = Actions & { source: Source; slotId?: string; browse(domain: Domain, query: string): void; order: SourceDiscoveryOrder };
 
-export function DiscoveryOrder({ order, select, busy }: { order: SourceDiscoveryOrder; select(value: SourceDiscoveryOrder): void; busy: boolean }) {
+export function DiscoveryOrder({ order, select, busy, series }: { order: SourceDiscoveryOrder; select(value: SourceDiscoveryOrder): void; busy: boolean; series: boolean }) {
   const t = useMessages();
   return <nav className="catalog-tabs discovery-order" aria-label={t('catalog:sort')}>
     {discoveryOrders.map(value => <button key={value} disabled={busy} aria-pressed={value === order}
-      onClick={() => { if (value !== order) select(value); }}>{t(`catalog:rank-${value}` as const)}</button>)}
+      onClick={() => { if (value !== order) select(value); }}>{t(series && value === 'release' ? 'catalog:rank-series' : `catalog:rank-${value}` as const)}</button>)}
   </nav>;
 }
 
@@ -60,20 +49,19 @@ function DiscoveryRow({ domain, query, source, slotId, browse, order, children, 
     }, () => { if (active) fail(true); });
     return () => { active = false; };
   }, [source, slotId, domain, query, order, attempt]);
-  return <section className="home-row" data-discovery={domain}>
-    <header><h2>{domain === 'trending' ? t('catalog:trending') : !query || results?.nextOffset != null
-      ? <button className="discovery-more" disabled={actions.busy} onClick={() => browse(domain, query)}>
-        {t(domain === 'movie' ? 'library:movies' : 'library:shows')}<Icon name="chevron-right" size={16} /></button>
-      : t(domain === 'movie' ? 'library:movies' : 'library:shows')}</h2>
-      {children}</header>
+  const title = t(domain === 'trending' ? 'catalog:trending' : domain === 'movie' ? 'library:movies' : 'library:shows');
+  const more = domain !== 'trending' && (!query || results?.nextOffset != null) ? () => browse(domain, query) : undefined;
+  const loading = !results && !failed;
+  return <section className={loading ? 'home-row home-skeleton' : 'home-row'} data-discovery={domain} data-row-key={domain} aria-busy={loading}>
+    <HomeHeading title={title} busy={actions.busy} onOpen={more}>{children}</HomeHeading>
     {(failed || !!results?.warnings.length) && <div role="alert" className="catalog-notice">
       {results?.warnings.length ? t('library:sourceUnavailable', { names: results.warnings.join(', ') }) : t('library:requestError')}
       <button className="secondary" onClick={() => retry(attempt + 1)}>{t('common:retry')}</button>
     </div>}
-    {!results && !failed && <p role="status">{t('library:loading')}</p>}
+    {loading && <SkeletonRow view="poster-cards" />}
     {results && !results.entries.length && !results.warnings.length && <p>{t(domain === 'movie' ? 'library:empty' : 'library:noShows')}</p>}
     {!!results?.entries.length && <CatalogRail count={results.entries.length} shape="poster">
-      {results.entries.map(entry => <div className="media-card" key={entry.key}><DiscoveryCard rail entry={entry} {...actions} /></div>)}
+      {results.entries.map(entry => <DiscoveryCard key={entry.key} entry={entry} {...actions} />)}
     </CatalogRail>}
   </section>;
 }

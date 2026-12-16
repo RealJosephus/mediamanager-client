@@ -25,8 +25,8 @@ const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 const sizes = ['large', 'medium', 'small'] as const;
 const localIcons = { videos: 'film', songs: 'music', books: 'book-open', photos: 'photo' } as const;
 
-export function DiscoveryGrid({ landscape = false, children }: { landscape?: boolean; children: ReactNode }) {
-  const list = useRef<HTMLUListElement>(null);
+export function BrowseGrid({ landscape = false, children }: { landscape?: boolean; children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = list.current!;
     const update = () => {
@@ -39,7 +39,7 @@ export function DiscoveryGrid({ landscape = false, children }: { landscape?: boo
     observer.observe(node);
     return () => observer.disconnect();
   }, [landscape]);
-  return <ul ref={list} className="catalog-grid mm-discovery-grid" data-shape={landscape ? 'landscape' : 'poster'}>{children}</ul>;
+  return <div ref={list} className="catalog-grid" data-shape={landscape ? 'landscape' : 'poster'}>{children}</div>;
 }
 
 function resultShape(kind?: SourceSearchGroup | SourceCardKind): 'landscape' | 'square' | 'poster' {

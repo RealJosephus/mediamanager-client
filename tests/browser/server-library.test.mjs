@@ -2579,15 +2579,17 @@ test('a standalone discovery source has a searchable home, real details and seas
   await card('Audience favorite').waitFor();
   await card('Weekly film').waitFor();
   assert.equal(await page.locator('[data-discovery] .choice-trigger').count(), 0);
-  await page.locator('[data-discovery=movie] .discovery-more').click();
+  await page.locator('[data-discovery=movie] .home-row-all').click();
   const ranking = page.locator('.discovery-order');
   assert.equal(await ranking.locator('[aria-pressed=true]').innerText(), 'Popular');
   await ranking.getByRole('button', { name: 'Trending today' }).click();
-  await page.locator('.mm-discovery-card').filter({ hasText: 'Recent but second' }).waitFor();
+  await page.locator('.discovery-view .catalog-grid .card-link').filter({ hasText: 'Recent but second' }).waitFor();
   await button('Home').click();
-  await page.locator('[data-discovery=series] .discovery-more').click();
+  await page.locator('[data-discovery=series] .home-row-all').click();
   assert.equal(await ranking.locator('[aria-pressed=true]').innerText(), 'Popular');
-  await button('Home').click();
+  await page.waitForFunction(() => window.scrollY === 0);
+  await page.locator('.discovery-view .catalog-heading button').click();
+  assert.ok(await page.locator('[data-discovery=series] .home-row-all').evaluate(node => node.matches(':focus')));
   await card('Recent but second').waitFor();
   assert.equal(await page.locator('[data-discovery=movie] .card-caption bdi').first().textContent(), film.title);
   await card(film.title).click();
@@ -2633,8 +2635,8 @@ test('a standalone discovery source has a searchable home, real details and seas
   await sheet.locator('.season-grid').waitFor();
   await page.keyboard.press('Escape');
   await button('All movies').click();
-  await page.locator('.mm-discovery-card').filter({ hasText: 'Recent but second' }).waitFor();
-  assert.deepEqual(await page.locator('.mm-discovery-card .mm-discovery-title').allTextContents(), [film.title, 'Recent but second']);
+  await page.locator('.discovery-view .catalog-grid .card-link').filter({ hasText: 'Recent but second' }).waitFor();
+  assert.deepEqual(await page.locator('.discovery-view .catalog-grid .card-link .card-caption > bdi').allTextContents(), [film.title, 'Recent but second']);
   await page.keyboard.press('Escape');
   await card(series.name).waitFor();
   assert.equal(await search.inputValue(), 'coast');
@@ -2690,7 +2692,7 @@ test('one personal account can combine a discovery catalog or browse it in isola
   t.after(() => browser.close());
   const page = await openTrackedPage(t, browser);
   const button = name => page.getByRole('button', { name, exact: true });
-  const cards = page.locator('.mm-discovery-card');
+  const cards = page.locator('.discovery-view .catalog-grid .card-link');
   await page.goto(player);
   await button('Media library').click();
   await page.getByLabel('Server URL').fill(api);
@@ -2709,7 +2711,7 @@ test('one personal account can combine a discovery catalog or browse it in isola
   for (const [width, columns] of [[354, 2], [390, 3], [820, 5]]) {
     await page.setViewportSize({ width, height: 740 });
     await page.waitForFunction(count => {
-      const grid = document.querySelector('.mm-discovery-grid');
+      const grid = document.querySelector('.discovery-view .catalog-grid');
       return grid && getComputedStyle(grid).gridTemplateColumns.split(' ').length === count &&
         grid.scrollWidth <= grid.clientWidth;
     }, columns);
@@ -2719,11 +2721,11 @@ test('one personal account can combine a discovery catalog or browse it in isola
   await librarySettings(page, 2).click();
   await button('Active source All sources').click();
   await page.getByRole('option', { name: 'TMDB', exact: true }).click();
-  await page.locator('[data-discovery=movie] .discovery-more').click();
+  await page.locator('[data-discovery=movie] .home-row-all').click();
   await cards.filter({ hasText: 'Family album' }).waitFor({ state: 'detached' });
   await cards.filter({ hasText: discovery.title }).waitFor();
   await page.reload();
-  await page.locator('[data-discovery=movie] .discovery-more').click();
+  await page.locator('[data-discovery=movie] .home-row-all').click();
   await cards.filter({ hasText: discovery.title }).waitFor();
   assert.equal(await cards.count(), 1);
   assert.equal(reads.length, before);
@@ -2801,7 +2803,7 @@ test('changes the server for a merged series before selecting an episode', async
   await page.keyboard.press('Escape');
   await button('Library').click();
   await button('TV shows').click();
-  const cards = page.locator('.mm-discovery-card');
+  const cards = page.locator('.discovery-view .catalog-grid .card-link');
   await cards.filter({ hasText: 'Studio Archive' }).waitFor();
   assert.equal(await cards.count(), 1);
   const badge = cards.locator('.server-badge[data-stacked]'), marks = badge.locator('.server-mark:visible');

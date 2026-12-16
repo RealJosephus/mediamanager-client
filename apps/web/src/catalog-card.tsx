@@ -10,7 +10,7 @@ import type {
   SourceCardShape, SourceHomeView, SourceItemRefreshRequest, SourceLibraryKind, SourceLibrarySort,
   SourceLibraryTab, SourceLibraryView, SourceMediaCard, SourceRefreshMode,
 } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { FolioSymbol } from './brand';
 import { CardFlag } from './card-flag';
 import { HoverTitle } from './hover-title';
@@ -95,6 +95,39 @@ export function SourceBadge({ badge, compact }: { badge: Badge; compact?: boolea
       </span>;
     })}
   </bdi>;
+}
+
+function CardArtwork({ url, fallback, badge, progress = 0, backdrop, fail, children }: {
+  url?: string; fallback: IconName; badge?: Badge; progress?: number; backdrop?: boolean; fail(): void; children?: ReactNode;
+}) {
+  return <span className="card-art">
+    {backdrop && url && <MediaImage variant="card" lazy className="card-backdrop" src={url} />}
+    <MediaImage variant="card" lazy src={url} onError={fail} fallback={<Icon size={32} name={fallback} />} />
+    {badge && <SourceBadge badge={badge} />}
+    {children}
+    {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
+  </span>;
+}
+
+function CardCaption({ title, lang, children }: { title: string; lang?: string; children?: ReactNode }) {
+  return <span className="card-caption"><HoverTitle lang={lang}>{title}</HoverTitle>
+    {typeof children === 'string' || typeof children === 'number' ? <HoverTitle as="small">{String(children)}</HoverTitle> : children}
+  </span>;
+}
+
+/** A catalog entry without server-side actions, e.g. a discovery result or a book. */
+export function BrowseCard({ title, lang, subtitle, poster, fallback, progress, badge, busy, open }: {
+  title: string; lang?: string; subtitle?: string | number; poster?: string; fallback: IconName;
+  progress?: number; badge?: Badge; busy: boolean; open(trigger: HTMLButtonElement): void;
+}) {
+  const [broken, fail] = useState<string>();
+  return <article className="media-card">
+    <button type="button" className="card-link" disabled={busy} aria-description={badge?.title}
+      onClick={event => open(event.currentTarget)}>
+      <CardArtwork url={broken === poster ? undefined : poster} fallback={fallback} badge={badge} progress={progress} fail={() => fail(poster)} />
+      <CardCaption title={title} lang={lang}>{subtitle || undefined}</CardCaption>
+    </button>
+  </article>;
 }
 
 export function CardButton({ entry, actions, shape, compact, resume, search, mixedResults }: {
@@ -221,28 +254,25 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
         if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 9) cancelPress();
       }}
       onPointerUp={cancelPress} onPointerCancel={cancelPress} onClick={() => activate('open')}>
-      {!compact && <span className="card-art">
-        {mixedResults && url && broken !== url && <MediaImage variant="card" lazy className="card-backdrop" src={url} />}
-        <MediaImage variant="card" lazy src={broken === url ? undefined : url} onError={() => setBroken(url)}
-          fallback={<Icon size={32} name={card.kind === 'library' ? libraryKindIcon[lib?.view.kind ?? 'mixed']
+      {!compact && <CardArtwork url={broken === url ? undefined : url} backdrop={mixedResults} fail={() => setBroken(url)}
+        progress={progress} badge={badge || undefined}
+        fallback={card.kind === 'library' ? libraryKindIcon[lib?.view.kind ?? 'mixed']
             : card.kind === 'collection' ? 'layers' : card.kind === 'playlist' ? 'list-tree'
             : card.kind === 'series' ? 'tv' : card.kind === 'photo' ? 'photo'
-            : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />} />
-        {badge && <SourceBadge badge={badge} />}
+            : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'}>
         <CardFlag played={progress > 0 ? undefined : card.played} unplayedCount={unplayed} />
-        {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
-      </span>}
+      </CardArtwork>}
       {compact && <span className="tile-icon-box">
         <Icon name={card.kind === 'library' ? 'library' : 'folder'} size={18} />
         {badge && <SourceBadge badge={badge} compact />}
       </span>}
-      <span className="card-caption"><HoverTitle>{title}</HoverTitle>
+      <CardCaption title={title} lang={card.titleLanguage}>
         {remaining ? <small className="resume-caption">
           {context && <><HoverTitle>{String(context)}</HoverTitle>{' · '}</>}<span>{remaining}</span>
         </small> : namedEpisode ? <small className="episode-caption">
           <bdi>{episode}</bdi><span> · </span><HoverTitle>{card.title}</HoverTitle>
-        </small> : context && <HoverTitle as="small">{String(context)}</HoverTitle>}
-      </span>
+        </small> : context || undefined}
+      </CardCaption>
       {compact && !options && <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>}
     </button>
     {!compact && shape !== 'list' && shape !== 'banner' && (film && card.playable || canFavorite || card.canSetPlayed) &&

@@ -11,13 +11,15 @@ import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/pro
 import { Icon } from './transport';
 import { CatalogTabs, moveAlongRow } from './catalog-rail';
 import { HoverTitle } from './hover-title';
-import { MediaImage } from './media-image';
+import { BrowseCard } from './catalog-card';
+import { IconButton } from './library-heading';
+import { RetainedPage } from './retained-page';
 import { Modal } from './modal';
 import { DevicePlayback } from './device-playback';
 import { episodeTitle, resumeAt } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen } from './library-home';
 import { DiscoveryCard, DiscoveryDetails, DiscoveryHome, DiscoveryOrder } from './library-discovery';
-import { CatalogScreen, DiscoveryGrid } from './library-catalog';
+import { BrowseGrid, CatalogScreen } from './library-catalog';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime, preferredTracks, type MessageKey } from '@mediamanager/i18n';
@@ -1150,20 +1152,25 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const episodeContext = movie?.type === 'episode' ? formatEpisodeTag(t, hasParent
     ? { episodeNumber: movie.episodeNumber, episodeNumberEnd: movie.episodeNumberEnd } : movie) : '';
   const inHome = section === 'home' && hasPlayableSlot;
-  const browsePage = (
-    <div className="home-body discovery-view" hidden={inHome || startHubOpen || !mediaSlots.length}>
-      <div className={discovery && section === 'home' ? 'sr-only' : 'library-heading'}>
-        <h1 ref={listHeading} tabIndex={-1}>{t(section === 'home' ? 'home:home' : headingKey)}</h1>
-      </div>
-      {discovery && (discoveryOrder.failed || seriesOrder.failed) && <p role="alert">{t('common:preferenceError')}</p>}
-      {discovery && discoveryOrder.loaded && seriesOrder.loaded && source.current && <div hidden={section !== 'home'}>
+  const browsing = !inHome && !startHubOpen && !!mediaSlots.length;
+  const browsePage = <>
+    {discovery && discoveryOrder.loaded && seriesOrder.loaded && source.current &&
+      <RetainedPage className="home-body discovery-view" active={browsing && section === 'home'} key={discoverySlotId ?? 'discovery'}>
+        <h1 className="sr-only">{t('home:home')}</h1>
+        {(discoveryOrder.failed || seriesOrder.failed) && <p role="alert">{t('common:preferenceError')}</p>}
         <DiscoveryHome key={JSON.stringify([home.key, localePrefs.metadataLocale.value])} slotId={discoverySlotId} source={source.current} busy={busy} open={openDiscovery}
           orders={{ movie: discoveryOrder.value, series: seriesOrder.value }}
           browse={(domain, query) => {
             if (domain === 'movie') { setDraft(query); browseMovies(query, 0, false); }
             else { setSeriesDraft(query); browseShows(query, 0); }
           }} />
-      </div>}
+      </RetainedPage>}
+    {section !== 'home' && <RetainedPage key={section} className="home-body discovery-view" active={browsing}>
+      <div className="catalog-heading">
+        <IconButton icon="back" label={t('library:musicBack')} onClick={returnHome} />
+        <h1 ref={listHeading} tabIndex={-1}>{t(headingKey)}</h1>
+      </div>
+      {discovery && (discoveryOrder.failed || seriesOrder.failed) && <p role="alert">{t('common:preferenceError')}</p>}
       {!discovery && section !== 'books' && <CatalogTabs selected={section} label={t('home:library')}>{videoSections}</CatalogTabs>}
       {section === 'movies' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseMovies(draft.trim(), 0, false); }}>
         <LibrarySearchFields label={t('library:searchMovies')} submitDisabled={busy} value={draft} onChange={setDraft} />
@@ -1172,7 +1179,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         <LibrarySearchFields label={t('library:searchShows')} submitDisabled={busy} value={seriesDraft} onChange={setSeriesDraft} />
       </form>}
       {discovery && (section === 'movies' && !search || section === 'shows' && !seriesSearch) &&
-        <DiscoveryOrder order={(section === 'movies' ? discoveryOrder : seriesOrder).value} busy={busy} select={order => {
+        <DiscoveryOrder series={section === 'shows'} order={(section === 'movies' ? discoveryOrder : seriesOrder).value} busy={busy} select={order => {
           (section === 'movies' ? discoveryOrder : seriesOrder).update(order);
           if (section === 'movies') browseMovies('', 0, false, activeSlotId, mergedMode, order);
           else browseShows('', 0, activeSlotId, mergedMode, order);
@@ -1186,34 +1193,26 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         }}>
           <LibrarySearchFields label={t('library:searchBooks')} submitDisabled={busy} value={bookDraft} onChange={setBookDraft} />
         </form>
-        {bookPage.entries.length ? <DiscoveryGrid>{bookPage.entries.map(entry => <li key={entry.id}>
-          <button className="mm-discovery-card" disabled={busy} onClick={event => {
-            selected.current = event.currentTarget;
+        {bookPage.entries.length ? <BrowseGrid>{bookPage.entries.map(entry => <BrowseCard key={entry.id}
+          title={entry.title} poster={entry.posterUrl} fallback="book-open" busy={busy} open={button => {
+            selected.current = button;
             void run(active => active.call('bookManifest', entry.id, bookPage.slotId), setBook);
-          }}>
-            <span className="mm-discovery-art">
-              <MediaImage variant="card" lazy src={entry.posterUrl} fallback={<Icon name="book-open" size={28} />} />
-            </span>
-            <span className="mm-discovery-caption">
-              <HoverTitle className="mm-discovery-title">{entry.title}</HoverTitle>
-            </span>
-          </button>
-        </li>)}</DiscoveryGrid> : <p>{t('library:noBooks')}</p>}
+          }} />)}</BrowseGrid> : <p>{t('library:noBooks')}</p>}
         {bookPage.next != null && <button className="secondary" disabled={busy}
           onClick={() => browseBooks(bookSearch, bookPage.next!, bookPage.slotId)}>{t('library:loadMoreBooks')}</button>}
       </>}
       {showMergedList && mergedPage && <>
         {mergedPage.warnings.length > 0 && <p role="status">{t('library:sourceUnavailable', { names: mergedPage.warnings.join(', ') })}</p>}
-        {mergedPage.entries.length ? <DiscoveryGrid>{mergedPage.entries.map(entry => <li key={entry.key}>
-          <DiscoveryCard entry={entry} sources={mergedMode && hasMultipleSlots ? home.sourceName : undefined}
+        {mergedPage.entries.length ? <BrowseGrid>{mergedPage.entries.map(entry =>
+          <DiscoveryCard key={entry.key} entry={entry} sources={mergedMode && hasMultipleSlots ? home.sourceName : undefined}
             showBadge={home.sourceBadges.loaded && home.sourceBadges.value === 'true'} busy={busy} open={openDiscovery} />
-        </li>)}</DiscoveryGrid> : <p>{t(section === 'shows' ? 'library:noShows' : 'library:empty')}</p>}
+        )}</BrowseGrid> : <p>{t(section === 'shows' ? 'library:noShows' : 'library:empty')}</p>}
         {mergedPage.nextOffset != null && <button className="secondary" disabled={busy}
           onClick={() => section === 'shows' ? browseShows(seriesSearch, mergedPage.nextOffset!) : browseMovies(search, mergedPage.nextOffset!, false)}>
           {t(section === 'shows' ? 'library:loadMoreShows' : 'library:loadMore')}
         </button>}
       </>}
-      {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <DiscoveryGrid landscape={section === 'resume'}>{page.entries.map(entry => {
+      {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <BrowseGrid landscape={section === 'resume'}>{page.entries.map(entry => {
         const resumeEntry: typeof entry & Partial<Pick<SourceMediaCard, 'seriesName' | 'seasonNumber' | 'episodeNumber' | 'episodeNumberEnd'>> = entry;
         const isResumeEpisode = section === 'resume' && (Boolean(resumeEntry.seriesName) || resumeEntry.episodeNumber !== undefined);
         const code = isResumeEpisode ? formatEpisodeTag(t, resumeEntry) : '';
@@ -1221,69 +1220,42 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         const sub = section === 'resume' ? formatPlaybackTime(entry.position) : (entry.year !== undefined ? String(entry.year) : '');
         const progress = section === 'resume' && entry.duration > 0 && entry.position > 0
           ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
-        return <li key={entry.id}>
-          <button className="mm-discovery-card" disabled={busy} onClick={event => {
-            selected.current = event.currentTarget;
+        return <BrowseCard key={entry.id} title={cardTitle} lang={entry.titleLanguage} subtitle={sub}
+          poster={entry.posterUrl} fallback="film" progress={progress} busy={busy} open={button => {
+            selected.current = button;
             setActiveMergedEntry(undefined);
             void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
-          }}>
-            <span className="mm-discovery-art">
-              <MediaImage variant="card" lazy src={entry.posterUrl} fallback={<Icon name="film" size={28} />} />
-              {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
-            </span>
-            <span className="mm-discovery-caption">
-              <HoverTitle className="mm-discovery-title">{cardTitle}</HoverTitle>
-              {sub && <>{' '}<span className="mm-discovery-sub">{sub}</span></>}
-            </span>
-          </button>
-        </li>;
-      })}</DiscoveryGrid> : <p>{t(section === 'resume' ? 'library:noResume' : 'library:empty')}</p>)}
+          }} />;
+      })}</BrowseGrid> : <p>{t(section === 'resume' ? 'library:noResume' : 'library:empty')}</p>)}
       {!showMergedList && (section === 'movies' || section === 'resume') && page?.next != null && <button className="secondary" disabled={busy}
         onClick={() => browseMovies(search, page.next!, section === 'resume')}>{t('library:loadMore')}</button>}
-      {!showMergedList && section === 'shows' && seriesPage && (seriesPage.entries.length ? <DiscoveryGrid>{seriesPage.entries.map(entry => <li key={entry.id}>
-        <button className="mm-discovery-card" disabled={busy} onClick={event => {
-          selectedSeries.current = event.currentTarget;
+      {!showMergedList && section === 'shows' && seriesPage && (seriesPage.entries.length ? <BrowseGrid>{seriesPage.entries.map(entry =>
+        <BrowseCard key={entry.id} title={entry.title} lang={entry.titleLanguage} subtitle={entry.year}
+          poster={entry.posterUrl} fallback="tv" busy={busy} open={button => {
+          selectedSeries.current = button;
           setActiveMergedEntry(undefined);
           openSeries(entry.id, activeSlotId);
-        }}>
-          <span className="mm-discovery-art">
-            <MediaImage variant="card" lazy src={entry.posterUrl} fallback={<Icon name="tv" size={28} />} />
-          </span>
-          <span className="mm-discovery-caption">
-            <HoverTitle className="mm-discovery-title">{entry.title}</HoverTitle>
-            {entry.year !== undefined && <>{' '}<span className="mm-discovery-sub">{entry.year}</span></>}
-          </span>
-        </button>
-      </li>)}</DiscoveryGrid> : <p>{t('library:noShows')}</p>)}
+        }} />
+      )}</BrowseGrid> : <p>{t('library:noShows')}</p>)}
       {!showMergedList && section === 'shows' && seriesPage?.next != null && <button className="secondary" disabled={busy}
         onClick={() => browseShows(seriesSearch, seriesPage.next!)}>{t('library:loadMoreShows')}</button>}
-      {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <DiscoveryGrid landscape>{nextUpPage.entries.map(entry => {
+      {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <BrowseGrid landscape>{nextUpPage.entries.map(entry => {
         const code = formatEpisodeTag(t, entry);
         const subtitle = [entry.seriesName, code, episodeTitle(entry, code)].filter(Boolean).join(' · ');
         const timeText = entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
         const progress = entry.duration > 0 && entry.position > 0
           ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
-        return <li key={entry.id}>
-          <button className="mm-discovery-card" disabled={busy} onClick={event => {
-            selected.current = event.currentTarget;
+        return <BrowseCard key={entry.id} title={subtitle} subtitle={timeText}
+          poster={entry.posterUrl} fallback="film" progress={progress} busy={busy} open={button => {
+            selected.current = button;
             setActiveMergedEntry(undefined);
             void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
-          }}>
-            <span className="mm-discovery-art">
-              <MediaImage variant="card" lazy src={entry.posterUrl} fallback={<Icon name="film" size={28} />} />
-              {progress > 0 && <span className="card-progress" style={{ width: `${progress}%` }} />}
-            </span>
-            <span className="mm-discovery-caption">
-              <HoverTitle className="mm-discovery-title">{subtitle}</HoverTitle>
-              {timeText && <>{' '}<span className="mm-discovery-sub">{timeText}</span></>}
-            </span>
-          </button>
-        </li>;
-      })}</DiscoveryGrid> : <p>{t('library:noNextUp')}</p>)}
+          }} />;
+      })}</BrowseGrid> : <p>{t('library:noNextUp')}</p>)}
       {section === 'nextUp' && nextUpPage?.next != null && <button className="secondary" disabled={busy}
         onClick={() => browseNextUp(nextUpPage.next!)}>{t('library:loadMoreNextUp')}</button>}
-    </div>
-  );
+    </RetainedPage>}
+  </>;
   const downloads = !groupPlaying && downloadSlots.length ? () => { setStartHubOpen(false); setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId); } : undefined;
   const scopeName = sourceLabels(mediaSlots, locales.formatLocale)[mediaSlots.findIndex(slot => slot.slotId === activeSlotId)];
   const discoveryLinks = plugins.flatMap<DiscoveryLink>(plugin => {
@@ -1712,7 +1684,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     {!covered && catalogOptions && <CatalogSettings plugin={catalogOptions.plugin} slotId={catalogOptions.slot?.slotId} locale={locale} busy={busy}
       error={error && t(error)} close={() => { if (!busy) { setCatalogOptions(undefined); setError(undefined); } }}
       save={values => openCatalog(catalogOptions.plugin.id, { values, slotId: catalogOptions.slot?.slotId })} />}
-    {busy && !detail && !connecting && <p role="status">{t('library:loading')}</p>}
+    {busy && !detail && !connecting && !catalogOptions && <p className="catalog-pending" role="status">{t('library:loading')}</p>}
     {error && !detail && !sourcesOpen && !connecting && <p role="alert" className="error">{t(error)}</p>}
   </section>);
 }
