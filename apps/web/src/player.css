@@ -505,6 +505,7 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
   border: 1px solid var(--mm-hairline); color: var(--mm-ink); background: var(--mm-surface-1);
   text-align: center; font: inherit; font-size: 16px;
 }
+.reader-page { min-height: 44px; font-variant-numeric: tabular-nums; }
 .reader-page input::-webkit-inner-spin-button { appearance: none; }
 .reader-surface.paired { gap: 0; }
 .reader-surface.paired:not(.reader-comic) .reader-leaf:first-child:not(:only-child) {

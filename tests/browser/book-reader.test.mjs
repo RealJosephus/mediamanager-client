@@ -254,6 +254,14 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await pageNumber.fill('2');
   await pageNumber.press('Enter');
   await content.getByText('The second PDF page', { exact: true }).waitFor();
+  assert.ok(await content.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('PageUp');
+  await content.getByText('The first PDF page', { exact: true }).waitFor();
+  await pageNumber.click();
+  await page.keyboard.type('2');
+  assert.equal(await pageNumber.inputValue(), '2');
+  await page.keyboard.press('Enter');
+  await content.getByText('The second PDF page', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Previous page', exact: true }).click();
   await content.getByText('The first PDF page', { exact: true }).waitFor();
   await page.setViewportSize({ width: 980, height: 720 });

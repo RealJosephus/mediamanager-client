@@ -31,25 +31,41 @@ function ReadingChoice<T extends string>({ label, value, choices, onChange }: {
   </fieldset>;
 }
 
-function PageNumber({ page, total, jump }: { page: number; total: number; jump(page: number): void }) {
+function PageNumber({ page, total, jump, finish }: { page: number; total: number; jump(page: number): void; finish(): void }) {
   const t = useMessages();
-  const [draft, setDraft] = useState<string>();
-  const cancel = useRef(false);
+  const firstEdit = useRef(false);
+  function selectInitialPage(field: HTMLInputElement) {
+    if (firstEdit.current) field.select();
+    firstEdit.current = false;
+  }
   return <label className="reader-page" dir="ltr">
-    <input aria-label={t('library:readerPage', { total })} type="number" inputMode="numeric"
-      min="1" max={total} value={draft ?? page + 1} enterKeyHint="go"
-      onFocus={event => { cancel.current = false; event.currentTarget.select(); }}
-      onChange={event => setDraft(event.currentTarget.value)}
+    <input key={page} aria-label={t('library:readerPage', { total })} type="number" inputMode="numeric"
+      min="1" max={total} defaultValue={page + 1} enterKeyHint="go"
+      onPointerDown={() => { firstEdit.current = false; }}
+      onFocus={event => { firstEdit.current = true; event.currentTarget.select(); }}
+      onClick={event => {
+        // WebKit can collapse the focus selection after click. Keep later clicks available for editing.
+        const field = event.currentTarget;
+        if (firstEdit.current) window.setTimeout(() => {
+          if (document.activeElement === field && firstEdit.current) field.select();
+        }, 0);
+      }}
+      onInput={() => { firstEdit.current = false; }}
+      onPaste={event => selectInitialPage(event.currentTarget)}
       onKeyDown={event => {
-        if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+        if (event.nativeEvent.isComposing) return;
+        if (event.key !== 'Enter' && event.key !== 'Escape') {
+          if (!event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) selectInitialPage(event.currentTarget);
+          return;
+        }
         event.preventDefault(); event.stopPropagation();
-        cancel.current = event.key === 'Escape';
-        event.currentTarget.blur();
+        if (event.key === 'Escape') event.currentTarget.value = String(page + 1);
+        finish();
       }}
       onBlur={event => {
         const target = event.currentTarget.valueAsNumber;
-        if (!cancel.current && draft !== undefined && Number.isSafeInteger(target) && target >= 1 && target <= total) jump(target - 1);
-        setDraft(undefined);
+        if (Number.isSafeInteger(target) && target >= 1 && target <= total) jump(target - 1);
+        else event.currentTarget.value = String(page + 1);
       }} />
     <span aria-hidden="true">/ {total}</span>
   </label>;
@@ -377,7 +393,8 @@ export default function BookReader({ book, source, release, back }: {
       <div className="reader-paging" dir={direction}>
         <button className="secondary" disabled={busy || !previous} onClick={() => navigate(false)}
           aria-label={t('library:readerPrevious')} title={t('library:readerPrevious')}><Icon name="chevron-left" /></button>
-        {total !== undefined ? <PageNumber page={page} total={total} jump={setPage} /> :
+        {total !== undefined ? <PageNumber page={page} total={total} jump={setPage}
+          finish={() => surface.current?.focus({ preventScroll: true })} /> :
           <label className="reader-fraction"><span>{t('library:readerPercent', { percent: Math.round(fraction * 100) })}</span>
             <input type="range" min="0" max="1000" value={Math.round(fraction * 1000)}
               style={rangeFillStyle(fraction, 0, 1)}
