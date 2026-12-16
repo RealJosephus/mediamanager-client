@@ -10,7 +10,7 @@ import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
 import { deviceVideoOptions, discoveryWork, firstSeasonId, followingEpisode, hasWatchHistory, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
-  subtitleTitles, useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+  episodeHeading, subtitleTitles, useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
@@ -249,7 +249,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (kind === 'next') {
       const { entries, next } = await target.nextUp(offset, slotId);
       return { next, entries: entries.map(entry => ({ key: `${slotId}:${entry.id}`, id: entry.id, kind: 'episode',
-        title: `${entry.seriesName} · ${entry.title}`, slotId: slotId || undefined })) };
+        title: episodeHeading(entry).text, slotId: slotId || undefined })) };
     }
     if ((!slotId || overview?.landing === 'discovery') && kind !== 'resume') {
       const result = await target.browseMerged(kind, term, { cursor, discoverySlotId: slotId || undefined,
@@ -843,6 +843,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   if (adminSlot && hub) return withMusic(<LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}
     close={() => setAdminSlotId(undefined)} />);
   if (player) return withMusic(<VideoPlayer key={player.generation} item={{ uri: player.stream.url, name: player.movie.title }}
+    episode={player.movie.type === 'episode' ? player.movie : undefined}
     insets={insets} close={() => stopPlayback()} network={player.network} />);
   if (receiver) return withMusic(<View style={insets} className="flex-1 bg-canvas justify-center items-center gap-6">
     <Text className="text-ink text-3xl font-semibold">{localText('library:receive')}</Text>

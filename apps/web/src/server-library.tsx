@@ -17,7 +17,7 @@ import { RetainedPage } from './retained-page';
 import { Modal } from './modal';
 import { SourceOrder } from './source-order';
 import { DevicePlayback } from './device-playback';
-import { episodeLabels, formatEpisodeTag, resumeAt } from '@mediamanager/app-state/video';
+import { episodeHeading, formatEpisodeTag, resumeAt } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen } from './library-home';
 import { DiscoveryCard, DiscoveryDetails, DiscoveryHome, DiscoveryOrder } from './library-discovery';
 import { BrowseGrid, CatalogScreen } from './library-catalog';
@@ -1250,8 +1250,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <BrowseGrid landscape={section === 'resume'}>{page.entries.map(entry => {
         const resumeEntry: typeof entry & Partial<Pick<SourceMediaCard, 'seriesName' | 'seasonNumber' | 'episodeNumber' | 'episodeNumberEnd'>> = entry;
         const isResumeEpisode = section === 'resume' && (Boolean(resumeEntry.seriesName) || resumeEntry.episodeNumber !== undefined);
-        const labels = isResumeEpisode ? episodeLabels(resumeEntry) : undefined;
-        const cardTitle = labels ? [resumeEntry.seriesName, labels.tag, labels.title].filter(Boolean).join(' · ') : entry.title;
+        const cardTitle = isResumeEpisode ? episodeHeading(resumeEntry).text : entry.title;
         const sub = section === 'resume' ? formatPlaybackTime(entry.position) : (entry.year !== undefined ? String(entry.year) : '');
         const progress = section === 'resume' && entry.duration > 0 && entry.position > 0
           ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
@@ -1276,8 +1275,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {!showMergedList && section === 'shows' && seriesPage?.next != null && <button className="secondary" disabled={busy}
         onClick={() => browseShows(seriesSearch, seriesPage.next!)}>{t('library:loadMoreShows')}</button>}
       {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <BrowseGrid landscape>{nextUpPage.entries.map(entry => {
-        const { tag, title } = episodeLabels(entry);
-        const subtitle = [entry.seriesName, tag, title].filter(Boolean).join(' · ');
+        const subtitle = episodeHeading(entry).text;
         const timeText = entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
         const progress = entry.duration > 0 && entry.position > 0
           ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;

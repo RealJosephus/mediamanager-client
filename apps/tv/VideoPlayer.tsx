@@ -1,7 +1,7 @@
 import { rewindSubtitles, useRewindTrack } from '@mediamanager/app-state/rewind-subtitles';
 import { maximumPlaybackRate, playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
-import type { LibraryStream } from '@mediamanager/app-state/library';
+import type { LibraryMovie, LibraryStream } from '@mediamanager/app-state/library';
 import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { alignMusicDecoder, musicTrackClock, type MusicOutput } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
@@ -11,7 +11,7 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
-import { diagnosticId, playbackFailureText, serverStreamFallback, streamMetrics } from '@mediamanager/app-state/video';
+import { diagnosticId, episodeHeading, playbackFailureText, serverStreamFallback, streamMetrics } from '@mediamanager/app-state/video';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
@@ -124,6 +124,7 @@ const styles = StyleSheet.create({
 
 interface VideoProps {
   item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
+  episode?: LibraryMovie;
   network?: NetworkPlayback;
   sleep?: SleepMenu;
   compactAudio?: boolean;
@@ -176,7 +177,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
     item={{ ...props.item, uri: network.stream.url }} snapshot={snapshot} />;
 }
 
-function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
+function PlayerSurface({ item, episode, close, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
   snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; levels?: LevelController; delays: TrackDelays; qualityId?: string } | undefined };
 }) {
   const t = useMessages();
@@ -718,7 +719,9 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       accessibilityElementsHidden={inactive} style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
       <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}>
         {!group && <NavigationAction overlay onFocus={wakeOsd} label={t('player:backToVideos')} press={close} />}
-        <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
+        <Text numberOfLines={episode ? 2 : 1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">
+          {episode ? episodeHeading(episode).text : item.name}
+        </Text>
         {comments && maskRevision && !!eligibleMasks?.length && <ForegroundMask key={pluginKey('video-mask') + maskRevision}
           available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} preparing={!!activePlan && activePlan !== readyMask} failed={maskError}
           change={plan => { setReadyMask(undefined); setMaskError(false); setMask(plan ? { revision: maskRevision, plan } : undefined); }}

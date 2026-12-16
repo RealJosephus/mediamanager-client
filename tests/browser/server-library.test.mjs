@@ -1801,7 +1801,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.keyboard.press('Escape');
   await overview.waitFor();
   assert.equal(await info.first().evaluate(button => document.activeElement === button), true);
-  assert.equal(await page.locator('.osd-title bdi').textContent(), 'S1:E1–2 - Launch');
+  assert.equal(await page.locator('.osd-title bdi').textContent(), 'S1E1–2 · Launch');
   await page.keyboard.press('Escape');
   await seasons.waitFor();
   assert.equal(await second.evaluate(button => document.activeElement === button), true);
@@ -1817,7 +1817,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/Stopped')).length, 0);
   await page.locator('.transport-row').getByRole('button', { name: 'Next episode' }).tap();
   await page.locator('.detail-episode-picker').filter({ hasText: /^E3$/ }).waitFor({ state: 'attached' });
-  await page.locator('.osd-title').getByText('S1:E3 - Drift').waitFor();
+  await page.locator('.osd-title').getByText('S1E3 · Drift').waitFor();
   await pause.waitFor();
   await outputTone(page, 960);
   assert.ok(await page.evaluate(() => document.fullscreenElement?.contains(document.querySelector('.stage[data-immersive]'))));

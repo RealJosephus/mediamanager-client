@@ -7,7 +7,7 @@ import { EpisodeScreen, useVideoDirection, useVideoFullscreen } from './video-fu
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
-import { diagnosticId, episodeTitle, playbackFailure, retryTranscode, subtitleTitles } from '@mediamanager/app-state/video';
+import { diagnosticId, episodeHeading, playbackFailure, retryTranscode, subtitleTitles } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
@@ -892,10 +892,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       durationSeconds: state.duration || movie.duration }} clock={nativeActive ? state : () => player.state()} levels={player.levels}
     readSidecar={movie.canReadDanmakuSidecar && movie.slotId ? () => source.call('readDanmakuSidecar', movie.slotId!, movie.id) : undefined} />;
   const chapters = live || movie.spoilerHidden ? undefined : matchingVersion && movie.chapters.length ? movie.chapters : player?.chapters;
-  const episode = movie.type === 'episode';
-  const episodeCode = episode && movie.episodeNumber !== undefined
-    ? (movie.seasonNumber !== undefined ? 'S' + movie.seasonNumber + ':' : '') + 'E' + movie.episodeNumber +
-      (movie.episodeNumberEnd && movie.episodeNumberEnd > movie.episodeNumber ? '–' + movie.episodeNumberEnd : '') : '';
+  const episode = movie.type === 'episode' ? episodeHeading(movie) : undefined;
   const episodePanel = useMemo(() => renderEpisodes && player ? (close: () => void) => renderEpisodes(resume => {
     close();
     if (resume && player.state().paused) control(Promise.resolve(player.play()));
@@ -904,8 +901,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     exitImmersive={immersive && !sharedScreen ? full : undefined}
     returnToDetail={!!sharedScreen && !group}
     inlineDetail={!!sharedScreen && !group && !windowSurface && !immersive}
-    exitPlayback={stopFromControls} title={episode && movie.seriesName || movie.title} chapters={chapters} time={state.time}
-    episode={episode ? [episodeCode, movie.seriesName && !movie.spoilerHidden ? episodeTitle(movie, episodeCode) : ''].filter(Boolean).join(' - ') : undefined}
+    exitPlayback={stopFromControls} title={episode?.heading ?? movie.title} chapters={chapters} time={state.time}
+    episode={episode?.subtitle}
     logo={live || movie.spoilerHidden ? undefined : movie.logoUrl || seriesLogo}
     onSyncPlay={onSyncPlay} renderEpisodes={episodePanel}
     cast={receiverServer && movie.slotId && (movie.type === 'movie' || movie.type === 'episode') &&

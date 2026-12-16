@@ -5,7 +5,7 @@ import { describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, f
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTitles } from '../../packages/app-state/src/video.ts';
-import { discoveryVideo, discoveryWork, episodeLabels, workTerms } from '../../packages/app-state/src/video.ts';
+import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, workTerms } from '../../packages/app-state/src/video.ts';
 
 test('work links keep provider identity, language and domain for both discovery and library details', () => {
   const provider = { slotId: 'discover', itemId: '7', pluginId: 'source-tmdb', serverName: 'Catalog', playable: false };
@@ -42,6 +42,12 @@ test('cards, episode rows and the player share localized episode ranges and spoi
   assert.equal(episodeLabels({ ...item, title: '第7–8集' }).title, '');
   assert.equal(episodeLabels({ ...item, spoilerHidden: true }).title, '');
   assert.equal(episodeLabels({ ...item, episodeNumberEnd: 6 }).number, '第 7 集');
+  const series = { ...item, seriesName: 'Horizon' };
+  assert.equal(episodeHeading(series).text, 'Horizon · 第 1 季 第 7–8 集 · Winter');
+  assert.equal(episodeHeading({ ...series, spoilerHidden: true }).text, 'Horizon · 第 1 季 第 7–8 集');
+  assert.equal(episodeHeading({ ...series, title: series.seriesName }).subtitle, '第 1 季 第 7–8 集');
+  assert.equal(episodeHeading({ ...item, title: 'S01E07' }).text, '第 1 季 第 7–8 集');
+  assert.equal(episodeHeading({ title: 'Winter' }).text, 'Winter');
 });
 
 test('only identical episode identifiers disappear beside the localized episode number', () => {

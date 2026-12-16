@@ -100,10 +100,22 @@ export function formatEpisodeTag(item: EpisodeNumbers, includeSeason = true) {
   return message('library:episodeNumber', { episode: range ? episode + '–' + end : episode });
 }
 
-export function episodeLabels(item: EpisodeNumbers & Pick<SourceMediaCard, 'title' | 'spoilerHidden'>) {
+type EpisodeInfo = EpisodeNumbers & Pick<SourceMediaCard, 'title' | 'spoilerHidden' | 'seriesName'>;
+
+export function episodeLabels(item: EpisodeInfo) {
   const number = formatEpisodeTag(item, false);
   const tag = item.seasonNumber == null ? number : formatEpisodeTag(item);
   return { number, tag, title: item.spoilerHidden ? '' : episodeTitle(item, number, tag) };
+}
+
+/** Use the same reading order for two-line cards, compact lists and playback overlays. */
+export function episodeHeading(item: EpisodeInfo) {
+  const { tag, title } = episodeLabels(item);
+  const heading = item.seriesName?.trim() || title || tag || message('home:details');
+  const code = tag === heading ? '' : tag;
+  const name = title === heading ? '' : title;
+  const subtitle = [code, name].filter(Boolean).join(' · ');
+  return { heading, code, name, subtitle, text: [heading, subtitle].filter(Boolean).join(' · ') };
 }
 
 // Some sources substitute a padded SxxExx identifier when a title is missing.

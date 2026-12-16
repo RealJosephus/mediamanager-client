@@ -1,7 +1,7 @@
 import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
 import { accountChoices, type SourceName, type SourceBadge as Badge } from '@mediamanager/app-state/accounts';
 import { cardBadge, cardKey, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
-import { episodeLabels, remainingTime } from '@mediamanager/app-state/video';
+import { episodeHeading, remainingTime } from '@mediamanager/app-state/video';
 import { sourceBadgeCells, type IconName } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -158,17 +158,14 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
   const options = !!lib || !!entry.musicSources || addable || card.playable || card.seriesId || card.canSetPlayed || canFavorite || card.canHideFromResume || downloadable;
   const favoriteLabel = t(card.favorite ? 'library:unfavorite' : 'library:favorite');
   const playedLabel = t(card.played ? 'home:markUnplayed' : 'home:markPlayed');
-  const labels = card.kind === 'episode' ? episodeLabels(card) : undefined;
-  const episode = labels?.tag || undefined;
-  const episodeOf = episode && card.seriesName;
+  const episode = card.kind === 'episode' ? episodeHeading(card) : undefined;
   const seasonOf = search && card.kind === 'season' && card.seriesName;
-  const title = episodeOf || seasonOf || card.title;
+  const title = episode?.heading || seasonOf || card.title;
   const year = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
   const remaining = resume ? remainingTime(card) : undefined;
   const timeOnArt = !!remaining && !compact && shape === 'landscape';
-  const namedEpisode = episodeOf && labels?.title !== episodeOf && labels?.title;
-  const context = seasonOf ? seasonCaption(card, t) : namedEpisode ? [episode, namedEpisode].join(' · ') :
-    episode ?? year ?? (!remaining && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined);
+  const context = seasonOf ? seasonCaption(card, t) : episode?.subtitle ||
+    (year ?? (!remaining && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined));
   const menuContext = lib ? [t(`catalog:${lib.view.kind}` as const), lib.sourceLabel].filter(Boolean).join(' · ') : context;
   const canShuffleLibrary = !!lib && !['live-tv', 'playlists', 'collections'].includes(lib.view.kind);
   const unplayed = card.kind === 'series' || card.kind === 'season' ? card.unplayedCount : undefined;
@@ -274,8 +271,8 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
       <CardCaption title={title} lang={card.titleLanguage}>
         {remaining && !timeOnArt ? <small className="resume-caption">
           {context && <><HoverTitle>{String(context)}</HoverTitle>{' · '}</>}<span>{remaining}</span>
-        </small> : namedEpisode ? <small className="episode-caption">
-          <bdi>{episode}</bdi><span> · </span><HoverTitle>{namedEpisode}</HoverTitle>
+        </small> : episode?.code && episode.name ? <small className="episode-caption">
+          <bdi>{episode.code}</bdi><span> · </span><HoverTitle>{episode.name}</HoverTitle>
         </small> : context || undefined}
       </CardCaption>
       {compact && !options && <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>}
