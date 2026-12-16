@@ -103,13 +103,27 @@ export function moveAlongRow(event: KeyboardEvent<HTMLElement>) {
   buttons[next]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
+function revealTab(element: HTMLElement, keepFocus = false) {
+  if (element.scrollWidth <= element.clientWidth) return;
+  const tab = (keepFocus && element.querySelector(':scope > button:focus-visible')) ||
+    element.querySelector('[aria-pressed=true], [aria-current=page]');
+  if (!tab) return;
+  // Only pan the rail. A resize or a changing queue count must not scroll the page.
+  const bounds = element.getBoundingClientRect(), item = tab.getBoundingClientRect();
+  if (item.left < bounds.left) element.scrollLeft += item.left - bounds.left;
+  else if (item.right > bounds.right) element.scrollLeft += item.right - bounds.right;
+}
+
 export function useButtonRail<T extends HTMLElement>(count: number) {
   const nav = useRef<T>(null);
   useLayoutEffect(() => {
     const element = nav.current;
     if (!element) return;
     const update = () => feather(element);
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(() => {
+      if (element.classList.contains('catalog-tabs')) revealTab(element, true);
+      update();
+    });
     observer.observe(element);
     for (const tab of element.children) observer.observe(tab);
     const drag = bindRailDrag(element);
@@ -136,10 +150,7 @@ export function CatalogTabs({ children, selected, label }: { children: ReactNode
   const count = Children.count(children);
   const nav = useButtonRail<HTMLElement>(count);
   useLayoutEffect(() => {
-    const element = nav.current!;
-    if (element.scrollWidth > element.clientWidth) {
-      element.querySelector('[aria-pressed=true], [aria-current=page]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    }
+    revealTab(nav.current!);
   }, [selected, count]);
   return <nav ref={nav} aria-label={label} className="catalog-tabs rail-track" onKeyDown={moveAlongRow}>{children}</nav>;
 }

@@ -38,8 +38,12 @@ const root: MusicRoute = { shelf: 'artists', search: '' };
 const empty: SourceMusicPage<MusicItem> = { entries: [], next: null };
 async function loadMusic(api: MusicLibraryApi, slotId: string, route: MusicRoute, offset: number): Promise<SourceMusicPage<MusicItem>> {
   if (route.album) {
-    const tracks = albumOrder(await api.albumTracks(route.album.id, slotId));
-    return { entries: tracks.map(track => ({ ...track, kind: 'track' })), next: null };
+    const album = route.album;
+    const tracks = albumOrder(await api.albumTracks(album.id, slotId));
+    return { entries: tracks.map(track => ({
+      ...track, kind: 'track', artist: track.artist || album.artist,
+      albumTitle: track.albumTitle || album.title, posterUrl: track.posterUrl || album.posterUrl,
+    })), next: null };
   }
   if (route.shelf === 'artists') {
     const page = await api.browseArtists(route.search, offset, slotId);

@@ -75,6 +75,8 @@ for (const quality of [false, true]) test(quality
   await button('Discs All discs').click();
   await page.getByRole('option', { name: 'Disc 2' }).click();
   assert.equal(await page.getByText('Prelude', { exact: true }).count(), 0);
+  assert.equal(await page.locator('.music-list h2').count(), 0, 'The selected disc is already named by the filter');
+  assert.equal(await page.locator('.music-item .music-time').innerText(), '0:20');
   await button('Add disc to queue').click();
   await button('Add disc to queue').click();
   await button('Queue (2)').click();
@@ -87,6 +89,8 @@ for (const quality of [false, true]) test(quality
   await button('Play album').click();
   await page.waitForFunction(() => document.querySelector('.music-player strong')?.textContent === 'Finale'
     && Number(document.querySelector('.music-player input[type=range]')?.value) > 0);
+  assert.equal(await page.locator('.music-item[aria-current] strong').innerText(), 'Finale');
+  assert.equal(await page.locator('.mm-listening-sub').innerText(), 'The Quartet · Two Sides');
   const original = await page.locator('.music-player audio').elementHandle();
   if (quality) {
     const timing = await page.evaluate(() => {
@@ -249,6 +253,11 @@ for (const quality of [false, true]) test(quality
     return;
   }
   await page.setViewportSize({ width: 354, height: 780 });
+  await page.waitForFunction(() => {
+    const rail = document.querySelector('.music-library .catalog-tabs');
+    const current = rail.querySelector('[aria-pressed=true]').getBoundingClientRect(), bounds = rail.getBoundingClientRect();
+    return current.left >= bounds.left - 1 && current.right <= bounds.right + 1;
+  });
   const bar = await page.locator('.music-player').boundingBox();
   assert.ok(bar.height <= 180);
   assert.equal(await page.locator('.music-transport button').evaluateAll(nodes =>

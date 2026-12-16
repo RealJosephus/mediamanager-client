@@ -18,7 +18,7 @@
 .library-page-title bdi { font-size: 13px; color: var(--mm-ink-secondary); }
 .library-page-head .choice-menu { max-width: 44%; }
 .library-page-head .choice-trigger { min-width: 0; max-width: 100%; }
-.library-page-head .music-cover { width: var(--tile-icon-size); height: var(--tile-icon-size); }
+.library-page-head .music-cover-frame { width: var(--tap-target); height: var(--tap-target); }
 .library-page > .catalog-tabs { margin-block-start: 0; padding-block: 0; }
 .modal .library-page-head { margin-block-start: 0; background-color: var(--mm-surface-modal); }
 .modal .library-page-head + .choice-menu { margin-block-end: var(--panel-gap); }
