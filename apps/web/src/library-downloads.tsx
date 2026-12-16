@@ -9,6 +9,7 @@ import { OfflinePlayback } from './offline-playback';
 import { ChoiceMenu } from './selection-controls';
 import { Modal } from './modal';
 import { LibraryHeading } from './library-heading';
+import { formatBytes } from './download-size';
 
 type Source = ReturnType<typeof openLibrarySource>;
 
@@ -26,12 +27,6 @@ export function downloadableEdition(movie: LibraryMovie): DownloadItem | undefin
     type: movie.type, duration: version.duration, position: version.position,
     segments: (version.segments ?? movie.segments)?.map(({ kind, start, end, label, inferredEnd }) => ({ kind, start, end, label, inferredEnd })),
     chapters: version.chapters.map(({ start, title }) => ({ start, title })) };
-}
-
-function formatBytes(bytes: number, locale: string) {
-  const unit = bytes >= 1e9 ? 'gigabyte' : bytes >= 1e6 ? 'megabyte' : bytes >= 1e3 ? 'kilobyte' : 'byte';
-  const scale = { gigabyte: 1e9, megabyte: 1e6, kilobyte: 1e3, byte: 1 }[unit];
-  return new Intl.NumberFormat(locale, { style: 'unit', unit, maximumFractionDigits: 1 }).format(bytes / scale);
 }
 
 export function LibraryDownloads({ source, playback, slots, slot, choose, close, startFailed, settings }: {

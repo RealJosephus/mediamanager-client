@@ -16,6 +16,7 @@ import { VideoShaderControls, WorkspaceVideoShaderControls } from './video-shade
 import './workspace.css';
 import { WorkspaceFilters } from './workspace-filters';
 import { BookmarkTransfer } from './bookmark-transfer';
+import { BrowserRecords, RecordTools } from './browser-records';
 
 function workspaceFailure(error: unknown, fallback: 'workspace:actionFailed' | 'workspace:openFailed' | 'workspace:updateFailed') {
   if (error instanceof Error && error.name === 'WorkspaceMessage' && error.message.trim() && error.message.length <= 1024) {
@@ -372,11 +373,14 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   } : undefined);
   const panelActions = panel?.actions?.filter(action =>
     !chrome?.back || action.id !== chrome.back.id || action.label !== chrome.back.label);
+  const records = chrome?.mode === 'browser' &&
+    (chrome.activeSheet === 'history' || chrome.activeSheet === 'bookmarks' || chrome.activeSheet === 'downloads') ? chrome.activeSheet : undefined;
   const commands = panel?.scriptImport && tabId && snapshot && !tab?.sleeping && !suspended
     ? owner.current?.scriptCommands?.(snapshot.activeProfileId, tabId) : undefined;
   const panelBody = panel && (chrome?.activeSheet === 'privacy' && panel.removal ?
     <ClearBrowsingData panel={panel} key={snapshot?.activeProfileId} run={run} /> : chrome?.activeSheet === 'shields' && panel.filterLists ?
-    <WorkspaceFilters panel={panel} run={run} /> : <>
+    <WorkspaceFilters panel={panel} run={run} /> : records && snapshot ?
+    <BrowserRecords key={snapshot.activeProfileId} kind={records} snapshot={snapshot} panel={panel} run={run} /> : <>
     {!!commands?.length && <section className="script-commands">
       <h3>{localText('workspace:scriptCommands')}</h3>
       {commands.map(command => <button type="button" key={command.token} onClick={() => {
@@ -402,6 +406,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     embedded={preferences} close={() => openShaders(undefined)} />;
   return <main className="workspace" data-page-fullscreen={fullscreen || undefined} hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}>
     {snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={() => void leave()}
+      panelHeader={records && panel && <RecordTools title={panel.title} actions={panelActions ?? []} run={run} />}
       panelBody={panelBody} error={error} suspended={suspended} viewport={viewport}
       pageTools={owner.current?.pageTools} invokeTool={owner.current?.pageTool} privateWindow={catalog.privateWindow}
       openShader={() => openShaders(tabId)} videoSettings={preferences ? videoSettings : undefined} /> :
@@ -458,6 +463,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       </div>
     </Modal>}
     {confirm && !question && <Modal alert className="workspace-confirm" title={confirm.action.confirmation ?? confirm.action.label} onCancel={() => setConfirm(undefined)}>
+      {confirm.action.download && <p className="download-name"><bdi>{snapshot?.downloads.find(item =>
+        item.id === confirm.action.download?.id && item.profileId === confirm.action.download.profileId)?.fileName}</bdi></p>}
       {confirm.action.id === panel?.removal?.submit.id && <ul>
         {panel.rows.filter(row => {
           const kinds = confirm.action.payload?.kinds;

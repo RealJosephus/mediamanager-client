@@ -3057,6 +3057,20 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.deepEqual(await transfer.locator('dd').allTextContents(), ['2', '3', '2']);
   await transfer.getByRole('button', { name: 'Import bookmarks' }).click();
   await transfer.getByRole('status').waitFor();
+  const records = page.locator('.browser-records');
+  const filter = records.getByRole('textbox');
+  await filter.fill('second folder');
+  await page.waitForFunction(() => document.querySelectorAll('.browser-records .record-open').length === 1);
+  await filter.press('ArrowDown');
+  assert.ok(await records.locator('.record-open').evaluate(node => node === document.activeElement && node.textContent.includes('Second folder')));
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelectorAll('.browser-records .record-open').length === 2);
+  assert.equal(await filter.inputValue(), '');
+  await records.locator('.record-more').first().click();
+  await page.locator('.record-actions').getByRole('button', { name: 'Edit', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.record-actions').waitFor({ state: 'detached' });
   const [bookmarksFile] = await Promise.all([page.waitForEvent('download'),
     transfer.getByRole('button', { name: 'Export bookmarks' }).click()]);
   const archive = await readFile(await bookmarksFile.path());
@@ -3213,6 +3227,16 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.locator('.page-capture').waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1024, height: 800 });
   await page.getByRole('tab', { name: 'The current page' }).waitFor();
+  await page.keyboard.press('Control+h');
+  await records.locator('time').first().waitFor();
+  assert.ok(await filter.evaluate(input => input === document.activeElement));
+  assert.equal(await records.locator('.record-open').first().evaluate(button => button.scrollWidth <= button.clientWidth), true);
+  await filter.fill('no-such-visit.example');
+  await records.getByRole('status').waitFor();
+  await filter.press('Escape');
+  await records.locator('time').first().waitFor();
+  await page.keyboard.press('Escape');
+  await records.waitFor({ state: 'detached' });
   assert.equal(await page.locator('.browser-profile button').innerText(), '');
   assert.ok(await page.locator('.browser-profile button').getAttribute('aria-label'));
   assert.deepEqual(await page.locator('.browser-tab-bar .space-home--capsule').boundingBox(),
@@ -3364,6 +3388,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(covered.tabId, open.tabId);
   assert.equal(covered.pauseMedia, false);
   await play.click();
+  await page.getByRole('alertdialog').getByText('Sample.mp4', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await play.click();
   await button('Confirm').click();

@@ -286,7 +286,7 @@ export function controls(state, ui) {
         if (status !== 'downloading') options.push(button('forgetDownload', tr('removeFromList'), { id }));
         if (status === 'completed') options.push(button('forgetDownload', tr('deleteFile'), { id },
           { download: { id, profileId, operation: 'delete' } }));
-        rows.push({ key: id, title: fileName, detail: [progress[status] ?? status, size, item.url].join(' · '),
+        rows.push({ key: id, title: fileName, notes: progress[status] ?? status, detail: [progress[status] ?? status, size, item.url].join(' · '),
           actions: options });
       }
       break;

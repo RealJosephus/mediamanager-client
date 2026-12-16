@@ -3,7 +3,7 @@
 }
 .space-bar, .browser-tab-bar, .workspace .space-find { height: var(--mm-bar-top, 48px); padding: 0 8px; background: var(--mm-canvas); }
 .workspace .space-bar { position: relative; gap: 4px; border-bottom: 1px solid var(--mm-hairline); }
-.workspace .space-bar button:not(:where(.address-editor *)), .workspace .space-find button, .workspace .browser-tab-bar button, .space-sheet > header button {
+.workspace .space-bar button:not(:where(.address-editor *)), .workspace .space-find button, .workspace .browser-tab-bar button, .space-sheet > header > button {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   background: transparent; padding: 0; width: 38px; height: 38px; min-height: 0; border-radius: 9999px; color: var(--color-ink);
 }
@@ -234,8 +234,8 @@
   touch-action: none; user-select: none;
 }
 .workspace .space-sheet > header h2 { font-size: 17px; font-weight: 600; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.workspace .space-sheet > header button { margin-inline-start: -8px; background: transparent; padding-inline: var(--mm-space-sm); }
-.workspace .space-sheet > header button:focus-visible, .workspace .workspace-confirm button.secondary:focus-visible {
+.workspace .space-sheet > header > button { margin-inline-start: -8px; background: transparent; padding-inline: var(--mm-space-sm); }
+.workspace .space-sheet > header > button:focus-visible, .workspace .workspace-confirm button.secondary:focus-visible {
   color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg); box-shadow: none;
 }
 .workspace .workspace-confirm h2 { font-size: 18px; text-wrap: balance; overflow-wrap: anywhere; }

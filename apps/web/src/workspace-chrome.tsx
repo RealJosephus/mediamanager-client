@@ -49,10 +49,11 @@ function Action({ item, run, text, label, trigger, expanded }: {
   </button>;
 }
 
-export function Sheet({ title, children, close, suspended, error, guard, anchor, hideHeader, footer, back }: {
+export function Sheet({ title, children, close, suspended, error, guard, anchor, hideHeader, headerAction, footer, back }: {
   title: string; children: ReactNode; close(): void; suspended: boolean; error?: string; guard?: boolean;
   anchor?: RefObject<HTMLElement | null>;
   hideHeader?: boolean;
+  headerAction?: ReactNode;
   footer?: ReactNode;
   back?: boolean;
 }) {
@@ -71,7 +72,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
   useLayoutEffect(() => {
     const node = ref.current!, display = window.visualViewport;
     if (!suspended) {
-      const field = node.querySelector<HTMLInputElement | HTMLTextAreaElement>('input[autofocus], textarea[autofocus], .address-editor input, .bookmark-editor input');
+      const field = node.querySelector<HTMLInputElement | HTMLTextAreaElement>('input[autofocus], textarea[autofocus], .address-editor input, .bookmark-editor input, .browser-filter input');
       field?.focus(); field?.select();
     }
     if (anchor?.current && !suspended) {
@@ -118,6 +119,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
     {!hideHeader && <header data-handle>
       {(guard || back) && <button type="button" aria-label={localText('library:guideBack')} onClick={dismiss}><Icon name="back" /></button>}
       <h2 id={id}>{title}</h2>
+      {headerAction}
     </header>}
     {error && <p role="alert">{error}</p>}
     <div data-scroll>{children}</div>
@@ -292,10 +294,11 @@ function FindBar({ chrome, form, run }: { chrome: WorkspaceChrome; form: Workspa
   </form>;
 }
 
-export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, error, suspended, openShader, viewport, videoSettings,
+export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, panelHeader, error, suspended, openShader, viewport, videoSettings,
   pageTools, invokeTool, privateWindow }: {
   pageTools?: ActiveWorkspace['pageTools']; invokeTool?: ActiveWorkspace['pageTool']; privateWindow?: boolean;
   snapshot: WorkspaceSnapshot; chrome: WorkspaceChrome; run: Execute; leave(): void; panelBody?: ReactNode; error?: string;
+  panelHeader?: ReactNode;
   suspended: boolean; openShader(): void; viewport: RefObject<HTMLDivElement | null>; videoSettings?: ReactNode;
 }) {
   const ui = snapshot.controls!, meta = chrome.omnibox;
@@ -428,7 +431,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   }, [chrome.activeSheet, snapshot.activeTabId]);
   const anchor = switchingTabs && tabButton ? tabMenu :
     chrome.activeSheet === 'profiles' && tabs && chrome.profile ? profileMenu :
-    ['history', 'downloads', 'profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
+    ['profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
   const homeLabel = localText(privateWindow ? 'workspace:closePrivate' : 'workspace:returnHome');
   const home = <button className="space-home" type="button" aria-label={homeLabel}
     title={homeLabel} onClick={leave}>{privateWindow ? <Icon name="close" /> : <FolioSymbol size={20} />}</button>;
@@ -696,6 +699,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       </div>
     </Sheet>}
     {manage && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={mobile ? undefined : anchor} back={!anchor || mobile}
+      headerAction={panelHeader}
       guard={chrome.activeSheet === 'script-editor' || chrome.activeSheet === 'bookmark-editor'} close={closePanel}>
       {switchingTabs ? <>
         <div className="space-grid">
