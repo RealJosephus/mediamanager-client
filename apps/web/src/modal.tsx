@@ -1,7 +1,8 @@
 import { visibleHeight } from './window-appearance';
+import { LibraryHeading } from './library-heading';
 import { useBackAction, type BackLayer } from '@mediamanager/app-state/back-stack';
 import { bindSheetGesture } from './sheet-gesture';
-import { useEffectEvent, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffectEvent, useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from 'react';
 
 // Native modal dialogs participate in the top layer even inside a clipped or full-screen player.
 export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: RefObject<HTMLElement | null>, visible = true,
@@ -55,8 +56,9 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
   }, [ref, trigger, visible]);
 }
 
-export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, polarity, dismissOnBackdrop }: {
+export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, navigation, polarity, dismissOnBackdrop }: {
   title: string; alert?: boolean; children: ReactNode; onCancel(): void; className?: string;
+  navigation?: Pick<ComponentProps<typeof LibraryHeading>, 'ref' | 'subtitle' | 'cover'> & { icon: 'back' | 'close' };
   hideTitle?: boolean; polarity?: 'dark' | 'light'; dismissOnBackdrop?: boolean | (() => void);
 }) {
   const id = useId(), ref = useRef<HTMLDialogElement>(null);
@@ -83,7 +85,7 @@ export function Modal({ title, alert, children, onCancel, className = '', hideTi
   }, []);
   return <dialog onToggle={event => event.stopPropagation()} ref={ref} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true"
     aria-labelledby={hideTitle ? undefined : id} aria-label={hideTitle ? title : undefined}
-    data-theme={polarity} data-polarity={polarity}
+    data-theme={polarity} data-polarity={polarity} data-navigation={navigation?.icon}
     className={'modal ' + className}
     onPointerDown={event => {
       outside.current = false;
@@ -103,7 +105,8 @@ export function Modal({ title, alert, children, onCancel, className = '', hideTi
       }
     }}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onCancel(); }}>
-    {!hideTitle && <h2 id={id}>{title}</h2>}
+    {!hideTitle && (navigation ? <LibraryHeading dialog id={id} ref={navigation.ref} title={title}
+      cover={navigation.cover} subtitle={navigation.subtitle} action={{ icon: navigation.icon, run: onCancel }} /> : <h2 id={id}>{title}</h2>)}
     {children}
   </dialog>;
 }

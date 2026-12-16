@@ -539,7 +539,7 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await photoSearch.fill('harbour');
   await page.keyboard.press('Enter');
   await album.locator('[data-slide]:focus').getByText('Harbour.png').waitFor();
-  await album.getByRole('button', { name: 'Close' }).click();
+  await album.getByRole('button', { name: 'Back', exact: true }).click();
   await page.locator('.local-shelf canvas:visible').first().waitFor();
   assert.equal(await page.locator('.local-shelf canvas').first().evaluate(canvas => canvas.width), 17);
   await page.waitForFunction(() => !window.photoUrls.size);

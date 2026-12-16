@@ -496,17 +496,17 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   flex: 0 0 clamp(112px, 23%, 196px); aspect-ratio: 16 / 9;
   background: var(--mm-surface-2); border-radius: 8px; overflow: hidden; border: 1px solid var(--mm-hairline, #262628); }
 .episode-image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.episode-caption {
+.episode-image-label {
   display: grid; justify-items: center; gap: 2px; padding: 4px; font-size: .9375rem; font-weight: 600;
   text-align: center; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
 }
-.episode-caption time { color: var(--mm-ink-secondary); font-size: .8125rem; font-weight: 500; }
-.episode-image img + .episode-caption {
+.episode-image-label time { color: var(--mm-ink-secondary); font-size: .8125rem; font-weight: 500; }
+.episode-image img + .episode-image-label {
   position: absolute; z-index: 1; inset: auto 0 0; display: flex; flex-wrap: wrap; align-items: end; gap: 0 4px;
   padding: 16px 6px 5px; background: linear-gradient(transparent, #000a 75%, #000c);
   color: white; text-shadow: 0 1px 3px #000b; font-size: 11px;
 }
-.episode-image img + .episode-caption time { margin-inline-start: auto; font: inherit; color: inherit; }
+.episode-image img + .episode-image-label time { margin-inline-start: auto; font: inherit; color: inherit; }
 .episode-link small { margin-inline-start: .5rem; font-variant-numeric: tabular-nums; }
 .episode-link .episode-synopsis { margin-block-start: 6px; color: var(--mm-ink-secondary); font-size: .875rem; }
 .episode-link[aria-expanded] .episode-body > svg { margin-inline-start: 6px; color: var(--mm-ink-secondary); }
@@ -531,30 +531,21 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .extra-row .extra-heading h2 { margin: 0; }
 .extra-row .rail-track button > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .modal.person-modal {
-  --person-inset: clamp(16px, 3vw, 24px);
-  --person-edge: calc(-1 * var(--person-inset));
-  width: min(840px, calc(100vw - 32px)); padding: 0 var(--person-inset) var(--person-inset); overflow-wrap: anywhere;
+  width: min(840px, calc(100vw - 32px)); overflow-wrap: anywhere;
   scroll-padding-block: 116px 12px; overscroll-behavior: contain;
 }
-.person-header {
-  position: sticky; inset-block-start: 0; z-index: 2; background: var(--mm-surface-modal);
-  margin-inline: var(--person-edge); padding-inline: var(--person-inset);
-  display: flex; align-items: center; gap: var(--panel-gap); padding-block: var(--person-inset) var(--panel-gap);
-}
-.person-header .detail-action { flex: none; }
+.modal.person-modal > .library-page-head { gap: var(--panel-gap); padding-block: var(--modal-inset) var(--panel-gap); }
 .modal.term-modal { scroll-padding-block-start: 88px; }
-.person-modal .person-header h2 { margin: 0; font-size: 1.25rem; line-height: 1.3; }
-.person-header p, .person-facts { font-size: .875rem; color: var(--mm-ink-secondary); margin-block-start: 4px; }
+.person-modal .library-page-title bdi, .person-facts { font-size: .875rem; color: var(--mm-ink-secondary); margin-block-start: 4px; }
 .person-art { position: relative; display: grid; place-items: center; flex: none; width: 64px; height: 80px; background: var(--mm-surface-3); border-radius: var(--mm-radius-md); overflow: hidden; }
 .person-art img { width: 64px; height: 80px; object-fit: cover; object-position: center 26%; }
 .person-modal .detail-synopsis { margin-block-start: 10px; }
 .person-modal .detail-synopsis p, .person-facts { text-wrap: pretty; }
 .person-modal .filmography { border-top: 1px solid var(--mm-hairline); margin-block-start: 14px; }
-.person-header + .filmography, .person-modal .filmography:first-child { margin-block-start: 0; }
-.person-modal > .filmography { margin-block-start: 0; }
+.person-modal .filmography:first-child, .person-modal > .filmography { margin-block-start: 0; }
 .person-modal > .catalog-notice {
-  position: sticky; inset-block-end: var(--person-edge); z-index: 1; margin: 0 var(--person-edge) var(--person-edge);
-  flex-wrap: nowrap; padding: 8px var(--person-inset); font-size: .875rem; border-block-start: 1px solid var(--mm-hairline); border-block-end: 0;
+  position: sticky; inset-block-end: var(--modal-edge); z-index: 1; margin: 0 var(--modal-edge) var(--modal-edge);
+  flex-wrap: nowrap; padding: 8px var(--modal-inset); font-size: .875rem; border-block-start: 1px solid var(--mm-hairline); border-block-end: 0;
 }
 .person-modal > .catalog-notice span { min-width: 0; text-wrap: balance; }
 .person-modal > .catalog-notice button { flex: none; }
@@ -601,14 +592,13 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .filmography .credits-more { display: flex; margin: 16px auto 0; padding-inline: 24px; }
 .filmography > p, .credits-footer p { text-align: center; font-size: .875rem; color: var(--mm-ink-secondary); padding-block: 12px; }
 @media (max-width: 520px), (max-height: 480px) {
-  .person-header { padding-block: 12px; }
+  .modal.person-modal > .library-page-head { padding-block: 12px; }
   .person-art, .person-art img { width: 44px; height: 55px; }
-  .person-modal .person-header h2 { font-size: 1.0625rem; }
   .modal.person-modal { scroll-padding-block-start: 88px; }
 }
 @media (orientation: landscape) and (max-height: 420px) {
   .modal.person-modal { scroll-padding-block-start: 64px; }
-  .person-header { padding-block: 4px; }
+  .modal.person-modal > .library-page-head { padding-block: 4px; }
   .person-art, .person-art img { width: 36px; height: 45px; }
   .credit-grid[data-preview] { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
   .credit-grid[data-preview] > :nth-child(n+4) { display: list-item; }

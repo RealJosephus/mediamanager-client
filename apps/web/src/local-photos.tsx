@@ -114,7 +114,7 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
         beforeOpen?.(); onError(''); replace(files, true);
       }} />
     {visible && <Modal title={t('player:localPhotos')} className="local-photo-album" hideTitle dismissOnBackdrop onCancel={() => show(false)}>
-      <LibraryHeading dialog title={t('player:localPhotos')} action={{ label: t('common:close'), run: () => show(false) }}>
+      <LibraryHeading dialog title={t('player:localPhotos')} action={{ run: () => show(false) }}>
         <button className="primary" title={t('player:openPhotos')} aria-label={t('player:openPhotos')} onClick={() => input.current?.click()}>
           <Icon name="folder" size={18} /><span>{t('player:openPhotos')}</span>
         </button>

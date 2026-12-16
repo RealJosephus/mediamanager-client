@@ -118,7 +118,7 @@ export function SearchGroupEditor({ initial, scope, choices, close }: GroupProps
   useLayoutEffect(() => { input.current?.focus(); }, []);
   function back() { if (!busy) close(); }
   return <Modal title={title} hideTitle className="catalog-filter-modal search-group-modal" onCancel={back} dismissOnBackdrop>
-    <LibraryHeading dialog title={title} action={{ label: t('library:musicBack'), disabled: busy, run: back }} />
+    <LibraryHeading dialog title={title} action={{ disabled: busy, run: back }} />
     <form className="catalog-filter-form" onSubmit={event => {
       event.preventDefault();
       if (disabled) return;
@@ -230,7 +230,7 @@ export function SearchSources({ scope, local, current, sourceName }: { scope: Re
       setDraft(undefined);
     }} /> : editing && <Modal title={t('catalog:editGroups')} hideTitle className="catalog-filter-modal search-group-modal"
       onCancel={() => edit(false)} dismissOnBackdrop>
-      <LibraryHeading dialog title={t('catalog:editGroups')} action={{ label: t('library:musicBack'), run: () => edit(false) }} />
+      <LibraryHeading dialog title={t('catalog:editGroups')} action={{ run: () => edit(false) }} />
       <div className="catalog-filter-fields">
         <SearchGroupList scope={scope} edit={setDraft} onEmpty={() => edit(false)} />
         <button className="primary" disabled={!choices.length} onClick={() => setDraft(newSearchGroup())}>

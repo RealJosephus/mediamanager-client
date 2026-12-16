@@ -29,11 +29,10 @@ export function PageScreenshot({ png, close }: { png: string; close(): void }) {
       report(t('common:copied'));
     } catch { report(t('workspace:copyFailed')); }
   }
-  return <Modal title={t('workspace:pageCapture')} className="page-capture" onCancel={close}>
+  return <Modal navigation={{ icon: 'close' }} dismissOnBackdrop title={t('workspace:pageCapture')} className="page-capture" onCancel={close}>
     <img alt={t('workspace:pageCapture')} src={'data:image/png;base64,' + png} />
     {status && <p role="status">{status}</p>}
     <div>
-      <button className="secondary" onClick={close}>{t('common:close')}</button>
       {typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function' &&
         <button className="secondary" onClick={() => void copy()}>{t('common:copy')}</button>}
       <button className="primary" onClick={() => void save()}>{t('workspace:saveImage')}</button>

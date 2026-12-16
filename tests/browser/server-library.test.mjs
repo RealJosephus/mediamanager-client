@@ -1523,7 +1523,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const episodeCredit = actor.getByRole('button', { name: 'E3 · Drift 0:10', exact: true });
   await episodeCredit.waitFor();
   assert.equal(await actor.locator('.episode-link').count(), 1);
-  assert.deepEqual(await episodeCredit.locator('.episode-caption > *').allInnerTexts(), ['E3', '0:10']);
+  assert.deepEqual(await episodeCredit.locator('.episode-image-label > *').allInnerTexts(), ['E3', '0:10']);
   assert.equal(await episodeCredit.locator('.episode-body strong').innerText(), 'Drift');
   assert.ok(await actor.getByRole('button', { name: /View full series/ }).isVisible());
   await episodeCredit.click();

@@ -421,7 +421,7 @@ function FilterPanel({ initial, film, group, hdr, close, apply }: { initial: Fil
   const submit = useRef<HTMLButtonElement>(null);
   const hasFilters = Object.values(values).some(value => value !== undefined);
   return <Modal title={t('catalog:filter')} hideTitle className="catalog-filter-modal" onCancel={close} dismissOnBackdrop>
-    <LibraryHeading dialog title={t('catalog:filter')} action={{ label: t('library:musicBack'), run: close }} />
+    <LibraryHeading dialog title={t('catalog:filter')} action={{ run: close }} />
     <form className="catalog-filter-form" onSubmit={event => {
       event.preventDefault();
       apply({ ...values, rating: values.rating?.trim() || undefined });

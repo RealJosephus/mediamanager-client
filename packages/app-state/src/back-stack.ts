@@ -9,6 +9,7 @@ const levels = {
 
 export type BackLayer = keyof typeof levels;
 export type BackInput = 'keyboard' | 'pointer' | 'history' | 'system' | 'remote';
+export const navigationLabels = { back: 'library:musicBack', close: 'common:close', down: 'library:minimizePlayer' } as const;
 type Handler = (input: BackInput) => void | Promise<unknown>;
 interface Entry { layer: BackLayer; run: Handler; depth: number }
 

@@ -129,6 +129,15 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.keyboard.press('Escape');
     await broadcast.and(page.locator(':focus')).waitFor();
     await bulletin.click();
+    const close = page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true });
+    assert.ok(await close.evaluate(button => {
+      const box = button.getBoundingClientRect();
+      return !button.textContent && !!button.querySelector('svg') && box.width >= 44 && box.width === box.height &&
+        box.left > button.closest('dialog').querySelector('h2').getBoundingClientRect().right;
+    }));
+    await close.click();
+    await bulletin.and(page.locator(':focus')).waitFor();
+    await bulletin.click();
     await page.getByRole('dialog').getByRole('button', { name: /Bulletin/ }).click();
     await page.getByRole('heading', { name: 'Bulletin' }).waitFor();
     await button('Back').click();

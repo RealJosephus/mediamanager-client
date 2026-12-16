@@ -69,7 +69,7 @@ export function LibraryPlaylists(props: ListProps) {
         state.closePhoto(key); restoreThumbnail(root.current, key, index);
       }} />}
       <LibraryHeading dialog title={title} subtitle={[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}
-        action={{ label: t('library:musicBack'), disabled: state.saving, run: state.back }} />
+        action={{ disabled: state.saving, run: state.back }} />
       {saved ? <p role="status">{t('catalog:playlistSaved')}</p> : <>
         {route.itemIds && <>
           <p dir="auto">{route.title}</p>

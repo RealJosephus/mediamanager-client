@@ -351,7 +351,7 @@ export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal
         else { setUnblurred(true); if (clipped) expand(!expanded); }
       } : undefined}>
       <span className="episode-image"><Artwork lazy url={row.thumbUrl ?? row.posterUrl} fallback={!numbered && <Icon name="film" />} />
-        {(numbered || time) && <span className="episode-caption">
+        {(numbered || time) && <span className="episode-image-label">
           {numbered && <span>{code}</span>}
           {time && <time dir="ltr">{time}</time>}
         </span>}
@@ -754,7 +754,7 @@ function CreditMore({ page, preview }: { page: CreditPage; preview?: boolean }) 
     if (next.current === undefined || page.busy) return;
     const row = footer.current;
     const target = row?.previousElementSibling?.querySelectorAll<HTMLButtonElement>('.card-link, .episode-link')[next.current]
-      ?? row?.querySelector('button') ?? row?.closest('dialog')?.querySelector<HTMLButtonElement>('.person-header button');
+      ?? row?.querySelector('button') ?? row?.closest('dialog')?.querySelector<HTMLButtonElement>('.library-page-head .navigate');
     if (target && target.getClientRects().length && (document.activeElement === document.body || row?.contains(document.activeElement))) {
       target.scrollIntoView({ block: 'nearest' });
       target.focus({ preventScroll: true });
@@ -868,14 +868,9 @@ function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
     else if (category) setCategory(undefined);
     else navigation.select();
   }
-  return <Modal title={name} className={person ? 'person-modal' : 'person-modal term-modal'} hideTitle dismissOnBackdrop={close} onCancel={back}>
-    <header className="person-header" ref={header}>
-      <button className="secondary detail-action" aria-label={t('library:musicBack')} onClick={back}><Icon name="back" /></button>
-      {person && <span className="person-art"><Artwork variant="avatar" url={person.imageUrl} fallback={<Icon name="user" size={32} />} /></span>}
-      <div><h2 dir="auto">{name}</h2>
-        {show ? <p>{t('library:episodeCredits')}</p> : person?.role && <p dir="auto">{creditRole(t, person.role)}</p>}
-      </div>
-    </header>
+  return <Modal title={name} className={person ? 'person-modal' : 'person-modal term-modal'} dismissOnBackdrop={close} onCancel={back}
+    navigation={{ icon: 'back', ref: header, subtitle: show ? t('library:episodeCredits') : person?.role && creditRole(t, person.role),
+      cover: person && <span className="person-art"><Artwork variant="avatar" url={person.imageUrl} fallback={<Icon name="user" size={32} />} /></span> }}>
     <div hidden={!!show || !!category}>
       {movies.person && <PersonProfile person={movies.person} />}
       {(term || discovery || !empty || loading) && <div className="filmography">
@@ -1003,9 +998,7 @@ export function TechnicalInfo({ movie, source }: { movie: LibraryMovie; source: 
   </div>;
   return preference.value === 'true' ? <section className="extra-row"><h2>{t('library:mediaInfo')}</h2>{content}</section>
     : <><button className="secondary" onClick={() => show(true)}>{t('library:mediaInfo')}</button>
-      {dialog && <Modal title={t('library:mediaInfo')} onCancel={() => show(false)}>
-        {content}<button className="secondary" onClick={() => show(false)}>{t('common:close')}</button>
-      </Modal>}</>;
+      {dialog && <Modal navigation={{ icon: 'close' }} dismissOnBackdrop title={t('library:mediaInfo')} onCancel={() => show(false)}>{content}</Modal>}</>;
 }
 
 type Sequence = { playing: LibraryMovie; steps: VideoStep[]; index: number; serial: number };

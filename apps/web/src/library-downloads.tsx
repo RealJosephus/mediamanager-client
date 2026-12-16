@@ -123,7 +123,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   const failure = { space: 'library:downloadSpace', missing: 'library:downloadMissing', decoder: 'library:downloadDecoder', forbidden: 'library:downloadForbidden',
     response: 'library:downloadResponse', request: 'library:downloadRequest' } as const;
   return <section className="server-library library-page">
-    <LibraryHeading title={t('library:downloads')} action={{ label: t('library:musicBack'), run: close, ref: closeButton }}>
+    <LibraryHeading title={t('library:downloads')} action={{ run: close, ref: closeButton }}>
       {accounts.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} hideLabel value={slot.slotId} choices={accounts} onChange={choose} />}
     </LibraryHeading>
     {entries === undefined ? <p role="status">{t('library:loading')}</p> : !entries.length ? <p>{t('library:noDownloads')}</p>

@@ -2,6 +2,7 @@ import { colors, tvDesignTokens as tv, type IconName } from "@mediamanager/desig
 import { Icon } from "./Icon";
 import { createContext, useContext, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { useMessages } from '@mediamanager/i18n/react';
+import { navigationLabels } from '@mediamanager/app-state/back-stack';
 import { Text } from './LocalizedText';
 import { Pressable, StyleSheet, TVFocusGuideView, View, type LayoutChangeEvent, type PressableInstance } from "react-native";
 
@@ -12,7 +13,7 @@ type NavigationProps = Pick<ComponentProps<typeof Action>,
 
 export function NavigationAction({ icon = 'back', label, ...props }: NavigationProps & { icon?: 'back' | 'close'; label?: string }) {
   const t = useMessages();
-  return <Action {...props} icon={icon} iconOnly label={label ?? t(icon === 'back' ? 'library:musicBack' : 'common:close')} />;
+  return <Action {...props} icon={icon} iconOnly label={label ?? t(navigationLabels[icon])} />;
 }
 
 export function LibraryHeading({ title, back, label, lang, children, ...props }: Omit<NavigationProps, 'press'> & {

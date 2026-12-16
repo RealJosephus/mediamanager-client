@@ -104,7 +104,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
             <MediaImage variant={route.artist ? 'avatar' : 'micro'} className="music-cover" src={cover.posterUrl}
               fallback={<Icon name={route.artist ? 'user' : 'music'} size={20} />} />
           </span>}
-          action={current && !nested ? { run: back, label: t('library:minimizePlayer'), icon: 'down' } : { run: back, label: t('library:musicBack') }}>
+          action={{ run: back, icon: current && !nested ? 'down' : 'back' }}>
           {!listening.readingLyrics && slots.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:activeSource')}
             value={library.slot.slotId} choices={accountChoices(slots)} onChange={library.chooseSource} />}
           {current && nested && <IconButton icon="down" label={t('library:minimizePlayer')} onClick={listening.minimize} />}

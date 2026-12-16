@@ -21,13 +21,13 @@ export function DevicePlayback(props: Props) {
       title={localText('library:cast')} aria-label={localText('library:cast')} onClick={() => open(true)}>
       <Icon name="tv" size={20} />
     </button>
-    {opened && <Modal title={localText('library:cast')} onCancel={() => open(false)} className="playback-devices">
-      <DevicePanel {...props} close={() => open(false)} />
+    {opened && <Modal navigation={{ icon: 'close' }} dismissOnBackdrop title={localText('library:cast')} onCancel={() => open(false)} className="playback-devices">
+      <DevicePanel {...props} />
     </Modal>}
   </>;
 }
 
-export function DevicePanel({ source, movie, server, resume, tracks, close }: Props & { close?(): void }) {
+export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
   const slot = movie.slotId!;
   const [devices, update] = useState<PlaybackDevice[]>();
   const [busy, setBusy] = useState(false);
@@ -110,7 +110,6 @@ export function DevicePanel({ source, movie, server, resume, tracks, close }: Pr
     })}
     <footer>
       <button type="button" className="secondary" disabled={busy} onClick={() => refresh(value => value + 1)}>{localText('library:refreshDevices')}</button>
-      {close && <button type="button" className="secondary" onClick={close}>{localText('common:close')}</button>}
     </footer>
   </>;
 }

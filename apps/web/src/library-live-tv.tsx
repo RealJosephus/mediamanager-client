@@ -350,13 +350,13 @@ function ProgramGrid({ guide, grid }: { guide: LiveGuide; grid: RefObject<HTMLDi
       </div>
     </div>)}
   </div>
-    {slot && bucket && <Modal title={channelLabel(bucket.channel) + ' · ' + (changes ? guide.formats.time : guide.formats.wall).format(slot.start)}
+    {slot && bucket && <Modal navigation={{ icon: 'close' }} dismissOnBackdrop
+      title={channelLabel(bucket.channel) + ' · ' + (changes ? guide.formats.time : guide.formats.wall).format(slot.start)}
       onCancel={() => setSlot(undefined)}>
       <ul className="live-slot-list">{bucket.cells.filter(item => item.first < slot.start + 1800000 && item.last > slot.start)
         .map(({ program }) => <li key={program.id}><button data-live-item={'show-' + slot.id} onClick={() => { setSlot(undefined); guide.chooseProgram(program); }}>
           <strong dir="auto">{program.title}</strong><small>{programTime(guide, program, true)}</small><ProgramTags program={program} />
         </button></li>)}</ul>
-      <button className="secondary" onClick={() => setSlot(undefined)}>{t('common:close')}</button>
     </Modal>}
   </div>;
 }

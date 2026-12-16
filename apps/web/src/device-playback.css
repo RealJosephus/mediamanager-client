@@ -16,5 +16,5 @@ dialog.playback-devices {
   flex-wrap: wrap;
   margin-block-start: .5rem;
 }
-.playback-devices footer { justify-content: flex-end; }
+.playback-devices footer { justify-content: flex-end; padding-block-end: 0; }
 .playback-devices button { min-height: 44px; white-space: normal; }

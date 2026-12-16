@@ -74,7 +74,7 @@
 }
 .live-brief > span { flex: 1; min-width: 0; }
 .live-brief .icon { flex: none; }
-.live-slot-list { display: grid; gap: var(--mm-space-xs); margin-block: var(--panel-padding); }
+.live-slot-list { display: grid; gap: var(--mm-space-xs); margin: 0; }
 .live-slot-list button {
   width: 100%; text-align: start; padding: var(--panel-padding); display: grid; gap: var(--mm-space-xs);
   border-radius: var(--control-radius); background: var(--mm-surface-2); overflow-wrap: anywhere;

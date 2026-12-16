@@ -18,11 +18,10 @@
   width: 100%; max-width: 100%; margin: 0; min-height: 100%;
   padding: 0 calc(var(--safe-right, 0px) + 18px) calc(var(--safe-bottom, 0px) + 24px) calc(var(--safe-left, 0px) + 18px);
 }
-.room-drawer .library-heading { position: sticky; top: 0; z-index: 3; background: var(--mm-surface-1); gap: 12px;
+.room-drawer .library-page-head { margin: 0; background: var(--mm-surface-1); }
+.room-drawer .server-library > .library-page-head { position: sticky; top: 0; z-index: 3;
   padding: calc(var(--safe-top, 0px) + 14px) 0 14px; border-bottom: 1px solid var(--color-line); }
-.room-drawer :is(h1, p) { overflow-wrap: anywhere; min-width: 0; }
-.room-drawer .library-heading h1 { font-size: 22px; }
-.room-drawer .library-heading button { padding: 8px; border-radius: 50%; min-width: 44px; min-height: 44px; }
+.room-drawer p { overflow-wrap: anywhere; min-width: 0; }
 .room-drawer :is(ul, ol, fieldset) { list-style: none; padding: 0; margin: 0; min-width: 0; border: 0; }
 .room-drawer fieldset { display: grid; gap: 12px; }
 .room-drawer legend { padding-block: 14px; font-size: 18px; font-weight: 600; }
@@ -36,7 +35,7 @@
 .room-drawer .library-search label { flex: 1 1 190px; min-width: 0; }
 .room-drawer .library-search input { width: 100%; }
 .room-drawer .room-minimize { display: none; }
-.room-drawer .native-library-playback .room-minimize { display: inline-flex; }
+.room-drawer .native-library-playback .room-minimize { display: inline-grid; margin-inline-start: auto; }
 .room-drawer[open]:has(.native-library-playback), .room-drawer[open]:has(.native-library-playback)::backdrop { background: transparent; }
 .room-drawer[open]:has(.native-library-playback) { visibility: hidden; width: 100%; }
 :root:has(.room-drawer[open] .native-library-playback) dialog[open]:has(.detail-tools),

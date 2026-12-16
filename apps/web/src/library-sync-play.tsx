@@ -5,7 +5,7 @@ import type { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import { syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { useModal } from './modal';
-import { Icon } from './transport';
+import { IconButton, LibraryHeading } from './library-heading';
 import './library-sync-play.css';
 import { SettingSwitch } from './selection-controls';
 import { LibrarySearchFields } from './library-search';
@@ -32,11 +32,8 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
     }}
     onCancel={event => { event.preventDefault(); close(); }} onToggle={event => event.stopPropagation()}>
     <section className="server-library">
-    <header className="library-heading">
-      <div><h1>{state.group?.name || t('library:syncPlay')}</h1>
-        <p dir="auto">{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</p></div>
-      <button className="secondary" aria-label={t('common:close')} onClick={close}><Icon name="close" /></button>
-    </header>
+    <LibraryHeading dialog title={state.group?.name || t('library:syncPlay')} subtitle={[slot.serverName, slot.username].filter(Boolean).join(' · ')}
+      action={{ icon: 'close', run: close }} />
     {view.error && <p role="alert">{t(view.error)} {state.error === 'group-in-use' && t('library:groupOriginalTab')}</p>}
     {state.rejoinAvailable && <p role="status">{t('library:groupReconnect')}</p>}
     {!state.connected && <p role="status">{t('library:groupDisconnected')}</p>}
@@ -71,7 +68,7 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
         <p>{t('library:groupMembers')} · <span dir="auto">{state.group.participants.join(', ')}</span></p>
         <button className="secondary" disabled={state.pending} onClick={() => void room.leave()}>{t('library:groupLeave')}</button>
         {state.error && <button className="secondary" disabled={state.pending} onClick={view.refresh}>{t('library:groupRefreshRoom')}</button>}
-        <button className="secondary room-minimize" onClick={close}>{t('common:close')}</button>
+        <IconButton className="room-minimize" icon="close" label={t('common:close')} onClick={close} />
       </div>
       {state.awaiting && <p role="status">{t('library:groupConfirmation')}</p>}
       <fieldset disabled={view.blocked} className="room-queue">
@@ -94,7 +91,7 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
         <LibrarySearchFields label={t('library:groupSearch')} value={view.term} onChange={view.setTerm}
           submitDisabled={view.searching || !view.term.trim()} />
       </form>
-      {view.show && <button className="secondary" onClick={view.backToResults}><Icon name="back" />{t('library:groupResults')}</button>}
+      {view.show && <LibraryHeading dialog title={view.show.title} action={{ label: t('library:groupResults'), run: view.backToResults }} />}
       {view.searching && <p role="status">{t('library:loading')}</p>}
       {view.results && <ul>{view.results.entries.map(entry => <li key={entry.id}>
         <button onClick={() => view.selectResult(entry)}>{entry.kind === 'series' ? t('library:groupEpisodes', { name: entry.title })
