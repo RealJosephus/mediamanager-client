@@ -90,6 +90,9 @@ test('a series shelf queries whole shows and shares each library ordering with t
       assert.equal(shelf.get('IncludeItemTypes'), 'Series');
       assert.equal(shelf.get('SortOrder')?.split(',')[0], descending ? 'Descending' : 'Ascending');
       await session.libraryPage!(model.revision, { viewId: a, tab: 'series', offset: 0, limit: 48, sort, descending });
+      for (const page of [shelf, calls.at(-1)!.query]) {
+        assert.equal(page.get('Fields')?.split(',').includes('CommunityRating'), connect === emby && sort === 'rating');
+      }
       for (const field of ['IncludeItemTypes', 'ParentId', 'SortBy', 'SortOrder', 'IsMissing']) {
         assert.equal(calls.at(-1)!.query.get(field), shelf.get(field));
       }

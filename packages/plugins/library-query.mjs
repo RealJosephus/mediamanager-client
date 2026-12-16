@@ -28,10 +28,13 @@ const sorts = { title: 'SortName', 'date-added': 'DateCreated', release: 'Premie
 
 /** The home shelf is the first page of the same movie or series library.
  * @param {URLSearchParams} params @param {'movies' | 'series'} kind
- * @param {NonNullable<Query['sort']>} sort @param {boolean} descending */
-export function videoLibraryQuery(params, kind, sort, descending) {
+ * @param {NonNullable<Query['sort']>} sort @param {boolean} descending @param {boolean} variant */
+export function videoLibraryQuery(params, kind, sort, descending, variant) {
   if (!Object.hasOwn(sorts, sort)) throw new Error('request');
   params.set('IncludeItemTypes', kind === 'series' ? 'Series' : 'Movie');
+  // Emby sorts by rating without including it in the response by default.
+  // Jellyfin returns it automatically and does not declare this ItemFields value.
+  if (variant && sort === 'rating') params.set('Fields', params.get('Fields') + ',CommunityRating');
   const direction = descending ? 'Descending' : 'Ascending';
   const tie = sort !== 'title' && sort !== 'random' && sort !== 'order';
   params.set('SortBy', sorts[sort] + (tie ? ',SortName' : ''));
@@ -80,7 +83,7 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
     if (hidePlayed) params.set('IsPlayed', 'false');
   }
   if (types) params.set('IncludeItemTypes', types);
-  if ((tab === 'series' || tab === 'movies') && tab === view.kind) videoLibraryQuery(params, tab, sort, !!descending);
+  if ((tab === 'series' || tab === 'movies') && tab === view.kind) videoLibraryQuery(params, tab, sort, !!descending, variant);
   else if (sort === 'release' && (tab === 'episodes' || types === 'Movie' && view.kind === 'movies')) {
     params.set('MaxPremiereDate', new Date().toISOString());
     params.set('IsMissing', 'false');

@@ -133,9 +133,10 @@ export function mergeCatalogCards(entries: CatalogCard[], order: readonly string
       const owner = byItem.get(identity(group.domain, merged.targetSlotId, merged.targetItemId))!;
       const copies = keys.map(key => byItem.get(key)!.card);
       const premiereDate = owner.card.premiereDate ?? copies.find(card => card.premiereDate)?.premiereDate;
+      const communityRating = owner.card.communityRating ?? copies.find(card => card.communityRating !== undefined)?.communityRating;
       const dateAdded = copies.reduce<string | undefined>((latest, item) => item.dateAdded &&
         (!latest || Date.parse(item.dateAdded) > Date.parse(latest)) ? item.dateAdded : latest, undefined);
-      winner = { ...owner, card: { ...owner.card, premiereDate, dateAdded }, merged };
+      winner = { ...owner, card: { ...owner.card, premiereDate, dateAdded, communityRating }, merged };
     }
     keys.forEach((key, index) => replacements.set(byItem.get(key)!, index === 0 ? winner : null));
   }

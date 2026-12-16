@@ -233,7 +233,7 @@ test('multi-account catalog and release rows select a real priority owner withou
     ...card(id, version), kind: 'movie', title: 'Film ' + id, providerIds: { tmdb: '45', imdb: 'tt102' },
   });
   const first = { slot: a.slot, card: film('original', 'long') };
-  const second = { slot: b.slot, card: film('local', 'short') };
+  const second = { slot: b.slot, card: { ...film('local', 'short'), communityRating: 9.8 } };
   const conflict = { slot: b.slot, card: { ...film('another', ''), providerIds: { tmdb: '45', imdb: 'tt103' } } };
   const show = (owner: typeof first, order: SourceMediaCard['episodeOrder']) => ({ slot: owner.slot,
     card: { ...owner.card, kind: 'series' as const, playable: false, episodeOrder: order } });
@@ -242,6 +242,8 @@ test('multi-account catalog and release rows select a real priority owner withou
     ['movie', 'Film original'], ['movie', 'Film another'], ['series', 'Film original'],
   ]);
   assert.equal(entries[0]?.card.versionId, 'long');
+  assert.equal(entries[0]?.card.communityRating, 9.8);
+  assert.equal(entries[2]?.card.communityRating, 9.8);
   assert.deepEqual(entries[0]?.merged?.playableSources.map(row => [row.slotId, row.itemId]), [['a', 'original'], ['b', 'local']]);
   assert.deepEqual(entries[2]?.merged?.playableSources.map(row => row.episodeOrder?.kind), ['aired', 'dvd']);
   assert.equal(mergeCatalogCards([first, second, { slot: b.slot, card: film('local', 'other') }], ['a', 'b']).length, 3);

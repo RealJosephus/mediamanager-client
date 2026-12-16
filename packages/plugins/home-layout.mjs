@@ -256,7 +256,7 @@ export async function fetchSection({ plan, sectionId, offset, order, descending 
     if (!parent || parent.excludeFromHome || parent.kind !== section.releaseCategory) return empty;
     query.set('ParentId', parent.id);
     query.set('Recursive', 'true');
-    videoLibraryQuery(query, section.releaseCategory, order, descending);
+    videoLibraryQuery(query, section.releaseCategory, order, descending, variant);
     if (settings.hidePlayedInLatest) query.set('IsPlayed', 'false');
     return recommendations(await get(user + '/Items?' + query));
   }
