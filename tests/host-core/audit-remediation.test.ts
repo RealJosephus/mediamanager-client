@@ -191,14 +191,17 @@ test('H-30: TMDB unified connectSource handles trailing colons, real pagination,
   assert.notEqual(colonSearch.next, null);
 
   // Unified session exposes details() with external provider IDs.
-  const detail = await session.details!('201');
+  // Both entry points share a pending movie request, but revisiting must fetch fresh metadata.
+  const [detail, sameMovie] = await Promise.all([session.details!('201'), session.catalogDetails!('movie', '201')]);
   assert.equal(detail.title, 'Star Trek: Detail');
+  assert.equal(sameMovie.title, detail.title);
+  assert.equal(seenUrls.filter(url => url.pathname === '/3/movie/201').length, 1);
   assert.equal(detail.providerIds?.imdb, 'tt0201');
   const series = await session.catalogDetails!('series', '201');
   assert.equal(series.title, 'A series');
   assert.equal(series.providerIds?.tvdb, '205');
   assert.equal((await session.catalogDetails!('movie', '201')).title, 'Star Trek: Detail');
-  assert.equal(seenUrls.filter(url => url.pathname === '/3/movie/201').length, 1);
+  assert.equal(seenUrls.filter(url => url.pathname === '/3/movie/201').length, 2);
   await session.signOut();
 });
 
