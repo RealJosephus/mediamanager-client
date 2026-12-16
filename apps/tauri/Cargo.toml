@@ -16,3 +16,10 @@ tokio = { version = "1", features = ["sync", "time"] }
 
 [patch.crates-io]
 wry = { path = "../../vendor/wry" }
+
+# The filter engine checks that its entire sorted index is ordered on
+# every lookup in debug mode. A single navigation can issue hundreds of
+# synchronous WebView2 resource callbacks on the window thread.
+[profile.dev.package.adblock]
+opt-level = 2
+debug-assertions = false
