@@ -60,7 +60,7 @@
 .detail-scroll > :is(.error, [role=status]) { padding-inline: var(--side); }
 .detail-sheet .library-detail { padding: 0 var(--side) calc(32px + var(--bottom)); }
 .detail-sheet .library-detail-actions { position: sticky; inset-block-start: 0; z-index: 4; min-height: calc(60px + var(--top));
-  padding: calc(var(--top) + 8px) var(--side) 8px; padding-inline-end: calc(var(--side) + 180px); margin-inline: calc(-1 * var(--side));
+  padding: calc(var(--top) + 8px) var(--side) 8px; padding-inline-end: calc(var(--side) + var(--tap-target) + 6px); margin-inline: calc(-1 * var(--side));
   background: linear-gradient(color-mix(in srgb, var(--mm-surface-modal) 84%, transparent), color-mix(in srgb, var(--mm-surface-modal) 52%, transparent) 58%, transparent); }
 .detail-scroll[data-scrolled] .library-detail-actions { background: var(--mm-surface-modal); }
 .detail-back[data-parent] { min-width: 0; }
@@ -145,6 +145,8 @@
 .detail-next { flex: none; white-space: nowrap; }
 .detail-tools { height: 0; position: sticky; inset-block-start: 0; z-index: 5; margin-inline-start: auto; width: fit-content; }
 .detail-tools > button { margin: calc(var(--top) + 8px) var(--side) 0; max-width: 174px; }
+.detail-sheet .detail-tools button.app-settings { width: var(--tap-target); padding: 0; justify-content: center; }
+.detail-scroll:has(.detail-playing) .detail-tools .app-settings { display: none; }
 .detail-sheet .secondary { background-color: color-mix(in srgb, var(--mm-surface-3) 94%, var(--mm-surface-modal)); max-width: 100%; }
 .detail-sheet button.secondary:is(:hover, :focus-visible, [aria-pressed=true], [aria-expanded=true]) {
   background-color: var(--mm-surface-3);
@@ -656,10 +658,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   .detail-playing > .stage:not([data-immersive]) {
     width: calc(100% + 2 * var(--side)); margin-inline: calc(-1 * var(--side));
   }
-  .detail-tools bdi, .detail-tools .icon:last-child { display: none; }
-  .detail-sheet .detail-tools button.profile-pill {
-    width: var(--tap-target); padding: 0; justify-content: center;
-  }
+  .detail-tools .room-status bdi { display: none; }
   .detail-sheet .library-detail-actions :is(.detail-back[data-parent], .detail-series) { padding-inline: 8px; gap: 6px; }
   .detail-sheet .library-detail-actions button.detail-back[data-compact-back] { width: var(--tap-target); padding: 0; justify-content: center; flex: none; }
   .detail-sheet .library-detail-actions .detail-split-pill > .detail-back,
@@ -667,7 +666,6 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   .detail-sheet .library-detail-actions .detail-split-pill > :is(.detail-season-picker, .detail-episode-picker) { padding-inline: 8px; }
   .detail-sheet .library-detail-actions[data-episode] { gap: 6px; }
   .detail-sheet .library-detail-actions button.detail-next[data-compact-next] { width: var(--tap-target); min-width: 40px; padding: 0; justify-content: center; }
-  .detail-sheet .library-detail-actions { padding-inline-end: calc(var(--side) + var(--tap-target) + 6px); }
   .detail-poster-frame { display: none; }
   .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) {
     display: grid; grid-template-columns: minmax(84px, 30%) minmax(0, 1fr);

@@ -56,6 +56,17 @@ export function FileActions({ library, stream, toggle, folder, files }: {
   </div>;
 }
 
+export function AppSettingsButton({ open, count, disabled, detail }: {
+  open(): void; count?: number; disabled?: boolean; detail?: boolean;
+}) {
+  const t = useMessages();
+  return <button type="button" className={detail ? 'secondary app-settings' : 'mm-pill-btn mm-pill-btn--icon app-settings'}
+    disabled={disabled} onClick={open} aria-haspopup="dialog" aria-label={t('home:settings')} title={t('home:settings')}
+    aria-description={count ? t('library:sources') + ' (' + count + ')' : undefined}>
+    <Icon name="settings" size={19} />
+  </button>;
+}
+
 export interface ScopeCapsuleProps {
   readonly disabled?: boolean;
   onBack?(): void;
@@ -71,7 +82,6 @@ export interface ScopeCapsuleProps {
   onLocalMedia?(): void;
   onSelectScope?(value: string): void;
   onAddSource?(): void;
-  onOpenSettings?(): void;
 }
 
 export function BrandScopeCapsule({
@@ -89,7 +99,6 @@ export function BrandScopeCapsule({
   onLocalMedia,
   onSelectScope,
   onAddSource,
-  onOpenSettings,
 }: ScopeCapsuleProps) {
   const t = useMessages();
   const shell = useShellActions();
@@ -232,24 +241,14 @@ export function BrandScopeCapsule({
           })}
         </>}
 
-        {(onAddSource || onOpenSettings) && <>
+        {onAddSource && <>
           <div className="mm-scope-divider" role="separator" />
-          {onAddSource && (
-            <button type="button" className="mm-scope-item" onClick={() => act(onAddSource)}>
-              <Icon name="plus" size={18} />
-              <span className="mm-scope-item-text">
-                <span className="mm-scope-item-title">{t('library:connect')}</span>
-              </span>
-            </button>
-          )}
-          {onOpenSettings && (
-            <button type="button" className="mm-scope-item" onClick={() => act(onOpenSettings)}>
-              <Icon name="sliders" size={18} />
-              <span className="mm-scope-item-text">
-                <span className="mm-scope-item-title">{t('home:settings')}</span>
-              </span>
-            </button>
-          )}
+          <button type="button" className="mm-scope-item" onClick={() => act(onAddSource)}>
+            <Icon name="plus" size={18} />
+            <span className="mm-scope-item-text">
+              <span className="mm-scope-item-title">{t('library:connect')}</span>
+            </span>
+          </button>
         </>}
       </div>
     </AnchoredPopover>}
@@ -402,7 +401,6 @@ export function StartHubView({
   localError,
   onConnect,
   onTogglePlugins,
-  onOpenSettings,
   onSelectScope,
   onLocalMedia,
   onOpenLiveTv,
@@ -424,7 +422,6 @@ export function StartHubView({
   readonly localError?: string;
   onConnect(): void;
   onTogglePlugins?(): void;
-  onOpenSettings?(): void;
   onSelectScope(value: string): void;
   onLocalMedia?(): void;
   onOpenLiveTv?(): void;
@@ -504,11 +501,6 @@ export function StartHubView({
               <button type="button" className="secondary" onClick={onConnect}>
                 <Icon name="plus" size={16} />{t('library:addSource')}
               </button>
-              {onOpenSettings && (
-                <button type="button" className="secondary" onClick={onOpenSettings}>
-                  <Icon name="sliders" size={16} />{t('library:sources')}
-                </button>
-              )}
             </div>
           )}
         </div>

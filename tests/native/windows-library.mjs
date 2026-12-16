@@ -1,3 +1,4 @@
+import { librarySettings } from '../browser/library-controls.mjs';
 import { openPanel, closePanel } from '../browser/playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -292,7 +293,7 @@ async function launch(localFile) {
     await page.locator('.danmaku-overlay').waitFor({ state: 'detached' });
     await closePanel(page);
     await page.getByRole('button', { name: 'Media library', exact: true }).click();
-  } else await page.getByRole('button', { name: /^Sources \(1\)$/ }).waitFor();
+  } else await librarySettings(page, 1).waitFor();
   return page;
 }
 
@@ -383,7 +384,7 @@ try {
   assert.deepEqual(requests.slice(before).filter(row => row.path.startsWith('Videos/') || row.path.endsWith('/Download')
     || row.path.endsWith('/PlaybackInfo')), []);
   await reopened.getByRole('button', { name: 'Back', exact: true }).click();
-  await reopened.getByRole('button', { name: /^Sources \(/ }).click();
+  await librarySettings(reopened).click();
   await reopened.getByRole('button', { name: 'Manage server' }).click();
   await reopened.getByRole('button', { name: 'Server plugins' }).click();
   await reopened.getByRole('button', { name: 'Native test plugin' }).click();

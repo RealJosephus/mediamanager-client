@@ -1,8 +1,7 @@
 {
-  "openFailed": "Could not open the workspace.",
-  "updateFailed": "Could not update the workspace.",
+  "openFailed": "Could not open this page.",
+  "updateFailed": "Could not refresh this page.",
   "actionFailed": "Could not complete the action on this page.",
-  "pluginFailed": "Could not change the workspace plugin settings.",
   "discardQuestion": "Discard unsaved changes?",
   "discard": "Discard",
   "address": "Search or enter an address",
@@ -23,7 +22,6 @@
   "playFile": "Play in player",
   "readFile": "Open in reader",
   "deleteFile": "Delete file",
-  "plugins": "Workspace plugins",
   "invalidAddress": "Invalid address",
   "copyQuestion": "Copy this address to the clipboard?",
   "downloadQuestion": "Download this file to your device?",

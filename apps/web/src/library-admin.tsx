@@ -61,7 +61,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
   };
   return <section className="server-library admin-panel">
     <header className="mm-topbar admin-topbar">
-      <BrandScopeCapsule scopeLabel={slot.serverName} onStartHub={exit.library} onOpenSettings={exit.library} />
+      <BrandScopeCapsule scopeLabel={slot.serverName} onStartHub={exit.library} />
       <div className="mm-topbar-end">
         <button type="button" className="mm-pill-btn" disabled={admin.busy} onClick={exit.library}>{t('admin:library')}</button>
       </div>

@@ -390,6 +390,11 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 }
 .native-header { align-self: stretch; display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; }
 .native-header:has(.brand) { flex-wrap: wrap; }
+@media (max-width: 1023px) {
+  .native-header:has(.brand) > .brand { width: 32px; }
+  .native-header:has(.brand) > button { padding: 0; width: 44px; height: 44px; justify-content: center; }
+  .native-header:has(.brand) > button > span { display: none; }
+}
 .native-header h1, .native-error { padding: .5rem .85rem; background: #0a0a0ad9; font-size: 15px; }
 .native-header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .native-header button { flex: none; }

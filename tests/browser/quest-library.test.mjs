@@ -178,6 +178,7 @@ for (const scenario of ['quest', 'renewal', 'phone']) test(scenario === 'phone'
     await stage.locator('.playback-opening [role=status]').waitFor();
     await stage.getByRole('button', { name: 'Cancel' }).waitFor();
     assert.equal(await sheet.locator('.native-header').count(), 0);
+    assert.equal(await sheet.getByRole('button', { name: 'Settings', exact: true }).count(), 0);
     await page.waitForFunction(() => window.fixture.ready && window.fixture.bounds.at(-1)?.width > 0);
     await page.evaluate(() => window.fixture.ready());
     await page.waitForFunction(() => {

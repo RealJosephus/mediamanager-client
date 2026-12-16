@@ -30,7 +30,7 @@ import { BrandScopeCapsule, FileActions, NetworkStreamModal, ShellActionsProvide
 import { HeadsetOptions } from './headset-options';
 import { NativeDirectQuality, NativeTrackMenus } from './native-tracks';
 import { nativeWorkspaces, type WorkspaceCatalog } from './native-workspace';
-import { WorkspaceMenu, WorkspaceStage } from './workspace-stage';
+import { WorkspaceStage } from './workspace-stage';
 import type { PlaybackTracks } from '../../tauri/playback/tracks';
 import type { SavedHeadsetLayout } from './headset-layout';
 
@@ -247,6 +247,7 @@ export function NativePlayerApp() {
   const bookPicker = useRef<HTMLInputElement>(null);
   if (libraryOpen === undefined || !workspacesReady) return <main className="native-stage" aria-busy="true"><Brand /></main>;
   const libraryActive = libraryOpen && !workspace && !reading;
+  const browserId = !libraryOpen && !state.title && !download ? catalog?.browser() : undefined;
   const returnTitle = download ? error ? t('home:retry') : t('library:backToDownloads') : t('library:library');
   const returnButton = <button className={state.title ? 'panel-button' : 'secondary'} aria-label={returnTitle} title={returnTitle}
     disabled={switching} onClick={() => download ? void stopOrReturn() : void enterLibrary()}>
@@ -313,8 +314,6 @@ export function NativePlayerApp() {
     </header>
     <ServerLibrary foreground={libraryActive} connectOnEntry={connectOnEntry} openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
       localItems={photos.items.length ? photos.items : undefined}
-      spaces={catalog && entries.length ? <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
-        open={openWorkspace} onChange={setEntries} onError={setError} /> : undefined}
       quickStart={<section><Icon name="folder" size={40} /><h2>{t('home:quick')}</h2>
         <button className="primary" disabled={switching} onClick={() => void chooseNativeFile()}>{t('player:openFile')}</button>
         <BookPicker select={setReading} disabled={switching} />
@@ -352,8 +351,10 @@ export function NativePlayerApp() {
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
         enter={args => command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
       settings={<StatisticsPanel read={readNativeStatistics} />} /> : <header className="native-header"><Brand compact />
-      {!download && catalog && <WorkspaceMenu direct catalog={catalog} disabled={switching} entries={entries}
-        open={openWorkspace} onChange={setEntries} onError={setError} />}
+      {browserId && <button type="button" className="secondary" autoFocus aria-label={t('home:browser')} title={t('home:browser')}
+        disabled={switching} onClick={() => openWorkspace(browserId)}>
+        <Icon name="globe" size={18} /><span>{t('home:browser')}</span>
+      </button>}
       {returnButton}{files}
     </header>}
     {(error || state.notice) && <p className="native-error" role="alert">{error || headsetNotice(state.notice)}</p>}

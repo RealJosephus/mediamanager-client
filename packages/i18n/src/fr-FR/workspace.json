@@ -1,8 +1,7 @@
 {
-  "openFailed": "Impossible d’ouvrir l’espace de travail.",
-  "updateFailed": "Impossible de mettre à jour l’espace de travail.",
+  "openFailed": "Impossible d’ouvrir cette page.",
+  "updateFailed": "Impossible d’actualiser cette page.",
   "actionFailed": "Impossible de terminer l’action sur cette page.",
-  "pluginFailed": "Impossible de modifier les paramètres du module de l’espace de travail.",
   "discardQuestion": "Abandonner les modifications non enregistrées ?",
   "discard": "Abandonner",
   "address": "Rechercher ou saisir une adresse",
@@ -23,7 +22,6 @@
   "playFile": "Lire dans le lecteur",
   "readFile": "Ouvrir dans la liseuse",
   "deleteFile": "Supprimer le fichier",
-  "plugins": "Extensions d’espace de travail",
   "invalidAddress": "Adresse non valide",
   "copyQuestion": "Copier cette adresse dans le presse-papiers ?",
   "downloadQuestion": "Télécharger ce fichier sur votre appareil ?",

@@ -1,3 +1,4 @@
+import { librarySettings } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -331,7 +332,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     await toggleStats(page);
     await page.locator('.osd-title .episode-return').first().click();
     await page.locator('button.start:enabled').waitFor();
-    const sources = page.getByRole('button', { name: /^Sources \(1\)$/ });
+    const sources = librarySettings(page, 1);
     await sources.click();
     await page.getByText('Web MKV proxy', { exact: true }).click();
     await page.getByRole('button', { name: 'Turn off proxy' }).click();

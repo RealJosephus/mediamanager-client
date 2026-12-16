@@ -211,7 +211,7 @@
 }
 .workspace .space-sheet[open] { display: flex; flex-direction: column; }
 .workspace .space-sheet::backdrop { background: rgb(0 0 0 / 62%); }
-[data-theme=light] .workspace :is(.space-sheet, .workspace-dialog)::backdrop { background: rgb(0 0 0 / 36%); }
+[data-theme=light] .workspace .space-sheet::backdrop { background: rgb(0 0 0 / 36%); }
 .workspace .space-sheet[data-anchored] { inset-inline-end: auto; bottom: auto; height: auto; padding: 0; margin: 0;
   border: 1px solid var(--mm-hairline); border-radius: 16px; box-shadow: var(--mm-shadow-elevated); }
 .workspace .space-sheet[data-anchored]::backdrop { background: transparent; }

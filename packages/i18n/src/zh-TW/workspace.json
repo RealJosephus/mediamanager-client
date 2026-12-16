@@ -1,8 +1,7 @@
 {
-  "openFailed": "無法開啟工作區。",
-  "updateFailed": "無法更新工作區。",
+  "openFailed": "無法開啟此頁面。",
+  "updateFailed": "無法重新整理此頁面。",
   "actionFailed": "無法在此頁面上完成操作。",
-  "pluginFailed": "無法更改工作區外掛設定。",
   "discardQuestion": "放棄未儲存的更改？",
   "discard": "放棄",
   "address": "搜尋或輸入網址",
@@ -23,7 +22,6 @@
   "playFile": "在播放器中播放",
   "readFile": "在閱讀器中開啟",
   "deleteFile": "刪除檔案",
-  "plugins": "工作區外掛",
   "invalidAddress": "網址無效",
   "copyQuestion": "將此網址複製到剪貼簿？",
   "downloadQuestion": "將此檔案下載到裝置？",

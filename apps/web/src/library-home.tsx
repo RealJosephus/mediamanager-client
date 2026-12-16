@@ -18,13 +18,13 @@ import { Icon } from './icon';
 import { MediaImage } from './media-image';
 import { AnchoredPopover, ChoiceMenu, moveMenuFocus } from './selection-controls';
 import type { ConnectionSlot } from './library-source';
-import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
+import { AppSettingsButton, BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 import './library-home.css';
 
 export type HomeFeedTarget = 'resume' | 'nextUp' | 'movies' | 'shows' | 'music' | 'books' | 'photos';
 
 type Props = Omit<CatalogActions, 'refresh' | 'sourceName'> & {
-  home: LibraryHome; active: boolean; covered: boolean; tools: ReactNode; roomStatus?: ReactNode; spaces?: ReactNode; profile: string; count: number;
+  home: LibraryHome; active: boolean; covered: boolean; tools: ReactNode; roomStatus?: ReactNode; profile: string; count: number;
   capsule?: ScopeCapsuleProps; children?: ReactNode; discoveryNavigation?: ReactNode; detailOpen?: boolean;
   inlineSearch?: boolean;
   canOpenFeeds?: Partial<Record<HomeFeedTarget, boolean>>;
@@ -100,9 +100,7 @@ function HomeHeading({ title, edit, onOpen, children }: { title: string; edit?: 
       aria-label={t('library:viewAllCredits') + ' · ' + title} onClick={onOpen}>
       <span>{t('library:viewAllCredits')}</span><Icon name="chevron-right" size={15} />
     </button>}
-    {edit && <button className="home-customize" onClick={edit} title={t('home:customize')} aria-label={t('home:customize')}>
-      <Icon name="settings" size={17} /><span>{t('home:customize')}</span>
-    </button>}
+    {edit && <button type="button" className="home-customize" onClick={edit} aria-haspopup="dialog">{t('home:customize')}</button>}
   </header>;
 }
 
@@ -195,9 +193,8 @@ function HomeContent({ home, actions, hero, edit, open, manage, browse, resolveR
 }
 
 export function LibraryHomeScreen(props: Props) {
-  const { home, active, merged, spaces, files, tools, live, source, sources } = props;
+  const { home, active, merged, files, tools, live, source, sources } = props;
   const t = useMessages();
-  const sourcesLabel = t('library:sources') + ' (' + props.count + ')';
   const [drawer, showDrawer] = useState(false);
   const [settings, edit] = useState<{ slotId?: string; panel?: HomeSettingsPanel }>();
   const [photo, viewPhoto] = useState<{ entry: CatalogCard; row: Element | null }>();
@@ -464,7 +461,6 @@ export function LibraryHomeScreen(props: Props) {
         scopeLabel={merged ? t('library:allSources') : props.profile}
         onStartHub={() => { props.onHome(); setPath([]); }}
         onLocalMedia={files}
-        onOpenSettings={sources}
       />}
       <nav aria-label={t('home:navigation')} onKeyDown={moveAlongRow}>
         {props.discoveryNavigation ?? (canBrowse && <>
@@ -481,11 +477,8 @@ export function LibraryHomeScreen(props: Props) {
       </nav>
       <div className="mm-topbar-end">
         {props.roomStatus}
-        {spaces}
         {props.download && <button className="mm-pill-btn mm-pill-btn--icon" aria-label={t('library:downloads')} title={t('library:downloads')} onClick={props.download}><Icon name="download" size={17} /></button>}
-        <button className="profile-pill mm-pill-btn" aria-label={sourcesLabel} title={sourcesLabel} aria-haspopup="dialog" onClick={sources}>
-          <Icon name="sliders" size={16} /><bdi>{merged ? sourcesLabel : props.profile}</bdi>
-        </button>
+        <AppSettingsButton count={props.count} open={sources} />
       </div>
     </header>
     {drawer && !docked && <AnchoredPopover title={drawerTitle} trigger={libraryTrigger} width={300} maxHeight={610} headerAction={pinAction}

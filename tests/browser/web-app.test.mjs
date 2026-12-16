@@ -3024,8 +3024,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   });
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
   const button = name => page.getByRole('button', { name, exact: true });
-  await button('Spaces').click();
-  await page.getByRole('dialog', { name: 'Spaces' }).getByRole('button', { name: 'Browser', exact: true }).click();
+  await button('Switch source or view').click();
+  await page.locator('.mm-scope-menu').getByRole('button', { name: 'Browser', exact: true }).click();
   const address = page.getByRole('textbox', { name: 'Search or enter an address' });
   await address.waitFor();
   assert.equal(await page.locator('.space-start .workspace-submit').count(), 0);
@@ -3393,10 +3393,10 @@ test('native workspace covers a playing tab and restores its downloads after an 
     .filter(name => ['begin', 'open', 'playDownload', 'stop', 'shutdown'].includes(name)));
   assert.deepEqual(await lifecycle(), ['begin', 'open', 'playDownload', 'stop']);
   await page.keyboard.press('Escape');
-  await button('Spaces').waitFor();
+  await button('Switch source or view').waitFor();
   assert.deepEqual(await lifecycle(), ['begin', 'open', 'playDownload', 'stop', 'shutdown']);
   await page.setViewportSize({ width: 660, height: 425 });
-  await button('Switch source or workspace').click();
+  await button('Switch source or view').click();
   await button('Local media').click();
   const shortcut = page.locator('.native-header').getByRole('button', { name: 'Browser', exact: true });
   await shortcut.waitFor();
@@ -3511,10 +3511,10 @@ test('phone site toolbar hosts a single account-aware page without an address ba
     assert.ok((await chooser.element().getAttribute('accept')).includes(type));
     await chooser.setFiles([]);
   }
-  await button('Spaces').click();
-  const spaces = page.getByRole('dialog', { name: 'Spaces', exact: true });
-  await spaces.getByRole('button', { name: 'Plugins', exact: true }).click();
-  const manager = page.getByRole('dialog', { name: 'Workspace plugins', exact: true });
+  assert.equal(await button('Spaces').count(), 0);
+  const plugins = hub.getByRole('button', { name: 'Plugins', exact: true });
+  await plugins.click();
+  const manager = hub.getByRole('region', { name: 'Installed plugins', exact: true });
   const enable = manager.getByRole('switch', { name: /YouTube/ });
   assert.equal(await enable.getAttribute('aria-checked'), 'false');
   const browserToggle = manager.getByRole('switch', { name: /Browser/ });
@@ -3522,14 +3522,11 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   await manager.getByRole('switch', { name: /Browser/, checked: false }).waitFor();
   await enable.click();
   await page.locator('[role="switch"][aria-checked=true]').filter({ hasText: 'YouTube' }).waitFor();
-  await manager.getByRole('button', { name: 'Done' }).click();
-  assert.equal(await spaces.getByRole('button', { name: 'Browser' }).count(), 0);
-  assert.equal(await spaces.getByRole('button', { name: 'Close', exact: true }).count(), 0);
-  await page.keyboard.press('Escape');
-  await spaces.waitFor({ state: 'detached' });
+  await plugins.click();
+  await manager.waitFor({ state: 'hidden' });
   const tiles = page.locator('.mm-start-hub .mm-bento-tile');
   assert.equal(await tiles.filter({ hasText: /browser/i }).count(), 0);
-  await button('Switch source or workspace').click();
+  await button('Switch source or view').click();
   const menu = page.locator('.mm-scope-menu');
   await menu.getByRole('button', { name: 'YouTube' }).waitFor();
   assert.equal(await menu.getByRole('button', { name: /browser/i }).count(), 0);
@@ -3598,7 +3595,7 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   await page.waitForFunction(() => !window.navigationState.edgeLocked && !window.theater);
   assert.equal(await page.evaluate(() => window.operations.filter(r => r.operation === 'open').length), 2);
   await page.keyboard.press('Escape');
-  await button('Spaces').waitFor();
+  await button('Switch source or view').waitFor();
   await page.keyboard.press('Control+k');
   const query = page.getByRole('searchbox', { name: 'Search your library' });
   await query.fill('https://www.youtube.com.invalid/watch?v=XYZ01234567');

@@ -1,8 +1,7 @@
 {
-  "openFailed": "No se pudo abrir el espacio de trabajo.",
-  "updateFailed": "No se pudo actualizar el espacio de trabajo.",
+  "openFailed": "No se pudo abrir esta página.",
+  "updateFailed": "No se pudo actualizar esta página.",
   "actionFailed": "No se pudo completar la acción en esta página.",
-  "pluginFailed": "No se pudo cambiar la configuración del complemento del espacio de trabajo.",
   "discardQuestion": "¿Descartar los cambios sin guardar?",
   "discard": "Descartar",
   "address": "Buscar o introducir una dirección",
@@ -23,7 +22,6 @@
   "playFile": "Abrir en el reproductor",
   "readFile": "Abrir en el lector",
   "deleteFile": "Eliminar archivo",
-  "plugins": "Complementos del espacio de trabajo",
   "invalidAddress": "Dirección no válida",
   "copyQuestion": "¿Copiar esta dirección al portapapeles?",
   "downloadQuestion": "¿Descargar este archivo en tu dispositivo?",

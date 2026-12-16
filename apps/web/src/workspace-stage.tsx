@@ -6,11 +6,10 @@ import type { DownloadBook } from './local-reader';
 import { Icon } from './transport';
 import { Modal } from './modal';
 import { CertificatePrompt } from './certificate-prompt';
-import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
+import { ChoiceMenu } from './selection-controls';
 import { useHostAirspace } from './host-airspace';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
-import type { RegisteredPluginStatus } from '@mediamanager/host-core';
 import type { ScriptPrompt, ScriptServices } from '@mediamanager/host-core/web-scripts';
 import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
 import { VideoShaderControls, WorkspaceVideoShaderControls } from './video-shader-controls';
@@ -173,61 +172,6 @@ function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
       }} />)}
     <button className="primary workspace-submit" disabled={form.submit.disabled} type="submit">{form.submit.label}</button>
   </form>;
-}
-
-export function WorkspaceMenu({ catalog, entries, disabled, open, onChange, onError, direct }: {
-  direct?: boolean;
-  catalog: WorkspaceCatalog; entries: RegisteredPluginStatus[]; disabled: boolean; open(id: string): void;
-  onChange(items: RegisteredPluginStatus[]): void; onError(reason: string): void;
-}) {
-  const [saving, setSaving] = useState(false);
-  const [manage, setManage] = useState(false), [spaces, showSpaces] = useState(false);
-  const first = useRef<HTMLButtonElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const enabled = entries.filter(item => item.enabled);
-  const breakpoint = enabled.length === 1 ? '(min-width: 640px)' : '(min-width: 1280px)';
-  const [wide, setWide] = useState(() => matchMedia(breakpoint).matches);
-  useLayoutEffect(() => {
-    if (!direct) return;
-    const query = matchMedia(breakpoint);
-    const resized = () => setWide(query.matches);
-    resized();
-    query.addEventListener('change', resized);
-    return () => query.removeEventListener('change', resized);
-  }, [direct, breakpoint]);
-  const expanded = direct && wide && enabled.length > 0 && enabled.length <= 3 && !spaces;
-  useLayoutEffect(() => {
-    const active = document.activeElement;
-    if (direct && !spaces && !disabled && (active === document.body || active?.closest('[hidden], [inert]'))) {
-      (expanded ? first : trigger).current?.focus({ preventScroll: true });
-    }
-  }, [direct, spaces, expanded, disabled]);
-  const actions = <>
-    {enabled.map((item, index) =>
-      <button ref={index === 0 ? first : undefined} key={item.id} className={expanded ? 'secondary workspace-entry' : 'mm-scope-item'} disabled={disabled}
-        onClick={() => { showSpaces(false); open(item.id); }}>
-        {!expanded && <Icon name={item.manifest.webMatches ? 'online-video' : 'globe'} size={18} />}
-        <bdi>{item.name}</bdi></button>)}
-    {!!enabled.length && !expanded && <div className="mm-scope-divider" role="separator" />}
-    <button className={expanded ? 'secondary workspace-entry' : 'mm-scope-item'} aria-haspopup="dialog" disabled={disabled}
-      onClick={() => setManage(true)}>{!expanded && <Icon name="sliders" size={18} />}{localText('library:managePlugins')}</button>
-  </>;
-  return <>
-    {expanded ? actions : <button ref={trigger} className="mm-pill-btn workspace-entry" aria-label={localText('home:spaces')} aria-haspopup="dialog" aria-expanded={spaces}
-      onClick={() => showSpaces(true)} disabled={disabled}><Icon name="tabs" /><span>{localText('home:spaces')}</span></button>}
-    {spaces && <AnchoredPopover title={localText('home:spaces')} align="end" trigger={trigger} width={280}
-      onClose={() => showSpaces(false)}><div className="mm-scope-menu">{actions}</div></AnchoredPopover>}
-    {manage && <Modal title={localText('workspace:plugins')} onCancel={() => setManage(false)} className="workspace-dialog">
-      {entries.map(item => <SettingSwitch label={item.name} checked={item.enabled} key={item.id}
-        disabled={saving} onChange={async () => {
-          setSaving(true);
-          try { await catalog.enable(item.id, !item.enabled); onChange(catalog.list()); }
-          catch { setManage(false); onError(localText('workspace:pluginFailed')); }
-          finally { setSaving(false); }
-        }} />)}
-      <button className="secondary" onClick={() => setManage(false)}>{localText('common:done')}</button>
-    </Modal>}
-  </>;
 }
 
 export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave, onPlay, onRead, suspended }: {

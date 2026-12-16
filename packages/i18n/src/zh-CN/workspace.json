@@ -1,8 +1,7 @@
 {
-  "openFailed": "无法打开工作区。",
-  "updateFailed": "无法更新工作区。",
+  "openFailed": "无法打开此页面。",
+  "updateFailed": "无法刷新此页面。",
   "actionFailed": "无法在此页面上完成操作。",
-  "pluginFailed": "无法更改工作区插件设置。",
   "discardQuestion": "放弃未保存的更改？",
   "discard": "放弃",
   "address": "搜索或输入网址",
@@ -23,7 +22,6 @@
   "playFile": "在播放器中播放",
   "readFile": "在阅读器中打开",
   "deleteFile": "删除文件",
-  "plugins": "工作区插件",
   "invalidAddress": "网址无效",
   "copyQuestion": "将此网址复制到剪贴板？",
   "downloadQuestion": "将此文件下载到设备？",

@@ -1,3 +1,4 @@
+import { librarySettings } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -819,7 +820,7 @@ test('switches between movie versions with independent resume positions and chap
   await page.getByRole('button', { name: 'Resume playback' }).waitFor();
   assert.equal(requests.filter(r => r.url.pathname.endsWith('/Stopped')).length, 3);
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
-  await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+  await librarySettings(page).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 });
@@ -1042,7 +1043,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   assert.equal(deletes.length, 1);
   assert.equal(deletes[0].url.searchParams.get('playSessionId'), stops[1].body.PlaySessionId);
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
-  await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+  await librarySettings(page).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 
@@ -1296,7 +1297,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   const stopped = requests.find(({ url }) => url.pathname.endsWith('/Stopped'));
   assert.equal(stopped.body.SubtitleStreamIndex, -1);
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
-  await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+  await librarySettings(page).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 });
@@ -1827,7 +1828,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await nextCard.waitFor();
   const stops = requests.filter(({ url }) => url.pathname.endsWith('/Stopped'));
   assert.deepEqual(stops.map(({ body }) => body.ItemId), [ep1Id, ep2Id]);
-  await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+  await librarySettings(page).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 });
@@ -2004,7 +2005,7 @@ async function playFromLibrary(t, engine, format) {
     await closePanel(page);
     await page.getByRole('button', { name: 'Back to movies' }).click();
     await last.waitFor();
-    await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+    await librarySettings(page).click();
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
     assert.equal(byPath('/Sessions/Playing')[0].body.AudioStreamIndex, 2);
@@ -2182,7 +2183,7 @@ async function playFromLibrary(t, engine, format) {
     assert.ok(requests.indexOf(start) < requests.indexOf(stops[i]));
   }
   assert.ok(byPath('/Progress').some(({ body }) => body.PlaySessionId === starts[0].body.PlaySessionId && body.IsPaused));
-  await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+  await librarySettings(page).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
   assert.equal(requests.at(-1).url.pathname, '/media/Sessions/Logout');
@@ -2631,7 +2632,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   await card(film.title).waitFor();
   await card(series.name).waitFor();
   await page.setViewportSize({ width: 1280, height: 760 });
-  await button('Sources (1)').click();
+  await librarySettings(page, 1).click();
   await button('Display and playback').click();
   const blur = page.getByRole('switch', { name: 'Blur unplayed episode synopses' });
   assert.equal(await blur.getAttribute('aria-checked'), 'false');
@@ -2683,7 +2684,7 @@ test('one personal account can combine a discovery catalog or browse it in isola
   await page.getByLabel('Server URL').fill(api);
   await page.getByLabel('Username').fill('Ava');
   await button('Sign in').click();
-  await button('Sources (1)').click();
+  await librarySettings(page, 1).click();
   const provider = 'TMDB Metadata Discovery · Metadata only';
   await page.getByRole('switch', { name: provider, exact: true }).click();
   await button('Add source').click();
@@ -2707,7 +2708,7 @@ test('one personal account can combine a discovery catalog or browse it in isola
   }
   await page.setViewportSize({ width: 1280, height: 720 });
   const before = reads.length;
-  await button('Sources (2)').click();
+  await librarySettings(page, 2).click();
   await button('Active source All sources').click();
   await page.getByRole('option', { name: 'TMDB', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search movies' }).waitFor();
@@ -2776,7 +2777,7 @@ test('changes the server for a merged series before selecting an episode', async
   const login = page.locator('.server-login');
   for (const [index, account] of accounts.entries()) {
     if (index) {
-      await button('Sources (' + index + ')').click();
+      await librarySettings(page, index).click();
       await button('Add source').click();
     }
     await login.getByLabel('Server URL').fill(api);
@@ -2784,7 +2785,7 @@ test('changes the server for a merged series before selecting an episode', async
     await login.getByRole('button', { name: index ? 'Add source' : 'Sign in', exact: true }).click();
   }
   const label = name => 'MediaManager (' + new URL(api).host + ') · ' + name;
-  await button('Sources (' + accounts.length + ')').click();
+  await librarySettings(page, accounts.length).click();
   await button('Active source All sources').click();
   for (const { name } of accounts) await page.getByRole('option', { name: label(name), exact: true }).waitFor();
   await page.keyboard.press('Escape');
@@ -2901,7 +2902,7 @@ test('a merged music card opens the selected release and rebinds its tracks when
   const login = page.locator('.server-login');
   for (const [index, account] of accounts.entries()) {
     if (index) {
-      await button('Sources (1)').click();
+      await librarySettings(page, 1).click();
       await button('Add source').click();
     }
     await login.getByLabel('Server URL').fill(api);
@@ -2914,7 +2915,7 @@ test('a merged music card opens the selected release and rebinds its tracks when
   await badges.first().waitFor({ state: 'attached' });
   const visibility = page.getByRole('switch', { name: 'Show source badges on hover or focus' });
   for (const enabled of [true, false]) {
-    await button('Sources (2)').click();
+    await librarySettings(page, 2).click();
     await button('Display and playback').click();
     assert.equal(await visibility.getAttribute('aria-checked'), String(enabled));
     await visibility.click();
@@ -3054,7 +3055,7 @@ test('protects a signed-in profile on return and recovers it with a password', {
   await page.getByLabel('Password', { exact: true }).fill('server-password');
   await button('Sign in').click();
   await button('Private cinema').waitFor();
-  await button('Sources (1)').click();
+  await librarySettings(page, 1).click();
   await button(enable).click();
   await confirm(enable, '016819');
   await button(disable).waitFor();
@@ -3079,7 +3080,7 @@ test('protects a signed-in profile on return and recovers it with a password', {
   await button(unlock).click();
   await recover();
   assert.equal(logins, 2);
-  await button('Sources (1)').click();
+  await librarySettings(page, 1).click();
   await button('Add source').click();
   await login.getByLabel('Server URL').fill(api);
   await login.getByLabel('Username').fill('Bob');
@@ -3087,18 +3088,18 @@ test('protects a signed-in profile on return and recovers it with a password', {
   await login.locator('.login-options summary').click();
   await login.getByLabel('Server alias (optional)').fill('Family');
   await login.getByRole('button', { name: 'Add source' }).click();
-  await button('Sources (2)').click();
+  await librarySettings(page, 2).click();
   await button('Active source All sources').click();
   await page.getByRole('option', { name: 'Family', exact: true }).click();
   await button('Family cinema').waitFor();
   assert.equal(await button('Private cinema').count(), 0);
-  await button('Sources (2)').click();
+  await librarySettings(page, 2).click();
   await button('Active source Family').click();
   await page.getByRole('option', { name: 'Emby (' + new URL(api).host + ')', exact: true }).click();
   await recover();
   assert.equal(logins, 4);
   assert.equal(await button('Family cinema').count(), 0);
-  await button('Sources (2)').click();
+  await librarySettings(page, 2).click();
   await button(disable).click();
   await confirm(disable);
   await button(enable).nth(1).waitFor();
@@ -3106,7 +3107,7 @@ test('protects a signed-in profile on return and recovers it with a password', {
   await page.reload();
   await button('Private cinema').waitFor();
   assert.equal(await button('Family cinema').count(), 0);
-  await button('Sources (2)').click();
+  await librarySettings(page, 2).click();
   const source = panel('Sources').getByRole('switch', { name: 'Emby Server', exact: true });
   await source.click();
   const review = page.getByRole('alertdialog', { name: 'Disable this source plugin?' });
@@ -3250,6 +3251,10 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.evaluate(attachController);
   const pressPad = key => page.evaluate(key => window.pressPad(key), key);
   await page.setViewportSize({ width: 390, height: 660 });
+  await librarySettings(page, 1).waitFor();
+  assert.equal(await page.locator('.home-bar .mm-topbar-end button.app-settings').count(), 1);
+  assert.equal(await button('Customize home').innerText(), 'Customize home');
+  assert.ok(await capsule.locator('.mm-brand-capsule-label').evaluate(label => label.scrollWidth <= label.clientWidth));
   await page.locator('[data-shelf=movies] .card-link').first().waitFor();
   await track.locator('.card-link').first().focus();
   await pressPad(15);
@@ -3485,7 +3490,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.deepEqual(reads.filter(url => url.pathname.endsWith('/Latest')).map(url => url.searchParams.get('ParentId')), [library]);
   await page.setViewportSize(originalViewport);
   const editAlias = async () => {
-    await button('Sources (1)').click();
+    await librarySettings(page, 1).click();
     await page.locator('.mm-source-more').click();
     await button('Edit server alias').click();
     const alias = page.getByRole('dialog', { name: 'Edit server alias' }).getByRole('textbox');
@@ -3582,7 +3587,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(logouts, 0);
   assert.equal(login, 2);
   assert.ok(devices[0] && devices[0] === devices[1]);
-  await button('Sources (1)').waitFor();
+  await librarySettings(page, 1).waitFor();
   await button('Search').click();
   const adjust = page.locator('.scope-adjust');
   await adjust.waitFor();

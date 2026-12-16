@@ -88,8 +88,7 @@
 .home-bar > nav button::after { content: ""; position: absolute; inset: -5px 0; }
 .home-customize:hover,
 .row-arrows button:hover { color: var(--mm-ink); background: var(--mm-surface-3); }
-.profile-pill { max-width: min(210px, 23vw); }
-.profile-pill bdi { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; min-width: 0; }
+.home-bar .mm-brand-capsule-peer { width: auto; max-width: min(26vw, 240px); }
 .home-body { min-width: 0; padding-inline: var(--gutter); }
 /* Keep the focused control between the sticky bar and the mobile navigation. */
 :is(.home-body, .mm-start-content) :focus:not(dialog *) {
@@ -140,7 +139,10 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .catalog-shell :is(.home-title, .catalog-heading, .discovery-view .library-heading) h1 {
   margin: 0; font-size: 23px; line-height: 30px; font-weight: 650; letter-spacing: -.025em;
 }
-.home-customize { flex: none; font-size: 13px; padding-inline: 12px; color: var(--color-secondary-ink); }
+.home-customize {
+  flex: none; max-width: 50%; min-height: 44px; padding-inline: 8px; margin-inline-end: -8px;
+  font-size: 13px; line-height: 1.35; text-align: end; overflow-wrap: anywhere; color: var(--color-secondary-ink);
+}
 .home-row { min-width: 0; margin-block-end: var(--section-gap); }
 .home-row > header:not(.home-title) { margin-block-end: var(--mm-space-xs); }
 .home-row header, .skeleton-title { min-height: 36px; }
@@ -884,11 +886,9 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   .app:has(.catalog-shell) { --gutter: var(--mm-space-mobile-x); --grid-gap: 12px; --bar-height: var(--mm-bar-top, 48px); }
   .home-bar { gap: 6px; }
   .home-bar > nav button { overflow-wrap: anywhere; line-height: 1.2; text-align: center; }
-  .profile-pill { max-width: 44vw; padding-inline: 10px; }
+  .home-bar .mm-brand-capsule-peer { max-width: 53vw; }
   .home-bar > nav button { font-size: 11px; }
   .home-title, .home-skeleton > .home-row:first-child .skeleton-title { margin-block: var(--mm-space-sm) var(--mm-space-xs); }
-  .home-customize { padding-inline: 0; margin-inline-end: -8px; }
-  .home-customize span { display: none; }
   .catalog-shell :is(.home-title, .catalog-heading, .discovery-view .library-heading) h1 { font-size: 20px; line-height: 26px; }
   .catalog-heading { margin-block: 4px 0; }
   .catalog-tabs button { font-size: 13px; }
@@ -918,18 +918,13 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
 .room-status:hover { background: var(--mm-surface-3, #242426); }
 .room-status .icon { flex: none; }
 .room-status bdi { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-.home-bar:has(.room-status) .profile-pill { flex-shrink: 2; }
-@media (max-width: 1150px) {
-  .home-bar:has(.room-status) .profile-pill bdi { display: none; }
-  .home-bar:has(.room-status) .profile-pill { padding-inline: 9px; flex-shrink: 0; }
-}
 @media (max-width: 1023px) {
   .room-status { max-width: 44vw; }
 }
 @media (max-width: 479px) {
   .home-bar .mm-topbar-end { flex: none; }
-  .home-bar .mm-topbar-end :is(.profile-pill, .room-status) { padding: 0; width: 34px; }
-  .home-bar .mm-topbar-end :is(.profile-pill, .room-status) bdi { display: none; }
+  .home-bar .mm-topbar-end .room-status { padding: 0; width: 34px; }
+  .home-bar .mm-topbar-end .room-status bdi { display: none; }
   .home-bar .mm-topbar-end .room-status::after { inset-inline: -5px; }
 }
 

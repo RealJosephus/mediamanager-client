@@ -255,7 +255,7 @@ export function ClientSettingsModal({
       onCancel={() => { if (!busy) onClose(); }}
     >
       <header className="mm-topbar mm-settings-bar">
-        <BrandScopeCapsule {...capsule} disabled={busy} onBack={onClose} onNavigate={onClose} onOpenSettings={undefined} onAddSource={undefined} />
+        <BrandScopeCapsule {...capsule} disabled={busy} onBack={onClose} onNavigate={onClose} onAddSource={undefined} />
       </header>
       <div className="mm-settings-sheet">
         {choosing ? <AnchoredPopover title={t('home:settings')} hideHeader trigger={sectionButton} sheetOnCompact={false}

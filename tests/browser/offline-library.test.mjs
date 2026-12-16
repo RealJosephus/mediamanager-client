@@ -1,3 +1,4 @@
+import { librarySettings } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -160,7 +161,7 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await button(offline, 'Stop playback').waitFor();
   await context.setOffline(false);
   const account = await library();
-  await account.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+  await librarySettings(account).click();
   await button(account, 'Sign out').click();
   await button(offline, 'Media library').click();
   await button(offline, 'Sign in').waitFor();

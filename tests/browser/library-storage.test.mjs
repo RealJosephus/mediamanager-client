@@ -1,3 +1,4 @@
+import { librarySettings } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -99,12 +100,12 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
       await page.getByLabel('Password').fill('library-fixture-password');
     }));
     await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign in', exact: true }).click()));
-    await Promise.all(pages.map(page => page.getByRole('button', { name: /^Sources \(\d+\)$/ }).waitFor()));
+    await Promise.all(pages.map(page => librarySettings(page).waitFor()));
     assert.equal(signIns.length, 2);
     assert.equal(new Set(signIns.map(item => item.deviceId)).size, 2);
     const chooseQuality = page => page.getByText('Playback quality defaults', { exact: true }).click();
     const profile = 'Video on cellular or metered networks ';
-    await pages[0].getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+    await librarySettings(pages[0]).click();
     await chooseQuality(pages[0]);
     await pages[0].getByRole('button', { name: profile + 'Source default', exact: true }).click();
     await pages[0].getByRole('option', { name: 'Medium', exact: true }).click();
@@ -113,12 +114,12 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
 
     const reopened = await context.newPage();
     await openLibrary(reopened);
-    await reopened.getByRole('button', { name: 'Sources (2)', exact: true }).waitFor();
+    await librarySettings(reopened, 2).waitFor();
     await reopened.getByRole('button', { name: 'Library', exact: true }).click();
     await reopened.getByRole('button', { name: 'All movies', exact: true }).click();
     await reopened.getByText(accounts.Alice.title, { exact: true }).waitFor();
     await reopened.getByText(accounts.Bob.title, { exact: true }).waitFor();
-    await reopened.getByRole('button', { name: 'Sources (2)', exact: true }).click();
+    await librarySettings(reopened, 2).click();
     await chooseQuality(reopened);
     await reopened.getByRole('button', { name: profile + 'Medium', exact: true }).waitFor();
     assert.equal(signIns.length, 2, 'Restoring saved tokens requires no new sign-in');

@@ -1,8 +1,7 @@
 {
-  "openFailed": "ワークスペースを開けませんでした。",
-  "updateFailed": "ワークスペースを更新できませんでした。",
+  "openFailed": "このページを開けませんでした。",
+  "updateFailed": "このページを更新できませんでした。",
   "actionFailed": "このページで操作を完了できませんでした。",
-  "pluginFailed": "ワークスペースプラグインの設定を変更できませんでした。",
   "discardQuestion": "未保存の変更を破棄しますか？",
   "discard": "破棄",
   "address": "検索またはアドレスを入力",
@@ -23,7 +22,6 @@
   "playFile": "プレーヤーで再生",
   "readFile": "リーダーで開く",
   "deleteFile": "ファイルを削除",
-  "plugins": "ワークスペースのプラグイン",
   "invalidAddress": "無効なアドレス",
   "copyQuestion": "このアドレスをクリップボードにコピーしますか？",
   "downloadQuestion": "このファイルを端末にダウンロードしますか？",

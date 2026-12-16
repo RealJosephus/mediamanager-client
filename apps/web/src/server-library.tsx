@@ -43,7 +43,7 @@ import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields } from './library-search';
 import { InstalledPlugins } from './installed-plugins';
-import { BrandScopeCapsule, StartHubView, useShellActions, type ScopeCapsuleProps } from './shell-bar';
+import { AppSettingsButton, BrandScopeCapsule, StartHubView, useShellActions, type ScopeCapsuleProps } from './shell-bar';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
@@ -95,7 +95,6 @@ interface ServerLibraryProps {
   openStartHub?: number;
   quickStart?: ReactNode;
   files?(): void;
-  spaces?: ReactNode;
   openSource?: () => Source;
   playback?: LibraryPlaybackBackend;
 }
@@ -106,7 +105,7 @@ export function ServerLibrary(props: ServerLibraryProps = {}) {
   return <LibrarySession key={generation} {...props} suspend={suspend} />;
 }
 
-function LibrarySession({ openSource = openLibrarySource, playback, quickStart, files, localItems, spaces, connectOnEntry,
+function LibrarySession({ openSource = openLibrarySource, playback, quickStart, files, localItems, connectOnEntry,
   openStartHub, foreground = true, suspend }: ServerLibraryProps & { suspend(): void }) {
   const t = useMessages();
   const source = useRef<Source | null>(null);
@@ -1279,8 +1278,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     onLocalMedia: files,
     onSelectScope: selectCapsuleScope,
     onAddSource: () => { resetForm(); setAddingSource(true); },
-    onOpenSettings: () => { setSourcesOpen(true); setAddingSource(false); resetForm(); },
   };
+  function openSettings() { setSourcesOpen(true); setAddingSource(false); resetForm(); }
   function showStart() {
     if (busy) return;
     setStandaloneSearch(false);
@@ -1298,13 +1297,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     if (busy) return;
     setShowForm(false); setAddingSource(false); resetForm();
   }
-  const configure = source.current ? () => setSourcesOpen(true) : undefined;
   return withMusic(<section className={'server-library' + (connected && !covered ? ' catalog-shell' : !connected ? ' start-shell' : '')} aria-busy={busy}>
     {!connected && <div className={atStart ? 'mm-start-hub' : 'mm-start-page'}
       aria-hidden={connecting || sourcesOpen || undefined} inert={connecting || sourcesOpen}>
       <header className="mm-topbar start-bar">
         <BrandScopeCapsule scopeLabel={t('home:start')} inStartHub={atStart} onStartHub={showStart}
-          onLocalMedia={files} onOpenSettings={configure} onAddSource={!busy && atStart ? () => setShowForm(true) : undefined} />
+          onLocalMedia={files} onAddSource={!busy && atStart ? () => setShowForm(true) : undefined} />
         <nav aria-label={t('home:navigation')} onKeyDown={moveAlongRow}>
           {files && !atStart && (
             <button className="mm-pill-btn" aria-label={t('player:localPlayback')} title={t('player:localPlayback')} onClick={files}>
@@ -1318,9 +1316,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             <Icon name="search" size={17} /><span>{t('library:search')}</span></button>}
         </nav>
         <div className="mm-topbar-end">
-          {spaces}
-          {configure && <button className="mm-pill-btn mm-pill-btn--icon" disabled={busy} onClick={configure}
-            aria-label={t('home:settings')} title={t('home:settings')}><Icon name="settings" size={19} /></button>}
+          {source.current && <AppSettingsButton disabled={busy} open={openSettings} />}
         </div>
       </header>
       {standaloneSearch && source.current ?
@@ -1370,12 +1366,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           }}
           openCard={openCard} download={downloads} files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
             open: item => void run(active => active.call('openDownloadedFile', item), setLocalResult) } : undefined}
-          spaces={spaces} live={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}
+          live={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}
           reconnect={slot => profile.isLocked(slot.slotId) ? profile.open(slot) : reauthenticate(slot)} retry={() => void run(async active => {
             await active.call('restorePersistedState'); return active.call('connectionOverview');
           }, list => { applyOverview(list); home.refresh(); })}
           manage={id => { setStartHubOpen(false); setAdminSlotId(id); }} profile={accountLabel ?? ''} count={slots.length} onHome={returnHome}
-          sources={() => { setSourcesOpen(open => !open); setAddingSource(false); resetForm(); }}>
+          sources={openSettings}>
             {startHubOpen && !covered && (
               <div className="mm-start-hub">
                 <StartHubView
@@ -1387,7 +1383,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                   mergedMode={mergedMode}
                   preferredSlotId={preferredSlotId}
                   onConnect={capsuleProps.onAddSource!}
-                  onOpenSettings={capsuleProps.onOpenSettings}
                   onSelectScope={selectCapsuleScope}
                   onLocalMedia={files}
                   onOpenLiveTv={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}
@@ -1435,11 +1430,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         item={movie ?? (metadataOnlyItem?.domain !== 'series' ? discoveryArt : undefined)}
         series={series ?? (metadataOnlyItem?.domain === 'series' ? discoveryArt : undefined)}
         season={season ?? discoveryArt?.seasons?.find(entry => entry.id === seasonId)}
-        tools={<>{roomStatus}<button className="secondary profile-pill" aria-haspopup="dialog"
-          aria-label={t('library:sources') + ' (' + slots.length + ')'}
-          onClick={() => { setSourcesOpen(true); setAddingSource(false); resetForm(); }}>
-          <Icon name="user" /><bdi>{mergedMode ? t('library:allSources') : accountLabel}</bdi><Icon name="down" size={16} />
-        </button></>}>
+        tools={<>{roomStatus}<AppSettingsButton detail count={slots.length} open={openSettings} /></>}>
       {metadataOnlyItem && !movie && source.current && <DiscoveryDetails entry={metadataOnlyItem} key={metadataOnlyItem.key}
         source={source.current} locale={locales.formatLocale} heading={title} seasonId={seasonId} select={setSeasonId} spoilerBlur={videoPrefs.spoilerBlur.value === 'true'}
         label={t(section === 'home' ? 'library:musicBack' : section === 'shows' ? 'library:backToShows' : 'library:back')}

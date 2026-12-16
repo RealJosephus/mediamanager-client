@@ -1,3 +1,4 @@
+import { librarySettings } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -190,7 +191,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   assert.equal(await element.evaluate(v => v.currentTime), 12);
 
   const other = await open();
-  await other.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+  await librarySettings(other).click();
   await other.getByRole('button', { name: 'Watch together' }).click();
   await other.getByRole('button', { name: 'Join Screening' }).click();
   await other.getByText('Another tab is using group playback for this account.').waitFor();
@@ -207,7 +208,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await button('Leave group').click();
   await until(() => count('Leave') === 1);
   const reader = await open();
-  await reader.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+  await librarySettings(reader).click();
   await reader.getByRole('button', { name: 'Watch together' }).click();
   await reader.getByRole('button', { name: 'Join Screening' }).waitFor();
   await page.bringToFront();

@@ -1,8 +1,7 @@
 {
-  "openFailed": "Der Arbeitsbereich konnte nicht geöffnet werden.",
-  "updateFailed": "Der Arbeitsbereich konnte nicht aktualisiert werden.",
+  "openFailed": "Diese Seite konnte nicht geöffnet werden.",
+  "updateFailed": "Diese Seite konnte nicht aktualisiert werden.",
   "actionFailed": "Die Aktion konnte auf dieser Seite nicht abgeschlossen werden.",
-  "pluginFailed": "Die Einstellungen des Arbeitsbereich-Plugins konnten nicht geändert werden.",
   "discardQuestion": "Ungespeicherte Änderungen verwerfen?",
   "discard": "Verwerfen",
   "address": "Suchen oder Adresse eingeben",
@@ -23,7 +22,6 @@
   "playFile": "Im Player abspielen",
   "readFile": "Im Reader öffnen",
   "deleteFile": "Datei löschen",
-  "plugins": "Arbeitsbereich-Plugins",
   "invalidAddress": "Ungültige Adresse",
   "copyQuestion": "Diese Adresse in die Zwischenablage kopieren?",
   "downloadQuestion": "Diese Datei auf dein Gerät herunterladen?",

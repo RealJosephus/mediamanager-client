@@ -73,7 +73,8 @@ dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
   padding-right: calc(var(--shell-inset) + var(--side-right));
   flex: none;
 }
-.mm-settings-bar > .mm-brand-capsule { flex-shrink: 0; }
+.mm-settings-bar > .mm-brand-capsule { max-width: 100%; }
+.mm-settings-bar .mm-brand-capsule-peer { width: auto; max-width: min(60vw, 320px); }
 .mm-settings-section {
   display: none;
   gap: var(--mm-space-xs);
