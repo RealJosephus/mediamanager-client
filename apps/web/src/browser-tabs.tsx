@@ -8,7 +8,7 @@ import type { Execute } from './workspace-chrome';
 
 type Tab = NonNullable<WorkspaceChrome['tabs']>[number];
 type Menu = { id: string; point?: { x: number; y: number } };
-type Move = { id: string; target: string; pointer: number; x: number; moved: boolean };
+type Move = { id: string; target: string; pointer: number; x: number; scroll: number; moved: boolean };
 
 export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
   chrome: WorkspaceChrome; snapshot: WorkspaceSnapshot; run: Execute; vertical?: boolean;
@@ -21,25 +21,54 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
   const menuIndex = tabs.findIndex(tab => tab.tabId === menu?.id);
   const item = tabs[menuIndex], url = item && sites.get(item.tabId);
   const drag = useRef<Move>(undefined);
+  const pan = useRef<number>(0);
   const [drop, mark] = useState<{ from: string; to: string }>();
   const skipClick = useRef(false);
   const selected = () => list.current?.querySelector<HTMLButtonElement>('[data-selected=true] > button');
   useLayoutEffect(() => {
     show(undefined);
     const node = list.current!;
-    const reveal = () => selected()?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const reveal = () => {
+      if (!vertical && node.clientWidth) {
+        // Fit whole tabs so a clipped neighbour cannot leave only its close button in view.
+        const style = getComputedStyle(node), gap = parseFloat(style.columnGap);
+        const min = parseFloat(style.getPropertyValue('--tab-min'));
+        const slots = Math.max(1, Math.floor((node.clientWidth + gap) / (min + gap)));
+        if (tabs.length > slots) node.style.setProperty('--tab-fit', (node.clientWidth + gap) / slots - gap + 'px');
+        else node.style.removeProperty('--tab-fit');
+      }
+      selected()?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
     reveal();
     if (vertical) return;
     const resize = new ResizeObserver(reveal);
     resize.observe(node);
+    let distance = 0, lastWheel = 0;
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY || node.scrollWidth <= node.clientWidth) return;
       event.preventDefault();
-      const step = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? node.clientWidth : 1;
-      node.scrollLeft += event.deltaY * step * (getComputedStyle(node).direction === 'rtl' ? -1 : 1);
+      if (event.timeStamp - lastWheel > 180 || distance * event.deltaY < 0) distance = 0;
+      lastWheel = event.timeStamp;
+      distance += event.deltaMode ? Math.sign(event.deltaY) * 48 : event.deltaY;
+      if (Math.abs(distance) < 48 || !node.children[1]) return;
+      const step = node.children[1].getBoundingClientRect().left - node.children[0]!.getBoundingClientRect().left;
+      node.scrollLeft += Math.sign(distance) * step;
+      distance = 0;
+    };
+    const cancel = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || !drag.current?.moved) return;
+      event.preventDefault(); event.stopPropagation();
+      node.scrollLeft = drag.current.scroll;
+      drag.current = undefined;
+      mark(undefined);
     };
     node.addEventListener('wheel', wheel, { passive: false });
-    return () => { resize.disconnect(); node.removeEventListener('wheel', wheel); };
+    window.addEventListener('keydown', cancel, true);
+    return () => {
+      cancelAnimationFrame(pan.current);
+      resize.disconnect(); node.removeEventListener('wheel', wheel);
+      window.removeEventListener('keydown', cancel, true);
+    };
   }, [active, vertical, tabs.length]);
 
   function openMenu(tab: Tab, button: HTMLButtonElement, point?: Menu['point']) {
@@ -102,16 +131,25 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
   function dragging(event: PointerEvent<HTMLButtonElement>) {
     const state = drag.current;
     if (!state || state.pointer !== event.pointerId || !state.moved && Math.abs(state.x - event.clientX) < 6) return;
-    state.moved = skipClick.current = true;
-    const listBox = list.current!.getBoundingClientRect();
-    const x = Math.max(listBox.left + 1, Math.min(event.clientX, listBox.right - 1));
-    const hit = document.elementFromPoint(x, listBox.top + listBox.height / 2)?.closest<HTMLElement>('[data-tab-id]');
-    if (hit?.dataset.tabId && list.current!.contains(hit)) state.target = hit.dataset.tabId;
-    if (list.current!.scrollWidth > listBox.width) {
-      if (x < listBox.left + 18) list.current!.scrollLeft -= 15;
-      if (x > listBox.right - 18) list.current!.scrollLeft += 15;
-    }
-    if (state.target !== drop?.to) mark({ from: state.id, to: state.target });
+    cancelAnimationFrame(pan.current);
+    const node = list.current!, box = node.getBoundingClientRect();
+    const x = Math.max(box.left + 1, Math.min(event.clientX, box.right - 1));
+    const step = x < box.left + 18 ? -9 : x > box.right - 18 ? 9 : 0;
+    const update = () => {
+      if (drag.current !== state) return;
+      const hit = document.elementFromPoint(x, box.top + box.height / 2)?.closest<HTMLElement>('[data-tab-id]');
+      const target = hit?.dataset.tabId && node.contains(hit) ? hit.dataset.tabId : state.target;
+      if (!state.moved || state.target !== target) mark({ from: state.id, to: target });
+      state.moved = skipClick.current = true;
+      state.target = target;
+      if (step) pan.current = requestAnimationFrame(() => {
+        if (drag.current !== state) return;
+        const before = node.scrollLeft;
+        node.scrollLeft += step;
+        if (node.scrollLeft !== before) update();
+      });
+    };
+    update();
   }
   const List = vertical ? 'ul' : 'div', Row = vertical ? 'li' : 'div';
   const from = drop ? tabs.findIndex(tab => tab.tabId === drop.from) : -1;
@@ -148,7 +186,8 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false }: {
               skipClick.current = false;
               if (vertical || !labels || tabs.length < 2 || event.button || !event.isPrimary || event.pointerType === 'touch') return;
               event.currentTarget.setPointerCapture(event.pointerId);
-              drag.current = { id: tab.tabId, pointer: event.pointerId, x: event.clientX, moved: false, target: tab.tabId };
+              drag.current = { id: tab.tabId, pointer: event.pointerId, x: event.clientX,
+                scroll: list.current!.scrollLeft, moved: false, target: tab.tabId };
             }}
             onPointerMove={dragging}
             onPointerUp={event => {

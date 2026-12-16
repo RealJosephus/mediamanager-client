@@ -631,7 +631,14 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     {toolFailure && !suspended && <Modal alert title={localText('workspace:actionFailed')} onCancel={() => setToolFailure(false)}>
       <button autoFocus className="primary" onClick={() => setToolFailure(false)}>{localText('common:close')}</button>
     </Modal>}
-    {tabs && <div className="browser-tab-bar">
+    {tabs && <div className="browser-tab-bar" onKeyDown={event => {
+      if (event.key !== 'Escape' || !start || suspended || manage || overlay || chrome.findBar?.open ||
+          event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const field = document.querySelector<HTMLInputElement>('.space-start .address-editor input');
+      if (!field) return;
+      event.preventDefault(); event.stopPropagation();
+      field.focus({ preventScroll: true });
+    }}>
       {openHome}
       <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} />
       {chrome.newTab && <Action item={chrome.newTab} run={action} />}
@@ -654,7 +661,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         onClick={() => void action(chrome.reopenTab!)}><Icon name="reopen" size={19} /></button>}
       <div className="browser-profile">{secondary && chrome.profile && <Action item={chrome.profile} trigger={profileMenu}
         expanded={!child && chrome.activeSheet === 'profiles'} run={action} text={!!profile && !profile.builtInDefault} />}</div>
-      {internal && overflow}
+      {overflow}
       </div>
     </div>}
     <div ref={bar} className="space-bar" role="toolbar" aria-label={chrome.title} data-mode={chrome.mode}
@@ -704,7 +711,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       {profile?.ephemeral && !tabs && <span className="browser-private" title={localText('workspace:privateMode')}>
         <Icon name="incognito" size={18} /><span className="sr-only">{localText('workspace:privateMode')}</span></span>}
       {tabButton && !tabs && <Action item={tabButton} trigger={tabMenu} expanded={chrome.activeSheet === 'tabs'} run={action} />}
-      {(!internal || !tabs) && overflow}
+      {!tabs && overflow}
     </div>
     {prefs?.bar.pressed && ui.primary && <nav className="bookmark-bar" aria-label={prefs.bar.label}>
       <button type="button" onClick={() => void action(prefs.bookmarks)}><Icon name="folder" size={16} />{prefs.bookmarks.label}</button>

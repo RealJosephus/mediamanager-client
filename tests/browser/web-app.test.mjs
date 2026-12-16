@@ -3331,10 +3331,20 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await address.evaluate(input => input.setSelectionRange(2, 8));
   const firstTab = page.getByRole('tab', { name: 'The current page' });
   const blankTab = page.getByRole('tab', { name: 'New tab' });
+  const morePosition = await button('More').boundingBox();
   await firstTab.click({ button: 'right' });
   await page.locator('.tab-actions').getByRole('button', { name: 'Move tab later' }).click();
   const stripOrder = () => page.getByRole('tab').allInnerTexts();
   await page.locator('.browser-tabs > [data-selected=true]:first-child').waitFor();
+  assert.deepEqual(await stripOrder(), ['New tab', 'The current page']);
+  const sourceTab = await firstTab.boundingBox(), targetTab = await blankTab.boundingBox();
+  await page.mouse.move(sourceTab.x + 30, sourceTab.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(targetTab.x + 30, targetTab.y + 12, { steps: 4 });
+  await page.locator('.browser-tabs [data-drop]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await page.locator('.browser-tabs [data-drop]').waitFor({ state: 'detached' });
   assert.deepEqual(await stripOrder(), ['New tab', 'The current page']);
   await firstTab.dragTo(blankTab);
   await page.locator('.browser-tabs > [data-selected=true]:last-child').waitFor();
@@ -3349,6 +3359,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
     tabMenuBox.height < 400, JSON.stringify(tabMenuBox));
   await switcher.getByRole('button', { name: /The current page/ }).filter({ hasText: 'The current page' }).click();
   await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();
+  assert.deepEqual(await button('More').boundingBox(), morePosition);
   await page.keyboard.press('Control+9');
   await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
   assert.deepEqual(await address.evaluate(input => [input.value, input.selectionStart, input.selectionEnd]), ['unfinished search', 2, 8]);
@@ -3366,6 +3377,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.keyboard.press('ArrowRight');
   await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
   assert.ok(await activeStripTab.evaluate(tab => document.activeElement === tab));
+  await page.keyboard.press('Escape');
+  assert.ok(await address.evaluate(input => document.activeElement === input));
   assert.equal(await address.inputValue(), 'discard on close');
   await page.keyboard.press('Control+w');
   await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();

@@ -57,7 +57,12 @@
 [dir=rtl] .space-bar[data-loading=true]::after { transform-origin: right center; }
 .workspace .browser-tab-bar { padding-inline: 20px; gap: 6px; box-shadow: inset 0 -1px var(--mm-hairline); }
 .workspace .browser-tab-bar button { width: 34px; height: 32px; border-radius: 9999px; }
-.workspace .browser-tabs { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; gap: 4px; flex: 0 1 auto; }
+.workspace .browser-tabs {
+  --tab-min: 120px;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none;
+  scroll-snap-type: x mandatory; gap: 4px; flex: 0 1 auto;
+}
+.workspace .browser-tabs:has(> [data-dragging]) { scroll-snap-type: none; }
 .tab-label { display: block; min-width: 0; }
 .browser-tabs .tab-label bdi { display: block; }
 .browser-tabs [role=tab] { user-select: none; }
@@ -70,7 +75,8 @@
 .browser-tabs > [data-drop=before]::after { inset-inline-start: 0; }
 .browser-tabs > [data-drop=after]::after { inset-inline-end: 0; }
 .workspace .browser-tabs > div {
-  flex: 0 1 200px; width: 200px; min-width: 112px; max-width: 220px; height: 32px; border-radius: var(--control-radius);
+  flex: 0 1 200px; width: 200px; min-width: var(--tab-fit, var(--tab-min)); height: 32px; border-radius: var(--control-radius);
+  scroll-snap-align: start;
   color: var(--mm-ink-secondary); padding-inline: 1px 3px;
 }
 .workspace .browser-tabs > div:hover { background: var(--mm-surface-2); color: var(--mm-ink); }
@@ -97,6 +103,10 @@
 .workspace .browser-tabs [role=tab] svg { flex: none; margin-inline-end: 8px; }
 .workspace .browser-tabs [data-state=ready] [role=tab] svg { opacity: .8; }
 .workspace .browser-tabs [role=tab] { flex: 1; justify-content: start; min-width: 0; width: auto; height: 30px; padding-inline: 12px 4px; color: inherit; font-size: 12.5px; }
+@media (width < 700px) {
+  .workspace .browser-tabs [role=tab] { padding-inline: 7px 2px; }
+  .workspace .browser-tabs [role=tab] svg { margin-inline-end: 5px; }
+}
 .workspace .browser-tabs .space-action { width: 26px; height: 26px; flex: none; }
 .workspace .browser-tabs .space-action svg { width: 13px; height: 13px; }
 .browser-tab-end { margin-inline-start: auto; display: flex; align-items: center; flex: none; gap: 6px; }
@@ -167,6 +177,7 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
   .workspace .space-bar[data-mode=browser] button.address-capsule { justify-content: flex-start; }
 }
 @media (pointer: coarse) {
+  .workspace .browser-tabs { --tab-min: 144px; }
   .workspace .browser-tabs > div { height: 44px; }
   .workspace .browser-tabs :is([role=tab], .space-action) { height: 44px; min-width: 44px; }
   .workspace .browser-tab-bar > .space-action, .workspace .browser-tab-end button { min-width: 44px; height: 44px; }
