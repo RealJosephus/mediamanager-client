@@ -1,6 +1,8 @@
 import type { WorkspaceChrome } from '@mediamanager/plugin-sdk';
 import { isIconName } from '@mediamanager/design-tokens';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { Modal } from './modal';
 import { message as t } from '@mediamanager/i18n';
 import { Icon } from './icon';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
@@ -87,13 +89,34 @@ function Setting({ item, run }: { item: Item; run: Execute }) {
     onClick={() => void run(item)}><bdi>{item.label}</bdi><Icon name="chevron-right" size={18} /></button>;
 }
 
-export function BrowserSettings({ preferences, selected, select, run, videoSettings }: {
+export function BrowserSettings({ preferences, selected, select, run, videoSettings, detail }: {
+  detail?: { title: string; key: string; controls?: ReactNode; body: ReactNode; back(): void };
   preferences: Preferences; selected: number; select(index: number): void; run: Execute; videoSettings?: ReactNode;
 }) {
   const sections = [...preferences.sections];
   const video: Preferences['sections'][number] = { label: t('workspace:pictureEnhancement'), icon: 'shader', items: [] };
   if (videoSettings) sections.splice(sections.findIndex(item => item.icon === 'desktop') + 1, 0, video);
   const active = sections[selected] ?? sections[0];
+  const previous = useRef<HTMLButtonElement>(null), back = useRef<HTMLButtonElement>(null);
+  const [discard, ask] = useState<{ index?: number }>();
+  const page = useRef<HTMLDivElement>(null);
+  function leave(index?: number) {
+    if (page.current?.querySelector('.filter-settings[data-edited]')) { ask({ index }); return; }
+    navigate(index);
+  }
+  function navigate(index?: number) {
+    ask(undefined);
+    if (index !== undefined) { previous.current = null; select(index); }
+    detail?.back();
+  }
+  useBackAction('drawer', detail ? () => leave() : undefined);
+  useLayoutEffect(() => {
+    if (detail) back.current?.focus({ preventScroll: true });
+    else if (previous.current) {
+      previous.current.focus({ preventScroll: true });
+      previous.current = null;
+    }
+  }, [detail?.key]);
   if (!active) return null;
   return <div className="browser-settings">
     <aside>
@@ -101,18 +124,34 @@ export function BrowserSettings({ preferences, selected, select, run, videoSetti
       <nav aria-label={preferences.title}>
         {sections.map((section, index) => <button key={section.label}
           aria-current={section === active ? 'page' : undefined} type="button" onClick={event => {
-            select(index);
+            leave(index);
             event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
           }}>
           {isIconName(section.icon) && <Icon name={section.icon} size={19} />}{section.label}
         </button>)}
       </nav>
     </aside>
-    <div key={active.label} className="browser-setting-page">
+    <div key={active.label} className="browser-setting-page" hidden={!!detail} onClickCapture={event => {
+      const link = (event.target as Element).closest<HTMLButtonElement>('.browser-setting-link');
+      if (link) previous.current = link;
+    }}>
       <h2 id={active.items.some(item => 'startup' in item) ? 'startup-heading' : undefined}>{active.label}</h2>
       <div className="browser-settings-list">
         {active === video ? videoSettings : active.items.map((item, index) => <Setting key={index} item={item} run={run} />)}
       </div>
     </div>
+    {detail && <div key={detail.key} ref={page} className="browser-setting-page browser-setting-detail">
+      <header>
+        <button ref={back} type="button" className="settings-back" title={active.label} aria-label={t('library:guideBack')}
+          onClick={() => leave()}><Icon name="back" /></button>
+        <h2>{detail.title}</h2>
+        {detail.controls}
+      </header>
+      {detail.body}
+    </div>}
+    {discard && <Modal alert title={t('workspace:discardQuestion')} onCancel={() => ask(undefined)}>
+      <button autoFocus onClick={() => ask(undefined)}>{t('admin:stay')}</button>
+      <button onClick={() => navigate(discard.index)}>{t('workspace:discard')}</button>
+    </Modal>}
   </div>;
 }

@@ -3139,6 +3139,18 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await settingsMenu.getByRole('button', { name: 'Return to media center' }).count(), 0);
   await page.keyboard.press('Escape');
   await settingsMenu.waitFor({ state: 'detached' });
+  const generalLinks = page.locator('.browser-settings-list .browser-setting-link');
+  for (const label of ['Profiles', 'Downloads']) {
+    const link = generalLinks.filter({ hasText: label });
+    if (!await link.count() && label === 'Profiles') continue;
+    await link.click();
+    const detail = page.locator('.browser-setting-detail');
+    await detail.getByRole('heading', { name: new RegExp(label) }).waitFor();
+    assert.equal(await page.locator('.space-sheet').count(), 0);
+    await page.keyboard.press('Escape');
+    await detail.waitFor({ state: 'detached' });
+    assert.ok(await link.evaluate(node => document.activeElement === node));
+  }
   await settings.getByRole('button', { name: 'On startup' }).click();
   const startup = page.getByRole('radiogroup', { name: 'On startup' });
   await startup.getByRole('radio', { name: 'Continue where you left off', checked: true }).press('ArrowDown');

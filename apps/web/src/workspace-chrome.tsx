@@ -397,12 +397,19 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     })) : [];
   const prefs = chrome.preferences;
   const settings = !!prefs?.settingsId && snapshot.activeTabId === prefs.settingsId;
+  const [fromSettings, enterSettings] = useState(false);
+  useLayoutEffect(() => {
+    if (!settings || chrome.activeSheet === 'settings') enterSettings(false);
+  }, [settings, chrome.activeSheet]);
   const [section, selectSection] = useState(0);
   useLayoutEffect(() => { selectSection(0); }, [prefs?.settingsId, snapshot.activeProfileId]);
   const start = isBrowser && !settings && page?.url === 'about:blank';
   const internal = start || settings;
   const recovery = chrome.activeSheet === 'recovery';
   const manage = ui.panel && chrome.activeSheet !== 'new' && !recovery && chrome.activeSheet !== 'settings';
+  const child = settings && fromSettings && manage && chrome.activeSheet &&
+    ['profiles', 'downloads', 'scripts', 'extensions', 'shields', 'privacy', 'permissions'].includes(chrome.activeSheet)
+    ? chrome.activeSheet : undefined;
   const address = () => {
     if (!ui.primary || manage) return;
     if (start || overlay === 'address' || inline) {
@@ -657,7 +664,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         }}
         onClick={() => void action(chrome.reopenTab!)}><Icon name="reopen" size={19} /></button>}
       <div className="browser-profile">{chrome.profile && <Action item={chrome.profile} trigger={profileMenu}
-        expanded={chrome.activeSheet === 'profiles'} run={action} text={!!profile && !profile.builtInDefault} />}</div>
+        expanded={!child && chrome.activeSheet === 'profiles'} run={action} text={!!profile && !profile.builtInDefault} />}</div>
       {internal && overflow}
       </div>
     </div>}
@@ -714,7 +721,12 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       </button>)}
     </nav>}
     {chrome.findBar?.open && ui.tools && <FindBar chrome={chrome} form={ui.tools} run={run} key={ui.tools.key} />}
-    {settings && prefs ? <BrowserSettings preferences={prefs} selected={section} select={selectSection} run={run} videoSettings={videoSettings} /> :
+    {settings && prefs ? <BrowserSettings preferences={prefs} selected={section} select={selectSection} run={(item, data) => {
+      if (item.id === 'panel') enterSettings(true);
+      return run(item, data);
+    }} videoSettings={videoSettings} detail={child && ui.panel ? {
+      key: child, title: ui.panel.title, controls: panelHeader, body: panelBody, back: closePanel,
+    } : undefined} /> :
       start ? <div className="space-start"><h1 className="sr-only">{chrome.startPage?.title}</h1>{editor}
         {profile?.ephemeral && <p className="private-notice">{localText('workspace:privateNotice')}</p>}</div> :
       recovery ? <div className="space-start recovery"><h2>{ui.panel?.title}</h2>{panelBody}</div> :
@@ -776,7 +788,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         </button></RecordMenu>)}
       </div>
     </Sheet>}
-    {manage && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={mobile ? undefined : anchor} back={!anchor || mobile}
+    {manage && !child && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={mobile ? undefined : anchor} back={!anchor || mobile}
       headerAction={panelHeader}
       guard={chrome.activeSheet === 'script-editor' || chrome.activeSheet === 'bookmark-editor'} close={closePanel}>
       {switchingTabs ? <>

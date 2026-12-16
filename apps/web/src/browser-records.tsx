@@ -65,9 +65,11 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
       {actions.map((action, index) => {
         const removeFile = action.download?.operation === 'delete';
         const clear = action.id === 'clearVisits';
-        const remove = removeFile || action === removeRow || action.danger || (clear && !action.payload?.hours && !action.payload?.site);
+        const remove = removeFile || action === removeRow || action.danger || action.id === 'deleteProfile' ||
+          action.id === 'removeScript' || action.payload?.kind === 'remove' || (clear && !action.payload?.hours && !action.payload?.site);
         const icon = remove ? 'trash' : action.icon ? action.icon : clear ? action.payload?.site ? 'globe' : 'clock'
-          : action.id === 'edit' ? 'edit' : action.id === 'panel' ? 'settings' : 'close';
+          : action.id === 'edit' || action.id === 'editScript' ? 'edit' : action.id === 'checkScript' ? 'reload'
+          : action.id === 'panel' ? 'settings' : action.id === 'extension' ? 'play' : 'close';
         return <button className="anchored-popover-item" type="button" key={index}
           disabled={action.disabled} data-danger={remove || undefined}
           onClick={() => { show(undefined); void run(action); }}>

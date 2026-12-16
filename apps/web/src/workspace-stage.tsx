@@ -6,7 +6,7 @@ import type { DownloadBook } from './local-reader';
 import { Icon } from './transport';
 import { Modal } from './modal';
 import { CertificatePrompt } from './certificate-prompt';
-import { ChoiceMenu } from './selection-controls';
+import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { useHostAirspace } from './host-airspace';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
@@ -16,7 +16,7 @@ import { VideoShaderControls, WorkspaceVideoShaderControls } from './video-shade
 import './workspace.css';
 import { WorkspaceFilters } from './workspace-filters';
 import { BookmarkTransfer } from './bookmark-transfer';
-import { BrowserRecords, RecordTools } from './browser-records';
+import { BrowserRecords, RecordMenu, RecordTools } from './browser-records';
 
 function workspaceFailure(error: unknown, fallback: 'workspace:actionFailed' | 'workspace:openFailed' | 'workspace:updateFailed') {
   if (error instanceof Error && error.name === 'WorkspaceMessage' && error.message.trim() && error.message.length <= 1024) {
@@ -34,6 +34,24 @@ function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run:
 }
 
 type Panel = NonNullable<WorkspaceControls['panel']>;
+function ManagementRows({ panel, run }: { panel: Panel; run: Execute }) {
+  return <div className="browser-management">{panel.rows.map(row => {
+    const profile = row.actions.find(item => item.id === 'profile');
+    const toggle = row.actions.find(item => item.id === 'enableScript' || item.id === 'extension' && item.pressed !== undefined);
+    const actions = row.actions.filter(action => action !== profile && action !== toggle);
+    const labels = <span className="management-name"><bdi>{row.title}</bdi>{row.detail && <small>{row.detail}</small>}</span>;
+    const icon = <Icon name="user" size={18} />;
+    return <RecordMenu key={row.key} className="management-row" name={row.title} actions={actions} run={run}>
+      {profile ? profile.pressed ?
+        <div className="profile-choice" aria-current="true">{icon}{labels}<Icon name="check" size={18} /></div> :
+        <button type="button" className="profile-choice" disabled={profile.disabled} onClick={() => void run(profile)}>
+          {icon}{labels}<Icon name="chevron-right" size={16} /></button> :
+        toggle ? <SettingSwitch label={row.title} description={row.detail} checked={toggle.pressed ?? !toggle.payload?.enabled}
+          disabled={toggle.disabled} onChange={() => void run(toggle)} /> : labels}
+    </RecordMenu>;
+  })}</div>;
+}
+
 function ClearBrowsingData({ panel, run }: { panel: Panel; run: Execute }) {
   const { range, ranges, limited, manage, submit, status } = panel.removal!;
   const [hours, setHours] = useState(1);
@@ -393,9 +411,14 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       profile={snapshot.activeProfileId} load={owner.current.importUserscript} run={run} />}
     {panel.bookmarkImport && snapshot && <BookmarkTransfer key={snapshot.activeProfileId}
       snapshot={snapshot} action={panel.bookmarkImport} run={run} />}
-    {!!panelActions?.length && <div className="workspace-actions"><Controls actions={panelActions} run={run} /></div>}
+    {chrome?.activeSheet === 'profiles' ? <div className="profile-actions">
+      {panelActions?.map((item, index) => <button key={index} type="button" onClick={() => void run(item)} disabled={item.disabled}>
+        <Icon name={item.payload?.ephemeral ? 'incognito' : item.payload?.name === 'permissions' ? 'lock' : 'trash'} size={18} />
+        <span>{item.label}</span>{item.id === 'panel' && <Icon name="chevron-right" size={16} />}</button>)}
+    </div> : !!panelActions?.length && <div className="workspace-actions"><Controls actions={panelActions} run={run} /></div>}
     {panel.forms?.map(form => <Fields key={form.key} form={form} run={run} />)}
-    {panel.rows.map(row => <div key={row.key} className="workspace-row" style={{ paddingInlineStart: Math.min(row.depth ?? 0, 3) * 16 }}>
+    {['profiles', 'scripts', 'extensions'].includes(chrome?.activeSheet ?? '') ? <ManagementRows panel={panel} run={run} /> :
+    panel.rows.map(row => <div key={row.key} className="workspace-row" style={{ paddingInlineStart: Math.min(row.depth ?? 0, 3) * 16 }}>
       <div><h3 title={row.title}>{row.title}</h3>{row.detail && <p title={row.detail}>{row.detail}</p>}</div>
       <Controls actions={row.actions} run={run} />
     </div>)}
@@ -416,7 +439,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
         leave={() => { if (!leaving) void leave(); }} mobile={window.innerWidth < 640} />
       {!error && <span className="workspace-loading" role="status" aria-label={localText('library:loading')} />}
     </div> : snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={() => void leave()}
-      panelHeader={records && panel && <RecordTools title={panel.title} actions={panelActions ?? []} run={run} />}
+      panelHeader={records && panel && (records !== 'downloads' || !!panel.rows.length) &&
+        <RecordTools title={panel.title} actions={panelActions ?? []} run={run} />}
       panelBody={panelBody} error={error} suspended={suspended} viewport={viewport}
       pageTools={owner.current?.pageTools} invokeTool={owner.current?.pageTool} privateWindow={catalog.privateWindow}
       openShader={() => openShaders(tabId)} videoSettings={preferences ? videoSettings : undefined} /> :
