@@ -3906,6 +3906,9 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(await playback.count(), 2);
   const resume = await playback.first().boundingBox(), restart = await playback.last().boundingBox();
   assert.ok(resume.y === restart.y && resume.height === restart.height && resume.height >= 44 && resume.height <= 48);
+  assert.equal(restart.width, restart.height);
+  assert.equal(await playback.last().getAttribute('aria-label'), 'Start over');
+  assert.equal(await playback.last().innerText(), '');
   assert.match(await playback.first().innerText(), /0:40/);
   assert.match(await sheet.locator('.detail-title').innerText(), /1:00 remaining/);
   assert.ok(await playback.evaluateAll(buttons => buttons.every(button => {
@@ -3920,7 +3923,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.ok(await quickActions.count());
   assert.ok(await quickActions.evaluateAll(buttons => buttons.every(button => {
     const box = button.getBoundingClientRect();
-    return button.title && button.getAttribute('aria-label') && button.offsetWidth >= 44 && button.offsetHeight >= 44 &&
+    return button.title && button.getAttribute('aria-label') && !button.innerText.trim() && button.offsetWidth >= 44 && button.offsetHeight >= 44 &&
       box.left >= 0 && box.right <= innerWidth;
   })));
   for (const width of [640, 780, 899]) {

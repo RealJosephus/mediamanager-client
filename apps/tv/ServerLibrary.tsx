@@ -26,7 +26,7 @@ import { FlashList } from '@shopify/flash-list';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { preferredTracks } from '@mediamanager/i18n';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
-import { accessibleMediaSlots, type ConnectionSlot } from '@mediamanager/host-core';
+import { accessibleMediaSlots, isPersonalMediaSlot, type ConnectionSlot } from '@mediamanager/host-core';
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
@@ -873,9 +873,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const shared = { ...navigation, context: displayFor(item), name: [slot?.serverName, slot?.username].filter(Boolean).join(' · '),
       alternatives: choices?.playableSources };
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
+    const add = item.slotId && lists.available(item.slotId) ? () => lists.add(item.slotId!, [item.id], item.title) : undefined;
     return withMusic(<>
       {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie} trackPreferences={localePrefs.values}
-        add={movie.slotId && lists.available(movie.slotId) ? () => lists.add(movie.slotId!, [movie.id], movie.title) : undefined}
+        add={add}
         history={hasWatchHistory(movie, slots, destinations)} play={(at, tracks) => begin(movie, at, tracks)}
         favorite={() => void run(() => hub.setFavorite(movie, !movie.favorite), detail => { changed.current = true; setMovie(detail); })}
         played={() => void run(async () => {
@@ -889,6 +890,19 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         changeVersion={id => void run(() => hub.details(movie.id, id, movie.slotId), setMovie)}
         showSpoiler={() => void run(() => hub.details(movie.id, movie.versionId, movie.slotId, true), setMovie)} />
         : series && <TVVideoDetail {...shared} key={JSON.stringify([series.detail.slotId, series.detail.id, series.seasonId])}
+          actions={slot && isPersonalMediaSlot(slot) ? {
+            add,
+            favorite: () => void run(async () => {
+              await hub.setCardFavorite(slot.slotId, { id: item.id, kind: 'series' }, !item.favorite);
+              return { ...series.detail, favorite: !item.favorite };
+            }, detail => { changed.current = true; setSeries({ ...series, detail }); }),
+            played: () => void run(async () => {
+              await hub.setPlayed(slot.slotId, item.id, !item.played);
+              const detail = await hub.seriesSeasons(item.id, slot.slotId);
+              const episodes = await hub.seasonEpisodes(item.id, series.seasonId, slot.slotId);
+              return { ...series, detail, episodes };
+            }, value => { changed.current = true; setSeries(value); }),
+          } : undefined}
           show={series} selected={lastEpisode} season={id => {
             if (id !== series.seasonId) void run(() => hub.seasonEpisodes(series.detail.id, id, series.detail.slotId), episodes => {
               setSeries({ ...series, episodes, seasonId: id }); selectEpisode(undefined);

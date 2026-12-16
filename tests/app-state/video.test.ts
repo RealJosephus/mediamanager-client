@@ -5,7 +5,18 @@ import { describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, f
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTitles } from '../../packages/app-state/src/video.ts';
-import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, workTerms } from '../../packages/app-state/src/video.ts';
+import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
+
+test('detail actions keep the same order and toggle state across media and playback surfaces', () => {
+  const item = { id: 'x', slotId: 's', title: 'Title', overview: '', seasons: [], played: false, favorite: true };
+  const handlers = { add() {}, played() {}, favorite() {} };
+  assert.deepEqual(videoActions(item, handlers).map(a => [a.key, a.icon, a.pressed]), [
+    ['add', 'queue-add', undefined], ['favorite', 'heart-filled', true], ['played', 'check', false],
+  ]);
+  assert.deepEqual(videoActions(item, handlers, true).map(a => a.key), ['favorite']);
+  assert.deepEqual(videoActions({ ...item, missing: true }, handlers), []);
+  assert.deepEqual(videoActions({ ...item, slotId: undefined }, handlers), []);
+});
 
 test('work links keep provider identity, language and domain for both discovery and library details', () => {
   const provider = { slotId: 'discover', itemId: '7', pluginId: 'source-tmdb', serverName: 'Catalog', playable: false };

@@ -8,7 +8,9 @@ import './library-heading.css';
 export function IconButton({ icon, label, size = 20, className = '', ...props }: {
   icon: IconName; label: string; size?: number;
 } & Omit<ComponentProps<'button'>, 'children'>) {
-  return <button type="button" className={'mm-icon-button ' + className} aria-label={label} title={label} {...props}>
+  const blocked = props['aria-disabled'] === true || props['aria-disabled'] === 'true';
+  return <button type="button" className={'mm-icon-button ' + className} aria-label={label} title={label} {...props}
+    onClick={blocked ? event => { event.preventDefault(); event.stopPropagation(); } : props.onClick}>
     <Icon name={icon} size={size} />
   </button>;
 }

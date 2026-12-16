@@ -86,8 +86,9 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ["tabular-nums"] },
 });
 
-export function Action({ ref, icon, iconOnly, label, accessibilityLabel, description, option, rail, press, onFocus, onBlur, onLayout, nextFocusUp, nextFocusDown, preferred = false, focusable = true, overlay = false, selected, primary = !!selected, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false }: {
+export function Action({ ref, icon, iconOnly, label, accessibilityLabel, description, option, rail, press, onFocus, onBlur, onLayout, nextFocusUp, nextFocusDown, preferred = false, focusable = true, overlay = false, selected, primary = !!selected, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false, pending = false }: {
   iconOnly?: boolean;
+  pending?: boolean;
   selected?: boolean;
   ref?: Ref<PressableInstance>; icon?: ActionIcon; label: string; accessibilityLabel?: string; description?: string; option?: boolean; rail?: boolean; press: () => void; preferred?: boolean; overlay?: boolean; checked?: boolean;
   tabularNums?: boolean; onFocus?: () => void; onBlur?: () => void; primary?: boolean; nextFocusUp?: number; nextFocusDown?: number;
@@ -98,8 +99,8 @@ export function Action({ ref, icon, iconOnly, label, accessibilityLabel, descrip
   const glyph = checked && !toggle && !iconOnly ? "check" : icon;
   const ink = light ? (primary ? colors.primary : colors.light.ink) : primary ? colors.onPrimary : overlay ? colors.dark.inkOsd : colors.dark.ink;
   return <Pressable ref={ref} accessibilityRole={selected !== undefined ? 'tab' : toggle ? "switch" : checked === undefined ? "button" : multiple ? "checkbox" : "radio"} accessibilityLabel={accessibilityLabel ?? label} accessibilityHint={description}
-    focusable={active && focusable && !disabled} disabled={!active || disabled} accessibilityState={{ checked, selected, disabled }} hasTVPreferredFocus={active && preferred && !disabled}
-    nextFocusUp={nextFocusUp} nextFocusDown={nextFocusDown} onLayout={onLayout} onFocus={active ? onFocus : undefined} onBlur={onBlur} onPress={active ? press : undefined}
+    focusable={active && focusable && !disabled} disabled={!active || disabled} accessibilityState={{ checked, selected, disabled: disabled || pending, busy: pending }} hasTVPreferredFocus={active && preferred && !disabled}
+    nextFocusUp={nextFocusUp} nextFocusDown={nextFocusDown} onLayout={onLayout} onFocus={active ? onFocus : undefined} onBlur={onBlur} onPress={active && !pending ? press : undefined}
     style={iconOnly ? styles.iconBox : rail ? focusBounds : undefined}>
     {({ focused }) => <View style={[styles.button, selected !== undefined && styles.tab, iconOnly && styles.iconBox, iconOnly && styles.iconFace,
       iconOnly && overlay && styles.overlayFace, light && styles.light, primary && (light ? styles.lightPrimary : styles.primary),

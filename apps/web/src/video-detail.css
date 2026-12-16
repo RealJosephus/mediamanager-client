@@ -329,14 +329,10 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .technical-badges span { font-size: 11px; font-weight: 600; color: var(--mm-ink); border-radius: 4px; }
 .detail-controls { margin-block-end: var(--mm-space-md); }
 .detail-controls:not(:has(button, .edition-label, .choice-menu, .detail-playing)) { display: none; }
-.detail-quick, .detail-icons {
+.detail-icons {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: inherit; gap: inherit; max-width: 100%;
 }
-.detail-quick:not(:has(button)), .detail-icons:empty { display: none; }
-.detail-quick > button.secondary {
-  --face-edge: var(--icon-edge);
-  min-height: var(--tap-target);
-}
+.detail-icons:empty { display: none; }
 .detail-sheet .secondary.detail-action {
   --face-edge: var(--icon-edge);
   display: grid;
@@ -372,15 +368,13 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .detail-options small, .detail-episode small, .extra-row small { color: var(--mm-ink-secondary); }
 .detail-start { max-width: 100%; align-items: stretch; }
 .detail-start .primary svg { width: 18px; height: 18px; flex: none; }
-.detail-start > button { --face-edge: 0px; min-height: var(--tap-target); }
+.detail-sheet .detail-start > button:is(.primary, .secondary) { --face-edge: 0px; min-height: var(--tap-target); }
 .detail-start > .start.primary { font-size: 15px; padding-inline: 20px; }
 .detail-start > p { flex-basis: 100%; }
 .detail-controls:has(> .detail-start) { container: playback-actions / inline-size; }
 @container playback-actions (max-width: 430px) {
   .detail-start { flex-basis: 100%; }
-  .detail-start > button { flex: 1 1 0; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
-  .detail-start > .primary { flex-grow: 1.3; }
-  .detail-start > .start.primary { padding-inline: var(--mm-space-sm); }
+  .detail-start > .start.primary { flex: 1 1 0; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
 }
 .detail-controls > .detail-playing { flex-basis: 100%; min-width: 0; }
 .detail-controls:has(.detail-playing) { justify-content: flex-start; margin-block-end: 0; row-gap: var(--mm-space-md); }
@@ -771,7 +765,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .detail-sheet .library-detail-actions { gap: 6px; }
   .detail-controls { justify-content: center; gap: var(--mm-space-xs) var(--mm-space-sm); }
   .detail-start { flex-basis: 100%; }
-  .detail-start > button { flex: 1; }
+  .detail-start > .start.primary { flex: 1; }
   .detail-synopsis { font-size: 14px; }
   .detail-episode { align-items: stretch; flex-direction: column; }
   .episode-body { font-size: 14px; }

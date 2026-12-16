@@ -19,6 +19,7 @@ import { MediaImage, type MediaImageVariant } from './media-image';
 import { Modal, useModal } from './modal';
 import { useDevicePreferences } from './device-preferences';
 import { Icon } from './icon';
+import { IconButton } from './library-heading';
 import './video-detail.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -1087,8 +1088,8 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
         <Icon name="play" /><span>{movie.position > 0
           ? t('library:resumeDevice', { time: formatPlaybackTime(movie.position) }) : t('player:start')}</span>
       </button>
-      {movie.position > 0 && <button className="secondary" disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(0)}>
-        {t('library:startOver')}</button>}
+      {movie.position > 0 && <IconButton className="secondary detail-action" icon="reload" label={t('library:startOver')}
+        disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(0)} />}
       {busy && <p role="status">{t('library:loading')}</p>}
     </div>, source)}
     {problem && <Modal alert title={t(problem.stage === 'parts' ? 'library:partsUnavailable' :

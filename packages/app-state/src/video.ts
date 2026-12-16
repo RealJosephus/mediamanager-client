@@ -315,6 +315,22 @@ export function resumeAt(movie: LibraryMovie, settings?: SourceDisplaySettings) 
 }
 
 export type VideoItem = LibraryMovie | LibrarySeries | DiscoveryVideo;
+
+export type VideoActions = { add?(): void; favorite(): void; played(): void };
+
+/** The same action order, availability and toggle states for series, movies and episodes. */
+export function videoActions(item: LibraryMovie | LibrarySeries, actions: VideoActions, playing = false) {
+  const result: { key: keyof VideoActions; icon: import('@mediamanager/design-tokens').IconName;
+    label: string; pressed?: boolean; press(): void }[] = [];
+  if (!item.slotId || item.missing) return result;
+  if (actions.add && !playing) result.push({ key: 'add', icon: 'queue-add', label: message('catalog:addToPlaylist'), press: actions.add });
+  if (item.favorite !== undefined) result.push({ key: 'favorite', icon: item.favorite ? 'heart-filled' : 'heart',
+    label: message(item.favorite ? 'library:unfavorite' : 'library:favorite'), pressed: item.favorite, press: actions.favorite });
+  if (!playing && ('type' in item || item.played !== undefined)) result.push({ key: 'played', icon: 'check',
+    label: message(item.played ? 'home:markUnplayed' : 'home:markPlayed'), pressed: !!item.played, press: actions.played });
+  return result;
+}
+
 type WorkTerm = import('@mediamanager/plugin-sdk').SourceVideoTerm & { kind: 'genre' | 'studio' };
 type ExtraSnapshot = import('@mediamanager/plugin-sdk').SourceVideoExtraPage & { key: string; failed?: boolean; busy?: boolean };
 export type WorkSelection = ({ person: NonNullable<VideoItem['people']>[number]; term?: never } | { term: WorkTerm; person?: never }) & {

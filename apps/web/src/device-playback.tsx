@@ -5,7 +5,7 @@ import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanage
 import type { Preselection } from '@mediamanager/app-state/video';
 import type { openLibrarySource } from './library-source';
 import { skipSeconds } from '@mediamanager/host-core/player-osd';
-import { Icon } from './icon';
+import { IconButton } from './library-heading';
 import { Modal } from './modal';
 import './device-playback.css';
 
@@ -17,10 +17,8 @@ type Props = {
 export function DevicePlayback(props: Props) {
   const [opened, open] = useState(false);
   return <>
-    <button className="secondary detail-action" type="button" disabled={props.disabled} aria-haspopup="dialog"
-      title={localText('library:cast')} aria-label={localText('library:cast')} onClick={() => open(true)}>
-      <Icon name="tv" size={20} />
-    </button>
+    <IconButton className="secondary detail-action" icon="tv" disabled={props.disabled} aria-haspopup="dialog"
+      label={localText('library:cast')} onClick={() => open(true)} />
     {opened && <Modal navigation={{ icon: 'close' }} dismissOnBackdrop title={localText('library:cast')} onCancel={() => open(false)} className="playback-devices">
       <DevicePanel {...props} />
     </Modal>}

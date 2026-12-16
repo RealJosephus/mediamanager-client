@@ -7,7 +7,7 @@ import { FlashList } from '@shopify/flash-list';
 import { diagnosticValue, formatMeasurement, formatNumber, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
-  useCredits, useWatchHistory, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
+  useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { Action, NavigationAction, PanelHeading, focusBounds } from './Action';
@@ -32,13 +32,14 @@ type Common = {
   sourceName: import('@mediamanager/app-state/accounts').SourceName;
   formatLocale?: string; hourCycle?: 'auto' | 'h23' | 'h12';
 };
-type MovieProps = {
+type MovieProps = VideoActions & {
   trackPreferences: TrackPreferences;
-  movie: LibraryMovie; history: boolean; add?(): void; watchTogether?(): void; groupMember?: boolean; groupBusy?: boolean; favorite(): void;
-  play(position: number, options: Preselection): void; changeVersion(id: string): void; played(): void;
+  movie: LibraryMovie; history: boolean; watchTogether?(): void; groupMember?: boolean; groupBusy?: boolean;
+  play(position: number, options: Preselection): void; changeVersion(id: string): void;
   showSpoiler(): void; next?(): void;
 };
 type ShowProps = {
+  actions?: VideoActions;
   show: EpisodeContext; season(id: string): void; episode(id: string): void; selected?: string;
 };
 
@@ -258,6 +259,11 @@ function Sources({ item, props }: { item: Item; props: Common }) {
     }} />;
 }
 
+function DetailActions({ item, actions, busy }: { item: Item; actions: VideoActions; busy: boolean }) {
+  return videoActions(item, actions).map(action => <Action key={action.key} iconOnly icon={action.icon} pending={busy}
+    label={action.label} multiple checked={action.pressed} primary={action.pressed} press={action.press} />);
+}
+
 function Controls({ props, inline }: { props: Common & MovieProps; inline: boolean }) {
   const { movie, busy, formatLocale } = props, t = useMessages();
   const version = editionFor(movie), info = [version?.container?.toUpperCase(), version?.videoCodec?.toUpperCase(),
@@ -292,11 +298,7 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
         {props.next && <Action iconOnly icon="next" label={t('library:nextEpisode')} press={props.next} disabled={busy} />}
         {props.watchTogether && <Action iconOnly icon="people" label={props.groupMember ? t('library:groupAdd', { name: props.movie.title })
           : t('library:syncPlay')} disabled={busy || props.groupBusy} press={props.watchTogether} />}
-        {props.add && <Action iconOnly icon="queue-add" disabled={busy} label={t('catalog:addToPlaylist')} press={props.add} />}
-        {movie.favorite !== undefined && <Action iconOnly icon={movie.favorite ? 'heart-filled' : 'heart'} multiple checked={movie.favorite}
-          primary={movie.favorite} disabled={busy} label={t(movie.favorite ? 'library:unfavorite' : 'library:favorite')} press={props.favorite} />}
-        <Action iconOnly icon="check" multiple checked={!!movie.played} primary={!!movie.played} disabled={busy}
-          label={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} press={props.played} />
+        <DetailActions item={movie} actions={props} busy={busy} />
       </>}
       {movie.spoilerHidden && <Action label={t('library:showSpoiler')} disabled={busy} press={props.showSpoiler} />}
       {movie.missing && <Text className="text-secondary text-xl">{t('library:missing')}</Text>}
@@ -434,7 +436,8 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps | Discover
     <Terms item={item} select={selectWork} />
     {'seasons' in props && <DiscoverySeasons seasons={props.seasons} busy={busy} />}
     {show && <>
-      <View className="flex-row items-center gap-5">
+      <View className="flex-row flex-wrap items-center gap-4">
+        {show.actions && <DetailActions item={show.show.detail} actions={show.actions} busy={busy} />}
         <Sources item={show.show.detail} props={show} />
         {show.show.detail.display !== 'episodes' && show.show.detail.seasons.length > 1 && <TVChoices
           label={t('library:season')} selected={[show.show.seasonId ?? '']} disabled={busy}

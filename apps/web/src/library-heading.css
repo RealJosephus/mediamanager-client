@@ -2,7 +2,8 @@
   display: inline-grid; place-items: center; flex: none; width: var(--tap-target); height: var(--tap-target);
   color: var(--mm-ink-secondary); border-radius: var(--control-radius); padding: 0;
 }
-.mm-icon-button:is(:hover, :focus-visible, :active):enabled { background-color: var(--mm-surface-3); color: var(--mm-ink); }
+.mm-icon-button:is(:hover, :focus-visible, :active):enabled:not([aria-disabled=true]) { background-color: var(--mm-surface-3); color: var(--mm-ink); }
+.mm-icon-button[aria-disabled=true] { opacity: .5; cursor: default; }
 .server-library.library-page { margin: 0 auto; max-width: 1040px; min-width: 0; padding-block-end: var(--section-gap); }
 .library-page-head {
   display: flex; align-items: center; min-height: var(--mm-bar-top, 48px); gap: var(--mm-space-sm);
