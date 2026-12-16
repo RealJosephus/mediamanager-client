@@ -49,6 +49,8 @@
   "failed": "Could not load danmaku from this source.",
   "rendererError": "The comment overlay could not be displayed.",
   "foregroundMask": "Keep comments off people",
+  "unmaskControls": "Suspend masking while controls are visible",
+  "unmaskFixed": "Exclude fixed comments from masking",
   "maskProvider": "Foreground mask plugin",
   "applyMask": "Apply mask settings",
   "maskUnavailable": "Foreground masking is unavailable for this video. Comments are still visible.",

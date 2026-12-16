@@ -49,6 +49,8 @@
   "failed": "この配信元からコメントを読み込めません。",
   "rendererError": "コメントを重ねて表示できませんでした。",
   "foregroundMask": "人物にコメントを重ねない",
+  "unmaskControls": "再生コントロールの表示中はマスクを一時停止",
+  "unmaskFixed": "固定コメントをマスクしない",
   "maskProvider": "前景マスクプラグイン",
   "applyMask": "マスク設定を適用",
   "maskUnavailable": "この動画では前景マスクを利用できません。コメントは引き続き表示されます。",

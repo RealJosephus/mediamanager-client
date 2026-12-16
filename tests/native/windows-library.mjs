@@ -270,9 +270,19 @@ async function launch(localFile) {
       const pixels = node.getContext('2d').getImageData(0, 0, node.width, node.height).data;
       return pixels.some((red, i) => i % 4 === 0 && red > 170 && pixels[i + 1] < 60 && pixels[i + 2] < 60);
     }), 'Paused with controls visible, the unmasked comment is drawn on the canvas');
+    const controls = panel.getByRole('switch', { name: 'Suspend masking while controls are visible' });
+    const fixed = panel.getByRole('switch', { name: 'Exclude fixed comments from masking' });
+    assert.equal(await controls.getAttribute('aria-checked'), 'true');
+    assert.equal(await fixed.getAttribute('aria-checked'), 'true');
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('set_paused', { paused: false }));
+    await sleep(350);
+    assert.ok(await canvas.isVisible(), 'The playing OSD also bypasses masking');
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('set_paused', { paused: true }));
+    await Promise.all([accepted('scene', message => !message.cues.length), controls.click()]);
+    assert.ok(await canvas.isVisible(), 'The fixed comment remains exempt');
     await Promise.all([
       accepted('scene', message => message.cues.some(cue => cue.text === 'Native comment' && cue.color === 0xff0000)),
-      page.evaluate(() => window.__TAURI_INTERNALS__.invoke('set_paused', { paused: false })),
+      fixed.click(),
     ]);
     await canvas.waitFor({ state: 'detached' });
     await Promise.all([accepted('clear'), mask.click()]);

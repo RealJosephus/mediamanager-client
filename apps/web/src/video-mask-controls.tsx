@@ -1,5 +1,5 @@
 import { pluginLabel } from '@mediamanager/i18n';
-import type { CommentLayout } from '@mediamanager/app-state/danmaku';
+import { commentDefaults, type DanmakuSettings } from '@mediamanager/app-state/danmaku';
 import { i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
@@ -14,11 +14,13 @@ import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { MaskFrameSource, MaskPlan } from './video-mask-plan';
 
-export function DanmakuLayer({ stage, comments, readClock, layout, offset, onError, source, worker, scope }: {
-  stage: HTMLElement; comments: readonly DanmakuComment[]; readClock(): CommentClock; offset: number; layout: CommentLayout; onError(): void;
+export function DanmakuLayer({ stage, comments, readClock, settings, busy, onChange, onError, source, worker, scope }: {
+  stage: HTMLElement; comments: readonly DanmakuComment[]; readClock(): CommentClock; onError(): void;
+  settings: DanmakuSettings; busy: boolean; onChange(next: DanmakuSettings): void;
   source?: MaskFrameSource; worker: ReturnType<typeof openPluginWorker>; scope: string;
 }) {
   const t = useMessages();
+  const { offset, layout = commentDefaults } = settings;
   const [gpu, setGpu] = useState<boolean>(), [plugins, setPlugins] = useState<RegisteredPluginStatus[]>([]);
   const [id, setId] = useState(''), [requested, setRequested] = useState(false);
   const [fields, setFields] = useState<PluginFieldValues>({}), [applied, setApplied] = useState<PluginFieldValues>();
@@ -66,6 +68,12 @@ export function DanmakuLayer({ stage, comments, readClock, layout, offset, onErr
         setFailed(false); setPlan(null); setRequested(value);
       }} />
       {requested && <form onSubmit={event => { event.preventDefault(); if (!schemaInputError(selected.manifest.uiSchema, fields)) setApplied(fields); }}>
+        <div className="danmaku-mask-options">
+          <SettingSwitch label={t('danmaku:unmaskControls')} checked={settings.unmaskControls !== false} disabled={busy}
+            onChange={unmaskControls => onChange({ ...settings, unmaskControls })} />
+          <SettingSwitch label={t('danmaku:unmaskFixed')} checked={settings.unmaskFixed !== false} disabled={busy}
+            onChange={unmaskFixed => onChange({ ...settings, unmaskFixed })} />
+        </div>
         {plugins.length > 1 && <ChoiceMenu label={t('danmaku:maskProvider')} value={id}
           choices={plugins.map(p => ({ value: p.id, label: pluginLabel(p.manifest) }))}
           onChange={value => { const next = plugins.find(p => p.id === value); if (next) choose(next); }} />}

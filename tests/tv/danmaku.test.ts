@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { commentLanes, commentWindow, laneCount, lineMetrics, placeComments, windowSeconds } from '../../apps/tv/danmaku-timeline.ts';
-import { commentDefaults, commentWrites, InvalidRule, InvalidRuleFile, previewRules, readSettings, restoreComments, ruleFile,
+import { commentDefaults, commentMaskMode, commentWrites, InvalidRule, InvalidRuleFile, previewRules, readSettings, restoreComments, ruleFile,
   stepOffset, validOffset } from '../../packages/app-state/src/danmaku.ts';
 import { danmakuFont, layoutDanmaku, visibleDanmaku } from '../../apps/web/src/danmaku-layout.ts';
 import { commentPort } from '../../apps/tv/danmaku-port.ts';
@@ -61,6 +61,18 @@ test('screen settings change actual lanes, type size and scrolling time on both 
   assert.ok(web.placed.length > 0 && web.placed.every(c => c.y + web.lineHeight <= 180));
   assert.equal(visibleDanmaku(web, 6)[0]!.x, 600);
   assert.equal(visibleDanmaku(layoutDanmaku(comments, 1200, 720, () => 120, full), 6).length, 0);
+});
+
+test('mask exceptions default on, persist independently and stay out of filter files', () => {
+  const legacy = restoreComments('{"rules":[],"offset":0}');
+  assert.equal(commentMaskMode(legacy, true), 'off');
+  assert.equal(commentMaskMode(legacy, false), 'scroll');
+  for (const unmaskControls of [true, false]) for (const unmaskFixed of [true, false]) {
+    const saved = restoreComments(JSON.stringify({ ...legacy, unmaskControls, unmaskFixed }));
+    assert.equal(commentMaskMode(saved, true), unmaskControls ? 'off' : unmaskFixed ? 'scroll' : 'all');
+    assert.equal(commentMaskMode(saved, false), unmaskFixed ? 'scroll' : 'all');
+    assert.deepEqual(JSON.parse(ruleFile(saved)), legacy);
+  }
 });
 
 test('rule previews preserve local typography and identify invalid rows without applying a partial import', () => {

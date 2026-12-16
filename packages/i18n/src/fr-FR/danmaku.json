@@ -49,6 +49,8 @@
   "failed": "Impossible de charger les commentaires de cette source.",
   "rendererError": "Impossible de superposer les commentaires.",
   "foregroundMask": "Ne pas masquer les personnes",
+  "unmaskControls": "Suspendre le masquage quand les commandes sont visibles",
+  "unmaskFixed": "Ne pas masquer les commentaires fixes",
   "maskProvider": "Extension de masque de premier plan",
   "applyMask": "Appliquer les paramètres du masque",
   "maskUnavailable": "Le masque de premier plan est indisponible pour cette vidéo. Les commentaires restent visibles.",

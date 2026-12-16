@@ -1,6 +1,6 @@
 import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
-import { danmakuFont, commentTimeline, type CommentFrame, type PlacedComment } from './danmaku-layout.ts';
+import { danmakuFont, commentTimeline, isFixedComment, type CommentClock, type CommentFrame, type PlacedComment } from './danmaku-layout.ts';
 import { supportsMaskGpu } from './mask-gl';
 import { createMaskCompositor } from './video-mask-compositor';
 import type { MaskOverlayUpdate, MaskRect } from './video-mask-plan';
@@ -10,7 +10,7 @@ type Brush = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 export type RenderUpdate =
   | { type: 'size'; width: number; height: number; scale: number }
   | { type: 'comments'; comments: readonly DanmakuComment[]; appearance?: CommentLayout }
-  | ({ type: 'time'; mediaTime: number; bypassMask?: boolean } & CommentFrame)
+  | ({ type: 'time'; mediaTime: number; maskMode?: CommentClock['maskMode'] } & CommentFrame)
   | MaskOverlayUpdate;
 
 export function paint(brush: Brush, cue: PlacedComment, x: number, y: number, font: number) {
@@ -58,8 +58,10 @@ function textCompositor(gl: WebGL2RenderingContext, raster: Surface, brush: Brus
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   const textures = new Map<PlacedComment, WebGLTexture>();
   return {
-    render(active: ReturnType<ReturnType<typeof commentTimeline>['visible']>, width: number, height: number, scale: number, font: number, lineHeight: number) {
+    render(active: ReturnType<ReturnType<typeof commentTimeline>['visible']>, width: number, height: number, scale: number,
+      font: number, lineHeight: number, maskMode: CommentClock['maskMode'], applyMask?: () => void) {
       gl.useProgram(program);
+      gl.activeTexture(gl.TEXTURE0);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
       gl.uniform2f(viewport, width, height);
@@ -68,7 +70,7 @@ function textCompositor(gl: WebGL2RenderingContext, raster: Surface, brush: Brus
       for (const [cue, texture] of textures) {
         if (!keep.has(cue)) { gl.deleteTexture(texture); textures.delete(cue); }
       }
-      for (const { cue, x } of active) {
+      const draw = ({ cue, x }: typeof active[number]) => {
         let texture = textures.get(cue);
         if (!texture) {
           raster.width = Math.max(1, Math.ceil(cue.width * scale));
@@ -85,6 +87,17 @@ function textCompositor(gl: WebGL2RenderingContext, raster: Surface, brush: Brus
         } else gl.bindTexture(gl.TEXTURE_2D, texture);
         gl.uniform4f(rect, x, cue.y, cue.width, lineHeight);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      };
+      // Both passes share the same lanes and glyph cache. Only the order of compositing changes.
+      if (applyMask && maskMode === 'scroll') {
+        for (const row of active) if (!isFixedComment(row.cue.comment)) draw(row);
+        applyMask();
+        gl.useProgram(program);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        for (const row of active) if (isFixedComment(row.cue.comment)) draw(row);
+      } else {
+        for (const row of active) draw(row);
+        applyMask?.();
       }
     },
     close() {
@@ -140,8 +153,9 @@ export function createDanmakuRenderer(surface: Surface, preferGpu: boolean) {
       if (!active.length && !hasVisibleText) return;
       hasVisibleText = active.length > 0;
       if (gpu) {
-        gpu.render(active, width, height, scale, danmakuFont(height, appearance), layout.lineHeight);
-        if (active.length && maskRect && !frame.bypassMask) mask?.render(maskRect, width, height, mediaTime);
+        const rect = maskRect;
+        gpu.render(active, width, height, scale, danmakuFont(height, appearance), layout.lineHeight, frame.maskMode,
+          active.length && mask && rect && frame.maskMode !== 'off' ? () => mask?.render(rect, width, height, mediaTime) : undefined);
       } else if (canvas) {
         canvas.setTransform(scale, 0, 0, scale, 0, 0);
         canvas.clearRect(0, 0, width, height);

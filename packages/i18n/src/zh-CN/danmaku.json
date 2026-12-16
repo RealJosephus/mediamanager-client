@@ -49,6 +49,8 @@
   "failed": "无法从此来源加载弹幕。",
   "rendererError": "无法显示弹幕层。",
   "foregroundMask": "弹幕避开人物",
+  "unmaskControls": "显示播放控件时暂停防挡",
+  "unmaskFixed": "非滚动弹幕不参与防挡",
   "maskProvider": "前景遮罩插件",
   "applyMask": "应用遮罩设置",
   "maskUnavailable": "此视频无法使用前景遮罩。弹幕仍会显示。",

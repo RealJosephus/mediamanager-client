@@ -95,7 +95,7 @@ export function DanmakuFilters({ settings, busy, onChange }: {
         <p role="status">{t('danmaku:preview', { count: preview.rules.length, offset: preview.offset })}</p>
         <button type="button" className="secondary" onClick={() => setPreview(undefined)}>{t('common:cancel')}</button>
         <button type="button" className="primary" onClick={() => {
-          if (apply({ ...preview, layout: settings.layout })) { setOffsetDraft(undefined); setPreview(undefined); }
+          if (apply({ ...settings, rules: preview.rules, offset: preview.offset })) { setOffsetDraft(undefined); setPreview(undefined); }
         }}>{t('danmaku:applyImport')}</button>
       </section>}
       {importError && <p role="alert">{importError}</p>}

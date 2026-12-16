@@ -49,6 +49,8 @@
   "failed": "無法從此來源載入彈幕。",
   "rendererError": "無法顯示彈幕層。",
   "foregroundMask": "彈幕避開人物",
+  "unmaskControls": "顯示播放控制項時暫停防擋",
+  "unmaskFixed": "非捲動彈幕不參與防擋",
   "maskProvider": "前景遮罩外掛",
   "applyMask": "應用遮罩設定",
   "maskUnavailable": "此影片無法使用前景遮罩。彈幕仍會顯示。",

@@ -32,7 +32,7 @@ function glyphs(screenshot, mirrored = false) {
 }
 
 async function checkTemporalBlend(page, url) {
-  const [unmasked, start, middle, end, cleared, edge, late, interrupted, resumed] = await page.evaluate(async url => {
+  const [unmasked, start, middle, end, cleared, edge, late, interrupted, resumed, mixed, exempt, masked] = await page.evaluate(async url => {
     const canvas = document.createElement('canvas');
     canvas.width = 96; canvas.height = 48;
     document.body.append(canvas);
@@ -42,9 +42,9 @@ async function checkTemporalBlend(page, url) {
       renderer.onmessage = ({ data }) => resolve(data);
       renderer.onerror = event => reject(new Error(event.message));
     });
-    async function opacity(mediaTime) {
+    async function opacity(mediaTime, maskMode) {
       const drawn = next();
-      renderer.postMessage({ type: 'time', time: 1, motion: 1, rate: 1, epoch: 0, mediaTime });
+      renderer.postMessage({ type: 'time', time: 1, motion: 1, rate: 1, epoch: 0, mediaTime, maskMode });
       if (await drawn !== 'drawn') throw new Error('Overlay draw failed');
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       readback.clearRect(0, 0, 96, 48);
@@ -76,10 +76,19 @@ async function checkTemporalBlend(page, url) {
       const late = await opacity(3.25);
       push('black', 3.24);
       const interrupted = await opacity(3.25), resumed = await opacity(3.3);
-      return [original, start, middle, end, cleared, edge, late, interrupted, resumed];
+      renderer.postMessage({ type: 'mask-clear' });
+      renderer.postMessage({ type: 'comments', comments: [
+        { timeSeconds: 0, text: '████', mode: 'bottom' },
+        { timeSeconds: 0, text: '████', mode: 'scroll', color: '#ff00ff' },
+      ] });
+      push('red', 3.3);
+      return [original, start, middle, end, cleared, edge, late, interrupted, resumed,
+        await opacity(3.3, 'off'), await opacity(3.3, 'scroll'), await opacity(3.3, 'all')];
     } finally { renderer.terminate(); canvas.remove(); }
   }, url);
   assert.ok(unmasked > 0);
+  assert.ok(mixed > exempt && Math.abs(exempt / unmasked - 1) < 0.02);
+  assert.equal(masked, 0);
   assert.equal(start, unmasked);
   assert.ok(Math.abs(middle / unmasked - 0.5) < 0.015);
   assert.equal(end, 0);
@@ -164,6 +173,12 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   const count = page.workers().length;
   await openPanel(page, 'comments');
   await toggle.click();
+  const controls = panel.getByRole('switch', { name: 'Suspend masking while controls are visible' });
+  const fixed = panel.getByRole('switch', { name: 'Exclude fixed comments from masking' });
+  assert.equal(await controls.getAttribute('aria-checked'), 'true');
+  assert.equal(await fixed.getAttribute('aria-checked'), 'true');
+  // The silhouette fixture consists entirely of fixed comments.
+  await fixed.click();
   const ranges = [
     ['Desktop samples per second', 8, 12, 1, 10],
     ['Mobile samples per second', 6, 8, 1, 7],
@@ -218,6 +233,7 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   await toggleOsd(false);
   await openPanel(page, 'comments');
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await fixed.getAttribute('aria-checked'), 'false');
   await toggle.click(); await closePanel(page);
   for (let i = 0; i < 30 && page.workers().length > count; i++) await delay(50);
   assert.equal(page.workers().length, count);

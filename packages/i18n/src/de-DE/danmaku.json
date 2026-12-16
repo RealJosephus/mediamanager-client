@@ -49,6 +49,8 @@
   "failed": "Kommentare aus dieser Quelle konnten nicht geladen werden.",
   "rendererError": "Kommentare konnten nicht eingeblendet werden.",
   "foregroundMask": "Personen nicht verdecken",
+  "unmaskControls": "Bei sichtbaren Bedienelementen nicht maskieren",
+  "unmaskFixed": "Stehende Kommentare nicht maskieren",
   "maskProvider": "Plugin für Vordergrundmasken",
   "applyMask": "Maskeneinstellungen anwenden",
   "maskUnavailable": "Keine Vordergrundmaske für dieses Video verfügbar. Kommentare bleiben sichtbar.",

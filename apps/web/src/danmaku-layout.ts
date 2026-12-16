@@ -1,4 +1,4 @@
-import type { CommentLayout } from '@mediamanager/app-state/danmaku';
+import type { CommentLayout, commentMaskMode } from '@mediamanager/app-state/danmaku';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
 
 // Keep ordinary dialogue near the rail and give bursts most of the height.
@@ -65,8 +65,12 @@ function createLanes(width: number, height: number, measure: (text: string) => n
   return { place, rows: lanes, speed, lineHeight, maxAge: Math.max(4, 2 * width / speed) };
 }
 
+export function isFixedComment(comment: DanmakuComment) {
+  return comment.mode === 'top' || comment.mode === 'bottom';
+}
+
 function position(cue: PlacedComment, width: number, speed: number, now: number) {
-  const fixed = cue.comment.mode === 'top' || cue.comment.mode === 'bottom';
+  const fixed = isFixedComment(cue.comment);
   return { cue, x: fixed ? (width - cue.width) / 2 : width - (now - cue.start) * speed };
 }
 
@@ -96,7 +100,7 @@ export function visibleDanmaku(layout: ReturnType<typeof layoutDanmaku>, time: n
 }
 
 export type CommentFrame = { time: number; motion: number; rate: number; epoch: number };
-export type CommentClock = { time: number; rate: number; paused: boolean; bypassMask?: boolean };
+export type CommentClock = { time: number; rate: number; paused: boolean; maskMode?: ReturnType<typeof commentMaskMode> };
 
 // Quantized decoder timestamps schedule arrivals. A separate display clock moves
 // existing comments, even on refreshes between two decoded video/audio frames.

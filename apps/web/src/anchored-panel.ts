@@ -36,7 +36,10 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
         stage.querySelector<HTMLElement>('[data-panel=settings]') ?? trigger : trigger;
     const bounds = stage?.getBoundingClientRect();
     const viewportBottom = y + visibleHeight(window);
-    const belowBoundary = bounds && bounds.height < 250 && bounds.top >= y && viewportBottom - bounds.bottom >= 240;
+    // A taller 4:3 picture still leaves the lower half of a portrait detail sheet free.
+    const inline = stage?.matches('.detail-playing > .stage:not([data-immersive])');
+    const belowBoundary = bounds && bounds.top >= y && viewportBottom - bounds.bottom >= 240
+      && (bounds.height < 250 || inline && viewportBottom - bounds.bottom >= bounds.height);
     const edges = bounds && (belowBoundary || bounds.height >= 250) ? bounds : undefined;
     const bar = controls?.getBoundingClientRect();
     const margin = stage ? 14 : 8;

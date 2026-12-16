@@ -49,6 +49,8 @@
   "failed": "이 소스에서 댓글을 불러오지 못했습니다.",
   "rendererError": "댓글 오버레이를 표시하지 못했습니다.",
   "foregroundMask": "인물을 가리지 않게 표시",
+  "unmaskControls": "재생 컨트롤이 보일 때 마스킹 일시 중지",
+  "unmaskFixed": "고정 댓글은 마스킹에서 제외",
   "maskProvider": "전경 마스크 플러그인",
   "applyMask": "마스크 설정 적용",
   "maskUnavailable": "이 영상에서는 전경 마스크를 사용할 수 없습니다. 댓글은 계속 표시됩니다.",

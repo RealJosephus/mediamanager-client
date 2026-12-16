@@ -11,7 +11,7 @@ function samplingRate(plan: MaskPlan) {
 
 /** At most one captured decoder image or inference is in flight, including across seeks. */
 export function startMaskSampling(plan: MaskPlan, source: BrowserMaskSource, overlay: HTMLElement,
-  readTime: () => number, publish: (update: MaskOverlayUpdate) => void, failed: () => void) {
+  readTime: () => number | undefined, publish: (update: MaskOverlayUpdate) => void, failed: () => void) {
   source.lifetime?.throwIfAborted();
   const worker = new Worker(new URL('./video-mask-worker.ts', import.meta.url), { type: 'module' });
   const lifetime = new AbortController();
@@ -55,7 +55,7 @@ export function startMaskSampling(plan: MaskPlan, source: BrowserMaskSource, ove
     try {
       if (closed || document.hidden || pendingEpoch !== epoch) return;
       const time = readTime(), rect = source.rect(overlay);
-      if (rect && Math.abs(time - pendingPts) <= Math.max(0.5, 3 * period / 1000)) {
+      if (time !== undefined && rect && Math.abs(time - pendingPts) <= Math.max(0.5, 3 * period / 1000)) {
         publish({ type: 'mask', image: data.image, pts: pendingPts, rect,
           temporalAlpha: time === pendingPts ? 0 : plan.temporalAlpha });
       } else publish({ type: 'mask-clear' });
@@ -82,6 +82,13 @@ export function startMaskSampling(plan: MaskPlan, source: BrowserMaskSource, ove
   }
   function tick(now: number) {
     const time = readTime();
+    if (time === undefined) {
+      // Discard the last silhouette once. Keep the model ready for the first frame after the OSD hides.
+      if (Number.isFinite(lastTime)) reset();
+      lastTime = NaN;
+      if (!closed) raf = requestAnimationFrame(tick);
+      return;
+    }
     const elapsed = (now - lastTick) / 1000;
     if (time < lastTime - 0.015 || time > lastTime + Math.max(0.25, elapsed * 3) || (elapsed > 1 && lastTick !== 0)) reset();
     lastTick = now;

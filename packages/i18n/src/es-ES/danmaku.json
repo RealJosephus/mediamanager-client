@@ -49,6 +49,8 @@
   "failed": "No se pudieron cargar los comentarios de esta fuente.",
   "rendererError": "No se pudieron superponer los comentarios.",
   "foregroundMask": "No tapar a las personas",
+  "unmaskControls": "Pausar el enmascarado al mostrar los controles",
+  "unmaskFixed": "No enmascarar los comentarios fijos",
   "maskProvider": "Complemento de máscara de primer plano",
   "applyMask": "Aplicar ajustes de máscara",
   "maskUnavailable": "La máscara de primer plano no está disponible. Los comentarios siguen visibles.",

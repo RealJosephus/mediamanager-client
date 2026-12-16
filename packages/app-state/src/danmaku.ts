@@ -20,7 +20,18 @@ export function layoutLabel(key: LayoutKey, value: number) {
   return key === 'opacity' || key === 'area' ? value + '%' : value + '×';
 }
 
-export interface DanmakuSettings { rules: DanmakuFilterRule[]; offset: number; layout?: CommentLayout }
+export interface DanmakuSettings {
+  rules: DanmakuFilterRule[];
+  offset: number;
+  layout?: CommentLayout;
+  unmaskControls?: boolean;
+  unmaskFixed?: boolean;
+}
+
+export function commentMaskMode(settings: DanmakuSettings, controlsVisible: boolean) {
+  if (controlsVisible && settings.unmaskControls !== false) return 'off';
+  return settings.unmaskFixed === false ? 'all' : 'scroll';
+}
 export const commentPreferenceKey = 'comment-settings';
 export const delayLimit = 600;
 export const validOffset = (offset: number) => Number.isInteger(offset * 10) && Math.abs(offset) <= delayLimit;
@@ -51,6 +62,9 @@ export function readSettings(raw: unknown): DanmakuSettings {
     return { id: String(index), kind: rule.kind, enabled: rule.enabled, pattern };
   });
   const result: DanmakuSettings = { rules, offset: data.offset };
+  for (const key of ['unmaskControls', 'unmaskFixed'] as const) {
+    if (typeof data[key] === 'boolean') result[key] = data[key];
+  }
   if (data.layout !== undefined) {
     const layout = { ...commentDefaults };
     for (const key of layoutKeys) {
@@ -68,7 +82,7 @@ export function restoreComments(saved?: string | null) {
   catch { return initialDanmakuSettings; }
 }
 
-// File transfers exchange rules and timing only. Typography belongs to this screen.
+// File transfers exchange rules and timing only. Appearance and masking stay local.
 export function ruleFile(settings: DanmakuSettings) {
   return JSON.stringify({ rules: settings.rules, offset: settings.offset }, null, 2);
 }

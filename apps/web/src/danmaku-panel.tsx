@@ -1,6 +1,6 @@
 import { pluginLabel } from '@mediamanager/i18n';
 import { usePlayerAction } from './player-panels';
-import { commentDefaults, commentWrites, danmakuError as errorKey } from '@mediamanager/app-state/danmaku';
+import { commentMaskMode, commentWrites, danmakuError as errorKey } from '@mediamanager/app-state/danmaku';
 import { usePlaybackPluginRevision } from './playback-plugin-events';
 import { i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -73,8 +73,8 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
     const { received, advancing } = anchor.current;
     // Native hosts publish samples every 200–250 ms. Never extrapolate past one polling interval.
     const elapsed = sample && advancing && !paused ? Math.min(performance.now() - received, 250) / 1000 : 0;
-    const bypassMask = state.paused && !state.ended && !!stage.current && !stage.current.classList.contains('inactive');
-    return { time: state.time + elapsed * rate, paused, rate, bypassMask };
+    const controlsVisible = !!stage.current && !stage.current.matches('.inactive, [data-controls-locked]');
+    return { time: state.time + elapsed * rate, paused, rate, maskMode: commentMaskMode(settings, controlsVisible) };
   }
 
   async function activate(worker: ReturnType<typeof openPluginWorker>, next: RegisteredPluginStatus) {
@@ -233,7 +233,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
     {!!comments?.length && stage.current && <DanmakuHeatmap stage={stage.current} comments={comments}
       duration={fingerprint.durationSeconds ?? 0} offset={settings.offset} />}
     {!!comments?.length && stage.current && client.current && !rendererFailed &&
-      <DanmakuLayer stage={stage.current} comments={comments} readClock={readClock} offset={settings.offset} layout={settings.layout ?? commentDefaults}
+      <DanmakuLayer stage={stage.current} comments={comments} readClock={readClock} settings={settings} busy={busy} onChange={updateSettings}
         onError={() => setRendererFailed(true)} source={maskSource} worker={client.current} scope={scope} />}
   </>;
 }

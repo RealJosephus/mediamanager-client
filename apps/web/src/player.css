@@ -192,6 +192,8 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .danmaku-overlay { z-index: 0; overflow: hidden; }
 .native-stage:has(.danmaku-overlay) > :is(.native-header, .native-error) { position: relative; z-index: 1; }
 .danmaku-panel { font-size: 13px; color: var(--mm-ink); }
+.danmaku-mask-options { padding-inline-start: 16px; margin-block-end: 8px; }
+.danmaku-mask-options .setting-switch { min-height: 44px; padding-block: 7px; font-size: 14px; line-height: 1.4; }
 .danmaku-panel summary { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; font-size: 15px; }
 .danmaku-panel summary::after { content: ''; margin-inline-start: auto; width: 7px; height: 7px; transform: rotate(45deg);
   border-inline-end: 2px solid currentColor; border-block-end: 2px solid currentColor; margin-inline-end: 6px; }
@@ -205,7 +207,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
   min-height: 44px; margin-block: 4px; background: var(--mm-surface-3); border-radius: var(--mm-radius-md);
 }
 .danmaku-file input { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
-.danmaku-file:has(:focus-visible) { outline: 2px solid currentColor; }
+.danmaku-file:has(:focus-visible) { box-shadow: inset 0 0 0 2px currentColor; }
 .danmaku-file:has(:disabled) { opacity: .5; }
 .danmaku-lookup, .danmaku-lookup .schema-section { display: grid; gap: 12px; }
 .danmaku-lookup { padding-block: 4px; }
@@ -215,7 +217,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .danmaku-actions > button { flex: 1 1 105px; padding-inline: 8px; min-height: 44px; white-space: normal; }
 .danmaku-panel .schema-range > span { display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; }
 .danmaku-panel .schema-range bdi { font-variant-numeric: tabular-nums; }
-.danmaku-panel .schema-range input { margin: 0; padding: 0; min-height: 44px; cursor: pointer; accent-color: var(--mm-ink); }
+.danmaku-panel .schema-range input { margin: 0; padding: 0; border: 0; min-height: 44px; cursor: pointer; accent-color: var(--mm-ink); }
 .danmaku-panel li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; overflow-wrap: anywhere; }
 .danmaku-panel [role=status], .danmaku-panel [role=alert] { padding-block: .5rem; }
 .ass-surface { position: absolute; inset: 0; margin: auto; pointer-events: none; }
@@ -306,7 +308,10 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
   font: inherit; line-height: inherit; text-shadow: inherit; text-align: start;
 }
 .stage:not(.inactive) .osd-title .episode-return { pointer-events: auto; }
-.osd-title .episode-return:is(:hover, :focus-visible) :is(bdi, .hover-title) { color: white; text-decoration: underline; text-underline-offset: .15em; }
+.osd-title .episode-return:focus-visible :is(bdi, .hover-title) { color: white; text-decoration: underline; text-underline-offset: .15em; }
+@media (hover: hover) {
+  .osd-title .episode-return:hover :is(bdi, .hover-title) { color: white; text-decoration: underline; text-underline-offset: .15em; }
+}
 .controls:has(.timeline-scrubber[data-dragging=true]) .osd-title,
 :is(.stage,.native-stage):has(.timeline-scrubber[data-dragging=true]) > .skip-media-segment { visibility: hidden; }
 @media (any-hover: hover) {

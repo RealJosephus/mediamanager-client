@@ -19,7 +19,7 @@ export function DanmakuOverlay({ comments, readClock, layout, offset, onError, m
     let worker: Worker | undefined, renderer: ReturnType<typeof createDanmakuRenderer> | undefined;
     let frame = 0, closed = false, pendingFrames = 0, previousTime = NaN;
     const sample = commentClock();
-    let previousMotion = NaN, previousBypass = false;
+    let previousMotion = NaN, previousMode: CommentClock['maskMode'];
     let previousLayout: CommentLayout | undefined;
     let previousComments: readonly DanmakuComment[] | undefined;
     function canvas() {
@@ -47,11 +47,10 @@ export function DanmakuOverlay({ comments, readClock, layout, offset, onError, m
       // On Safari a worker acknowledgement can arrive just after the next refresh.
       // Allow one queued frame while drawing, then skip stale samples until it catches up.
       // Showing or hiding controls must repaint even on a stationary frame.
-      const bypassMask = !!clock.bypassMask;
-      if (pendingFrames < 2 && (frame.time !== previousTime || frame.motion !== previousMotion || previousBypass !== bypassMask)) {
+      if (pendingFrames < 2 && (frame.time !== previousTime || frame.motion !== previousMotion || previousMode !== clock.maskMode)) {
         if (worker) pendingFrames++;
-        send({ type: 'time', ...frame, mediaTime: clock.time, bypassMask });
-        previousBypass = bypassMask;
+        send({ type: 'time', ...frame, mediaTime: clock.time, maskMode: clock.maskMode });
+        previousMode = clock.maskMode;
         previousTime = frame.time;
         previousMotion = frame.motion;
       }
@@ -107,7 +106,10 @@ export function DanmakuOverlay({ comments, readClock, layout, offset, onError, m
     const worker = gpuWorker.current;
     if (!mask || !source || !worker || !layer.current) return;
     try {
-      return startMaskSampling(mask, source, layer.current, () => latest.current.readClock().time, update => {
+      return startMaskSampling(mask, source, layer.current, () => {
+        const clock = latest.current.readClock();
+        return clock.maskMode === 'off' ? undefined : clock.time;
+      }, update => {
         if (worker === gpuWorker.current) worker.postMessage(update, update.type === 'mask' ? [update.image] : []);
       }, () => latest.current.onMaskError());
     } catch { latest.current.onMaskError(); }
