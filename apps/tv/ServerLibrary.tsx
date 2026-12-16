@@ -1175,7 +1175,7 @@ function ApproveDeviceCode({ approve }: { approve(code: string): Promise<void> }
   }
   return <View className="items-start gap-2">
     {open ? <NavigationAction icon="close" press={() => setOpen(false)} />
-      : <Action label={t('library:approveDeviceSignIn')} press={() => setOpen(true)} />
+      : <Action label={t('library:approveDeviceSignIn')} press={() => setOpen(true)} />}
     {open && <>
       <TextInput className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
         accessibilityLabel={t('library:deviceSignInCode')} placeholder={t('library:deviceSignInCode')}

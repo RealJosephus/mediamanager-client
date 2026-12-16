@@ -65,7 +65,7 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
       <Text accessibilityRole="header" className="flex-1 text-admin-ink text-4xl font-semibold" numberOfLines={1}>
         {pageTitle(-1) ?? t('admin:title')}</Text>
       <Action light={light} label={t('admin:light')} checked={light} toggle press={() => appearance.update(light ? 'dark' : 'light')} />
-      {admin.trail.length > 0 && <Action light={light} label={t('admin:library')} disabled={admin.busy} press={exit.library} />
+      {admin.trail.length > 0 && <Action light={light} label={t('admin:library')} disabled={admin.busy} press={exit.library} />}
     </TVFocusGuideView>
     <Text className="text-admin-secondary text-xl">{slot.serverName}</Text>
     {appearance.failed && <Text accessibilityRole="alert" className="text-admin-ink">{t('common:preferenceError')}</Text>}
