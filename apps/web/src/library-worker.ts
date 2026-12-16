@@ -239,7 +239,7 @@ function shaderCatalog(backend: ShaderBackend, store?: Awaited<ReturnType<typeof
   const current = shaderCatalogs.get(key);
   if (current) return current;
   const catalog = createVideoShaderCatalog(discoverPluginEntries(), backend, backend === 'webgpu' ? detectWebHostCapabilities() : new Set(), {
-    scopedStorage: store && ((plugin, slot) => playbackPluginStorage(store, plugin, slot)), appVersion: version, locale: initialLocale,
+    scopedStorage: store && ((plugin, slot) => playbackPluginStorage(store, plugin, slot)), appVersion: version, locale: systemLocale(),
   });
   shaderCatalogs.set(key, catalog);
   return catalog;
