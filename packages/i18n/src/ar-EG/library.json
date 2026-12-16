@@ -64,6 +64,7 @@
   "cancelAddSource": "إلغاء",
   "allSources": "كل المصادر",
   "activeSource": "المصدر النشط",
+  "reorderSources": "إعادة ترتيب المصادر",
   "moveUp": "نقل لأعلى",
   "moveDown": "نقل لأسفل",
   "removeSource": "قطع الاتصال",

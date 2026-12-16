@@ -64,6 +64,7 @@
   "cancelAddSource": "취소",
   "allSources": "모든 소스",
   "activeSource": "활성 소스",
+  "reorderSources": "소스 순서 변경",
   "moveUp": "위로 이동",
   "moveDown": "아래로 이동",
   "removeSource": "연결 해제",

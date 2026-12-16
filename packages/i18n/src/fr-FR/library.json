@@ -64,6 +64,7 @@
   "cancelAddSource": "Annuler",
   "allSources": "Toutes les sources",
   "activeSource": "Source active",
+  "reorderSources": "Réorganiser les sources",
   "moveUp": "Monter",
   "moveDown": "Descendre",
   "removeSource": "Déconnecter",

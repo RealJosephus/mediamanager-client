@@ -64,6 +64,7 @@
   "cancelAddSource": "Abbrechen",
   "allSources": "Alle Quellen",
   "activeSource": "Aktive Quelle",
+  "reorderSources": "Quellen neu anordnen",
   "moveUp": "Nach oben",
   "moveDown": "Nach unten",
   "removeSource": "Trennen",

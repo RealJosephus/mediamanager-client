@@ -2889,6 +2889,23 @@ test('changes the server for a merged series before selecting an episode', async
     await login.getByRole('button', { name: index ? 'Add source' : 'Sign in', exact: true }).click();
   }
   const label = name => 'MediaManager (' + new URL(api).host + ') · ' + name;
+  await button('Switch source or view').click();
+  await button('Reorder sources').click();
+  const priorities = page.getByRole('dialog', { name: 'Reorder sources' });
+  const rows = priorities.locator('li');
+  await rows.nth(accounts.length - 1).waitFor();
+  const originalOrder = await rows.locator('small').allInnerTexts();
+  assert.equal(originalOrder.length, accounts.length);
+  await rows.first().getByRole('button', { name: 'Move down' }).click();
+  await rows.nth(1).getByText(originalOrder[0], { exact: true }).waitFor();
+  await priorities.getByRole('button', { name: 'Done' }).click();
+  await button('Switch source or view').click();
+  await button('Reorder sources').click();
+  await rows.first().getByText(originalOrder[1], { exact: true }).waitFor();
+  await rows.nth(1).getByRole('button', { name: 'Move up' }).press('Alt+ArrowUp');
+  await rows.first().getByText(originalOrder[0], { exact: true }).waitFor();
+  assert.deepEqual(await rows.locator('small').allInnerTexts(), originalOrder);
+  await page.keyboard.press('Escape');
   await librarySettings(page, accounts.length).click();
   await button('Active source All sources').click();
   for (const { name } of accounts) await page.getByRole('option', { name: label(name), exact: true }).waitFor();

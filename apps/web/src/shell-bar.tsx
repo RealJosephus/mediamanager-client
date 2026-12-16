@@ -84,6 +84,7 @@ export interface ScopeCapsuleProps {
   onStartHub(): void;
   onLocalMedia?(): void;
   onSelectScope?(value: string): void;
+  onOrderSources?(): void;
   onAddSource?(): void;
 }
 
@@ -102,6 +103,7 @@ export function BrandScopeCapsule({
   onStartHub,
   onLocalMedia,
   onSelectScope,
+  onOrderSources,
   onAddSource,
 }: ScopeCapsuleProps) {
   const t = useMessages();
@@ -255,6 +257,11 @@ export function BrandScopeCapsule({
 
         {onAddSource && <>
           <div className="mm-scope-divider" role="separator" />
+          {slots.length > 1 && onOrderSources && <button type="button" className="mm-scope-item" aria-haspopup="dialog"
+            onClick={() => act(onOrderSources)}>
+            <Icon name="sort" size={18} />
+            <span className="mm-scope-item-text"><span className="mm-scope-item-title">{t('library:reorderSources')}</span></span>
+          </button>}
           <button type="button" className="mm-scope-item" onClick={() => act(onAddSource)}>
             <Icon name="plus" size={18} />
             <span className="mm-scope-item-text">
@@ -413,6 +420,7 @@ export function StartHubView({
   pluginsPanel,
   localError,
   onConnect,
+  onOrderSources,
   onTogglePlugins,
   onSelectScope,
   onLocalMedia,
@@ -435,6 +443,7 @@ export function StartHubView({
   readonly pluginsPanel?: ReactNode;
   readonly localError?: string;
   onConnect(): void;
+  onOrderSources?(): void;
   onTogglePlugins?(): void;
   onSelectScope(value: string): void;
   onLocalMedia?(): void;
@@ -516,6 +525,10 @@ export function StartHubView({
           )}
           {connected && !!sourceTiles.length && (
             <div className="mm-start-actions">
+              {slots.length > 1 && onOrderSources && <button type="button" className="secondary"
+                aria-haspopup="dialog" onClick={onOrderSources}>
+                <Icon name="sort" size={16} />{t('library:reorderSources')}
+              </button>}
               <button type="button" className="secondary" onClick={onConnect}>
                 <Icon name="plus" size={16} />{t('library:addSource')}
               </button>

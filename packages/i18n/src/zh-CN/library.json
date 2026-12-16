@@ -64,6 +64,7 @@
   "cancelAddSource": "取消",
   "allSources": "所有来源",
   "activeSource": "当前来源",
+  "reorderSources": "调整来源顺序",
   "moveUp": "上移",
   "moveDown": "下移",
   "removeSource": "断开连接",

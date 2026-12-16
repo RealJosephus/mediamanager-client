@@ -8,7 +8,7 @@ function atTop(target: Element, sheet: HTMLDialogElement) {
   return false;
 }
 
-const interactive = 'input, textarea, select, [contenteditable], [role=slider], [draggable=true], .stage, .native-stage, .timeline-scrubber';
+const interactive = 'input, textarea, select, [contenteditable], [role=slider], [draggable=true], [data-reorder-handle], .stage, .native-stage, .timeline-scrubber';
 
 export function bindSheetGesture(sheet: HTMLDialogElement, dismiss: () => void | Promise<void>) {
   const win = sheet.ownerDocument.defaultView!;

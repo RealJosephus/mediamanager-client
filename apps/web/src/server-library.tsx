@@ -15,6 +15,7 @@ import { BrowseCard } from './catalog-card';
 import { IconButton } from './library-heading';
 import { RetainedPage } from './retained-page';
 import { Modal } from './modal';
+import { SourceOrder } from './source-order';
 import { DevicePlayback } from './device-playback';
 import { episodeTitle, resumeAt } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen } from './library-home';
@@ -136,6 +137,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [catalogRevision, setCatalogRevision] = useState(0);
 
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
+  const [ordering, setOrdering] = useState(false);
   const [watchDestinations, setWatchDestinations] = useState<readonly WatchSyncDestination[]>([]);
   const [activeSlotId, setActiveSlotId] = useState<string | undefined>();
   const [mergedMode, setMergedMode] = useState(false);
@@ -741,11 +743,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     });
   }
 
-  function reorderSlot(slotId: string, delta: -1 | 1) {
+  function reorderSlot(slotId: string, delta: number) {
     void run(async active => {
-      await active.call('moveSlot', slotId, delta);
+      for (let step = 0; step < Math.abs(delta); ++step) {
+        await active.call('moveSlot', slotId, delta < 0 ? -1 : 1);
+      }
       return active.call('connectionOverview');
-    }, list => { applyOverview(list); returnHome(); });
+    }, list => { applyOverview(list); if (!ordering) returnHome(); });
   }
 
   function disconnectSingleSlot(slotId: string) {
@@ -1272,6 +1276,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     if (!plugin.directDiscovery || !(plugin.enabled || plugin.onDemand)) return [];
     const catalogs = slots.filter(slot => slot.pluginId === plugin.id);
     if (!catalogs.length) return [{ id: plugin.id, name: plugin.name, active: false, open: () => openCatalog(plugin.id) }];
+    // Configured catalogs participate in the same persisted order. Splitting
+    // them into a second section would leave gaps in the displayed ranks.
+    if (slots.length > 1) return [];
     return catalogs.map(slot => ({
       id: slot.slotId, name: slot.serverName, active: slot.slotId === discoverySlotId,
       open: () => selectCapsuleScope(slot.slotId),
@@ -1288,6 +1295,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     onStartHub: () => { if (detail) returnHome(); setStartHubOpen(true); },
     onLocalMedia: files,
     onSelectScope: selectCapsuleScope,
+    onOrderSources: () => { setError(undefined); setOrdering(true); },
     onAddSource: () => { resetForm(); setAddingSource(true); },
   };
   function openSettings() { setSourcesOpen(true); setAddingSource(false); resetForm(); }
@@ -1397,6 +1405,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                   mergedMode={mergedMode}
                   preferredSlotId={preferredSlotId}
                   onConnect={capsuleProps.onAddSource!}
+                  onOrderSources={capsuleProps.onOrderSources}
                   onSelectScope={selectCapsuleScope}
                   onLocalMedia={files}
                   onOpenLiveTv={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}
@@ -1411,6 +1420,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </LibraryHomeScreen>
       </div>}
       {notice && <p role="status">{notice}</p>}
+      {!covered && ordering && <SourceOrder slots={slots} preferred={preferredSlotId} busy={busy}
+        error={error && t(error)} move={reorderSlot} close={() => setOrdering(false)} />}
       {!covered && disablePlugin && <Modal alert className="source-confirm"
         title={disablePlugin.directDiscovery ? t('library:disableDiscoveryTitle', { name: disablePlugin.name }) : t('library:disableSourceTitle')}
         onCancel={() => setDisablePlugin(undefined)}>
