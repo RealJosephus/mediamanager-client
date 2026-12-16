@@ -3409,12 +3409,13 @@ test('protects a signed-in profile on return and recovers it with a password', {
   await page.getByLabel('Password', { exact: true }).fill('server-password');
   await button('Sign in').click();
   await button('Private cinema').waitFor();
+  const count = views;
   await librarySettings(page, 1).click();
   await button(enable).click();
   await confirm(enable, '016819');
   await button(disable).waitFor();
   await page.keyboard.press('Escape');
-  const count = views;
+  assert.equal(views, count, 'Setting a PIN must not reload the visible library');
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
   await button(unlock).waitFor();
   assert.equal(views, count);

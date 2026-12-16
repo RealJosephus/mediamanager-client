@@ -238,7 +238,9 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   const [revalidated, setRevalidated] = useState(0);
   const [cardVersion, setCardVersion] = useState(0);
   const slots = homeSlots(scope);
-  const key = JSON.stringify([slots, scope.merged, scope.preferredSlotId, scope.unavailable, scope.locked, options]);
+  // Enabling a PIN leaves the current session unlocked. An empty lock list and
+  // an absent list describe the same visible library and must keep its rows.
+  const key = JSON.stringify([slots, scope.merged, scope.preferredSlotId, scope.unavailable, scope.locked ?? [], options]);
   const revision = JSON.stringify([version, attempt]);
   const epoch = useRef(0);
   const initial = useMemo<HomeState>(() => ({ scope: key, accounts: new Map(), pages: new Map() }), [key, client]);
