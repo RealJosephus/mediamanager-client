@@ -416,7 +416,7 @@ test('local books use the same six decoders and restore a file position after a 
       await page.mouse.move(box.x + 1, y);
       await page.mouse.down();
       await page.mouse.move(box.x + box.width + 2, y, { steps: 8 });
-      assert.equal(await progress.inputValue(), '100');
+      await page.waitForFunction(() => document.querySelector('.reader-fraction input')?.value === '100');
       assert.ok(await page.getByRole('button', { name: 'Previous page' }).isDisabled(), 'Dragging only previews progress');
       await page.mouse.up();
       await page.getByText('100% read', { exact: true }).waitFor();

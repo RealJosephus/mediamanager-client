@@ -1,4 +1,4 @@
-import { message as localText } from '@mediamanager/i18n';
+import { formatMeasurement, message as localText } from '@mediamanager/i18n';
 import { useWindowAppearance } from './window-appearance';
 import { backStack, useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePreference } from '@mediamanager/app-state/preferences';
@@ -22,12 +22,14 @@ import { useSeekRange } from './transport-gestures';
 
 function ReadingProgress({ fraction, jump }: { fraction: number; jump(fraction: number): void }) {
   const t = useMessages();
+  const { formatLocale } = useDeviceFormats();
   const { range, position, dragging } = useSeekRange(fraction * 100, 100, percent => jump(percent / 100));
   const percent = Math.round(position);
-  const label = t('library:readerPercent', { percent });
+  const read = (value: number) => t('library:readerPercent', { percent: formatMeasurement(value, formatLocale) });
+  const label = dragging ? formatMeasurement(position / 100, formatLocale, 0, 'percent') : read(percent);
   return <label className="reader-fraction">
-    <span data-width={t('library:readerPercent', { percent: 100 })}>
-      <bdi>{dragging ? percent + '%' : label}</bdi>
+    <span data-width={read(100)}>
+      <bdi>{label}</bdi>
     </span>
     <input type="range" {...range} value={percent} step="1" style={rangeFillStyle(position)}
       aria-label={t('reader:percent')} aria-valuetext={label} />
@@ -109,7 +111,7 @@ export default function BookReader({ book, source, release, back }: {
   const closeReader = useRef<(() => Promise<void>) | undefined>(undefined);
 
   const paperPreference = usePreference(source, 'reader_theme', 'light');
-  const { cjk } = useDeviceFormats();
+  const { cjk, formatLocale } = useDeviceFormats();
   const pageMode = usePreference(source, 'reader_spread', 'auto');
   const theme = paperPreference.value;
   const [height, setHeight] = useState(0);
@@ -439,7 +441,7 @@ export default function BookReader({ book, source, release, back }: {
           choices={[{ value: 'auto', label: t('reader:publication') }, { value: 'ltr', label: t('reader:ltr') },
             { value: 'rtl', label: t('reader:rtl') }]} />
       </fieldset>
-      {reader.mode === 'pdf' && <label>{t('reader:zoom', { percent: zoom })}
+      {reader.mode === 'pdf' && <label>{t('reader:zoom', { percent: formatMeasurement(zoom, formatLocale) })}
         <input aria-label={t('library:readerZoom')} type="range" min="50" max="200" step="10" value={zoom} style={rangeFillStyle(zoom, 50, 200)}
           onChange={event => setZoom(Number(event.currentTarget.value))} /></label>}
       {(paperPreference.failed || pageMode.failed || directionError) && <p role="alert">{t('common:preferenceError')}</p>}

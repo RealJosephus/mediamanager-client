@@ -181,6 +181,7 @@ button.mm-tile:is(:hover, [aria-expanded=true]) .tile-icon-box {
 
 /* High-contrast dual-tone range input (timeline and vertical volume have their own tracks) */
 input[type="range"]:not(.timeline-scrubber > input, .level-volume) {
+  --range-direction: to right;
   --range-fill: var(--mm-btn-primary-bg, #ffffff);
   --range-rest: rgba(255, 255, 255, 0.28);
   -webkit-appearance: none;
@@ -192,20 +193,12 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume) {
   --range-fill: var(--mm-secondary, #1d1d1f);
   --range-rest: var(--mm-light-border-strong, #c7c7cc);
 }
+input[type="range"]:dir(rtl):not(.timeline-scrubber > input, .level-volume) { --range-direction: to left; }
 input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-webkit-slider-runnable-track {
   height: 5px;
   border-radius: var(--mm-radius-full);
   background: linear-gradient(
-    to right,
-    var(--range-fill) 0%,
-    var(--range-fill) var(--range-pct, 100%),
-    var(--range-rest) var(--range-pct, 100%),
-    var(--range-rest) 100%
-  );
-}
-[dir="rtl"] input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-webkit-slider-runnable-track {
-  background: linear-gradient(
-    to left,
+    var(--range-direction),
     var(--range-fill) 0%,
     var(--range-fill) var(--range-pct, 100%),
     var(--range-rest) var(--range-pct, 100%),

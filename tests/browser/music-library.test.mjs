@@ -382,7 +382,7 @@ for (const quality of [false, true]) test(quality
   await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2);
   await page.mouse.down();
   await page.mouse.move(track.x + track.width / 4, track.y + track.height / 2, { steps: 6 });
-  assert.ok(Math.abs(Number(await expandedSeek.inputValue()) - 5) < 0.02);
+  await page.waitForFunction(() => Math.abs(Number(document.querySelector('.mm-music-seek-row input')?.value) - 5) < 0.02);
   assert.ok(await original.evaluate(audio => audio.paused && Math.abs(audio.currentTime - 10) < 0.02));
   await page.mouse.up();
   await page.waitForFunction(audio => audio.paused && Math.abs(audio.currentTime - 5) < 0.02, original);
