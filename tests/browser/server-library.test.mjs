@@ -1658,7 +1658,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       const controls = summary.querySelector('.detail-controls').getBoundingClientRect();
       const synopsis = summary.querySelector('.detail-synopsis').getBoundingClientRect();
       return Math.abs(art.width / art.height - image.naturalWidth / image.naturalHeight) < 0.02 &&
-        play.top > art.bottom && Math.abs(play.left - art.left) <= 2 && Math.abs(play.right - art.right) <= 2 &&
+        play.top > art.bottom && Math.abs(play.left - art.left) <= 2 && play.right <= art.right + 2 &&
         controls.left > art.right && synopsis.top >= Math.max(controls.bottom, play.bottom) &&
         Math.abs(synopsis.left - art.left) <= 2 && summary.scrollWidth <= summary.clientWidth;
     }), 'Playback stays under the episode still and the synopsis clears both columns at ' + width);
@@ -1667,12 +1667,16 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await episodeNav.locator('.detail-next').waitFor();
   assert.equal(await episodeNav.locator(':is(.detail-season-picker, .detail-episode-picker) svg').count(), 0);
   assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Season 1', 'Starlight', 'E1–2', '']);
-  await page.setViewportSize({ width: 360, height: 780 });
-  assert.ok(await page.locator('.detail-summary').evaluate(summary => {
-    const play = summary.querySelector('.detail-start').getBoundingClientRect();
-    const controls = summary.querySelector('.detail-controls').getBoundingClientRect();
-    return play.top >= controls.bottom && play.bottom <= summary.querySelector('.detail-synopsis').getBoundingClientRect().top;
-  }), 'Phone playback follows the episode actions and precedes the synopsis');
+  for (const width of [616, 375, 360]) {
+    await page.setViewportSize({ width, height: width === 616 ? 641 : width === 375 ? 667 : 780 });
+    assert.ok(await page.locator('.detail-summary').evaluate(summary => {
+      const play = summary.querySelector('.detail-start').getBoundingClientRect();
+      const controls = summary.querySelector('.detail-controls').getBoundingClientRect();
+      const synopsis = summary.querySelector('.detail-synopsis').getBoundingClientRect();
+      return Math.abs(play.left + play.right - synopsis.left - synopsis.right) < 2 && play.width < synopsis.width &&
+        play.top >= controls.bottom && play.bottom <= synopsis.top;
+    }), 'Phone playback is centered at its content width after the episode actions at ' + width);
+  }
   const compactPicker = episodeNav.getByRole('button', { name: 'Episodes', exact: true });
   await compactPicker.tap();
   const episodeMenu = page.locator('.season-episode-popover');

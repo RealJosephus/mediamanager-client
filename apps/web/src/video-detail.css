@@ -344,10 +344,10 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   color: var(--mm-ink);
 }
 .detail-controls > * { min-width: 0; }
-.detail-controls > .detail-options { flex-basis: 100%; gap: var(--mm-space-sm) var(--panel-gap); }
+.detail-controls > .detail-options { max-width: 100%; gap: var(--mm-space-sm) var(--panel-gap); }
+.detail-body > .detail-controls > .detail-options { flex-basis: 100%; }
 .detail-options .library-version, .detail-options .choice-field { min-width: 0; max-width: 100%; padding: 0; margin: 0; }
 .detail-options legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.detail-tracks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); min-width: 0; }
 .edition-label {
   display: inline-flex; align-items: center; gap: 6px;
   max-width: 100%; min-height: var(--control-height);
@@ -744,7 +744,9 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .detail-progress progress { flex: 1; min-width: 56px; }
   .detail-sheet .library-detail-actions { gap: 6px; }
   .detail-controls { justify-content: center; gap: var(--mm-space-xs) var(--mm-space-sm); }
-  .detail-start { flex-basis: 100%; }
+  .episode-info :is(.detail-options, .detail-tracks), .episode-info + .detail-start { justify-content: center; }
+  .episode-info + .detail-start { margin-inline: auto; }
+  .detail-controls > .detail-start { flex-basis: 100%; }
   .detail-synopsis { font-size: 14px; }
   .detail-episode { align-items: stretch; flex-direction: column; }
   .episode-body { font-size: 14px; }
@@ -752,7 +754,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .extra-row h2, .playing-synopsis-heading { font-size: 16px; }
   .chapter-row .rail-track > button { flex-basis: min(37vw, 172px); }
   .detail-episode .episode-link { gap: var(--mm-space-md); }
-  .detail-options .choice-field { width: 100%; }
+  .detail-body > .detail-controls .choice-field { width: 100%; }
 }
 @media (min-width: 640px) and (max-width: 899px) {
   /* Portrait posters span both title and actions on tablets. */
@@ -769,10 +771,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 }
 .episode-info { min-width: 0; }
 .episode-info .detail-controls { margin: 0; }
-.episode-info + .detail-start { margin-block-start: var(--panel-gap); }
-.episode-info + .detail-start > button {
-  flex: 1 1 auto; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere;
-}
+.episode-info + .detail-start { width: fit-content; margin-block-start: var(--panel-gap); }
+.episode-info + .detail-start > button { min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
 @media (min-width: 640px) {
   .detail-summary:has(> .episode-artwork):has(.episode-info) {
     display: grid; grid-template-columns: clamp(248px, 32%, 272px) minmax(0, 1fr);
@@ -782,7 +782,6 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .episode-artwork + .detail-body:has(.episode-info) { display: contents; }
   .episode-artwork + .detail-body > .episode-info { grid-area: 1 / 2 / 3 / 3; }
   .episode-artwork + .detail-body > .detail-start { grid-area: 2 / 1; }
-  .episode-info .detail-options { flex-basis: auto; min-width: 0; max-width: 100%; }
   .episode-info ~ :not(.detail-start) { grid-column: 1 / -1; }
 }
 @media (max-height: 480px) {
@@ -812,8 +811,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .detail-tracks .choice-trigger { min-width: 140px; }
 }
 .detail-options .library-version .choice-menu { width: 100%; }
-.detail-tracks { display: flex; align-items: center; gap: var(--mm-space-sm); min-width: 0; max-width: 100%; }
-.detail-tracks .choice-menu { flex: 1 1 auto; }
+.detail-tracks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); min-width: 0; max-width: 100%; }
+.detail-body > .detail-controls .detail-tracks .choice-menu { flex: 1 1 auto; }
 .detail-tracks .edition-label { display: flex; align-items: center; gap: 8px; padding-inline: var(--mm-space-xs); min-width: 0; }
 .detail-options:has(> .detail-tracks:only-child > .edition-label:only-child) { margin-block-start: var(--mm-space-xs); }
 .detail-tracks .edition-label:only-child { min-height: 24px; padding-inline: 0; font-size: 13px; }
@@ -825,12 +824,12 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .detail-tracks .choice-list button:not(:has(> .icon))::after { content: ''; flex: 0 0 16px; }
 .detail-tracks .choice-list button { font-size: 14px; }
 @media (max-width: 639px) {
-  .detail-options > .library-version { flex: 1 1 42%; }
-  .detail-tracks { flex: 1 1 100%; }
-  .detail-tracks > * { flex: 1 1 0; }
-  .detail-tracks .choice-menu { flex-basis: 0; }
+  .detail-body > .detail-controls .detail-options > .library-version { flex: 1 1 42%; }
+  .detail-body > .detail-controls .detail-tracks { flex: 1 1 100%; }
+  .detail-body > .detail-controls .detail-tracks > * { flex: 1 1 0; }
+  .detail-body > .detail-controls .detail-tracks .choice-menu { flex-basis: 0; }
   .detail-tracks .choice-trigger { padding-inline: var(--mm-space-sm); }
-  .detail-options .detail-tracks:has(.edition-label) { flex: 1 1 200px; }
+  .detail-body > .detail-controls .detail-options .detail-tracks:has(.edition-label) { flex: 1 1 200px; }
   .detail-tracks .edition-label { flex: 0 1 auto; }
   .detail-tracks .edition-label:not(:only-child) { max-width: 46%; }
 }
