@@ -113,9 +113,14 @@ const trackVariants = [
 ] as const;
 
 /** Match only whole language titles. Extra text can identify a different edition. */
-export function mediaLanguageTitle(tag: string, title: string) {
+export function mediaLanguageTitle(tag: string | null | undefined, title: string) {
   const language = mediaLanguageName(tag);
-  if (!language) return;
+  // External subtitle files can report just a Chinese script code as the
+  // title, with no language tag. Keep named editions and conflicting tags.
+  const script = mediaLanguageAliases[title.toLowerCase()] ?? title;
+  if (/^zh-(?:Hans|Hant)$/i.test(script) && (!language || tag && languageMatchesPreference(tag, script)))
+    return mediaLanguageName(script);
+  if (!language || !tag) return;
   const variant = trackVariants.find(([locale, pattern]) => pattern.test(title) && languageMatchesPreference(tag, locale));
   if (variant) return mediaLanguageName(variant[0]);
   if ([language, languageDisplayName(tag, 'en-US'), tag].some(name => name?.toLowerCase() === title.toLowerCase()) ||
@@ -125,7 +130,7 @@ export function mediaLanguageTitle(tag: string, title: string) {
 export function mediaTrackLabel(track: { title?: string | null; language?: string | null }, number: number,
   language = mediaLanguageName(track.language)): string {
   const title = track.title?.trim() || message('player:numberedTrack', { number });
-  const localized = track.language && mediaLanguageTitle(track.language, title);
+  const localized = mediaLanguageTitle(track.language, title);
   if (localized) return localized;
   return language && title.toLowerCase() !== language.toLowerCase() ? title + ' · ' + language : title;
 }

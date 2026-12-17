@@ -147,6 +147,8 @@ test('track labels localize server defaults without losing named editions', asyn
     assert.deepEqual(describeTrack({ ...sub, title }), { label: '简体中文', detail: 'SRT' });
   }
   assert.equal(describeTrack({ ...sub, title: 'Traditional' }).label, '繁体中文');
+  assert.deepEqual(describeTrack({ ...sub, title: 'CHS', language: undefined }), { label: '简体中文', detail: 'SRT' });
+  assert.deepEqual(describeTrack({ ...sub, title: 'cht (SRT)' }), { label: '繁体中文', detail: 'SRT' });
   assert.equal(describeTrack({ ...sub, title: '繁體' }).label, '繁体中文');
   assert.equal(describeTrack({ ...sub, title: '简日双语' }).label, '简日双语');
   assert.equal(describeTrack({ ...sub, title: 'Traditional · Team A' }).label, 'Traditional · Team A');

@@ -82,7 +82,7 @@ export function SubtitleTracks({ captions, titles, select, delay, onDelay, tempo
         const title = titles?.get(track.id);
         const supplement = title && !track.label.includes(title);
         const name = supplement ? title : track.label;
-        const label = track.language && mediaLanguageTitle(track.language, name) || name;
+        const label = mediaLanguageTitle(track.language, name) || name;
         return { value: track.id, subtitle: supplement && track.label !== label ? track.label : undefined,
           label: temporary && track.id === captions.selected() ? t('player:rewoundSubtitle', { track: label }) : label };
       })]}

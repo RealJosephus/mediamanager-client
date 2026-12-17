@@ -184,11 +184,11 @@ function trackCodec(codec?: string) {
 export function describeTrack(track: SourceTrackSummary) {
   const tag = track.language?.trim(), codec = trackCodec(track.codec);
   let language = mediaLanguageName(tag), title = track.title?.trim();
-  if (title && tag && language) {
+  if (title) {
     const suffix = /\s+\(([^()]+)\)$/.exec(title);
     const bare = suffix && trackCodec(suffix[1]) === codec ? title.slice(0, suffix.index) : title;
     const localized = mediaLanguageTitle(tag, bare);
-    if (localized || track.forced && /^forced$/i.test(bare) || track.hearingImpaired && /^sdh$/i.test(bare)) {
+    if (localized || language && (track.forced && /^forced$/i.test(bare) || track.hearingImpaired && /^sdh$/i.test(bare))) {
       language = localized ?? language;
       title = undefined;
     }

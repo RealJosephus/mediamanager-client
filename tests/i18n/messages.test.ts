@@ -173,6 +173,10 @@ test('names media languages in the resolved UI language and preserves unfamiliar
     assert.equal(mediaLanguageName('zh-Hant'), 'Traditional Chinese');
     assert.equal(mediaLanguageName('CHT'), 'Traditional Chinese');
     assert.equal(mediaLanguageName('chs'), 'Simplified Chinese');
+    assert.equal(mediaTrackLabel({ title: 'chs' }, 1), 'Simplified Chinese');
+    assert.equal(mediaTrackLabel({ title: 'CHT', language: 'und' }, 1), 'Traditional Chinese');
+    assert.equal(mediaTrackLabel({ title: 'CHS · Team A' }, 1), 'CHS · Team A');
+    assert.equal(mediaTrackLabel({ title: 'CHS', language: 'jpn' }, 1), 'CHS · Japanese');
     assert.equal(mediaLanguageName('qaa'), 'qaa');
     assert.equal(mediaLanguageName('custom_tag'), 'custom_tag');
     assert.equal(mediaLanguageName(' UND '), undefined);
