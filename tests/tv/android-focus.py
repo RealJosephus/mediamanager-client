@@ -462,7 +462,9 @@ def local_comments():
     visible_comment("scrolling-left", (255, 255, 0), horizontal=(0, 0.25), controls=False)
     remote("MEDIA_PAUSE")
     wait_button("Play")
-    select_button("Back 5 s")
+    # The eight-second crawl can reach the left quarter after the five-second mark.
+    for _ in range(2):
+        select_button("Back 5 s")
     wait_text("0:00")
     select_button("Danmaku")
     select_button("Comment filters")

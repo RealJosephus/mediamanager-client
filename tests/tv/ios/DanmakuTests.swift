@@ -80,7 +80,8 @@ extension FocusTests {
         try commentInk([255, 255, 0], horizontal: 0...0.25, controls: false, name: "Scrolling comment reaches the left")
         XCUIRemote.shared.press(.playPause)
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
-        selectButton("Back 5 s")
+        // Cover the full eight-second crawl before exercising filters at the start.
+        for _ in 0..<2 { selectButton("Back 5 s") }
         XCTAssertTrue(app.staticTexts["0:00"].waitForExistence(timeout: 10), app.debugDescription)
         selectButton("Danmaku")
         selectButton("Comment filters")
