@@ -2353,7 +2353,7 @@ async function playFromLibrary(t, engine, format) {
   await leaveMovie();
   assert.equal(await last.evaluate(button => button === document.activeElement), true);
   await page.getByRole('searchbox').fill('no match & more');
-  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByRole('search').getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByText('No movies found.').waitFor();
   const searches = byPath('/Items');
   assert.equal(searches.at(-1).url.searchParams.get('SearchTerm'), 'no match & more');

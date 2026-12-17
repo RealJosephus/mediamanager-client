@@ -162,11 +162,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   useEffect(() => {
     if (!openStartHub || openStartHub === lastStartHubSignal.current) return;
     lastStartHubSignal.current = openStartHub;
-    setLiveOpen(false);
-    setPhotosOpen(false);
-    setMusicOpen(false);
+    leaveSubpage();
     setBook(undefined);
-    setDownloadSlotId(undefined);
     setAdminSlotId(undefined);
     setSection('home');
     setStartHubOpen(true);
@@ -313,9 +310,19 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setActiveSlotId(saved.activeSlotId);
     setMergedMode(saved.merged);
   }
+  function leaveSubpage() {
+    setLiveOpen(false);
+    setLiveTarget(undefined);
+    setPhotosOpen(false);
+    setMusicOpen(false);
+    setMusicTarget(undefined);
+    setDownloadSlotId(undefined);
+    setFailedDownloadSlot(undefined);
+  }
   function returnHome() {
     // A pending search, clear or page fetch must not reopen a list the user has left.
     listing.current?.abort();
+    leaveSubpage();
     setStartHubOpen(false);
     setTrail([]); setSection('home'); setMovie(undefined); setSeries(undefined); setBook(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
@@ -519,8 +526,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   function reset() {
     sync.hide();
-    setDownloadSlotId(undefined);
-    setLiveOpen(false);
+    leaveSubpage();
     setSlots([]); setLocks({}); setActiveSlotId(undefined); setMergedMode(false); setAddingSource(false); setSourcesOpen(false);
     setStartHubOpen(false);
     setShowForm(!quickStart); setUnavailable([]); setPreferredSlotId(undefined); setNotice('');
@@ -1117,14 +1123,21 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       <div className="mm-launch" role="status">MediaManager</div>
     </section>;
   }
+  const detail = !!movie || !!series || !!metadataOnlyItem;
   const expanded = foreground && musicOpen && musicSlots.length > 0 && !musicPriority.occupied;
   const panel = foreground && secondary();
-  const covered = !foreground || expanded || !!panel;
+  // Keep the library shell on browse pages. A reader, playback or a sheet opened
+  // from a detail owns the entire viewport until the user returns.
+  const subpage = connected && !detail && !adminSlot && !book && !localResult
+    ? expanded ? 'music' : !panel ? undefined : downloadSlot ? 'downloads' : liveOpen ? 'live' : 'photos'
+    : undefined;
+  const covered = !foreground || !subpage && (expanded || !!panel);
   function withMusic(page: ReactNode) {
     return <><BackScope active={foreground}>
       <ForegroundPlayback.Provider value={musicPriority.claim}>
         <div hidden={covered} inert={covered} style={covered ? undefined : { display: 'contents' }}>{page}</div>
-        <div hidden={!panel || expanded} inert={expanded} style={panel && !expanded ? { display: 'contents' } : undefined}>{panel}</div>
+        <div hidden={!panel || expanded} inert={expanded} className={subpage ? 'home-body' : undefined}
+          style={panel && !expanded && !subpage ? { display: 'contents' } : undefined}>{panel}</div>
         {syncApi && origin && groupSlot && sync.room && <Suspense fallback={sync.visible ? <p role="status">{t('library:loading')}</p> : null}>
           <LibrarySyncPlay key={groupSlot.slotId} slot={groupSlot} source={origin} playback={playback} occupied={!foreground || playing || liveOpen || !!downloadSlotId}
             seed={movie?.slotId === groupSlot.slotId && !movie.missing ? movie : undefined} close={sync.hide}
@@ -1177,15 +1190,27 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     </Suspense>);
     return null;
   }
+  function navigate(action: () => void) {
+    return () => {
+      leaveSubpage();
+      setStartHubOpen(false);
+      action();
+    };
+  }
+  const openMusic = musicSlots.length ? navigate(() => setMusicOpen(true)) : undefined;
+  const openPhotos = photoSlots.length ? navigate(() => setPhotosOpen(true)) : undefined;
+  const openBooks = readerSlots.length ? navigate(() => browseBooks(bookSearch)) : undefined;
+  const openLive = !groupPlaying && liveSlots.length ? navigate(() => setLiveOpen(true)) : undefined;
+  const selectedSection = subpage ?? section;
   const videoSections = mediaSlots.length > 0 && <>
-    <button aria-current={section === 'movies' ? 'page' : undefined} disabled={busy}
-      onClick={() => browseMovies(search, 0, false)}><Icon name="film" size={17} />{t('library:allMovies')}</button>
-    {hasPersonalFeed && <button aria-current={section === 'resume' ? 'page' : undefined} disabled={busy}
-      onClick={() => browseMovies(search, 0, true)}><Icon name="history" size={17} />{t('library:continueWatching')}</button>}
-    <button aria-current={section === 'shows' ? 'page' : undefined} disabled={busy}
-      onClick={() => browseShows(seriesSearch, 0)}><Icon name="tv" size={17} />{t('library:shows')}</button>
-    {hasPersonalFeed && <button aria-current={section === 'nextUp' ? 'page' : undefined} disabled={busy}
-      onClick={() => browseNextUp(0)}><Icon name="next" size={17} />{t('library:nextUp')}</button>}
+    <button aria-current={selectedSection === 'movies' ? 'page' : undefined} disabled={busy}
+      onClick={navigate(() => browseMovies(search, 0, false))}><Icon name="film" size={17} />{t('library:allMovies')}</button>
+    {hasPersonalFeed && <button aria-current={selectedSection === 'resume' ? 'page' : undefined} disabled={busy}
+      onClick={navigate(() => browseMovies(search, 0, true))}><Icon name="history" size={17} />{t('library:continueWatching')}</button>}
+    <button aria-current={selectedSection === 'shows' ? 'page' : undefined} disabled={busy}
+      onClick={navigate(() => browseShows(seriesSearch, 0))}><Icon name="tv" size={17} />{t('library:shows')}</button>
+    {hasPersonalFeed && <button aria-current={selectedSection === 'nextUp' ? 'page' : undefined} disabled={busy}
+      onClick={navigate(() => browseNextUp(0))}><Icon name="next" size={17} />{t('library:nextUp')}</button>}
   </>;
   const discoveryNavigation = discovery ? <>
     <button aria-current={section === 'home' && !startHubOpen ? 'page' : undefined} disabled={busy}
@@ -1195,13 +1220,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const tools = <div className="library-nav">
     {videoSections}
     {accountChoices(home.accounts.filter(row => row.model.playlists).map(row => row.slot)).map(({ value, label }) =>
-      <button key={value} disabled={busy} onClick={() => lists.push({ slot: value })}>
+      <button key={value} disabled={busy} onClick={navigate(() => lists.push({ slot: value }))}>
         <Icon name="list-tree" size={17} />{t('catalog:playlistTitle')}{mergedMode && ' · ' + label}</button>)}
-    {readerSlots.length > 0 && <button disabled={busy} onClick={() => browseBooks(bookSearch)}><Icon name="book-open" size={17} />{t('library:books')}</button>}
-    {photoSlots.length > 0 && <button disabled={busy} onClick={() => setPhotosOpen(true)}><Icon name="photo" size={17} />{t('player:photos')}</button>}
-    {musicSlots.length > 0 && <button disabled={busy} onClick={() => setMusicOpen(true)}><Icon name="music" size={17} />{t('library:music')}</button>}
+    {openBooks && <button aria-current={selectedSection === 'books' ? 'page' : undefined} disabled={busy} onClick={openBooks}><Icon name="book-open" size={17} />{t('library:books')}</button>}
+    {openPhotos && <button aria-current={subpage === 'photos' ? 'page' : undefined} disabled={busy} onClick={openPhotos}><Icon name="photo" size={17} />{t('player:photos')}</button>}
+    {openMusic && <button aria-current={subpage === 'music' ? 'page' : undefined} disabled={busy} onClick={openMusic}><Icon name="music" size={17} />{t('library:music')}</button>}
   </div>;
-  const detail = !!movie || !!series || !!metadataOnlyItem;
   const season = seasons.find(row => row.id === seasonId);
   const discoveryArt = !movie && !series ? metadataOnlyItem?.discoveryDetail : undefined;
   const seasonRows = season?.rows ?? episodes;
@@ -1215,8 +1239,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const seriesName = hasParent ? series?.title ?? movie.seriesName : undefined;
   const episodeContext = movie?.type === 'episode' ? formatEpisodeTag(movie, !hasParent) : '';
   const inHome = section === 'home' && hasPlayableSlot;
-  const browsing = !inHome && !startHubOpen && !!mediaSlots.length;
-  const downloads = !groupPlaying && downloadSlots.length ? () => { setStartHubOpen(false); setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId); } : undefined;
+  const browsing = !subpage && !inHome && !startHubOpen && !!mediaSlots.length;
+  const downloads = !groupPlaying && downloadSlots.length ? navigate(() => setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId)) : undefined;
   const sharedCardActions = { busy, lists, openCard, merged: mergedMode, download: downloads, sourceName: home.sourceName,
     showSourceBadges: home.sourceBadges.loaded && home.sourceBadges.value === 'true' };
   const feedActions: CatalogActions | null = source.current && {
@@ -1343,6 +1367,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     activeSlotId,
     preferredSlotId,
     mergedMode,
+    onNavigate: subpage ? leaveSubpage : undefined,
     onStartHub: () => { if (detail) returnHome(); setStartHubOpen(true); },
     onLocalMedia: files,
     onSelectScope: selectCapsuleScope,
@@ -1367,7 +1392,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     if (busy) return;
     setShowForm(false); setAddingSource(false); resetForm();
   }
-  return withMusic(<section className={'server-library' + (connected && !covered ? ' catalog-shell' : !connected ? ' start-shell' : '')} aria-busy={busy}>
+  return withMusic(<section className={'server-library' + (connected && !covered ? ' catalog-shell' : !connected ? ' start-shell' : '')} data-subpage={subpage} aria-busy={busy}>
     {!connected && <div className={atStart ? 'mm-start-hub' : 'mm-start-page'}
       aria-hidden={connecting || sourcesOpen || undefined} inert={connecting || sourcesOpen}>
       <header className="mm-topbar start-bar">
@@ -1413,18 +1438,17 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     </div>}
     {connected && <>
       {source.current && <div inert={detail} aria-hidden={detail || undefined}>
-        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered} detailOpen={detail} roomStatus={roomStatus} {...sharedCardActions} home={home} source={source.current} active={inHome && !startHubOpen} tools={tools}
+        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || !!subpage} subpage={subpage} detailOpen={detail} roomStatus={roomStatus} {...sharedCardActions} home={home} source={source.current} active={inHome && !startHubOpen && !subpage} tools={tools}
           capsule={capsuleProps} discoveryNavigation={discoveryNavigation}
-          inlineSearch={section === 'movies' || section === 'shows' || section === 'books' || (discovery && section === 'home')}
           onOpenFeed={feed => {
             setStartHubOpen(false);
             if (feed === 'resume' && hasPersonalFeed) browseMovies('', 0, true);
             else if (feed === 'nextUp' && hasPersonalFeed) browseNextUp(0);
             else if (feed === 'movies' && mediaSlots.length) browseMovies('', 0, false);
             else if (feed === 'shows' && mediaSlots.length) browseShows('', 0);
-            else if (feed === 'music' && musicSlots.length) setMusicOpen(true);
-            else if (feed === 'books' && readerSlots.length) browseBooks(bookSearch);
-            else if (feed === 'photos' && photoSlots.length) setPhotosOpen(true);
+            else if (feed === 'music') openMusic?.();
+            else if (feed === 'books') openBooks?.();
+            else if (feed === 'photos') openPhotos?.();
           }}
           canOpenFeeds={{
             resume: hasPersonalFeed && mediaSlots.length > 0,
@@ -1437,7 +1461,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           }}
           files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
             open: item => void run(active => active.call('openDownloadedFile', item), setLocalResult) } : undefined}
-          live={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}
+          live={openLive}
           reconnect={slot => profile.isLocked(slot.slotId) ? profile.open(slot) : reauthenticate(slot)} retry={() => void run(async active => {
             await active.call('restorePersistedState'); return active.call('connectionOverview');
           }, list => { applyOverview(list); home.refresh(); })}
@@ -1459,10 +1483,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                   onOrderSources={capsuleProps.onOrderSources}
                   onSelectScope={selectCapsuleScope}
                   onLocalMedia={files}
-                  onOpenLiveTv={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}
-                  onOpenMusic={musicSlots.length ? () => { setStartHubOpen(false); setMusicOpen(true); } : undefined}
-                  onOpenBooks={readerSlots.length ? () => { setStartHubOpen(false); browseBooks(bookSearch); } : undefined}
-                  onOpenPhotos={photoSlots.length ? () => { setStartHubOpen(false); setPhotosOpen(true); } : undefined}
+                  onOpenLiveTv={openLive}
+                  onOpenMusic={openMusic}
+                  onOpenBooks={openBooks}
+                  onOpenPhotos={openPhotos}
                   onOpenDownloads={downloads}
                 />
               </div>
@@ -1470,7 +1494,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           {browsePage}
         </LibraryHomeScreen>
       </div>}
-      {notice && <p role="status">{notice}</p>}
+      {!subpage && notice && <p role="status">{notice}</p>}
       {!covered && disablePlugin && <Modal alert className="source-confirm"
         title={disablePlugin.directDiscovery ? t('library:disableDiscoveryTitle', { name: disablePlugin.name }) : t('library:disableSourceTitle')}
         onCancel={() => setDisablePlugin(undefined)}>

@@ -1,6 +1,11 @@
 .music-background { display: contents; }
+.app:has(.catalog-shell[data-subpage=music]) {
+  --music-bottom: calc(var(--bar-bottom) + var(--bottom-nav, 0px) + 24px);
+  padding-bottom: var(--music-bottom);
+}
+.app:has(.catalog-shell[data-subpage=music]) .music-stage { padding-inline: var(--gutter); }
 .music-stage {
-  --stage-height: calc(100dvh - var(--bar-top, 0px) - var(--mm-bar-top, 48px) - max(env(safe-area-inset-bottom), var(--host-bottom, 0px), 24px));
+  --stage-height: calc(100dvh - var(--bar-top, 0px) - var(--mm-bar-top, 48px) - var(--music-bottom, max(env(safe-area-inset-bottom), var(--host-bottom, 0px), 24px)));
   display: flex; flex-direction: column; height: var(--stage-height); min-height: 224px;
 }
 .music-stage > .music-library {

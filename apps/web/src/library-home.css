@@ -10,6 +10,7 @@
 }
 .app:has(.catalog-shell) > .top[data-shell=true] { display: none; }
 .server-library.catalog-shell { max-width: none; margin: 0; min-width: 0; }
+.catalog-shell[data-subpage] { position: sticky; top: 0; z-index: 40; }
 .catalog-shell > :is(.error, [role=status]:not(.catalog-pending)) { margin-inline: var(--gutter); }
 .welcome { display: grid; gap: 20px; align-items: start; }
 .welcome-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 296px), 1fr)); gap: 20px; }
@@ -111,7 +112,7 @@
 .home-shell:has(.home-spotlight:first-child:not([hidden] *)):not([data-scrolled]) .home-bar::after { opacity: 0; }
 [data-reduced-motion] .home-bar::before, [data-reduced-motion] .home-bar::after { transition: none; }
 .home-body > div > .home-spotlight:first-child { margin-block-start: calc(-1 * (var(--bar-height) + var(--bar-top))); }
-.home-shell[data-pinned] .home-body { margin-inline-start: 240px; }
+.app:has(.catalog-shell .home-shell[data-pinned]) :is(.home-body, .music-stage) { margin-inline-start: 240px; }
 .home-shell > aside { position: fixed; inset-inline-start: var(--side-left); top: calc(var(--bar-height) + var(--bar-top)); bottom: 0;
   width: 240px; display: flex; flex-direction: column; padding: 0; border-inline-end: 1px solid var(--color-line); }
 .home-shell > aside > .library-drawer {

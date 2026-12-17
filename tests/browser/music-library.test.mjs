@@ -69,8 +69,17 @@ for (const quality of [false, true]) test(quality
   await page.getByLabel('Server URL').fill(origin + '/music-source');
   await page.getByLabel('Username').fill('Listener');
   await button('Sign in').click();
-  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  const bar = page.locator('.home-bar');
+  await button('Library').waitFor();
+  const scope = await bar.locator('.mm-brand-capsule-peer').innerText();
+  const destinations = await bar.locator('nav button').allTextContents();
+  await button('Library').click();
   await button('Music').click();
+  await page.locator('.music-library').waitFor();
+  assert.equal(await bar.locator('.mm-brand-capsule-peer').innerText(), scope);
+  assert.deepEqual(await bar.locator('nav button').allTextContents(), destinations);
+  assert.deepEqual(await bar.locator('nav [aria-current=page]').allTextContents(), ['Library']);
+  await bar.locator('.app-settings').waitFor();
   await button('The Quartet').click();
   await page.getByRole('button', { name: /Two Sides/ }).waitFor();
   await page.keyboard.press('Escape');
@@ -271,9 +280,12 @@ for (const quality of [false, true]) test(quality
     const current = rail.querySelector('[aria-pressed=true]').getBoundingClientRect(), bounds = rail.getBoundingClientRect();
     return current.left >= bounds.left - 1 && current.right <= bounds.right + 1;
   });
-  const bar = await page.locator('.music-player').boundingBox();
-  assert.ok(bar.height <= 180);
-  assert.ok(bar.y + bar.height >= 740 && bar.y + bar.height <= 780, 'A short album still docks the controls at the bottom');
+  const player = await page.locator('.music-player').boundingBox();
+  const bottomNav = await bar.locator('nav').boundingBox();
+  assert.ok(player.height <= 180);
+  assert.ok(bottomNav.y + bottomNav.height >= 779 && bottomNav.y + bottomNav.height <= 780);
+  assert.ok(player.y + player.height >= bottomNav.y - 40 && player.y + player.height <= bottomNav.y,
+    'A short album docks controls just above the bottom navigation');
   assert.ok((await page.locator('.mm-music-seek-row input').boundingBox()).height >= 44);
   assert.equal(await page.locator('.music-transport button').evaluateAll(nodes =>
     new Set(nodes.map(button => button.getBoundingClientRect().top)).size), 1);
@@ -281,12 +293,15 @@ for (const quality of [false, true]) test(quality
   await button('Library').click();
   await button('Photos').click();
   await page.getByRole('heading', { name: 'Photos' }).waitFor();
+  assert.deepEqual(await bar.locator('nav button').allTextContents(), destinations);
+  assert.equal(await bar.locator('.mm-brand-capsule-peer').innerText(), scope);
   await page.getByRole('searchbox').fill('Studio');
   await page.waitForFunction(audio => audio === document.querySelector('.music-player.compact audio') && !audio.paused && audio.currentTime > 0.3, original);
   await button('Pause').click();
   assert.deepEqual(lyricReads, []);
   const pill = await mini.boundingBox();
   assert.equal(pill.height, 58);
+  assert.ok(pill.y + pill.height <= bottomNav.y, 'The mini player leaves the same navigation accessible');
   assert.equal(await mini.locator('.mm-mini-player-controls button:visible').count(), 3);
   assert.ok((await mini.locator('.mm-mini-player-meta').boundingBox()).width >= 110);
   const slider = mini.getByRole('slider', { name: 'Seek' });

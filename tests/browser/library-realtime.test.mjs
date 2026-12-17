@@ -99,8 +99,9 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     for (const page of [first, second]) {
       await page.bringToFront();
       await page.getByLabel('Search movies').fill('movie');
-      await page.getByRole('button', { name: 'Search', exact: true }).click();
-      await page.getByRole('button', { name: 'Search', exact: true }).waitFor();
+      const submit = page.getByRole('search').getByRole('button', { name: 'Search', exact: true });
+      await submit.click();
+      await submit.waitFor();
     }
     await until(() => reads.filter(search => search === 'movie').length >= 2, 'The views did not run their filtered queries');
     assert.equal(upgrades.length, 1);

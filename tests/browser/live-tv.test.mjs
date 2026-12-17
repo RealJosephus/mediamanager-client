@@ -90,6 +90,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Sign in').click();
     await button('Live TV').click();
     await page.getByRole('heading', { name: 'Live TV', exact: true }).waitFor();
+    assert.deepEqual(await page.locator('.home-bar nav [aria-current=page]').allTextContents(), ['Live TV']);
     assert.equal(await button('On now').getAttribute('aria-current'), 'page');
     await page.getByRole('button', { name: /Studio broadcast/ }).waitFor();
     const originalViewport = page.viewportSize();

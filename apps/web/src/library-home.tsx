@@ -28,7 +28,7 @@ export type HomeFeedTarget = 'resume' | 'nextUp' | 'movies' | 'shows' | 'music' 
 type Props = Omit<CatalogActions, 'refresh' | 'sourceName'> & {
   home: LibraryHome; active: boolean; covered: boolean; tools: ReactNode; roomStatus?: ReactNode; profile: string; count: number;
   capsule?: ScopeCapsuleProps; children?: ReactNode; discoveryNavigation?: ReactNode; detailOpen?: boolean;
-  inlineSearch?: boolean;
+  subpage?: 'music' | 'photos' | 'live' | 'downloads';
   canOpenFeeds?: Partial<Record<HomeFeedTarget, boolean>>;
   onOpenFeed?(feed: HomeFeedTarget): void;
   files?(): void; live?(): void; onHome(): void; retry(): void; sources(): void;
@@ -522,18 +522,19 @@ export function LibraryHomeScreen(props: Props) {
         {props.discoveryNavigation ?? (canBrowse && <>
           <button aria-current={active && !props.capsule?.inStartHub && !path.length ? 'page' : undefined} onClick={() => { props.onHome(); setPath([]); }}>
             <Icon name="home" size={18} />{t('home:home')}</button>
-          <button aria-current={!props.capsule?.inStartHub && (!active || path.length && path.at(-1)?.type !== 'search') ? 'page' : undefined}
+          <button aria-current={!props.capsule?.inStartHub && props.subpage !== 'live' && props.subpage !== 'downloads'
+            && (!active || path.length && path.at(-1)?.type !== 'search') ? 'page' : undefined}
             ref={libraryTrigger} aria-haspopup={docked ? undefined : 'dialog'} aria-expanded={docked ? undefined : drawer}
             onClick={libraryButton}><Icon name="library" size={18} />{t('home:library')}</button>
         </>)}
-        {searchable && (active || props.capsule?.inStartHub || !props.inlineSearch) && <button aria-current={active && !props.capsule?.inStartHub && path.at(-1)?.type === 'search' ? 'page' : undefined}
+        {searchable && <button title={t('catalog:query')} aria-current={active && !props.capsule?.inStartHub && path.at(-1)?.type === 'search' ? 'page' : undefined}
           onClick={search}><Icon name="search" size={18} />{t('library:search')}</button>}
-        {live && <button onClick={live}><Icon name="tv" size={18} />{t('library:liveTv')}</button>}
+        {live && <button aria-current={props.subpage === 'live' ? 'page' : undefined} onClick={live}><Icon name="tv" size={18} />{t('library:liveTv')}</button>}
         {files && <button onClick={files}><Icon name="folder" size={18} />{t('home:files')}</button>}
       </nav>
       <div className="mm-topbar-end">
         {props.roomStatus}
-        {props.download && <button className="mm-pill-btn mm-pill-btn--icon" aria-label={t('library:downloads')} title={t('library:downloads')} onClick={props.download}><Icon name="download" size={17} /></button>}
+        {props.download && <button className="mm-pill-btn mm-pill-btn--icon" aria-current={props.subpage === 'downloads' ? 'page' : undefined} aria-label={t('library:downloads')} title={t('library:downloads')} onClick={props.download}><Icon name="download" size={17} /></button>}
         <AppSettingsButton count={props.count} open={sources} />
       </div>
     </header>
@@ -550,7 +551,7 @@ export function LibraryHomeScreen(props: Props) {
     </aside>}
     {props.children}
     {(pin.failed || hero.failed || home.orders.failed || home.orders.movies.failed || home.orders.series.failed) && <p role="alert">{t('common:preferenceError')}</p>}
-    {home.failed.map(slot => home.scope.locked?.includes(slot.slotId) ? <div role="status" key={slot.slotId} className="catalog-notice">
+    {!props.subpage && home.failed.map(slot => home.scope.locked?.includes(slot.slotId) ? <div role="status" key={slot.slotId} className="catalog-notice">
       <span><bdi>{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</bdi> · {t('library:profileLocked')}</span>
       <button className="secondary" disabled={props.busy} onClick={() => props.reconnect(slot)}>{t('library:unlockProfile')}</button>
     </div> : <div role="status" key={slot.slotId} className="catalog-notice">
