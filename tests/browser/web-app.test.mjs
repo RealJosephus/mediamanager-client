@@ -1085,6 +1085,8 @@ test('a system fullscreen exit restores the window controls and stops on the fir
   const back = page.getByRole('button', { name: 'Stop playback' });
   for (const width of [320, 810]) {
     await page.setViewportSize({ width, height: 460 });
+    await page.waitForFunction(compact =>
+      document.querySelector('.native-stage .player-strip')?.hasAttribute('data-compact') === compact, width === 320);
     const aligned = await page.locator('.native-stage .player-strip').evaluate(strip => {
       const root = document.documentElement;
       const original = root.dataset.windowCaption;

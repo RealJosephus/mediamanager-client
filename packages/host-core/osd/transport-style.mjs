@@ -262,7 +262,7 @@ export const transportStyles = `
 }
 @media (max-width: 760px) { .controls { --edge-gap: 4px; } .transport-row { gap: 0; } }
 .player-tools { margin-inline-start: auto; display: flex; flex: none; align-items: center; gap: 2px; }
-.player-strip.native-header[data-compact] { gap: 2px; }
+.player-strip.native-header[data-compact] { --strip-control-gap: 2px; }
 .player-strip[data-compact] .player-tools { gap: 0; }
 .player-strip[data-compact] .panel-button svg { width: 19px; height: 19px; }
 .transport-menus { display: flex; align-items: center; flex: none; gap: 4px; }
