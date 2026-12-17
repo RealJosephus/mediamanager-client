@@ -268,6 +268,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   height: 100%;
   object-fit: cover;
 }
+.detail-poster-frame.episode-artwork { aspect-ratio: auto; }
+.episode-artwork .detail-poster { height: auto; aspect-ratio: auto 16 / 9; object-fit: contain; }
 .detail-summary:has(.detail-playing) .detail-poster-frame { display: none; }
 .detail-summary:has(.detail-playing) .detail-title { margin-block-end: max(12px, var(--panel-gap)); }
 .detail-scroll:has(.detail-playing, .stage[data-immersive], .native-library-playback) > .detail-backdrop,
@@ -750,22 +752,43 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .detail-episode .episode-link { gap: var(--mm-space-md); }
   .detail-options .choice-field { width: 100%; }
 }
+/* Keep long text below a tablet poster or an episode still. */
+@media (min-width: 640px) {
+  .detail-summary:has(> .episode-artwork):not(:has(.detail-playing)) {
+    display: grid; grid-template-columns: min(42%, 100% - 500px) minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .episode-artwork + .detail-body:not(:has(.detail-playing)) { display: contents; }
+  .detail-summary > .detail-poster-frame { grid-area: 1 / 1 / 3 / 2; }
+  .detail-summary > .episode-artwork { width: 100%; align-self: center; }
+  .detail-body > .detail-title { grid-column: 2; align-self: end; }
+  .detail-body > .detail-controls { grid-column: 2; align-self: start; }
+  .detail-body > :not(.detail-title, .detail-controls) { grid-column: 1 / -1; }
+  .episode-artwork + .detail-body > .detail-controls { margin-block-end: 0; }
+}
 @media (min-width: 640px) and (max-width: 899px) {
-  /* Keep the actions beside the poster, then use the full sheet for long text. */
   .detail-summary:has(> .detail-poster-frame):not(:has(.detail-playing)) {
     display: grid; grid-template-columns: clamp(150px, 26%, 195px) minmax(0, 1fr);
     gap: 0 20px;
   }
-  .detail-summary:has(> .detail-poster-frame):not(:has(.detail-playing)) > .detail-body { display: contents; }
-  .detail-summary > .detail-poster-frame { width: 100%; grid-area: 1 / 1 / 3 / 2; align-self: center; }
-  .detail-body > .detail-title { grid-column: 2; align-self: end; }
-  .detail-body > .detail-controls { grid-column: 2; align-self: start; margin-block-end: 0; }
-  .detail-body > :not(.detail-title, .detail-controls) { grid-column: 1 / -1; }
+  .detail-poster-frame + .detail-body:not(:has(.detail-playing)) { display: contents; }
+  .detail-summary > .detail-poster-frame { width: 100%; align-self: center; }
+  .detail-body > .detail-controls { margin-block-end: 0; }
   .detail-summary:has(> .detail-poster-frame):not(:has(.detail-playing)) .detail-synopsis { margin-block-start: 18px; }
+
+  /* Put the action group below the still when it no longer fits beside it. */
+  .detail-summary:has(> .episode-artwork):not(:has(.detail-playing)) {
+    grid-template-columns: 32% minmax(0, 1fr);
+  }
+  .detail-summary > .episode-artwork { grid-row: 1; }
+  .episode-artwork + .detail-body > .detail-title { align-self: center; margin-block-end: 0; }
+  .episode-artwork + .detail-body > .detail-controls:not(:has(.detail-playing)) {
+    grid-column: 1 / -1; margin-block-start: var(--panel-gap);
+  }
 }
 @media (max-height: 480px) {
   .detail-sheet .detail-scroll .detail-summary { padding-block-start: calc(64px + var(--top)); }
-  .detail-summary .detail-poster-frame { width: 140px; }
+  .detail-summary .detail-poster-frame:not(.episode-artwork) { width: 140px; }
   .detail-scroll:has(> .detail-backdrop)::before { background: linear-gradient(color-mix(in srgb, var(--mm-surface-modal) 60%, transparent), var(--mm-surface-modal)); }
 }
 @media (max-width: 639px) {

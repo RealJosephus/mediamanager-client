@@ -2,15 +2,16 @@ import {
   mergeCatalogEntries, resolveCardPresentation, resolveDetailTarget,
   type CatalogCandidate, type ConnectionSlot, type MergedMediaGroup,
 } from '@mediamanager/host-core';
-import type { SourceCatalogEntry, SourceLibrarySort } from '@mediamanager/plugin-sdk';
+import type { SourceCatalogEntry, SourceLibrarySort, SourceMediaCard } from '@mediamanager/plugin-sdk';
 import type { MergedCatalogEntry, MergedSourceRef } from './library.ts';
 import type { CatalogCard } from './home.ts';
 
 type VideoDomain = MergedCatalogEntry['domain'];
 
-export function videoCandidate(entry: SourceCatalogEntry, domain: VideoDomain, slot: Pick<ConnectionSlot, 'slotId' | 'playable'>): CatalogCandidate {
+export function videoCandidate(entry: SourceCatalogEntry | SourceMediaCard, domain: VideoDomain, slot: Pick<ConnectionSlot, 'slotId' | 'playable'>): CatalogCandidate {
   return {
     slotId: slot.slotId, itemId: entry.id, domain, playable: slot.playable,
+    ...slot.playable && 'kind' in entry && entry.kind === domain && { mediaCard: entry },
     title: entry.title, episodeOrder: entry.episodeOrder, titleLanguage: entry.titleLanguage,
     overviewLanguage: entry.overviewLanguage, year: entry.year, premiereDate: entry.premiereDate,
     latestEpisodeAiredAt: entry.latestEpisodeAiredAt, overview: entry.overview, posterUrl: entry.posterUrl,
@@ -54,6 +55,7 @@ export function videoGroup(group: MergedMediaGroup, priorityOrder: readonly stri
     cardServerName: cardSlot?.serverName ?? card.slotId,
     targetSlotId: detail.target.slotId,
     targetItemId: detail.target.itemId,
+    ...detail.target.mediaCard && { mediaCard: detail.target.mediaCard },
     playable: !detail.metadataOnlyFallback,
     metadataOnlyFallback: detail.metadataOnlyFallback,
     playableSources: detail.playableAlternatives.map(toRef),

@@ -2,7 +2,7 @@
 import { key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
-import { episodeOrder, subtitleTracks, videoLibrary } from '../video-library.mjs';
+import { subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
@@ -444,7 +444,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     /** @param {Record<string, unknown>} item */
     function bookCard(item) {
       if (item?.Type !== 'Book' || (serverId && item.ServerId != null && item.ServerId !== serverId)) throw new Error('response');
-      const { type: _type, ...card } = mapEntry(item);
+      const card = mapEntry(item);
       if (card.posterUrl) {
         const poster = new URL(card.posterUrl);
         poster.searchParams.set('api_key', token);
@@ -536,8 +536,6 @@ export async function connectEmby({ address, username, password, deviceId, clien
     })() : undefined;
     return {
       id: item.Id,
-      type: item.Type === 'Series' ? 'series' : item.Type === 'Episode' ? 'episode' : 'movie',
-      episodeOrder: item.Type === 'Series' ? episodeOrder(item) : undefined,
       title: item.Name,
       year: Number.isInteger(item.ProductionYear) ? /** @type {number} */ (item.ProductionYear) : undefined,
       premiereDate: typeof item.PremiereDate === 'string' ? item.PremiereDate : undefined,
@@ -823,43 +821,6 @@ export async function connectEmby({ address, username, password, deviceId, clien
     bookReader,
     admin,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
-    /** @param {'Movie' | 'Series'} itemType @param {string} search @param {number} offset */
-    async browse(itemType, search, offset) {
-      const query = new URLSearchParams({
-        IncludeItemTypes: itemType, Recursive: 'true', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate',
-        EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1', EnableTotalRecordCount: 'true',
-        SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
-        StartIndex: String(offset), Limit: String(pageSize),
-      });
-      if (search.trim()) query.set('SearchTerm', search.trim());
-      const result = await (await request(itemsPath + '?' + query)).json();
-      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount)) throw new Error('response');
-      const entries = result.Items.map(mapEntry);
-      const next = offset + entries.length;
-      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
-    },
-    /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
-    async browseMovies(search, offset, resumeOnly = false) {
-      if (resumeOnly) return videos.resume(offset);
-      const query = new URLSearchParams({
-        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate',
-        EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1', EnableTotalRecordCount: 'true',
-        StartIndex: String(offset), Limit: String(pageSize),
-      });
-      query.set('Recursive', 'true');
-      query.set('SortBy', 'PremiereDate,SortName');
-      query.set('SortOrder', 'Descending,Ascending');
-      if (search.trim()) query.set('SearchTerm', search.trim());
-      const result = await (await request(itemsPath + '?' + query)).json();
-      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount)) throw new Error('response');
-      const entries = result.Items.map(mapEntry);
-      const next = offset + entries.length;
-      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
-    },
-    /** @param {string} search @param {number} offset */
-    async browseSeries(search, offset) {
-      return this.browse('Series', search, offset);
-    },
     /** @param {string} itemId @param {boolean} favorite */
     async setFavorite(itemId, favorite) {
       if (!isSafePathSegment(itemId)) throw new Error('response');

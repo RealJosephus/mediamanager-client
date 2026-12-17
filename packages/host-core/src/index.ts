@@ -5,7 +5,7 @@ import {
   type CrossSourceWatchEvent, type DanmakuComment, type DanmakuFilterRule, type DanmakuFingerprint,
   type DanmakuMatch, type DanmakuPlugin, type HostCapability, type KeyValueBackend, type MediaDomain, type PluginManifest,
   type PluginSlot, type ProviderIds, type SourceAccountKind, type SourceDomainCapability, type SourcePlugin,
-  type SourceEpisodeOrder, type SourcePluginConnectContext, type SourcePluginFieldValues, type SpatialDepthDescriptor,
+  type SourceEpisodeOrder, type SourceMediaCard, type SourcePluginConnectContext, type SourcePluginFieldValues, type SpatialDepthDescriptor,
   type SpatialDepthPlugin, type StreamDeliveryMode, type VideoMaskDescriptor, type VideoMaskPlugin,
   type VideoShaderPassDescriptor, type VideoShaderPlugin, type WorkspacePlugin,
   type PlaybackFilterPlugin, type VideoEdgeProfile, type WorkspaceSession,
@@ -89,6 +89,7 @@ export function canSyncCrossSourceStateToSlot(originSlotId: string, targetSlot: 
 }
 
 export interface CatalogCandidate {
+  mediaCard?: SourceMediaCard;
   slotId: string;
   itemId: string;
   /** Artist cards can be grouped, but never carry media progress. */

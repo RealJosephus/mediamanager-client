@@ -175,6 +175,7 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
     duration, item.contentRating].filter(Boolean);
   const rating = item.communityRating ? formatMeasurement(item.communityRating, locale, 1) : undefined;
   const badges = movie ? mediaBadges(editionFor(movie)) : [];
+  const episode = 'type' in item && item.type === 'episode';
   const poster = prefs.poster.value === 'true' ? item.posterUrl : undefined;
   const screen = useContext(EpisodeScreen);
   const returnLink = (label: ReactNode) => playing && screen
@@ -182,7 +183,8 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
     : label;
   const groups = workTerms(item);
   return <div className="detail-summary">
-    <Artwork url={poster} variant="card" frameClassName="detail-poster-frame" className="detail-poster" />
+    <Artwork url={poster} variant="card" frameClassName={episode ? 'detail-poster-frame episode-artwork' : 'detail-poster-frame'}
+      className="detail-poster" />
     <div className="detail-body">
       <header className="detail-title">
         {context && <p className="library-context" dir="auto">{returnLink(context)}</p>}

@@ -1,7 +1,7 @@
 // @ts-check
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
-import { episodeOrder, subtitleTracks, videoLibrary } from '../video-library.mjs';
+import { subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { isManagementIdentity } from '../media-browser-auth.mjs';
@@ -190,37 +190,6 @@ function primaryPosterUrl(item, root) {
   url.searchParams.set('tag', tag.trim());
   url.searchParams.set('maxWidth', '400');
   return url.href;
-}
-
-/** @param {ItemDto} item @param {string} [root] */
-function movie(item, root) {
-  if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string' || item.Type !== 'Movie') {
-    throw new Error('response');
-  }
-  return {
-    id: String(item.Id), title: item.Name, year: Number.isInteger(item.ProductionYear) ? item.ProductionYear : undefined,
-    premiereDate: typeof item.PremiereDate === 'string' && item.PremiereDate ? item.PremiereDate : undefined,
-    overview: typeof item.Overview === 'string' ? item.Overview : '',
-    posterUrl: primaryPosterUrl(item, root),
-    duration: seconds(item.RunTimeTicks), position: seconds(item.UserData?.PlaybackPositionTicks),
-    providerIds: extractProviderIds(item.ProviderIds),
-  };
-}
-
-/** @param {ItemDto} item @param {string} [root] */
-function seriesEntry(item, root) {
-  if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string' || item.Type !== 'Series') {
-    throw new Error('response');
-  }
-  return {
-    id: String(item.Id), title: item.Name, year: Number.isInteger(item.ProductionYear) ? item.ProductionYear : undefined,
-    premiereDate: typeof item.PremiereDate === 'string' && item.PremiereDate ? item.PremiereDate : undefined,
-    overview: typeof item.Overview === 'string' ? item.Overview : '',
-    posterUrl: primaryPosterUrl(item, root),
-    unplayedCount: Number.isInteger(item.UserData?.UnplayedItemCount) ? item.UserData?.UnplayedItemCount : undefined,
-    episodeOrder: episodeOrder(item),
-    providerIds: extractProviderIds(item.ProviderIds),
-  };
 }
 
 const segmentKinds = /** @type {const} */ (['commercial', 'preview', 'recap', 'outro', 'intro']);
@@ -676,26 +645,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     admin: login.User.Policy?.IsAdministrator === true ? adminOperations(request, root) : undefined,
-    /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
-    async browse(search, offset, resumeOnly = false) {
-      if (resumeOnly) return videos.resume(offset);
-      const query = new URLSearchParams({
-        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate', EnableUserData: 'true',
-        EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
-        EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize),
-      });
-      query.set('Recursive', 'true');
-      query.set('SortBy', 'PremiereDate,SortName');
-      query.set('SortOrder', 'Descending,Ascending');
-      if (search.trim()) query.set('SearchTerm', search.trim());
-      const result = await (await request(items + '?' + query)).json();
-      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) {
-        throw new Error('response');
-      }
-      const entries = /** @type {ItemDto[]} */ (result.Items).map(item => movie(item, root));
-      const next = offset + entries.length;
-      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
-    },
+    browse: videos.browseMovies,
     /** @param {string} search @param {number} offset */
     async browseBooks(search, offset) {
       const query = new URLSearchParams({ IncludeItemTypes: 'Book', Recursive: 'true', Fields: 'Overview', EnableUserData: 'true',
@@ -760,23 +710,6 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         body: JSON.stringify({ PlaybackPositionTicks: ticks, LastPlayedDate: new Date().toISOString(),
           ...(progress.finished ? { Played: true } : {}) }) });
       return true;
-    },
-    /** @param {string} search @param {number} offset */
-    async browseSeries(search, offset) {
-      const query = new URLSearchParams({
-        IncludeItemTypes: 'Series', Recursive: 'true', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate', EnableUserData: 'true',
-        EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
-        EnableTotalRecordCount: 'true', SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
-        StartIndex: String(offset), Limit: String(pageSize),
-      });
-      if (search.trim()) query.set('SearchTerm', search.trim());
-      const result = await (await request(items + '?' + query)).json();
-      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) {
-        throw new Error('response');
-      }
-      const entries = /** @type {ItemDto[]} */ (result.Items).map(item => seriesEntry(item, root));
-      const next = offset + entries.length;
-      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
     },
     /** @param {string} itemId @param {boolean} favorite */
     async setFavorite(itemId, favorite) {

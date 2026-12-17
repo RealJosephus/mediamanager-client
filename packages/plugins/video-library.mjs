@@ -106,11 +106,9 @@ function metadata(row, card, root) {
     } catch { /* Invalid external trailer. */ }
     return [];
   }) : [];
-  // An episode's Primary is normally a landscape still. Keep it as the thumbnail.
-  const seriesPoster = card.kind === 'episode' ? image(root, card.seriesId, 'Primary', row.SeriesPrimaryImageTag, 560) : undefined;
   const parentLogo = card.kind === 'episode' && !card.spoilerHidden && row.ParentLogoImageTag
     ? image(root, row.ParentLogoItemId ?? card.seriesId, 'Logo', row.ParentLogoImageTag, 800) : undefined;
-  return { posterUrl: seriesPoster ?? card.posterUrl, thumbUrl: card.thumbUrl, backdropUrl: card.backdropUrl, logoUrl: card.logoUrl ?? parentLogo,
+  return { posterUrl: card.posterUrl, thumbUrl: card.thumbUrl, backdropUrl: card.backdropUrl, logoUrl: card.logoUrl ?? parentLogo,
     spoilerHidden: card.spoilerHidden, missing: card.missing, contentRating: label(row.OfficialRating),
     communityRating: Number.isFinite(row.CommunityRating) ? row.CommunityRating : undefined,
     ...videoTerms(row.GenreItems, row.Studios, validId, row.Genres),
@@ -178,7 +176,8 @@ export function videoLibrary(options) {
   /** @param {Row} row @param {boolean} [reveal] @param {boolean} [inResume] */
   function card(row, reveal = false, inResume = false) {
     const value = mediaCard(row, { root, providerIds, canDownload: native && policy.EnableContentDownloading !== false,
-      hideSpoilers: !reveal && model?.settings.hideSpoilers, episodeImages: !inResume || model?.settings.useEpisodeImages === true });
+      canHide: variant && inResume, hideSpoilers: !reveal && model?.settings.hideSpoilers,
+      episodeImages: !inResume || model?.settings.useEpisodeImages === true });
     if (!value || value.missing && model?.library.hideMissingEpisodes) return;
     if (policy.EnableMediaPlayback === false) value.playable = false;
     return value;
@@ -192,6 +191,31 @@ export function videoLibrary(options) {
     const query = new URLSearchParams({ UserId: userId, MediaTypes: 'Video', Fields: 'ProviderIds,Overview', ...images,
       EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize) });
     return cardPage(await get(items + '/Resume?' + query), offset, pageSize, row => card(row, false, true));
+  }
+  /** @param {'Movie' | 'Series'} type @param {string} search @param {number} offset */
+  async function browse(type, search, offset) {
+    const query = new URLSearchParams({
+      IncludeItemTypes: type, Recursive: 'true', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate',
+      EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
+      EnableTotalRecordCount: 'true', SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
+      StartIndex: String(offset), Limit: String(pageSize),
+    });
+    if (search.trim()) query.set('SearchTerm', search.trim());
+    const result = await get(items + '?' + query);
+    if (!Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) throw new Error('response');
+    const { entries, next } = cardPage(result, offset, pageSize, row => {
+      if (!row || !isId(row.Id) || typeof row.Name !== 'string' || (native && row.Type !== type)) throw new Error('response');
+      return card(row.Type ? row : { ...row, Type: type });
+    });
+    return { entries, next };
+  }
+  /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
+  function browseMovies(search, offset, resumeOnly = false) {
+    return resumeOnly ? resume(offset) : browse('Movie', search, offset);
+  }
+  /** @param {string} search @param {number} offset */
+  function browseSeries(search, offset) {
+    return browse('Series', search, offset);
   }
   /** @type {NonNullable<Session['searchSyncItems']>} */
   async function searchSyncItems(term, offset, seriesId) {
@@ -409,7 +433,7 @@ export function videoLibrary(options) {
     if (kind === 'parts' && (entries.length !== data.length || !entries.length)) throw new Error('parts-incomplete');
     return { entries, next: null, total: entries.length };
   }
-  return { ...photoLibrary({ ...options, get, items }), presentation, resume, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
+  return { ...photoLibrary({ ...options, get, items }), presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
 }
 
 /** @param {unknown} reason */

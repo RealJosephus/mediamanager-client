@@ -11,14 +11,13 @@ import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/pro
 import { Icon } from './transport';
 import { CatalogTabs, moveAlongRow } from './catalog-rail';
 import { HoverTitle } from './hover-title';
-import { BrowseCard, useCatalogPending } from './catalog-card';
-import { watchedPercent } from './card-flag';
+import { BrowseCard, CardButton, useCatalogPending, type CatalogActions } from './catalog-card';
 import { IconButton } from './library-heading';
 import { RetainedPage } from './retained-page';
 import { Modal } from './modal';
 import { SourceOrder } from './source-order';
 import { DevicePlayback } from './device-playback';
-import { episodeHeading, formatEpisodeTag, resumeAt, videoActions } from '@mediamanager/app-state/video';
+import { formatEpisodeTag, resumeAt, videoActions } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen } from './library-home';
 import { DiscoveryCard, DiscoveryDetails, DiscoveryHome, DiscoveryOrder } from './library-discovery';
 import { BrowseGrid, CatalogScreen } from './library-catalog';
@@ -1215,6 +1214,28 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const episodeContext = movie?.type === 'episode' ? formatEpisodeTag(movie, !hasParent) : '';
   const inHome = section === 'home' && hasPlayableSlot;
   const browsing = !inHome && !startHubOpen && !!mediaSlots.length;
+  const downloads = !groupPlaying && downloadSlots.length ? () => { setStartHubOpen(false); setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId); } : undefined;
+  const sharedCardActions = { busy, lists, openCard, merged: mergedMode, download: downloads, sourceName: home.sourceName,
+    showSourceBadges: home.sourceBadges.loaded && home.sourceBadges.value === 'true' };
+  const feedActions: CatalogActions | null = source.current && {
+    ...sharedCardActions, source: source.current,
+    refresh() {
+      home.refreshCards();
+      if (scopedSlotId) setInvalidated(previous => new Map(previous).set(scopedSlotId, {
+        cardsOnly: previous.get(scopedSlotId)?.cardsOnly !== false,
+      }));
+    },
+  };
+  function videoCard(item: LibraryPage['entries'][number] | LibraryNextUpPage['entries'][number], merged?: MergedCatalogEntry) {
+    const slot = merged ? slots.find(slot => slot.slotId === merged.targetSlotId) : activeSlot;
+    if (!slot || !feedActions) return null;
+    // Older catalog providers only return basic metadata. Keep actions opt-in.
+    const kind = section === 'shows' ? 'series' : section === 'nextUp' || 'seriesName' in item ? 'episode' : 'movie';
+    const card: SourceMediaCard = { kind, playable: false, ...item };
+    const landscape = section === 'resume' || section === 'nextUp';
+    return <CardButton key={merged?.key ?? card.id} entry={{ slot, card, merged }} actions={feedActions}
+      shape={landscape ? 'landscape' : 'poster'} resume={section === 'resume'} />;
+  }
   const browsePage = <>
     {discovery && discoveryOrder.loaded && seriesOrder.loaded && source.current &&
       <RetainedPage className="home-body discovery-view" active={browsing && section === 'home'} key={discoverySlotId ?? 'discovery'}>
@@ -1268,8 +1289,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </>}
       {showMergedList && mergedPage && <>
         {mergedPage.warnings.length > 0 && <p role="status">{t('library:sourceUnavailable', { names: mergedPage.warnings.join(', ') })}</p>}
-        {mergedPage.entries.length ? <BrowseGrid>{mergedPage.entries.map(entry =>
-          <DiscoveryCard key={entry.key} entry={entry} sources={mergedMode && hasMultipleSlots ? home.sourceName : undefined}
+        {mergedPage.entries.length ? <BrowseGrid>{mergedPage.entries.map(entry => entry.mediaCard
+          ? videoCard({ ...entry.mediaCard, title: entry.title, titleLanguage: entry.titleLanguage,
+              posterUrl: entry.posterUrl, year: entry.year }, entry)
+          : <DiscoveryCard key={entry.key} entry={entry} sources={mergedMode && hasMultipleSlots ? home.sourceName : undefined}
             showBadge={home.sourceBadges.loaded && home.sourceBadges.value === 'true'} busy={busy} open={openDiscovery} />
         )}</BrowseGrid> : !mergedPage.warnings.length && <EmptyState
           icon={section === 'shows' ? seriesSearch ? 'search' : 'tv' : search ? 'search' : 'film'}
@@ -1279,48 +1302,24 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           {t(section === 'shows' ? 'library:loadMoreShows' : 'library:loadMore')}
         </button>}
       </>}
-      {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <BrowseGrid landscape={section === 'resume'}>{page.entries.map(entry => {
-        const resumeEntry: typeof entry & Partial<Pick<SourceMediaCard, 'seriesName' | 'seasonNumber' | 'episodeNumber' | 'episodeNumberEnd'>> = entry;
-        const isResumeEpisode = section === 'resume' && (Boolean(resumeEntry.seriesName) || resumeEntry.episodeNumber !== undefined);
-        const cardTitle = isResumeEpisode ? episodeHeading(resumeEntry).text : entry.title;
-        const sub = section === 'resume' ? formatPlaybackTime(entry.position) : (entry.year !== undefined ? String(entry.year) : '');
-        const progress = section === 'resume' ? watchedPercent(entry) : 0;
-        return <BrowseCard key={entry.id} title={cardTitle} lang={entry.titleLanguage} subtitle={sub}
-          poster={entry.posterUrl} fallback="film" progress={progress} busy={busy} open={button => {
-            rememberCard(button);
-            setActiveMergedEntry(undefined);
-            void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
-          }} />;
-      })}</BrowseGrid> : <EmptyState icon={section === 'resume' ? 'history' : search ? 'search' : 'film'}
+      {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <BrowseGrid landscape={section === 'resume'}>
+        {page.entries.map(entry => videoCard(entry))}
+      </BrowseGrid> : <EmptyState icon={section === 'resume' ? 'history' : search ? 'search' : 'film'}
         title={t(section === 'resume' ? 'library:noResume' : 'library:empty')} />)}
       {!showMergedList && (section === 'movies' || section === 'resume') && page?.next != null && <button className="secondary" disabled={busy}
         onClick={() => browseMovies(search, page.next!, section === 'resume')}>{t('library:loadMore')}</button>}
-      {!showMergedList && section === 'shows' && seriesPage && (seriesPage.entries.length ? <BrowseGrid>{seriesPage.entries.map(entry =>
-        <BrowseCard key={entry.id} title={entry.title} lang={entry.titleLanguage} subtitle={entry.year}
-          poster={entry.posterUrl} fallback="tv" busy={busy} open={button => {
-          rememberCard(button);
-          setActiveMergedEntry(undefined);
-          openSeries(entry.id, activeSlotId);
-        }} />
-      )}</BrowseGrid> : <EmptyState icon={seriesSearch ? 'search' : 'tv'} title={t('library:noShows')} />)}
+      {!showMergedList && section === 'shows' && seriesPage && (seriesPage.entries.length ? <BrowseGrid>
+        {seriesPage.entries.map(entry => videoCard(entry))}
+      </BrowseGrid> : <EmptyState icon={seriesSearch ? 'search' : 'tv'} title={t('library:noShows')} />)}
       {!showMergedList && section === 'shows' && seriesPage?.next != null && <button className="secondary" disabled={busy}
         onClick={() => browseShows(seriesSearch, seriesPage.next!)}>{t('library:loadMoreShows')}</button>}
-      {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <BrowseGrid landscape>{nextUpPage.entries.map(entry => {
-        const subtitle = episodeHeading(entry).text;
-        const timeText = entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
-        const progress = watchedPercent(entry);
-        return <BrowseCard key={entry.id} title={subtitle} subtitle={timeText}
-          poster={entry.posterUrl} fallback="film" progress={progress} busy={busy} open={button => {
-            rememberCard(button);
-            setActiveMergedEntry(undefined);
-            void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
-          }} />;
-      })}</BrowseGrid> : <p>{t('library:noNextUp')}</p>)}
+      {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <BrowseGrid landscape>
+        {nextUpPage.entries.map(entry => videoCard(entry))}
+      </BrowseGrid> : <p>{t('library:noNextUp')}</p>)}
       {section === 'nextUp' && nextUpPage?.next != null && <button className="secondary" disabled={busy}
         onClick={() => browseNextUp(nextUpPage.next!)}>{t('library:loadMoreNextUp')}</button>}
     </RetainedPage>}
   </>;
-  const downloads = !groupPlaying && downloadSlots.length ? () => { setStartHubOpen(false); setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId); } : undefined;
   const scopeName = sourceLabels(mediaSlots, locales.formatLocale)[mediaSlots.findIndex(slot => slot.slotId === activeSlotId)];
   const discoveryLinks = plugins.flatMap<DiscoveryLink>(plugin => {
     if (!plugin.directDiscovery || !(plugin.enabled || plugin.onDemand)) return [];
@@ -1412,7 +1411,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     </div>}
     {connected && <>
       {source.current && <div inert={detail} aria-hidden={detail || undefined}>
-        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered} detailOpen={detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome && !startHubOpen} busy={busy} tools={tools}
+        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered} detailOpen={detail} roomStatus={roomStatus} {...sharedCardActions} home={home} source={source.current} active={inHome && !startHubOpen} tools={tools}
           capsule={capsuleProps} discoveryNavigation={discoveryNavigation}
           inlineSearch={section === 'movies' || section === 'shows' || section === 'books' || (discovery && section === 'home')}
           onOpenFeed={feed => {
@@ -1434,7 +1433,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             books: readerSlots.length > 0,
             photos: photoSlots.length > 0,
           }}
-          openCard={openCard} download={downloads} files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
+          files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
             open: item => void run(active => active.call('openDownloadedFile', item), setLocalResult) } : undefined}
           live={!groupPlaying && liveSlots.length ? () => { setStartHubOpen(false); setLiveOpen(true); } : undefined}
           reconnect={slot => profile.isLocked(slot.slotId) ? profile.open(slot) : reauthenticate(slot)} retry={() => void run(async active => {

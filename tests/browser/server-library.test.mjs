@@ -1362,8 +1362,8 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
         AccessToken: token, ServerId: 'film-server' });
       return;
     }
-    if (url.pathname.endsWith('/Images/Backdrop/0')) {
-      if (url.pathname.includes('/' + ep1Id + '/')) return res.writeHead(404).end();
+    if (url.pathname === '/media/Items/' + ep1Id + '/Images/Backdrop/0') return res.writeHead(404).end();
+    if (url.pathname.endsWith('/Images/Backdrop/0') || url.pathname === '/media/Items/' + ep1Id + '/Images/Primary') {
       res.writeHead(200, { 'Content-Type': 'image/svg+xml' }).end(
         '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="teal"/></svg>');
       return;
@@ -1432,6 +1432,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       ], TotalRecordCount: 1 });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + ep1Id) {
       json(200, { Id: ep1Id, Type: 'Episode', Name: 'Launch', SeriesId: seriesId, SeriesName: 'Starlight',
+        ImageTags: { Primary: 'launch-still' }, SeriesPrimaryImageTag: 'series-poster',
         ParentLogoItemId: seriesId, ParentLogoImageTag: 'show-logo', BackdropImageTags: ['missing-art'],
         ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, Overview: 'Double premiere.', RunTimeTicks: 100000000,
         UserData: { PlaybackPositionTicks: saved.get(ep1Id) } });
@@ -1467,7 +1468,13 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'TV shows' }).click();
-  await page.getByRole('button', { name: 'Starlight 2026', exact: true }).click();
+  const showCard = page.getByRole('button', { name: 'Starlight 2026', exact: true });
+  const cardMenu = page.locator('.card-menu[open]');
+  await showCard.press('Shift+F10');
+  await cardMenu.getByRole('button', { name: 'Mark as played' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(await showCard.evaluate(button => button === document.activeElement));
+  await showCard.click();
   assert.equal(requests.find(({ url }) => url.pathname === '/media/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Series')?.url.searchParams.get('Limit'), '40');
   await page.getByText('Orbital chronicle.').waitFor();
   assert.equal(await page.locator('select').count(), 0);
@@ -1638,6 +1645,18 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.getByRole('button', { name: 'E1–2 · Launch 0:10', exact: true }).click();
   await page.locator('.detail-episode-picker').filter({ hasText: /^E1–2$/ }).waitFor();
   await backdrop('season-art');
+  await page.waitForFunction(() => {
+    const still = document.querySelector('.detail-poster');
+    return still?.naturalWidth && new URL(still.src).searchParams.get('tag') === 'launch-still';
+  });
+  assert.ok(await page.locator('.detail-summary').evaluate(summary => {
+    const image = summary.querySelector('.detail-poster');
+    const art = image.getBoundingClientRect();
+    const controls = summary.querySelector('.detail-controls').getBoundingClientRect();
+    const synopsis = summary.querySelector('.detail-synopsis').getBoundingClientRect();
+    return Math.abs(art.width / art.height - image.naturalWidth / image.naturalHeight) < 0.02 &&
+      controls.left > art.right && synopsis.top >= Math.max(controls.bottom, art.bottom) && Math.abs(synopsis.left - art.left) <= 2;
+  }), 'The episode still keeps its aspect ratio and the synopsis clears both columns');
   const episodeNav = page.locator('.library-detail-actions[data-episode]');
   await episodeNav.locator('.detail-next').waitFor();
   assert.equal(await episodeNav.locator(':is(.detail-season-picker, .detail-episode-picker) svg').count(), 0);
@@ -1935,8 +1954,13 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await seasonGrid.waitFor();
   await page.getByRole('button', { name: 'Back to TV shows' }).click();
   await page.locator('.catalog-tabs').getByRole('button', { name: 'Next up', exact: true }).click();
-  await page.getByRole('button', { name: /^Starlight · S1E3 · Drift 0:/ }).waitFor();
-  const nextCard = page.getByRole('button', { name: /^Starlight · S1E3 · Drift 0:/ });
+  const nextCard = page.locator('.card-link:visible').filter({ hasText: 'Drift' });
+  await nextCard.waitFor();
+  assert.match(await nextCard.innerText(), /Starlight\s+S1E3\s*·\s*Drift/);
+  await nextCard.locator('.card-art').click({ button: 'right', position: { x: 18, y: 22 } });
+  await cardMenu.getByRole('button', { name: 'Play', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(await nextCard.evaluate(button => button === document.activeElement));
   await nextCard.click();
   await page.locator('.detail-next').click();
   await page.locator('.detail-back').filter({ hasText: 'Season 2' }).waitFor();

@@ -134,6 +134,7 @@ export interface MergedSourceRef {
 }
 
 export interface MergedCatalogEntry {
+  mediaCard?: SourceMediaCard;
   discoveryDetail?: SourceCatalogDetail;
   key: string;
   domain: 'movie' | 'series';

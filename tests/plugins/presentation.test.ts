@@ -431,7 +431,8 @@ test('specials and multi-episode files retain their order and spoilers require e
   }
   const revealed = await session.details!(episode, undefined, true);
   assert.equal(revealed.overview, entry.Overview);
-  assert.match(revealed.posterUrl!, /show-poster/);
+  assert.match(revealed.posterUrl!, /ending-frame/);
+  assert.doesNotMatch(revealed.posterUrl!, /show-poster/);
   assert.match(revealed.thumbUrl!, /ending-frame/);
   assert.match(revealed.backdropUrl!, /safe-show/);
   assert.equal((await session.details!(episode)).overview, '');
