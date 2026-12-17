@@ -9,7 +9,7 @@ import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLi
 import { useEffect, useState } from 'react';
 import { Text } from './LocalizedText';
 import { BackHandler, ScrollView, TextInput, View } from 'react-native';
-import { Action, ConfirmationDialog, LibraryHeading } from './Action';
+import { Action, ConfirmationDialog, LibraryHeading, Reorder } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVLocaleSettings } from './TVLocaleSettings';
 
@@ -73,14 +73,6 @@ export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
     {confirmation && <ConfirmationDialog title={confirmation.text} label={confirmation.label} cancel={() => ask(undefined)}
       confirm={() => { ask(undefined); confirmation.confirm(); }} />}
   </View>;
-}
-
-function Reorder({ index, count, move }: { index: number; count: number; move(to: number): void }) {
-  const t = useMessages();
-  return <>
-    <Action label={t('library:moveUp')} disabled={index === 0} press={() => move(index - 1)} />
-    <Action label={t('library:moveDown')} disabled={index === count - 1} press={() => move(index + 1)} />
-  </>;
 }
 
 function SettingsPanel({ home, account, editor, controller, panel, dirty, changed, ask }: { home: LibraryHome; account: AccountHome;

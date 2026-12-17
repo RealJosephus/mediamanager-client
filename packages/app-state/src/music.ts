@@ -114,6 +114,11 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
   const entries: readonly MusicItem[] = route.album ? visibleTracks : queueView
     ? queue.entries.map(({ key, slotId, track }) => ({ ...track, kind: 'track', queueId: key, queueSlot: slotId })) : page.entries;
 
+  const current = queue.entries[currentIndex];
+  function isCurrent(item: MusicItem) {
+    return item.kind === 'track' && !!current && (item.queueId !== undefined ? item.queueId === current.key
+      : slot.slotId === current.slotId && item.id === current.track.id);
+  }
   function discHeading(index: number) {
     if (!route.album) return;
     const disc = visibleTracks[index]?.discNumber ?? 1;
@@ -133,7 +138,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
       setDraft(value);
       if (!value && route.search) navigate([...trail.slice(0, -1), { ...route, search: '' }]);
     },
-    count: queue.entries.length, current: queue.entries[currentIndex], visibleTracks, discs, discNumber,
+    count: queue.entries.length, current, isCurrent, visibleTracks, discs, discNumber,
     controls, sleep: queue.sleep, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId, storageError: queue.storageError,
     retryStorage() { if (queue.ready) controls.flush(); else void controls.restore(); },
     chooseDisc(number?: number) { setDiscChoice({ route, number }); },
@@ -163,6 +168,6 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
       else if (route.album) enqueue(visibleTracks, visibleTracks.findIndex(track => track.id === item.id));
       else enqueue([item], 0);
     },
-    enqueue, step: controls.step, stop: controls.stop, remove: controls.remove,
+    enqueue, step: controls.step, stop: controls.stop, move: controls.move, remove: controls.remove,
   };
 }

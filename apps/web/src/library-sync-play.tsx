@@ -116,10 +116,8 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
             {title && <span className="list-number">{index + 1}</span>}
             <bdi>{title || label}</bdi>
           </button>
-          <ListItemTools title={label} move={{
-            up: index ? () => move(index - 1) : undefined,
-            down: index < state.entries.length - 1 ? () => move(index + 1) : undefined,
-          }} remove={{ label: t('library:groupRemove'), run: () => send({ type: 'remove', queueId: entry.queueId }, index) }}>
+          <ListItemTools title={label} move={reorder.moves(index, state.entries.length, move)}
+            remove={{ label: t('library:groupRemove'), run: () => send({ type: 'remove', queueId: entry.queueId }, index) }}>
             {reorder.handle(index, move, t('catalog:moveItem'))}
           </ListItemTools>
         </li>;

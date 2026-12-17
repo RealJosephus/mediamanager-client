@@ -1,4 +1,5 @@
 import type { SourceTrackEntry } from '@mediamanager/plugin-sdk';
+import { moved } from './reorder.ts';
 
 export const sleepPresets = [0, 15, 30, 45, 60, 'track'] as const;
 export type SleepPreset = typeof sleepPresets[number];
@@ -157,6 +158,8 @@ export function createMusicQueue(storage: QueueStorage) {
     opening = attached && current?.track.isAudiobook ? (exactCue ? position : musicResume(current.track, position)) : undefined;
     state = { ...state, entries, exactCue, current: queue.current, mediaSourceId: queue.current === state.current ? state.mediaSourceId : undefined,
       attached: attached && queue.current !== undefined, position: opening ?? position };
+    // A fresh play request must not inherit the previous decoder's pause while it opens.
+    paused = !state.attached;
     dirty = true;
     flush();
     notify();
@@ -226,6 +229,11 @@ export function createMusicQueue(storage: QueueStorage) {
       if (state.sleep?.preset === 'track') change({ entries: state.entries }, false, 0, true);
       else step(key, 1, true);
     },
+    move(key: number, to: number) {
+      const from = state.entries.findIndex(entry => entry.key === key);
+      if (from < 0 || from === to || !Number.isInteger(to) || to < 0 || to >= state.entries.length) return;
+      replaceEntries(moved(state.entries, from, to));
+    },
     remove(key: number) {
       const next = stepMusicQueue(state, key, 1);
       const entries = next.entries.filter(entry => entry.key !== key);
@@ -233,7 +241,7 @@ export function createMusicQueue(storage: QueueStorage) {
       if (key === state.current) {
         const following = entries.find(entry => entry.key === next.current)?.track;
         const cue = following?.isAudiobook ? nonnegative(following.position) : 0;
-        change({ entries, current: next.current }, state.attached, cue);
+        change({ entries, current: next.current }, state.attached && !paused, cue);
       } else replaceEntries(entries);
     },
     stop() { change({ entries: state.entries, current: undefined }, false, 0); },

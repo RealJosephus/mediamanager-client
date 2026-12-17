@@ -93,8 +93,7 @@ export function WebsiteLanguageSettings({ languages, submit, run }: {
           {name(tag)}
           {tags.length > 1 && <ListItemTools title={describe(tag) + ' [' + tag + ']'} disabled={saving} move={{
             labels: [t('workspace:moveUp'), t('workspace:moveDown')],
-            up: index ? () => move(index, index - 1) : undefined,
-            down: index < tags.length - 1 ? () => move(index, index + 1) : undefined,
+            ...reorder.moves(index, tags.length, to => move(index, to)),
           }} remove={{ label: t('workspace:removeLanguage'), run: () => remove(index) }} />}
         </li>;
       })}

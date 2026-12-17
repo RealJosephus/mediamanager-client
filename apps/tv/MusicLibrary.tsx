@@ -1,4 +1,5 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
+import { colors } from '@mediamanager/design-tokens';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
 import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
@@ -10,7 +11,8 @@ import { FlashList } from '@shopify/flash-list';
 import { useEffect, useMemo, useRef, type Ref } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, Image, Pressable, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
-import { Action, CatalogTabs, LibraryHeading } from './Action';
+import { Action, CatalogTabs, LibraryHeading, Reorder } from './Action';
+import { Icon } from './Icon';
 import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
 import { MusicLyrics } from './MusicLyrics';
 
@@ -111,7 +113,7 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
 }
 
 function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>; slots: readonly ConnectionSlot[] }) {
-  const t = useMessages(), { route, current } = library;
+  const t = useMessages(), { route } = library;
   return <>
     {slots.length > 1 && <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) => <Action key={value}
       label={label} checked={library.slot.slotId === value}
@@ -146,26 +148,30 @@ function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useL
         const disc = library.discHeading(index);
         const queueId = item.kind === 'track' ? item.queueId : undefined;
         const origin = item.kind === 'track' && item.queueSlot || library.slot.slotId;
+        const selected = library.isCurrent(item);
         const detail = item.kind === 'album' ? [item.artist, item.year] : item.kind === 'track'
-          ? [item.artist, !route.album && item.albumTitle, item.duration > 0 && (item.isAudiobook && item.position > 0
+          ? [item.artist, !route.album && item.albumTitle, item.duration > 0 && (!selected && item.isAudiobook && item.position > 0
             ? formatPlaybackTime(item.position) + ' / ' + formatPlaybackTime(item.duration) : formatPlaybackTime(item.duration))] : [];
         const subtitle = detail.filter(Boolean).join(' · ');
-        const trackNumber = route.album && item.kind === 'track' ? item.trackNumber : undefined;
+        const trackNumber = route.album && item.kind === 'track' ? item.trackNumber : library.queueView ? index + 1 : undefined;
         return <View>
           {disc !== undefined && <Text accessibilityRole="header" className="text-ink text-xl py-1">{t('library:musicDisc', { number: disc })}</Text>}
           <View className="flex-row items-center gap-3">
             <Pressable focusable={target === 'Cell'} accessibilityRole="button" onPress={() => library.open(item)}
               accessibilityLabel={[trackNumber?.toString(), item.title, subtitle].filter(Boolean).join(' · ')}
-              accessibilityState={{ selected: queueId !== undefined && queueId === current?.key }}
+              accessibilityState={{ selected }}
               className="flex-1 flex-row gap-3 items-center p-2 rounded-lg border-2 border-transparent focus:border-white">
               {target === 'Cell' && item.posterUrl && <Image source={{ uri: item.posterUrl }}
                 style={{ width: 48, height: 48, borderRadius: item.kind === 'artist' ? 24 : 8 }} />}
-              {trackNumber !== undefined && <Text className="text-secondary text-lg">{trackNumber}</Text>}
+              {selected ? <Icon name="volume" size={24} color={colors.dark.ink} /> :
+                trackNumber !== undefined && <Text className="text-secondary text-lg">{trackNumber}</Text>}
               <View className="flex-1">
                 <Text className="text-ink text-xl" numberOfLines={1}>{item.title}</Text>
                 {!!subtitle && <Text className="text-secondary text-lg" numberOfLines={1}>{subtitle}</Text>}
               </View>
             </Pressable>
+            {target === 'Cell' && queueId !== undefined && library.count > 1 &&
+              <Reorder compact index={index} count={library.count} move={to => library.move(queueId, to)} />}
             {target === 'Cell' && item.kind !== 'artist' && lists.available(origin) &&
               <Action label={t('catalog:addToPlaylist')} press={() => lists.add(origin, [item.id], item.title)} />}
             {target === 'Cell' && item.kind === 'track' && <Action label={t(queueId === undefined ? 'library:queueTrack' : 'library:removeTrack')}

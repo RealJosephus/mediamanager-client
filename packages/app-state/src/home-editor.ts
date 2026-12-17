@@ -1,12 +1,8 @@
 import type { SourceHomeBlock, SourceHomeEdit, SourceHomeEditor, SourcePresentationPatch, SourceLibraryView } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
 import type { AccountHome, HomeClient, LibraryHome } from './home.ts';
-
-export function moved<T>(items: readonly T[], index: number, to: number) {
-  const values = [...items];
-  if (index >= 0 && index < values.length && to >= 0 && to < values.length) values.splice(to, 0, ...values.splice(index, 1));
-  return values;
-}
+import { moved } from './reorder.ts';
+export { moved } from './reorder.ts';
 
 export function fixedReorder(blocks: readonly SourceHomeBlock[], index: number, to: number) {
   // A default means the default of that position. Materialize it when it moves to another position.

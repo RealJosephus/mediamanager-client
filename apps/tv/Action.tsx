@@ -10,6 +10,16 @@ import { Pressable, ScrollView, StyleSheet, TVFocusGuideView, View, type LayoutC
 
 export const TVControlsActive = createContext(true);
 
+export function Reorder({ index, count, move, compact }: { index: number; count: number; move(to: number): void; compact?: boolean }) {
+  const t = useMessages();
+  return <>
+    <Action label={t('library:moveUp')} icon={compact ? 'up' : undefined} iconOnly={compact}
+      disabled={index === 0} press={() => move(index - 1)} />
+    <Action label={t('library:moveDown')} icon={compact ? 'down' : undefined} iconOnly={compact}
+      disabled={index === count - 1} press={() => move(index + 1)} />
+  </>;
+}
+
 type NavigationProps = Pick<ComponentProps<typeof Action>,
   'press' | 'ref' | 'light' | 'preferred' | 'disabled' | 'focusable' | 'onFocus' | 'nextFocusDown' | 'overlay'>;
 

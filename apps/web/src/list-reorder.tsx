@@ -4,10 +4,10 @@ import { IconButton } from './library-heading';
 import { MoreActions, type MenuAction } from './selection-controls';
 
 export function scrollMediaList(y: number, handle: HTMLElement) {
-  const panel = handle.closest('dialog');
+  const panel = handle.closest<HTMLElement>('dialog, [data-reorder-scroll]');
   if (!panel) return;
   const rect = panel.getBoundingClientRect();
-  const top = panel.querySelector('.library-page-head')?.getBoundingClientRect().bottom ?? rect.top;
+  const top = Math.max(rect.top, panel.querySelector('.library-page-head')?.getBoundingClientRect().bottom ?? rect.top);
   if (y < top + 24) panel.scrollBy(0, -24);
   else if (y > rect.bottom - 72) panel.scrollBy(0, 24);
 }
@@ -74,12 +74,18 @@ export function useListReorder(disabled: boolean, scroll?: typeof scrollMediaLis
       </svg>
     </span>;
   }
-  return { row, handle, rememberFocus };
+  function moves(index: number, count: number, move: (to: number) => void) {
+    return {
+      up: index ? () => move(index - 1) : undefined,
+      down: index < count - 1 ? () => move(index + 1) : undefined,
+    };
+  }
+  return { row, handle, moves, rememberFocus };
 }
 
-export function ListItemTools({ title, move, remove, disabled, children }: {
+export function ListItemTools({ title, move, add, remove, disabled, children }: {
   title: string; move?: { up?: () => void; down?: () => void; labels?: [string, string] };
-  remove?: { label: string; run(): void }; disabled?: boolean; children?: ReactNode;
+  add?: MenuAction; remove?: { label: string; run(): void }; disabled?: boolean; children?: ReactNode;
 }) {
   const t = useMessages();
   const actions: MenuAction[] = [];
@@ -88,6 +94,7 @@ export function ListItemTools({ title, move, remove, disabled, children }: {
     { icon: 'up', label: movable.labels?.[0] ?? t('catalog:playlistMoveUp'), run: movable.up },
     { icon: 'down', label: movable.labels?.[1] ?? t('catalog:playlistMoveDown'), run: movable.down },
   );
+  if (add) actions.push(add);
   if (remove) actions.push({ icon: 'trash', ...remove, danger: true });
   if (!actions.length) return null;
   return <div className="list-tools" role="group" aria-label={title}>

@@ -174,6 +174,54 @@ test('queue edits and account removal preserve a live decoder; suspend and resto
   assert.equal(reopened.snapshot().attached, false);
 });
 
+test('moving an occurrence preserves the decoder and bookmark and changes the next track, even for duplicates', async () => {
+  let saved: SavedMusicQueue = { entries: collection, position: 0 };
+  const storage = { async loadMusicQueue() { return saved; },
+    async saveMusicQueue(value: SavedMusicQueue) { saved = structuredClone(value); } };
+  const queue = createMusicQueue(storage);
+  await queue.restore();
+  queue.select(2);
+  queue.bindEdition(2, 'live');
+  queue.observe(2, 8.25, false, false);
+  queue.move(2, 0);
+  const moved = queue.snapshot();
+  assert.equal(moved.entries[0], collection[1]);
+  assert.equal(moved.attached, true);
+  assert.equal(moved.current, 2);
+  assert.equal(saved.position, 8.25);
+  queue.move(2, 0);
+  queue.move(2, -1);
+  queue.move(2, 3);
+  queue.move(99, 1);
+  assert.equal(queue.snapshot(), moved);
+  const restored = createMusicQueue(storage);
+  await restored.restore();
+  assert.deepEqual(restored.snapshot().entries.map(e => e.key), [2, 1, 3]);
+  assert.equal(restored.snapshot().mediaSourceId, 'live');
+  assert.equal(restored.resumePosition(), 8.25);
+  queue.ended(2);
+  assert.equal(queue.snapshot().current, 1);
+  queue.remove(1);
+  assert.equal(queue.snapshot().current, 3);
+  assert.equal(queue.snapshot().attached, true);
+});
+
+test('removing a paused song cues its successor without starting playback or rewinding a book twice', async () => {
+  const book = { ...track, isAudiobook: true, position: 42 };
+  const queue = createMusicQueue({ async loadMusicQueue() { return { entries: [], position: 0 }; }, async saveMusicQueue() {} });
+  await queue.restore();
+  queue.enqueue('listener', [track, book, track], 0);
+  queue.observe(1, 10, true, false);
+  queue.remove(1);
+  assert.equal(queue.snapshot().current, 2);
+  assert.equal(queue.snapshot().attached, false);
+  assert.equal(queue.resumePosition(), 42);
+  queue.select(2);
+  assert.equal(queue.resumePosition(), 32);
+  queue.remove(2);
+  assert.equal(queue.snapshot().attached, true);
+});
+
 test('timecoded lines follow the actual clock in either direction and plain text never acquires a seek target', () => {
   const at = lyricTimeline([{ text: 'Intro' }, { text: 'Second', start: 4.5 }, { text: 'First', start: 0, end: 3 }]);
   assert.deepEqual([-1, 0, 3, 4.5, 5, 1].map(at), [-1, 2, -1, 1, 1, 2]);

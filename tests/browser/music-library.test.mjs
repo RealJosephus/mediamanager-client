@@ -101,7 +101,14 @@ for (const quality of [false, true]) test(quality
   await button('Queue (2)').click();
   assert.equal(await page.getByText('Finale', { exact: true }).count(), 2);
   assert.equal(await button('Remove from queue').count(), 2, await page.locator('.music-library').innerText());
-  await button('Remove from queue').first().click();
+  const firstCopy = await page.locator('.music-item').first().elementHandle();
+  await button('Move item down').first().press('Enter');
+  await page.waitForFunction(item => item === document.querySelectorAll('.music-item')[1] && item === document.activeElement, firstCopy);
+  await button('Remove from queue').last().press('Enter');
+  await page.locator('.music-item:focus').waitFor();
+  assert.equal(await firstCopy.evaluate(item => item.isConnected), false, 'Remove only the moved occurrence');
+  await button('Remove from queue').press('Enter');
+  await button('Queue').and(page.locator(':focus')).waitFor();
   await button('Artists').click();
   await button('The Quartet').click();
   await page.getByRole('button', { name: /Two Sides/ }).click();
@@ -250,6 +257,8 @@ for (const quality of [false, true]) test(quality
     await chapters.getByRole('option', { name: /Return/ }).click();
     await page.waitForFunction(() => Math.abs(document.querySelector('audio').currentTime - 25) < 0.02);
     await page.locator('.mm-listening-sub').filter({ hasText: 'Return' }).waitFor();
+    assert.equal(await page.locator('.music-item[aria-current] .music-time').innerText(), '0:42',
+      'The original bookmark must not compete with the live chapter position');
     const sleep = page.getByRole('group', { name: 'Sleep timer' });
     const setSleep = async name => {
       await sleep.getByRole('button', { expanded: false }).click();
@@ -355,8 +364,11 @@ for (const quality of [false, true]) test(quality
   await more();
   await button('Queue (2)').click();
   assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Prelude', 'Finale']);
+  await page.locator('.music-row:has([aria-current]) .list-more').click();
+  await button('Move item up').click();
+  assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Finale', 'Prelude']);
   assert.equal(await page.locator('.music-item[aria-current] strong').innerText(), 'Finale');
-  assert.equal(await original.evaluate(audio => audio === document.querySelector('audio') && audio.currentTime === 8.25), true);
+  assert.equal(await original.evaluate(audio => audio === document.querySelector('audio') && audio.paused && audio.currentTime === 8.25), true);
   assert.deepEqual(opened, [intro, main], 'Opening the mini-player, lyrics and queue must share the same playback session');
   assert.deepEqual(reports.filter(event => event.path === '/Sessions/Playing/Stopped').map(event => event.ItemId), [intro]);
 
@@ -365,7 +377,7 @@ for (const quality of [false, true]) test(quality
   await page.locator('.music-player.compact').waitFor();
   await more();
   await button('Queue (2)').click();
-  assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Prelude', 'Finale']);
+  assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Finale', 'Prelude']);
   assert.equal(await page.locator('.music-item[aria-current] strong').innerText(), 'Finale');
   assert.equal(await page.getByRole('slider').inputValue(), '8.25');
   fixture.lyrics = 'plain';
