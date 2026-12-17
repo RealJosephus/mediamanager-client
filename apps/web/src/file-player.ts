@@ -87,8 +87,8 @@ export function loadPlaybackDecoder() {
 }
 
 interface AudioTrack { id: number; index?: number; title?: string; language?: string }
-export function audioTrackLabel(track: AudioTrack) {
-  return mediaTrackLabel(track, track.id + 1);
+export function audioTrackLabel(track: AudioTrack, ordinal: number) {
+  return mediaTrackLabel(track, ordinal + 1);
 }
 
 export interface FilePlayback {
@@ -154,8 +154,8 @@ function surfaceStatistics(video: HTMLVideoElement, pipeline: string): PlaybackS
 function selectedAudioLabel(audio: FilePlayback['audio']) {
   if (!audio) return;
   const id = audio.selected();
-  const track = audio.tracks.find(item => item.id === id);
-  return track && audioTrackLabel(track);
+  const ordinal = audio.tracks.findIndex(item => item.id === id);
+  return ordinal < 0 ? undefined : audioTrackLabel(audio.tracks[ordinal]!, ordinal);
 }
 
 function videoCaptions(video: HTMLVideoElement, signal: AbortSignal): FilePlayback['captions'] {

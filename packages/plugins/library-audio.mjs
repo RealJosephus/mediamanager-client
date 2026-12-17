@@ -1,5 +1,6 @@
 // @ts-check
 import { companionOwner, companionStem } from '../plugin-sdk/src/companion-names.ts';
+import { trackName } from './video-metadata.mjs';
 
 /** @typedef {{ Type?: string, Index?: number, IsExternal?: boolean, IsEncrypted?: boolean, Path?: string, Title?: string, Language?: string }} Stream */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAudioTrack} AudioTrack */
@@ -19,10 +20,10 @@ function physicalPath(value) {
 
 /** @param {Stream} stream @returns {AudioTrack} */
 export function libraryAudioTrack(stream) {
-  const clean = typeof stream.Title === 'string' ? stream.Title.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim() : '';
+  const name = trackName(stream);
+  const clean = name.title?.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
   const title = clean && !/[\\/:?&#=%<>]/.test(clean) ? clean.slice(0, 100) : undefined;
-  const language = typeof stream.Language === 'string' && /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(stream.Language)
-    ? stream.Language : undefined;
+  const language = name.language && /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(name.language) ? name.language : undefined;
   return { index: /** @type {number} */ (stream.Index), title, language };
 }
 

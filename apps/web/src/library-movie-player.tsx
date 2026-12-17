@@ -7,7 +7,7 @@ import { EpisodeScreen, useVideoDirection, useVideoFullscreen } from './video-fu
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
-import { diagnosticId, episodeHeading, playbackFailure, playbackLogo, retryTranscode, subtitleTitles } from '@mediamanager/app-state/video';
+import { audioTrackLabels, diagnosticId, editionFor, episodeHeading, playbackFailure, playbackLogo, retryTranscode, subtitleTitles } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
@@ -346,9 +346,11 @@ function alignInlinePlayer(frame: HTMLElement, present?: LibraryPlaybackBackend[
   };
 }
 
-function selectedStream(tracks: { tracks: readonly { id: number; index?: number }[]; selected(): number }, indices: readonly number[]) {
-  const list = tracks.tracks, id = tracks.selected();
-  const ordinal = list.findIndex(track => track.id === id);
+function audioIndices(stream: LibraryStream) {
+  return stream.externalAudio?.length ? stream.audioTracks.map(track => track.index) : stream.audioIndices;
+}
+
+function audioIndex(list: readonly { index?: number }[], indices: readonly number[], ordinal: number) {
   const track = list[ordinal];
   if (!track) return;
   // The decoder knows container indices. Browser track lists expose only their presentation order.
@@ -377,10 +379,13 @@ function captionMenu(player: LibraryPlayer, stream: LibraryStream) {
 
 function trackSelection(player: LibraryPlayer, stream: LibraryStream, rewind?: RewindSubtitles) {
   const subtitle = captionMenu(player, stream)?.selected ?? (player.captions ? undefined : -1);
+  const audio = player.audio;
+  const selected = audio?.selected();
   return {
     audio: stream.playMethod !== 'DirectPlay' || player.switchAudioRequiresNewSession
       ? stream.audioIndex
-      : (player.audio ? selectedStream(player.audio, stream.externalAudio?.length ? stream.audioTracks.map(track => track.index) : stream.audioIndices) : stream.audioIndices.length === 1 ? stream.audioIndices[0] : undefined),
+      : (audio ? audioIndex(audio.tracks, audioIndices(stream), audio.tracks.findIndex(track => track.id === selected))
+        : stream.audioIndices.length === 1 ? stream.audioIndices[0] : undefined),
     subtitle: rewind ? rewind.persistent(subtitle) : subtitle,
   };
 }
@@ -395,7 +400,7 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
     if (id !== undefined && menu.selected() !== id) await menu.select(id);
   }
   if (stream.playMethod === 'DirectPlay' && !player.switchAudioRequiresNewSession)
-    await restore(player.audio, tracks.audio, stream.externalAudio?.length ? stream.audioTracks.map(track => track.index) : stream.audioIndices);
+    await restore(player.audio, tracks.audio, audioIndices(stream));
   const captions = captionMenu(player, stream);
   if (!signal.aborted && captions && tracks.subtitle !== undefined && captions.selected !== tracks.subtitle) {
     const id = tracks.subtitle === -1 ? -1 : captions.byIndex.get(tracks.subtitle);
@@ -860,6 +865,18 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       return switchStream({ quality: currentQuality?.original ? active?.quality : currentQuality, audioStreamIndex: index });
     },
   } : undefined;
+  const audio = serverAudio ?? player?.audio;
+  const sourceLabels = useMemo(() => stream && audioTrackLabels(stream.audioTracks,
+    matchingVersion ? editionFor(movie) : undefined), [stream, movie, matchingVersion, t]);
+  const audioLabels = new Map<number, { label: string; subtitle?: string }>();
+  if (stream && audio && sourceLabels?.size) {
+    const indices = audioIndices(stream);
+    for (const [ordinal, track] of audio.tracks.entries()) {
+      const index = serverAudio ? track.id : audioIndex(audio.tracks, indices, ordinal);
+      const row = index !== undefined && sourceLabels.get(index);
+      if (row) audioLabels.set(track.id, row);
+    }
+  }
   const headset = player?.headset;
   function headsetAction(action: () => Promise<boolean>) {
     return action().catch(() => {
@@ -913,6 +930,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const negotiated = rendition?.videoQualityIds ? rendition.current() : stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}
     stream={{ slotId: stream?.slotId ?? movie.slotId, mediaSourceId: stream?.mediaSourceId,
+      audioTrack: audio && audioLabels.get(audio.selected())?.label,
       quality: negotiated ? qualityLabel(negotiated, t) : undefined, rendition: rendition?.current().label }} />;
   const danmaku = !live && phase === 'playing' && player && <DanmakuPanel stage={stage} preferences={source} host={source.host} scope={movie.slotId}
     maskSource={player.maskSource}
@@ -968,7 +986,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         disabled={disabled} select={quality => void switchStream({ quality })}
         selectLocal={id => { if (rendition) changeTrack(() => rendition.select(id)); }} />}
     tracks={<>
-      <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay}
+      <AudioTracks audio={audio} labels={audioLabels} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay}
         single={player.captions && stream?.audioTracks.length === 1 ? stream.audioTracks[0] : undefined} />
       {player.captions && <SubtitleTracks captions={player.captions} titles={titles} temporary={temporary !== undefined}
         select={change => { active?.rewind?.cancel(); changeTrack(change); }} delay={subtitleDelay}

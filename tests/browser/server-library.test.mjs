@@ -2149,7 +2149,8 @@ async function playFromLibrary(t, engine, format) {
         Id: itemId, Container: format.container, SupportsDirectPlay: allowOriginal,
         DefaultAudioStreamIndex: format.audio ? (format.multipleTracks && (format === multiMp4 || negotiations === 2) ? 2 : 1) : undefined,
         MediaStreams: [{ Type: 'Video', Index: 0, Codec: format.codec }, ...(format.multipleTracks ? [
-          { Type: 'Audio', Index: 2, Codec: format.audio }, { Type: 'Audio', Index: 1, IsDefault: true, Codec: format.audio },
+          { Type: 'Audio', Index: 2, Codec: format.audio, Language: format === multiMp4 ? 'jpn' : undefined },
+          { Type: 'Audio', Index: 1, IsDefault: true, Codec: format.audio, Language: format === multiMp4 ? 'jpn' : undefined },
           { Type: 'Subtitle', Index: 4, IsExternal: true }, { Type: 'Subtitle', Index: 3, Codec: format === mkv ? 'subrip' : 'mov_text' },
         ] : format.audio ? [{ Type: 'Audio', Index: 1, Codec: format.audio }] : [])],
       }] });
@@ -2240,6 +2241,7 @@ async function playFromLibrary(t, engine, format) {
     await audio.getByRole('button', { expanded: false }).click();
     const tracks = audio.getByRole('option');
     assert.equal(await tracks.count(), 2);
+    assert.deepEqual(await tracks.allInnerTexts(), ['Japanese · Track 1', 'Japanese · Track 2']);
     assert.equal(await tracks.nth(1).getAttribute('aria-selected'), 'true');
     await tracks.first().click();
     await outputTone(page, 480);

@@ -35,6 +35,7 @@ export interface PlaybackStatistics {
 interface StreamSummary {
   slotId?: string;
   mediaSourceId?: string;
+  audioTrack?: string;
   quality?: string;
   rendition?: string;
 }
@@ -66,7 +67,7 @@ export function StatisticsPanel({ read, source, stream }: StatisticsProps) {
       [t('player:headsetCompute'), stats.headsetCompute],
       [localText('player:codec'), stats.audioCodec], [localText('player:audioOutput'), stats.audioOutput], [localText('player:audioFormat'), stats.audioFormat],
       [t('player:dimensions'), stats.width && stats.height ? `${metric(stats.width)} × ${metric(stats.height)}` : undefined],
-      [t('player:renderedFrames'), stats.frames], [t('player:droppedFrames'), stats.dropped], [t('player:audioTrack'), stats.audioTrack],
+      [t('player:renderedFrames'), stats.frames], [t('player:droppedFrames'), stats.dropped], [t('player:audioTrack'), stream?.audioTrack ?? stats.audioTrack],
       [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + metric(stats.syncErrorMs, 2) })],
       ...streamMetrics(stats.streamStripStats, formatLocale),
       [localText('player:slot'), diagnosticId(stream?.slotId)], [localText('player:mediaSourceId'), diagnosticId(stream?.mediaSourceId)],

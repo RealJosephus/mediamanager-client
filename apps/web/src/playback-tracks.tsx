@@ -41,9 +41,10 @@ export function SingleAudioTrack({ track }: { track: { title?: string | null; la
   </div>;
 }
 
-export function AudioTracks({ audio, single, select, delay, onDelay, more, disabled }: {
+export function AudioTracks({ audio, single, labels, select, delay, onDelay, more, disabled }: {
   audio?: FilePlayback['audio'];
   single?: { title?: string; language?: string };
+  labels?: ReadonlyMap<number, { label: string; subtitle?: string }>;
   select: SelectTrack;
   delay: number;
   onDelay(value: number): void;
@@ -57,7 +58,9 @@ export function AudioTracks({ audio, single, select, delay, onDelay, more, disab
   return <fieldset className="audio-options track-group" disabled={disabled} aria-label={t('player:audioTracks')}>
     {!showMenu && fixed && <SingleAudioTrack track={fixed} />}
     {showMenu && <ChoiceMenu<number> label={t('player:audioTrack')} inlineLabel={t('player:audioTrack')} hideLabel triggerIcon="volume" value={audio.selected()}
-      choices={audio.tracks.map(track => ({ value: track.id, label: audioTrackLabel(track) }))}
+      choices={audio.tracks.map((track, ordinal) => ({
+        value: track.id, ...(labels?.get(track.id) ?? { label: audioTrackLabel(track, ordinal) }),
+      }))}
       onChange={next => select(() => audio.select(next))} />}
     {more && <button disabled={more.loading} aria-busy={more.loading} onClick={more.open}>{t('player:showAllAudioTracks')}</button>}
     {audio?.delay && <TrackDelayField value={delay} changed={onDelay} write={ms => audio.delay!(ms)} />}

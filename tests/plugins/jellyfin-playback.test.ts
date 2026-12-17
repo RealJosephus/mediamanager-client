@@ -190,7 +190,7 @@ test('Jellyfin never escalates a user-locked original or retries an unrecognized
 });
 
 test('Jellyfin keeps indexed M4A choices when the server delivers all audio', async () => {
-  const row = { Type: 'Audio', IsExternal: true, Codec: 'aac' };
+  const row = { Type: 'Audio', IsExternal: true, Codec: 'aac', Title: 'Audio Media Handler' };
   const { client, calls } = await fixture([{ ...remux, ...hls, SupportsDirectStream: false, Path: '/library/Film.mkv',
     DefaultAudioStreamIndex: 33, MediaStreams: [file.MediaStreams[0],
       { ...row, Index: 32, Path: '/library/Film.de.m4a', Language: 'deu' },
@@ -204,6 +204,7 @@ test('Jellyfin keeps indexed M4A choices when the server delivers all audio', as
   assert.equal(result.audioIndex, 32);
   assert.deepEqual(result.audioIndices, []);
   assert.deepEqual(result.audioTracks.map(track => [track.index, track.language]), [[32, 'deu'], [33, 'eng']]);
+  assert.ok(result.audioTracks.every(track => !track.title));
   assert.equal(result.serverAudioSelection, true);
   assert.equal(result.externalAudio, undefined);
 });

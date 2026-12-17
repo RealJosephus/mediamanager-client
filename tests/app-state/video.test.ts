@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { accountChoices, sourceBadge, sourceLabels, sourceNames } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
-import { describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTitles } from '../../packages/app-state/src/video.ts';
@@ -139,7 +139,7 @@ test('track labels localize server defaults without losing named editions', asyn
   assert.deepEqual(describeTrack(audio), { label: '德语', detail: 'EAC3 · 5.1' });
   const [sound, captions] = mediaTrackGroups([
     { ...audio, index: 33 }, { ...audio, index: 34, default: true },
-    { kind: 'subtitle', index: 8, language: 'es-419', title: 'es-419.Latin American', codec: 'srt' },
+    { kind: 'subtitle', index: 8, language: 'es-419', title: 'es-419.Latin American', codec: 'srt', default: true },
     { kind: 'subtitle', index: 12, language: 'pt-BR', title: 'pt-BR.Brazilian', codec: 'ass', external: true },
   ]);
   assert.equal(sound!.shared, 'EAC3 · 5.1');
@@ -148,7 +148,16 @@ test('track labels localize server defaults without losing named editions', asyn
   assert.equal(displayTrack(sound!.choices[2]!), '德语 · 轨道 34 · EAC3 · 5.1 · 默认');
   assert.equal(captions!.shared, undefined);
   assert.deepEqual(captions!.choices.map(row => row.value), [-2, -1, 8, 12]);
-  assert.deepEqual(captions!.rows.map(row => row.note), ['SRT', 'ASS · 外挂']);
+  assert.equal(displayTrack(captions!.choices[0]!), '自动');
+  assert.deepEqual(captions!.rows.map(row => row.note), ['SRT · 默认', 'ASS · 外挂']);
+  const labels = audioTrackLabels([{ index: 34 }, { index: 33 }, { index: 7 }], {
+    ...feature.versions[0]!, tracks: [
+      { ...audio, index: 33 }, { ...audio, index: 34, default: true }, { ...audio, index: 45 },
+      { kind: 'subtitle', index: 7, language: 'eng' },
+    ],
+  });
+  assert.deepEqual([...labels.keys()], [34, 33]);
+  assert.deepEqual(labels.get(34), { label: '德语 · 轨道 34', subtitle: 'EAC3 · 5.1 · 默认' });
   assert.equal(describeTrack({ ...audio, title: 'German Commentary' }).label, '德语 · German Commentary');
   assert.deepEqual(describeTrack({ kind: 'audio', index: 1, codec: 'aac', channelLayout: 'stereo' }),
     { label: 'AAC · 2 声道', detail: '' });

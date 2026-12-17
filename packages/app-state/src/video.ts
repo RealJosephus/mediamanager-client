@@ -1,4 +1,4 @@
-import type { QualityOption, SourceCatalogDetail, SourceVideoFilter, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
+import type { QualityOption, SourceAudioTrack, SourceCatalogDetail, SourceVideoFilter, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message } from '@mediamanager/i18n';
 import { mergeCatalogEntries, normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
@@ -245,7 +245,8 @@ export function mediaTrackGroups(tracks: readonly SourceTrackSummary[] = []) {
       const subtitle = [detail, flags].filter(Boolean).join(' · ');
       return { value: track.index, label, subtitle, note: shared ? flags : subtitle, preferred: track.default };
     });
-    const fallback = rows.find(row => row.preferred) ?? (kind === 'audio' ? rows[0] : undefined);
+    // A server's default subtitle is not necessarily enabled by the player.
+    const fallback = kind === 'audio' ? rows.find(row => row.preferred) ?? rows[0] : undefined;
     const choices = [
       { value: -2, label: message('common:automatic'), subtitle: fallback?.label, triggerLabel: fallback?.label },
       ...(kind === 'subtitle' ? [{ value: -1, label: message('common:off') }] : []),
@@ -253,6 +254,20 @@ export function mediaTrackGroups(tracks: readonly SourceTrackSummary[] = []) {
     ];
     return [{ kind, title: message(kind === 'audio' ? 'library:techAudio' : 'library:techSubtitle'), shared, rows, choices }];
   });
+}
+
+/** Only the negotiated audio streams are selectable. Enrich them with details from the same edition. */
+export function audioTrackLabels(tracks: readonly SourceAudioTrack[], edition?: SourceMediaVersion) {
+  const details = new Map(edition?.tracks?.filter(track => track.kind === 'audio').map(track => [track.index, track]));
+  const audio = tracks.map(track => ({ kind: 'audio' as const, ...track, ...details.get(track.index) }));
+  const labels = new Map<number, { label: string; subtitle?: string }>();
+  const rows = mediaTrackGroups(audio)[0]?.rows ?? [];
+  for (const [ordinal, { value, label, subtitle }] of rows.entries()) {
+    // Let the decoder supply its own title when the server only knows the codec.
+    const track = audio[ordinal]!;
+    if (track.title || track.language) labels.set(value, { label, subtitle: track.language ? subtitle : undefined });
+  }
+  return labels;
 }
 
 export function mediaBadges(edition?: SourceMediaVersion) {

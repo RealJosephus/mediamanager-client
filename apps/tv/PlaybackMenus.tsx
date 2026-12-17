@@ -1,6 +1,7 @@
 import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import { audioPanels, OsdMenuButtons, playerPanels, type OsdActions } from '@mediamanager/app-state/player-controls';
 import { qualityLabel } from '@mediamanager/app-state/renditions';
+import { audioTrackLabels } from '@mediamanager/app-state/video';
 import { delayLimitMs, useTrackDelay, type TrackDelays } from '@mediamanager/app-state/track-delay';
 import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -176,23 +177,31 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
   useLayoutEffect(() => { onOpenChange?.(open !== null); }, [open, onOpenChange]);
 
   const locale = i18n.resolvedLanguage ?? i18n.language;
+  const audioLabels = useMemo(() => audioTrackLabels(stream?.audioTracks ?? []), [stream, locale]);
   const labelled = useMemo(() => {
     const titles = new Map<number, string>();
-    if (stream && list && subtitleTitles?.size) {
-      const { subtitle } = sourceTracks(list, stream, attachedSubtitles ?? new Map());
-      for (const [index, title] of subtitleTitles) {
+    const names = new Map<number, string>();
+    if (stream && list) {
+      const { audio, subtitle } = sourceTracks(list, stream, attachedSubtitles ?? new Map());
+      for (const [index, row] of audioLabels) {
+        const id = audio.id(index);
+        if (id !== undefined) names.set(id, row.label);
+      }
+      for (const [index, title] of subtitleTitles ?? []) {
         const id = subtitle.id(index);
         if (id !== undefined) titles.set(id, title);
       }
     }
     return (list?.tracks ?? []).map(track => {
+      const name = track.kind === 'audio' && names.get(track.id);
+      if (name) return { ...track, label: name };
       let language = mediaLanguageName(track.language);
       if (language && language === track.language?.trim()) language = systemNames?.displayLanguage(language, locale) || language;
       const server = track.kind === 'subtitle' && titles.get(track.id);
       const title = server && !track.title?.includes(server) ? [server, track.title].filter(Boolean).join(' · ') : track.title;
       return { ...track, label: mediaTrackLabel({ ...track, title }, track.id, language) };
     });
-  }, [list, locale, subtitleTitles, stream, attachedSubtitles]);
+  }, [list, locale, audioLabels, subtitleTitles, stream, attachedSubtitles]);
   const audio = labelled.filter(track => track.kind === 'audio');
   const subtitles = labelled.filter(track => track.kind === 'subtitle');
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
@@ -296,7 +305,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
             {current && libraryAudio && list && <>
               <Text accessibilityRole="header" className="text-osd text-lg">{t('player:audioTrack')}</Text>
               {libraryAudio.tracks.map((track, ordinal) => <Action key={track.index} overlay
-                label={mediaTrackLabel(track, ordinal + 1)} checked={libraryAudio.selected(list) === track.index}
+                label={audioLabels.get(track.index)?.label ?? mediaTrackLabel(track, ordinal + 1)} checked={libraryAudio.selected(list) === track.index}
                 press={() => { onInteract?.(); void load({ audioIndex: track.index }); }} />)}
             </>}
             {current && !libraryAudio && audio.length > 0 && <>
