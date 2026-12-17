@@ -111,7 +111,6 @@ export const transportStyles = `
   :is(.stage,.native-stage):not([data-short-picture]) .player-strip > .osd-title { order: 1; flex: 1 0 100%; }
   :is(.stage,.native-stage):not([data-short-picture]) .player-strip > .osd-title + button { margin-inline-start: auto; }
   :is(.stage,.native-stage):not([data-short-picture]) .player-strip > button + .player-tools { margin-inline-start: 0; }
-  :is(.stage,.native-stage):not([data-short-picture]):has([data-player-drawer=open]) .player-strip > .osd-title { display: none; }
 }
 .osd-title h1, .osd-title bdi {
   min-width: 0; max-width: 100%; margin: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

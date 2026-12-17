@@ -1776,6 +1776,8 @@ test('keeps native controls reachable with a long title and a track list on a na
   }
   const settingsButton = page.getByRole('button', { name: 'Playback settings' });
   const anchorBox = await settingsButton.boundingBox();
+  const headingBox = await heading.boundingBox();
+  assert.ok(headingBox.y >= anchorBox.y + anchorBox.height);
   await settingsButton.tap();
   const drawer = page.locator('[data-player-drawer="open"]');
   const compact = await drawer.boundingBox();
@@ -1786,7 +1788,8 @@ test('keeps native controls reachable with a long title and a track list on a na
     return Math.abs(title.left - icon.left) <= 1;
   }));
   assert.equal(await drawer.getAttribute('data-side'), 'below');
-  assert.ok(Math.abs(compact.y - anchorBox.y - anchorBox.height - 8) <= 1);
+  assert.deepEqual(await heading.boundingBox(), headingBox);
+  assert.ok(Math.abs(compact.y - headingBox.y - headingBox.height - 8) <= 1);
   assert.ok(compact.x >= 0 && compact.x + compact.width <= 274 && compact.y + compact.height <= 488);
   const tracks = drawer.getByRole('button', { name: 'Audio and subtitles' });
   await tracks.locator('bdi').waitFor();
