@@ -353,7 +353,7 @@ for (const quality of [false, true]) test(quality
   assert.deepEqual(opened, [intro, main], 'Opening the mini-player, lyrics and queue must share the same playback session');
   assert.deepEqual(reports.filter(event => event.path === '/Sessions/Playing/Stopped').map(event => event.ItemId), [intro]);
 
-  await Promise.all([stopped(), button('Local playback').click()]);
+  await Promise.all([stopped(), bar.getByRole('button', { name: 'Files', exact: true }).click()]);
   await page.reload();
   await page.locator('.music-player.compact').waitFor();
   await more();
