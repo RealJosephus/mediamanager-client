@@ -3,7 +3,7 @@ import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Icon } from './icon';
-import { useSeekRange } from './seek-range';
+import { useSeekRange } from './transport-gestures';
 import { IconButton } from './library-heading';
 import { MediaImage } from './media-image';
 import { computeMiniPlayerArchPath } from './mini-player-arc';

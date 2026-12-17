@@ -18,7 +18,7 @@ import type { FilterTarget } from '@mediamanager/host-core/playback-filters';
 import { AnchoredPopover, ChoiceMenu, rangeFillStyle } from './selection-controls';
 import { IconButton } from './library-heading';
 import { MediaImage } from './media-image';
-import { useSeekRange } from './seek-range';
+import { useSeekRange } from './transport-gestures';
 import { MiniPlayer } from './music-mini-player';
 import { Icon } from './transport';
 import { InlineTransport } from './playback-buttons';

@@ -7,7 +7,7 @@ import type { watchMatroskaPreviews, MatroskaPreviewSource } from '@mediamanager
 import type { SourcePlaybackSettings, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { durationDisplay, skipSteps } from '@mediamanager/host-core/player-osd';
-import { seekPosition } from './seek-range';
+import { seekPosition } from './transport-gestures';
 import { watchPlayedFrames } from './played-frames';
 
 export interface TimelineProps {

@@ -18,7 +18,7 @@ import type { openLibrarySource } from './library-source';
 import type { ComicReader } from './comic-reader';
 import type { PdfReader } from './pdf-reader';
 import { AnchoredPopover, rangeFillStyle, SegmentedControl } from './selection-controls';
-import { useSeekRange } from './seek-range';
+import { useSeekRange } from './transport-gestures';
 
 function ReadingProgress({ fraction, jump }: { fraction: number; jump(fraction: number): void }) {
   const t = useMessages();
