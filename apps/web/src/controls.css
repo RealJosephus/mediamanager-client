@@ -626,7 +626,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 }
 .mm-segments label > span {
   display: flex; align-items: center; justify-content: center; gap: var(--mm-space-xs); width: 100%;
-  margin-block: 3px; padding: 3px var(--segment-padding, var(--mm-space-xs)); border-radius: var(--control-radius);
+  margin-block: 3px; padding: 2px var(--segment-padding, var(--mm-space-xs)); border-radius: var(--control-radius);
   color: var(--mm-ink-secondary); font-weight: 500; line-height: 1.3; text-align: center; overflow-wrap: anywhere; text-wrap: balance;
 }
 @media (hover: hover) {
