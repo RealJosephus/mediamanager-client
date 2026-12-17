@@ -2187,6 +2187,10 @@ async function playFromLibrary(t, engine, format) {
   assert.equal(await page.evaluate(() => typeof window.AVPlayer), 'undefined');
   const resume = page.getByRole('button', { name: 'Resume playback' });
   const pause = page.getByRole('button', { name: 'Pause', exact: true });
+  async function leaveMovie() {
+    await videoBack(page).click();
+    await page.getByRole('button', { name: 'Back to movies' }).click();
+  }
   async function resumeMovie() {
     await resume.click();
     const gesture = page.getByText('Press play to start the movie.');
@@ -2215,7 +2219,7 @@ async function playFromLibrary(t, engine, format) {
     await tracks.first().click();
     await outputTone(page, 480);
     await closePanel(page);
-    await page.getByRole('button', { name: 'Back to movies' }).click();
+    await leaveMovie();
     await last.waitFor();
     await librarySettings(page).click();
     await page.getByRole('button', { name: 'Sign out' }).click();
@@ -2273,7 +2277,7 @@ async function playFromLibrary(t, engine, format) {
     const savedAfterSeek = saved;
     await resumeMovie();
     await outputTone(page, 960);
-    await page.getByRole('button', { name: 'Back to movies' }).click();
+    await leaveMovie();
     await page.waitForFunction(() => AVPlayer.Instances.length === 0);
     const plans = byPath('/PlaybackInfo');
     assert.equal(plans[1].body.StartTimeTicks, savedAfterSeek);
@@ -2295,14 +2299,14 @@ async function playFromLibrary(t, engine, format) {
     await page.getByRole('alert').filter({ hasText: 'no supported playback method' }).waitFor();
     assert.equal(byPath('/stream').length, reads);
     assert.equal(byPath('/Sessions/Playing').length, 2);
-    await page.getByRole('button', { name: 'Back to movies' }).click();
+    await leaveMovie();
     allowOriginal = true;
     for (const [method, sendHeaders] of [['GET', true], ['GET', false], ['HEAD', false]]) {
       stalledRead = { method, sendHeaders, opened: Promise.withResolvers(), closed: Promise.withResolvers() };
       await last.click();
       await resume.click();
       await stalledRead.opened.promise;
-      await page.getByRole('button', { name: 'Back to movies' }).click();
+      await leaveMovie();
       await last.waitFor();
       const closed = await Promise.race([stalledRead.closed.promise.then(() => true),
         new Promise(resolve => setTimeout(() => resolve(false), 5000).unref())]);
@@ -2346,7 +2350,7 @@ async function playFromLibrary(t, engine, format) {
   await videoBack(page).click();
   await resume.waitFor();
   await resumeMovie();
-  await page.getByRole('button', { name: 'Back to movies' }).click();
+  await leaveMovie();
   assert.equal(await last.evaluate(button => button === document.activeElement), true);
   await page.getByRole('searchbox').fill('no match & more');
   await page.getByRole('button', { name: 'Search', exact: true }).click();

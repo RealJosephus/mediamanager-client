@@ -1,5 +1,5 @@
 export function videoBack(page) {
-  return page.locator('.detail-sheet[open] .detail-back');
+  return page.locator('.detail-sheet[open] .library-detail-actions').getByRole('button', { name: 'Back to details', exact: true });
 }
 
 export function attachController() {

@@ -1,3 +1,4 @@
+import { videoBack } from './playback-controls.mjs';
 import { libraryCard } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -369,6 +370,7 @@ for (const quality of [false, true]) test(quality
   await page.waitForFunction(() => document.querySelector('.music-player.compact audio')?.paused === false);
   await Promise.all([stopped(), page.locator('.detail-start button.start').click()]);
   await page.locator('.detail-sheet [role=alert]').first().waitFor();
+  await videoBack(page).click();
   await button('Back to movies').click();
   await mini.getByRole('button', { name: 'Play' }).waitFor();
   assert.equal(await mini.locator('audio').getAttribute('src'), null, 'Foreground playback must release the music decoder');

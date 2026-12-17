@@ -101,7 +101,6 @@ export function DetailSheet({ children, name, tools, busy, error, clearError, de
   function back() {
     const node = panel.current;
     if (!node || busy) return;
-    if (screen.stop.current) { screen.stop.current(); return; }
     node.querySelector<HTMLButtonElement>('.detail-back')?.click();
   }
   const backdrop = <DetailBackdrop item={item ?? season ?? series} series={series} season={season} />;
@@ -609,10 +608,11 @@ export function MovieBackNav({ label, hasParent, playing, backToWork, current, c
   useCenteredCurrentFocus(open && seasons.length > 0, listRef, `${current.id}:${seasons.length}`);
 
   const screen = useContext(EpisodeScreen);
-  const backLabel = playing || backToWork ? t('library:musicBack') : hasParent ? t('library:musicBack') + ' · ' + label : label;
+  const backLabel = playing ? t('library:backToDetails') : backToWork ? t('library:musicBack')
+    : hasParent ? t('library:musicBack') + ' · ' + label : label;
   const back = <button type="button" className="secondary detail-back" data-parent={hasParent || undefined}
     data-compact-back={compact && hasParent || undefined} disabled={busy}
-    aria-label={backLabel} title={playing ? t('player:stop') : backLabel}
+    aria-label={backLabel} title={backLabel}
     onClick={() => {
       if (screen?.stop.current) screen.stop.current();
       else onBack();
