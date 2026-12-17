@@ -129,6 +129,8 @@ export function BrandScopeCapsule(props: ScopeCapsuleProps) {
         type="button"
         className="mm-brand-capsule-peer"
         aria-label={t('home:scopeSwitcher')}
+        aria-description={scopeLabel}
+        title={scopeLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(current => !current)}
@@ -136,7 +138,9 @@ export function BrandScopeCapsule(props: ScopeCapsuleProps) {
           if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); }
         }}
       >
-        <bdi className="mm-brand-capsule-label">{scopeLabel}</bdi>
+        <bdi className="mm-brand-capsule-label">{props.inLocalMedia
+          ? <><span className="scope-full">{scopeLabel}</span><span className="scope-short">{t('home:files')}</span></>
+          : scopeLabel}</bdi>
         <span className="mm-brand-capsule-chevron"><Icon name="down" size={14} /></span>
       </button>
     </div>

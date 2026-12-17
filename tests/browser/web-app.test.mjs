@@ -399,9 +399,12 @@ test('local file controls stay on one row with distinct touch targets in both di
           [[0, 0], [21, 0], [-21, 0], [0, -21], [0, 21]].every(([dx, dy]) =>
             document.elementFromPoint(x + dx, y + dy)?.closest('button') === button);
       });
-      return { height: top.offsetHeight, fits: top.scrollWidth <= top.clientWidth, touches };
+      const peer = top.querySelector('.mm-brand-capsule-peer'), label = peer.querySelector('bdi');
+      return { height: top.offsetHeight, fits: top.scrollWidth <= top.clientWidth && label.scrollWidth <= label.clientWidth,
+        touches, label: label.innerText, description: peer.getAttribute('aria-description') };
     });
-    assert.deepEqual(result, { height: 48, fits: true, touches: true }, width + ' ' + dir);
+    assert.deepEqual(result, { height: 48, fits: true, touches: true,
+      label: width < 640 ? 'Files' : 'Local media', description: 'Local media' }, width + ' ' + dir);
   }
   await bar.getByRole('button', { name: 'Open stream URL' }).click();
   await page.getByLabel('HTTP or HTTPS stream URL').waitFor();
