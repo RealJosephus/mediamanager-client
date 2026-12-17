@@ -3727,6 +3727,24 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.getByLabel('Username').fill('Ava');
   await page.locator('.login-options summary').click();
   await page.getByLabel('Server alias (optional)').fill('  Living room  ');
+  const viewportBeforeKeyboard = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--host-keyboard', '288px');
+    window.dispatchEvent(new Event('host-insets-changed'));
+  });
+  await page.waitForFunction(() => {
+    const body = document.querySelector('.mm-connect-wizard .connection-body');
+    const alias = body.querySelector('.login-options input:focus');
+    const bounds = body.getBoundingClientRect();
+    return alias && alias.closest('label').getBoundingClientRect().top >= bounds.top &&
+      body.querySelector('.login-actions').getBoundingClientRect().bottom <= bounds.bottom && bounds.bottom <= 280;
+  });
+  await page.evaluate(() => {
+    document.documentElement.style.removeProperty('--host-keyboard');
+    window.dispatchEvent(new Event('host-insets-changed'));
+  });
+  await page.setViewportSize(viewportBeforeKeyboard);
   await button('Sign in').click();
   await page.getByRole('heading', { name: 'Continue watching' }).waitFor();
   const capsule = page.locator('.home-bar .mm-brand-capsule-peer');

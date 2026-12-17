@@ -427,8 +427,9 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
 
 dialog.modal.mm-connect-wizard {
   --connect-padding: clamp(18px, 3vw, 26px);
-  --wizard-edge-top: max(16px, var(--host-top, 0px), env(safe-area-inset-top));
-  --wizard-edge-bottom: max(16px, var(--host-bottom, 0px), env(safe-area-inset-bottom));
+  --wizard-edge: 16px;
+  --wizard-edge-top: max(var(--wizard-edge), var(--host-top, 0px), env(safe-area-inset-top));
+  --wizard-edge-bottom: max(var(--wizard-edge), var(--host-bottom, 0px), env(safe-area-inset-bottom));
   --wizard-top: max(var(--wizard-edge-top), min(calc((var(--visible-height, 100dvh) - 476px) / 2), calc(var(--visible-height, 100dvh) - 620px)));
   width: min(488px, calc(100vw - 24px));
   max-width: none;
@@ -448,6 +449,11 @@ dialog.modal.mm-connect-wizard[open] { display: flex; flex-direction: column; }
 .mm-connect-wizard .connection-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 12px;
   padding: 4px var(--connect-padding) var(--connect-padding);
+}
+dialog.modal.mm-connect-wizard[data-short] { --wizard-edge: 8px; }
+.mm-connect-wizard[data-short] .library-heading { padding-block: 6px 4px; }
+.mm-connect-wizard[data-short] .connection-body {
+  scroll-padding-block: 6px; padding-bottom: max(12px, var(--host-bottom, 0px), env(safe-area-inset-bottom));
 }
 .mm-connect-wizard .library-heading .secondary {
   margin-inline-start: auto; padding-inline: 12px;
@@ -522,7 +528,7 @@ dialog.modal.mm-connect-wizard[open] { display: flex; flex-direction: column; }
 .connection-form .schema-section { gap: var(--mm-space-lg); }
 .connection-form input {
   font-size: 15px; color: var(--mm-ink); border-color: var(--mm-hairline); background: var(--mm-surface-2);
-  border-radius: var(--mm-radius-sm); scroll-margin-block: 90px;
+  border-radius: var(--mm-radius-sm); scroll-margin-block: 32px 78px;
   transition: border-color var(--mm-motion-press), box-shadow var(--mm-motion-press);
 }
 .connection-form input:hover { border-color: color-mix(in srgb, var(--mm-ink) 32%, transparent); }

@@ -77,19 +77,21 @@ export function Modal({ title, alert, children, onCancel, className = '', hideTi
       dialog.style.bottom = Math.max(0, window.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px';
     }
     resize();
-    const header = dialog.querySelector<HTMLElement>(':scope > .library-page-head');
-    const stop = header && dialog.hasAttribute('data-navigation') ? observePanelSize(() => {
-      dialog.style.setProperty('--modal-heading-height', header.offsetHeight + 'px');
+    const header = dialog.querySelector<HTMLElement>(':scope[data-navigation] > .library-page-head');
+    const stop = observePanelSize(() => {
+      if (header) dialog.style.setProperty('--modal-heading-height', header.offsetHeight + 'px');
       const focused = dialog.ownerDocument.activeElement;
-      if (focused?.closest('dialog') === dialog && !header.contains(focused) && focused.matches(':focus-visible, [data-gamepad] :focus')) {
+      if (focused?.closest('dialog') !== dialog || header?.contains(focused)) return;
+      // Forms with custom headers can shrink around the keyboard after focus has already moved.
+      if (focused.matches('input, textarea, [contenteditable=true]') || header && focused.matches(':focus-visible, [data-gamepad] :focus')) {
         focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }
-    }, dialog, header) : undefined;
+    }, dialog, header);
     window.addEventListener('host-insets-changed', resize);
     viewport?.addEventListener('resize', resize);
     viewport?.addEventListener('scroll', resize);
     return () => {
-      stop?.();
+      stop();
       window.removeEventListener('host-insets-changed', resize);
       viewport?.removeEventListener('resize', resize);
       viewport?.removeEventListener('scroll', resize);
