@@ -116,9 +116,11 @@ type OsdPlayback = TransportProps & {
   lock?: ReactNode; pip?: ReactNode; theater?: ReactNode; fullscreen?: ReactNode;
 };
 
-export function PlayerOsd(props: Shortcuts & {
-  header: OsdHeaderProps; controls(content: ReactNode): ReactNode;
-} & (OsdPlayback | { state?: never })) {
+type OsdFrame = Shortcuts & { header: OsdHeaderProps; controls(content: ReactNode): ReactNode };
+
+export function PlayerOsd(props: OsdFrame & OsdPlayback): ReactNode;
+export function PlayerOsd(props: OsdFrame & { state?: never }): ReactNode;
+export function PlayerOsd(props: OsdFrame & (OsdPlayback | { state?: never })) {
   const { header, actions, layout, controls } = props;
   const tools = buttons(osdKeys[layout].top, actions);
   const shortcuts = <OsdMenuButtons actions={actions} layout={layout} />;
