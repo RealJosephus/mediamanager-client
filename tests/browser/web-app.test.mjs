@@ -3215,9 +3215,15 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.ok(await chooseBookmarks.evaluate(node => document.activeElement === node));
   const records = page.locator('.browser-records');
   const filter = records.getByRole('textbox');
+  await records.evaluate(list => {
+    list.addEventListener('focusin', event => {
+      if (event.target.matches('.record-open')) list.dataset.firstFocused ??= event.target.textContent;
+    });
+  });
   await filter.fill('second folder');
-  await page.waitForFunction(() => document.querySelectorAll('.browser-records .record-open').length === 1);
   await filter.press('ArrowDown');
+  await page.waitForFunction(() => document.activeElement?.matches('.browser-records .record-open'));
+  assert.match(await records.getAttribute('data-first-focused'), /Second folder/);
   assert.ok(await records.locator('.record-open').evaluate(node => node === document.activeElement && node.textContent.includes('Second folder')));
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Escape');

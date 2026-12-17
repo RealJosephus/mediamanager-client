@@ -83,14 +83,22 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
   return swipe && removeRow ? <HistorySwipe label={swipe} remove={() => void run(removeRow)}>{row}</HistorySwipe> : row;
 }
 
+const focusableRecord = 'button.record-open:enabled, .browser-record:not(:has(button.record-open:enabled)) > button.record-more:enabled';
+
 function RecordFilter({ form, run }: { form: WorkspaceForm; run: Execute }) {
   const field = form.fields[0]!, input = useRef<HTMLInputElement>(null);
   const timer = useRef<number | undefined>(undefined);
+  const enterResults = useRef(false);
   useLayoutEffect(() => () => clearTimeout(timer.current), []);
   // A refresh may acknowledge an earlier query while the user is still typing.
   useLayoutEffect(() => {
     const node = input.current;
-    if (node && node !== document.activeElement && timer.current === undefined) node.value = field.value ?? '';
+    if (!node) return;
+    if (node !== document.activeElement && timer.current === undefined) node.value = field.value ?? '';
+    if (enterResults.current && node === document.activeElement && node.value.trim() === (field.value ?? '')) {
+      enterResults.current = false;
+      node.closest('.browser-records')?.querySelector<HTMLElement>(focusableRecord)?.focus();
+    }
   }, [field.value]);
   function apply() {
     clearTimeout(timer.current);
@@ -98,6 +106,7 @@ function RecordFilter({ form, run }: { form: WorkspaceForm; run: Execute }) {
     if (input.current) void run(form.submit, { [field.name]: input.current.value });
   }
   function clear() {
+    enterResults.current = false;
     input.current!.value = '';
     input.current!.focus();
     apply();
@@ -108,11 +117,20 @@ function RecordFilter({ form, run }: { form: WorkspaceForm; run: Execute }) {
   }}>
     <Icon name="search" size={17} />
     <input ref={input} name={field.name} defaultValue={field.value} placeholder={field.label} aria-label={field.label}
-      dir="auto" spellCheck={false} autoCapitalize="off" enterKeyHint="search" onKeyDown={event => {
-        if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.currentTarget.value) {
+      dir="auto" spellCheck={false} autoCapitalize="off" enterKeyHint="search" onBlur={() => { enterResults.current = false; }}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.key === 'Escape' && event.currentTarget.value) {
           event.preventDefault(); event.stopPropagation(); clear();
+        } else if (event.key === 'ArrowDown' && !event.altKey && !event.metaKey && !event.ctrlKey &&
+          event.currentTarget.value.trim() !== (field.value ?? '')) {
+          // Enter must never open the old first result during the filter debounce.
+          event.preventDefault();
+          enterResults.current = true;
+          if (timer.current !== undefined) apply();
         }
       }} onChange={event => {
+        enterResults.current = false;
         clearTimeout(timer.current);
         timer.current = (event.nativeEvent as InputEvent).isComposing ? undefined : window.setTimeout(apply, 150);
       }} onCompositionEnd={apply} />
@@ -121,10 +139,10 @@ function RecordFilter({ form, run }: { form: WorkspaceForm; run: Execute }) {
 }
 
 function moveBetweenRecords(event: KeyboardEvent<HTMLDivElement>) {
-  if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey ||
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey ||
       !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
   const target = event.target as HTMLElement;
-  const selector = '.browser-filter input, button.record-open:enabled, .browser-record:not(:has(button.record-open:enabled)) > button.record-more:enabled';
+  const selector = '.browser-filter input, ' + focusableRecord;
   if (!target.matches(selector)) return;
   const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(selector)];
   const next = rows[rows.indexOf(target) + (event.key === 'ArrowDown' ? 1 : -1)];
