@@ -7,6 +7,7 @@ import type { watchMatroskaPreviews, MatroskaPreviewSource } from '@mediamanager
 import type { SourcePlaybackSettings, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { durationDisplay, skipSteps } from '@mediamanager/host-core/player-osd';
+import { seekPosition } from './seek-range';
 import { watchPlayedFrames } from './played-frames';
 
 export interface TimelineProps {
@@ -192,19 +193,11 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
     else cues.current?.cancel();
     setPreview({ source, seconds, x, url, touch, dragging });
   }
-  function position(event: PointerEvent<HTMLInputElement>) {
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const view = window.visualViewport;
-    const top = view?.offsetTop ?? 0, bottom = top + (view?.height ?? window.innerHeight);
-    if (!bounds.width || event.clientY <= top || event.clientY >= bottom) return;
-    const x = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
-    return (getComputedStyle(event.currentTarget).direction === 'rtl' ? 1 - x : x) * duration;
-  }
   function move(event: PointerEvent<HTMLInputElement>) {
     const drag = pointer.current;
     if (!canSeek || drag && drag.id !== event.pointerId) return;
     if (!drag && (event.pointerType === 'touch' || event.buttons)) return;
-    const time = position(event);
+    const time = seekPosition(event, duration);
     if (time === undefined) { hide(); return; }
     show(event.currentTarget, time, event.pointerType !== 'mouse', !!drag);
   }
@@ -304,7 +297,7 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
           const drag = pointer.current;
           if (!drag || drag.id !== event.pointerId) return;
           pointer.current = null;
-          const next = position(event);
+          const next = seekPosition(event, duration);
           if (!canSeek || drag.source !== source || next === undefined) { hide(); return; }
           if (event.pointerType === 'mouse') show(event.currentTarget, next);
           else hide();

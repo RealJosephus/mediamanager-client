@@ -18,6 +18,7 @@ import type { FilterTarget } from '@mediamanager/host-core/playback-filters';
 import { AnchoredPopover, ChoiceMenu, rangeFillStyle } from './selection-controls';
 import { IconButton } from './library-heading';
 import { MediaImage } from './media-image';
+import { useSeekRange } from './seek-range';
 import { MiniPlayer } from './music-mini-player';
 import { Icon } from './transport';
 import { InlineTransport } from './playback-buttons';
@@ -25,6 +26,18 @@ import { audioPanels } from '@mediamanager/app-state/player-controls';
 
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
 type Controls = { beforeStop?(): Promise<void>; play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
+
+function MusicSeek({ time, duration, seek }: { time: number; duration: number; seek(time: number): void }) {
+  const t = useMessages();
+  const { position, range } = useSeekRange(time, duration, seek);
+  const elapsed = formatPlaybackTime(position), total = formatPlaybackTime(duration);
+  return <label className="mm-music-seek-row">
+    <bdi>{elapsed}</bdi>
+    <input type="range" step="any" {...range} style={rangeFillStyle(position, 0, duration)}
+      aria-label={t('player:seek')} aria-valuetext={t('player:seekPosition', { position: elapsed, duration: total })} />
+    <bdi>{total}</bdi>
+  </label>;
+}
 
 export function LibraryMusicPlayer({ entry, library, listening, playback, host, compact, restore, formatTime }: {
   host?: import('./library-host-port').LibraryHost;
@@ -395,14 +408,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       </div>
     </AnchoredPopover>
     {listening.readingLyrics && <MusicLyrics lyrics={listening.lyrics} time={time} seek={canSeek ? seek : undefined} />}
-    {!compact && canSeek && duration > 0 && <label className="mm-music-seek-row">
-      <bdi>{formatPlaybackTime(time)}</bdi>
-      <input type="range" min={0} max={duration} step="any" value={Math.min(duration, time)}
-        style={rangeFillStyle(Math.min(duration, time), 0, duration)} aria-label={t('player:seek')}
-        aria-valuetext={t('player:seekPosition', { position: formatPlaybackTime(time), duration: formatPlaybackTime(duration) })}
-        onChange={event => seek(Number(event.target.value))} />
-      <bdi>{formatPlaybackTime(duration)}</bdi>
-    </label>}
+    {!compact && canSeek && duration > 0 && <MusicSeek key={entry.key} time={time} duration={duration} seek={seek} />}
     {!compact && <InlineTransport className="music-transport" state={{ time, duration, paused: playPaused, ended: false, seekable: !!skips }}
       back={15} forward={30} skip={seconds => seek(time + seconds)} toggle={() => toggle?.()} disabled={!toggle}
       before={<>{!skips && stopButton}

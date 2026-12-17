@@ -140,7 +140,7 @@
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
   gap: var(--mm-space-sm); min-height: var(--tap-target); font-size: 12px; color: var(--color-secondary-ink);
 }
-.mm-music-seek-row input[type="range"] { min-width: 0; width: 100%; height: var(--tap-target); margin: 0; }
+.mm-music-seek-row input[type="range"] { min-width: 0; width: 100%; height: var(--tap-target); margin: 0; touch-action: none; }
 
 /* Refined 58px var(--mm-surface-2) Floating Audio Mini-Player Pill with Contour-Hugging Progress Arc */
 .music-player.compact {

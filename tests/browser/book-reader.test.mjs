@@ -400,6 +400,24 @@ test('local books use the same six decoders and restore a file position after a 
       await page.touchscreen.tap(195, 420);
       await page.locator('.book-reader:not(.inactive)').waitFor();
     }
+    if (format === 'epub') {
+      const progress = page.getByRole('slider', { name: 'Go to percent' });
+      const box = await progress.boundingBox();
+      const y = box.y + box.height / 2;
+      await page.mouse.move(box.x + 1, y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width + 2, y, { steps: 8 });
+      assert.equal(await progress.inputValue(), '100');
+      assert.ok(await page.getByRole('button', { name: 'Previous page' }).isDisabled(), 'Dragging only previews progress');
+      await page.mouse.up();
+      await page.getByText('100% read', { exact: true }).waitFor();
+      await page.locator('.book-reader[aria-busy=false]').waitFor();
+      assert.ok(await page.getByRole('button', { name: 'Next page' }).isDisabled());
+      await progress.press('Home');
+      await page.getByText('0% read', { exact: true }).waitFor();
+      await progress.press('End');
+      await page.getByText('100% read', { exact: true }).waitFor();
+    }
     await page.getByRole('button', { name: 'Close book' }).click();
     await content.waitFor({ state: 'detached' });
   }

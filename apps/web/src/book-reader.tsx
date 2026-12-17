@@ -18,6 +18,21 @@ import type { openLibrarySource } from './library-source';
 import type { ComicReader } from './comic-reader';
 import type { PdfReader } from './pdf-reader';
 import { AnchoredPopover, rangeFillStyle, SegmentedControl } from './selection-controls';
+import { useSeekRange } from './seek-range';
+
+function ReadingProgress({ fraction, jump }: { fraction: number; jump(fraction: number): void }) {
+  const t = useMessages();
+  const { range, position, dragging } = useSeekRange(fraction * 100, 100, percent => jump(percent / 100));
+  const percent = Math.round(position);
+  const label = t('library:readerPercent', { percent });
+  return <label className="reader-fraction">
+    <span data-width={t('library:readerPercent', { percent: 100 })}>
+      <bdi>{dragging ? percent + '%' : label}</bdi>
+    </span>
+    <input type="range" {...range} value={percent} step="1" style={rangeFillStyle(position)}
+      aria-label={t('reader:percent')} aria-valuetext={label} />
+  </label>;
+}
 
 function PageNumber({ page, total, jump, finish }: { page: number; total: number; jump(page: number): void; finish(): void }) {
   const t = useMessages();
@@ -308,7 +323,13 @@ export default function BookReader({ book, source, release, back }: {
     }
     const control = (event.target as Element | null)?.closest?.('input,button,[role=option],a,textarea,select,dialog');
     // Closing a menu restores focus to its toolbar button. Paging should still work there.
-    if (control && !(control.matches('button') && stage.current?.contains(control))) return;
+    const progressBar = control?.matches('.reader-fraction input') && stage.current?.contains(control);
+    if (control && !progressBar && !(control.matches('button') && stage.current?.contains(control))) return;
+    if (progressBar && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault();
+      navigate(event.key === 'ArrowUp');
+      return;
+    }
     if (event.key.toLowerCase() === 'f' && !event.repeat) { event.preventDefault(); toggle(); return; }
     if (event.key === 'PageDown' || event.key === 'ArrowRight' || event.key === 'PageUp' || event.key === 'ArrowLeft') {
       event.preventDefault();
@@ -386,13 +407,8 @@ export default function BookReader({ book, source, release, back }: {
           aria-label={t('library:readerPrevious')} title={t('library:readerPrevious')}><Icon name="chevron-left" /></button>
         {total !== undefined ? <PageNumber page={page} total={total} jump={setPage}
           finish={() => surface.current?.focus({ preventScroll: true })} /> :
-          <label className="reader-fraction"><span>{t('library:readerPercent', { percent: Math.round(fraction * 100) })}</span>
-            <input type="range" min="0" max="1000" value={Math.round(fraction * 1000)}
-              style={rangeFillStyle(fraction, 0, 1)}
-              onChange={event => {
-                const target = Number(event.currentTarget.value) / 1000;
-                if (reader.mode === 'epub') showSection(reader.book.view.goToFraction(target));
-              }} /></label>}
+          <ReadingProgress fraction={!next ? 1 : !previous ? 0 : Math.min(.99, fraction)}
+            jump={target => { if (reader.mode === 'epub') showSection(reader.book.view.goToFraction(target)); }} />}
         <button className="secondary" disabled={busy || !next} onClick={() => navigate(true)}
           aria-label={t('library:readerNext')} title={t('library:readerNext')}><Icon name="chevron-right" /></button>
       </div>

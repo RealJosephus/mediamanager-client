@@ -1,8 +1,9 @@
 import type { QueuedTrack } from '@mediamanager/app-state/music';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useLayoutEffect, useRef, useState, type PointerEvent, type Ref } from 'react';
+import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Icon } from './icon';
+import { useSeekRange } from './seek-range';
 import { IconButton } from './library-heading';
 import { MediaImage } from './media-image';
 import { computeMiniPlayerArchPath } from './mini-player-arc';
@@ -18,8 +19,7 @@ export function MiniPlayer({ track, time, duration, seek, restoreButton, restore
   const progress = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(504);
   const [rtl, setRtl] = useState(() => document.documentElement.dir === 'rtl');
-  const [preview, setPreview] = useState<number>();
-  const pointer = useRef<number | undefined>(undefined);
+  const { range, position, dragging } = useSeekRange(time, duration, seek);
   useLayoutEffect(() => {
     const node = progress.current!;
     const sync = () => {
@@ -33,20 +33,9 @@ export function MiniPlayer({ track, time, duration, seek, restoreButton, restore
     dir.observe(document.documentElement, { attributes: true, attributeFilter: ['dir'] });
     return () => { resize.disconnect(); dir.disconnect(); };
   }, []);
-  const position = Math.min(duration || time, preview ?? time);
   const elapsed = formatPlaybackTime(position), total = formatPlaybackTime(duration);
   const percent = duration > 0 ? position / duration * 100 : 0;
   const path = computeMiniPlayerArchPath(width, rtl);
-  function dragTime(event: PointerEvent<HTMLInputElement>) {
-    const box = event.currentTarget.getBoundingClientRect();
-    const x = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
-    return (rtl ? 1 - x : x) * duration;
-  }
-  function cancel(event: PointerEvent<HTMLInputElement>) {
-    if (pointer.current !== event.pointerId) return;
-    pointer.current = undefined;
-    setPreview(undefined);
-  }
   const more: MenuAction[] = [queue];
   if (lyrics) more.push({ icon: 'subtitles', label: t('library:lyrics'), run: lyrics });
   if (previous) more.push({ icon: 'previous', label: t('library:previousTrack'), run: previous, narrow: true });
@@ -59,24 +48,8 @@ export function MiniPlayer({ track, time, duration, seek, restoreButton, restore
           strokeDashoffset={(100 - percent).toFixed(2)} style={{ opacity: percent <= 0.2 ? 0 : 1 }} />
       </svg>
     </div>
-    {seek && duration > 0 && <input className="mm-mini-player-scrub-hit" type="range" min={0} max={duration} step={1}
-      aria-label={t('player:seek')} aria-valuetext={t('player:seekPosition', { position: elapsed, duration: total })}
-      value={position} onChange={event => { if (pointer.current === undefined) seek(event.currentTarget.valueAsNumber); }}
-      onPointerDown={event => {
-        if (!event.isPrimary || event.button !== 0 || pointer.current !== undefined) return;
-        // Preview locally. A committed seek may start a new transcode.
-        event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
-        pointer.current = event.pointerId;
-        setPreview(dragTime(event));
-      }}
-      onPointerMove={event => { if (pointer.current === event.pointerId) setPreview(dragTime(event)); }}
-      onPointerUp={event => {
-        if (pointer.current !== event.pointerId) return;
-        cancel(event);
-        seek(dragTime(event));
-      }}
-      onLostPointerCapture={cancel} onPointerCancel={cancel} />}
+    {seek && duration > 0 && <input className="mm-mini-player-scrub-hit" type="range" step={1} {...range} value={Math.round(position)}
+      aria-label={t('player:seek')} aria-valuetext={t('player:seekPosition', { position: elapsed, duration: total })} />}
     <button className="music-playing-title mm-mini-player-lead" ref={restoreButton} onClick={restore}
       title={t('library:nowPlaying') + ' · ' + track.title}>
       <span className="mm-mini-player-cover" aria-hidden="true">
@@ -86,8 +59,8 @@ export function MiniPlayer({ track, time, duration, seek, restoreButton, restore
         <strong className="mm-mini-player-title" dir="auto">{track.title}</strong>
         {error ? <span className="mm-mini-player-sub" role="alert" title={error}>{error}</span> :
           <span className="mm-mini-player-sub">
-            {track.artist && preview === undefined && <bdi>{track.artist}</bdi>}
-            <bdi>{elapsed}{duration > 0 && (!track.artist || preview !== undefined) && ' / ' + total}</bdi>
+            {track.artist && !dragging && <bdi>{track.artist}</bdi>}
+            <bdi>{elapsed}{duration > 0 && (!track.artist || dragging) && ' / ' + total}</bdi>
           </span>}
       </span>
     </button>
