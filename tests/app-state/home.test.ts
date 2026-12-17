@@ -6,7 +6,7 @@ import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/s
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogControls, catalogEmpty, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, singleFolderDestination,
+import { catalogControls, catalogEmpty, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, searchLayout, singleFolderDestination,
   type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
@@ -127,6 +127,17 @@ test('catalog artwork follows the tab while missing images retain the item ident
   assert.equal(cardIcon.person, 'user');
   assert.equal(cardIcon.folder, 'folder');
   assert.equal(cardIcon.series, 'tv');
+});
+
+test('search shares library shapes without forcing a mixed page into a list', () => {
+  const { slot } = account('one');
+  const entry = (kind: SourceMediaCard['kind']) => ({ slot, card: { ...card(kind), kind } });
+  assert.equal(searchLayout([], 'studios').shape, catalogShape('studios'));
+  assert.equal(searchLayout([entry('studio')]).shape, 'list');
+  assert.equal(searchLayout([], 'persons').shape, catalogShape('persons'));
+  assert.equal(searchLayout([entry('person')]).shape, 'square');
+  assert.equal(searchLayout([], 'episodes').shape, catalogShape('episodes'));
+  assert.deepEqual(searchLayout([entry('studio'), entry('movie'), entry('person')]).mixed, ['square', 'poster', 'square']);
 });
 
 test('my media uses authorized home tiles and can narrow a category to an account or library', () => {

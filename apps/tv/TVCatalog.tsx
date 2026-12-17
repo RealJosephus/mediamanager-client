@@ -1,7 +1,7 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { catalogAlphabet as alphabet, catalogCount, catalogEmpty, catalogFilters, catalogIdentifiers, catalogShapes, catalogSizes,
-  routeViews, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
+  routeViews, searchLayout, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore, type SearchScopeSelection } from '@mediamanager/app-state/search-scope';
 import { TVSearchSources } from './TVSearchSources';
@@ -33,7 +33,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   const [filters, filter] = useState<Filters>({});
   const applied = catalogFilters(filters, t);
   const [draft, edit] = useState<Filters>();
-  const { shape, size, change } = useCatalogLayout(tab, first?.defaultViewShape);
+  const { shape: libraryShape, size, change } = useCatalogLayout(tab, first?.defaultViewShape);
   const [letter, jump] = useState<string>(), [error, fail] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const delay = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -66,6 +66,8 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   const singular = pages.single;
   const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && !!singular?.alphabet &&
     ((singular.total ?? 0) > 30 || !!letter);
+  const results = search && searchLayout(pages.entries, currentGroup);
+  const shape = results && !results.mixed.length ? results.shape : libraryShape;
   const width = actions.width - (indexVisible ? 88 : 0), layout = televisionGrid(shape, width, size);
   const [photo, view] = useState<string>();
   const [anchor, remember] = useState(actions.selection);

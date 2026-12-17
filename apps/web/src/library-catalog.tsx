@@ -1,7 +1,7 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { catalogAlphabet as alphabet, catalogCount, catalogFilters, catalogShapes, catalogSizes,
-  defaultSearchExclusions, routeViews, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
+  defaultSearchExclusions, routeViews, searchLayout, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
@@ -11,7 +11,7 @@ import { downloadChannel, type DownloadItem } from './offline-media';
 import { breakpoints, mediaGrid } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceCardKind, SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
+import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, CatalogEmptyState, SkeletonCard, type CatalogActions } from './catalog-card';
 import { CatalogTabs } from './catalog-rail';
@@ -54,17 +54,6 @@ export function BrowseGrid({ landscape = false, children }: { landscape?: boolea
     return () => observer.disconnect();
   }, [landscape]);
   return <div ref={list} className="catalog-grid" onKeyDown={moveInGrid} data-shape={landscape ? 'landscape' : 'poster'}>{children}</div>;
-}
-
-function resultShape(kind?: SourceSearchGroup | SourceCardKind): 'landscape' | 'square' | 'poster' {
-  switch (kind) {
-    case 'episodes': case 'videos': case 'photos': case 'programs':
-    case 'episode': case 'video': case 'photo': case 'program': case 'trailer': case 'recording': return 'landscape';
-    case 'persons': case 'person': case 'author': case 'genre':
-    case 'albums': case 'artists': case 'songs': case 'channels':
-    case 'album': case 'artist': case 'track': case 'audiobook': case 'channel': return 'square';
-    default: return 'poster';
-  }
 }
 
 function CategoryScope({ route, home, change }: {
@@ -222,9 +211,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       '.media-link-result:enabled, .local-search-results button:enabled, .catalog-grid .card-link:enabled'),
     loading || refreshing || draft.trim() !== term);
   const compact = dimensions.width < breakpoints.medium;
-  const resultShapes = search && !activeGroup ? pages.entries.map(entry => resultShape(entry.card.kind)) : [];
-  const mixedResults = resultShapes.some(value => value !== resultShapes[0]);
-  const shape = search ? resultShapes[0] ?? resultShape(activeGroup) : layout;
+  const results = search ? searchLayout(pages.entries, activeGroup) : undefined;
+  const shape = results?.shape ?? layout, resultShapes = results?.mixed ?? [];
   // Keep the index mounted while its own request replaces the current page.
   const [lastIndex, rememberIndex] = useState<{ tab: typeof tab; mode: 'filter' | 'jump' }>();
   const mode = (pages.single?.total ?? 0) > 30 || letter ? pages.single?.alphabet : undefined;
@@ -238,13 +226,13 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     dimensions.height > alphabet.length * 24 + 120 && popup !== 'alphabet';
   const geometry = mediaGrid(dimensions.width, shape === 'list' ? 'landscape' : shape,
     { pinned, adjust: size });
-  const columns = mixedResults && resultShapes.includes('landscape')
+  const columns = resultShapes.includes('landscape')
     ? Math.max(2, mediaGrid(dimensions.width, 'landscape', { pinned }).columns + (dimensions.width >= 600 ? 1 : 0)) :
     shape === 'list' ? 1 : geometry.columns;
   // Keep relevance order. A widescreen result should only affect artwork
   // on its own row, never turn an entire page of portraits into thumbnails.
-  const rowShapes = mixedResults ? Array.from({ length: Math.ceil(resultShapes.length / columns) },
-    (_, row) => new Set(resultShapes.slice(row * columns, (row + 1) * columns))) : [];
+  const rowShapes = Array.from({ length: Math.ceil(resultShapes.length / columns) },
+    (_, row) => new Set(resultShapes.slice(row * columns, (row + 1) * columns)));
   const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const) : route.title ?? first?.name;
   const history = libraryAccounts.filter(account => account.model.search?.empty === 'recent');
   const hasHistory = history.some(({ slot }) => pages.entries.some(entry => entry.slot.slotId === slot.slotId));
@@ -446,7 +434,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         </div>;
       })}
       {loading && Array.from({ length: pages.entries.length ? 1 : shape === 'list' ? 8 : columns * 2 }, (_, i) =>
-        <SkeletonCard key={'loading-' + i} shape={shape} tab={tab} />)}
+        <SkeletonCard key={'loading-' + i} shape={shape} tab={activeGroup === 'persons' ? activeGroup : tab} />)}
     </div>}
     {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: home.sourceName(slot) })} <button onClick={home.refresh}>{t('common:retry')}</button></p>)}
     {empty && (

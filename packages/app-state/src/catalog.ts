@@ -60,13 +60,29 @@ export function catalogEmpty(tab?: SourceLibraryTab, filtered = false) {
   }
 }
 
-export function catalogShape(tab?: SourceLibraryTab, fallback: SourceCardShape = 'poster'): SourceCardShape {
-  switch (tab) {
-    case 'episodes': case 'upcoming': case 'videos': case 'photos': return 'landscape';
-    case 'persons': case 'authors': case 'genres': return 'square';
-    case 'studios': case 'tags': case 'folders': return 'list';
+type ResultKind = SourceSearchGroup | CatalogCard['card']['kind'];
+
+export function catalogShape(kind?: SourceLibraryTab | ResultKind, fallback: SourceCardShape = 'poster'): SourceCardShape {
+  switch (kind) {
+    case 'episodes': case 'upcoming': case 'videos': case 'photos': case 'programs':
+    case 'episode': case 'video': case 'photo': case 'program': case 'trailer': case 'recording': return 'landscape';
+    case 'persons': case 'authors': case 'genres':
+    case 'person': case 'author': case 'genre': case 'album': case 'artist': case 'track': case 'audiobook': case 'channel': return 'square';
+    case 'studios': case 'tags': case 'folders':
+    case 'studio': case 'tag': case 'folder': return 'list';
     default: return fallback;
   }
+}
+
+export function searchLayout(entries: readonly CatalogCard[], group?: SourceSearchGroup): {
+  shape: SourceCardShape; mixed: SourceCardShape[];
+} {
+  const shapes = group ? [] : entries.map(({ card }) => catalogShape(card.kind));
+  const shape = shapes[0] ?? catalogShape(group, group && ['albums', 'artists', 'songs', 'channels'].includes(group) ? 'square' : 'poster');
+  if (!shapes.some(value => value !== shape)) return { shape, mixed: [] };
+  // A list row needs the whole width. Give it a tile when it shares a row with other results.
+  const mixed = shapes.map(value => value === 'list' ? 'square' : value);
+  return { shape: mixed[0]!, mixed };
 }
 
 /** A list chosen for titles should not turn people and episodes into the same list. */

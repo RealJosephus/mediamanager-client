@@ -2594,7 +2594,7 @@ test('search opens credits across libraries and returns to the selected work and
   await page.keyboard.press('Escape');
   await input.fill('North Studios');
   await input.press('Enter');
-  await results.getByText('North Studios').click();
+  await results.locator('[data-shape=list]').getByText('North Studios').click();
   await credits.getByText('Northbound').waitFor();
   await movie.waitFor();
 });
