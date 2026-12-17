@@ -177,14 +177,15 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#0A0A0A');
   await page.getByRole('button', { name: 'Table of contents' }).click();
   const chapters = page.getByRole('dialog', { name: 'Table of contents' });
-  await chapters.locator('button[aria-current=page]:focus').filter({ hasText: 'first.xhtml' }).waitFor();
+  await chapters.locator('button[aria-current=page]:focus').filter({ hasText: 'The first chapter' }).waitFor();
+  assert.equal(await chapters.getByText(/\.xhtml/).count(), 0, 'Unvisited chapters use a localized number');
   await page.keyboard.press('ArrowDown');
-  await chapters.getByRole('button', { name: 'second.xhtml' }).and(page.locator(':focus')).waitFor();
+  await chapters.getByRole('button', { name: 'Chapter 2' }).and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Enter');
   const second = await chapter('The second chapter');
   await content.and(page.locator(':focus')).waitFor();
   await page.getByRole('button', { name: 'Table of contents' }).click();
-  await chapters.locator('button[aria-current=page]:focus').filter({ hasText: 'second.xhtml' }).waitFor();
+  await chapters.locator('button[aria-current=page]:focus').filter({ hasText: 'The second chapter' }).waitFor();
   await page.keyboard.press('Escape');
   assert.match(await family(second, 'span[lang="ja"]'), /Noto Serif CJK JP/);
   assert.equal(await second.locator('body').evaluate(body => getComputedStyle(body).backgroundColor), 'rgb(246, 244, 238)');

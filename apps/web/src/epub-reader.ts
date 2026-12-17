@@ -1,4 +1,5 @@
 import { epubPagePosition, readingColors, readingLanguage, readDirection, type Chapter, type ReadingTheme } from '@mediamanager/app-state/reading';
+import { message } from '@mediamanager/i18n';
 import { readerFontStack } from '@mediamanager/design-tokens';
 import { BlobWriter, TextWriter } from '@zip.js/zip.js/external';
 import DOMPurify from 'dompurify';
@@ -101,10 +102,35 @@ export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: A
     }, { signal });
     const { View } = await import('foliate-js/view.js');
     signal.throwIfAborted();
+    const toc: Chapter[] = [];
+    function collect(items: EPUB['toc'], depth = 0) {
+      for (const entry of items ?? []) {
+        if (entry.href && entry.label && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(entry.href)) {
+          toc.push({ target: entry.href, label: entry.label, depth });
+        }
+        if (entry.subitems) collect(entry.subitems, depth + 1);
+      }
+    }
+    collect(epub.toc);
+    const unnamed = new Map<number, Chapter>();
+    if (!toc.length) epub.sections.forEach(({ id, linear }, target) => {
+      if (!id || linear === 'no') return;
+      const chapter = { target, label: message('reader:chapter', { index: toc.length + 1 }) };
+      toc.push(chapter);
+      unnamed.set(target, chapter);
+    });
     const reading = view = new View();
     reading.addEventListener('external-link', event => event.preventDefault(), { signal });
     reading.addEventListener('load', event => {
-      const { doc } = (event as CustomEvent<{ doc: Document }>).detail;
+      const { doc, index } = (event as CustomEvent<{ doc: Document; index: number }>).detail;
+      // Learn titles as the reader opens sections, without fetching the entire archive for its outline.
+      const chapter = unnamed.get(index);
+      if (chapter) {
+        const heading = doc.querySelector('h1,h2')?.textContent?.trim() || doc.title?.trim();
+        if (heading && heading !== book.title && heading.length <= 200 && !/\.x?html?$/i.test(heading)) {
+          chapter.label = heading.replace(/\s+/gu, ' ');
+        }
+      }
       doc.addEventListener('keydown', navigate, { signal });
       if (wake) for (const name of ['pointermove', 'click', 'wheel', 'focusin', 'keydown']) {
         doc.addEventListener(name, wake, { passive: true, signal });
@@ -153,19 +179,6 @@ export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: A
       hidePointer = inactive;
       for (const { doc } of reading.renderer.getContents()) if (doc) paint(doc);
     }
-    const toc: Chapter[] = [];
-    function collect(items: EPUB['toc'], depth = 0) {
-      for (const entry of items ?? []) {
-        if (entry.href && entry.label && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(entry.href)) {
-          toc.push({ target: entry.href, label: entry.label, depth });
-        }
-        if (entry.subitems) collect(entry.subitems, depth + 1);
-      }
-    }
-    collect(epub.toc);
-    if (!toc.length) epub.sections.forEach(({ id, linear }, target) => {
-      if (id && linear !== 'no') toc.push({ target, label: id });
-    });
     return { view: reading, toc, direction: readDirection(epub.dir), close, appearance };
   } catch (error) {
     await close();
