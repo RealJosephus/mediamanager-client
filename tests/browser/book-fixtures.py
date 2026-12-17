@@ -29,6 +29,10 @@ with zipfile.ZipFile(root / "pages.cbz", "w") as archive:
         archive.writestr(name, data, compress_type=zipfile.ZIP_DEFLATED)
     archive.writestr("ComicInfo.xml", b" " * 220_000)
 
+with zipfile.ZipFile(root / "long-index.cbz", "w") as archive:
+    for number in range(1, 326):
+        archive.writestr(f"leaf-{number:03}.png", pages["2.png"])
+
 with zipfile.ZipFile(root / "text.epub", "w") as archive:
     archive.writestr("mimetype", "application/epub+zip")
     archive.writestr("padding.bin", b"\x00" * 220_000)

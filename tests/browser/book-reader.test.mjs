@@ -176,8 +176,16 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await page.locator('.book-reader:not(.expanded)').waitFor();
   assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#0A0A0A');
   await page.getByRole('button', { name: 'Table of contents' }).click();
-  await page.getByRole('button', { name: 'second.xhtml' }).click();
+  const chapters = page.getByRole('dialog', { name: 'Table of contents' });
+  await chapters.locator('button[aria-current=page]:focus').filter({ hasText: 'first.xhtml' }).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await chapters.getByRole('button', { name: 'second.xhtml' }).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
   const second = await chapter('The second chapter');
+  await content.and(page.locator(':focus')).waitFor();
+  await page.getByRole('button', { name: 'Table of contents' }).click();
+  await chapters.locator('button[aria-current=page]:focus').filter({ hasText: 'second.xhtml' }).waitFor();
+  await page.keyboard.press('Escape');
   assert.match(await family(second, 'span[lang="ja"]'), /Noto Serif CJK JP/);
   assert.equal(await second.locator('body').evaluate(body => getComputedStyle(body).backgroundColor), 'rgb(246, 244, 238)');
   await page.getByText(/^[1-9]\d*% read$/).waitFor();
@@ -398,6 +406,39 @@ test('local books use the same six decoders and restore a file position after a 
   await page.reload();
   await open('pages.cbz');
   await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await content.waitFor({ state: 'detached' });
+
+  await open('long-index.cbz');
+  const number = page.getByRole('spinbutton');
+  await number.fill('217');
+  await number.press('Enter');
+  await content.getByRole('img', { name: 'Page 217', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Table of contents' }).click();
+  const contents = page.getByRole('dialog', { name: 'Table of contents' });
+  const current = contents.locator('button[aria-current=page]').filter({ hasText: 'leaf-217.png' });
+  await current.and(page.locator(':focus')).waitFor();
+  assert.ok(await current.evaluate(row => {
+    const rect = row.getBoundingClientRect(), list = row.closest('ol').getBoundingClientRect();
+    return Math.abs(rect.top + rect.height / 2 - list.top - list.height / 2) < 2;
+  }));
+  await page.keyboard.press('Control+k');
+  const find = contents.getByRole('searchbox');
+  await find.and(page.locator(':focus')).waitFor();
+  await find.fill('absent');
+  await contents.getByText('No matching chapters.').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await find.inputValue(), '');
+  await current.waitFor();
+  await find.fill('leaf-319');
+  await find.press('Enter');
+  await contents.locator('button:focus').filter({ hasText: 'leaf-319.png' }).waitFor();
+  await page.keyboard.press('Enter');
+  await content.getByRole('img', { name: 'Page 319', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Table of contents' }).click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('PageDown');
+  await content.getByRole('img', { name: 'Page 320', exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await content.waitFor({ state: 'detached' });
 

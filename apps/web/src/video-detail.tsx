@@ -15,7 +15,7 @@ import { CatalogRail, revealRailItem } from './catalog-rail';
 import { BrowseCard, useCatalogPending } from './catalog-card';
 import { focusAndReveal, moveInGrid } from './gamepad-navigation';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
-import { AnchoredPopover, ChoiceMenu, observeScrollEdges } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, useCenteredCurrentFocus } from './selection-controls';
 import { CardFlag, CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { MediaImage, type MediaImageVariant } from './media-image';
@@ -478,22 +478,6 @@ export function useCompactEpisodeNav() {
     return () => media.removeEventListener('change', onChange);
   }, []);
   return compact;
-}
-
-function useCenteredCurrentFocus(open: boolean, listRef: RefObject<HTMLDivElement | null>, depKey: string) {
-  useLayoutEffect(() => {
-    if (!open) return;
-    const list = listRef.current;
-    const scroller = list?.closest<HTMLElement>('.anchored-popover-body');
-    const target = list?.querySelector<HTMLButtonElement>('button[aria-current="true"]:enabled')
-      ?? list?.querySelector<HTMLButtonElement>('button:not(:disabled)');
-    if (target && scroller) {
-      scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-        - (scroller.clientHeight - target.offsetHeight) / 2;
-      target.focus({ preventScroll: true });
-      return observeScrollEdges(scroller);
-    }
-  }, [open, listRef, depKey]);
 }
 
 function useResolvedEpisodeContext(open: boolean, initialContext?: EpisodeContext, load?: () => Promise<EpisodeContext | undefined>) {

@@ -57,6 +57,23 @@ export function observeScrollEdges(list: HTMLElement) {
   };
 }
 
+/** Open a chapter, season or episode list at the current entry. Keep an active filter focused on reset. */
+export function useCenteredCurrentFocus(open: boolean, listRef: RefObject<HTMLElement | null>, depKey: string) {
+  useLayoutEffect(() => {
+    if (!open) return;
+    const list = listRef.current;
+    const scroller = list?.closest<HTMLElement>('[data-scroll]');
+    const target = list?.querySelector<HTMLButtonElement>('button[aria-current]:enabled')
+      ?? list?.querySelector<HTMLButtonElement>('button:enabled');
+    if (target && scroller) {
+      scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+        - (scroller.clientHeight - target.offsetHeight) / 2;
+      if (!list?.closest('dialog')?.querySelector('input[type=search]:focus')) target.focus({ preventScroll: true });
+      return observeScrollEdges(scroller);
+    }
+  }, [open, listRef, depKey]);
+}
+
 const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button):enabled, .library-drawer summary';
 
 // Keep Enter on the row the mouse actually moved to. A stationary pointer
@@ -395,7 +412,7 @@ export function AnchoredPopover({ title, header, headerAction, footer, hideHeade
   // Let showModal focus the active destination directly, without flashing the first row.
   useLayoutEffect(() => {
     if (!visible) return;
-    const current = dialog.current?.querySelector<HTMLElement>('.mm-scope-item[data-active=true], .mm-settings-tab[aria-current=page], .library-drawer [aria-current=page]') ??
+    const current = dialog.current?.querySelector<HTMLElement>('.mm-scope-item[data-active=true], .mm-settings-tab[aria-current=page], .library-drawer [aria-current=page], .anchored-popover-item[aria-current=page]') ??
       dialog.current?.querySelector<HTMLElement>('.library-drawer :is(button:enabled, summary)');
     current?.setAttribute('autofocus', '');
     return () => current?.removeAttribute('autofocus');
@@ -457,6 +474,7 @@ export function AnchoredPopover({ title, header, headerAction, footer, hideHeade
     data-occludes-page="true"
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}
     onKeyDown={event => {
+      if (event.defaultPrevented) return;
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
         event.preventDefault(); event.stopPropagation(); onClose();
       }

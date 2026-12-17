@@ -306,7 +306,9 @@ export default function BookReader({ book, source, release, back }: {
       if (!event.repeat) backStack.consume('keyboard');
       return;
     }
-    if ((event.target as Element | null)?.closest?.('input,button,[role=option],a,textarea,select,dialog')) return;
+    const control = (event.target as Element | null)?.closest?.('input,button,[role=option],a,textarea,select,dialog');
+    // Closing a menu restores focus to its toolbar button. Paging should still work there.
+    if (control && !(control.matches('button') && stage.current?.contains(control))) return;
     if (event.key.toLowerCase() === 'f' && !event.repeat) { event.preventDefault(); toggle(); return; }
     if (event.key === 'PageDown' || event.key === 'ArrowRight' || event.key === 'PageUp' || event.key === 'ArrowLeft') {
       event.preventDefault();
@@ -347,6 +349,7 @@ export default function BookReader({ book, source, release, back }: {
   }
   const fullscreenLabel = t(expanded ? 'reader:exitFullscreen' : 'reader:fullscreen');
   const finishLabel = t(progress.finished ? 'library:readerFinished' : 'library:readerMarkFinished');
+  const location = reader?.mode === 'epub' ? reader.book.view.lastLocation : undefined;
   return <article ref={stage} className={'book-reader' + (expanded ? ' expanded' : '') + (inactive ? ' inactive' : '')}
     data-paper={theme} data-theme={expanded ? theme : 'dark'} style={{ '--paper': paper, '--paper-ink': ink } as CSSProperties}
     aria-busy={busy} onPointerDownCapture={event => { event.currentTarget.dataset.input = 'pointer'; }}
@@ -451,7 +454,9 @@ export default function BookReader({ book, source, release, back }: {
     {contents && reader && <Contents trigger={outline} close={() => setContents(false)}
       chapters={reader.mode === 'pdf' ? undefined : reader.book.toc}
       pdf={reader.mode === 'pdf' ? reader.book : undefined} page={reader.mode === 'epub' ? undefined : page}
+      chapter={location?.tocItem?.href ?? location?.section?.current}
       choose={target => {
+        requestAnimationFrame(() => surface.current?.focus({ preventScroll: true }));
         if (reader.mode === 'epub') showSection(reader.book.view.goTo(target));
         else if (typeof target === 'number') setPage(target);
       }} />}

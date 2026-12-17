@@ -518,6 +518,12 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   flex-direction: column;
   gap: 0;
 }
+:is(.season-episode-popover, .reader-contents) [data-scroll] {
+  scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent; scroll-padding-block: 14px;
+  mask-image: linear-gradient(transparent, black var(--fade-top, 0px), black calc(100% - var(--fade-bottom, 0px)), transparent);
+}
+:is(.season-episode-popover, .reader-contents) [data-above] { --fade-top: 14px; }
+:is(.season-episode-popover, .reader-contents) [data-below] { --fade-bottom: 14px; }
 .anchored-popover-item {
   display: flex;
   align-items: center;
@@ -544,6 +550,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   }
 }
 .anchored-popover-item[aria-current="true"],
+.anchored-popover-item[aria-current="page"],
 .anchored-popover-item[data-active="true"] {
   background: var(--mm-surface-3);
   font-weight: 600;

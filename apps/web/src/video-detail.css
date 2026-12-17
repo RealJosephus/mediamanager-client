@@ -176,13 +176,7 @@
   box-shadow: none; outline: 2px solid transparent; outline-offset: -2px;
 }
 dialog.anchored-popover.season-episode-popover { padding: 6px; }
-dialog.anchored-popover.season-episode-popover .anchored-popover-body {
-  padding: 0; scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent;
-  scroll-padding-block: 14px;
-  mask-image: linear-gradient(transparent, black var(--fade-top, 0px), black calc(100% - var(--fade-bottom, 0px)), transparent);
-}
-.season-episode-popover [data-above] { --fade-top: 14px; }
-.season-episode-popover [data-below] { --fade-bottom: 14px; }
+dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding: 0; }
 .season-episode-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .season-episode-list .season-episode-item {
   display: flex; align-items: center; justify-content: flex-start; gap: 10px;

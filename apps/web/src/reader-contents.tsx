@@ -1,16 +1,24 @@
 import type { Chapter } from '@mediamanager/app-state/reading';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useState, type RefObject } from 'react';
-import { AnchoredPopover } from './selection-controls';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Icon } from './icon';
+import { LibrarySearchFields, useSearchResultFocus } from './library-search';
+import { AnchoredPopover, useCenteredCurrentFocus } from './selection-controls';
 import type { PdfReader } from './pdf-reader';
 
-export default function Contents({ trigger, close, choose, chapters, pdf, page }: {
+const batch = 100;
+
+export default function Contents({ trigger, close, choose, chapters, pdf, page, chapter }: {
   trigger: RefObject<HTMLButtonElement | null>;
   close(): void; choose(target: Chapter['target']): void; chapters?: readonly Chapter[]; pdf?: PdfReader; page?: number;
+  chapter?: Chapter['target'];
 }) {
   const t = useMessages();
   const [bookmarks, setBookmarks] = useState<Chapter[]>(), [failed, setFailed] = useState(false);
-  const [query, setQuery] = useState(''), [limit, setLimit] = useState(100);
+  const [query, setQuery] = useState('');
+  const [bounds, setBounds] = useState<{ start: number; end: number }>();
+  const list = useRef<HTMLOListElement>(null), field = useRef<HTMLInputElement>(null);
+  const focusResult = useSearchResultFocus(field, list, false);
   useEffect(() => {
     let active = true;
     if (pdf) void pdf.outline().then(items => { if (active) setBookmarks(items); }, () => {
@@ -21,20 +29,51 @@ export default function Contents({ trigger, close, choose, chapters, pdf, page }
   const all = chapters ?? bookmarks;
   const needle = query.trim().toLocaleLowerCase();
   const matches = needle ? all?.filter(ch => ch.label.toLocaleLowerCase().includes(needle)) : all;
+  // A PDF bookmark remains current through the pages before the next bookmark.
+  const current = pdf && page !== undefined ? all?.reduce<Chapter | undefined>((best, entry) =>
+    typeof entry.target === 'number' && entry.target <= page &&
+      (typeof best?.target !== 'number' || entry.target >= best.target) ? entry : best, undefined)
+    : all?.find(entry => entry.target === (page ?? chapter));
+  const index = current && all ? all.indexOf(current) : -1;
+  const start = bounds?.start ?? (!needle && index >= batch ? index - batch / 2 : 0);
+  const end = bounds?.end ?? start + batch;
+  useCenteredCurrentFocus(!!all?.length && !needle, list, String(index));
+  useLayoutEffect(() => {
+    if (needle && list.current) list.current.scrollTop = 0;
+  }, [needle]);
+
+  function more(before: boolean) {
+    return <li><button type="button" className="anchored-popover-item"
+      onClick={() => {
+        const adjacent = before ? start - 1 : end;
+        setBounds(before ? { start: Math.max(0, start - batch), end } : { start, end: end + batch });
+        requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>(`[data-entry="${adjacent}"]`)?.focus());
+      }}>
+      {t('reader:more')}<Icon name={before ? 'up' : 'down'} size={16} />
+    </button></li>;
+  }
   return <AnchoredPopover title={t('library:readerContents')} trigger={trigger} align="end"
     width={380} maxHeight={580} className="reader-contents" onClose={close}>
-      {all && all.length > 20 && <input type="search" aria-label={t('reader:search')} placeholder={t('reader:search')}
-        value={query} onChange={event => { setQuery(event.target.value); setLimit(100); }} />}
-      {!matches ? <p role="status">{t('library:loading')}</p> : !matches.length ?
-        <p role="status">{t(failed ? 'reader:bookmarkError' : needle ? 'reader:noResults' : 'reader:noBookmarks')}</p> :
-        <ol>{matches.slice(0, limit).map((entry, index) => <li key={index}>
-          <button className="secondary" style={{ paddingInlineStart: 12 + Math.min(entry.depth ?? 0, 7) * 14 }}
-            aria-current={page === entry.target ? 'page' : undefined}
+    {all && all.length > 20 && <form className="library-search" role="search"
+      onSubmit={event => { event.preventDefault(); focusResult(true); }}>
+      <LibrarySearchFields ref={field} shortcut label={t('reader:search')} value={query}
+        onChange={value => { setQuery(value); setBounds(undefined); }} />
+    </form>}
+    {!matches ? <p role="status">{t('library:loading')}</p> : !matches.length ?
+      <p role="status">{t(failed ? 'reader:bookmarkError' : needle ? 'reader:noResults' : 'reader:noBookmarks')}</p> :
+      <ol ref={list} data-scroll="">
+        {start > 0 && more(true)}
+        {matches.slice(start, end).map((entry, offset) => <li key={start + offset}>
+          <button type="button" className="anchored-popover-item" data-entry={start + offset}
+            style={{ paddingInlineStart: `calc(var(--menu-item-padding) + ${Math.min(entry.depth ?? 0, 7) * 14}px)` }}
+            aria-current={current === entry ? 'page' : undefined}
             onClick={() => { close(); choose(entry.target); }}>
             <bdi>{entry.label}</bdi>
-            {page !== undefined && typeof entry.target === 'number' && <span>{entry.target + 1}</span>}
+            {page !== undefined && typeof entry.target === 'number' && <span className="source-number">{entry.target + 1}</span>}
+            {current === entry && <Icon name="check" size={16} />}
           </button>
         </li>)}
-        {limit < matches.length && <li><button className="secondary" onClick={() => setLimit(limit + 100)}>{t('reader:more')}</button></li>}</ol>}
+        {end < matches.length && more(false)}
+      </ol>}
   </AnchoredPopover>;
 }
