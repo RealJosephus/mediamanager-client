@@ -16,6 +16,39 @@ export type CatalogRoute = { type: 'search' } | CategoryRoute | LibraryRoute;
 export const defaultSearchExclusions: readonly SourceSearchGroup[] = ['seasons', 'episodes'];
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
 
+export const catalogAlphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+export const catalogSizes = ['large', 'medium', 'small'] as const;
+export const catalogShapes = ['poster', 'landscape', 'square', 'banner', 'list'] as const;
+const mediaSorts = ['title', 'date-added', 'release', 'year', 'rating', 'recent', 'duration', 'random'] as const;
+const nameSorts = ['title', 'random'] as const;
+
+export function catalogControls(tab?: SourceLibraryTab) {
+  const named = !!tab && ['persons', 'authors', 'artists', 'album-artists', 'genres', 'studios', 'tags'].includes(tab);
+  const film = !!tab && ['movies', 'episodes', 'videos', 'music-videos', 'mixed'].includes(tab);
+  const canFilter = film || !!tab && ['series', 'books', 'songs', 'albums', 'audiobooks'].includes(tab);
+  const sorts = tab === 'suggestions' || tab === 'upcoming' ? undefined : named ? nameSorts : mediaSorts;
+  return { film, canFilter, sorts, named };
+}
+
+export function catalogCount(count: number, t: typeof message, total?: number) {
+  const shown = count === 1 ? t('catalog:showingOne') : t('catalog:shown', { count });
+  return total != null && total >= count ? shown + ' / ' + total : shown;
+}
+
+export function catalogEmpty(tab?: SourceLibraryTab, filtered = false) {
+  if (filtered) return { icon: 'filter', title: 'home:noResults' } as const;
+  switch (tab) {
+    case 'upcoming': return { icon: 'clock', title: 'library:noNextUp' } as const;
+    case 'movies': return { icon: 'film', title: 'library:empty' } as const;
+    case 'series': return { icon: 'tv', title: 'library:noShows' } as const;
+    case 'playlists': return { icon: 'list-tree', title: 'catalog:playlistNone' } as const;
+    case 'books': return { icon: 'book-open', title: 'library:noBooks' } as const;
+    case 'photos': case 'photo-albums': return { icon: 'photo', title: 'player:emptyPhotos' } as const;
+    case 'songs': case 'albums': return { icon: 'music', title: 'library:musicEmpty' } as const;
+    default: return { icon: 'library', title: 'home:empty' } as const;
+  }
+}
+
 export function catalogShape(tab?: SourceLibraryTab, fallback: SourceCardShape = 'poster'): SourceCardShape {
   switch (tab) {
     case 'episodes': case 'upcoming': case 'videos': case 'photos': return 'landscape';
@@ -23,6 +56,17 @@ export function catalogShape(tab?: SourceLibraryTab, fallback: SourceCardShape =
     case 'studios': case 'tags': case 'folders': return 'list';
     default: return fallback;
   }
+}
+
+/** A list chosen for titles should not turn people and episodes into the same list. */
+export function useCatalogLayout(tab?: SourceLibraryTab, fallback?: SourceCardShape) {
+  type Layout = { shape?: SourceCardShape; size?: -1 | 0 | 1 };
+  const [choices, set] = useState<Partial<Record<SourceLibraryTab, Layout>>>({});
+  const current = tab && choices[tab];
+  function change(layout: Layout) {
+    if (tab) set(all => ({ ...all, [tab]: { ...all[tab], ...layout } }));
+  }
+  return { shape: current?.shape ?? catalogShape(tab, fallback), size: current?.size ?? 0, change };
 }
 
 /** Describe only the editable filters. Genre, person and folder constraints belong to the route. */
@@ -149,17 +193,20 @@ export function useCatalogOrder(route: CatalogRoute, views: readonly CatalogView
   const key = library ? orderKey(views[0]!.view.id, views.length > 1 ? tab : undefined) : undefined;
   const saved = key && selectedOrder(views, key);
   const routeSort = !picked && (route.type === 'library' || route.type === 'category') ? route.sort : undefined;
-  const { sort, descending } = tab && choices[tab] || (routeSort ? {
+  const selection = tab && choices[tab] || (routeSort ? {
     sort: routeSort, descending: routeSort !== 'title',
   } : saved || {
     sort: pref?.value ?? views[0]?.view.defaultSort ?? 'title', descending: !!pref,
   });
+  const controls = catalogControls(tab);
+  const { sort, descending } = controls.named && selection.sort !== 'title'
+    ? { sort: 'title' as const, descending: false } : selection;
   function order(next: SourceLibrarySort, down = next === sort ? descending : next !== 'title') {
     if (tab) set(current => ({ ...current, [tab]: { sort: next, descending: down } }));
     if (library && next !== 'random' && next !== 'order') orders.saveOrder(views, { sort: next, descending: down });
   }
   const releaseLabel = tab === 'episodes' || tab === 'series' ? 'airDate' : tab === 'movies' ? 'movieDate' : 'release';
-  return { tabs, tab, setTab, sort, descending, order, releaseLabel } as const;
+  return { tabs, tab, setTab, sort, descending, order, releaseLabel, ...controls } as const;
 }
 
 interface Cursor extends SourceCardPage {
@@ -302,7 +349,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const target = singleFolderDestination(route, { ...first, view: first.view }, only, options);
     if (target) visitFolder(target);
   }, [foreground, key, only, mixed, sources, visitFolder]);
-  return { ...result, key, targets, mixed, single: only, parents, entries: mixed ? random.entries : result.entries,
+  const total = only && (only.next !== null || only.previous) ? only.total : undefined;
+  return { ...result, key, targets, mixed, single: only, total, parents, entries: mixed ? random.entries : result.entries,
     shuffle: () => shuffle(mixed ? undefined : { key, original: result.entries, entries: shuffled(result.entries) }),
     retry(target: Target) { request(target, pages.get(target.id)?.retryPrevious); },
     loadMore() { if (!mixed) result.more.forEach(item => request(item)); },

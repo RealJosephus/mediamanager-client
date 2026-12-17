@@ -940,7 +940,11 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   .scope-row, .scope-chips { gap: var(--mm-space-xs); }
   .scope-chips > button { padding-inline: 6px; font-size: 13px; }
 }
-.catalog-view > .catalog-tabs { margin-block-end: var(--mm-space-sm); }
+.catalog-navigation { margin-block-end: var(--mm-space-sm); }
+.catalog-navigation:not([data-inline]) > .catalog-tabs { margin-block-end: var(--mm-space-sm); }
+.catalog-navigation[data-inline] { display: flex; align-items: center; gap: var(--mm-space-sm); }
+.catalog-navigation[data-inline] > .catalog-tabs { min-width: 0; flex: 1; }
+.catalog-navigation[data-inline] > .catalog-tools { flex: none; margin-block: 0; }
 .media-card[data-result=mixed] :is(.card-art, .card-shortcuts) { aspect-ratio: 4 / 3; }
 .media-card[data-result=mixed] .card-art img:not(.card-backdrop) { object-fit: contain; }
 .card-art .card-backdrop { filter: blur(14px) brightness(.46); scale: 1.24; }

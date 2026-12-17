@@ -1,6 +1,7 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { catalogFilters, catalogShape, defaultSearchExclusions, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
+import { catalogAlphabet as alphabet, catalogCount, catalogEmpty, catalogFilters, catalogShapes, catalogSizes,
+  defaultSearchExclusions, routeViews, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
@@ -23,8 +24,6 @@ import { EmptyState } from './empty-state';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
-const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
-const sizes = ['large', 'medium', 'small'] as const;
 const localIcons = { videos: 'film', songs: 'music', books: 'book-open', photos: 'photo' } as const;
 
 // A list row and a poster row can differ by hundreds of pixels. Measure one
@@ -131,14 +130,14 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const t = useMessages(), search = route.type === 'search';
   const views = routeViews(route, home), first = views[0]?.view;
   const [photo, viewPhoto] = useState<string>();
-  const { tabs, tab, setTab, sort, descending, order, releaseLabel } = useCatalogOrder(route, views, home.orders);
+  const { tabs, tab, setTab, sort, descending, order, releaseLabel, sorts, canFilter, film } = useCatalogOrder(route, views, home.orders);
   const [draft, type] = useState(''), [term, commit] = useState('');
   const [excluded, exclude] = useState<readonly SourceSearchGroup[]>(defaultSearchExclusions);
   const [filters, filter] = useState<Filters>({});
   const filterButton = useRef<HTMLButtonElement>(null);
   const applied = catalogFilters(filters, t);
-  const [style, changeShape] = useState<SourceCardShape>();
-  const [size, resize] = useState<-1 | 0 | 1>(0), [letter, jump] = useState<string>();
+  const { shape: layout, size, change } = useCatalogLayout(tab, first?.defaultViewShape);
+  const [letter, jump] = useState<string>();
   const viewButton = useRef<HTMLButtonElement>(null), indexButton = useRef<HTMLButtonElement>(null);
   const [popup, open] = useState<'view' | 'filters' | 'alphabet'>();
   const [dimensions, measure] = useState(() => ({ width: innerWidth, height: innerHeight }));
@@ -207,8 +206,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const compact = dimensions.width < breakpoints.medium;
   const firstKind = pages.entries[0]?.card.kind;
   const mixedResults = search && !activeGroup && pages.entries.some(entry => resultShape(entry.card.kind) !== resultShape(firstKind));
-  const shape = search ? resultShape(activeGroup ?? firstKind) :
-    style ?? catalogShape(tab, first?.defaultViewShape);
+  const shape = search ? resultShape(activeGroup ?? firstKind) : layout;
   // Keep the index mounted while its own request replaces the current page.
   const [lastIndex, rememberIndex] = useState<{ tab: typeof tab; mode: 'filter' | 'jump' }>();
   const mode = (pages.single?.total ?? 0) > 30 || letter ? pages.single?.alphabet : undefined;
@@ -224,8 +222,6 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     { pinned, adjust: size });
   const columns = mixedResults ? Math.max(2, mediaGrid(dimensions.width, 'landscape', { pinned }).columns + (dimensions.width >= 600 ? 1 : 0)) :
     shape === 'list' ? 1 : geometry.columns;
-  const canFilter = tab && ['movies', 'series', 'episodes', 'videos', 'books', 'songs', 'albums', 'music-videos', 'mixed', 'audiobooks'].includes(tab);
-  const film = !!tab && ['movies', 'episodes', 'videos', 'music-videos', 'mixed'].includes(tab);
   const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const) : route.title ?? first?.name;
   const history = libraryAccounts.filter(account => account.model.search?.empty === 'recent');
   const hasHistory = history.some(({ slot }) => pages.entries.some(entry => entry.slot.slotId === slot.slotId));
@@ -293,14 +289,18 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     jump(value); open(undefined);
     if (indexRail) items.current?.scrollIntoView({ block: 'start' });
   };
-  const count = loading && !pages.entries.length ? t('library:loading') : t('catalog:shown', { count: pages.entries.length });
+  const count = pages.entries.length ? catalogCount(pages.entries.length, t, pages.total)
+    : loading ? t('library:loading') : undefined;
   const empty = !link && !loading && !localItems.length && !pages.entries.length && !pages.failed.length && !home.pending.length;
+  const filtered = !!applied.length || !!letter;
+  const emptyState = catalogEmpty(tab, filtered);
+  const showTabs = tabs.length > 1 && !(route.type === 'library' && (route.parentId || route.filters));
   function resetFilters() {
-    filterButton.current?.focus({ preventScroll: true });
+    (filterButton.current ?? indexButton.current)?.focus({ preventScroll: true });
     filter({}); jump(undefined);
   }
   const summary = !search && <div className="catalog-summary">
-    <span title={count}>{count}</span>
+    {count && <span title={count}>{count}</span>}
     {letter && index === 'filter' && <button className="secondary" aria-label={t('catalog:clear') + ' ' + letter}
       onClick={() => { indexButton.current?.focus({ preventScroll: true }); jump(undefined); }}>
       {letter}<Icon name="close" size={16} /></button>}
@@ -351,31 +351,33 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       </div>}
       {failed && <p role="alert">{t('library:requestError')}</p>}
     </> : <>
-      {tabs.length > 1 && !(route.type === 'library' && (route.parentId || route.filters)) && <CatalogTabs selected={tab}>
-        {tabs.map(value => <button key={value} aria-pressed={tab === value} onClick={() => {
-          if (tab !== value) { setTab(value); filter({}); jump(undefined); }
-        }}>{sheet && route.type === 'category' && value === route.kind ? t('catalog:all') : t(`catalog:${value}` as const)}</button>)}
-      </CatalogTabs>}
-      <div className="catalog-tools">
-        {tab !== 'suggestions' && tab !== 'upcoming' && <div className="catalog-sort">
-          <ChoiceMenu<SourceLibrarySort> label={t('catalog:sort')} hideLabel value={pages.mixed ? 'random' : sort}
-            choices={(['title', 'date-added', 'release', 'year', 'rating', 'recent', 'duration', 'random'] as const)
-              .map(value => ({ value, label: t(`catalog:${value === 'release' ? releaseLabel : value}` as const), disabled: value === 'random' && (loading || !pages.entries.length) }))}
-            onChange={value => {
-              if (value === 'random') { pages.shuffle(); return; }
-              if (pages.mixed) pages.shuffle();
-              order(value); jump(undefined);
-            }} />
-          {!pages.mixed && <button aria-label={t('catalog:descending')} title={t('catalog:order')} aria-pressed={descending}
-            onClick={() => { order(sort, !descending); jump(undefined); }}><Icon name="sort-descending" size={18} /></button>}
+      <div className="catalog-navigation" data-inline={showTabs && !sorts || undefined}>
+        {showTabs && <CatalogTabs selected={tab} label={title}>
+          {tabs.map(value => <button key={value} aria-pressed={tab === value} onClick={() => {
+            if (tab !== value) { setTab(value); filter({}); jump(undefined); }
+          }}>{sheet && route.type === 'category' && value === route.kind ? t('catalog:all') : t(`catalog:${value}` as const)}</button>)}
+        </CatalogTabs>}
+        {(!empty || filtered || popup || sorts && sort !== 'title') && <div className="catalog-tools">
+          {sorts && <div className="catalog-sort">
+            <ChoiceMenu<SourceLibrarySort> label={t('catalog:sort')} hideLabel value={pages.mixed ? 'random' : sort}
+              choices={sorts
+                .map(value => ({ value, label: t(`catalog:${value === 'release' ? releaseLabel : value}` as const), disabled: value === 'random' && (loading || !pages.entries.length) }))}
+              onChange={value => {
+                if (value === 'random') { pages.shuffle(); return; }
+                if (pages.mixed) pages.shuffle();
+                order(value); jump(undefined);
+              }} />
+            {!pages.mixed && <button aria-label={t('catalog:descending')} title={t('catalog:order')} aria-pressed={descending}
+              onClick={() => { order(sort, !descending); jump(undefined); }}><Icon name="sort-descending" size={18} /></button>}
+          </div>}
+          {indexVisible && !indexRail && <button ref={indexButton} title={t('catalog:alphabet')} aria-haspopup="dialog"
+            aria-expanded={popup === 'alphabet'} onClick={() => open('alphabet')}>A–Z</button>}
+          {canFilter && <button ref={filterButton} aria-label={t('catalog:filter')} title={t('catalog:filter')}
+            aria-expanded={popup === 'filters'} data-active={!!applied.length || undefined} onClick={() => open('filters')}>
+            <Icon name="filter" size={17} /></button>}
+          <button ref={viewButton} aria-haspopup="dialog" aria-expanded={popup === 'view'} aria-label={t('catalog:view')}
+            title={t('catalog:view')} onClick={() => open('view')}><Icon name="grid" size={17} /></button>
         </div>}
-        {indexVisible && !indexRail && <button ref={indexButton} title={t('catalog:alphabet')} aria-haspopup="dialog"
-          aria-expanded={popup === 'alphabet'} onClick={() => open('alphabet')}>A–Z</button>}
-        {canFilter && <button ref={filterButton} aria-label={t('catalog:filter')} title={t('catalog:filter')}
-          aria-expanded={popup === 'filters'} data-active={!!applied.length || undefined} onClick={() => open('filters')}>
-          <Icon name="filter" size={17} /></button>}
-        <button ref={viewButton} aria-haspopup="dialog" aria-expanded={popup === 'view'} aria-label={t('catalog:view')}
-          title={t('catalog:view')} onClick={() => open('view')}><Icon name="grid" size={17} /></button>
       </div>
       {!!applied.length && <div className="catalog-applied" role="group" aria-label={t('catalog:filter')}>
         {applied.map(({ key, label }) => <button key={key} type="button" aria-label={t('catalog:clear') + ' · ' + label}
@@ -411,8 +413,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         hint={term ? t(term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint)
           ? 'catalog:shortTerm' : 'catalog:searchHint') : undefined} />
       : search ? <EmptyState icon="layers" title={t(!scope.selected.length ? 'catalog:selectSources' : 'catalog:noSource')} />
-      : <EmptyState icon={applied.length ? 'filter' : 'library'} title={t(applied.length ? 'home:noResults' : 'home:empty')}>
-        {!!applied.length && <button className="secondary" onClick={resetFilters}>{t('catalog:reset')}</button>}
+      : <EmptyState icon={emptyState.icon} title={t(emptyState.title)}>
+        {filtered && <button className="secondary" onClick={resetFilters}>{t('catalog:reset')}</button>}
       </EmptyState>)}
     {pages.failed.map(target => <div role="alert" key={target.id} className="catalog-notice">
       {t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
@@ -424,11 +426,11 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     </AnchoredPopover>}
     {popup === 'view' && <AnchoredPopover className="catalog-view-popover" width={256} trigger={viewButton} align="end" title={t('catalog:view')} hideHeader onClose={() => open(undefined)}>
       <ChoiceMenu<SourceCardShape> label={t('catalog:view')} value={shape}
-        choices={(['poster', 'landscape', 'square', 'banner', 'list'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
-        onChange={value => { rememberAnchor(); changeShape(value); }} />
+        choices={catalogShapes.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+        onChange={value => { rememberAnchor(); change({ shape: value }); }} />
       <ChoiceMenu<number> label={t('catalog:size')} value={size}
-        choices={sizes.map((id, i) => ({ value: i - 1, label: t(`catalog:${id}` as const) }))}
-        onChange={value => { rememberAnchor(); resize(value as -1 | 0 | 1); }} />
+        choices={catalogSizes.map((id, i) => ({ value: i - 1, label: t(`catalog:${id}` as const) }))}
+        onChange={value => { rememberAnchor(); change({ size: value as -1 | 0 | 1 }); }} />
     </AnchoredPopover>}
     {popup === 'filters' && <FilterPanel initial={filters} film={film} hdr={views.every(item => item.view.canFilterHdr)}
       group={tab === 'movies' && views.every(item => item.view.collectionGrouping === 'optional')}

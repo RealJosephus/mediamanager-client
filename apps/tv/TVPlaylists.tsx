@@ -1,3 +1,4 @@
+import { catalogCount } from '@mediamanager/app-state/catalog';
 import { removalMessage, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
 import { useMessages } from '@mediamanager/i18n/react';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -49,7 +50,7 @@ export function TVPlaylists(props: ListProps) {
               ListHeaderComponent={<View className="gap-3">
                 {!!list.overview && <Text className="text-secondary text-lg">{list.overview}</Text>}
                 {list.kind === 'playlist' && !list.editable && <Text className="text-secondary text-lg">{t('catalog:readOnlyList')}</Text>}
-                {list.total != null && <Text className="text-secondary text-lg">{list.entries.length === 1 ? t('catalog:showingOne') : t('catalog:shown', { count: list.entries.length })} / {list.total}</Text>}
+                {list.total != null && list.total > 0 && <Text className="text-secondary text-lg">{catalogCount(list.entries.length, t, list.total)}</Text>}
               </View>}
               ListEmptyComponent={list.next == null ? <Text className="text-secondary text-lg">{t('catalog:emptyList')}</Text> : undefined}
               ListFooterComponent={footer}

@@ -6,7 +6,7 @@ import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/s
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, singleFolderDestination,
+import { catalogControls, catalogEmpty, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, singleFolderDestination,
   type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
@@ -100,6 +100,19 @@ function account(id: string, ...kinds: SourceHomeKind[]): AccountHome {
 function card(id: string, versionId = '', activityAt?: string): SourceMediaCard {
   return { kind: 'episode', id, versionId, title: id, playable: true, duration: 123, position: 11, overview: '', activityAt };
 }
+
+test('catalog controls and empty messages reflect the entries users can browse', () => {
+  for (const tab of ['studios', 'genres', 'persons', 'tags', 'authors', 'artists', 'album-artists'] as const) {
+    assert.deepEqual(catalogControls(tab).sorts, ['title', 'random']);
+    assert.equal(catalogControls(tab).canFilter, false);
+  }
+  assert.ok(catalogControls('movies').sorts?.some(sort => sort === 'duration'));
+  assert.equal(catalogControls('series').canFilter, true);
+  assert.equal(catalogControls('upcoming').sorts, undefined);
+  assert.equal(catalogEmpty('upcoming').title, 'library:noNextUp');
+  assert.equal(catalogEmpty('playlists').title, 'catalog:playlistNone');
+  assert.equal(catalogEmpty('movies', true).title, 'home:noResults');
+});
 
 test('catalog artwork follows the tab while missing images retain the item identity', () => {
   const item = { ...card('art'), posterUrl: 'primary', thumbUrl: 'thumb' };

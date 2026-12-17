@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { catalogCount } from '@mediamanager/app-state/catalog';
 import { removalMessage, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
 import { cardIcon } from '@mediamanager/app-state/home';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -86,7 +87,7 @@ export function LibraryPlaylists(props: ListProps) {
         {list && <>
           {list.overview && <p dir="auto">{list.overview}</p>}
           {list.kind === 'playlist' && !list.editable && <p>{t('catalog:readOnlyList')}</p>}
-          {list.total != null && list.total > 0 && <p>{list.entries.length === 1 ? t('catalog:showingOne') : t('catalog:shown', { count: list.entries.length })} / {list.total}</p>}
+          {list.total != null && list.total > 0 && <p>{catalogCount(list.entries.length, t, list.total)}</p>}
           <ol>{list.entries.map((member, position) => {
             const { card, index } = member, image = card.thumbUrl ?? card.posterUrl;
             return <li key={JSON.stringify([index, member.entryId, card.id])} data-member={index} data-target={target === index || undefined}>

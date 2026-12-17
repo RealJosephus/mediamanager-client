@@ -1,6 +1,7 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { catalogFilters, catalogIdentifiers, catalogShape, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { catalogAlphabet as alphabet, catalogCount, catalogEmpty, catalogFilters, catalogIdentifiers, catalogShapes, catalogSizes,
+  routeViews, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore } from '@mediamanager/app-state/search-scope';
 import { TVSearchSources } from './TVSearchSources';
@@ -19,22 +20,19 @@ import { TVChoices } from './PluginFields';
 import { TVCard, televisionGrid, type TVCardActions } from './TVCard';
 
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
-const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
-const sizes = ['large', 'medium', 'small'] as const;
 
 export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFolder }: { route: CatalogRoute; home: LibraryHome; hub: HomeClient & SearchGroupStore; actions: TVCardActions;
   visitFolder(next: import('@mediamanager/app-state/catalog').LibraryRoute): void;
   plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
   insets: { paddingHorizontal: number; paddingVertical: number } }) {
   const t = useMessages(), search = route.type === 'search', views = routeViews(route, home), first = views[0]?.view;
-  const { tabs, tab, setTab, sort, descending, order, releaseLabel } = useCatalogOrder(route, views, home.orders);
+  const { tabs, tab, setTab, sort, descending, order, releaseLabel, sorts, canFilter, film } = useCatalogOrder(route, views, home.orders);
   const [query, type] = useState(''), [term, commit] = useState(''), [group, choose] = useState<SourceSearchGroup>();
   const [filters, filter] = useState<Filters>({});
   const applied = catalogFilters(filters, t);
   const [draft, edit] = useState<Filters>();
-  const [style, changeShape] = useState<SourceCardShape>();
-  const shape = style ?? catalogShape(tab, first?.defaultViewShape);
-  const [size, resize] = useState(0), [letter, jump] = useState<string>(), [error, fail] = useState(false);
+  const { shape, size, change } = useCatalogLayout(tab, first?.defaultViewShape);
+  const [letter, jump] = useState<string>(), [error, fail] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const delay = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => { clearTimeout(timer.current); clearTimeout(delay.current); }, []);
@@ -93,7 +91,9 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
       else actions.select(entry, action);
     } };
   const failed = pages.failed.length > 0;
-  const film = !!tab && ['movies', 'episodes', 'videos', 'music-videos', 'mixed'].includes(tab);
+  const filtered = !!applied.length || !!letter;
+  const count = pages.entries.length;
+  const showTools = count > 0 || filtered || !!pages.pending.length || sorts && sort !== 'title';
   if (playing?.kind === 'video') return <VideoPlayer item={playing} insets={insets} close={() => play(undefined)} />;
   if (playing) return <TVPhotoLightbox first={playing.uri} feed={{ slides: matches.filter(item => item.kind === 'photo').map(item =>
     ({ key: item.uri, id: item.uri, title: item.name, photo: { kind: 'photo', id: item.uri, title: item.name, imageUrl: item.uri } })) }}
@@ -127,12 +127,12 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
       {!(route.type === 'library' && (route.parentId || route.filters)) && <CatalogTabs items={tabs} selected={tab}
         label={value => t(`catalog:${value}` as const)}
         select={value => { if (tab !== value) { setTab(value); filter({}); jump(undefined); remember(undefined); } }} />}
-      <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8, alignItems: 'center' }}>
-        <Text className="text-secondary text-lg">{t('catalog:shown', { count: pages.entries.length })}</Text>
-        {tab !== 'suggestions' && tab !== 'upcoming' && <>
+      {showTools && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8, alignItems: 'center' }}>
+        {count > 0 && <Text className="text-secondary text-lg">{catalogCount(count, t, pages.total)}</Text>}
+        {sorts && <>
           <TVChoices label={t('catalog:sort')} disabled={false} selected={[pages.mixed ? 'random' : sort]}
-            choices={(['title', 'date-added', 'release', 'year', 'rating', 'recent', 'duration', 'random'] as const)
-              .map(value => ({ value, label: t(`catalog:${value === 'release' ? releaseLabel : value}` as const), disabled: value === 'random' && !pages.entries.length }))}
+            choices={sorts
+              .map(value => ({ value, label: t(`catalog:${value === 'release' ? releaseLabel : value}` as const), disabled: value === 'random' && (!!pages.pending.length || !count) }))}
             choose={value => {
               if (value === 'random') { pages.shuffle(); return; }
               if (pages.mixed) pages.shuffle();
@@ -140,19 +140,19 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
             }} />
           {!pages.mixed && <Action label={t('catalog:descending')} checked={descending} toggle press={() => { order(sort, !descending); jump(undefined); }} />}
         </>}
-        {tab && ['movies', 'episodes', 'series', 'videos', 'music-videos', 'mixed', 'albums', 'songs', 'books', 'audiobooks'].includes(tab) &&
+        {canFilter &&
           <Action label={t('catalog:filter')} press={() => edit(filters)} />}
         {!!applied.length && <Action label={t('catalog:reset')} press={() => { filter({}); jump(undefined); }} />}
         {applied.map(({ key, label }) => <Action key={key} icon="close" label={label}
           accessibilityLabel={t('catalog:clear') + ' · ' + label} press={() => { filter({ ...filters, [key]: undefined }); jump(undefined); }} />)}
         <TVChoices label={t('catalog:view')} disabled={false} selected={[shape]}
-          choices={(['poster', 'landscape', 'square', 'list', 'banner'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
-          choose={value => { remember(visible.current); changeShape(value as SourceCardShape); }} />
+          choices={catalogShapes.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+          choose={value => { remember(visible.current); change({ shape: value as SourceCardShape }); }} />
         <TVChoices label={t('catalog:size')} disabled={false} selected={[String(size)]}
-          choices={sizes.map((id, i) => ({ value: String(i - 1), label: t(`catalog:${id}` as const) }))}
-          choose={value => { remember(visible.current); resize(Number(value)); }} />
+          choices={catalogSizes.map((id, i) => ({ value: String(i - 1), label: t(`catalog:${id}` as const) }))}
+          choose={value => { remember(visible.current); change({ size: Number(value) as -1 | 0 | 1 }); }} />
         {letter && singular?.alphabet === 'filter' && <Action label={t('catalog:clear') + ' · ' + letter} press={() => jump(undefined)} />}
-      </ScrollView>
+      </ScrollView>}
     </>}
     {error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>}
     {home.orders.failed && <Text accessibilityRole="alert" className="text-red-200">{t('common:preferenceError')}</Text>}
@@ -168,7 +168,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
           ListFooterComponent={!pages.mixed && pages.more.length ? <Action label={t('home:more')} press={pages.loadMore} /> : null}
           ListEmptyComponent={failed || pages.pending.length || matches.length || home.pending.length ? null : <Text className="text-secondary text-xl">
             {t(identifiers && !pages.targets.length ? 'catalog:unsupportedLink' : search && !scope.selected.length ? 'catalog:selectSources' : search && !groups.length && !local ? 'catalog:noSource' :
-              search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint) ? 'catalog:shortTerm' : applied.length ? 'home:noResults' : 'home:empty')}</Text>}
+              search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint) ? 'catalog:shortTerm' : !search ? catalogEmpty(tab, filtered).title : term ? 'home:noResults' : 'catalog:searchPrompt')}</Text>}
           renderItem={({ item, target, index }) => <View style={{ paddingVertical: 10, paddingHorizontal: 8 }}>
             {target === 'Cell' ? <TVCard entry={item} shape={shape} actions={cardActions} first={index === 0 && !search} adjust={size} /> :
               <View style={{ width: layout.size, aspectRatio: layout.ratio }} />}

@@ -113,8 +113,11 @@ function revealTab(element: HTMLElement, keepFocus = false) {
 export function revealRailItem(element: HTMLElement, tab: Element) {
   // Only pan the rail. A resize or a changing queue count must not scroll the page.
   const bounds = element.getBoundingClientRect(), item = tab.getBoundingClientRect();
-  if (item.left < bounds.left) element.scrollLeft += item.left - bounds.left;
-  else if (item.right > bounds.right) element.scrollLeft += item.right - bounds.right;
+  // Match keyboard navigation's scroll padding so the selected tab clears the edge fades.
+  const inset = Math.min(parseFloat(getComputedStyle(element).scrollPaddingInlineStart) || 0,
+    Math.max(0, (bounds.width - item.width) / 2));
+  if (item.left < bounds.left + inset) element.scrollLeft += item.left - bounds.left - inset;
+  else if (item.right > bounds.right - inset) element.scrollLeft += item.right - bounds.right + inset;
 }
 
 export function useButtonRail<T extends HTMLElement>(count: number) {

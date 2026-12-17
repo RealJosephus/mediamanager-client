@@ -2522,6 +2522,19 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await page.getByRole('option', { name: 'Small', exact: true }).click();
   await checkListHeight();
   await page.keyboard.press('Escape');
+  await tabs.getByRole('button', { name: 'Upcoming', exact: true }).click();
+  await page.locator('.catalog-grid [data-shape=landscape] .episode-caption').waitFor();
+  assert.equal(await page.locator('.catalog-summary').innerText(), 'Showing 1 item');
+  assert.ok(await tabs.evaluate(nav => {
+    const active = nav.querySelector('[aria-pressed=true]').getBoundingClientRect();
+    const view = nav.parentElement.querySelector('.catalog-tools button').getBoundingClientRect();
+    const rail = nav.getBoundingClientRect();
+    return active.right <= rail.right - parseFloat(getComputedStyle(nav).scrollPaddingInlineEnd) + 1 &&
+      rail.right <= view.left && Math.abs(view.top + view.height / 2 - active.top - active.height / 2) < 1;
+  }), 'The selected tab stays clear of the fade and shares the row with the view button');
+  await tabs.getByRole('button', { name: 'TV shows', exact: true }).click();
+  await checkListHeight();
+  assert.equal(await page.locator('.catalog-grid').evaluate(grid => grid.style.getPropertyValue('--user-cards-size-adjust')), '1');
   await button('Home').click();
   const seriesShelf = page.locator('.home-row[data-shelf=series] .card-link').first();
   await seriesShelf.getByText('Drama 0', { exact: true }).waitFor();
