@@ -1096,10 +1096,13 @@ test('a system fullscreen exit restores the window controls and stops on the fir
   t.after(() => browser.close());
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 810, height: 460 } });
   await page.addInitScript(() => {
-    const status = { title: 'Window.mkv', time: 12, duration: 96, paused: true, ended: false };
+    const status = { title: 'Window.mkv', time: 12, duration: 96, paused: true, ended: false, trackRevision: 1 };
     window.calls = [];
     window.__TAURI_INTERNALS__ = { invoke: async (method, args) => {
       if (method === 'window_caption') return args.action === 'attach' ? { platform: 'macos', maximized: false } : false;
+      if (method === 'playback_tracks') return { revision: 1, tracks: [1, 2].map(id => ({
+        kind: 'audio', id, title: 'Commentary ' + id, language: null, selected: id === 1,
+      })) };
       if (method === 'playback_status') {
         if (window.nativeFull) window.fullscreenReads = (window.fullscreenReads ?? 0) + 1;
         return { ...status, windowFullscreen: !!window.nativeFull };
@@ -1129,6 +1132,7 @@ test('a system fullscreen exit restores the window controls and stops on the fir
           const tools = strip.querySelector('.player-tools').getBoundingClientRect();
           const gap = platform === 'macos' ? back.left - system.right : system.left - tools.right;
           return Math.abs(gap - parseFloat(getComputedStyle(strip).columnGap)) < 1 &&
+            Math.abs(tools.y - back.y) < 1 &&
             system.y + system.height / 2 === back.y + back.height / 2 && strip.querySelector('h1').clientWidth > 0;
         });
       } finally { root.dataset.windowCaption = original; }
@@ -1748,6 +1752,15 @@ test('keeps native controls reachable with a long title and a track list on a na
   const strip = page.getByRole('group', { name: title, exact: true });
   const heading = page.getByRole('heading', { name: title, exact: true });
   await heading.waitFor();
+  for (const width of [320, 274]) {
+    await page.setViewportSize({ width, height: 488 });
+    await page.waitForFunction(() => {
+      const strip = document.querySelector('.native-header');
+      const title = strip.querySelector('h1').getBoundingClientRect();
+      const tools = strip.querySelector('.player-tools').getBoundingClientRect();
+      return title.top >= tools.bottom && title.width >= strip.clientWidth - 24;
+    });
+  }
   await strip.focus();
   assert.ok(await strip.evaluate(node => node.matches(':focus') && node.tabIndex === -1));
   await page.keyboard.press('Tab');
@@ -1775,7 +1788,14 @@ test('keeps native controls reachable with a long title and a track list on a na
   assert.equal(await drawer.getAttribute('data-side'), 'below');
   assert.ok(Math.abs(compact.y - anchorBox.y - anchorBox.height - 8) <= 1);
   assert.ok(compact.x >= 0 && compact.x + compact.width <= 274 && compact.y + compact.height <= 488);
-  await page.getByRole('button', { name: 'Audio and subtitles' }).tap();
+  const tracks = drawer.getByRole('button', { name: 'Audio and subtitles' });
+  await tracks.locator('bdi').waitFor();
+  assert.ok(await tracks.evaluate(row => {
+    const label = row.querySelector('span'), value = row.querySelector('bdi');
+    return label.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(label).lineHeight)) &&
+      label.scrollWidth === label.clientWidth && label.getBoundingClientRect().bottom <= value.getBoundingClientRect().top;
+  }), 'The track name fits on one line above the current selection');
+  await tracks.tap();
   await page.getByRole('button', { name: 'Expand panel' }).tap();
   const expanded = await drawer.boundingBox();
   assert.ok(Math.abs(expanded.y - compact.y) <= 1 && expanded.y + expanded.height <= 488);
@@ -1792,6 +1812,8 @@ test('keeps native controls reachable with a long title and a track list on a na
       .map(selector => page.locator(selector).boundingBox()));
     assert.equal(header.y, 36);
     assert.equal(header.x, 20);
+    const titleBox = await heading.boundingBox();
+    assert.ok(titleBox.y + titleBox.height <= alert.y);
     assert.ok(header.y + header.height <= alert.y && alert.y + alert.height <= transport.y);
     await openPanel(page, 'tracks');
     assert.equal(await page.locator('[data-player-drawer=open]').count(), 1);

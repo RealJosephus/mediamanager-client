@@ -11,9 +11,11 @@ export const transportStyles = `
 .player-strip.native-header > button:first-of-type { margin-inline-start: 0; }
 .stage > .player-strip, .stage > .overlay > .player-strip { position: absolute; inset: var(--safe-top, 0px) var(--safe-right, 0px) auto var(--safe-left, 0px);
   padding: 6px; }
-.player-strip[data-compact] .player-tools [data-panel=headset],
-.player-strip[data-tight] .player-tools [data-panel=comments],
-.player-strip[data-tight] .player-tools [data-panel=tracks] { display: none; }
+.player-strip[data-compact] .player-tools [data-panel=headset] { display: none; }
+/* The window caption and safe padding are outside the usable button row. */
+@container (width < 294px) {
+  .player-strip .player-tools :is([data-panel=comments], [data-panel=tracks]) { display: none; }
+}
 .player-strip .panel-button, .transport-menus .panel-button, .player-drawer .panel-button {
   display: grid; flex: none; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0;
   color: inherit; border-radius: 50%;
@@ -100,6 +102,17 @@ export const transportStyles = `
 .controls > .osd-title { position: absolute; inset-inline: 14px 18%; bottom: 100%; }
 .player-strip > .osd-title { flex: 1 1 0; min-width: 0; padding-inline: 8px; gap: 2px; }
 .player-strip > .osd-title:first-child { padding-inline-start: 10px; }
+/* Give the title its own line when shortcuts would consume most of it.
+   Short inline pictures keep a single row clear of the timeline. */
+:is(.stage,.native-stage):not([data-short-picture]) .player-strip[data-compact]:has(> .osd-title) {
+  flex-wrap: wrap; row-gap: 6px;
+}
+@container (width < 420px) {
+  :is(.stage,.native-stage):not([data-short-picture]) .player-strip > .osd-title { order: 1; flex: 1 0 100%; }
+  :is(.stage,.native-stage):not([data-short-picture]) .player-strip > .osd-title + button { margin-inline-start: auto; }
+  :is(.stage,.native-stage):not([data-short-picture]) .player-strip > button + .player-tools { margin-inline-start: 0; }
+  :is(.stage,.native-stage):not([data-short-picture]):has([data-player-drawer=open]) .player-strip > .osd-title { display: none; }
+}
 .osd-title h1, .osd-title bdi {
   min-width: 0; max-width: 100%; margin: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }

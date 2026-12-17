@@ -31,7 +31,6 @@ export function playerLayout(width) {
 
 export function sizePlayer(stage, header) {
   header.toggleAttribute('data-compact', header.clientWidth < 540);
-  header.toggleAttribute('data-tight', header.clientWidth < 294);
   const height = stage.getBoundingClientRect().height;
   stage.toggleAttribute('data-short-picture', height < 270);
   stage.toggleAttribute('data-minimal-picture', height < 166);

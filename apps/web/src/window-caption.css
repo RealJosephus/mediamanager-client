@@ -60,6 +60,7 @@ html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip {
   /* The stage already supplies the outer inset on both sides. */
   --caption-reserve: calc(var(--caption-size) + var(--strip-control-gap) - var(--strip-gap));
   min-height: var(--mm-bar-top, 48px);
+  padding-block: max(0px, (var(--mm-bar-top, 48px) - 44px) / 2);
 }
 html[data-window-caption=macos] .native-stage:not([data-immersive]) > .player-strip {
   padding-left: var(--caption-reserve); padding-right: 0;
@@ -68,15 +69,13 @@ html[data-window-caption=macos] #root :is(.workspace .browser-tab-bar, .workspac
   .native-library .mm-topbar, .native-stage[data-empty] .mm-topbar) {
   padding-left: var(--caption-reserve); padding-right: var(--shell-inset, 12px);
 }
-@container (width < 260px) {
-  html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip > .osd-title {
-    position: absolute; top: 100%; inset-inline: 0;
+@container (width < 420px) {
+  /* Only the button row shares space with the window controls. */
+  html[data-window-caption] .native-stage:not([data-immersive], [data-short-picture]) > .player-strip > .osd-title {
+    margin-right: calc(-1 * var(--caption-reserve));
   }
-  html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip > .osd-title + button {
-    margin-inline-start: auto;
-  }
-  html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip > button + .player-tools {
-    margin-inline-start: 0;
+  html[data-window-caption=macos] .native-stage:not([data-immersive], [data-short-picture]) > .player-strip > .osd-title {
+    margin-right: 0; margin-left: calc(-1 * var(--caption-reserve));
   }
 }
 @media (width < 640px) {
