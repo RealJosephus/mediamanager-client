@@ -2445,7 +2445,8 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
       return json({ Items: items, TotalRecordCount: items.length });
     }
     if (path.endsWith('/Items') && url.searchParams.get('SortBy') === 'SortName' && url.searchParams.get('ParentId') === library) {
-      const items = Array.from({ length: 36 }, (_, i) => ({ Id: String(i + 100).padStart(32, '0'), Type: 'Series', Name: 'Drama ' + i }));
+      const items = Array.from({ length: 36 }, (_, i) => ({ Id: String(i + 100).padStart(32, '0'), Type: 'Series',
+        Name: i === 1 ? 'Drama 1: Across the mountains' : 'Drama ' + i, ProductionYear: 2025, UserData: { IsFavorite: false } }));
       return json({ Items: items, TotalRecordCount: items.length });
     }
     if (path === '/Shows/Upcoming') {
@@ -2474,6 +2475,18 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await button('Sort by Air date').click();
   await page.getByRole('option', { name: 'Title', exact: true }).click();
   await page.locator('.catalog-grid .card-link').first().waitFor();
+  const posters = page.locator('.catalog-grid .media-card');
+  await posters.nth(1).getByText('Drama 1: Across the mountains', { exact: true }).waitFor();
+  assert.ok(await posters.evaluateAll(items => {
+    const [short, long] = items;
+    const rect = (node, selector) => node.querySelector(selector).getBoundingClientRect();
+    const title = rect(long, '.card-caption > bdi');
+    const menu = rect(long, '.card-actions');
+    return title.height > rect(short, '.card-caption > bdi').height &&
+      Math.abs(rect(short, 'small').top - rect(long, 'small').top) < 1 &&
+      long.querySelector('.card-link').contains(document.elementFromPoint(title.right - 12, title.bottom - 3)) &&
+      long.querySelector('.card-actions').contains(document.elementFromPoint(menu.right - 12, menu.bottom - 4));
+  }), 'Long poster titles wrap without covering the year or handing title taps to the menu');
   await button('Home').click();
   const seriesShelf = page.locator('.home-row[data-shelf=series] .card-link').first();
   await seriesShelf.getByText('Drama 0', { exact: true }).waitFor();

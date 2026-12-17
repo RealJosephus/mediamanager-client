@@ -10,15 +10,16 @@ export function HoverTitle({ as: Tag = 'bdi', className, lang, children }: { as?
     const track = viewport.firstElementChild as HTMLElement;
     const measure = () => {
       const width = track.getBoundingClientRect().width;
-      const clipped = width > viewport.getBoundingClientRect().width;
-      if (clipped && !reduced) {
+      const wrapped = getComputedStyle(viewport).whiteSpace !== 'nowrap';
+      const clipped = wrapped ? viewport.scrollHeight > viewport.clientHeight : width > viewport.getBoundingClientRect().width;
+      if (clipped && !wrapped && !reduced) {
         track.dataset.repeat = children;
         track.style.animationDuration = (width / 36 + 1) + 's';
       } else {
         delete track.dataset.repeat;
         track.style.removeProperty('animation-duration');
       }
-      if (clipped && reduced) viewport.title = children;
+      if (clipped && (wrapped || reduced)) viewport.title = children;
       else viewport.removeAttribute('title');
     };
     const observer = new ResizeObserver(measure);
