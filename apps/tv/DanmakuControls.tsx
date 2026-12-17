@@ -12,8 +12,8 @@ import { pluginInputValues, restoreSchemaValues, type DanmakuFilterRule, type Da
 import { File } from 'expo-file-system';
 import { memo, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Text } from './LocalizedText';
-import { Platform, ScrollView, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
-import { Modal } from './LocalizedModal';
+import { Platform, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
+import { Modal, type FocusButton } from './LocalizedModal';
 import { Action, PanelHeading, actionListContent, focusBounds } from './Action';
 import { playerPanels } from '@mediamanager/app-state/player-controls';
 import { canExportRules, canImportRules, exportRuleFile, importRuleFile, PluginFields } from './PluginFields';
@@ -70,8 +70,8 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   const locked = useRef(false), revision = useRef(0);
   const lastSource = useRef<{ provider: typeof provider; media: CommentMedia; source: CommentSource } | undefined>(undefined);
   const currentSettings = useRef(settings);
-  const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
-  const parentAction = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const trigger = useRef<FocusButton>(null);
+  const parentAction = useRef<FocusButton>(null);
 
   function publish(session: CommentSession, prefs: DanmakuSettings) {
     show({ session, revision: revision.current, settings: prefs, toggleMask(key) {
@@ -136,7 +136,6 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   useEffect(() => () => fileTransfer.current?.abort(), [panel]);
   function close() {
     setPreview(undefined); setReturning(undefined); setPanel(undefined); onOpen(false); interact();
-    requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
   }
   // A tvOS modal has its own controller, outside the React root used by requestTVFocus.
   // Give UIKit a single initial focus candidate until it has restored the launching row.
@@ -254,8 +253,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     <Action ref={trigger} overlay iconOnly icon={playerPanels.comments.icon} primary={enabled}
       label={t(playerPanels.comments.label)} onFocus={interact} press={() => { interact(); onOpen(true); setPanel('main'); }} />
     <Modal key={presentation} visible={!!panel} transparent onRequestClose={() => goBack(true)}
-      onShow={() => parentAction.current?.requestTVFocus?.()}
-      onDismiss={() => { if (!panel) trigger.current?.requestTVFocus?.(); }}>
+      onShow={() => parentAction.current?.requestTVFocus?.()} returnFocus={trigger}>
       <View className="flex-1 items-end bg-black/60">
         <View className="h-full w-2/3 bg-canvas p-6 gap-3">
           {/* Fabric creates the native focus guide on mount. Toggling autoFocus later

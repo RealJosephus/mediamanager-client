@@ -753,9 +753,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
         press={() => { returnToPlay(); prompt.skip(); }} />
       <NavigationAction overlay icon="close" onFocus={wakeOsd} label={t('player:dismissSkip')} press={() => { returnToPlay(); prompt.dismiss(); }} />
     </View>}
-    {/* Keep the trigger mounted. Modal visibility belongs to the same commit as
-        focus restoration, independent of the native idle animation. */}
-    <View pointerEvents="box-none" style={{ flex: 1, opacity: menuOpen ? 0 : 1 }}>
+    {/* Keep the native parent of the dialog and its trigger stable. Fabric can
+        otherwise flatten this wrapper when opacity returns to one. */}
+    <View collapsable={false} pointerEvents="box-none" style={{ flex: 1, opacity: menuOpen ? 0 : 1 }}>
     <Animated.View pointerEvents={inactive ? 'none' : 'box-none'} importantForAccessibility={inactive ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={inactive} style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
       <PlaybackMenus key={'menu/' + item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}

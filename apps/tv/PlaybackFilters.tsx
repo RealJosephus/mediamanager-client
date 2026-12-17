@@ -1,9 +1,9 @@
 import { pluginLabel } from '@mediamanager/i18n';
 import { message as localText } from '@mediamanager/i18n';
-import { useMemo, useRef, useState, useEffect } from 'react';
+import { useMemo, useRef, useState, useEffect, type RefObject } from 'react';
 import { Text } from './LocalizedText';
-import { ScrollView, View, type PressableInstance } from 'react-native';
-import { Modal } from './LocalizedModal';
+import { ScrollView, View } from 'react-native';
+import { Modal, type FocusButton } from './LocalizedModal';
 import { nativeFilterTarget, type FilterTarget } from '@mediamanager/host-core/playback-filters';
 import { usePlaybackFilters } from '@mediamanager/app-state/playback-filters';
 import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
@@ -16,18 +16,20 @@ export function PlaybackFilters({ revision, kinds, dispatch, interact, onOpen }:
 }) {
   const target = useMemo(() => nativeFilterTarget(kinds, request => dispatch(revision, request)), [revision, kinds.join('/'), dispatch]);
   const [opened, setOpened] = useState(false), [visible, setVisible] = useState(false);
-  const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const trigger = useRef<FocusButton>(null);
   useEffect(() => () => { if (visible) onOpen(false); }, [onOpen, visible]);
-  const close = () => { setVisible(false); onOpen(false); interact(); requestAnimationFrame(() => trigger.current?.requestTVFocus?.()); };
+  const close = () => { setVisible(false); onOpen(false); interact(); };
   return <>
     <Action ref={trigger} overlay iconOnly icon="sliders" label={localText('library:filterPlugin')} press={() => { interact(); setOpened(true); setVisible(true); onOpen(true); }} onFocus={interact} />
-    {opened && <Settings target={target} visible={visible} close={close} />}
+    {opened && <Settings target={target} visible={visible} close={close} trigger={trigger} />}
   </>;
 }
 
-function Settings({ target, visible, close }: { target: FilterTarget; visible: boolean; close(): void }) {
+function Settings({ target, visible, close, trigger }: {
+  target: FilterTarget; visible: boolean; close(): void; trigger: RefObject<FocusButton | null>;
+}) {
   const s = usePlaybackFilters(target, openFilterCatalog);
-  return <Modal visible={visible} transparent onRequestClose={close}>
+  return <Modal visible={visible} transparent onRequestClose={close} returnFocus={trigger}>
     <View className="flex-1 justify-center items-center bg-black/70">
       <ScrollView className="bg-black p-6" contentContainerStyle={{ gap: 8 }}>
         <PanelHeading title={localText('library:filterPlugin')} preferred overlay close={close} />

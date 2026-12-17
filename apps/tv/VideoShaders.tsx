@@ -11,8 +11,8 @@ import { i18n } from '@mediamanager/i18n';
 import { defaultValuesForSchema, schemaInputError, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
-import { ScrollView, View, type PressableInstance } from 'react-native';
-import { Modal } from './LocalizedModal';
+import { ScrollView, View } from 'react-native';
+import { Modal, type FocusButton } from './LocalizedModal';
 import { Action, PanelHeading } from './Action';
 import { playerPanels } from '@mediamanager/app-state/player-controls';
 import { PluginFields } from './PluginFields';
@@ -35,7 +35,7 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
   const schema = catalog?.providers.find(item => item.id === provider)?.uiSchema;
   const [error, setError] = useState(false), [busy, setBusy] = useState(false);
   const current = useRef(true), sequence = useRef<Promise<void> | undefined>(undefined), menuOpen = useRef(false);
-  const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const trigger = useRef<FocusButton>(null);
   const empty = JSON.stringify({ pluginId: '', assets: [] });
   useEffect(() => {
     current.current = true;
@@ -56,7 +56,6 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
   function close() {
     menuOpen.current = false;
     setOpen(false); onOpen(false); interact();
-    requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
   }
   function choose(plan?: ShaderPlan) {
     interact(); setBusy(true); setError(false);
@@ -74,7 +73,7 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
       label={localText('library:shaderPlugin') + ' · ' + (selected ? pluginLabel(selected) : localText('common:off'))} onFocus={interact} press={() => {
       interact(); menuOpen.current = true; setOpen(true); onOpen(true);
     }} />
-    <Modal visible={open} transparent onRequestClose={close}>
+    <Modal visible={open} transparent onRequestClose={close} returnFocus={trigger}>
       <View className="flex-1 justify-center items-center bg-black/70">
         <ScrollView className="bg-black p-6" contentContainerStyle={{ gap: 8 }}>
           <PanelHeading title={localText('library:shaderPlugin')} preferred overlay close={close} />

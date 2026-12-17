@@ -5,10 +5,10 @@ import { delayLimitMs, useTrackDelay, type TrackDelays } from '@mediamanager/app
 import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireOptionalNativeModule } from 'expo';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Text } from './LocalizedText';
-import { FlatList, ScrollView, StyleSheet, TextInput, View, type PressableInstance } from 'react-native';
-import { Modal } from './LocalizedModal';
+import { FlatList, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Modal, type FocusButton } from './LocalizedModal';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
 import type { SourceChapter, QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
@@ -100,7 +100,6 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
   const [list, setList] = useState<PlaybackTracks>();
   const [error, setError] = useState('');
   const [open, setOpen] = useState<Menu | null>(null);
-  type FocusButton = PressableInstance & { requestTVFocus?(): void };
   const tracksButton = useRef<FocusButton>(null), chaptersButton = useRef<FocusButton>(null);
   const levelButton = useRef<FocusButton>(null);
   const sleepButton = useRef<FocusButton>(null);
@@ -110,7 +109,6 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
   type TrackChoice = { kind: TrackKind; id: number } | SourceExternalSubtitle | { audioIndex: number };
   const queuedChoice = useRef<TrackChoice | null>(null);
   const loadedExternal = useRef(new Map<number, number>());
-  const wasOpen = useRef(false);
 
   const load = useCallback(async (choice?: TrackChoice) => {
     if (choice && !('audioIndex' in choice) && (!('kind' in choice) || choice.kind === 'subtitle')) manualSubtitle?.();
@@ -175,17 +173,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
     return () => { active = false; clearTimeout(timer); pending.current = null; queuedChoice.current = null; };
   }, [load, revision, t, temporary]);
 
-  useEffect(() => {
-    const isOpen = open !== null;
-    onOpenChange?.(isOpen);
-    if (wasOpen.current && !isOpen) {
-      // Android Modal does not emit onDismiss; restore focus explicitly after close.
-      const frame = requestAnimationFrame(() => returnFocus.current?.requestTVFocus?.());
-      wasOpen.current = false;
-      return () => cancelAnimationFrame(frame);
-    }
-    wasOpen.current = isOpen;
-  }, [open, onOpenChange]);
+  useLayoutEffect(() => { onOpenChange?.(open !== null); }, [open, onOpenChange]);
 
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const labelled = useMemo(() => {
@@ -254,7 +242,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
     {children ? children(actions) : <View className="flex-row flex-wrap gap-3">
       <OsdMenuButtons actions={actions} layout="wide" />
     </View>}
-    <Modal visible={open !== null} transparent onRequestClose={() => setOpen(null)} onDismiss={() => returnFocus.current?.requestTVFocus?.()}>
+    <Modal visible={open !== null} transparent onRequestClose={() => setOpen(null)} returnFocus={returnFocus}>
       <View style={styles.backdrop}>
         <View className="h-full w-1/2 gap-3" style={[styles.panel, insets]}>
           <PanelHeading title={menuTitle} overlay preferred close={() => setOpen(null)} />

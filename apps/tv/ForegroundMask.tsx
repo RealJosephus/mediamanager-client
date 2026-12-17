@@ -8,8 +8,8 @@ import { checkHostCapabilities, defaultValuesForSchema, pluginInputValues, schem
 import { i18n } from '@mediamanager/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
-import { ScrollView, View, type PressableInstance } from 'react-native';
-import { Modal } from './LocalizedModal';
+import { ScrollView, View } from 'react-native';
+import { Modal, type FocusButton } from './LocalizedModal';
 import { Action, PanelHeading } from './Action';
 import { PluginFields } from './PluginFields';
 import { openComments } from './danmaku-runtime';
@@ -35,12 +35,11 @@ export function ForegroundMask({ comments, available, selected, preparing, chang
   const [values, setValues] = useState<SourcePluginFieldValues>(() => defaultValuesForSchema(schema));
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(false);
   const request = useRef(0), menuOpen = useRef(false);
-  const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const trigger = useRef<FocusButton>(null);
   const locale = i18n.resolvedLanguage ?? 'en-US';
   useEffect(() => () => { request.current++; if (menuOpen.current) onOpen(false); }, [onOpen]);
   function close() {
     request.current++; menuOpen.current = false; setBusy(false); setOpen(false); onOpen(false); interact();
-    requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
   }
   async function apply() {
     if (!provider) return;
@@ -61,7 +60,7 @@ export function ForegroundMask({ comments, available, selected, preparing, chang
       label={preparing ? t('danmaku:pendingMask') : localText('library:maskPlugin') + ' · ' + (selected ? localText('common:on') : localText('common:off'))} onFocus={interact}
       press={() => { interact(); menuOpen.current = true; setOpen(true); onOpen(true); }} />
     {failed && <Text accessibilityRole="alert" className="text-osd">{t('danmaku:maskUnavailable')}</Text>}
-    <Modal visible={open} transparent onRequestClose={close}>
+    <Modal visible={open} transparent onRequestClose={close} returnFocus={trigger}>
       <View className="flex-1 justify-center items-center bg-black/70">
         <ScrollView className="bg-black p-6 w-2/3" contentContainerStyle={{ gap: 8 }}>
           <PanelHeading title={localText('library:maskPlugin')} preferred overlay close={close} />
