@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { accountChoices, sourceBadge, sourceLabels, sourceNames } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
-import { describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import { describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTitles } from '../../packages/app-state/src/video.ts';
@@ -125,6 +125,8 @@ test('technical details localize ISO languages while keeping track names and tra
   assert.equal(displayTrack({ kind: 'subtitle', index: 4, title: 'Editorial {cut}', language: 'ja' }), 'Editorial {cut} · Japanisch');
   assert.equal(diagnosticValue('decoder', 'no'), 'Softwaredekodierung');
   assert.equal(diagnosticValue('color', 'limited'), 'Begrenzt');
+  assert.deepEqual(mediaFacts({ ...feature.versions[0]!, container: 'mkv', videoCodec: 'hevc', bitrate: 2500000, dynamicRange: 'limited' }, 'de-DE'),
+    ['MKV · HEVC', '3840 × 2160', '2,5 Mbps', 'Begrenzt']);
   assert.equal(diagnosticValue('color', 'bt.2020'), 'bt.2020');
   assert.equal(diagnosticValue('delivery', 'client-proxy'), 'Externer Proxy · client-proxy');
 });
@@ -135,6 +137,18 @@ test('track labels localize server defaults without losing named editions', asyn
   await applyLocaleEnvironment({ uiLocale: 'zh-CN' });
   const audio = { kind: 'audio' as const, index: 1, language: 'ger', title: 'German', codec: 'eac3', channelLayout: '5.1' };
   assert.deepEqual(describeTrack(audio), { label: '德语', detail: 'EAC3 · 5.1' });
+  const [sound, captions] = mediaTrackGroups([
+    { ...audio, index: 33 }, { ...audio, index: 34, default: true },
+    { kind: 'subtitle', index: 8, language: 'es-419', title: 'es-419.Latin American', codec: 'srt' },
+    { kind: 'subtitle', index: 12, language: 'pt-BR', title: 'pt-BR.Brazilian', codec: 'ass', external: true },
+  ]);
+  assert.equal(sound!.shared, 'EAC3 · 5.1');
+  assert.deepEqual(sound!.rows.map(row => [row.label, row.note]), [['德语 · 轨道 33', ''], ['德语 · 轨道 34', '默认']]);
+  assert.equal(displayTrack(sound!.choices[0]!), '自动 · 德语 · 轨道 34');
+  assert.equal(displayTrack(sound!.choices[2]!), '德语 · 轨道 34 · EAC3 · 5.1 · 默认');
+  assert.equal(captions!.shared, undefined);
+  assert.deepEqual(captions!.choices.map(row => row.value), [-2, -1, 8, 12]);
+  assert.deepEqual(captions!.rows.map(row => row.note), ['SRT', 'ASS · 外挂']);
   assert.equal(describeTrack({ ...audio, title: 'German Commentary' }).label, '德语 · German Commentary');
   assert.deepEqual(describeTrack({ kind: 'audio', index: 1, codec: 'aac', channelLayout: 'stereo' }),
     { label: 'AAC · 2 声道', detail: '' });

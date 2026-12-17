@@ -214,10 +214,47 @@ export function describeTrack(track: SourceTrackSummary) {
   return { label, detail };
 }
 
-export function displayTrack(track: SourceTrackSummary) {
-  const { label, detail } = describeTrack(track);
+export function displayTrack(track: SourceTrackSummary | { label: string; subtitle?: string }) {
+  const { label, detail } = 'label' in track ? { label: track.label, detail: track.subtitle } : describeTrack(track);
   return [label, detail].filter(Boolean).join(' · ');
 }
+
+export function mediaFacts(edition: SourceMediaVersion | undefined, locale?: string) {
+  if (!edition) return [];
+  return [
+    [edition.container, edition.videoCodec].filter(Boolean).join(' · ').toUpperCase(),
+    edition.width && edition.height && formatMeasurement(edition.width, locale) + ' × ' + formatMeasurement(edition.height, locale),
+    edition.bitrate && formatMeasurement(edition.bitrate / 1000000, locale, 1) + ' Mbps',
+    diagnosticValue('color', edition.dynamicRange),
+  ].filter((part): part is string => !!part);
+}
+
+/** Keep track names and indexes identical in the picker and media information. */
+export function mediaTrackGroups(tracks: readonly SourceTrackSummary[] = []) {
+  return (['audio', 'subtitle'] as const).flatMap(kind => {
+    const items = tracks.filter(track => track.kind === kind).map(track => ({ track, ...describeTrack(track) }));
+    if (!items.length) return [];
+    const counts = new Map<string, number>();
+    for (const { label } of items) counts.set(label, (counts.get(label) ?? 0) + 1);
+    const mixed = items.some(item => item.track.external) && items.some(item => !item.track.external);
+    const shared = items.length > 1 && items.every(item => item.detail === items[0]!.detail) ? items[0]!.detail : undefined;
+    const rows = items.map(({ track, label: name, detail }) => {
+      const label = counts.get(name)! > 1 ? name + ' · ' + message('player:numberedTrack', { number: track.index }) : name;
+      const flags = [mixed && track.external && message('library:externalTrack'), track.default && message('home:default')]
+        .filter(Boolean).join(' · ');
+      const subtitle = [detail, flags].filter(Boolean).join(' · ');
+      return { value: track.index, label, subtitle, note: shared ? flags : subtitle, preferred: track.default };
+    });
+    const fallback = rows.find(row => row.preferred) ?? (kind === 'audio' ? rows[0] : undefined);
+    const choices = [
+      { value: -2, label: message('common:automatic'), subtitle: fallback?.label, triggerLabel: fallback?.label },
+      ...(kind === 'subtitle' ? [{ value: -1, label: message('common:off') }] : []),
+      ...rows,
+    ];
+    return [{ kind, title: message(kind === 'audio' ? 'library:techAudio' : 'library:techSubtitle'), shared, rows, choices }];
+  });
+}
+
 export function mediaBadges(edition?: SourceMediaVersion) {
   if (!edition) return [];
   const definition = edition.width && edition.width >= 7600 ? '8K' : edition.width && edition.width >= 3800 ? '4K'

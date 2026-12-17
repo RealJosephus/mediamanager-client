@@ -635,9 +635,12 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .extra-row .rail-track button:hover :is(img, .icon) { filter: brightness(1.1); }
 }
 .extra-row time, .media-info { color: var(--mm-ink-secondary); font-size: .875rem; }
-.media-info { display: grid; gap: var(--panel-padding); min-width: 0; overflow-wrap: anywhere; }
+.media-info { display: grid; gap: var(--panel-padding); min-width: 0; overflow-wrap: anywhere; container: media-info / inline-size; }
 .media-info > section { border-block-start: 1px solid var(--mm-hairline); padding-block-start: var(--panel-gap); }
-.media-info > p { text-wrap: pretty; }
+.media-info > p {
+  display: flex; flex-wrap: wrap; gap: 4px var(--panel-padding); font-variant-numeric: tabular-nums;
+}
+.media-info > p bdi { min-width: 0; text-wrap: pretty; }
 .media-info h3 {
   display: flex; align-items: center; gap: var(--mm-space-sm); color: var(--mm-ink);
   font-size: 15px; font-weight: 600; margin-block-end: var(--mm-space-md);
@@ -645,12 +648,18 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .media-info h3 :is(span, bdi) { color: var(--mm-ink-secondary); font-size: 13px; font-weight: 400; }
 .media-info h3 bdi { margin-inline-start: auto; }
 .media-info ul {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(132px, 22vw, 206px)), 1fr));
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
   gap: var(--mm-space-md) var(--panel-padding); padding: 0; margin: 0; list-style: none;
 }
 .media-info li {
   display: flex; flex-wrap: wrap; align-items: baseline; align-content: start;
   gap: 2px var(--mm-space-sm); min-width: 0; color: var(--mm-ink);
+}
+.media-info ul[data-formats] { grid-template-columns: minmax(0, 1fr); }
+.media-info [data-formats] li { justify-content: space-between; }
+@container media-info (min-width: 28rem) {
+  .media-info ul[data-formats] { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
+  .media-info [data-formats] li { display: grid; justify-content: start; }
 }
 .media-info li small { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--mm-ink-secondary); }
 @media (max-width: 639px) {

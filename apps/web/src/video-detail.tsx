@@ -6,10 +6,10 @@ import { loadPlaybackDecoder } from './file-player';
 import { browserDecoderAvailable } from './playback-probe';
 import { cardIcon } from '@mediamanager/app-state/home';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
-import { diagnosticValue, formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
-import { describeTrack, detailSeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
+import { formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
+import { detailSeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, remainingTime, resolveVideoStep, resumeAt, useExtra,
   useCredits, useVideoPreferences, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
-import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceTrackSummary, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
+import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail, revealRailItem } from './catalog-rail';
 import { BrowseCard, useCatalogPending } from './catalog-card';
@@ -444,45 +444,26 @@ export function TrailerLinks({ trailers }: { trailers: SourceCatalogDetail['remo
   </section>;
 }
 
-function trackRows(tracks: readonly SourceTrackSummary[], t: ReturnType<typeof useMessages>) {
-  const rows = tracks.map(track => ({ track, ...describeTrack(track) }));
-  const counts = new Map<string, number>();
-  for (const row of rows) counts.set(row.label, (counts.get(row.label) ?? 0) + 1);
-  const mixed = tracks.some(item => item.external) && tracks.some(item => !item.external);
-  return rows.map(({ track, label: name, detail }) => {
-    const label = counts.get(name)! > 1 ? name + ' · ' + t('player:numberedTrack', { number: track.index }) : name;
-    const flags = [mixed && track.external && t('library:externalTrack'), track.default && t('home:default')]
-      .filter(Boolean).join(' · ');
-    return { value: track.index, label, detail, flags, preferred: track.default };
-  });
-}
-
-function trackOptions(tracks: readonly SourceTrackSummary[], t: ReturnType<typeof useMessages>) {
-  const rows = trackRows(tracks, t);
-  const options = rows.map(({ value, label, detail, flags }) => ({ value, label, subtitle: [detail, flags].filter(Boolean).join(' · ') }));
-  const fallback = rows.find(row => row.preferred) ?? (tracks[0]?.kind === 'audio' ? rows[0] : undefined);
-  return [{ value: -2, label: t('common:automatic'), subtitle: fallback?.label, triggerLabel: fallback?.label },
-    ...(tracks[0]?.kind === 'subtitle' ? [{ value: -1, label: t('common:off') }] : []), ...options];
-}
-
 export function TrackPicker({ movie, value, change, disabled }: {
   movie: LibraryMovie; value: Preselection; change(selection: Preselection): void; disabled: boolean;
 }) {
   const edition = editionFor(movie), t = useMessages();
-  const audio = edition?.tracks?.filter(track => track.kind === 'audio') ?? [];
-  const subtitles = edition?.tracks?.filter(track => track.kind === 'subtitle') ?? [];
-  if (!audio.length && !subtitles.length) return null;
+  const groups = mediaTrackGroups(edition?.tracks);
+  if (!groups.length) return null;
   return <div className="detail-tracks">
-    {audio.length === 1 ? <span className="choice-static" title={displayTrack(audio[0]!)}>
-      <Icon name="volume" size={16} /><span><span className="sr-only">{t('player:audioTrack')} </span>
-        {describeTrack(audio[0]!).label}</span>
-    </span> : audio.length > 1 &&
-      <ChoiceMenu<number> label={t('player:audioTrack')} hideLabel triggerIcon="volume" value={value.audio ?? -2} disabled={disabled}
-        choices={trackOptions(audio, t)}
-        onChange={audio => change({ audio: audio === -2 ? undefined : audio })} />}
-    {subtitles.length > 0 && <ChoiceMenu<number> label={t('player:subtitles')} hideLabel triggerIcon="subtitles" value={value.subtitle ?? -2} disabled={disabled}
-      choices={trackOptions(subtitles, t)}
-      onChange={subtitle => change({ subtitle: subtitle === -2 ? undefined : subtitle })} />}
+    {groups.map(({ kind, rows, choices }) => {
+      const audio = kind === 'audio';
+      const label = t(audio ? 'player:audioTrack' : 'player:subtitles');
+      if (audio && rows.length === 1) {
+        const single = rows[0]!;
+        return <span key={kind} className="choice-static" title={displayTrack(single)}>
+          <Icon name="volume" size={16} /><span><span className="sr-only">{label} </span>{single.label}</span>
+        </span>;
+      }
+      return <ChoiceMenu<number> key={kind} label={label} hideLabel triggerIcon={audio ? 'volume' : 'subtitles'}
+        value={value[kind] ?? -2} disabled={disabled} choices={choices}
+        onChange={next => change({ [kind]: next === -2 ? undefined : next })} />;
+    })}
   </div>;
 }
 
@@ -1000,28 +981,22 @@ export function TechnicalInfo({ movie, source }: { movie: LibraryMovie; source: 
   const preference = useVideoPreferences(source, false).showMedia;
   const edition = editionFor(movie);
   if (!edition) return null;
-  const info = [edition.container?.toUpperCase(), edition.videoCodec?.toUpperCase(),
-    edition.width && edition.height && formatMeasurement(edition.width, formatLocale) + ' × ' + formatMeasurement(edition.height, formatLocale), diagnosticValue('color', edition.dynamicRange),
-    edition.bitrate && formatMeasurement(edition.bitrate / 1000000, formatLocale, 1) + ' Mbps'].filter(Boolean).join(' · ');
-  if (!info && !edition.tracks?.length) return null;
+  const info = mediaFacts(edition, formatLocale);
+  const groups = mediaTrackGroups(edition.tracks);
+  if (!info.length && !groups.length) return null;
   const content = <div className="media-info">
-    {info && <p>{info}</p>}
-    {(['audio', 'subtitle'] as const).map(kind => {
-      const tracks = edition.tracks?.filter(track => track.kind === kind);
-      if (!tracks?.length) return null;
-      const rows = trackRows(tracks, t);
-      const shared = rows.length > 1 && rows.every(row => row.detail === rows[0]!.detail) ? rows[0]!.detail : undefined;
-      return <section key={kind}>
-        <h3><Icon name={kind === 'audio' ? 'volume' : 'subtitles'} size={16} />
-          {t(kind === 'audio' ? 'library:techAudio' : 'library:techSubtitle')}<span>{tracks.length}</span>
-          {shared && <bdi>{shared}</bdi>}
-        </h3>
-        <ul>{rows.map(({ value, label, detail, flags }) => {
-          const note = [!shared && detail, flags].filter(Boolean).join(' · ');
-          return <li key={value}><bdi>{label}</bdi>{note && <small dir="auto">{note}</small>}</li>;
-        })}</ul>
-      </section>;
-    })}
+    {!!info.length && <p>{info.map((value, index) => <bdi key={index}>{value}</bdi>)}</p>}
+    {groups.map(({ kind, title, rows, shared }) => <section key={kind}>
+      <h3><Icon name={kind === 'audio' ? 'volume' : 'subtitles'} size={16} />
+        {title}<span>{formatNumber(rows.length, formatLocale)}</span>
+        {shared && <bdi>{shared}</bdi>}
+      </h3>
+      <ul data-formats={(!shared && rows.some(row => row.note)) || undefined}>
+        {rows.map(({ value, label, note }) => <li key={value}>
+          <bdi>{label}</bdi>{note && <small dir="auto">{note}</small>}
+        </li>)}
+      </ul>
+    </section>)}
   </div>;
   return preference.value === 'true' ? <section className="extra-row"><h2>{t('library:mediaInfo')}</h2>{content}</section>
     : <><button className="secondary" onClick={() => show(true)}>{t('library:mediaInfo')}</button>

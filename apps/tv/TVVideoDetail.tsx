@@ -4,9 +4,9 @@ import { Image, Linking, Pressable, type PressableInstance, ScrollView, StyleShe
 import { Modal } from './LocalizedModal';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';
-import { diagnosticValue, formatMeasurement, formatNumber, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
+import { formatMeasurement, formatNumber, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
+import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
   useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
@@ -266,9 +266,8 @@ function DetailActions({ item, actions, busy }: { item: Item; actions: VideoActi
 
 function Controls({ props, inline }: { props: Common & MovieProps; inline: boolean }) {
   const { movie, busy, formatLocale } = props, t = useMessages();
-  const version = editionFor(movie), info = [version?.container?.toUpperCase(), version?.videoCodec?.toUpperCase(),
-    version?.width && version.height && formatMeasurement(version.width, formatLocale) + ' × ' + formatMeasurement(version.height, formatLocale), diagnosticValue('color', version?.dynamicRange),
-    version?.bitrate && formatMeasurement(version.bitrate / 1000000, formatLocale, 1) + ' Mbps'].filter(Boolean).join(' · ');
+  const version = editionFor(movie), info = mediaFacts(version, formatLocale).join(' · ');
+  const groups = mediaTrackGroups(version?.tracks);
   const [manual, choose] = useState<Preselection>({}), [technical, explain] = useState(false);
   const values = { ...preferredTracks(version?.tracks, props.trackPreferences, manual.audio), ...manual };
   const play = (position: number) => props.play(position, values);
@@ -285,9 +284,14 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
   }, [busy, movie.missing, props.work]);
   const details = <View className="gap-2">
     {!!info && <Text className="text-ink text-xl">{info}</Text>}
-    {version?.tracks?.map(track => <Text className="text-secondary text-lg" key={track.kind + track.index}>
-      {t(track.kind === 'audio' ? 'library:techAudio' : 'library:techSubtitle') + ' · ' + displayTrack(track)}
-    </Text>)}
+    {groups.map(({ kind, title, rows, shared }) => <View key={kind} className="gap-2">
+      <Text accessibilityRole="header" className="text-ink text-xl font-semibold">
+        {[title + ' ' + formatNumber(rows.length, formatLocale), shared].filter(Boolean).join(' · ')}
+      </Text>
+      {rows.map(row => <Text className="text-secondary text-lg" key={row.value}>
+        {[row.label, row.note].filter(Boolean).join(' · ')}
+      </Text>)}
+    </View>)}
   </View>;
   return <View className="gap-5">
     <View className="flex-row items-center flex-wrap gap-4">
@@ -311,14 +315,13 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
             ? t('library:versionResume', { name: row.name, position: formatPlaybackTime(row.position) }) : row.name }))}
         choose={id => { if (id !== movie.versionId) props.changeVersion(id); }} />
         : version && version.name !== movie.title && <Text className="text-ink text-lg">{version.name}</Text>}
-      {!movie.missing && (['audio', 'subtitle'] as const).map(kind => {
-        const tracks = version?.tracks?.filter(row => row.kind === kind);
-        if (!tracks?.length) return null;
-        if (kind === 'audio' && tracks.length === 1) return <Text className="text-ink text-lg" key={kind}>{displayTrack(tracks[0]!)}</Text>;
+      {!movie.missing && groups.map(({ kind, rows, choices }) => {
+        if (kind === 'audio' && rows.length === 1) return <Text className="text-ink text-lg" key={kind}>
+          {displayTrack(rows[0]!)}
+        </Text>;
         return <TVChoices key={kind} label={t(kind === 'audio' ? 'player:audioTrack' : 'player:subtitles')}
           disabled={busy} selected={[String(values[kind] ?? -2)]}
-          choices={[{ value: '-2', label: t('common:automatic') }, ...(kind === 'subtitle' ? [{ value: '-1', label: t('common:off') }] : []),
-            ...tracks.map(row => ({ value: String(row.index), label: displayTrack(row) }))]}
+          choices={choices.map(row => ({ value: String(row.value), label: displayTrack(row) }))}
           choose={id => choose({ ...manual, [kind]: id === '-2' ? undefined : Number(id) })} />;
       })}
       {!movie.missing && movie.positionKnown === false && <Text className="text-secondary text-lg">{t('library:progressUnknown')}</Text>}
@@ -333,7 +336,7 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
           disabled={busy} press={() => play(chapter.start)} />)}
       </ScrollView>
     </View>}
-    {(!!info || !!version?.tracks?.length) && (inline ? details : <View className="items-start">
+    {(!!info || !!groups.length) && (inline ? details : <View className="items-start">
       <Action label={t('library:mediaInfo')} press={() => explain(true)} />
       {technical && <Panel title={t('library:mediaInfo')} close={() => explain(false)}>{details}</Panel>}
     </View>)}
