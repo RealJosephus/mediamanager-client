@@ -9,7 +9,7 @@ import { tileColumns, breakpoints } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeView, SourceLibrarySort, SourceLibraryTab } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CardButton, shapeOf, type CatalogActions } from './catalog-card';
+import { CardButton, shapeOf, SkeletonCard, type CatalogActions } from './catalog-card';
 import { selectLibraryQuery } from './library-search';
 import { CatalogRail, moveAlongRow } from './catalog-rail';
 import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from './library-catalog';
@@ -45,7 +45,7 @@ export function HomeSkeleton({ structure = [] }: { structure?: readonly SourceHo
 
 export function SkeletonRow({ view }: { view: SourceHomeView }) {
   return <div aria-hidden="true" className="home-strip" data-shape={shapeOf(view)} data-view={view}>
-    {Array.from({ length: 10 }, (_, i) => <div key={i} className="media-card skeleton-card"><div className="card-art" /></div>)}
+    {Array.from({ length: 10 }, (_, i) => <SkeletonCard key={i} shape={shapeOf(view)} tile={view === 'tiles'} />)}
   </div>;
 }
 

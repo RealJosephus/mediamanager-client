@@ -34,7 +34,7 @@ img.mm-img[data-img-state="cached"] {
   .extra-thumb,
   .detail-poster-frame
 ):has(> img.mm-img[data-img-state="loading"])::before,
-.home-skeleton .card-art::before,
+.skeleton-card .card-art::before,
 .home-skeleton .skeleton-title::after {
   content: "";
   position: absolute;
@@ -54,7 +54,6 @@ img.mm-img[data-img-state="cached"] {
   animation: mm-sheen-glide 1.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-.home-skeleton .card-art,
 .home-skeleton .skeleton-title {
   position: relative;
   overflow: hidden;

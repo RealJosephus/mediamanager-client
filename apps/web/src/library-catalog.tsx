@@ -11,7 +11,7 @@ import { breakpoints, mediaGrid } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardKind, SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CardButton, type CatalogActions } from './catalog-card';
+import { CardButton, SkeletonCard, type CatalogActions } from './catalog-card';
 import { CatalogTabs } from './catalog-rail';
 import { moveInGrid } from './gamepad-navigation';
 import { Icon } from './icon';
@@ -26,6 +26,18 @@ type Filters = NonNullable<SourceLibraryRequest['filters']>;
 const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 const sizes = ['large', 'medium', 'small'] as const;
 const localIcons = { videos: 'film', songs: 'music', books: 'book-open', photos: 'photo' } as const;
+
+// A list row and a poster row can differ by hundreds of pixels. Measure one
+// grid cell so skipped rows follow the current layout even after resizing.
+function measureCatalogRow(cell: HTMLDivElement | null) {
+  const grid = cell?.parentElement;
+  if (!cell || !grid) return;
+  const observer = new ResizeObserver(([row]) => {
+    if (row?.contentRect.height) grid.style.setProperty('--catalog-row-height', row.contentRect.height + 'px');
+  });
+  observer.observe(cell);
+  return () => observer.disconnect();
+}
 
 export function BrowseGrid({ landscape = false, children }: { landscape?: boolean; children: ReactNode }) {
   const list = useRef<HTMLDivElement>(null);
@@ -377,12 +389,13 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" onKeyDown={moveInGrid} aria-busy={loading} ref={items} style={{
       '--columns': columns, '--user-cards-size-adjust': size,
     } as CSSProperties}>
-      {pages.entries.map(entry => <div data-card={cardKey(entry)} key={cardKey(entry)}>
+      {/* content-visibility remembers even offscreen heights across layout changes. */}
+      {pages.entries.map((entry, i) => <div data-card={cardKey(entry)} key={`${shape}:${size}:${cardKey(entry)}`}
+        ref={i === 0 ? measureCatalogRow : undefined}>
         <CardButton actions={cardActions} entry={entry} shape={mixedResults ? resultShape(entry.card.kind) : shape}
           search={search} mixedResults={mixedResults} /></div>)}
-      {Array.from({ length: loading ? pages.entries.length ? 1 : columns : 0 }, (_, i) =>
-        <div className="skeleton-card media-card" key={'loading-' + i} data-shape={shape} aria-hidden="true">
-        <div className="card-art" /></div>)}
+      {loading && Array.from({ length: pages.entries.length ? 1 : shape === 'list' ? 8 : columns * 2 }, (_, i) =>
+        <SkeletonCard key={'loading-' + i} shape={shape} tab={tab} />)}
     </div>}
     {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: home.sourceName(slot) })} <button onClick={home.refresh}>{t('common:retry')}</button></p>)}
     {empty && (

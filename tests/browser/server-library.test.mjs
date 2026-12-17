@@ -2492,6 +2492,21 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
       long.querySelector('.card-link').contains(document.elementFromPoint(title.right - 12, title.bottom - 3)) &&
       long.querySelector('.card-actions').contains(document.elementFromPoint(menu.right - 12, menu.bottom - 4));
   }), 'Long poster titles wrap without covering the year or handing title taps to the menu');
+  await button('View').click();
+  await button('View Posters').click();
+  await page.getByRole('option', { name: 'List', exact: true }).click();
+  const checkListHeight = () => page.waitForFunction(() => {
+    const grid = document.querySelector('.catalog-grid:has([data-shape=list])');
+    if (grid?.childElementCount !== 36) return false;
+    const row = grid.firstElementChild.getBoundingClientRect().height;
+    const gap = parseFloat(getComputedStyle(grid).rowGap);
+    return Math.abs(grid.getBoundingClientRect().height - (row + gap) * grid.childElementCount + gap) < 1;
+  });
+  await checkListHeight();
+  await button('Card size Medium').click();
+  await page.getByRole('option', { name: 'Small', exact: true }).click();
+  await checkListHeight();
+  await page.keyboard.press('Escape');
   await button('Home').click();
   const seriesShelf = page.locator('.home-row[data-shelf=series] .card-link').first();
   await seriesShelf.getByText('Drama 0', { exact: true }).waitFor();

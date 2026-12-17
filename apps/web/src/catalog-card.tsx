@@ -56,6 +56,14 @@ export function shapeOf(view: SourceHomeView): SourceCardShape {
   return view === 'square-cards' ? 'square' : view === 'poster-cards' ? 'poster' : view === 'list' ? 'list' : 'landscape';
 }
 
+export function SkeletonCard({ shape, tab, tile }: { shape: SourceCardShape; tab?: SourceLibraryTab; tile?: boolean }) {
+  const person = shape === 'square' && (tab === 'persons' || tab === 'authors');
+  return <div className="media-card skeleton-card" aria-hidden="true" data-shape={shape}
+    data-kind={person ? 'person' : undefined} data-tile={person || shape === 'square' && tab === 'genres' || tile || undefined}>
+    <div className="card-art" /><div className="card-caption" />
+  </div>;
+}
+
 function seasonCaption(card: SourceMediaCard, t: ReturnType<typeof useMessages>) {
   const title = card.title.trim(), series = card.seriesName?.trim();
   const label = card.seasonNumber === undefined ? undefined : card.seasonNumber === 0
