@@ -102,8 +102,8 @@ export function mediaLanguageName(value: unknown) {
 
 // Some servers supply a generic ISO code and put the script or region in the title.
 const trackVariants = [
-  ['zh-Hans', /^(?:zh-Hans\.Simplified|Chinese Simplified|Simplified(?: Chinese)?|(?:简体|簡體)(?:中文)?)$/i],
-  ['zh-Hant', /^(?:zh-Hant\.Traditional|Chinese Traditional|Traditional(?: Chinese)?|(?:繁体|繁體)(?:中文)?)$/i],
+  ['zh-Hans', /^(?:Chinese Simplified|Simplified(?: Chinese)?|(?:简体|簡體)(?:中文)?)$/i],
+  ['zh-Hant', /^(?:Chinese Traditional|Traditional(?: Chinese)?|(?:繁体|繁體)(?:中文)?)$/i],
   ['pt-BR', /^Brazilian(?: Portuguese)?$/i],
   ['pt-PT', /^European(?: Portuguese)?$/i],
   ['es-419', /^Latin American(?: Spanish)?$/i],
@@ -121,7 +121,15 @@ export function mediaLanguageTitle(tag: string | null | undefined, title: string
   if (/^zh-(?:Hans|Hant)$/i.test(script) && (!language || tag && languageMatchesPreference(tag, script)))
     return mediaLanguageName(script);
   if (!language || !tag) return;
-  const variant = trackVariants.find(([locale, pattern]) => pattern.test(title) && languageMatchesPreference(tag, locale));
+  // Sidecar titles can repeat their locale, e.g. "es-419.Latin American".
+  // Strip it only for a matching variant, never for a named translation.
+  const variant = trackVariants.find(([locale, pattern]) => {
+    const qualified = title.toLowerCase().startsWith(locale.toLowerCase() + '.');
+    if (!pattern.test(qualified ? title.slice(locale.length + 1) : title) || !languageMatchesPreference(tag, locale)) return false;
+    const region = parseMediaLanguage(tag)?.region;
+    const variantRegion = parseMediaLanguage(locale)?.region;
+    return !region || !variantRegion || region === variantRegion;
+  });
   if (variant) return mediaLanguageName(variant[0]);
   if ([language, languageDisplayName(tag, 'en-US'), tag].some(name => name?.toLowerCase() === title.toLowerCase()) ||
     /^[a-z]{2,3}(?:-[a-z\d]{2,4})*$/i.test(title) && mediaLanguageName(title) === language) return language;
@@ -369,7 +377,7 @@ export function formatMeasurement(value: number, locale = resolvedUiLocale(), di
   }).format(value);
 }
 
-function parseMediaLanguage(raw: string): { language: string; script?: string } | undefined {
+function parseMediaLanguage(raw: string): { language: string; script?: string; region?: string } | undefined {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.toLowerCase() === 'und') return undefined;
   const lower = trimmed.toLowerCase();
@@ -378,7 +386,7 @@ function parseMediaLanguage(raw: string): { language: string; script?: string } 
     const parsed = new Intl.Locale(mapped);
     const hasExplicitVariant = Boolean(parsed.script || parsed.region);
     const script = hasExplicitVariant ? (parsed.script ?? parsed.maximize().script) : undefined;
-    return { language: parsed.language.toLowerCase(), script };
+    return { language: parsed.language.toLowerCase(), script, region: parsed.region };
   } catch {
     return { language: lower };
   }

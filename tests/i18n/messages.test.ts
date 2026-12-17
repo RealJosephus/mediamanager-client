@@ -187,6 +187,15 @@ test('names media languages in the resolved UI language and preserves unfamiliar
     assert.equal(mediaTrackLabel({ language: 'jpn', title: 'Japanese commentary' }, 1), 'Japanese commentary · Japanisch');
     assert.equal(mediaTrackLabel({ language: 'por', title: 'Brazilian Portuguese' }, 2), mediaLanguageName('pt-BR'));
     assert.equal(mediaTrackLabel({ language: 'spa', title: 'European' }, 3), mediaLanguageName('es-ES'));
+    for (const [language, title, locale] of [
+      ['es-419', 'es-419.Latin American', 'es-419'], ['spa', 'es-ES.European', 'es-ES'],
+      ['por', 'pt-BR.Brazilian', 'pt-BR'], ['pt-PT', 'pt-pt.European', 'pt-PT'],
+      ['zho', 'zh-Hant.Traditional', 'zh-Hant'],
+    ] as const) assert.equal(mediaTrackLabel({ language, title }, 1), mediaLanguageName(locale));
+    for (const [language, title] of [
+      ['es-ES', 'es-419.Latin American'], ['pt-PT', 'pt-BR.Brazilian'], ['es-419', 'es-419.Latin American · Team A'],
+      ['por', 'es-ES.European'], ['jpn', 'zh-Hans.Simplified'],
+    ] as const) assert.equal(mediaTrackLabel({ language, title }, 1), title + ' · ' + mediaLanguageName(language));
     await applyLocaleEnvironment({ uiLocale: 'es-ES' });
     await i18n.changeLanguage('es-AR');
     assert.equal(mediaLanguageName('jpn'), new Intl.DisplayNames('es-ES', { type: 'language' }).of('ja'));
