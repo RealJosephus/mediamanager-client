@@ -62,8 +62,9 @@ function nativeAudioTracks(video: SystemVideo, signal: AbortSignal, allowReload:
     if (id === undefined) { id = nextId++; ids.set(track, id); }
     return id;
   }
+  const describe = (track: NativeAudioTrack) => ({ id: idOf(track), title: track.label, language: track.language });
   return {
-    get tracks() { return tracks().map(track => ({ id: idOf(track), title: track.label, language: track.language })); },
+    get tracks() { return tracks().map(describe); },
     selected() {
       const active = tracks().find(track => track.enabled);
       return active ? idOf(active) : -1;
@@ -83,7 +84,6 @@ function nativeAudioTracks(video: SystemVideo, signal: AbortSignal, allowReload:
       // media session, filter graph and frame consumers remain attached.
       if (!allowReload) return;
       let at = video.currentTime;
-      const ordinal = current.indexOf(selected);
       const observe = (remaining: number) => {
         if (signal.aborted || serial !== selection || !selected.enabled || video.ended || video.paused || video.error) return;
         const now = video.currentTime;
@@ -98,18 +98,30 @@ function nativeAudioTracks(video: SystemVideo, signal: AbortSignal, allowReload:
         if (!video.seeking && Math.abs(now - at) < 0.01 && covers(video.seekable, 0) &&
             (covers(video.buffered, 0.2) || remaining < 3)) {
           const rate = video.playbackRate, modes = Array.from(video.textTracks, track => track.mode);
-          const identities = current.map(idOf);
-          video.addEventListener('loadedmetadata', () => {
+          // WebKit can detach the old objects during load and replace or reorder
+          // the new ones between metadata and the first resumed frame.
+          const identities = current.map(describe);
+          const restoreAudio = () => {
             if (serial !== selection) return;
             const reloaded = tracks();
-            if (reloaded.length === current.length && reloaded.every((track, i) =>
-              track.label === current[i]!.label && track.language === current[i]!.language)) {
-              reloaded.forEach((track, i) => ids.set(track, identities[i]!));
-              enableNativeAudio(reloaded, reloaded[ordinal]!);
+            if (reloaded.length !== identities.length) return;
+            const remaining = [...identities];
+            const matched = new Map<number, NativeAudioTrack>();
+            for (const track of reloaded) {
+              const i = remaining.findIndex(item => item.title === track.label && item.language === track.language);
+              if (i < 0) return;
+              matched.set(remaining.splice(i, 1)[0]!.id, track);
             }
+            for (const [originalId, track] of matched) ids.set(track, originalId);
+            enableNativeAudio(reloaded, matched.get(id)!);
+          };
+          video.addEventListener('loadedmetadata', () => {
+            if (serial !== selection) return;
+            restoreAudio();
             Array.from(video.textTracks).forEach((track, i) => { if (modes[i]) track.mode = modes[i]; });
             if (now < video.duration && !video.seeking) video.currentTime = now;
           }, { once: true, signal });
+          video.addEventListener('playing', restoreAudio, { once: true, signal });
           video.load();
           video.playbackRate = rate;
           void video.play().catch(() => { /* Keep the native paused or error state for the transport. */ });

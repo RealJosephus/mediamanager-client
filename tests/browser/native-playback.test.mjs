@@ -158,16 +158,16 @@ for (const engine of engines) {
         const { video, audio } = stalled;
         video.playbackRate = 1.25;
         video.textTracks[0].mode = 'disabled';
-        const id = audio.tracks.find(track => track.id !== audio.selected()).id;
+        const track = audio.tracks.find(track => track.id !== audio.selected());
         Object.defineProperty(video, 'currentTime', { configurable: true, value: .4 });
         video.addEventListener('emptied', () => { delete video.currentTime; window.reloaded = true; }, { once: true });
-        await audio.select(id);
-        return id;
+        await audio.select(track.id);
+        return track;
       });
       await page.waitForFunction(() => window.reloaded && stalled.video.currentTime > .55 && !stalled.video.seeking);
       assert.deepEqual(await page.evaluate(() => {
         const { video, audio } = stalled;
-        const values = [audio.selected(), video.playbackRate, video.textTracks[0].mode, video.paused];
+        const values = [audio.tracks.find(track => track.id === audio.selected()), video.playbackRate, video.textTracks[0].mode, video.paused];
         stalled.destroy();
         return values;
       }), [target, 1.25, 'disabled', false]);
