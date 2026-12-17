@@ -1,7 +1,7 @@
 import { overlayFadeMs, useIdleOverlay } from '@mediamanager/app-state/idle-overlay';
 import { useMessages } from '@mediamanager/i18n/react';
 import { watchMatroskaPreviews } from '@mediamanager/libmedia-custom/matroska-preview';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import type { FilePlayback } from './file-player';
 import { CorePlayer, type TransportProps } from './core-player';
 import { brightnessControl } from './window-appearance';
@@ -9,12 +9,15 @@ import 'virtual:player-feedback.css';
 export { Icon } from './icon';
 export type { TransportState, TransportProps } from './core-player';
 
-export function PlaybackOpening({ cancel }: { cancel?: () => void }) {
+export function PlaybackOpening({ cancel, backdrop }: { cancel?: () => void; backdrop?: Ref<HTMLDivElement> }) {
   const t = useMessages();
-  return <div className="playback-opening">
-    <span role="status">{t('player:opening')}</span>
-    {cancel && <button type="button" onClick={cancel}>{t('common:cancel')}</button>}
-  </div>;
+  return <>
+    {backdrop && <div ref={backdrop} className="playback-backdrop" aria-hidden="true" />}
+    <div className="playback-opening">
+      <span role="status">{t('player:opening')}</span>
+      {cancel && <button type="button" onClick={cancel}>{t('common:cancel')}</button>}
+    </div>
+  </>;
 }
 
 export function useIdleControls(playingTitle: string | null | undefined) {

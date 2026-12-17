@@ -991,7 +991,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       {inHeadset && <header className="native-header">
         <button className="secondary" aria-label={t('player:stop')} onClick={stopFromControls}><Icon name="back" /></button>
       </header>}
-      {phase === 'opening' && <PlaybackOpening cancel={group ? undefined : stopFromControls} />}
+      {phase === 'opening' && <PlaybackOpening backdrop={screen?.setOpening} cancel={group ? undefined : stopFromControls} />}
       {phase === 'idle' && !recovering && (!group || error === 'library:tapToPlay') && <button className="start play-disc" disabled={disabled} onClick={() => void start()}
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {captionName && !inactive && <output className="rewind-caption" dir="auto">{t('player:rewoundSubtitle', { track: captionName })}</output>}

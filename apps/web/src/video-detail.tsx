@@ -1,4 +1,5 @@
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { EpisodeScreen, useEpisodeScreen } from './video-fullscreen';
 import { preparePlaybackAudio } from './browser-levels';
 import { loadPlaybackDecoder } from './file-player';
@@ -103,6 +104,7 @@ export function DetailSheet({ children, name, tools, busy, error, clearError, de
     if (screen.stop.current) { screen.stop.current(); return; }
     node.querySelector<HTMLButtonElement>('.detail-back')?.click();
   }
+  const backdrop = <DetailBackdrop item={item ?? season ?? series} series={series} season={season} />;
   return <dialog ref={panel} className="detail-sheet media-sheet" data-series={!!series || (item && 'type' in item && item.type === 'episode') || undefined}
     aria-label={name} aria-busy={busy} onCancel={event => {
     event.preventDefault();
@@ -122,7 +124,7 @@ export function DetailSheet({ children, name, tools, busy, error, clearError, de
     }} onScroll={({ currentTarget }) => {
       currentTarget.toggleAttribute('data-scrolled', currentTarget.scrollTop > 8);
     }}>
-      <DetailBackdrop item={item ?? season ?? series} series={series} season={season} />
+      {screen.opening ? createPortal(backdrop, screen.opening) : backdrop}
       <div className="detail-tools">{tools}</div>
       <EpisodeScreen.Provider value={screen}>
         <WorkNavigation.Provider value={{ rows, visit, select, remember, busy, error, clearError }}>{children}</WorkNavigation.Provider>
@@ -543,7 +545,7 @@ export function SeriesSeasonSplitNav<T extends SourceSeasonEntry>({ seriesTitle,
           setOpen(true);
         }
       }}>
-      <span>{seriesTitle}</span><Icon name="down" size={14} />
+      <span>{seriesTitle}</span>
     </button>
     {open && <AnchoredPopover trigger={trigger} align="start" width={268} maxHeight={340} sheetOnCompact={false}
       title={seriesTitle} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
@@ -614,7 +616,7 @@ export function SeasonSplitBackNav({ label, backToWork, current, compact, initia
           setOpen(true);
         }
       }}>
-      <span>{label}</span>{load && <Icon name="down" size={14} />}
+      <span>{label}</span>
     </button>
     {open && <AnchoredPopover trigger={trigger} align="start" width={268} maxHeight={340} sheetOnCompact={false}
       title={label} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
@@ -687,7 +689,7 @@ export function EpisodeSplitNextNav({ label, current, compact, canAdvance, nextT
           setOpen(true);
         }
       }}>
-      <span>{pickerLabel}</span>{load && <Icon name="down" size={14} />}
+      <span>{pickerLabel}</span>
     </button>}
     {canAdvance && <NextEpisodeButton compact={compact} title={nextTitle} busy={busy} onNext={onNext} />}
     {open && <AnchoredPopover trigger={trigger} align={compact ? 'end' : 'start'} width={352} maxHeight={400} sheetOnCompact={false}

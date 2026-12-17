@@ -1333,7 +1333,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   let creditKinds = ['Movie', 'Series', 'Episode'];
   const saved = new Map([[ep1Id, 0], [ep2Id, 40000000], [ep3Id, 0]]);
   const requests = [];
-  let sessions = 0;
+  let sessions = 0, holdPlayback;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
@@ -1445,6 +1445,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
         ParentIndexNumber: 2, IndexNumber: 1, Overview: longOverview, RunTimeTicks: 100000000 });
     } else if (/^\/media\/Items\/[^/]+\/PlaybackInfo$/.test(url.pathname)) {
       const id = url.pathname.split('/')[3];
+      if (holdPlayback) await holdPlayback;
       json(200, { PlaySessionId: String(++sessions).padStart(32, 'e'), MediaSources: [{
         Id: id, Container: 'webm', SupportsDirectPlay: true,
         MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'vp8' }, { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true }],
@@ -1639,6 +1640,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await backdrop('season-art');
   const episodeNav = page.locator('.library-detail-actions[data-episode]');
   await episodeNav.locator('.detail-next').waitFor();
+  assert.equal(await episodeNav.locator(':is(.detail-season-picker, .detail-episode-picker) svg').count(), 0);
   assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Season 1', 'Starlight', 'E1–2', '']);
   await page.setViewportSize({ width: 360, height: 780 });
   const compactPicker = episodeNav.getByRole('button', { name: 'Episodes', exact: true });
@@ -1666,9 +1668,20 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   }
   await page.setViewportSize(initialViewport);
   assert.ok(await detailSheet.evaluate(sheet => sheet.isConnected && sheet.open && document.querySelectorAll('dialog[open]').length === 1));
-  await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+  let startStream;
+  holdPlayback = new Promise(resolve => { startStream = resolve; });
+  try {
+    await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+    const opening = page.locator('.detail-playing .playback-opening');
+    await opening.waitFor();
+    await backdrop('season-art');
+    assert.equal(await page.locator('.playback-backdrop > .detail-backdrop:visible').count(), 1);
+    assert.ok(await opening.evaluate(node => node.offsetHeight === node.querySelector('button').offsetHeight &&
+      node.offsetHeight === 44 && getComputedStyle(node.querySelector('[role=status]')).marginBlock === '0px'));
+  } finally { startStream(); }
   const pause = page.getByRole('button', { name: 'Pause', exact: true });
   await pause.waitFor();
+  assert.equal(await page.locator('.playback-backdrop').count(), 0);
   await outputTone(page, 480);
   const playerEdge = edge => page.locator('.detail-scroll').evaluate((node, edge) => {
     const toolbar = node.querySelector('.library-detail-actions').getBoundingClientRect();

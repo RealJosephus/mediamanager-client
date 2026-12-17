@@ -41,9 +41,10 @@ function useSystemFullscreen(stage: RefObject<HTMLElement | null>, active: boole
 export function useEpisodeScreen(dismiss: () => void | Promise<void>) {
   const host = useRef<HTMLDivElement>(null);
   const stop = useRef<(() => void) | null>(null);
+  const [opening, setOpening] = useState<HTMLDivElement | null>(null);
   const [active, setActive] = useState(false);
   const system = useSystemFullscreen(host, active, () => setActive(false));
-  return { host, stop, active, setActive, system, dismiss };
+  return { host, stop, active, setActive, system, dismiss, opening, setOpening };
 }
 export const EpisodeScreen = createContext<ReturnType<typeof useEpisodeScreen> | undefined>(undefined);
 

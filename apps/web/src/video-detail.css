@@ -86,9 +86,6 @@
 .detail-parent-split { max-width: 100%; }
 .library-detail-actions[data-episode] .detail-parent-split { max-width: 44%; }
 .detail-episode-split { flex: 0 0 auto; max-width: 46%; }
-.detail-split-pill > button:is(.detail-season-picker, .detail-episode-picker) { gap: 4px; }
-.detail-split-pill > button[aria-haspopup] .icon { flex: none; opacity: .76; }
-.detail-split-pill > button[aria-expanded=true] .icon { transform: rotate(180deg); }
 .detail-split-pill::before {
   content: "";
   position: absolute;
