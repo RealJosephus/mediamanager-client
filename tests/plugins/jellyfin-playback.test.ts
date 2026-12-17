@@ -189,6 +189,25 @@ test('Jellyfin never escalates a user-locked original or retries an unrecognized
   assert.equal(calls.length, 1);
 });
 
+test('Jellyfin keeps indexed M4A choices when the server delivers all audio', async () => {
+  const row = { Type: 'Audio', IsExternal: true, Codec: 'aac' };
+  const { client, calls } = await fixture([{ ...remux, ...hls, SupportsDirectStream: false, Path: '/library/Film.mkv',
+    DefaultAudioStreamIndex: 33, MediaStreams: [file.MediaStreams[0],
+      { ...row, Index: 32, Path: '/library/Film.de.m4a', Language: 'deu' },
+      { ...row, Index: 33, Path: '/library/Film.en.m4a', Language: 'eng' },
+      { ...row, Index: 34, Path: '/library/Other.fr.m4a' },
+      { ...row, Index: 35, Path: '/library/Film.ja.m4a', IsEncrypted: true },
+      { ...row, Index: 36, Path: '/elsewhere/Film.it.m4a' },
+    ] }]);
+  const result = await client.prepare(movie, 0, playbackTypes, true, { audioStreamIndex: 32 });
+  assert.equal(calls.find(call => call.url.pathname.endsWith('/PlaybackInfo'))?.body.AudioStreamIndex, 32);
+  assert.equal(result.audioIndex, 32);
+  assert.deepEqual(result.audioIndices, []);
+  assert.deepEqual(result.audioTracks.map(track => [track.index, track.language]), [[32, 'deu'], [33, 'eng']]);
+  assert.equal(result.serverAudioSelection, true);
+  assert.equal(result.externalAudio, undefined);
+});
+
 test('Jellyfin uses a supported copy container and the server-selected audio on an unpinned direct stream', async () => {
   const { client } = await fixture([{ ...remux, Container: 'mov,mp4,m4a,3gp', Path: '/library/movie.mov', DefaultAudioStreamIndex: 2,
     MediaStreams: [...file.MediaStreams, { Type: 'Audio', Codec: 'aac', Index: 2 }] }]);

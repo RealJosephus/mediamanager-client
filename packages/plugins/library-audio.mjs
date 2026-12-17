@@ -35,7 +35,7 @@ export function libraryAudio(moviePath, streams) {
   const files = new Map();
   const stem = movie ? companionStem(movie.name) : '', owners = new Set([stem]);
   /** @type {AudioTrack[]} */
-  const redacted = [];
+  const serverOnly = [];
   const seen = new Set(), duplicates = new Set();
   for (const stream of streams) {
     if (seen.has(stream?.Index)) duplicates.add(stream?.Index);
@@ -48,15 +48,20 @@ export function libraryAudio(moviePath, streams) {
     // The server can select an indexed row even when this user cannot see its path.
     // A redacted row has no trustworthy physical identity or substream ordinal.
     if (!moviePath || !stream.Path) {
-      if (usable) redacted.push(libraryAudioTrack(stream));
+      if (usable) serverOnly.push(libraryAudioTrack(stream));
       continue;
     }
     const file = physicalPath(stream.Path);
     if (!movie || !file || file.directory !== movie.directory || companionOwner(companionStem(file.name), owners) !== stem) continue;
     const format = file.name.split('.').pop()?.toLowerCase();
-    if (format !== 'mka' && format !== 'flac' && format !== 'dts') continue;
     if (!usable) {
       invalid.add(file.path);
+      continue;
+    }
+    // The local demuxer supports only these three formats. Other indexed
+    // audio (e.g. M4A) can still be selected through the server.
+    if (format !== 'mka' && format !== 'flac' && format !== 'dts') {
+      serverOnly.push(libraryAudioTrack(stream));
       continue;
     }
     const group = files.get(file.path) ?? { format, tracks: [] };
@@ -66,5 +71,5 @@ export function libraryAudio(moviePath, streams) {
   for (const key of invalid) files.delete(key);
   const grouped = [...files.values()].filter(file => file.format === 'mka' || file.tracks.length === 1)
     .map(file => ({ ...file, tracks: file.tracks.sort((a, b) => a.index - b.index) }));
-  return { files: redacted.length ? [] : grouped, tracks: [...grouped.flatMap(file => file.tracks), ...redacted] };
+  return { files: serverOnly.length ? [] : grouped, tracks: [...grouped.flatMap(file => file.tracks), ...serverOnly] };
 }
