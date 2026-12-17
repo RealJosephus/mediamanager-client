@@ -114,5 +114,5 @@ export function useSearchScope(store: SearchGroupStore, slots: readonly Connecti
     await notify();
   }
   return { groups, custom, searchable, sites, selected, checked, overrides, toggle, toggleSource, grouped, applySources, save, remove, failed, reload: load,
-    resetOverrides: () => override({}) };
+    selectAll: () => applySources(available), resetOverrides: () => override({}) };
 }

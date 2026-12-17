@@ -837,6 +837,8 @@ dialog.catalog-filter-modal[open] {
 .catalog-grid > div { min-width: 0; content-visibility: auto; overflow-clip-margin: 12px; contain-intrinsic-block-size: auto var(--catalog-row-height, 260px); }
 .catalog-grid > [data-card]:first-child { content-visibility: visible; }
 .catalog-grid > [data-card] { container: catalog-card / inline-size; }
+/* Center square art against a 2:3 poster independently of caption height. */
+.catalog-grid > [data-center-art] > .media-card { margin-block-start: 25%; }
 @container catalog-card (max-width: 232px) {
   .media-card:has(.episode-caption) .card-caption { padding-inline-end: 0; }
   .card-caption .episode-caption {
@@ -869,7 +871,7 @@ dialog.catalog-filter-modal[open] {
   :is(.scope-adjust, .search-type-trigger) > bdi { order: 2; margin-inline-start: auto; opacity: .82; }
 }
 :is(.scope-adjust, .search-type-trigger) bdi { font-size: 13px; font-variant-numeric: tabular-nums; }
-:is(.scope-adjust, .search-type-trigger):is(:active, [aria-expanded=true]) {
+:is(.scope-adjust, .search-type-trigger):is(:active, [aria-expanded=true], [data-filtered]) {
   color: var(--mm-ink); background-color: var(--mm-surface-3);
 }
 /* Both search filters share the menu inset, selection grid and fixed actions. */
@@ -938,7 +940,10 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
 }
 .search-filter footer button { --face-edge: 0px; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 599px) {
-  .search-type-trigger span { display: none; }
+  .search-type-trigger:not([data-single]) span, .search-type-trigger[data-single] bdi { display: none; }
+  .catalog-heading .search-type-trigger[data-single] { max-width: 30vw; }
+  .search-type-trigger svg { flex: none; }
+  .search-type-trigger span { overflow: hidden; text-overflow: ellipsis; }
   .scope-adjust, .catalog-heading .search-type-trigger { min-width: 60px; padding-inline: 6px; }
   .scope-chips > button { padding-inline: var(--mm-space-sm); }
 }
@@ -949,6 +954,11 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
 @media (max-width: 359px) {
   .scope-row, .scope-chips { gap: var(--mm-space-xs); }
   .scope-chips > button { padding-inline: 6px; font-size: 13px; }
+  .search-type-trigger[data-single] svg { display: none; }
+}
+@media (max-width: 299px) {
+  .scope-chips > button, .scope-adjust { gap: 2px; padding-inline: 4px; }
+  .scope-adjust { min-width: 52px; }
 }
 .catalog-navigation { margin-block-end: var(--mm-space-sm); }
 .catalog-navigation:not([data-inline]) > .catalog-tabs { margin-block-end: var(--mm-space-sm); }

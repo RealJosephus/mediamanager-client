@@ -73,17 +73,21 @@ function SearchFilter<T extends string>({ title, trigger, choices, initial, defa
   </AnchoredPopover>;
 }
 
-export function SearchTypeFilter({ groups, excluded, onChange }: {
+export function SearchTypeFilter({ trigger, groups, excluded, onChange }: {
+  trigger: RefObject<HTMLButtonElement | null>;
   groups: SourceSearchGroup[]; excluded: readonly SourceSearchGroup[]; onChange(value: SourceSearchGroup[]): void;
 }) {
-  const t = useMessages(), trigger = useRef<HTMLButtonElement>(null), [open, show] = useState(false);
+  const t = useMessages(), [open, show] = useState(false);
   const selected = groups.filter(group => !excluded.includes(group));
+  const single = selected.length === 1 ? t(`catalog:${selected[0]!}` as const) : undefined;
+  const filtered = groups.some(group => excluded.includes(group) !== defaultSearchExclusions.includes(group));
   const count = selected.length + '/' + groups.length;
   const label = t('player:mediaType');
   return <>
     <button className="search-type-trigger" ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open}
-      title={label} aria-label={label + ' ' + count} onClick={() => show(true)}>
-      <Icon name="filter" size={17} /><span>{selected.length === 1 ? t(`catalog:${selected[0]!}` as const) : label}</span>
+      data-single={!!single || undefined} data-filtered={filtered || undefined}
+      title={single ?? label} aria-label={[label, single, count].filter(Boolean).join(' ')} onClick={() => show(true)}>
+      <Icon name="filter" size={17} /><span>{single ?? label}</span>
       <bdi dir="ltr">{count}</bdi>
     </button>
     {open && <SearchFilter title={label} trigger={trigger} initial={selected} onClose={() => show(false)}
@@ -180,9 +184,12 @@ export function SearchGroupList({ scope, edit, onEmpty }: Pick<GroupProps, 'scop
   </>;
 }
 
-export function SearchSources({ scope, local, current, sourceName }: { scope: ReturnType<typeof useSearchScope>; local: boolean; current?: string; sourceName?: SourceName }) {
+export function SearchSources({ trigger, scope, local, current, sourceName }: {
+  trigger: RefObject<HTMLButtonElement | null>; scope: ReturnType<typeof useSearchScope>;
+  local: boolean; current?: string; sourceName?: SourceName;
+}) {
   const t = useMessages(), [editing, edit] = useState(false), [draft, setDraft] = useState<SearchGroup>();
-  const [open, show] = useState(false), trigger = useRef<HTMLButtonElement>(null);
+  const [open, show] = useState(false);
   const choices = searchChoices(scope, local ? t('catalog:localFiles') : undefined).map(choice => {
     const slot = scope.searchable.find(candidate => candidate.slotId === choice.value);
     return { ...choice, badge: slot && scope.searchable.length > 1 ? sourceName?.(slot, 'badge') : undefined };

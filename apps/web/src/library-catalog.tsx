@@ -136,6 +136,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const [excluded, exclude] = useState<readonly SourceSearchGroup[]>(defaultSearchExclusions);
   const [filters, filter] = useState<Filters>({});
   const filterButton = useRef<HTMLButtonElement>(null);
+  const sourceButton = useRef<HTMLButtonElement>(null);
   const applied = catalogFilters(filters, t);
   const { shape: layout, size, change } = useCatalogLayout(tab, first?.defaultViewShape);
   const [letter, jump] = useState<string>();
@@ -173,6 +174,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     rememberTypes({ sourcesKey, groups });
   }, [search, refreshing, sourcesKey, groups, known]);
   const included = groups.filter(group => !excluded.includes(group));
+  const narrowed = groups.some(group => excluded.includes(group) && !defaultSearchExclusions.includes(group));
   const activeGroup = term && included.length === 1 && groups.length > 1 ? included[0] : undefined;
   const excludeGroups = search && term && !activeGroup ? excluded : undefined;
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
@@ -220,9 +222,9 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       '.media-link-result:enabled, .local-search-results button:enabled, .catalog-grid .card-link:enabled'),
     loading || refreshing || draft.trim() !== term);
   const compact = dimensions.width < breakpoints.medium;
-  const firstKind = pages.entries[0]?.card.kind;
-  const mixedResults = search && !activeGroup && pages.entries.some(entry => resultShape(entry.card.kind) !== resultShape(firstKind));
-  const shape = search ? resultShape(activeGroup ?? firstKind) : layout;
+  const resultShapes = search && !activeGroup ? pages.entries.map(entry => resultShape(entry.card.kind)) : [];
+  const mixedResults = resultShapes.some(value => value !== resultShapes[0]);
+  const shape = search ? resultShapes[0] ?? resultShape(activeGroup) : layout;
   // Keep the index mounted while its own request replaces the current page.
   const [lastIndex, rememberIndex] = useState<{ tab: typeof tab; mode: 'filter' | 'jump' }>();
   const mode = (pages.single?.total ?? 0) > 30 || letter ? pages.single?.alphabet : undefined;
@@ -236,8 +238,13 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     dimensions.height > alphabet.length * 24 + 120 && popup !== 'alphabet';
   const geometry = mediaGrid(dimensions.width, shape === 'list' ? 'landscape' : shape,
     { pinned, adjust: size });
-  const columns = mixedResults ? Math.max(2, mediaGrid(dimensions.width, 'landscape', { pinned }).columns + (dimensions.width >= 600 ? 1 : 0)) :
+  const columns = mixedResults && resultShapes.includes('landscape')
+    ? Math.max(2, mediaGrid(dimensions.width, 'landscape', { pinned }).columns + (dimensions.width >= 600 ? 1 : 0)) :
     shape === 'list' ? 1 : geometry.columns;
+  // Keep relevance order. A widescreen result should only affect artwork
+  // on its own row, never turn an entire page of portraits into thumbnails.
+  const rowShapes = mixedResults ? Array.from({ length: Math.ceil(resultShapes.length / columns) },
+    (_, row) => new Set(resultShapes.slice(row * columns, (row + 1) * columns))) : [];
   const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const) : route.title ?? first?.name;
   const history = libraryAccounts.filter(account => account.model.search?.empty === 'recent');
   const hasHistory = history.some(({ slot }) => pages.entries.some(entry => entry.slot.slotId === slot.slotId));
@@ -318,7 +325,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   }
   function resetFilters() {
     (filterButton.current ?? indexButton.current)?.focus({ preventScroll: true });
-    filter({}); jump(undefined);
+    if (search) exclude(defaultSearchExclusions);
+    else { filter({}); jump(undefined); }
   }
   const summary = !search && <div className="catalog-summary">
     {count && <span title={count}>{count}</span>}
@@ -346,7 +354,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           onCompositionEnd={event => { composing.current = false; update(event.currentTarget.value); }}
           onChange={update} />
       </form>}
-      {search && !link && groups.length > 0 && <SearchTypeFilter groups={groups} excluded={excluded} onChange={exclude} />}
+      {search && !link && groups.length > 0 && <SearchTypeFilter trigger={filterButton} groups={groups} excluded={excluded} onChange={exclude} />}
     </div>
     {!!pages.parents.length && visitFolder && <CatalogTabs label={t('catalog:folderPath')} className="folder-path" selected={title}>
       {pages.parents.map((parent, i) => <Fragment key={i}>
@@ -356,7 +364,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       <bdi aria-current="page" title={title}>{title}</bdi>
     </CatalogTabs>}
     {search ? <>
-      <SearchSources scope={scope} local={hasLocal} sourceName={home.sourceName} current={home.scope.merged ? undefined : home.scope.activeSlotId} />
+      <SearchSources trigger={sourceButton} scope={scope} local={hasLocal} sourceName={home.sourceName} current={home.scope.merged ? undefined : home.scope.activeSlotId} />
       {direct.map(({ site, id, input }) => <button type="button" className="media-link-result" key={site.id}
         disabled={actions.busy || draft.trim() !== term || !shell.onOpenWorkspace}
         onClick={() => shell.onOpenWorkspace?.(site.id, input)}>
@@ -427,10 +435,16 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       '--columns': columns, '--user-cards-size-adjust': size,
     } as CSSProperties}>
       {/* content-visibility remembers even offscreen heights across layout changes. */}
-      {pages.entries.map((entry, i) => <div data-card={cardKey(entry)} key={`${shape}:${size}:${cardKey(entry)}`}
-        ref={i === 0 ? measureCatalogRow : undefined}>
-        <CardButton actions={cardActions} entry={entry} shape={mixedResults ? resultShape(entry.card.kind) : shape}
-          search={search} mixedResults={mixedResults} /></div>)}
+      {pages.entries.map((entry, i) => {
+        const cardShape = resultShapes[i] ?? shape;
+        const row = rowShapes[Math.floor(i / columns)];
+        const sharedFrame = row && row.size > 1 && row.has('landscape');
+        return <div data-card={cardKey(entry)} key={`${cardShape}:${size}:${cardKey(entry)}`}
+          data-center-art={cardShape === 'square' && row?.has('poster') && !sharedFrame || undefined}
+          ref={i === 0 ? measureCatalogRow : undefined}>
+          <CardButton actions={cardActions} entry={entry} shape={cardShape} search={search} mixedResults={sharedFrame} />
+        </div>;
+      })}
       {loading && Array.from({ length: pages.entries.length ? 1 : shape === 'list' ? 8 : columns * 2 }, (_, i) =>
         <SkeletonCard key={'loading-' + i} shape={shape} tab={tab} />)}
     </div>}
@@ -439,8 +453,15 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       search && scope.selected.length && (groups.length || local) ? <EmptyState icon="search"
         title={t(term ? 'home:noResults' : 'catalog:searchPrompt')}
         hint={term ? t(term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint)
-          ? 'catalog:shortTerm' : 'catalog:searchHint') : undefined} />
-      : search ? <EmptyState icon="layers" title={t(!scope.selected.length ? 'catalog:selectSources' : 'catalog:noSource')} />
+          ? 'catalog:shortTerm' : 'catalog:searchHint') : undefined}>
+        {term && narrowed && <button className="secondary" onClick={resetFilters}>{t('catalog:reset')}</button>}
+      </EmptyState>
+      : search ? <EmptyState icon="layers" title={t(!scope.selected.length && scope.groups.length ? 'catalog:selectSources' : 'catalog:noSource')}>
+        {!scope.selected.length && !!scope.groups.length && <button className="secondary" onClick={() => {
+          sourceButton.current?.focus({ preventScroll: true });
+          scope.selectAll();
+        }}>{t('catalog:selectAll')}</button>}
+      </EmptyState>
       : <CatalogEmptyState tab={tab} filtered={filtered} canEdit={views.some(({ slot }) =>
           tab === 'playlists' ? actions.lists?.available(slot.slotId) : tab === 'favorites' && isPersonalMediaSlot(slot))}>
         {filtered && <button className="secondary" onClick={resetFilters}>{t('catalog:reset')}</button>}

@@ -2457,7 +2457,7 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
-test('narrow episode cards preserve titles, actions and mixed search filters across sizes', async t => {
+async function openSearchCatalog(t) {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
   const film = { Id: '7'.repeat(32), Type: 'Movie', Name: 'Harbor', RunTimeTicks: 900000000 };
@@ -2486,6 +2486,13 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
     if (path === '/Users/' + user + '/Items/' + film.Id) return json(film);
     if (path === '/Items/' + film.Id + '/PlaybackInfo') return json({ MediaSources: [] });
     if (url.searchParams.get('SearchTerm') === film.Name) return json({ Items: [film], TotalRecordCount: 1 });
+    if (url.searchParams.get('SearchTerm') === 'Avery') {
+      const items = [film, { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' },
+        { Id: '9'.repeat(32), Name: 'Avery Moss', Type: 'Person', ProductionYear: 1985 },
+        { Id: 'a'.repeat(32), Name: 'Avery May', Type: 'Person' }]
+        .filter(row => !url.searchParams.has('IncludeItemTypes') || row.Type === url.searchParams.get('IncludeItemTypes'));
+      return json({ Items: items, TotalRecordCount: items.length });
+    }
     if (url.searchParams.has('SearchTerm')) {
       const include = url.searchParams.get('IncludeItemTypes');
       searches.push([include, url.searchParams.get('ExcludeItemTypes')]);
@@ -2518,6 +2525,44 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await page.getByLabel('Server URL').fill(api);
   await page.getByLabel('Username').fill('Ava');
   await button('Sign in').click();
+  return { page, button, mutations, searches, film, user, episode, delayViews() {
+    holdViews = Promise.withResolvers();
+    return holdViews;
+  } };
+}
+
+test('search keeps profile tiles aligned and offers a way out of empty filters', async t => {
+  const { page, button } = await openSearchCatalog(t);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const input = page.getByRole('searchbox');
+  await input.fill('Avery');
+  await input.press('Enter');
+  const results = page.locator('.catalog-grid:visible');
+  const portraits = results.locator('[data-kind=person][data-tile] .card-art');
+  await portraits.nth(2).waitFor();
+  assert.equal(await results.locator('.card-backdrop').count(), 0);
+  const positions = await portraits.evaluateAll(tiles => tiles.map(tile => tile.getBoundingClientRect().top));
+  assert.equal(positions[1], positions[2]);
+  const types = page.getByRole('button', { name: /^Media type / });
+  await types.click();
+  await button('Clear all').click();
+  await page.getByRole('checkbox', { name: 'TV shows', exact: true }).click();
+  await button('Apply').click();
+  await types.getByText('TV shows').waitFor();
+  await button('Clear filters').click();
+  await portraits.first().waitFor();
+  assert.ok(await types.evaluate(node => node.matches(':focus')));
+  await button('All libraries').click();
+  await button('Local media').click();
+  await page.locator('.mm-empty-state').getByRole('button', { name: 'Select all' }).click();
+  await portraits.first().waitFor();
+  assert.ok(await page.locator('.scope-adjust').evaluate(node => node.matches(':focus')));
+  assert.equal(await input.inputValue(), 'Avery');
+});
+
+test('narrow episode cards preserve titles, actions and mixed search filters across sizes', async t => {
+  const { page, button, mutations, searches, film, user, episode, delayViews } = await openSearchCatalog(t);
   await button('Drama').click();
   const tabs = page.locator('.catalog-view .catalog-tabs');
   await tabs.getByRole('button', { name: 'TV shows', exact: true }).waitFor();
@@ -2767,7 +2812,7 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await result.press('Enter');
   await button('Start playback').click();
   await page.locator('.mm-player-error-card .primary').waitFor();
-  holdViews = Promise.withResolvers();
+  const holdViews = delayViews();
   await videoBack(page).click();
   await page.locator('.detail-start .start:enabled').waitFor();
   await page.keyboard.press('Escape');
