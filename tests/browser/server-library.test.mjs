@@ -1394,7 +1394,8 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       if (url.searchParams.get('GenreIds') === genreId || url.searchParams.get('Genres') === 'Space & Time') {
         const type = url.searchParams.get('IncludeItemTypes');
         const works = type === 'Series' ? [{ Id: seriesId, Type: type, Name: 'Genre series' }] :
-          Array.from({ length: 7 }, (_, index) => ({ Id: (120 + index).toString().padStart(32, '0'), Type: type, Name: 'Film ' + index }));
+          Array.from({ length: url.searchParams.has('Genres') ? 3 : 7 }, (_, index) =>
+            ({ Id: (120 + index).toString().padStart(32, '0'), Type: type, Name: 'Film ' + index }));
         json(200, { Items: works, TotalRecordCount: works.length });
       } else if (url.searchParams.get('StudioIds') === studioId || url.searchParams.get('Studios') === 'A & B') {
         const works = url.searchParams.get('IncludeItemTypes') === 'Movie' ? [{ Id: filmId, Type: 'Movie', Name: 'Studio film' }] : [];
@@ -1524,15 +1525,17 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     const modal = page.getByRole('dialog', { name, exact: true });
     const category = modal.locator('.credit-all:visible');
     const studio = name === 'Blue Planet' || name === 'A & B';
+    const back = modal.getByRole('button', { name: 'Back' });
     await modal.getByText(studio ? 'Studio film' : 'Genre series').waitFor();
+    await modal.locator('[role=status]:visible').first().waitFor({ state: 'hidden' });
     assert.deepEqual(await category.evaluateAll(buttons => buttons.map(item => item.firstChild.textContent)),
-      studio ? ['Movies'] : ['Movies', 'TV shows']);
-    assert.equal(await modal.locator('.card-link:visible').count(), studio ? 1 : 7);
-    await category.first().click();
-    assert.equal(await modal.locator('.card-link:visible').count(), studio ? 1 : 7);
-    await modal.getByText(studio ? 'Studio film' : 'Film 6').last().waitFor();
+      name === 'Adventure' ? ['Movies'] : []);
+    assert.equal(await modal.locator('.card-link:visible').count(), studio ? 1 : name === 'Adventure' ? 7 : 4);
     if (name === 'Adventure') {
+      await category.click();
+      await modal.getByText('Film 6').waitFor();
       const cards = modal.locator('.credit-grid:not([data-preview]) .card-link');
+      assert.equal(await cards.count(), 7);
       await cards.first().press('End');
       for (const viewport of [{ width: 480, height: 320 }, { width: 375, height: 780 }]) {
         await page.setViewportSize(viewport);
@@ -1545,10 +1548,23 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
         });
       }
       await page.setViewportSize(initialViewport);
+      await back.click();
+      assert.ok(await category.evaluate(node => node === document.activeElement));
+    } else if (!studio) {
+      await page.setViewportSize({ width: 320, height: 568 });
+      await category.waitFor();
+      const preview = modal.locator('.credit-grid[data-preview]').first().locator('.card-link');
+      assert.equal(await preview.count(), 2);
+      const width = (await preview.first().boundingBox()).width;
+      await category.click();
+      const all = modal.locator('.credit-grid:not([data-preview]) .card-link');
+      assert.equal(await all.count(), 3);
+      assert.equal((await all.first().boundingBox()).width, width);
+      await page.setViewportSize(initialViewport);
+      await back.click();
+      await category.waitFor({ state: 'hidden' });
+      assert.ok(await preview.first().evaluate(node => node === document.activeElement));
     }
-    const back = modal.getByRole('button', { name: 'Back' });
-    await back.click();
-    assert.ok(await category.first().evaluate(node => node === document.activeElement));
     await back.click();
     assert.ok(await button.evaluate(node => node === document.activeElement));
   }
@@ -1556,16 +1572,13 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const actor = page.locator('.person-modal');
   await actor.getByText('Voice actor.').waitFor();
   const categories = actor.locator('.credit-all:visible');
-  await categories.nth(1).waitFor();
-  assert.deepEqual(await categories.evaluateAll(buttons => buttons.map(button => button.firstChild.textContent)), ['Movies', 'TV shows']);
+  await categories.waitFor();
+  await actor.getByText('Moonlight').waitFor();
+  assert.deepEqual(await categories.evaluateAll(buttons => buttons.map(button => button.firstChild.textContent)), ['TV shows']);
   const actorBack = actor.getByRole('button', { name: 'Back', exact: true });
   assert.equal(await actor.getByRole('button', { name: 'Close' }).count(), 0);
   assert.equal(await actor.locator('.credit-grid[data-preview] .card-link:visible').count(), 7);
-  assert.ok(await actor.getByText('Moonlight').isVisible());
-  await categories.first().click();
-  await actor.locator('.credit-grid:not([data-preview])').getByText('Moonlight').waitFor();
-  await actorBack.click();
-  await categories.nth(1).click();
+  await categories.click();
   assert.equal(await actor.locator('.credit-grid:not([data-preview]) .card-link').count(), 7);
   const credit = actor.getByRole('button', { name: /Starlight/ });
   await credit.click();
@@ -1594,13 +1607,14 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   assert.ok(await actor.getByText('Moonlight').isVisible());
   await actorBack.click();
   await actor.waitFor({ state: 'detached' });
-  for (const [kinds, labels] of [[['Series'], ['TV shows']], [['Movie'], ['Movies']], [[], []]]) {
+  for (const [kinds, labels] of [[['Series'], ['TV shows']], [['Movie'], []], [[], []]]) {
     creditKinds = kinds;
     await page.locator('.cast button').filter({ hasText: 'Taylor' }).click();
     await actor.getByText('Voice actor.').waitFor();
     await actor.locator('[role=status]').waitFor({ state: 'hidden' });
     assert.deepEqual(await categories.evaluateAll(buttons => buttons.map(button => button.firstChild.textContent)), labels);
     if (!kinds.length) assert.equal(await actor.locator('.filmography').count(), 0);
+    else assert.ok(await actor.getByText(kinds[0] === 'Movie' ? 'Moonlight' : 'Starlight', { exact: true }).isVisible());
     await actorBack.click();
   }
   // The cast list above can scroll the show. Compare the same scroll position on all three levels.
@@ -2934,7 +2948,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   await genre.click();
   await person.getByText(series.name).waitFor();
   await person.getByRole('alert').waitFor();
-  assert.equal(await person.locator('.credit-all').count(), 1);
+  assert.equal(await person.locator('.credit-all').count(), 0);
   await person.getByRole('button', { name: 'Retry' }).click();
   const firstWork = person.locator('.card-link').filter({ hasText: 'Expedition 0' });
   await firstWork.waitFor();
@@ -2971,7 +2985,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   const studio = sheet.getByRole('button', { name: 'Ocean Film' });
   await studio.click();
   await person.getByText(film.title).waitFor();
-  assert.equal(await person.locator('.credit-all').count(), 1);
+  assert.equal(await person.locator('.credit-all').count(), 0);
   await page.keyboard.press('Escape');
   assert.ok(await studio.evaluate(node => node === document.activeElement));
   assert.deepEqual(termReads.sort(), [

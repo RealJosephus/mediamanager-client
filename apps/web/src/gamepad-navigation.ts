@@ -32,7 +32,7 @@ function scope() {
     document.getElementById('root') ?? document.body;
 }
 
-function focus(node: HTMLElement) {
+export function focusAndReveal(node: HTMLElement) {
   node.focus({ preventScroll: true });
   if (document.activeElement === node) node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -52,7 +52,7 @@ function move(root: HTMLElement, from: HTMLElement, direction: Direction, select
   // The fixed bottom bar can be closer than the next shelf on narrow screens.
   const next = directionalTarget(origin, items, direction, parent ? item =>
     item.node.closest(grid) === parent || !!acrossRows && item.node.matches('.home-row .card-link') : undefined);
-  if (next) focus(next.node);
+  if (next) focusAndReveal(next.node);
 }
 
 const arrows: Record<string, Direction> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
@@ -70,7 +70,7 @@ export function moveInGrid(event: ReactKeyboardEvent<HTMLElement>) {
     event.preventDefault();
     const items = [...root.querySelectorAll<HTMLElement>(gridEntries)];
     const next = event.key === 'Home' ? items.find(enabled) : items.findLast(enabled);
-    if (next) focus(next);
+    if (next) focusAndReveal(next);
   }
 }
 
@@ -101,12 +101,12 @@ function handle(action: PadAction) {
   const bar = current?.closest('.controls');
   if (bar && current?.closest('.transport-row') && action === 'up') {
     const seek = bar.querySelector<HTMLElement>('.timeline-scrubber input');
-    if (seek && enabled(seek)) { focus(seek); return; }
+    if (seek && enabled(seek)) { focusAndReveal(seek); return; }
   }
   if (bar && current?.matches('.timeline-scrubber input') && (action === 'down' || action === 'up')) {
     const next = action === 'down' ? bar.querySelector<HTMLElement>('.transport-play')
       : bar.closest('.stage, .native-stage')?.querySelector<HTMLElement>('[data-panel=settings]');
-    if (next && enabled(next)) { focus(next); return; }
+    if (next && enabled(next)) { focusAndReveal(next); return; }
   }
   const stage = [...root.querySelectorAll<HTMLElement>('.stage, .native-stage')].find(node =>
     visible(node) && node.querySelector('.transport-play') && !node.hasAttribute('data-controls-locked'));
@@ -114,7 +114,7 @@ function handle(action: PadAction) {
     stage.dispatchEvent(new Event('gamepad-wake'));
     requestAnimationFrame(() => {
       const play = stage.querySelector<HTMLElement>('.transport-play');
-      if (play && enabled(play) && scope().contains(play)) focus(play);
+      if (play && enabled(play) && scope().contains(play)) focusAndReveal(play);
     });
     return;
   }
@@ -122,7 +122,7 @@ function handle(action: PadAction) {
   if (!current) {
     const entry = stage?.querySelector<HTMLElement>('.transport-play') ??
       [...root.querySelectorAll<HTMLElement>(controls)].find(enabled);
-    if (entry) focus(entry);
+    if (entry) focusAndReveal(entry);
     return;
   }
   if (action === 'accept' || action === 'menu') {
@@ -130,7 +130,7 @@ function handle(action: PadAction) {
     if (button && enabled(button)) {
       button.click();
       requestAnimationFrame(() => {
-        if (document.activeElement === document.body && enabled(current) && scope().contains(current)) focus(current);
+        if (document.activeElement === document.body && enabled(current) && scope().contains(current)) focusAndReveal(current);
       });
     }
   } else if (current instanceof HTMLInputElement && current.type === 'range' && (action === 'left' || action === 'right')) {

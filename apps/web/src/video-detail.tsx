@@ -13,7 +13,7 @@ import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, Sourc
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail, revealRailItem } from './catalog-rail';
 import { BrowseCard, useCatalogPending } from './catalog-card';
-import { moveInGrid } from './gamepad-navigation';
+import { focusAndReveal, moveInGrid } from './gamepad-navigation';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { AnchoredPopover, ChoiceMenu, observeScrollEdges } from './selection-controls';
 import { CardFlag, CardProgress, watchedPercent } from './card-flag';
@@ -754,8 +754,7 @@ function CreditMore({ page, preview }: { page: CreditPage; preview?: boolean }) 
     const target = row?.previousElementSibling?.querySelectorAll<HTMLButtonElement>('.card-link, .episode-link')[next.current]
       ?? row?.querySelector('button') ?? row?.closest('dialog')?.querySelector<HTMLButtonElement>('.library-page-head .navigate');
     if (target && target.getClientRects().length && (document.activeElement === document.body || row?.contains(document.activeElement))) {
-      target.scrollIntoView({ block: 'nearest' });
-      target.focus({ preventScroll: true });
+      focusAndReveal(target);
     }
     next.current = undefined;
   }, [page.entries.length, page.busy]);
@@ -777,16 +776,44 @@ function CreditGroup({ page, kind, choose, viewAll }: {
   const t = useMessages(), { formatLocale } = useDeviceFormats();
   const series = kind === 'series';
   const works = page.entries.filter(entry => entry.kind === kind);
-  if (!works.length && !page.failed && !page.more && !page.busy) return null;
-  const count = page.more || page.busy ? page.total : works.length;
+  const grid = useRef<HTMLUListElement>(null);
+  const [columns, setColumns] = useState<number>();
+  const preview = !!viewAll;
+  const total = works.length;
+  useLayoutEffect(() => {
+    const node = grid.current;
+    if (!node || !preview || !total) return;
+    const measure = () => {
+      if (!node.clientWidth) return;
+      // The resolved auto-fill tracks include empty columns. Show exactly one row.
+      const size = getComputedStyle(node).gridTemplateColumns.split(' ').length;
+      const active = document.activeElement;
+      if (active instanceof HTMLButtonElement && node.parentElement?.contains(active)) {
+        const cards = [...node.querySelectorAll<HTMLButtonElement>('.card-link')];
+        if (node.previousElementSibling?.contains(active) && size >= total && !page.more && cards[0]) {
+          focusAndReveal(cards[0]);
+        } else if (cards.indexOf(active) >= size) {
+          focusAndReveal(cards[size - 1]!);
+        }
+      }
+      setColumns(size);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, [preview, total, page.more]);
+  if (!total && !page.failed && !page.more && !page.busy) return null;
+  const expandable = total > 0 && (page.more || (columns !== undefined && total > columns));
+  const count = page.more || page.busy ? page.total : total;
   const label = <>{t(series ? 'library:shows' : 'library:movies')}
     {count != null && count > 0 && !page.failed && <small>{formatNumber(count, formatLocale)}</small>}</>;
   return <section className="credit-group">
-    <h3>{viewAll && works.length ? <button className="credit-all" type="button" data-detail-entry={kind} onClick={event => viewAll(kind, event.currentTarget)}>
+    <h3>{viewAll && expandable ? <button className="credit-all" type="button" data-detail-entry={kind} onClick={event => viewAll(kind, event.currentTarget)}>
       {label}<span>{t('library:viewAllCredits')}<Icon name="chevron-right" size={16} /></span>
     </button> : label}</h3>
-    <ul className="credit-grid" onKeyDown={moveInGrid} data-preview={!!viewAll || undefined}>
-      {(viewAll ? works.slice(0, 6) : works).map(entry => {
+    <ul className="credit-grid" onKeyDown={moveInGrid} data-preview={preview || undefined} ref={grid}>
+      {(preview ? works.slice(0, columns) : works).map(entry => {
         const years = entry.year && entry.endYear && entry.endYear > entry.year ? entry.year + '–' + entry.endYear : entry.year;
         return <li key={entry.id} data-detail-entry={kind + ':' + entry.id}>
           <BrowseCard title={entry.title} lang={entry.titleLanguage} subtitle={years} poster={entry.posterUrl ?? entry.thumbUrl}
@@ -794,7 +821,7 @@ function CreditGroup({ page, kind, choose, viewAll }: {
         </li>;
       })}
     </ul>
-    <CreditMore page={page} preview={!!viewAll} />
+    <CreditMore page={page} preview={preview} />
   </section>;
 }
 
