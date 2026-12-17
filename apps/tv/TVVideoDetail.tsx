@@ -190,7 +190,7 @@ export function WorkPanel({ hub, slotId, item, visit, open, close, busy, error }
   hub: Hub; slotId: string; item: VideoItem | { id: string }; visit: TVWork; open: Open; close(): void; busy: boolean; error: string;
 }) {
   const t = useMessages();
-  const { movies, series, name, loading, empty, biography, snapshot } = useCredits(hub, slotId, item.id, visit);
+  const { movies, series, name, loading, empty, profileOnly, biography, snapshot } = useCredits(hub, slotId, item.id, visit);
   function choose(entry: SourceMediaCard) {
     if (busy) return;
     if (item.id === entry.id && (!('discovery' in item) || item.discovery === entry.kind)) { close(); return; }
@@ -206,7 +206,7 @@ export function WorkPanel({ hub, slotId, item, visit, open, close, busy, error }
         {!!movies.person?.overview && <Synopsis text={movies.person.overview} expansion={biography} />}
       </View>
     </View>}
-    {loading || empty ? <Text className="text-secondary text-lg" accessibilityLiveRegion="polite">
+    {profileOnly ? null : loading || empty ? <Text className="text-secondary text-lg" accessibilityLiveRegion="polite">
       {t(loading ? 'library:loading' : 'home:noResults')}</Text> : <>
       <ExtraRow title={t('library:movies')} page={movies} poster target={visit.target} open={choose} />
       <ExtraRow title={t('library:shows')} page={series} poster target={visit.target} open={choose} />

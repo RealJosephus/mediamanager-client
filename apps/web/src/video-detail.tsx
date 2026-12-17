@@ -824,7 +824,7 @@ export function WorksDialog({ source, slotId, itemId, visit, open, discovery, na
   }
   function close() { reset(); navigation.select(); }
   const t = useMessages(), [show, setShow] = useState(visit.show);
-  const { id, name, movies, series, loading, empty, biography, snapshot } = useCredits(source.video, slotId, itemId, visit);
+  const { id, name, movies, series, loading, empty, profileOnly, biography, snapshot } = useCredits(source.video, slotId, itemId, visit);
   const selectedSeries = useMemo(() => show && { seriesId: show.id }, [show]);
   const episodes = useExtra(source.video, slotId, id, 'filmography', !!show, selectedSeries, visit.episodes);
   const [category, setCategory] = useState(visit.category);
@@ -882,12 +882,12 @@ export function WorksDialog({ source, slotId, itemId, visit, open, discovery, na
       cover: person && <span className="person-art"><Artwork variant="avatar" url={person.imageUrl} fallback={<Icon name="user" size={32} />} /></span> }}>
     <div hidden={!!show || !!category}>
       {movies.person && <PersonProfile person={movies.person} biography={biography} />}
-      <div className="filmography">
+      {!profileOnly && <div className="filmography">
         {loading ? <p role="status">{t('library:loading')}</p> : empty ? <p>{t('home:noResults')}</p> : <>
           <CreditGroup kind="movie" page={movies} choose={choose} viewAll={viewAll} />
           <CreditGroup kind="series" page={series} choose={choose} viewAll={viewAll} />
         </>}
-      </div>
+      </div>}
     </div>
     {category && <div className="filmography" hidden={!!show}>
       <CreditGroup kind={category} page={category === 'movie' ? movies : series} choose={choose} />

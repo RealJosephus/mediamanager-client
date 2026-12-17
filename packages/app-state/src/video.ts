@@ -421,8 +421,9 @@ export function useCredits(client: VideoClient, slotId: string, itemId: string, 
   const series = useWorks(client, slotId, id, 'series', visit.term, visit.series);
   const loading = [movies, series].every(page => page.busy && !page.entries.length);
   const empty = [movies, series].every(page => !page.busy && !page.entries.length && !page.failed && !page.more);
+  const profileOnly = empty && !!visit.person && !!movies.person?.overview;
   const snapshot = { ...visit, biographyExpanded: biography[0], movies: movies.snapshot, series: series.snapshot };
-  return { id, movies, series, loading, empty, name: (visit.person ?? visit.term).name, biography, snapshot };
+  return { id, movies, series, loading, empty, profileOnly, name: (visit.person ?? visit.term).name, biography, snapshot };
 }
 
 export function useExtra(client: VideoClient, slotId: string | undefined, id: string | undefined, kind: SourceVideoExtra,
