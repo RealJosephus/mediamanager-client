@@ -191,14 +191,16 @@ test('Jellyfin never escalates a user-locked original or retries an unrecognized
 
 test('Jellyfin keeps indexed M4A choices when the server delivers all audio', async () => {
   const row = { Type: 'Audio', IsExternal: true, Codec: 'aac', Title: 'Audio Media Handler' };
-  const { client, calls } = await fixture([{ ...remux, ...hls, SupportsDirectStream: false, Path: '/library/Film.mkv',
+  const source = { ...remux, ...hls, SupportsDirectStream: false, Path: '/library/Film.mkv',
     DefaultAudioStreamIndex: 33, MediaStreams: [file.MediaStreams[0],
       { ...row, Index: 32, Path: '/library/Film.de.m4a', Language: 'deu' },
       { ...row, Index: 33, Path: '/library/Film.en.m4a', Language: 'eng' },
       { ...row, Index: 34, Path: '/library/Other.fr.m4a' },
-      { ...row, Index: 35, Path: '/library/Film.ja.m4a', IsEncrypted: true },
+      { ...row, Index: 35, Path: '/library/Film.ja.m4a' },
+      { ...row, Index: 35, Path: '/library/Film.fr.m4a' },
       { ...row, Index: 36, Path: '/elsewhere/Film.it.m4a' },
-    ] }]);
+    ] };
+  const { client, calls } = await fixture([source]);
   const result = await client.prepare(movie, 0, playbackTypes, true, { audioStreamIndex: 32 });
   assert.equal(calls.find(call => call.url.pathname.endsWith('/PlaybackInfo'))?.body.AudioStreamIndex, 32);
   assert.equal(result.audioIndex, 32);
@@ -207,6 +209,11 @@ test('Jellyfin keeps indexed M4A choices when the server delivers all audio', as
   assert.ok(result.audioTracks.every(track => !track.title));
   assert.equal(result.serverAudioSelection, true);
   assert.equal('externalAudio' in result, false);
+  const encrypted = await fixture([{ ...source, MediaStreams: [...source.MediaStreams,
+    { ...row, Index: 37, Path: '/library/Film.es.m4a', IsEncrypted: true }] }]);
+  const protectedStream = await encrypted.client.prepare(movie, 0, playbackTypes, true);
+  assert.equal(protectedStream.protectedContent, true);
+  assert.deepEqual(protectedStream.audioTracks, []);
 });
 
 test('Jellyfin uses a supported copy container and the server-selected audio on an unpinned direct stream', async () => {
