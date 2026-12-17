@@ -3,7 +3,7 @@ import type { LibraryBook } from '@mediamanager/app-state/library';
 import { Uint8ArrayWriter } from '@zip.js/zip.js';
 import { requireNativeModule } from 'expo';
 import { Directory, File } from 'expo-file-system';
-import { comicFiles } from './comic-files';
+import { readerSources } from './reader-sources';
 import { comicPageType, comparePageNames, fetchBook, maxPageBytes, openBookZip } from '../../web/src/book-reader-io';
 import { epubRuns, epubPublication, resumeSection, sectionPage, type EpubRun, type PublicationChapter, type SpineItem } from './epub';
 import { epubPagePosition, type Location, type ReaderEvent, type ReaderDisplay, type ReaderGo } from './session';
@@ -54,7 +54,8 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
   let zip: Zip | undefined, spine: SpineItem[] = [], chapter = -1;
   let comic: { name: string; file?: string }[] = [], count = 0, page = 0, sequence = 0;
   let chapterAssets: File[] = [];
-  const originals = comicFiles(index => extract(comic[index]!.name), file => { if (file.exists) file.delete(); });
+  const originals = readerSources(index => extract(comic[index]!.name), file => { if (file.exists) file.delete(); });
+  const chapterText = readerSources(index => readText(spine[index]!.path));
   let options = initialDisplay, publication: ReadingDirection | undefined;
   let publicationLanguage: string | undefined;
   let chapters: PublicationChapter[] = [], toc: Chapter[] = [];
@@ -86,12 +87,16 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
     const encoding = bytes[0] === 255 && bytes[1] === 254 ? 'utf-16le' : bytes[0] === 254 && bytes[1] === 255 ? 'utf-16be' : 'utf-8';
     return new TextDecoder(encoding).decode(bytes);
   }
+  function imageChapter(item: SpineItem) {
+    return item.type.startsWith('image/') && item.type !== 'image/svg+xml';
+  }
   async function loadChapter(index: number) {
+    if (chapter !== index) report({ stage: 'unpacking' });
     chapterAssets.forEach(file => { if (file.exists) file.delete(); });
     chapterAssets = [];
     const item = spine[index]!;
-    const runs: EpubRun[] = item.type.startsWith('image/') && item.type !== 'image/svg+xml'
-      ? [{ image: item.path }] : epubRuns(item.path, await readText(item.path), item.type, publicationLanguage ?? options.cjk);
+    const runs: EpubRun[] = imageChapter(item)
+      ? [{ image: item.path }] : epubRuns(item.path, await chapterText.read(index), item.type, publicationLanguage ?? options.cjk);
     const names = new Map<string, string>();
     let bytes = 0;
     for (const run of runs) {
@@ -106,6 +111,7 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
       run.image = names.get(path);
     }
     signal.throwIfAborted();
+    report({ stage: 'rendering' });
     count = await doc.paginate(JSON.stringify(runs));
     chapter = index;
   }
@@ -138,9 +144,13 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
       next: chapter + 1 < spine.length || spread.next !== undefined,
     };
     display({ frames, location, direction, paired: chapter < 0 ? paired : options.paired });
-    if (book.format === 'cbz' && neighbor !== undefined && comic[neighbor]) {
-      // A speculative failure does not invalidate the visible page.
-      void originals.read(neighbor).catch(() => undefined);
+    if (book.format === 'cbz' && neighbor !== undefined && comic[neighbor]) void originals.prefetch(neighbor);
+    if (chapter >= 0) {
+      // At a chapter boundary, prepare the next text without changing the
+      // current pagination, image files, or acknowledged reading position.
+      const adjacent = chapter + step, item = spine[adjacent];
+      chapterText.retain([chapter], item ? adjacent : chapter - step);
+      if (neighbor === undefined && item && !imageChapter(item)) void chapterText.prefetch(adjacent);
     }
   }
   const resume = () => show(Math.max(0, Math.min(count - 1, Math.floor(book.position ?? 0))));
@@ -249,7 +259,7 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
     },
     async close() {
       controller.abort(); doc.cancel();
-      try { await running; await originals.close(); await zip?.close(); }
+      try { await running; await Promise.all([originals.close(), chapterText.close()]); await zip?.close(); }
       finally { doc.release(); }
     },
   };

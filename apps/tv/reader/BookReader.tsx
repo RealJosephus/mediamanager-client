@@ -33,6 +33,15 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
   const [password, setPassword] = useState(''), [prompt, setPrompt] = useState<'first' | 'wrong'>();
   const [attempt, setAttempt] = useState(0), [busy, setBusy] = useState(true);
   const [phase, setPhase] = useState<ReadingPhase>({ stage: 'loading' });
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    // Offer recovery without interrupting a slow download or moving focus
+    // away from a page that may still finish rendering.
+    setStalled(false);
+    if (!busy) return;
+    const timer = setTimeout(() => setStalled(true), 8000);
+    return () => clearTimeout(timer);
+  }, [busy, attempt, phase.stage, phase.done]);
   const [chapters, setChapters] = useState<Chapter[]>([]), [drawer, setDrawer] = useState(false);
   const [publication, setPublication] = useState<ReadingDirection>(), [override, setOverride] = useState(book.directionOverride);
   const [directionError, setDirectionError] = useState(false);
@@ -120,6 +129,8 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
     surface.current?.unlock(value); setPassword('');
   }
   function retry() {
+    turning.current = false;
+    setPhase({ stage: 'loading' });
     initialDisplay.current = display;
     if (location) setInitial({ ...book, position: 'page' in location ? location.page : location.fraction });
     setFailed(undefined); setBusy(true); setAttempt(value => value + 1);
@@ -145,8 +156,11 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
       <Text accessibilityRole="header" numberOfLines={1} className={light ? 'flex-1 text-black text-2xl font-semibold' : 'flex-1 text-ink text-2xl font-semibold'}>{book.title}</Text>
       <Text accessibilityLiveRegion="polite" style={{ fontVariant: ['tabular-nums'] }} className={light ? 'text-black text-lg' : 'text-secondary text-lg'}>
         {busy ? t(`reader:${phase.stage}`) + percent : status}</Text>
-      {location && !prompt && <Action label={t(progress.finished ? 'library:readerFinished' : 'library:readerMarkFinished')}
-        light={light} press={progress.finish} disabled={progress.finished || locked} />}
+      {busy && stalled
+        ? <Action key="reopen" light={light} label={t('reader:retryOpen')} disabled={progress.exiting}
+            press={() => { retry(); focusPage(); }} />
+        : location && !prompt && <Action key="finish" label={t(progress.finished ? 'library:readerFinished' : 'library:readerMarkFinished')}
+            light={light} press={progress.finish} disabled={progress.finished || locked} />}
     </Animated.View>
     <TVFocusGuideView trapFocusLeft trapFocusRight style={{ flex: 1 }}>
       <Pressable ref={pageButton} focusable={!prompt && !failed} accessible accessibilityRole="button"
@@ -209,8 +223,7 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
       </View>
       <View className="flex-row flex-wrap gap-3 items-center">
         {themeable && <Action label={t('reader:paperChoice', { name: t(paper === 'light' ? 'reader:white' : paper === 'dark' ? 'reader:dark' : 'reader:sepia') })}
-          disabled={!location || !!prompt || !!failed} press={() => {
-            if (locked) return;
+          disabled={!location || !!prompt || !!failed} pending={locked} press={() => {
             const nextPaper = readingThemes[(readingThemes.indexOf(paper) + 1) % readingThemes.length]!;
             theme.update(nextPaper); repaint({ paper: nextPaper });
           }} />}

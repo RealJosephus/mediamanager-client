@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { comicFiles } from '../../../apps/tv/reader/comic-files.ts';
+import { readerSources } from '../../../apps/tv/reader/reader-sources.ts';
 
 test('Apple TV reuses both CBZ originals across layout changes and never waits on an abandoned page', async () => {
   const reads: number[] = [], discarded: number[] = [];
   const slow = Promise.withResolvers<number>();
-  const files = comicFiles(async index => {
+  const files = readerSources(async index => {
     reads.push(index);
     if (index === 2) return slow.promise;
     if (index === 3 && !reads.slice(0, -1).includes(index)) throw Error('offline');
@@ -34,6 +34,29 @@ test('Apple TV reuses both CBZ originals across layout changes and never waits o
   assert.equal(await files.read(3), 3);
   await files.close();
   assert.deepEqual(discarded.sort(), [0, 1, 2, 3]);
+});
+
+test('Apple TV reflows the current chapter and turns into a pending adjacent chapter without duplicate reads', async () => {
+  const reads: number[] = [];
+  const next = Promise.withResolvers<string>();
+  const chapters = readerSources(async index => {
+    reads.push(index);
+    if (index === 2 && reads.filter(value => value === index).length === 1) throw Error('offline');
+    return index === 1 ? next.promise : 'chapter ' + index;
+  });
+  assert.equal(await chapters.read(0), 'chapter 0');
+  chapters.retain([0], 1);
+  const preload = chapters.prefetch(1);
+  assert.equal(await chapters.read(0), 'chapter 0');
+  const turn = chapters.read(1);
+  next.resolve('chapter 1');
+  await preload;
+  assert.equal(await turn, 'chapter 1');
+  chapters.retain([1], 2);
+  await chapters.prefetch(2);
+  assert.equal(await chapters.read(2), 'chapter 2');
+  assert.deepEqual(reads, [0, 1, 2, 2]);
+  await chapters.close();
 });
 
 test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs and rejects non-range responses', async t => {
