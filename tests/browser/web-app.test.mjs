@@ -1748,6 +1748,10 @@ test('keeps native controls reachable with a long title and a track list on a na
   const strip = page.getByRole('group', { name: title, exact: true });
   const heading = page.getByRole('heading', { name: title, exact: true });
   await heading.waitFor();
+  await strip.focus();
+  assert.ok(await strip.evaluate(node => node.matches(':focus') && node.tabIndex === -1));
+  await page.keyboard.press('Tab');
+  assert.ok(await strip.getByRole('button', { name: 'Stop playback' }).evaluate(node => node.matches(':focus')));
   await strip.getByRole('button', { name: 'Open file', exact: true }).waitFor();
   await strip.getByRole('button', { name: 'Playback settings', exact: true }).waitFor();
   assert.equal(await page.locator('[data-player-drawer="open"]').count(), 0);

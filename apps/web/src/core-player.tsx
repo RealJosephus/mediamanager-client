@@ -67,7 +67,9 @@ export function playerHeader({ ref, label, title, subtitle, navigation, artwork,
   navigation?: ReactNode; artwork?: OsdHeaderProps['artwork']; tools?: ReactNode;
 }): OsdHeaderProps {
   return {
-    bar: content => <header className="player-strip native-header" ref={ref} role="group" aria-label={label}>{content}</header>,
+    // Keep the named group focusable for Android WebView when its accessibility
+    // tree is rebuilt. The first Tab stop remains the first actual button.
+    bar: content => <header className="player-strip native-header" ref={ref} role="group" aria-label={label} tabIndex={-1}>{content}</header>,
     navigation, artwork, title, subtitle,
     tools: content => <>{tools}<div className="player-tools">{content}</div></>,
     identity: content => <div className="osd-title">{content}</div>,
