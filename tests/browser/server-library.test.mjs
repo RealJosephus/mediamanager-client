@@ -2494,7 +2494,11 @@ async function openSearchCatalog(t) {
       return json({ Items: items, TotalRecordCount: items.length });
     }
     if (url.searchParams.get('SearchTerm') === studio.Name) return json({ Items: [studio], TotalRecordCount: 1 });
-    if (url.searchParams.get('SearchTerm') === film.Name) return json({ Items: [film], TotalRecordCount: 1 });
+    // The server caps each response, including a refresh of both results.
+    if (url.searchParams.get('SearchTerm') === film.Name) {
+      const first = { Id: 'c'.repeat(32), Name: 'First result', Type: 'Movie' };
+      return json({ Items: [Number(url.searchParams.get('StartIndex')) === 0 ? first : film], TotalRecordCount: 2 });
+    }
     if (url.searchParams.get('SearchTerm') === 'Avery') {
       const items = [film, person,
         { Id: '9'.repeat(32), Name: 'Avery Moss', Type: 'Person', ProductionYear: 1985 },

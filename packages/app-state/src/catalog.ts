@@ -1,7 +1,7 @@
 import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceCardShape, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibrarySort, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
-import { appendCards, artwork, cardKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
+import { appendCards, artwork, cardKey, cardVersionKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
 import type { WorkSelection } from './video.ts';
 import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
 import { orderKey, selectedOrder } from './library-orders.ts';
@@ -260,6 +260,23 @@ interface Target extends AccountHome {
   tab?: SourceLibraryTab;
 }
 
+/** Providers may cap the page size. Replace the visible range together so later cards retain focus. */
+export async function refreshVisiblePages<T>(
+  read: (offset: number, remaining: number) => Promise<{ entries: readonly T[]; next: number | null; total?: number }>,
+  key: (entry: T) => string, rows: number, cancelled: () => boolean,
+) {
+  const entries = new Map<string, T>();
+  let offset = 0;
+  for (;;) {
+    const page = await read(offset, rows - entries.size);
+    for (const entry of page.entries) entries.set(key(entry), entry);
+    if (cancelled() || page.next === null || page.next <= offset || entries.size >= rows) {
+      return { entries: [...entries.values()], next: page.next, total: page.total };
+    }
+    offset = page.next;
+  }
+}
+
 export function acceptPage(cursor: Cursor | undefined, page: SourceCardPage, offset: number, previous: boolean): Cursor {
   const existing = cursor?.entries ?? [];
   const entries = previous ? appendCards(page.entries, { entries: existing, next: null }).entries : appendCards(existing, page).entries;
@@ -325,8 +342,9 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     if (pending.get(id) === model.revision || offset === null || previous && !old?.previous) return;
     const size = revalidate ? Math.max(options.limit, old?.entries.length ?? options.limit)
       : previous ? old!.previous! - offset : options.limit;
+    const cancelled = () => current.current !== active || !live.current || pending.get(id) !== model.revision;
     function put(value: Cursor) {
-      if (current.current !== active || !live.current || pending.get(id) !== model.revision) return;
+      if (cancelled()) return;
       active.set(id, { ...value, revision: model.revision });
       setState({ key, pages: new Map(active) });
     }
@@ -334,8 +352,12 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     pending.set(id, model.revision);
     // An empty page is also a settled result. Keep its actions mounted during a background refresh.
     if (!revalidate || old?.failed && !old.entries.length) put({ ...before, loading: true, failed: undefined });
-    const read = route.type === 'search' ? client.searchCatalog(slotId, model.revision,
-      { group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '', offset, limit: size })
+    const search = (start: number, remaining: number) => client.searchCatalog(slotId, model.revision, {
+      group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '',
+      offset: start, limit: Math.min(800, Math.max(options.limit, remaining)),
+    });
+    const read = route.type === 'search'
+      ? revalidate && before.entries.length ? refreshVisiblePages(search, cardVersionKey, before.entries.length, cancelled) : search(offset, size)
       : client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset, limit: size,
         parentId: route.type === 'library' ? route.parentId : undefined, sort: options.sort, descending: options.descending,
         filters: { ...options.filters, ...route.type === 'library' && route.filters },

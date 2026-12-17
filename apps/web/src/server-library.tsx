@@ -6,7 +6,7 @@ import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sy
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { LibraryPlaylists } from './library-playlists';
 import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
-import { catalogWork } from '@mediamanager/app-state/catalog';
+import { catalogWork, refreshVisiblePages } from '@mediamanager/app-state/catalog';
 import { accessibleMediaSlots, isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { Icon } from './transport';
@@ -76,22 +76,6 @@ async function readSeries(worker: Source, id: string, slot?: string, requested?:
 function detailSteps({ movie, series, seasonId }: { movie?: LibraryMovie; series?: LibrarySeries; seasonId?: string }) {
   if (movie?.type === 'episode' && (series || movie.seriesId)) return 3;
   return 1 + Number(!!seasonId) + Number(!!series && !!movie);
-}
-
-async function refreshVisiblePages<T>(
-  read: (offset: number) => Promise<{ entries: readonly T[]; next: number | null }>,
-  key: (entry: T) => string, rows: number, cancelled: () => boolean,
-) {
-  const entries = new Map<string, T>();
-  let offset = 0;
-  for (;;) {
-    const page = await read(offset);
-    for (const entry of page.entries) entries.set(key(entry), entry);
-    if (cancelled() || page.next === null || page.next <= offset || entries.size >= rows) {
-      return { entries: [...entries.values()], next: page.next };
-    }
-    offset = page.next;
-  }
 }
 
 interface ServerLibraryProps {

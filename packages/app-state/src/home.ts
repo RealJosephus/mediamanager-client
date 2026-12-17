@@ -232,9 +232,13 @@ export function homeSectionTitle(section: SourceHomeSection, t: typeof message) 
   return [t(`home:${section.kind}` as const), section.libraryName].filter(Boolean).join(' · ');
 }
 
+export function cardVersionKey(card: SourceMediaCard) {
+  return JSON.stringify([card.id, card.versionId]);
+}
+
 export function appendCards(existing: readonly SourceMediaCard[], incoming: SourceCardPage) {
   const cards = new Map<string, SourceMediaCard>();
-  for (const card of [...existing, ...incoming.entries]) cards.set(JSON.stringify([card.id, card.versionId]), card);
+  for (const card of [...existing, ...incoming.entries]) cards.set(cardVersionKey(card), card);
   return { ...incoming, entries: [...cards.values()] };
 }
 

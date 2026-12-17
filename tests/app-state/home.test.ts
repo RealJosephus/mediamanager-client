@@ -368,6 +368,25 @@ test('moving default home blocks preserves their effective contents and unidenti
   assert.deepEqual(blocks.map(row => [row.id, row.value]), [['0', 'resume-video'], ['1', 'libraries'], ['2', 'unknown']]);
 });
 
+test('refreshing a visible range follows provider offsets, retains editions and stops when cancelled', async () => {
+  const { refreshVisiblePages } = await import('../../packages/app-state/src/catalog.ts');
+  const { cardVersionKey } = await import('../../packages/app-state/src/home.ts');
+  const calls: number[][] = [];
+  const read = async (offset: number, remaining: number) => {
+    calls.push([offset, remaining]);
+    return { entries: offset ? [card('one'), card('one', 'extended')] : [card('one')],
+      next: offset + 40, total: 130 };
+  };
+  const refreshed = await refreshVisiblePages(read, cardVersionKey, 2, () => false);
+  assert.deepEqual(calls, [[0, 2], [40, 1]]);
+  assert.deepEqual(refreshed.entries.map(item => item.versionId), ['', 'extended']);
+  assert.equal(refreshed.next, 80);
+  assert.equal(refreshed.total, 130);
+  calls.length = 0;
+  await refreshVisiblePages(read, cardVersionKey, 2, () => true);
+  assert.deepEqual(calls, [[0, 2]]);
+});
+
 test('paging uses provider cursors after deduplication, and repeated nonadvancing pages stop auto paging', async () => {
   const { acceptPage } = await import('../../packages/app-state/src/catalog.ts');
   const first = acceptPage(undefined, { entries: [card('one')], next: 40 }, 0, false);
