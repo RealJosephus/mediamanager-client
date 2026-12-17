@@ -1082,13 +1082,33 @@ test('a system fullscreen exit restores the window controls and stops on the fir
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
   const caption = page.locator('.window-caption');
   await caption.waitFor();
+  const back = page.getByRole('button', { name: 'Stop playback' });
+  for (const width of [320, 810]) {
+    await page.setViewportSize({ width, height: 460 });
+    const aligned = await page.locator('.native-stage .player-strip').evaluate(strip => {
+      const root = document.documentElement;
+      const original = root.dataset.windowCaption;
+      try {
+        return ['macos', 'windows'].every(platform => {
+          root.dataset.windowCaption = platform;
+          const system = document.querySelector('.window-caption').getBoundingClientRect();
+          const back = strip.querySelector('[aria-keyshortcuts=MediaStop]').getBoundingClientRect();
+          const tools = strip.querySelector('.player-tools').getBoundingClientRect();
+          const gap = platform === 'macos' ? back.left - system.right : system.left - tools.right;
+          return Math.abs(gap - parseFloat(getComputedStyle(strip).columnGap)) < 1 &&
+            system.y + system.height / 2 === back.y + back.height / 2 && strip.querySelector('h1').clientWidth > 0;
+        });
+      } finally { root.dataset.windowCaption = original; }
+    });
+    assert.ok(aligned, 'Caption controls share the player spacing at ' + width);
+  }
   await page.getByRole('button', { name: 'Enter immersive view' }).click();
   await caption.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => window.fullscreenReads >= 3);
   // AppKit can leave the fullscreen Space without forwarding Escape to the webview.
   await page.evaluate(() => { window.nativeFull = false; });
   await caption.waitFor();
-  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await back.click();
   await page.locator('.native-stage[data-empty]').waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls), ['fullscreen', 'stop']);
 });

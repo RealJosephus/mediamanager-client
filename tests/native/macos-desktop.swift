@@ -150,8 +150,9 @@ let stopped: Window = try wait("stop") {
     if w.title == "MediaManager" { return w }
     // AppKit can restore the frame before the Space transition starts accepting clicks.
     if w.frame.size == restored.frame.size && w.title.contains("(Paused)") && Date().timeIntervalSince(lastStopClick) > 1 {
-        // The three macOS caption controls occupy the leading edge of the player strip.
-        if application.isActive { click(w.frame, x: 3 * 44 + 12 + 22, offset: w.frame.height - 34) }
+        // Window controls and Back share the 48pt title bar. Click the center of Back.
+        let backCenter: CGFloat = (12 + 3 * 20 + 12) + 6 + 22
+        if application.isActive { click(w.frame, x: backCenter, offset: w.frame.height - 24) }
         else { _ = application.activate(options: []) }
         lastStopClick = Date()
     }

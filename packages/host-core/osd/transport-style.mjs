@@ -6,7 +6,7 @@ const scrim = stops => stops.map(({ offset, opacity }) => `rgba(0,0,0,${opacity}
 export const transportStyles = `
 .player-strip.native-header {
   position: relative; z-index: 4; flex: none; display: flex; flex-flow: row nowrap; align-items: center;
-  gap: 6px; justify-content: flex-start; min-width: 0; color: #e5e5ea; container-type: inline-size;
+  --strip-control-gap: 6px; gap: var(--strip-control-gap); justify-content: flex-start; min-width: 0; color: #e5e5ea; container-type: inline-size;
 }
 .player-strip.native-header > button:first-of-type { margin-inline-start: 0; }
 .stage > .player-strip, .stage > .overlay > .player-strip { position: absolute; inset: var(--safe-top, 0px) var(--safe-right, 0px) auto var(--safe-left, 0px);

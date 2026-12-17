@@ -1,5 +1,10 @@
 /* One native title area for the lifetime of the app, including while views load. */
-html[data-window-caption] { --caption-width: 44px; --caption-reserve: calc(3 * var(--caption-width) + 12px); }
+html[data-window-caption] {
+  --caption-inset: 0px;
+  --caption-width: 44px;
+  --caption-size: calc(3 * var(--caption-width) + 2 * var(--caption-inset));
+  --caption-reserve: calc(var(--caption-size) + 12px);
+}
 /* The library scrolls the document. Reserve the same clear title area as
    the browser, whose scroll container already begins below the toolbar. */
 html[data-window-caption] body::-webkit-scrollbar-track:vertical,
@@ -15,11 +20,28 @@ html[data-window-caption]::-webkit-scrollbar-track:vertical { margin-top: var(--
   border: none; border-radius: 0; color: var(--mm-ink-secondary); background: transparent; outline-offset: -3px;
 }
 .window-caption button svg { pointer-events: none; }
-.window-caption button:hover:enabled { color: var(--mm-ink); background: var(--mm-surface-3); }
-.window-caption .caption-close:hover:enabled { color: white; background: #c42b1c; }
+html:not([data-window-caption=macos]) .window-caption button:hover:enabled { color: var(--mm-ink); background: var(--mm-surface-3); }
+html:not([data-window-caption=macos]) .window-caption .caption-close:hover:enabled { color: white; background: #c42b1c; }
 .window-caption button:active:enabled { opacity: .76; }
-html[data-window-caption=macos] .window-caption { left: 0; right: auto; }
+html[data-window-caption=macos] {
+  --caption-inset: 12px;
+  --caption-width: 20px;
+}
+html[data-window-caption=macos] .window-caption { left: 0; right: auto; padding-inline: var(--caption-inset); }
 html[data-window-caption=macos] .window-caption::before { left: auto; right: 0; }
+html[data-window-caption=macos] .window-caption button {
+  height: 24px; min-height: 0; border-radius: 50%; color: #000a; background: transparent;
+}
+html[data-window-caption=macos] .window-caption button::before {
+  content: ''; grid-area: 1 / 1; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 .5px #0002;
+}
+html[data-window-caption=macos] .caption-close::before { background: #ff5f57; }
+html[data-window-caption=macos] .caption-minimize::before { background: #febc2e; }
+html[data-window-caption=macos] .caption-maximize::before { background: #28c840; }
+html[data-window-caption=macos] .window-caption button svg {
+  grid-area: 1 / 1; width: 11px; height: 11px; stroke-width: 3; visibility: hidden;
+}
+html[data-window-caption=macos] .window-caption:is(:hover, :focus-within) button svg { visibility: visible; }
 #root:has(.workspace[data-page-fullscreen]:not([hidden]), .native-stage:is([data-immersive],.inactive), .stage[data-immersive]) .window-caption {
   display: none;
 }
@@ -31,13 +53,34 @@ html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip {
 html[data-window-caption] :is(.mm-topbar,.space-bar,.player-strip) :is(button,input,a,select,[role=button],.mm-brand-capsule) {
   -webkit-app-region: no-drag; app-region: no-drag;
 }
-html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip { padding-right: calc(var(--caption-reserve) + 10px); }
+html[data-window-caption] .native-stage:not([data-immersive], [data-empty]) {
+  padding-top: var(--safe-top);
+}
+html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip {
+  /* The stage already supplies the outer inset on both sides. */
+  --caption-reserve: calc(var(--caption-size) + var(--strip-control-gap) - var(--strip-gap));
+  min-height: var(--mm-bar-top, 48px);
+}
+html[data-window-caption=macos] .native-stage:not([data-immersive]) > .player-strip {
+  padding-left: var(--caption-reserve); padding-right: 0;
+}
 html[data-window-caption=macos] #root :is(.workspace .browser-tab-bar, .workspace:not(:has(.browser-tab-bar)) > .space-bar,
-  .native-library .mm-topbar, .native-stage[data-empty] .mm-topbar, .native-stage:not([data-immersive]) > .player-strip) {
+  .native-library .mm-topbar, .native-stage[data-empty] .mm-topbar) {
   padding-left: var(--caption-reserve); padding-right: var(--shell-inset, 12px);
 }
+@container (width < 260px) {
+  html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip > .osd-title {
+    position: absolute; top: 100%; inset-inline: 0;
+  }
+  html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip > .osd-title + button {
+    margin-inline-start: auto;
+  }
+  html[data-window-caption] .native-stage:not([data-immersive]) > .player-strip > button + .player-tools {
+    margin-inline-start: 0;
+  }
+}
 @media (width < 640px) {
-  html[data-window-caption] { --caption-width: 34px; }
+  html[data-window-caption]:not([data-window-caption=macos]) { --caption-width: 34px; }
   html[data-window-caption] .mm-topbar .mm-pill-btn span { display: none; }
   html[data-window-caption] .mm-topbar .mm-brand-capsule { max-width: calc(100vw - var(--caption-reserve) - 100px); }
   html[data-window-caption] .home-bar:has(.mm-topbar-end > :only-child) .mm-brand-capsule {
