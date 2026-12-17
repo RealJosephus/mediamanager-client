@@ -11,6 +11,7 @@ import { createLibraryDeviceId } from './library';
 export function TVSearchSources({ scope }: { scope: ReturnType<typeof useSearchScope> }) {
   const t = useMessages(), [open, show] = useState(false), [draft, edit] = useState<SearchGroup>();
   const [failed, fail] = useState(false), [busy, saving] = useState(false);
+  const existing = draft && scope.custom.some(group => group.id === draft.id);
   const choices = [...accountChoices(scope.searchable).map(({ value, label }) => ({ id: value, name: label })),
     { id: localSearchId, name: t('home:cache') }];
   const close = () => { if (!busy) { if (draft) edit(undefined); else show(false); } };
@@ -27,10 +28,10 @@ export function TVSearchSources({ scope }: { scope: ReturnType<typeof useSearchS
     </ScrollView>
     {open && <Modal visible onRequestClose={close}><TVFocusGuideView autoFocus className="flex-1 bg-canvas">
       <ScrollView contentContainerStyle={{ gap: 12, padding: 48 }}>
-        {draft ? <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{t('catalog:editGroups')}</Text>
-          : <PanelHeading title={t('catalog:searchScope')} overlay disabled={busy} close={close} />}
+        <PanelHeading title={t(!draft ? 'catalog:searchScope' : existing ? 'catalog:editGroups' : 'catalog:createGroup')}
+          nested={!!draft} overlay disabled={busy} close={close} />
         {draft && <TextInput value={draft.name} onChangeText={name => edit({ ...draft, name })} maxLength={100}
-          placeholder={t('library:groupName')} accessibilityLabel={t('library:groupName')} className="bg-stage text-ink p-4 text-xl" />}
+          placeholder={t('catalog:name')} accessibilityLabel={t('catalog:name')} className="bg-stage text-ink p-4 text-xl" />}
         {choices.map(({ id, name }) => <Action key={id} label={name} overlay multiple disabled={busy}
           checked={(draft?.members ?? scope.selected).includes(id)} press={() => {
             if (!draft) scope.toggleSource(id);
@@ -38,7 +39,7 @@ export function TVSearchSources({ scope }: { scope: ReturnType<typeof useSearchS
           }} />)}
         {draft ? <>
           <Action label={t('home:save')} overlay disabled={busy || !draft.members.length || !draft.name.trim()} press={() => void write(() => scope.save(draft))} />
-          {scope.custom.some(group => group.id === draft.id) && <Action label={t('catalog:removeGroup')} overlay disabled={busy} press={() => void write(() => scope.remove(draft.id))} />}
+          {existing && <Action label={t('catalog:removeGroup')} overlay disabled={busy} press={() => void write(() => scope.remove(draft.id))} />}
         </> : <>
           {!!Object.keys(scope.overrides).length && <Action label={t('catalog:followGroups')} overlay press={scope.resetOverrides} />}
           {scope.custom.map(group => <Action key={group.id} label={group.name} icon="settings" overlay press={() =>

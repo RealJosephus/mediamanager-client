@@ -17,7 +17,7 @@ import { moveInGrid } from './gamepad-navigation';
 import { Icon } from './icon';
 import { Modal, useModal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
-import { IconButton, LibraryHeading } from './library-heading';
+import { IconButton } from './library-heading';
 import { LibrarySearchFields } from './library-search';
 import { EmptyState } from './empty-state';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
@@ -420,8 +420,7 @@ function FilterPanel({ initial, film, group, hdr, close, apply }: { initial: Fil
   const t = useMessages(), [values, change] = useState(initial);
   const submit = useRef<HTMLButtonElement>(null);
   const hasFilters = Object.values(values).some(value => value !== undefined);
-  return <Modal title={t('catalog:filter')} hideTitle className="catalog-filter-modal" onCancel={close} dismissOnBackdrop>
-    <LibraryHeading dialog title={t('catalog:filter')} action={{ run: close }} />
+  return <Modal title={t('catalog:filter')} navigation={{ icon: 'back' }} className="catalog-filter-modal" onCancel={close} dismissOnBackdrop>
     <form className="catalog-filter-form" onSubmit={event => {
       event.preventDefault();
       apply({ ...values, rating: values.rating?.trim() || undefined });

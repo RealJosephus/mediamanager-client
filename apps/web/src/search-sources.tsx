@@ -7,7 +7,6 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Icon } from './icon';
-import { LibraryHeading } from './library-heading';
 import { Modal } from './modal';
 import { AnchoredPopover, MultiChoiceMenu } from './selection-controls';
 
@@ -111,14 +110,17 @@ export function SearchGroupEditor({ initial, scope, choices, close }: GroupProps
   initial: SearchGroup; close(): void;
 }) {
   const t = useMessages(), input = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState(() => ({ ...initial, members: initial.members.filter(id => choices.some(c => c.value === id)) }));
+  const [original] = useState(() => ({ ...initial, members: initial.members.filter(id => choices.some(c => c.value === id)) }));
+  const [draft, setDraft] = useState(original);
+  const changed = draft.name !== original.name || draft.members.length !== original.members.length ||
+    draft.members.some(id => !original.members.includes(id));
   const [busy, saving] = useState(false), [error, fail] = useState(false);
   const title = t(scope.custom.some(group => group.id === initial.id) ? 'catalog:editGroups' : 'catalog:createGroup');
   const disabled = busy || !draft.name.trim() || !draft.members.length;
   useLayoutEffect(() => { input.current?.focus(); }, []);
   function back() { if (!busy) close(); }
-  return <Modal title={title} hideTitle className="catalog-filter-modal search-group-modal" onCancel={back} dismissOnBackdrop>
-    <LibraryHeading dialog title={title} action={{ disabled: busy, run: back }} />
+  return <Modal title={title} navigation={{ icon: 'back', disabled: busy }} className="catalog-filter-modal search-group-modal"
+    onCancel={back} dismissOnBackdrop={!busy && !changed}>
     <form className="catalog-filter-form" onSubmit={event => {
       event.preventDefault();
       if (disabled) return;
@@ -126,7 +128,7 @@ export function SearchGroupEditor({ initial, scope, choices, close }: GroupProps
       void scope.save(draft).then(close, () => { fail(true); saving(false); });
     }}>
       <div className="catalog-filter-fields">
-        <label className="catalog-filter-field">{t('library:groupName')}<input ref={input} maxLength={100} value={draft.name}
+        <label className="catalog-filter-field">{t('catalog:name')}<input ref={input} autoComplete="off" maxLength={100} value={draft.name}
           disabled={busy} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
         <MultiChoiceMenu label={t('library:sources')} disabled={busy} choices={choices} value={draft.members}
           onChange={members => setDraft({ ...draft, members: [...members] })} />
@@ -228,9 +230,8 @@ export function SearchSources({ scope, local, current, sourceName }: { scope: Re
     {draft ? <SearchGroupEditor initial={draft} scope={scope} choices={choices} close={() => {
       if (!scope.custom.length) edit(false);
       setDraft(undefined);
-    }} /> : editing && <Modal title={t('catalog:editGroups')} hideTitle className="catalog-filter-modal search-group-modal"
+    }} /> : editing && <Modal title={t('catalog:editGroups')} navigation={{ icon: 'back' }} className="catalog-filter-modal search-group-modal"
       onCancel={() => edit(false)} dismissOnBackdrop>
-      <LibraryHeading dialog title={t('catalog:editGroups')} action={{ run: () => edit(false) }} />
       <div className="catalog-filter-fields">
         <SearchGroupList scope={scope} edit={setDraft} onEmpty={() => edit(false)} />
         <button className="primary" disabled={!choices.length} onClick={() => setDraft(newSearchGroup())}>

@@ -4181,7 +4181,15 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.ok(await createGroup.evaluate(node => node.matches(':focus')));
   assert.equal(await scope.getByRole('checkbox', { name: 'Local media' }).isChecked(), false);
   await createGroup.click();
-  await group.getByRole('textbox', { name: 'Group name' }).fill('Weekend picks');
+  const groupName = group.getByRole('textbox', { name: 'Name', exact: true });
+  await groupName.fill('Weekend picks');
+  await page.setViewportSize({ width: 320, height: 242 });
+  await page.locator('.search-group-modal[data-short]').waitFor();
+  assert.ok(await group.locator('.catalog-filter-fields').evaluate(node => node.scrollHeight <= node.clientHeight &&
+    node.scrollWidth <= node.clientWidth), 'Both fields fit above the software keyboard');
+  await page.mouse.click(4, 80);
+  assert.equal(await groupName.inputValue(), 'Weekend picks');
+  await page.setViewportSize({ width: 360, height: 760 });
   await group.getByRole('button', { name: 'Sources Choose' }).click();
   const memberPicker = page.getByRole('dialog', { name: 'Sources', exact: true });
   await memberPicker.getByRole('option', { name: 'Local media' }).click();
