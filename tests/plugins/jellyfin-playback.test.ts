@@ -206,7 +206,7 @@ test('Jellyfin keeps indexed M4A choices when the server delivers all audio', as
   assert.deepEqual(result.audioTracks.map(track => [track.index, track.language]), [[32, 'deu'], [33, 'eng']]);
   assert.ok(result.audioTracks.every(track => !track.title));
   assert.equal(result.serverAudioSelection, true);
-  assert.equal(result.externalAudio, undefined);
+  assert.equal('externalAudio' in result, false);
 });
 
 test('Jellyfin uses a supported copy container and the server-selected audio on an unpinned direct stream', async () => {
