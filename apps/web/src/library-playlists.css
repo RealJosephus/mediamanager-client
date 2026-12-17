@@ -1,16 +1,16 @@
-dialog.modal.media-list {
-  width: min(1040px, calc(100vw - 64px)); border: 0; border-radius: 20px; background: var(--mm-surface-modal);
-  max-height: min(92dvh, var(--visible-height, 100dvh)); padding: 0 var(--menu-inset) var(--panel-padding);
-  scroll-padding-block-start: 78px; overflow-wrap: anywhere;
+.modal.media-list { overflow-wrap: anywhere; }
+.modal.media-list-detail { width: min(800px, 92vw); }
+.media-list .list-tools, .media-list li, .media-list .member {
+  display: flex; gap: var(--mm-space-md); align-items: center;
 }
-.media-list .list-tools, .media-list li, .media-list form, .media-list .member {
-  display: flex; gap: .75rem; align-items: center;
-}
-.media-list p, .media-list small { color: var(--mm-ink-secondary); }
+.media-list p:not([role=alert]), .media-list small { color: var(--mm-ink-secondary); }
 .media-list small { display: block; font-size: .875rem; }
-.media-list p { margin-block: 1rem; }
-.media-list .member, .media-list label { min-width: 0; flex: 1; text-align: start; }
-.media-list .member { padding: .5rem; min-height: 56px; border-radius: 8px; }
+.media-list p { margin-block: var(--mm-space-md); font-size: 14px; }
+.media-list p.playlist-selection { margin-block: var(--mm-space-xs) var(--mm-space-lg); }
+.media-list .member { min-width: 0; flex: 1; text-align: start; padding: var(--mm-space-sm); min-height: var(--tap-target); border-radius: var(--mm-radius-md); }
+.media-list .member > svg { flex: none; color: var(--mm-ink-secondary); }
+.media-list .member:is(:hover, :focus-visible):enabled { background: var(--mm-surface-3); }
+.media-list ol > li + li { border-block-start: 1px solid var(--mm-hairline); }
 .playlist-thumb {
   position: relative;
   display: grid;
@@ -26,20 +26,20 @@ dialog.modal.media-list {
 }
 .playlist-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .media-list li[data-target] { box-shadow: inset 0 2px var(--mm-ink); }
-.media-list .list-tools { gap: 4px; }
-.media-list .list-tools > *, .media-list .member > svg { min-width: 44px; min-height: 44px; display: grid; place-items: center; border-radius: 50%; }
-.media-list .member > svg { padding: 10px; }
-.media-list li button:is(:hover, :focus-visible):enabled { background: var(--mm-surface-3); }
-.media-list .list-tools button:first-child:not(:only-child) { transform: rotate(180deg); }
-.media-list .list-grip { user-select: none; touch-action: none; cursor: grab; }
-.media-list form { margin-block: 20px; align-items: flex-end; flex-wrap: wrap; }
-.media-list form label { min-width: min(100%, 16rem); }
-.media-list input { width: 100%; margin-top: 6px; height: 48px; background: var(--mm-hairline); padding-inline: 14px; border-radius: 10px; }
+.media-list .list-tools { gap: var(--mm-space-xs); }
+.media-list .list-grip { display: grid; place-items: center; width: var(--tap-target); height: var(--tap-target);
+  color: var(--mm-ink-secondary); user-select: none; touch-action: none; cursor: grab; }
+.media-list form { display: grid; gap: var(--mm-space-md); font-size: 14px; }
+.media-list form:has(~ ul) { padding-block-end: var(--mm-space-lg); border-block-end: 1px solid var(--mm-hairline); }
+.media-list .mm-empty-state[role] { margin-block: clamp(24px, 8vh, 72px); }
+.modal.media-list[data-short]:not(.media-list-detail) { padding-block-end: var(--mm-space-sm); }
+.modal.media-list[data-short]:not(.media-list-detail) > .library-page-head { padding-block: 0; }
+.media-list[data-short] p.playlist-selection { margin-block: 0 6px; font-size: 13px; }
 @media (max-width: 639px) {
-  dialog.modal.media-list { width: 100%; max-width: none; height: var(--visible-height, 100dvh); max-height: none; border-radius: 0;
-    padding: 0 var(--menu-inset) calc(var(--panel-padding) + var(--bar-bottom, env(safe-area-inset-bottom))); }
-  .modal.media-list .library-page-head { padding-block-start: var(--bar-top, 0px); }
+  dialog.modal.media-list-detail { width: 100%; max-width: none; height: var(--visible-height, 100dvh); max-height: none; border-radius: 0;
+    padding-block-end: calc(var(--modal-inset) + var(--bar-bottom, env(safe-area-inset-bottom))); }
+  .modal.media-list-detail > .library-page-head { padding-block-start: calc(var(--bar-top, 0px) + var(--mm-space-sm)); }
   .media-list li { flex-wrap: wrap; gap: 0; }
-  .media-list li .member { flex-basis: 100%; }
-  .media-list .list-tools { margin-inline-start: auto; margin-block-end: 6px; }
+  .media-list ol .member { flex-basis: 100%; }
+  .media-list .list-tools { margin-inline-start: auto; margin-block-end: var(--mm-space-xs); }
 }

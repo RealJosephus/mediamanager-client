@@ -347,6 +347,9 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 .input-prompt .field-hint { margin: 0; color: var(--mm-ink-secondary); font-size: 13px; line-height: 1.45; text-wrap: balance; }
 .input-prompt .login-actions button { padding-inline: var(--mm-space-md); max-width: 100%; overflow-wrap: anywhere; }
 .input-prompt .login-actions svg { flex: none; }
+.modal.input-prompt[data-short] { padding-block: 10px; }
+.input-prompt[data-short] h2 { margin-block-end: var(--mm-space-sm); }
+.modal[data-short] .connection-form { gap: var(--mm-space-sm); }
 .modal::backdrop, .choice-panel[data-sheet=true]::backdrop, .anchored-popover[data-sheet=true]::backdrop { background: rgb(0 0 0 / 72%); }
 [data-theme=light] :is(.modal,.choice-panel[data-sheet=true],.anchored-popover[data-sheet=true])::backdrop { background: rgb(0 0 0 / 40%); }
 .choice-menu, .setting-switch {

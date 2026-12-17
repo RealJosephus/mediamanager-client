@@ -4274,8 +4274,21 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
     await button('Add to playlist').click();
     const picker = page.getByRole('dialog', { name: 'Add to playlist', exact: true });
     if (create) {
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 260 });
+      await picker.locator('.library-page-head').waitFor();
+      assert.equal(await button('Create and add').isDisabled(), true);
       await picker.getByLabel('New playlist name').fill('Weekend');
+      await picker.locator('button.primary:enabled').waitFor();
+      assert.ok(await picker.evaluate(dialog => {
+        const bounds = dialog.getBoundingClientRect();
+        const button = dialog.querySelector('button.primary').getBoundingClientRect();
+        return button.height >= 44 && button.bottom <= bounds.bottom && dialog.scrollWidth <= dialog.clientWidth;
+      }), 'The playlist action fits above a software keyboard');
+      await page.mouse.click(2, 2);
+      assert.equal(await picker.getByLabel('New playlist name').inputValue(), 'Weekend');
       await button('Create and add').click();
+      await page.setViewportSize(viewport);
     } else await picker.getByRole('button', { name: 'Weekend' }).click();
     await picker.getByText('Added to playlist.').waitFor();
     await picker.getByRole('button', { name: 'Back', exact: true }).click();
@@ -4287,6 +4300,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   await button('Your playlists').click();
   await button('Weekend').click();
   const panel = page.getByRole('dialog', { name: 'Weekend', exact: true });
+  assert.equal(await panel.locator('.library-page-head').evaluate(node => getComputedStyle(node).position), 'sticky');
   const row = i => panel.locator('[data-member]').nth(i);
   await row(2).getByText('Only the first copy can be moved.').waitFor();
   assert.equal(await row(2).getByRole('button', { name: 'Move item up' }).count(), 0);

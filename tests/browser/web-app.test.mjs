@@ -661,6 +661,14 @@ test('plays an extensionless stream from the start hub while keeping its query o
   const input = page.getByLabel('HTTP or HTTPS stream URL');
   const hint = page.locator('.input-prompt .field-hint');
   await hint.filter({ hasText: 'HLS/DASH' }).waitFor();
+  const promptViewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 260 });
+  await page.locator('.input-prompt[data-short]').waitFor();
+  assert.ok(await hint.evaluate(node => {
+    const dialog = node.closest('dialog');
+    return dialog.querySelector('.primary').getBoundingClientRect().bottom <= dialog.getBoundingClientRect().bottom;
+  }));
+  await page.setViewportSize(promptViewport);
   assert.equal(await input.getAttribute('aria-describedby'), await hint.getAttribute('id'));
   await input.fill('not a URL');
   await page.getByRole('button', { name: 'Play stream' }).click();

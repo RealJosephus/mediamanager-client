@@ -59,7 +59,7 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
 
 export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, navigation, polarity, dismissOnBackdrop }: {
   title: string; alert?: boolean; children: ReactNode; onCancel(): void; className?: string;
-  navigation?: Pick<ComponentProps<typeof LibraryHeading>, 'ref' | 'subtitle' | 'cover'> & { icon: 'back' | 'close' };
+  navigation?: Pick<ComponentProps<typeof LibraryHeading>, 'ref' | 'subtitle' | 'cover'> & { icon: 'back' | 'close'; disabled?: boolean };
   hideTitle?: boolean; polarity?: 'dark' | 'light'; dismissOnBackdrop?: boolean | (() => void);
 }) {
   const id = useId(), ref = useRef<HTMLDialogElement>(null);
@@ -71,6 +71,8 @@ export function Modal({ title, alert, children, onCancel, className = '', hideTi
     function resize() {
       const height = visibleHeight(window);
       dialog.style.setProperty('--visible-height', height + 'px');
+      // The software keyboard can shrink the visual viewport without changing media queries.
+      dialog.toggleAttribute('data-short', height < 300);
       dialog.style.top = (viewport?.offsetTop ?? 0) + 'px';
       dialog.style.bottom = Math.max(0, window.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px';
     }
@@ -116,7 +118,7 @@ export function Modal({ title, alert, children, onCancel, className = '', hideTi
     }}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onCancel(); }}>
     {!hideTitle && (navigation ? <LibraryHeading dialog id={id} ref={navigation.ref} title={title}
-      cover={navigation.cover} subtitle={navigation.subtitle} action={{ icon: navigation.icon, run: onCancel }} /> : <h2 id={id}>{title}</h2>)}
+      cover={navigation.cover} subtitle={navigation.subtitle} action={{ icon: navigation.icon, disabled: navigation.disabled, run: onCancel }} /> : <h2 id={id}>{title}</h2>)}
     {children}
   </dialog>;
 }
