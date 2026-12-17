@@ -4045,6 +4045,15 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.keyboard.press('Enter');
   assert.ok(await moveDown(3).evaluate(button => button === document.activeElement));
   await editorRow(3).getByRole('button', { name: 'Move up' }).press('Enter');
+  const editorBack = dialog.getByRole('button', { name: 'Back', exact: true });
+  await editorBack.press('Enter');
+  const discardChanges = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' });
+  const stay = discardChanges.getByRole('button', { name: 'Continue editing' });
+  await stay.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Shift+Tab');
+  await discardChanges.getByRole('button', { name: 'Discard changes' }).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await editorBack.and(page.locator(':focus')).waitFor();
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await dialog.getByText('Saved', { exact: true }).waitFor();
   assert.equal(prefs.homesection2, 'resume');

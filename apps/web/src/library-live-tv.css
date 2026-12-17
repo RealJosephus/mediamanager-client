@@ -131,9 +131,6 @@
 .live-field input[aria-invalid=true] { outline-color: var(--mm-status-err-fg); }
 .live-field [role=alert] { color: var(--mm-status-err-fg); font-size: 13px; }
 .live-save { padding-block-start: var(--panel-gap); border-block-start: 1px solid var(--mm-hairline); }
-.live-confirm { overflow-wrap: anywhere; }
-.live-confirm p { color: var(--mm-ink-secondary); margin-top: var(--mm-space-xs); }
-.live-confirm .library-nav { margin-top: var(--mm-space-lg); justify-content: end; }
 @media (min-width: 640px) {
   .live-field { grid-template-columns: minmax(0, 1fr) 260px; gap: var(--mm-space-xs) var(--mm-space-md); }
   .live-field [role=alert] { grid-column: 2; }

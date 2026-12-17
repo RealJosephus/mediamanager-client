@@ -14,7 +14,7 @@ import { HoverTitle } from './hover-title';
 import { BrowseCard, CardButton, useCatalogPending, type CatalogActions } from './catalog-card';
 import { IconButton } from './library-heading';
 import { RetainedPage } from './retained-page';
-import { Modal } from './modal';
+import { Confirmation, Modal } from './modal';
 import { SourceOrder } from './source-order';
 import { DevicePlayback } from './device-playback';
 import { formatEpisodeTag, resumeAt, videoActions } from '@mediamanager/app-state/video';
@@ -1487,20 +1487,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </LibraryHomeScreen>
       </div>}
       {!subpage && notice && <p role="status">{notice}</p>}
-      {!covered && disablePlugin && <Modal alert className="source-confirm"
+      {!covered && disablePlugin && <Confirmation
         title={disablePlugin.directDiscovery ? t('library:disableDiscoveryTitle', { name: disablePlugin.name }) : t('library:disableSourceTitle')}
-        onCancel={() => setDisablePlugin(undefined)}>
+        onCancel={() => setDisablePlugin(undefined)}
+        action={{ label: t(disablePlugin.directDiscovery ? 'library:blockPlugin' : 'library:disableSourceConfirm'), danger: true, disabled: busy,
+          run: () => { setDisablePlugin(undefined); togglePlugin(disablePlugin.id, false, true); } }}>
         {!disablePlugin.directDiscovery && <p>{disablePlugin.name}</p>}
         <p>{t(disablePlugin.directDiscovery ? 'library:disableDiscoveryHint' : 'library:disableSourceHint')}</p>
         {!disablePlugin.directDiscovery && <ul>{slots.filter(slot => slot.pluginId === disablePlugin.id).map(slot => <li key={slot.slotId} dir="auto">
           {[slot.serverName, slot.username].filter(Boolean).join(' · ')}</li>)}</ul>}
-        <footer>
-          <button type="button" className="secondary" autoFocus onClick={() => setDisablePlugin(undefined)}>{t('common:cancel')}</button>
-          <button type="button" className="primary" disabled={busy} onClick={() => {
-            setDisablePlugin(undefined); togglePlugin(disablePlugin.id, false, true);
-          }}>{t(disablePlugin.directDiscovery ? 'library:blockPlugin' : 'library:disableSourceConfirm')}</button>
-        </footer>
-      </Modal>}
+      </Confirmation>}
       {!covered && prompt && <Modal title={t(prompt.title)} onCancel={prompt.close}>
         <form className="server-login" onSubmit={event => { event.preventDefault(); void prompt.submit(); }}>
           <strong dir="auto">{[prompt.slot.serverName, prompt.slot.username].filter(Boolean).join(' · ')}</strong>

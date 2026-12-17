@@ -127,7 +127,6 @@
   color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); box-shadow: none; outline: 2px solid transparent; outline-offset: -2px;
 }
 .record-open:is(:focus-visible, [data-gamepad] :focus) :is(time, svg, small) { color: inherit; }
-.workspace-confirm .download-name { overflow-wrap: anywhere; font-size: 14px; color: var(--mm-ink-secondary); margin-block: 12px 16px; }
 @media (max-width: 639px), (pointer: coarse) {
   .workspace .browser-filter input { min-height: 44px; font-size: 16px; }
   .workspace :is(.browser-records, .record-tools, .browser-filter) :is(.record-more, .record-media, .record-clear, .record-actions button) { min-width: 44px; min-height: 44px; }

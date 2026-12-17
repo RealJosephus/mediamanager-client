@@ -2,7 +2,7 @@ import type { WorkspaceChrome } from '@mediamanager/plugin-sdk';
 import { isIconName } from '@mediamanager/design-tokens';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { Modal } from './modal';
+import { DiscardChanges } from './modal';
 import { message as t } from '@mediamanager/i18n';
 import { Icon } from './icon';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
@@ -149,9 +149,6 @@ export function BrowserSettings({ preferences, selected, select, run, videoSetti
       </header>
       {detail.body}
     </div>}
-    {discard && <Modal alert title={t('workspace:discardQuestion')} onCancel={() => ask(undefined)}>
-      <button autoFocus onClick={() => ask(undefined)}>{t('admin:stay')}</button>
-      <button onClick={() => navigate(discard.index)}>{t('workspace:discard')}</button>
-    </Modal>}
+    {discard && <DiscardChanges onCancel={() => ask(undefined)} discard={() => navigate(discard.index)} />}
   </div>;
 }

@@ -302,16 +302,12 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
 }
 .workspace .space-sheet > header h2 { font-size: 17px; font-weight: 600; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .workspace .space-sheet > header > button { margin-inline-start: -8px; background: transparent; padding-inline: var(--mm-space-sm); }
-.workspace .space-sheet > header > button:focus-visible, .workspace .workspace-confirm button.secondary:focus-visible {
+.workspace .space-sheet > header > button:focus-visible {
   color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg); box-shadow: none;
 }
-.workspace .workspace-confirm h2 { font-size: 18px; text-wrap: balance; overflow-wrap: anywhere; }
-.workspace-confirm ul { list-style: none; padding: 0; margin: 16px 0 20px; }
+.workspace-confirm ul { list-style: none; padding: 0; }
 .workspace-confirm li { margin-block: 10px; font-size: 15px; }
 .workspace-confirm li small { display: block; font-size: 13px; color: var(--mm-ink-secondary); }
-.workspace .workspace-confirm > div { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.workspace .workspace-confirm > div button { min-width: 90px; min-height: 42px; }
-.workspace-confirm:has(.secondary:focus-visible) .primary { color: var(--mm-ink); background: var(--mm-surface-2); }
 .workspace .space-sheet form.bookmark-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-block: 4px; }
 .bookmark-editor label { display: grid; gap: 7px; color: var(--mm-ink-secondary); font-size: 13px; font-weight: 500; }
 .workspace .bookmark-editor input { width: 100%; color: var(--mm-ink); height: 44px; font-size: 15px; font-weight: 400; }

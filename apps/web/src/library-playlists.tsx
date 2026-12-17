@@ -8,7 +8,7 @@ import type { SourceListMember } from '@mediamanager/plugin-sdk';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { Icon } from './icon';
 import { MediaImage } from './media-image';
-import { Modal } from './modal';
+import { Confirmation, Modal } from './modal';
 import { ListCreationForm, ListItemTools } from './media-list';
 import { EmptyState } from './empty-state';
 
@@ -111,12 +111,9 @@ export function LibraryPlaylists(props: ListProps) {
         {state.next != null && <button className="secondary" disabled={disabled} onClick={state.more}>{t('home:more')}</button>}
       </>}
     </div>
-    {removing && <Modal title={t('catalog:removeItem')} alert onCancel={state.back}>
+    {removing && <Confirmation title={t('catalog:removeItem')} onCancel={state.back}
+      action={{ label: t('catalog:playlistRemove'), danger: true, run: state.remove }}>
       <p dir="auto">{removing.card.title}</p><p>{t(removalMessage(removing))}</p>
-      <div className="library-nav">
-        <button className="secondary" onClick={state.back}>{t('common:cancel')}</button>
-        <button className="primary" onClick={state.remove}>{t('catalog:playlistRemove')}</button>
-      </div>
-    </Modal>}
+    </Confirmation>}
   </Modal>;
 }

@@ -310,15 +310,6 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
   font-weight: 600;
 }
 
-.modal.source-confirm { width: min(400px, calc(100vw - 32px)); padding: clamp(18px, 5vw, 24px); overflow-wrap: anywhere; }
-.source-confirm h2 { margin-block-end: 10px; text-wrap: balance; }
-.source-confirm p { color: var(--mm-ink-secondary); line-height: 1.55; }
-.source-confirm ul { margin-block-start: 10px; padding-inline-start: 20px; }
-.source-confirm footer { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 20px; justify-content: flex-end; }
-.source-confirm footer button { min-width: 90px; min-height: 44px; }
-@media (max-width: 639px) {
-  .source-confirm footer button { flex: 1 1 90px; }
-}
 .mm-source-list {
   list-style: none;
   padding: 0;

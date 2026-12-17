@@ -19,7 +19,7 @@ import { AnchoredPopover, ChoiceMenu, observeScrollEdges } from './selection-con
 import { CardFlag, CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { MediaImage, type MediaImageVariant } from './media-image';
-import { Modal, useModal } from './modal';
+import { Confirmation, Modal, useModal } from './modal';
 import { useDevicePreferences } from './device-preferences';
 import { Icon } from './icon';
 import { PlaybackStart } from './playback-buttons';
@@ -1102,13 +1102,11 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
       label={t(movie.position > 0 ? 'library:resume' : 'player:start')} start={restart => void begin(restart ? 0 : position)}>
       {busy && <p role="status">{t('library:loading')}</p>}
     </PlaybackStart>, source)}
-    {problem && <Modal alert title={t(problem.stage === 'parts' ? 'library:partsUnavailable' :
-      problem.stage === 'intros' ? 'library:introsUnavailable' : 'library:requestError')} onCancel={() => setProblem(undefined)}>
-      <button className="primary" onClick={problem.retry}>{t('common:retry')}</button>
-      {problem.stage === 'parts' && <button className="secondary" onClick={() => void begin(problem.position, 'main')}>{t('library:playHere')}</button>}
-      {problem.stage === 'intros' && <button className="secondary" onClick={() => void begin(problem.position, 'skip')}>{t('library:noIntro')}</button>}
-      <button className="secondary" onClick={() => setProblem(undefined)}>{t('common:cancel')}</button>
-    </Modal>}
+    {problem && <Confirmation title={t(problem.stage === 'parts' ? 'library:partsUnavailable' :
+      problem.stage === 'intros' ? 'library:introsUnavailable' : 'library:requestError')} onCancel={() => setProblem(undefined)}
+      action={{ label: t('common:retry'), run: problem.retry }}
+      alternative={problem.stage === 'parts' ? { label: t('library:playHere'), run: () => void begin(problem.position, 'main') }
+        : problem.stage === 'intros' ? { label: t('library:noIntro'), run: () => void begin(problem.position, 'skip') } : undefined} />}
     {!movie.spoilerHidden && movie.chapters.length > 0 && <section className="extra-row chapter-row">
       <h2>{t('library:showChapters')}</h2>
       <CatalogRail count={movie.chapters.length}>

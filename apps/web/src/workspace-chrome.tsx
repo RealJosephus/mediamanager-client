@@ -14,7 +14,7 @@ import { PageScreenshot } from './page-screenshot';
 import { useWindowCaption } from './window-caption';
 import { useShellActions } from './shell-bar';
 import type { ActiveWorkspace } from './native-workspace';
-import { fitDialog, Modal, useModal } from './modal';
+import { DiscardChanges, fitDialog, Modal, useModal } from './modal';
 import { anchorPanel } from './anchored-panel';
 import './workspace-chrome.css';
 
@@ -112,9 +112,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
     {error && <p role="alert">{error}</p>}
     <div data-scroll>{children}</div>
     {footer && <div className="space-grid space-footer">{footer}</div>}
-    {discard && <Modal alert title={localText('workspace:discardQuestion')} onCancel={() => ask(false)}>
-      <button autoFocus onClick={() => ask(false)}>{localText('admin:stay')}</button><button onClick={close}>{localText('workspace:discard')}</button>
-    </Modal>}
+    {discard && <DiscardChanges onCancel={() => ask(false)} discard={close} />}
   </dialog>;
 }
 

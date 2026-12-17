@@ -2,7 +2,7 @@ import { message as localText } from '@mediamanager/i18n';
 import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
 import type { SourceAdminState } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
-import { Modal } from './modal';
+import { Confirmation } from './modal';
 import { useEffect, useRef, useState } from 'react';
 import frameHtml from './settings-frame.html?raw';
 
@@ -88,12 +88,9 @@ export function AdminDocument({ editor, value, save, resource, disabled }: {
     <iframe inert={disabled} ref={frame} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" title={editor.title}
       style={{ width: '100%', minHeight: '55vh', border: 0 }} />
     {blocked && <p role="alert">{t('admin:nativeBridge')}</p>}
-    {proposal && <Modal alert title={t('admin:pluginReview')} onCancel={() => void finish(false)}>
+    {proposal && <Confirmation title={t('admin:pluginReview')} busy={saving} onCancel={() => void finish(false)}
+      action={{ label: t('admin:apply'), disabled, run: () => void finish(true) }}>
       <ul>{proposal.fields.map(key => <li key={key}><bdi>{key}</bdi></li>)}</ul>
-      <div className="library-detail-actions">
-        <button autoFocus className="secondary" type="button" disabled={saving} onClick={() => void finish(false)}>{t('common:cancel')}</button>
-        <button className="primary" type="button" disabled={saving || disabled} onClick={() => void finish(true)}>{t('admin:apply')}</button>
-      </div>
-    </Modal>}
+    </Confirmation>}
   </section>;
 }

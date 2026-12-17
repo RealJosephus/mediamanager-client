@@ -8,7 +8,7 @@ import { Icon } from './icon';
 import { EmptyState } from './empty-state';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
-import { Modal } from './modal';
+import { Confirmation, Modal } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
 import { CatalogTabs } from './catalog-rail';
 import { ChoiceMenu } from './selection-controls';
@@ -138,14 +138,12 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
               <button className="secondary" onClick={() => setConfirm(true)}>
                 {t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}</button>
             </div>
-            {confirm && <Modal alert className="live-confirm" title={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} onCancel={() => setConfirm(false)}>
+            {confirm && <Confirmation title={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}
+              onCancel={() => setConfirm(false)} cancelLabel={t('library:keepTimer')}
+              action={{ label: t('library:confirmCancelTimer'), danger: true, run: () => { setConfirm(false); void guide.cancel(); } }}>
               <strong dir="auto">{timer.title}</strong>
               <p>{t(timer.series ? 'library:cancelSeriesNotice' : 'library:cancelOneNotice')}</p>
-              <div className="library-nav">
-                <button className="secondary" onClick={() => setConfirm(false)}>{t('library:keepTimer')}</button>
-                <button className="primary" onClick={() => { setConfirm(false); void guide.cancel(); }}>{t('library:confirmCancelTimer')}</button>
-              </div>
-            </Modal>}
+            </Confirmation>}
           </>}
         </fieldset>
       </div> : guide.isRecordings ? <>

@@ -9,7 +9,7 @@ import { useReaderDisplay } from './reader-display';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import type { ReaderBook } from './book-reader-io';
 import Contents from './reader-contents';
-import { Modal } from './modal';
+import { Confirmation, Modal } from './modal';
 import { Icon } from './icon';
 import { CredentialField } from './credential-field';
 import { EmptyState } from './empty-state';
@@ -446,12 +446,11 @@ export default function BookReader({ book, source, release, back }: {
         </div>
       </form>
     </Modal>}
-    {progress.confirm && <Modal title={t('reader:unsaved')} alert onCancel={() => { if (!exiting) progress.stay(); }}>
+    {progress.confirm && <Confirmation title={t('reader:unsaved')} busy={exiting} onCancel={progress.stay} cancelLabel={t('reader:stay')}
+      alternative={{ label: t('reader:discard'), danger: true, run: () => void exit(true) }}
+      action={{ label: t('reader:retry'), run: () => void exit() }}>
       <p role="alert">{t(progress.failure === 'local' ? 'reader:local' : 'reader:failed')}</p>
-      <button className="primary" disabled={exiting} onClick={() => void exit()}>{t('reader:retry')}</button>
-      <button className="secondary" disabled={exiting} onClick={() => void exit(true)}>{t('reader:discard')}</button>
-      <button className="secondary" disabled={exiting} onClick={progress.stay}>{t('reader:stay')}</button>
-    </Modal>}
+    </Confirmation>}
     {contents && reader && <Contents trigger={outline} close={() => setContents(false)}
       chapters={reader.mode === 'pdf' ? undefined : reader.book.toc}
       pdf={reader.mode === 'pdf' ? reader.book : undefined} page={reader.mode === 'epub' ? undefined : page}

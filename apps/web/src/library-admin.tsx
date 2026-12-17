@@ -1,6 +1,6 @@
 import { useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { Modal } from './modal';
+import { Confirmation } from './modal';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
 import { schemaText } from '@mediamanager/app-state/schema-fields';
 import type { UiSchemaField } from '@mediamanager/plugin-sdk';
@@ -130,16 +130,13 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
         </div>}
       </div>
     </div>
-    {exit.active && <Modal alert title={t('admin:leave')} onCancel={exit.stay}>
+    {exit.active && <Confirmation title={t('admin:leave')} onCancel={exit.stay} busy={!exit.deciding} cancelLabel={t('admin:stay')}
+      alternative={{ label: t('admin:discard'), danger: true, disabled: admin.busy, run: exit.discard }}
+      action={{ label: t('admin:apply'), disabled: !exit.canApply, run: exit.apply }}>
       <p>{t('admin:leaveBody')}</p>
       {!exit.deciding || admin.busy ? <p role="status">{t('admin:loading')}</p>
         : !exit.canApply && <p>{t('admin:checkDraft')}</p>}
-      <div className="library-detail-actions">
-        <button className="secondary" disabled={!exit.deciding} onClick={exit.stay}>{t('admin:stay')}</button>
-        <button className="primary" disabled={!exit.canApply} onClick={exit.apply}>{t('admin:apply')}</button>
-        <button className="secondary" disabled={!exit.deciding || admin.busy} onClick={exit.discard}>{t('admin:discard')}</button>
-      </div>
-    </Modal>}
+    </Confirmation>}
     </div>
   </section>;
 }

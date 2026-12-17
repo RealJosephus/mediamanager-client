@@ -4,7 +4,7 @@ import type { PagePresentation } from './viewport-media';
 import { useWindowAppearance } from './window-appearance';
 import type { DownloadBook } from './local-reader';
 import { Icon } from './transport';
-import { Modal } from './modal';
+import { Confirmation, Modal } from './modal';
 import { CertificatePrompt } from './certificate-prompt';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { useHostAirspace } from './host-airspace';
@@ -496,8 +496,9 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
           : question.prompt.install ? localText('workspace:install') : localText('workspace:allowSession')}</button>
       </div>
     </Modal>}
-    {confirm && !question && <Modal alert className="workspace-confirm" title={confirm.action.confirmation ?? confirm.action.label} onCancel={() => setConfirm(undefined)}>
-      {confirm.action.download && <p className="download-name"><bdi>{snapshot?.downloads.find(item =>
+    {confirm && !question && <Confirmation className="workspace-confirm" title={confirm.action.confirmation ?? confirm.action.label} onCancel={() => setConfirm(undefined)}
+      action={{ label: confirm.action.danger ? confirm.action.label : localText('workspace:confirm'), danger: confirm.action.danger, run: accept }}>
+      {confirm.action.download && <p><bdi>{snapshot?.downloads.find(item =>
         item.id === confirm.action.download?.id && item.profileId === confirm.action.download.profileId)?.fileName}</bdi></p>}
       {confirm.action.id === panel?.removal?.submit.id && <ul>
         {panel.rows.filter(row => {
@@ -505,11 +506,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
           return Array.isArray(kinds) && kinds.includes(row.key);
         }).map(row => <li key={row.key}>{row.title}<small>{row.detail}</small></li>)}
       </ul>}
-      <div>
-        <button className="secondary" onClick={() => setConfirm(undefined)} autoFocus>{localText('common:cancel')}</button>
-        <button className="primary" onClick={() => void accept()}>{confirm.action.danger ? confirm.action.label : localText('workspace:confirm')}</button>
-      </div>
-    </Modal>}
+    </Confirmation>}
     {!preferences && videoSettings}
     {!chrome && shaderTarget && <VideoShaderControls expanded key={tabId} host={owner.current?.host}
       target={shaderTarget} scope={pluginId + '-' + tab?.profileId} />}

@@ -6,7 +6,7 @@ import type { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Modal } from './modal';
+import { Confirmation, DiscardChanges, Modal } from './modal';
 import { Icon } from './icon';
 import { CatalogTabs } from './catalog-rail';
 import { IconButton, LibraryHeading } from './library-heading';
@@ -76,10 +76,8 @@ export function HomeSettings(props: Props) {
       {preferences}
       {!error && <p role="status">{t('library:loading')}</p>}
     </div>}
-    {discard && <Modal title={t('catalog:discard')} alert onCancel={() => setDiscard(undefined)}>
-      <button className="secondary" onClick={() => setDiscard(undefined)}>{t('common:cancel')}</button>
-      <button className="primary" onClick={() => { setDirty(false); setDiscard(undefined); discard(); }}>{t('catalog:discardChanges')}</button>
-    </Modal>}
+    {discard && <DiscardChanges onCancel={() => setDiscard(undefined)}
+      discard={() => { setDirty(false); setDiscard(undefined); discard(); }} />}
   </Modal>;
 }
 
@@ -171,12 +169,11 @@ function EditorPanel({ editor, panel, controller, account, dirty, setDirty, chil
       </fieldset>
       {block && <BlockSettings editor={editor} block={block} change={value => { configure(value); setDirty(true); }}
         cancel={() => { configure(undefined); setDirty(false); }} submit={() => void save({ action: 'save', block })} />}
-      {remove && <Modal title={t('catalog:delete')} alert onCancel={() => confirm(undefined)}>
+      {remove && <Confirmation title={t('catalog:delete')} onCancel={() => confirm(undefined)}
+        action={{ label: t('catalog:delete'), danger: true, run: () => { confirm(undefined); void save({ action: 'delete', id: remove.id }); } }}>
         <p dir="auto">{remove.title || t(`home:${remove.value}` as const)}</p>
         {editor.resetsWhenEmpty && blocks.length === 1 && <p>{t('catalog:lastSection')}</p>}
-        <button className="secondary" onClick={() => confirm(undefined)}>{t('common:cancel')}</button>
-        <button className="primary" onClick={() => { confirm(undefined); void save({ action: 'delete', id: remove.id }); }}>{t('catalog:delete')}</button>
-      </Modal>}
+      </Confirmation>}
     </>}
   </fieldset>;
   return <>

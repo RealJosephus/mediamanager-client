@@ -7,7 +7,7 @@ import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-
 import { downloadChannel, type DownloadEntry, type DownloadItem } from './offline-media';
 import { OfflinePlayback } from './offline-playback';
 import { ChoiceMenu } from './selection-controls';
-import { Modal } from './modal';
+import { Confirmation } from './modal';
 import { LibraryHeading } from './library-heading';
 import { formatBytes } from './download-size';
 
@@ -145,18 +145,14 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
             {t(state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload')}</button>
         </div></li>)}</ul>}
     {(error || startFailed) && <p className="error" role="alert">{t('library:downloadError')}</p>}
-    {confirm && <Modal alert title={t(confirm.state === 'ready' ? 'library:confirmRemoveDownload' : 'library:confirmCancelDownload')}
-      onCancel={() => { if (!removing) setConfirm(undefined); }}>
+    {confirm && <Confirmation title={t(confirm.state === 'ready' ? 'library:confirmRemoveDownload' : 'library:confirmCancelDownload')}
+      busy={removing} onCancel={() => setConfirm(undefined)}
+      action={{ label: t(confirm.state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload'), danger: true, disabled: selected < 0, run: remove }}>
       <p><bdi>{accounts.find(choice => choice.value === slot.slotId)?.label}</bdi></p>
       <p><bdi>{confirm.item.title}</bdi>{confirm.item.edition !== confirm.item.title && <> · <bdi>{confirm.item.edition}</bdi></>}
         {' · '}{byteSize(entries?.[selected]?.bytes ?? confirm.bytes)}</p>
       {!removing && (selected < 0 || removeFailed) && <p role="alert">
         {t(selected < 0 ? 'library:downloadChanged' : 'library:downloadError')}</p>}
-      <div className="source-actions">
-        <button className="secondary" disabled={removing} onClick={() => setConfirm(undefined)}>{t('common:cancel')}</button>
-        <button disabled={removing || selected < 0} onClick={() => void remove()}>
-          {t(confirm.state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload')}</button>
-      </div>
-    </Modal>}
+    </Confirmation>}
   </section>;
 }

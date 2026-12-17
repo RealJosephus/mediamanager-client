@@ -340,6 +340,27 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   border-radius: var(--mm-radius-xxl);
 }
 .modal h2 { font-size: 1.25rem; font-weight: 600; margin-block-end: 16px; }
+.modal.confirmation { width: min(400px, calc(100vw - 32px)); padding: clamp(18px, 5vw, 24px); overflow-wrap: anywhere; }
+.confirmation h2 { margin: 0; text-wrap: balance; }
+.confirmation-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-xs); margin-block-start: var(--mm-space-sm); }
+.confirmation-body:empty { display: none; }
+.confirmation-body p { margin: 0; color: var(--mm-ink-secondary); line-height: 1.55; }
+.confirmation-body [role=alert] { color: var(--mm-status-err-fg); }
+.confirmation-body ul { margin: 0; padding-inline-start: var(--mm-space-lg); }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: var(--mm-space-sm); justify-content: flex-end; }
+.confirmation .dialog-actions { margin-block-start: var(--mm-space-lg); }
+.dialog-actions > button { min-width: min(96px, 100%); max-width: 100%; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
+.dialog-actions > button[data-danger] { color: var(--mm-status-err-fg); }
+.dialog-actions > button.secondary:enabled:is(:focus-visible, [data-gamepad] :focus) {
+  color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); box-shadow: none;
+}
+.dialog-actions > button[data-danger]:enabled:is(:focus-visible, [data-gamepad] :focus) { color: var(--mm-status-err-bg); background-color: var(--mm-status-err-fg); }
+.dialog-actions:has(.secondary:is(:focus-visible, [data-gamepad] :focus)) .primary { color: var(--mm-ink); background-color: var(--mm-surface-2); }
+@media (max-width: 639px) {
+  /* Use equal shares when labels fit. Wrap whole buttons before splitting a long label. */
+  .dialog-actions > button { flex: 1 1 0; min-width: auto; }
+  .dialog-actions > button > span { display: block; width: max-content; max-width: 100%; margin-inline: auto; }
+}
 .modal.input-prompt { width: min(390px, calc(100vw - 32px)); padding: clamp(16px, 5vw, 24px); }
 .input-prompt h2 { text-wrap: balance; overflow-wrap: anywhere; }
 .input-prompt form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-lg); }

@@ -2,6 +2,7 @@ import { visibleHeight } from './window-appearance';
 import { LibraryHeading } from './library-heading';
 import { observePanelSize } from './anchored-panel';
 import { useBackAction, type BackLayer } from '@mediamanager/app-state/back-stack';
+import { useMessages } from '@mediamanager/i18n/react';
 import { bindSheetGesture } from './sheet-gesture';
 import { useEffectEvent, useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from 'react';
 
@@ -92,8 +93,38 @@ export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number) {
   };
 }
 
-export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, navigation, polarity, dismissOnBackdrop }: {
+type ConfirmAction = { label: string; run(): void; disabled?: boolean; danger?: boolean };
+
+export function Confirmation({ title, children, onCancel, cancelLabel, action, alternative, busy, dismissOnBackdrop, className = '' }: {
+  title: string; children?: ReactNode; onCancel(): void; cancelLabel?: string; action: ConfirmAction;
+  alternative?: ConfirmAction; busy?: boolean; dismissOnBackdrop?: boolean; className?: string;
+}) {
+  const t = useMessages(), description = useId();
+  const cancel = () => { if (!busy) onCancel(); };
+  function button(item: ConfirmAction, primary = false) {
+    return <button type="button" className={primary && !item.danger ? 'primary' : 'secondary'} data-danger={item.danger || undefined}
+      disabled={busy || item.disabled} onClick={() => item.run()}><span>{item.label}</span></button>;
+  }
+  return <Modal alert title={title} className={'confirmation ' + className} onCancel={cancel}
+    describedBy={children ? description : undefined} dismissOnBackdrop={dismissOnBackdrop}>
+    {children && <div id={description} className="confirmation-body">{children}</div>}
+    <footer className="dialog-actions">
+      <button type="button" className="secondary" autoFocus disabled={busy} onClick={cancel}><span>{cancelLabel ?? t('common:cancel')}</span></button>
+      {alternative && button(alternative)}
+      {button(action, true)}
+    </footer>
+  </Modal>;
+}
+
+export function DiscardChanges({ onCancel, discard }: { onCancel(): void; discard(): void }) {
+  const t = useMessages();
+  return <Confirmation title={t('workspace:discardQuestion')} onCancel={onCancel} cancelLabel={t('admin:stay')}
+    action={{ label: t('catalog:discardChanges'), run: discard, danger: true }} />;
+}
+
+export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, navigation, polarity, dismissOnBackdrop, describedBy }: {
   title: string; alert?: boolean; children: ReactNode; onCancel(): void; className?: string;
+  describedBy?: string;
   navigation?: Pick<ComponentProps<typeof LibraryHeading>, 'ref' | 'subtitle' | 'cover'> & { icon: 'back' | 'close'; disabled?: boolean };
   hideTitle?: boolean; polarity?: 'dark' | 'light'; dismissOnBackdrop?: boolean | (() => void);
 }) {
@@ -102,7 +133,7 @@ export function Modal({ title, alert, children, onCancel, className = '', hideTi
   useModal(ref, undefined, true, alert ? 'confirmation' : 'modal');
   useLayoutEffect(() => fitDialog(ref.current!), []);
   return <dialog onToggle={event => event.stopPropagation()} ref={ref} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true"
-    aria-labelledby={hideTitle ? undefined : id} aria-label={hideTitle ? title : undefined}
+    aria-labelledby={hideTitle ? undefined : id} aria-label={hideTitle ? title : undefined} aria-describedby={describedBy}
     data-theme={polarity} data-polarity={polarity} data-navigation={navigation?.icon}
     className={'modal ' + className}
     onPointerDown={event => {

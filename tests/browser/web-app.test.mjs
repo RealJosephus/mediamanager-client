@@ -3764,7 +3764,9 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.ok(await fileActions.evaluate(node => node.matches(':focus')));
   await play.getByText('Sample.mp4', { exact: true }).click();
   await page.getByRole('alertdialog').getByText('Sample.mp4', { exact: true }).waitFor();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Escape');
+  await play.and(page.locator(':focus')).waitFor();
   await play.click();
   await button('Confirm').click();
   await page.locator('.osd-title').getByText('Sample.mp4').waitFor();

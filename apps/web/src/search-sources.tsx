@@ -7,7 +7,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Icon } from './icon';
-import { Modal } from './modal';
+import { Confirmation, Modal } from './modal';
 import { AnchoredPopover, MultiChoiceMenu } from './selection-controls';
 
 export interface LocalSearchItem {
@@ -165,24 +165,18 @@ export function SearchGroupList({ scope, edit, onEmpty }: Pick<GroupProps, 'scop
       <button type="button" aria-label={t('catalog:removeGroup') + ' · ' + group.name} title={t('catalog:removeGroup')}
         onClick={() => { fail(false); remove(group); }}><Icon name="trash" size={17} /></button>
     </div>)}</div>}
-    {removing && <Modal title={t('catalog:removeGroup')} alert className="catalog-filter-modal search-group-modal"
-      onCancel={close} dismissOnBackdrop>
-      <div className="catalog-filter-fields">
-        <bdi>{removing.name}</bdi>
-        {error && <p role="alert">{t('common:preferenceError')}</p>}
-      </div>
-      <footer className="catalog-filter-footer">
-        <button type="button" className="secondary" disabled={busy} onClick={close}>{t('common:cancel')}</button>
-        <button type="button" className="secondary remove-group" disabled={busy} onClick={() => {
-          saving(true); fail(false);
-          const index = scope.custom.findIndex(group => group.id === removing.id);
-          void scope.remove(removing.id).then(() => {
-            removed.current = Math.max(0, index);
-            remove(undefined);
-          }, () => fail(true)).finally(() => saving(false));
-        }}>{t('catalog:removeGroup')}</button>
-      </footer>
-    </Modal>}
+    {removing && <Confirmation title={t('catalog:removeGroup')} busy={busy} onCancel={close} dismissOnBackdrop
+      action={{ label: t('catalog:removeGroup'), danger: true, run: () => {
+        saving(true); fail(false);
+        const index = scope.custom.findIndex(group => group.id === removing.id);
+        void scope.remove(removing.id).then(() => {
+          removed.current = Math.max(0, index);
+          remove(undefined);
+        }, () => fail(true)).finally(() => saving(false));
+      } }}>
+      <bdi>{removing.name}</bdi>
+      {error && <p role="alert">{t('common:preferenceError')}</p>}
+    </Confirmation>}
   </>;
 }
 
