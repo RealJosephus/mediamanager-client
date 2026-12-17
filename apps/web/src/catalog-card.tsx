@@ -1,4 +1,5 @@
 import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
+import { catalogEmpty } from '@mediamanager/app-state/catalog';
 import { accountChoices, type SourceName, type SourceBadge as Badge } from '@mediamanager/app-state/accounts';
 import { artwork, cardBadge, cardIcon, cardKey, libraryKindIcon, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
 import { episodeHeading, remainingTime } from '@mediamanager/app-state/video';
@@ -13,6 +14,7 @@ import type {
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { FolioSymbol } from './brand';
+import { EmptyState } from './empty-state';
 import { CardFlag, CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { Icon } from './icon';
@@ -50,6 +52,17 @@ export interface CatalogActions {
   showSourceBadges?: boolean;
   refresh(): void;
   preview?(entry?: CatalogCard): void;
+}
+
+export function CatalogEmptyState({ tab, filtered, canEdit, children }: {
+  tab?: SourceLibraryTab; filtered?: boolean; canEdit?: boolean; children?: ReactNode;
+}) {
+  const t = useMessages(), { icon, title } = catalogEmpty(tab, filtered);
+  const action = tab === 'favorites' ? 'library:favorite' : tab === 'playlists' ? 'catalog:addToPlaylist' : undefined;
+  return <EmptyState icon={icon} title={t(title)}
+    hint={!filtered && canEdit && action ? t('catalog:cardMenuHint', { action: t(action) }) : undefined}>
+    {children}
+  </EmptyState>;
 }
 
 export function shapeOf(view: SourceHomeView): SourceCardShape {

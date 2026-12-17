@@ -4341,6 +4341,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const feature = { Id: '4'.repeat(32), Name: 'A feature', Type: 'Movie' };
   const short = { Id: '5'.repeat(32), Name: 'A short', Type: 'Movie' };
   const playlist = { Id: id, Name: 'Weekend', Type: 'Playlist', IsFolder: true };
+  const favorites = [feature, short];
   const items = [], writes = [];
   let editable = true, created = false;
   const api = await listen(t, createServer(async (req, res) => {
@@ -4360,6 +4361,15 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
     if (path === '/DisplayPreferences/usersettings') return json(200, { CustomPrefs: Object.fromEntries(Array.from({ length: 10 },
       (_, i) => ['homesection' + i, i ? 'none' : 'resume'])) });
     if (path.endsWith('/Items/Resume')) return json(200, { Items: [feature, short] });
+    if (path === '/Users/' + user + '/Items' && url.searchParams.get('IsFavorite') === 'true') {
+      return json(200, { Items: favorites.map(item => ({ ...item, UserData: { IsFavorite: true } })), TotalRecordCount: favorites.length });
+    }
+    if (req.method === 'DELETE' && path.startsWith('/UserFavoriteItems/')) {
+      const index = favorites.findIndex(item => path.endsWith('/' + item.Id));
+      if (index < 0) return json(404, {});
+      favorites.splice(index, 1);
+      return res.writeHead(204).end();
+    }
     if (path === '/Users/' + user + '/Items') return json(200, { Items: created ? [playlist] : [] });
     if (path === '/Users/' + user + '/Items/' + id) return json(200, playlist);
     if (path === '/Playlists/' + id + '/Users/' + user) return json(200, { UserId: user, CanEdit: editable });
@@ -4396,6 +4406,30 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   await page.getByLabel('Server URL').fill(api);
   await page.getByLabel('Username').fill('Dana');
   await button('Sign in').click();
+  await button('Library').click();
+  await button('Your playlists').click();
+  const hint = /Add to playlist.*More actions/;
+  await page.locator('.media-list .mm-empty-state').getByText(hint).waitFor();
+  await page.keyboard.press('Escape');
+  await button('Library').click();
+  await button('Cinema').click();
+  const tabs = page.locator('.catalog-view .catalog-tabs');
+  await tabs.getByRole('button', { name: 'Favorites' }).click();
+  const grid = page.locator('.catalog-view .catalog-grid');
+  for (const [index, item] of [feature, short].entries()) {
+    await grid.getByRole('button', { name: 'More actions for ' + item.Name }).click();
+    await page.locator('.card-menu').getByRole('button', { name: 'Remove from favorites' }).click();
+    if (!index) await grid.locator('.card-link:focus').filter({ hasText: short.Name }).waitFor();
+  }
+  const browse = button('Browse Movies');
+  await browse.waitFor();
+  assert.ok(await browse.evaluate(node => node.matches(':focus')));
+  await tabs.getByRole('button', { name: 'Playlists' }).click();
+  await page.locator('.catalog-view .mm-empty-state').getByText(hint).waitFor();
+  await browse.click();
+  assert.ok(await tabs.getByRole('button', { name: 'Movies', exact: true })
+    .evaluate(node => node.matches(':focus[aria-pressed=true]')));
+  await button('Home').click();
   async function add(title, create = false) {
     await button('More actions for ' + title).click();
     await button('Add to playlist').click();

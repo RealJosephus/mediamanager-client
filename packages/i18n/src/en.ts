@@ -57,6 +57,8 @@ export const messageFields = {
   'library:remaining': ["time"],
   'library:jumpTo': ["time"],
   'catalog:currentOnly': ['name'],
+  'catalog:cardMenuHint': ['action'],
+  'catalog:browseTab': ['name'],
   'catalog:shown': ["count"],
   'catalog:openIn': ["name"],
   'home:moreActions': ["name"],

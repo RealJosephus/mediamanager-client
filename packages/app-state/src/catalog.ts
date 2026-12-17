@@ -41,6 +41,7 @@ export function catalogEmpty(tab?: SourceLibraryTab, filtered = false) {
     case 'upcoming': return { icon: 'clock', title: 'library:noNextUp' } as const;
     case 'movies': return { icon: 'film', title: 'library:empty' } as const;
     case 'series': return { icon: 'tv', title: 'library:noShows' } as const;
+    case 'favorites': return { icon: 'heart', title: 'catalog:favoritesNone' } as const;
     case 'playlists': return { icon: 'list-tree', title: 'catalog:playlistNone' } as const;
     case 'books': return { icon: 'book-open', title: 'library:noBooks' } as const;
     case 'photos': case 'photo-albums': return { icon: 'photo', title: 'player:emptyPhotos' } as const;
@@ -291,7 +292,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const before = old ?? { entries: [], next: 0 };
     const pending = inFlight.current;
     pending.add(id);
-    if (!revalidate || !before.entries.length) put({ ...before, loading: true, failed: undefined });
+    // An empty page is also a settled result. Keep its actions mounted during a background refresh.
+    if (!revalidate || old?.failed && !old.entries.length) put({ ...before, loading: true, failed: undefined });
     const read = route.type === 'search' ? client.searchCatalog(slotId, model.revision,
       { group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '', offset, limit: size })
       : client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset, limit: size,

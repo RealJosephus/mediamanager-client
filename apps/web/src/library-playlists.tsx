@@ -11,6 +11,7 @@ import { MediaImage } from './media-image';
 import { Confirmation, Modal } from './modal';
 import { ListCreationForm, ListItemTools } from './media-list';
 import { EmptyState } from './empty-state';
+import { CatalogEmptyState } from './catalog-card';
 
 export function LibraryPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
@@ -83,7 +84,7 @@ export function LibraryPlaylists(props: ListProps) {
           </button>
         </li>)}</ul>}
         {!route.itemIds && directory && !directory.entries.length && !directory.next &&
-          <EmptyState icon="list-tree" title={t('catalog:playlistNone')} />}
+          <CatalogEmptyState tab="playlists" canEdit={account.model.playlists} />}
         {list && <>
           {list.overview && <p dir="auto">{list.overview}</p>}
           {list.kind === 'playlist' && !list.editable && <p>{t('catalog:readOnlyList')}</p>}

@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { catalogAlphabet as alphabet, catalogCount, catalogEmpty, catalogFilters, catalogShapes, catalogSizes,
+import { catalogAlphabet as alphabet, catalogCount, catalogFilters, catalogShapes, catalogSizes,
   defaultSearchExclusions, routeViews, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
@@ -9,10 +9,11 @@ import { useShellActions } from './shell-bar';
 import { SearchSources, SearchTypeFilter } from './search-sources';
 import { downloadChannel, type DownloadItem } from './offline-media';
 import { breakpoints, mediaGrid } from '@mediamanager/design-tokens';
+import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardKind, SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CardButton, SkeletonCard, type CatalogActions } from './catalog-card';
+import { CardButton, CatalogEmptyState, SkeletonCard, type CatalogActions } from './catalog-card';
 import { CatalogTabs } from './catalog-rail';
 import { moveInGrid } from './gamepad-navigation';
 import { Icon } from './icon';
@@ -143,6 +144,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const [dimensions, measure] = useState(() => ({ width: innerWidth, height: innerHeight }));
   const [failed, setFailed] = useState(false);
   const items = useRef<HTMLDivElement>(null), next = useRef<HTMLButtonElement>(null), input = useRef<HTMLInputElement>(null);
+  const focusedCard = useRef<{ key: string; cell: Element; index: number }>(undefined);
   const timer = useRef<number>(undefined), composing = useRef(false), anchor = useRef<{ id: string; top: number }>(undefined);
   const shell = useShellActions();
   const hasLocal = !!actions.localItems || !!actions.offline?.slots.length;
@@ -199,6 +201,20 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       group: 'videos' as const, title: item.title, open: () => actions.offline?.open(item) }))].filter(item =>
       included.includes(item.group) && item.title.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
   const loading = pages.pending.length > 0;
+  // A favorite or watched-state change can remove the focused card from this same result set.
+  useLayoutEffect(() => {
+    const point = focusedCard.current, grid = items.current;
+    if (!point) return;
+    if (foreground && point.key === pages.key && point.cell.isConnected) return;
+    focusedCard.current = undefined;
+    if (!foreground || point.key !== pages.key || !grid || loading || document.activeElement !== document.body) return;
+    const card = grid.children[Math.min(point.index, pages.entries.length - 1)];
+    const view = grid.closest('.catalog-view');
+    const target = card?.querySelector<HTMLButtonElement>('.card-link:enabled') ??
+      view?.querySelector<HTMLButtonElement>('.mm-empty-state button:enabled') ?? input.current ??
+      view?.querySelector<HTMLButtonElement>('.catalog-tabs [aria-pressed=true]') ?? view?.querySelector<HTMLButtonElement>('.catalog-heading button');
+    target?.focus();
+  }, [pages.entries, pages.key, foreground, loading]);
   const focusResult = useSearchResultFocus(input,
     field => field.closest('.catalog-view')?.querySelector<HTMLButtonElement>(
       '.media-link-result:enabled, .local-search-results button:enabled, .catalog-grid .card-link:enabled'),
@@ -293,8 +309,13 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     : loading ? t('library:loading') : undefined;
   const empty = !link && !loading && !localItems.length && !pages.entries.length && !pages.failed.length && !home.pending.length;
   const filtered = !!applied.length || !!letter;
-  const emptyState = catalogEmpty(tab, filtered);
   const showTabs = tabs.length > 1 && !(route.type === 'library' && (route.parentId || route.filters));
+  const browseButton = useRef<HTMLButtonElement>(null);
+  const browseTab = empty && !filtered && showTabs && (tab === 'favorites' || tab === 'playlists')
+    ? tabs.find(value => value !== 'favorites' && value !== 'playlists') : undefined;
+  function selectTab(value: typeof tabs[number]) {
+    if (tab !== value) { setTab(value); filter({}); jump(undefined); }
+  }
   function resetFilters() {
     (filterButton.current ?? indexButton.current)?.focus({ preventScroll: true });
     filter({}); jump(undefined);
@@ -353,9 +374,9 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     </> : <>
       <div className="catalog-navigation" data-inline={showTabs && !sorts || undefined}>
         {showTabs && <CatalogTabs selected={tab} label={title}>
-          {tabs.map(value => <button key={value} aria-pressed={tab === value} onClick={() => {
-            if (tab !== value) { setTab(value); filter({}); jump(undefined); }
-          }}>{sheet && route.type === 'category' && value === route.kind ? t('catalog:all') : t(`catalog:${value}` as const)}</button>)}
+          {tabs.map(value => <button key={value} ref={browseTab === value ? browseButton : undefined}
+            aria-pressed={tab === value} onClick={() => selectTab(value)}>
+            {sheet && route.type === 'category' && value === route.kind ? t('catalog:all') : t(`catalog:${value}` as const)}</button>)}
         </CatalogTabs>}
         {(!empty || filtered || popup || sorts && sort !== 'title') && <div className="catalog-tools">
           {sorts && <div className="catalog-sort">
@@ -395,7 +416,13 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       </nav>}
     </>}
     {pages.previous.length > 0 && <button className="secondary" onClick={() => { rememberAnchor(); pages.loadPrevious(); }}>{t('home:previous')}</button>}
-    {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" onKeyDown={moveInGrid} aria-busy={loading || refreshing} ref={items} style={{
+    {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" onKeyDown={moveInGrid}
+      onFocusCapture={event => {
+        const cell = event.target.closest('[data-card]');
+        if (cell?.parentElement === event.currentTarget) focusedCard.current = {
+          key: pages.key, cell, index: Array.prototype.indexOf.call(event.currentTarget.children, cell),
+        };
+      }} aria-busy={loading || refreshing} ref={items} style={{
       '--columns': columns, '--user-cards-size-adjust': size,
     } as CSSProperties}>
       {/* content-visibility remembers even offscreen heights across layout changes. */}
@@ -413,9 +440,14 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         hint={term ? t(term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint)
           ? 'catalog:shortTerm' : 'catalog:searchHint') : undefined} />
       : search ? <EmptyState icon="layers" title={t(!scope.selected.length ? 'catalog:selectSources' : 'catalog:noSource')} />
-      : <EmptyState icon={emptyState.icon} title={t(emptyState.title)}>
+      : <CatalogEmptyState tab={tab} filtered={filtered} canEdit={views.some(({ slot }) =>
+          tab === 'playlists' ? actions.lists?.available(slot.slotId) : tab === 'favorites' && isPersonalMediaSlot(slot))}>
         {filtered && <button className="secondary" onClick={resetFilters}>{t('catalog:reset')}</button>}
-      </EmptyState>)}
+        {browseTab && <button className="secondary" onClick={() => {
+          browseButton.current?.focus({ preventScroll: true });
+          selectTab(browseTab);
+        }}>{t('catalog:browseTab', { name: t(`catalog:${browseTab}` as const) })}</button>}
+      </CatalogEmptyState>)}
     {pages.failed.map(target => <div role="alert" key={target.id} className="catalog-notice">
       {t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
       <button className="secondary" onClick={() => pages.retry(target)}>{t('common:retry')}</button>
