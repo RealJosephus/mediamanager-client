@@ -23,12 +23,14 @@
   .music-navigation .library-page-head { margin-block: 0; position: sticky; inset-block-start: 0; z-index: 3; }
   .music-navigation .library-page-title > bdi, .music-navigation .music-cover-frame { display: none; }
   .music-library { scroll-padding-block-start: var(--mm-bar-top, 48px); }
-  .music-stage .music-list { margin-block: var(--mm-space-xs); }
+  .music-stage > .music-library { padding-block-end: 0; }
+  .music-stage .music-list { margin-block: 0; }
+  .music-stage .music-item { padding-block: var(--mm-space-xs); }
   @container music-library (min-width: 440px) {
     .music-stage:not([data-lyrics]) .music-navigation {
       display: flex; align-items: center; gap: var(--mm-space-md); position: sticky; inset-block-start: 0; z-index: 3;
     }
-    .music-navigation .library-page-head { min-width: 0; flex: 1 0 auto; max-width: 42%; position: static; }
+    .music-navigation:has(.catalog-tabs) .library-page-head { min-width: 0; flex: 1 0 auto; max-width: 42%; position: static; }
     .music-navigation .catalog-tabs { min-width: 0; margin-inline-start: auto; }
   }
 }
@@ -243,7 +245,6 @@ body:has(.workspace[data-page-fullscreen]) .music-player.compact {
   .music-stage[data-lyrics] .mm-listening-meta strong { font-size: 18px; }
 }
 @media (max-height: 479px) {
-  .music-stage[data-lyrics] > .music-library { padding-block-end: 0; }
   .music-stage[data-lyrics] .music-player { min-height: 0; }
   .music-lyrics { margin-block: 0; padding-block: 0; }
   .music-lyrics[data-synced] > * { font-size: 20px; }
@@ -264,6 +265,7 @@ body:has(.workspace[data-page-fullscreen]) .music-player.compact {
     padding: var(--mm-space-sm); overflow-y: auto;
   }
   .music-player .music-playing-title { flex: none; }
+  .mm-listening-header .mm-icon-button:last-child { margin-inline-end: 0; }
   .music-stage .music-player > .music-transport { width: 100%; gap: 0; }
   /* Keep the same player mounted and place its lyrics below the library heading. */
   .music-stage[data-lyrics] .music-player :is(.music-lyrics, .mm-empty-state[role]) {

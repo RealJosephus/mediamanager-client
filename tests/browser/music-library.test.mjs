@@ -361,12 +361,14 @@ for (const quality of [false, true]) test(quality
   await page.waitForFunction(audio => audio === document.querySelector('audio') && audio.paused && Math.abs(audio.currentTime - 8.25) < 0.01, original);
   assert.equal(await page.locator('.music-lyrics [aria-current="time"] .current-word').innerText(), 'Last');
   assert.deepEqual(await lyricHeights(), beforeSeek, 'Highlighting a lyric must not reflow the other lines');
-  for (const viewport of [{ width: 568, height: 320 }, { width: 600, height: 280 }, { width: 480, height: 300 }]) {
+  for (const viewport of [{ width: 568, height: 320 }, { width: 600, height: 280 }, { width: 480, height: 300 }, { width: 844, height: 390 }]) {
     await page.setViewportSize(viewport);
     await page.waitForFunction(() => {
       const pane = document.querySelector('.music-lyrics').getBoundingClientRect();
       const line = document.querySelector('.music-lyrics [aria-current="time"]').getBoundingClientRect();
-      return line.top >= pane.top && line.bottom <= pane.bottom && pane.height >= 2 * line.height;
+      const heading = document.querySelector('.music-library .library-page-head').getBoundingClientRect();
+      return line.top >= pane.top && line.bottom <= pane.bottom && pane.height >= 2 * line.height &&
+        Math.abs(heading.width - pane.width) < 1;
     });
     assert.ok(await page.locator('.music-transport button, .mm-music-seek-row input').evaluateAll(nodes => {
       const lyrics = document.querySelector('.music-lyrics').getBoundingClientRect();
@@ -390,6 +392,13 @@ for (const quality of [false, true]) test(quality
   await more();
   await button('Queue (2)').click();
   assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Prelude', 'Finale']);
+  await page.setViewportSize({ width: 480, height: 300 });
+  await page.waitForFunction(() => {
+    const item = document.querySelector('.music-item[aria-current]').getBoundingClientRect();
+    const pane = document.querySelector('.music-library').getBoundingClientRect();
+    return item.top >= document.querySelector('.music-library .library-page-head').getBoundingClientRect().bottom && item.bottom <= pane.bottom;
+  });
+  await page.setViewportSize({ width: 354, height: 780 });
   await page.locator('.music-row:has([aria-current]) .list-more').click();
   await button('Move item up').click();
   assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Finale', 'Prelude']);

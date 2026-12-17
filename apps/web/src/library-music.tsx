@@ -7,6 +7,7 @@ import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
+import { observePanelSize } from './anchored-panel';
 import { CatalogTabs } from './catalog-rail';
 import { IconButton, LibraryHeading } from './library-heading';
 import { Icon } from './icon';
@@ -73,6 +74,18 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     item.focus({ preventScroll: true });
     item.scrollIntoView({ block: 'nearest' });
   }, [expanded, route, listening.readingLyrics, library.entries.length, library.queueReady]);
+
+  useLayoutEffect(() => {
+    const panel = pane.current;
+    if (!expanded || !panel || listening.readingLyrics || (!library.queueView && !route.album)) return;
+    return observePanelSize(() => {
+      // On rotation or track change, keep keyboard navigation ahead of playback.
+      const focused = document.activeElement;
+      if (focused?.closest('dialog[open]')) return;
+      const target = panel.contains(focused) ? focused?.closest('.music-row') : panel.querySelector('.music-item[aria-current]');
+      target?.scrollIntoView({ block: 'nearest' });
+    }, panel);
+  }, [expanded, route, listening.readingLyrics, current?.key]);
 
   useEffect(() => {
     if (!expanded || !target || !library.queueReady) return;
