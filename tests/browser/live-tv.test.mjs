@@ -148,6 +148,10 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByRole('status').filter({ hasText: 'Recording scheduled' }).waitFor();
     assert.equal(rule?.RecordAnyTime, true);
     assert.equal(rule?.PostPaddingSeconds, 90);
+    await broadcast.click();
+    await page.locator('.live-summary').getByText('Series recording', { exact: true }).waitFor();
+    assert.equal(await button('Record series').count(), 0);
+    await button('Back').click();
     await button('Series timers').click();
     await page.getByRole('button', { name: /Studio broadcast/ }).click();
     await page.getByText('Series recording · Every day', { exact: true }).waitFor();
@@ -180,12 +184,19 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await broadcast.click();
     await button('Back').click();
     await broadcast.and(page.locator(':focus')).waitFor();
+    await page.setViewportSize({ width: 320, height: 568 });
     await button('Watch live').click();
     await button('Stop playback').waitFor();
+    assert.equal(await button('Back').count(), 0);
+    await page.locator('.stage').getByText('7 · Studio TV', { exact: true }).first().waitFor();
+    await page.locator('.live-summary .live-elapsed').waitFor();
+    const stage = await page.locator('.live-guide .stage').boundingBox();
+    assert.equal(stage.x, 0);
+    assert.equal(stage.width, 320);
     assert.ok(requests.some(req => req.path === 'Sessions/Playing' && req.body.LiveStreamId === 'lease'));
     assert.ok(requests.some(req => /^media\/part\d\d\.ts$/.test(req.path)));
     await button('Stop playback').click();
-    await button('Watch live').waitFor();
+    await button('Watch live').and(page.locator(':focus')).waitFor();
     assert.equal(requests.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.PlaySessionId === play).length, 1);
     assert.equal(requests.filter(req => req.path === 'LiveStreams/Close').length, 0);
     assert.equal(requests.filter(req => req.path === 'Videos/ActiveEncodings').length, 0);
@@ -195,9 +206,11 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByRole('button', { name: /Evening report.*Recorded/ }).waitFor();
     await page.getByRole('button', { name: /Current recording.*Recording/ }).click();
     await button('Stop playback').waitFor();
+    assert.equal(await button('Back').count(), 0);
+    await page.locator('.live-summary').getByText('Recording · Studio TV', { exact: true }).waitFor();
     assert.ok(requests.some(req => req.path === 'Sessions/Playing' && req.body.ItemId === capture.Id));
     await button('Stop playback').click();
-    await page.getByRole('button', { name: /Current recording/ }).waitFor();
+    await page.getByRole('button', { name: /Current recording/ }).and(page.locator(':focus')).waitFor();
     assert.equal(requests.filter(req => req.path === 'LiveStreams/Open').length, 1);
     assert.equal(requests.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).length, 1);
   } catch (error) {

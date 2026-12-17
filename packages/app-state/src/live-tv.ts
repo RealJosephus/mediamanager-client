@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { message } from '@mediamanager/i18n';
 import type { SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
@@ -283,8 +284,14 @@ export function programTags(program: SourceEpgProgram, enabled: SourceEpgProgram
   return [
     ...program.category ? [categories[program.category]] : [],
     ...flag ? [indicators[flag]] : [],
-    ...program.recording ? ['library:recordingActive' as const] : [],
+    ...program.recording ? ['library:recordingActive' as const] : program.timerId ? ['library:recordingScheduled' as const] : [],
+    ...program.seriesTimerId ? ['library:seriesTimer' as const] : [],
   ];
+}
+
+export function recordingInfo(guide: LiveGuide, item: SourceRecordingEntry, t: typeof message) {
+  return [t(item.inProgress ? 'library:recordingActive' : 'library:recorded'), item.channelName,
+    item.recordedAt && guide.formats.date.format(new Date(item.recordedAt))].filter(Boolean).join(' · ');
 }
 
 export function useGuideGrid({ channels, byChannel, startIso, endIso, clock }: LiveGuide) {

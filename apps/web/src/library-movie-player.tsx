@@ -28,7 +28,7 @@ import type { SourceDirectVideoProfile, SourceSpatialVideo, SourceVideoLimits } 
 import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-source';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { DevicePanel } from './device-playback';
-import { IconButton } from './library-heading';
+import { IconButton, LibraryHeading } from './library-heading';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { PlaybackQuality } from './playback-quality';
 import { DanmakuPanel } from './danmaku-panel';
@@ -989,6 +989,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   ].filter((row): row is [string, string] => !!row[1]);
   const diagnosticSummary = diagnosticRows?.map(([label, value]) => label + '  ' + value).join('\n');
   return <>
+    {phase === 'idle' && !windowSurface && (live || movie.type === 'recording') &&
+      <LibraryHeading title={movie.title} action={{ label: t('library:guideBack'), run: stopFromControls }} />}
     <section className={(windowSurface ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
       hidden={recovering && !windowSurface}
       data-native-inline={inline ? true : undefined}

@@ -2,7 +2,7 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import { PlaybackRecovery } from '@mediamanager/app-state/playback-recovery';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { playbackFailure } from '@mediamanager/app-state/video';
-import { channelLabel, guideSections, programTags, programTime, recordingDays, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
+import { channelLabel, guideSections, programTags, programTime, recordingDays, recordingInfo, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -54,6 +54,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
   if (watching) return <LiveChannel key={watching.id} hub={hub} slotId={slot.slotId} channel={watching} insets={insets} close={back} />;
   const title = program?.title ?? timer?.title ?? (channel ? channelLabel(channel) : t('library:liveTv'));
   const detail = program ?? timer;
+  const tags = program && programTags(program).map(key => t(key)).join(' · ');
   return <View style={insets} className="flex-1 bg-canvas gap-3">
     <LibraryHeading title={title} back={back} preferred>
       {!detail && <Action iconOnly icon="reload" label={t('library:guideRefresh')} press={guide.refresh} />}
@@ -69,15 +70,15 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
     {detail ? <ScrollView contentContainerStyle={actionListContent}>
       <Text className="text-secondary text-xl">{[selectedChannel && channelLabel(selectedChannel), timer?.channelName,
         detail.startIso && guide.formats.date.format(new Date(detail.startIso)), programTime(guide, detail, true)].filter(Boolean).join(' · ')}</Text>
+      {!!tags && <Text className="text-ink text-lg">{tags}</Text>}
       {!!program?.overview && <Text className="text-ink text-lg">{program.overview}</Text>}
       {!!timer?.status && <Text className="text-ink text-lg">{timer.status}</Text>}
       {timer?.series && <Text className="text-ink text-lg">{[t('library:seriesTimer'),
         timer.days && recordingDays(timer.days, guide.locale, t('library:everyDay'))].filter(Boolean).join(' · ')}</Text>}
       {selectedChannel && program && supportsVideo && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
         <Action label={t('library:watchChannel')} primary press={() => watch(selectedChannel)} />}
-      {!!program?.timerId && <Text className="text-ink text-lg">{t('library:recordingScheduled')}</Text>}
       {canRecord && !guide.saving && program && Date.parse(program.endIso) > Date.now() && <>
-        {!program.timerId && <Action label={t('library:recordProgram')} press={() => void guide.schedule(false)} />}
+        {!program.timerId && !program.recording && <Action label={t('library:recordProgram')} press={() => void guide.schedule(false)} />}
         {program.isSeries && !program.seriesTimerId && <>
           <Airtime guide={guide} start={program.startIso} />
           <Action label={t('library:recordSeries')} press={() => void guide.schedule(true)} />
@@ -119,9 +120,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
       {guide.loading ? <Text className="text-secondary text-lg">{t('library:loading')}</Text> : !guide.error && <FlashList
         data={guide.recordings} keyExtractor={row => row.id}
         ListEmptyComponent={<Text className="text-secondary text-lg">{t('library:noRecordings')}</Text>}
-        renderItem={({ item }) => <View className="p-2"><Action label={[item.title,
-          t(item.inProgress ? 'library:recordingActive' : 'library:recorded'), item.channelName,
-          item.recordedAt && guide.formats.date.format(new Date(item.recordedAt))].filter(Boolean).join(' · ')}
+        renderItem={({ item }) => <View className="p-2"><Action label={[item.title, recordingInfo(guide, item, t)].join(' · ')}
           disabled={!supportsVideo || !item.canPlay} press={() => watch(item)} /></View>} />}
     </> : guide.timersOpen ? <>
       {guide.loading ? <Text className="text-secondary text-lg">{t('library:loading')}</Text> : !guide.error && <FlashList
