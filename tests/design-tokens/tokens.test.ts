@@ -115,6 +115,10 @@ test('grid sizing observes viewport tiers, usable width, rail collapse and the 1
   assert.equal(mediaGrid(354, 'landscape').columnWidth, 151);
   assert.equal(mediaGrid(354, 'landscape', { adjust: -1 }).columns, 1);
   assert.equal(mediaGrid(320, 'landscape').columns, 1);
+  assert.equal(mediaGrid(365, 'banner').columnWidth, 325);
+  assert.equal(mediaGrid(365, 'banner', { adjust: 1 }).columns, 2);
+  assert.equal(mediaGrid(568, 'banner').columns, 2);
+  assert.equal(mediaGrid(768, 'banner', { adjust: -1 }).columns, 1);
   assert.equal(mediaGrid(379, 'poster').columns, 2);
   assert.equal(mediaGrid(380, 'poster').columnWidth, 316 / 3);
   assert.equal(mediaGrid(380, 'poster', { indexRail: 48 }).indexRail, 0);

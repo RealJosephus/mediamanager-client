@@ -228,6 +228,7 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
   }
   return <article className="media-card" data-shape={shape} data-compact={compact || undefined} data-menu-open={!!dialog || undefined}
     data-kind={card.kind} data-tile={tile || undefined}
+    data-stacked-caption={!compact && !tile && !resume && !episode && shape !== 'list' || undefined}
     data-result={mixedResults ? 'mixed' : undefined}
     onPointerEnter={event => { if (event.pointerType === 'mouse') preview?.(entry); }}
     onPointerLeave={() => preview?.()}

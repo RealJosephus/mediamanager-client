@@ -2527,21 +2527,30 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await page.locator('.catalog-grid .card-link').first().waitFor();
   const posters = page.locator('.catalog-grid .media-card');
   await posters.nth(1).getByText('Drama 1: Across the mountains', { exact: true }).waitFor();
-  assert.ok(await posters.evaluateAll(items => {
-    const [short, long] = items;
-    const rect = (node, selector) => node.querySelector(selector).getBoundingClientRect();
-    const title = rect(long, '.card-caption > bdi');
-    const menu = rect(long, '.card-actions');
-    const line = parseFloat(getComputedStyle(long.querySelector('.card-caption > bdi')).lineHeight);
-    return Math.abs(title.height - 2 * line) < 1 && title.bottom <= rect(long, 'small').top &&
-      Math.abs(rect(short, '.card-caption > bdi').height - line) < 1 &&
-      Math.abs(rect(short, 'small').top - rect(long, 'small').top) < 1 &&
-      long.querySelector('.card-link').contains(document.elementFromPoint(title.right - 12, title.bottom - 3)) &&
-      long.querySelector('.card-actions').contains(document.elementFromPoint(menu.right - 12, menu.bottom - 4));
-  }), 'Long poster titles wrap without covering the year or handing title taps to the menu');
-  await button('View').click();
-  await button('View Posters').click();
-  await page.getByRole('option', { name: 'List', exact: true }).click();
+  const switchLayout = async (before, after) => {
+    await button('View').click();
+    await button('View ' + before).click();
+    await page.getByRole('option', { name: after, exact: true }).click();
+  };
+  for (const [before, after] of [['Posters', 'Square'], ['Square', 'Landscape'], ['Landscape', 'Banners']]) {
+    assert.ok(await posters.evaluateAll(items => {
+      const [short, long] = items;
+      const rect = (node, selector) => node.querySelector(selector).getBoundingClientRect();
+      const title = rect(long, '.card-caption > bdi');
+      const menu = rect(long, '.card-actions');
+      const line = parseFloat(getComputedStyle(long.querySelector('.card-caption > bdi')).lineHeight);
+      return Math.abs(title.height - 2 * line) < 1 && title.bottom <= rect(long, 'small').top &&
+        Math.abs(rect(short, '.card-caption > bdi').height - line) < 1 &&
+        Math.abs(rect(short, 'small').top - rect(long, 'small').top) < 1 &&
+        long.querySelector('.card-link').contains(document.elementFromPoint(title.right - 12, title.bottom - 3)) &&
+        long.querySelector('.card-actions').contains(document.elementFromPoint(menu.right - 12, menu.bottom - 4));
+    }), before + ' wrap titles without covering the year or handing title taps to the menu');
+    await switchLayout(before, after);
+    await page.keyboard.press('Escape');
+    await page.locator('.catalog-view-popover').waitFor({ state: 'hidden' });
+  }
+  assert.equal(await page.locator('.catalog-grid').evaluate(grid => grid.style.getPropertyValue('--columns')), '1');
+  await switchLayout('Banners', 'List');
   const checkListHeight = () => page.waitForFunction(() => {
     const grid = document.querySelector('.catalog-grid:has([data-shape=list])');
     if (grid?.childElementCount !== 36) return false;

@@ -7,7 +7,7 @@ export const chrome = {
   playerDrawer: 360, miniPlayer: 58, tvRail: 72, touchTarget: 44, spatialTarget: 48,
 } as const;
 
-export type CardShape = 'poster' | 'landscape' | 'square';
+export type CardShape = 'poster' | 'landscape' | 'square' | 'banner';
 
 // Offset from the lower left. Keep the two original marks in place, then grow out
 // along both axes. The far corner always stands for the remaining sources.
@@ -36,10 +36,10 @@ export function viewportClass(width: number) {
 
 // Each tuple holds minimum count, maximum count and target width in logical pixels.
 const grids = {
-  compact: { gap: 12, padding: 20, poster: [2, 3, 104], landscape: [1, 2, 144], square: [2, 3, 104] },
-  medium: { gap: 16, padding: 32, poster: [4, 5, 128], landscape: [2, 3, 272], square: [4, 5, 128] },
-  expanded: { gap: 20, padding: 64, poster: [6, 7, 144], landscape: [3, 4, 272], square: [5, 6, 164] },
-  wide: { gap: 20, padding: 64, poster: [8, 10, 144], landscape: [4, 6, 292], square: [7, 9, 164] },
+  compact: { gap: 12, padding: 20, poster: [2, 3, 104], landscape: [1, 2, 144], square: [2, 3, 104], banner: [1, 2, 240] },
+  medium: { gap: 16, padding: 32, poster: [4, 5, 128], landscape: [2, 3, 272], square: [4, 5, 128], banner: [2, 3, 304] },
+  expanded: { gap: 20, padding: 64, poster: [6, 7, 144], landscape: [3, 4, 272], square: [5, 6, 164], banner: [3, 4, 304] },
+  wide: { gap: 20, padding: 64, poster: [8, 10, 144], landscape: [4, 6, 292], square: [7, 9, 164], banner: [4, 6, 312] },
 } as const;
 
 export function mediaGrid(width: number, shape: CardShape, options: {
@@ -48,7 +48,7 @@ export function mediaGrid(width: number, shape: CardShape, options: {
   const size = viewportClass(width);
   const { gap, padding, [shape]: [min, max, target] } = grids[size];
   if (options.television) {
-    const columns = { poster: 6, landscape: 4, square: 5 }[shape];
+    const columns = { poster: 6, landscape: 4, square: 5, banner: 4 }[shape];
     const available = width - 2 * 68 - chrome.tvRail;
     return { columns, columnWidth: (available - (columns - 1) * 20) / columns, gap: 20, padding: 68, indexRail: 0 };
   }

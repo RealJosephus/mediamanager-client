@@ -218,7 +218,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   // Only the desktop gutter has room for a rail outside the cards and toolbar.
   const indexRail = indexVisible && !sheet && dimensions.width >= breakpoints.expanded &&
     dimensions.height > alphabet.length * 24 + 120 && popup !== 'alphabet';
-  const geometry = mediaGrid(dimensions.width, shape === 'banner' || shape === 'list' ? 'landscape' : shape,
+  const geometry = mediaGrid(dimensions.width, shape === 'list' ? 'landscape' : shape,
     { pinned, adjust: size });
   const columns = mixedResults ? Math.max(2, mediaGrid(dimensions.width, 'landscape', { pinned }).columns + (dimensions.width >= 600 ? 1 : 0)) :
     shape === 'list' ? 1 : geometry.columns;
