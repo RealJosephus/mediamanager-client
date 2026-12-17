@@ -61,6 +61,12 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .secondary { background-color: var(--mm-btn-subtle-bg); color: var(--mm-btn-subtle-fg); font-weight: 500; }
 .secondary:hover, .player-drawer aside button:hover { background-color: var(--mm-btn-subtle-hover); }
 .audio-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+details.audio-options > summary {
+  width: 100%; min-height: var(--tap-target); justify-content: space-between; gap: var(--mm-space-sm);
+  padding-inline-end: var(--mm-space-xs); list-style: none; border-radius: var(--control-radius);
+}
+details.audio-options > summary::-webkit-details-marker { display: none; }
+details.audio-options[open] > summary > svg { transform: rotate(180deg); }
 .file-reselect { display: flex; flex-wrap: wrap; gap: .5rem; }
 .app:has(.mm-start-hub, .mm-connect-wizard) .file-reselect { display: none; }
 .audio-options { margin-top: 16px; }

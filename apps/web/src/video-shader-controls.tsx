@@ -11,7 +11,7 @@ import { schemaInputError } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
 import type { LibraryHost } from './library-host-port';
 import { openPluginWorker } from './library-source';
-import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { ChoiceMenu, PlaybackOptions, SettingSwitch } from './selection-controls';
 import { usePlaybackPluginRevision } from './playback-plugin-events';
 import { videoAdapter, type ShaderTarget } from './video-shader-target';
 import { HeadsetOptions } from './headset-options';
@@ -32,10 +32,9 @@ export function VideoShaderControls({ target, scope = 'local', host, expanded = 
     return () => target?.lifetime?.removeEventListener('abort', stop);
   }, [target, expanded]);
   if (!target || blocked || target.lifetime?.aborted) return null;
-  return <details ref={details} className="audio-options" onToggle={e => { if (e.currentTarget.open) setOpened(target); }}>
-    <summary>{localText('library:shaderPlugin')}</summary>
+  return <PlaybackOptions ref={details} label={localText('library:shaderPlugin')} onOpen={() => setOpened(target)}>
     {opened === target && <ShaderSettings host={host} key={scope + ':' + plugins} target={target} scope={scope} />}
-  </details>;
+  </PlaybackOptions>;
 }
 
 function ShaderSettings({ target, scope, host }: { target: ShaderTarget; scope: string; host?: LibraryHost }) {

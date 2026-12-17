@@ -120,6 +120,28 @@ export function MultiChoiceMenu<T extends Value>(props: MenuProps<T> & { value: 
   return <Menu<T> {...props} multiple />;
 }
 
+export function PlaybackOptions({ ref, label, onOpen, children }: {
+  ref?: RefObject<HTMLDetailsElement | null>; label: string; onOpen(): void; children: ReactNode;
+}) {
+  const local = useRef<HTMLDetailsElement>(null);
+  const target = ref ?? local;
+  useLayoutEffect(() => {
+    const panel = target.current;
+    const body = panel?.closest('.anchored-popover-body');
+    if (!panel || !body) return;
+    // Providers add their controls asynchronously below the last visible row.
+    return observePanelSize(() => {
+      if (!panel.open) return;
+      const item = panel.offsetHeight <= body.clientHeight ? panel : panel.querySelector('.choice-menu');
+      item?.scrollIntoView({ block: 'nearest' });
+    }, panel);
+  }, [target]);
+  return <details ref={target} className="audio-options" onToggle={event => { if (event.currentTarget.open) onOpen(); }}>
+    <summary>{label}<Icon name="down" size={16} /></summary>
+    {children}
+  </details>;
+}
+
 type Opening = { touch: boolean; fromEnd: boolean };
 
 function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {

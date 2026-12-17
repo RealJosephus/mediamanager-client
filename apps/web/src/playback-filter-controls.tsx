@@ -6,7 +6,7 @@ import type { FilterTarget } from '@mediamanager/host-core/playback-filters';
 import { usePlaybackFilters, type FilterCatalogPort } from '@mediamanager/app-state/playback-filters';
 import { openPluginWorker } from './library-source';
 import { usePlaybackPluginRevision } from './playback-plugin-events';
-import { ChoiceMenu } from './selection-controls';
+import { ChoiceMenu, PlaybackOptions } from './selection-controls';
 
 function openCatalog(host?: LibraryHost): FilterCatalogPort {
   const worker = openPluginWorker(host);
@@ -27,10 +27,9 @@ export function PlaybackFilterControls({ target, host }: { target?: FilterTarget
     return () => target?.lifetime?.removeEventListener('abort', stop);
   }, [target]);
   if (!target?.kinds.length || target === blocked || target.lifetime?.aborted) return null;
-  return <details className="audio-options" onToggle={e => { if (e.currentTarget.open) setOpened(true); }}>
-    <summary>{localText('library:filterPlugin')}</summary>
+  return <PlaybackOptions label={localText('library:filterPlugin')} onOpen={() => setOpened(true)}>
     {opened && <FilterSettings key={generation + ':' + plugins} target={target} host={host} />}
-  </details>;
+  </PlaybackOptions>;
 }
 
 function FilterSettings({ target, host }: { target: FilterTarget; host?: LibraryHost }) {

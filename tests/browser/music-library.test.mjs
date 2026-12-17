@@ -294,6 +294,13 @@ for (const quality of [false, true]) test(quality
     await setSleep('Off');
     assert.equal(await sleep.locator('time').count(), 0);
     await setSleep('End of track');
+    await page.locator('.music-listening-options summary').click();
+    await page.waitForFunction(() => {
+      const filters = document.querySelector('.music-listening-options details[open]');
+      const provider = filters?.querySelector('.choice-menu')?.getBoundingClientRect();
+      return provider && provider.top >= filters.querySelector('summary').getBoundingClientRect().bottom &&
+        provider.bottom <= filters.closest('[data-scroll]').getBoundingClientRect().bottom + 1;
+    });
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.locator('.music-row').getByRole('button', { name: /Add to queue/ }).first().click();
@@ -352,6 +359,12 @@ for (const quality of [false, true]) test(quality
   await more();
   await button('Lyrics').click();
   await page.getByRole('alert').filter({ hasText: 'This account does not have access.' }).waitFor();
+  await page.setViewportSize({ width: 480, height: 300 });
+  assert.ok(await button('Retry').evaluate(button => {
+    const box = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(box.x + box.width / 2, box.bottom - 1));
+  }), 'The lyrics retry button must be fully visible');
+  await page.setViewportSize({ width: 354, height: 780 });
   fixture.lyrics = 'timed';
   await button('Retry').click();
   await button('Last verse').waitFor();

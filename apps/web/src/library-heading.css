@@ -22,15 +22,6 @@
 .library-page-head .choice-trigger { min-width: 0; max-width: 100%; }
 .library-page-head .music-cover-frame { width: var(--tap-target); height: var(--tap-target); }
 .library-page > .catalog-tabs { margin-block-start: 0; padding-block: 0; }
-@media (max-height: 479px) {
-  .library-page > .mm-empty-state[role] {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--mm-space-md);
-    margin-block: var(--mm-space-sm); min-height: var(--tap-target);
-  }
-  .library-page > .mm-empty-state > :is(svg, button) { margin-block: 0; }
-  .library-page > .mm-empty-state > svg { width: 24px; height: 24px; }
-  .library-page > .mm-empty-state > strong { font-size: 15px; }
-}
 .modal .library-page-head { margin-block-start: 0; background-color: var(--mm-surface-modal); }
 .modal[data-navigation] {
   --modal-inset: clamp(16px, 3vw, 24px);

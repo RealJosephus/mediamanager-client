@@ -391,8 +391,8 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
               {(formatTime ?? formatWallClockTime)(library.sleep.until)}</time></>}
             choices={sleepPresets.map(value => ({ value, label: sleepLabel(value, t) }))} onChange={queue.setSleep} />
         </fieldset>}
+        {filterTarget && <PlaybackFilterControls target={filterTarget} host={host} />}
       </div>
-      {filterTarget && <PlaybackFilterControls target={filterTarget} host={host} />}
     </AnchoredPopover>
     {listening.readingLyrics && <MusicLyrics lyrics={listening.lyrics} time={time} seek={canSeek ? seek : undefined} />}
     {!compact && canSeek && duration > 0 && <label className="mm-music-seek-row">

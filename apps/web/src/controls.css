@@ -606,6 +606,15 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 @media (max-height: 520px) {
   .mm-empty-state[role] { margin-block: var(--mm-space-lg); }
 }
+@media (max-height: 479px) {
+  :is(.library-page, .music-player) > .mm-empty-state[role] {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--mm-space-sm) var(--mm-space-md);
+    margin-block: var(--mm-space-sm); min-height: var(--tap-target);
+  }
+  :is(.library-page, .music-player) > .mm-empty-state > :is(svg, button) { margin-block: 0; }
+  :is(.library-page, .music-player) > .mm-empty-state > svg { width: 24px; height: 24px; }
+  :is(.library-page, .music-player) > .mm-empty-state > strong { font-size: 15px; }
+}
 
 .schema-number { display: grid; gap: var(--mm-space-xs); min-width: 0; }
 .number-stepper {
