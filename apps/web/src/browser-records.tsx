@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { message as t } from '@mediamanager/i18n';
 import { useDeviceFormats } from '@mediamanager/i18n/react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
@@ -85,6 +85,24 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
 
 const focusableRecord = 'button.record-open:enabled, .browser-record:not(:has(button.record-open:enabled)) > button.record-more:enabled';
 
+export function BrowserFilter({ label, clear, submit, onKeyDown, ...input }: ComponentProps<'input'> & {
+  label: string; clear(): void; submit(): void;
+}) {
+  return <form className="browser-filter" role="search" autoComplete="off" onSubmit={event => {
+    event.preventDefault(); submit();
+  }}>
+    <Icon name="search" size={17} />
+    <input dir="auto" spellCheck={false} autoCapitalize="off" enterKeyHint="search" placeholder={label} aria-label={label}
+      {...input} onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.key === 'Escape' && event.currentTarget.value) {
+          event.preventDefault(); event.stopPropagation(); clear();
+        } else onKeyDown?.(event);
+      }} />
+    <button type="button" className="record-clear" aria-label={t('catalog:clear')} onClick={clear}><Icon name="close" size={16} /></button>
+  </form>;
+}
+
 function RecordFilter({ form, run }: { form: WorkspaceForm; run: Execute }) {
   const field = form.fields[0]!, input = useRef<HTMLInputElement>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -111,31 +129,21 @@ function RecordFilter({ form, run }: { form: WorkspaceForm; run: Execute }) {
     input.current!.focus();
     apply();
   }
-  return <form className="browser-filter" role="search" autoComplete="off" onSubmit={event => {
-    event.preventDefault();
-    apply();
-  }}>
-    <Icon name="search" size={17} />
-    <input ref={input} name={field.name} defaultValue={field.value} placeholder={field.label} aria-label={field.label}
-      dir="auto" spellCheck={false} autoCapitalize="off" enterKeyHint="search" onBlur={() => { enterResults.current = false; }}
-      onKeyDown={event => {
-        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-        if (event.key === 'Escape' && event.currentTarget.value) {
-          event.preventDefault(); event.stopPropagation(); clear();
-        } else if (event.key === 'ArrowDown' && !event.altKey && !event.metaKey && !event.ctrlKey &&
-          event.currentTarget.value.trim() !== (field.value ?? '')) {
-          // Enter must never open the old first result during the filter debounce.
-          event.preventDefault();
-          enterResults.current = true;
-          if (timer.current !== undefined) apply();
-        }
-      }} onChange={event => {
-        enterResults.current = false;
-        clearTimeout(timer.current);
-        timer.current = (event.nativeEvent as InputEvent).isComposing ? undefined : window.setTimeout(apply, 150);
-      }} onCompositionEnd={apply} />
-    <button type="button" aria-label={t('catalog:clear')} onClick={clear}><Icon name="close" size={16} /></button>
-  </form>;
+  return <BrowserFilter ref={input} label={field.label} name={field.name} defaultValue={field.value} clear={clear} submit={apply}
+    onBlur={() => { enterResults.current = false; }}
+    onKeyDown={event => {
+      if (event.key === 'ArrowDown' && !event.altKey && !event.metaKey && !event.ctrlKey &&
+        event.currentTarget.value.trim() !== (field.value ?? '')) {
+        // Enter must never open the old first result during the filter debounce.
+        event.preventDefault();
+        enterResults.current = true;
+        if (timer.current !== undefined) apply();
+      }
+    }} onChange={event => {
+      enterResults.current = false;
+      clearTimeout(timer.current);
+      timer.current = (event.nativeEvent as InputEvent).isComposing ? undefined : window.setTimeout(apply, 150);
+    }} onCompositionEnd={apply} />;
 }
 
 function moveBetweenRecords(event: KeyboardEvent<HTMLDivElement>) {

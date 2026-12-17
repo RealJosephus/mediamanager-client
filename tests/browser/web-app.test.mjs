@@ -8,6 +8,7 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+import { checkKeyboardAccess } from './keyboard.mjs';
 import { viewportMedia } from '../../apps/web/src/viewport-media.ts';
 import { enginePath } from '../../apps/web/engine-assets.mjs';
 import chinese from '../../packages/i18n/src/zh-CN/home.json' with { type: 'json' };
@@ -3320,6 +3321,10 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await page.locator('.space-bar [data-symbol="forward"]').count(), 0);
   assert.ok((await button('Edit address').boundingBox()).width >= 180);
   await button('Return to media center').waitFor();
+  await page.keyboard.press('Control+d');
+  await checkKeyboardAccess(page, page.locator('.bookmark-editor input').last());
+  await page.keyboard.press('Escape');
+  await page.locator('.bookmark-editor').waitFor({ state: 'detached' });
   await page.keyboard.press('Control+,');
   const settings = page.getByRole('navigation', { name: 'Settings' });
   await settings.waitFor();
@@ -3425,6 +3430,15 @@ test('native workspace covers a playing tab and restores its downloads after an 
   const find = page.getByRole('textbox', { name: 'Find in page' });
   await find.fill('news');
   await page.locator('.space-find').getByText('1 / 3').waitFor();
+  const beforeFind = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 568 });
+  assert.ok(await page.locator('.space-find').evaluate(row => {
+    const status = row.querySelector('[role=status]');
+    const host = document.querySelector('.address-capsule bdi');
+    return status.offsetHeight < 20 && host.scrollWidth <= host.clientWidth &&
+      [...row.querySelectorAll('button')].every(button => button.offsetWidth >= 44);
+  }), 'The hostname and match count fit without shrinking the three touch targets');
+  await page.setViewportSize(beforeFind);
   await find.press('Shift+Enter');
   await page.locator('.space-find').getByText('Match found').waitFor();
   await page.keyboard.press('Escape');
@@ -3783,7 +3797,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await tabStrip.locator('..').locator('[data-symbol=tabs]').click();
   const searchTabs = switcher.getByRole('textbox', { name: 'Search open tabs' });
   await searchTabs.fill('nothing matches');
-  await switcher.getByText('No matches').waitFor();
+  await switcher.getByRole('status').getByText('No matches').waitFor();
   await searchTabs.press('Escape');
   assert.equal(await searchTabs.inputValue(), '');
   await searchTabs.fill('QUERY 2');

@@ -14,8 +14,7 @@ import { PageScreenshot } from './page-screenshot';
 import { useWindowCaption } from './window-caption';
 import { useShellActions } from './shell-bar';
 import type { ActiveWorkspace } from './native-workspace';
-import { Modal, useModal } from './modal';
-import { visibleHeight } from './window-appearance';
+import { fitDialog, Modal, useModal } from './modal';
 import { anchorPanel } from './anchored-panel';
 import './workspace-chrome.css';
 
@@ -74,10 +73,10 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
     return observeScrollEdges(list);
   }, [hasFooter, suspended]);
   useLayoutEffect(() => {
-    const node = ref.current!, display = window.visualViewport;
+    const node = ref.current!;
     if (!suspended) {
       const field = node.querySelector<HTMLInputElement | HTMLTextAreaElement>('input[autofocus], textarea[autofocus], .address-editor input, .bookmark-editor input, .browser-filter input');
-      if (!field?.closest('.tab-search, .browser-filter') || !matchMedia('(pointer: coarse)').matches) {
+      if (!field?.closest('.browser-filter') || !matchMedia('(pointer: coarse)').matches) {
         field?.focus(); field?.select();
       }
     }
@@ -89,24 +88,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
       });
       return () => { release(); delete node.dataset.anchored; };
     }
-    function resize() {
-      const height = visibleHeight(window);
-      node.dataset.sheet = String(window.innerWidth < 640);
-      node.style.setProperty('--extent', height + 'px');
-      node.style.top = (display?.offsetTop ?? 0) + 'px';
-      node.style.bottom = Math.max(0, innerHeight - height - (display?.offsetTop ?? 0)) + 'px';
-    }
-    resize();
-    window.addEventListener('resize', resize);
-    window.addEventListener('host-insets-changed', resize);
-    display?.addEventListener('resize', resize);
-    display?.addEventListener('scroll', resize);
-    return () => {
-      window.removeEventListener('resize', resize);
-      window.removeEventListener('host-insets-changed', resize);
-      display?.removeEventListener('resize', resize);
-      display?.removeEventListener('scroll', resize);
-    };
+    return fitDialog(node, 640);
   }, [suspended, anchor]);
   return <dialog ref={ref} aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
     aria-modal="true" className="space-sheet"
@@ -555,7 +537,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
           document.querySelector('dialog[open]:not(.space-sheet)')) return;
       const key = event.key.toLowerCase(), mod = event.metaKey || event.ctrlKey;
       if (mod && key === 'f' && !event.altKey && !event.shiftKey) {
-        const filter = document.querySelector<HTMLInputElement>('dialog.space-sheet[open] :is(.browser-filter, .tab-search) input');
+        const filter = document.querySelector<HTMLInputElement>('dialog.space-sheet[open] .browser-filter input');
         if (filter?.getClientRects().length) {
           event.preventDefault(); filter.focus(); filter.select(); return;
         }

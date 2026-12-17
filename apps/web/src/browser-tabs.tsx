@@ -3,6 +3,8 @@ import { message as t } from '@mediamanager/i18n';
 import type { WorkspaceAction, WorkspaceChrome, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Icon } from './icon';
+import { BrowserFilter } from './browser-records';
+import { EmptyState } from './empty-state';
 import { AnchoredPopover } from './selection-controls';
 import type { Execute } from './workspace-chrome';
 
@@ -178,28 +180,19 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false, drafts }:
     <button type="button" className="anchored-popover-item" disabled={action.disabled}
       onClick={() => { show(undefined); void run(action, data); }}><Icon name={icon} size={17} />{action.label}</button>;
   return <>
-    {searchable && <form className="browser-filter tab-search" role="search" autoComplete="off"
-      onSubmit={event => {
-        event.preventDefault();
+    {searchable && <BrowserFilter ref={search} label={t('workspace:searchTabs')} enterKeyHint="go"
+      value={filter} onChange={event => setFilter(event.currentTarget.value)} clear={clearSearch}
+      submit={() => {
         if (tabs[0] && !tabs[0].select.disabled) void run(tabs[0].select);
-      }}>
-      <Icon name="search" size={17} />
-      <input ref={search} dir={filter ? 'auto' : undefined} spellCheck={false} autoCapitalize="off" enterKeyHint="go"
-        aria-label={t('workspace:searchTabs')} placeholder={t('workspace:searchTabs')}
-        value={filter} onChange={event => setFilter(event.currentTarget.value)}
-        onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-          if (event.key === 'Escape' && filter) {
-            event.preventDefault(); event.stopPropagation(); clearSearch();
-          } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            const rows = list.current?.querySelectorAll<HTMLButtonElement>('[data-tab-id] > button:first-child:enabled');
-            if (rows?.length) rows[event.key === 'ArrowDown' ? 0 : rows.length - 1]?.focus();
-          }
-        }} />
-      <button type="button" aria-label={t('catalog:clear')} onClick={clearSearch}><Icon name="close" size={16} /></button>
-    </form>}
-    {searchable && !tabs.length && <p className="tab-empty" role="status">{t('home:noResults')}</p>}
+      }} onKeyDown={event => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const rows = list.current?.querySelectorAll<HTMLButtonElement>('[data-tab-id] > button:first-child:enabled');
+          if (rows?.length) rows[event.key === 'ArrowDown' ? 0 : rows.length - 1]?.focus();
+        }
+      }} />}
+    {searchable && !tabs.length && <EmptyState icon="search" title={t('home:noResults')} />}
     <List ref={(node: HTMLUListElement | HTMLDivElement | null) => { list.current = node; }}
       className={vertical ? 'space-tab-list' : 'browser-tabs'}
       role={vertical ? undefined : 'tablist'} aria-label={t('workspace:openTabs')}>

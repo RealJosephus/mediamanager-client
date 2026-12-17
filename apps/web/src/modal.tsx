@@ -57,6 +57,41 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
   }, [ref, trigger, visible]);
 }
 
+export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number) {
+  const viewport = window.visualViewport;
+  function resize() {
+    const height = visibleHeight(window);
+    if (sheetBelow) dialog.dataset.sheet = String(window.innerWidth < sheetBelow);
+    dialog.style.setProperty('--visible-height', height + 'px');
+    // The software keyboard can shrink the visual viewport without changing media queries.
+    dialog.toggleAttribute('data-short', height < 300);
+    dialog.style.top = (viewport?.offsetTop ?? 0) + 'px';
+    dialog.style.bottom = Math.max(0, window.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px';
+  }
+  resize();
+  const header = dialog.querySelector<HTMLElement>(':scope[data-navigation] > .library-page-head');
+  const stop = observePanelSize(() => {
+    if (header) dialog.style.setProperty('--modal-heading-height', header.offsetHeight + 'px');
+    const focused = dialog.ownerDocument.activeElement;
+    if (focused?.closest('dialog') !== dialog || header?.contains(focused)) return;
+    // Forms with custom headers can shrink around the keyboard after focus has already moved.
+    if (focused.matches('input, textarea, [contenteditable=true]') || header && focused.matches(':focus-visible, [data-gamepad] :focus')) {
+      focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, dialog, header);
+  window.addEventListener('resize', resize);
+  window.addEventListener('host-insets-changed', resize);
+  viewport?.addEventListener('resize', resize);
+  viewport?.addEventListener('scroll', resize);
+  return () => {
+    stop();
+    window.removeEventListener('resize', resize);
+    window.removeEventListener('host-insets-changed', resize);
+    viewport?.removeEventListener('resize', resize);
+    viewport?.removeEventListener('scroll', resize);
+  };
+}
+
 export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, navigation, polarity, dismissOnBackdrop }: {
   title: string; alert?: boolean; children: ReactNode; onCancel(): void; className?: string;
   navigation?: Pick<ComponentProps<typeof LibraryHeading>, 'ref' | 'subtitle' | 'cover'> & { icon: 'back' | 'close'; disabled?: boolean };
@@ -65,38 +100,7 @@ export function Modal({ title, alert, children, onCancel, className = '', hideTi
   const id = useId(), ref = useRef<HTMLDialogElement>(null);
   const outside = useRef(false);
   useModal(ref, undefined, true, alert ? 'confirmation' : 'modal');
-  useLayoutEffect(() => {
-    const dialog = ref.current!;
-    const viewport = window.visualViewport;
-    function resize() {
-      const height = visibleHeight(window);
-      dialog.style.setProperty('--visible-height', height + 'px');
-      // The software keyboard can shrink the visual viewport without changing media queries.
-      dialog.toggleAttribute('data-short', height < 300);
-      dialog.style.top = (viewport?.offsetTop ?? 0) + 'px';
-      dialog.style.bottom = Math.max(0, window.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px';
-    }
-    resize();
-    const header = dialog.querySelector<HTMLElement>(':scope[data-navigation] > .library-page-head');
-    const stop = observePanelSize(() => {
-      if (header) dialog.style.setProperty('--modal-heading-height', header.offsetHeight + 'px');
-      const focused = dialog.ownerDocument.activeElement;
-      if (focused?.closest('dialog') !== dialog || header?.contains(focused)) return;
-      // Forms with custom headers can shrink around the keyboard after focus has already moved.
-      if (focused.matches('input, textarea, [contenteditable=true]') || header && focused.matches(':focus-visible, [data-gamepad] :focus')) {
-        focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      }
-    }, dialog, header);
-    window.addEventListener('host-insets-changed', resize);
-    viewport?.addEventListener('resize', resize);
-    viewport?.addEventListener('scroll', resize);
-    return () => {
-      stop();
-      window.removeEventListener('host-insets-changed', resize);
-      viewport?.removeEventListener('resize', resize);
-      viewport?.removeEventListener('scroll', resize);
-    };
-  }, []);
+  useLayoutEffect(() => fitDialog(ref.current!), []);
   return <dialog onToggle={event => event.stopPropagation()} ref={ref} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true"
     aria-labelledby={hideTitle ? undefined : id} aria-label={hideTitle ? title : undefined}
     data-theme={polarity} data-polarity={polarity} data-navigation={navigation?.icon}

@@ -184,7 +184,8 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
 }
 .workspace .space-find { gap: 4px; padding-inline: 16px; background: var(--mm-surface-1); border-block-end: 1px solid var(--mm-hairline); }
 .workspace .space-find input { margin-inline: 6px; height: 32px; border-radius: 9999px; background: var(--mm-surface-2); border: 1px solid var(--mm-hairline); }
-.space-find [role=status] { font-variant-numeric: tabular-nums; color: var(--mm-ink-secondary); font-size: 12.5px; }
+.space-find [role=status] { flex: none; font-variant-numeric: tabular-nums; color: var(--mm-ink-secondary); font-size: 12.5px; }
+.space-find [role=status]:empty { display: none; }
 .space-find button:first-of-type svg { transform: rotate(180deg); }
 .workspace .space-start {
   min-height: 0; flex: 1; overflow-y: auto; padding: clamp(24px, 14dvh, 156px) 20px 24px; background: var(--mm-canvas);
@@ -269,8 +270,8 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
 .address-matches bdi, .address-matches small { display: block; }
 .address-matches small { font-size: 13px; margin-block-start: 4px; color: var(--mm-ink-secondary); font-weight: 400; }
 .workspace .space-sheet {
-  position: fixed; width: min(100%, 440px); inset-inline-end: 0; inset-inline-start: auto; max-width: none; height: var(--extent);
-  max-height: var(--extent); overflow: hidden; overscroll-behavior: contain; margin: 0; border: 0;
+  position: fixed; width: min(100%, 440px); inset-inline-end: 0; inset-inline-start: auto; max-width: none; height: var(--visible-height);
+  max-height: var(--visible-height); overflow: hidden; overscroll-behavior: contain; margin: 0; border: 0;
   border-inline-start: 1px solid var(--mm-hairline); color: var(--color-ink); background: var(--mm-surface-modal);
   padding: max(env(safe-area-inset-top), var(--host-top, 0px)) max(env(safe-area-inset-right), var(--host-right, 0px))
     max(env(safe-area-inset-bottom), var(--host-bottom, 0px)) max(env(safe-area-inset-left), var(--host-left, 0px));
@@ -314,11 +315,14 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
 .workspace .space-sheet form.bookmark-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-block: 4px; }
 .bookmark-editor label { display: grid; gap: 7px; color: var(--mm-ink-secondary); font-size: 13px; font-weight: 500; }
 .workspace .bookmark-editor input { width: 100%; color: var(--mm-ink); height: 44px; font-size: 15px; font-weight: 400; }
+.bookmark-editor input { scroll-margin-block: 32px 8px; }
+.bookmark-editor label:last-of-type input { scroll-margin-block-end: 68px; }
 .workspace .bookmark-editor button { min-height: 44px; min-width: 100px; justify-self: end; }
 @media (max-width: 639px) { .workspace .bookmark-editor button { justify-self: stretch; } }
 .space-sheet > [data-scroll] { overflow-y: auto; min-height: 0; padding: var(--menu-padding) var(--menu-inset); overscroll-behavior: contain; }
 .workspace .space-sheet[data-sheet=true] {
-  margin-block-start: auto; width: 100%; height: fit-content; max-height: calc(.85 * var(--extent));
+  --sheet-limit: min(max(352px, var(--visible-height) * .85), var(--visible-height) - max(8px, var(--host-top, 0px), env(safe-area-inset-top)));
+  margin-block-start: auto; width: 100%; height: fit-content; max-height: var(--sheet-limit);
   padding-top: 0; border-inline-start: 0; border-block-start: 1px solid var(--mm-hairline); border-radius: var(--mm-radius-xl) var(--mm-radius-xl) 0 0;
 }
 .workspace .space-sheet section { padding: var(--menu-padding) 0; overflow: visible; border: 0; }
@@ -406,18 +410,11 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
 }
 .workspace .space-sheet:has(.space-tab-list) > header > .space-action:hover:enabled { background: var(--mm-surface-3); }
 .workspace .space-sheet:has(.space-tab-list) > [data-scroll] { padding-inline: var(--menu-padding); }
-.workspace .space-sheet > [data-scroll]:has(.tab-search) {
+.workspace .space-sheet > [data-scroll]:has(> .browser-filter) {
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
 }
-.workspace .space-sheet form.tab-search { margin: 4px 6px; align-items: center; }
-.workspace .tab-search input { flex: 1; min-width: 0; }
-.workspace .space-sheet .tab-search button {
-  display: grid; place-items: center; width: var(--tap-target); height: var(--tap-target);
-  background: transparent; color: var(--mm-ink-secondary); border-radius: var(--control-radius);
-}
-.workspace .space-sheet .tab-search button:hover { color: var(--mm-ink); background: var(--mm-surface-3); }
-.tab-search ~ .space-tab-list { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.tab-empty { padding: 20px; font-size: 14px; text-align: center; color: var(--mm-ink-secondary); }
+.workspace .space-sheet > [data-scroll] > .browser-filter { margin-inline: var(--menu-padding); }
+.browser-filter ~ .space-tab-list { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .space-tab-list li { display: flex; align-items: center; border-radius: 10px; padding-inline-end: 4px; }
 .workspace .space-tab-list li[data-selected=true] button { color: inherit; }
 .workspace .space-tab-list li[data-selected=true] small { color: inherit; opacity: .72; }
@@ -495,10 +492,12 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
   .workspace .space-sheet input, .workspace .space-find input { font-size: 16px; }
 }
 @media (max-width: 360px) {
-  .workspace .space-find > svg { display: none; }
+  .workspace .space-bar[data-mode=browser], .workspace .space-find { gap: 0; }
+  .workspace .space-bar[data-mode=browser] button.address-capsule { gap: 4px; padding-inline: 8px; }
+  .space-find [role=status] { margin-inline-start: 8px; }
 }
 .workspace .space-sheet[data-address-editor] {
-  inset-inline: 0; width: min(100%, 720px); height: fit-content; margin: 0 auto; max-height: var(--extent);
+  inset-inline: 0; width: min(100%, 720px); height: fit-content; margin: 0 auto; max-height: var(--visible-height);
   border: 0; border-bottom: 1px solid var(--mm-hairline); border-radius: 0 0 var(--mm-radius-lg) var(--mm-radius-lg);
   padding-top: max(env(safe-area-inset-top), var(--host-top, 0px));
 }
