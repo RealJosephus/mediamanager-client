@@ -6,6 +6,7 @@ import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sy
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { LibraryPlaylists } from './library-playlists';
 import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
+import { catalogWork } from '@mediamanager/app-state/catalog';
 import { accessibleMediaSlots, isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { Icon } from './transport';
@@ -41,7 +42,7 @@ import type { LibraryPlaybackBackend } from './library-movie-player';
 import { detailSeasons, flatSeries, editionFor, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
-import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, seasonLabel, Seasons, MovieBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav } from './video-detail';
+import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, seasonLabel, Seasons, MovieBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav, WorksDialog, type WorkVisit } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { BrowseSearch, selectLibraryQuery } from './library-search';
@@ -199,6 +200,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   useLayoutEffect(() => { setHidePlayed(false); }, [series?.slotId, series?.id, seasonId]);
   const [episodes, setEpisodes] = useState<readonly LibraryEpisode[]>();
   const [movie, setMovie] = useState<LibraryMovie>();
+  const [credits, setCredits] = useState<{ slotId: string; id: string; visit: WorkVisit }>();
   const [playing, setPlaying] = useState(false);
   const [preselection, chooseTrack] = useState<{ key: string; selected: Preselection }>();
   const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: LibrarySeries; seasonId?: string;
@@ -264,6 +266,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }) : undefined, [origin]);
   const access = { slots, unavailable, locked: locks.locked };
   const accessible = accessibleMediaSlots(access);
+  const creditSlot = credits && accessible.find(slot => slot.slotId === credits.slotId);
   const sync = useRoomSession(syncApi, accessible.filter(slot => slot.capabilities.includes('syncPlay')));
   const { slot: groupSlot, available: groupSlots, state: syncState } = sync;
   const groupSlotId = sync.visible ? groupSlot?.slotId : undefined;
@@ -324,7 +327,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     listing.current?.abort();
     leaveSubpage();
     setStartHubOpen(false);
-    setTrail([]); setSection('home'); setMovie(undefined); setSeries(undefined); setBook(undefined);
+    setTrail([]); setCredits(undefined); setSection('home'); setMovie(undefined); setSeries(undefined); setBook(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
     setPage(undefined); setMergedPage(undefined); setBookPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined);
     setSeasonId(undefined); setEpisodes(undefined); setAutoplay(false);
@@ -506,8 +509,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     if (document.activeElement?.hasAttribute('data-detail-entry')) return;
     if (movie || metadataOnlyItem) title.current?.focus();
     else if (series) seriesTitle.current?.focus();
-    else if (libraryOpener.current) (libraryOpener.current.isConnected ? libraryOpener.current : listHeading.current)?.focus();
-  }, [movie?.id, movie?.slotId, metadataOnlyItem, showId, series?.slotId, book]);
+    else if (!creditSlot && libraryOpener.current) (libraryOpener.current.isConnected ? libraryOpener.current : listHeading.current)?.focus();
+  }, [movie?.id, movie?.slotId, metadataOnlyItem, showId, series?.slotId, book, creditSlot?.slotId]);
 
   function reauthenticate(slot: ProfileRenewal) {
     const catalog = plugins.find(item => item.directDiscovery && item.id === slot.pluginId);
@@ -532,7 +535,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setShowForm(!quickStart); setUnavailable([]); setPreferredSlotId(undefined); setNotice('');
     setSection('home'); setPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined); setMergedPage(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
-    setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined); setMovie(undefined);
+    setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined); setMovie(undefined); setCredits(undefined);
     setBook(undefined); setBookPage(undefined); setBookDraft(''); setBookSearch('');
     setDraft(''); setSearch(''); setSeriesDraft(''); setSeriesSearch('');
     resetForm();
@@ -823,6 +826,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   function openCard(entry: CatalogCard, action: 'open' | 'play' | 'series' | 'download', trigger: HTMLButtonElement | null) {
     const { card, slot: { slotId } } = entry;
     rememberCard(trigger);
+    const visit = catalogWork(card);
+    if (visit) {
+      setError(undefined);
+      setCredits({ slotId, id: card.id, visit });
+      return;
+    }
     if (groupPlaying && (['channel', 'recording', 'program'].includes(card.kind) || action === 'download')) {
       setNotice(t('library:groupLiveError')); sync.resume(); return;
     }
@@ -1022,14 +1031,15 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     return true;
   }
   function related(card: SourceMediaCard, _trigger: HTMLButtonElement, signal?: AbortSignal) {
-    if (!detailSlot || busy) return;
+    const origin = detailSlot ?? creditSlot;
+    if (!origin || busy) return;
     if (card.kind === 'track') {
       void run(async () => { await release.current?.(); }, () => {
-        setMusicTarget({ slot: detailSlot, card }); setMusicOpen(true);
+        setMusicTarget({ slot: origin, card }); setMusicOpen(true);
       });
       return;
     }
-    const slot = detailSlot.slotId;
+    const slot = origin.slotId;
     void run(async active => {
       await release.current?.();
       signal?.throwIfAborted();
@@ -1430,7 +1440,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     </div>}
     {connected && <>
       {source.current && <div inert={detail} aria-hidden={detail || undefined}>
-        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || !!subpage} subpage={subpage} detailOpen={detail} roomStatus={roomStatus} {...sharedCardActions} home={home} source={source.current} active={inHome && !startHubOpen && !subpage} tools={tools}
+        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || !!subpage} subpage={subpage} detailOpen={detail || !!creditSlot} roomStatus={roomStatus} {...sharedCardActions} home={home} source={source.current} active={inHome && !startHubOpen && !subpage} tools={tools}
           capsule={capsuleProps} discoveryNavigation={discoveryNavigation}
           onOpenFeed={feed => {
             setStartHubOpen(false);
@@ -1514,6 +1524,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           </div>
         </form>
       </Modal>}
+      {!covered && !detail && creditSlot && credits && source.current && <WorksDialog source={source.current} slotId={credits.slotId}
+        itemId={credits.id} visit={credits.visit} open={related} navigation={{
+          busy, error: error && !sourcesOpen ? t(error) : undefined, clearError: () => setError(undefined),
+          select: () => setCredits(undefined), remember: visit => setCredits({ ...credits, visit }),
+        }} />}
       {!covered && detail && <DetailSheet dismiss={dismissDetail} depth={detailDepth} name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
         error={error && !sourcesOpen ? t(error) : undefined} clearError={() => setError(undefined)}
         item={movie ?? (metadataOnlyItem?.domain !== 'series' ? discoveryArt : undefined)}
@@ -1722,7 +1737,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       error={error && t(error)} clearError={() => setError(undefined)}
       close={() => { if (!busy) { setCatalogOptions(undefined); setError(undefined); } }}
       save={(values, reset) => openCatalog(catalogOptions.plugin.id, { values, reset, slotId: catalogOptions.slot?.slotId })} />}
-    {!detail && !connecting && !catalogOptions && catalog.pending}
-    {error && !detail && !sourcesOpen && !connecting && <p role="alert" className="error">{t(error)}</p>}
+    {!detail && !creditSlot && !connecting && !catalogOptions && catalog.pending}
+    {error && !detail && !creditSlot && !sourcesOpen && !connecting && <p role="alert" className="error">{t(error)}</p>}
   </section>);
 }

@@ -146,6 +146,13 @@ test('my media uses authorized home tiles and can narrow a category to an accoun
     .map(row => [row.slot.slotId, row.view?.id]), [['two', 'same']]);
   const folder = catalogTarget({ slot: accounts[1]!.slot, viewId: 'foreign', card: { ...card('child'), kind: 'folder' } }, views, route);
   assert.ok(folder?.type === 'library' && folder.viewId === 'foreign');
+  for (const kind of ['person', 'studio'] as const) {
+    const credit = { slot: accounts[1]!.slot, viewId: 'foreign', card: { ...card('credit'), kind } };
+    assert.equal(catalogTarget(credit, views, { type: 'search' }), undefined);
+    const target = catalogTarget(credit, views, route);
+    assert.ok(target?.type === 'library' && target.viewId === 'foreign' && target.slotId === 'two');
+    assert.deepEqual(target.filters, { [kind + 'Id']: 'credit' });
+  }
 });
 
 test('single-folder navigation skips back entries and preserves explicit breadcrumb choices', () => {

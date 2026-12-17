@@ -3,7 +3,7 @@ import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { catalogAlphabet as alphabet, catalogCount, catalogEmpty, catalogFilters, catalogIdentifiers, catalogShapes, catalogSizes,
   routeViews, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
-import { localSearchId, useSearchScope, type SearchGroupStore } from '@mediamanager/app-state/search-scope';
+import { localSearchId, useSearchScope, type SearchGroupStore, type SearchScopeSelection } from '@mediamanager/app-state/search-scope';
 import { TVSearchSources } from './TVSearchSources';
 import { listMedia } from './media-cache';
 import type { CachedMedia, MediaKind } from './media-files';
@@ -11,7 +11,7 @@ import { VideoPlayer } from './VideoPlayer';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { FlashList } from '@shopify/flash-list';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Text } from './LocalizedText';
 import { ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
@@ -20,14 +20,16 @@ import { TVChoices } from './PluginFields';
 import { TVCard, televisionGrid, type TVCardActions } from './TVCard';
 
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
+export type SearchVisit = SearchScopeSelection & { term: string; group?: SourceSearchGroup };
 
-export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFolder }: { route: CatalogRoute; home: LibraryHome; hub: HomeClient & SearchGroupStore; actions: TVCardActions;
+export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFolder, restore, visit }: { route: CatalogRoute; home: LibraryHome; hub: HomeClient & SearchGroupStore; actions: TVCardActions;
+  restore?: SearchVisit; visit: RefObject<SearchVisit | undefined>;
   visitFolder(next: import('@mediamanager/app-state/catalog').LibraryRoute): void;
   plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
   insets: { paddingHorizontal: number; paddingVertical: number } }) {
   const t = useMessages(), search = route.type === 'search', views = routeViews(route, home), first = views[0]?.view;
   const { tabs, tab, setTab, sort, descending, order, releaseLabel, sorts, canFilter, film } = useCatalogOrder(route, views, home.orders);
-  const [query, type] = useState(''), [term, commit] = useState(''), [group, choose] = useState<SourceSearchGroup>();
+  const [query, type] = useState(restore?.term ?? ''), [term, commit] = useState(query), [group, choose] = useState(restore?.group);
   const [filters, filter] = useState<Filters>({});
   const applied = catalogFilters(filters, t);
   const [draft, edit] = useState<Filters>();
@@ -36,7 +38,10 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const delay = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => { clearTimeout(timer.current); clearTimeout(delay.current); }, []);
-  const scope = useSearchScope(hub, home.scope.slots, true, search);
+  const scope = useSearchScope(hub, home.scope.slots, true, search, undefined, restore);
+  useLayoutEffect(() => {
+    visit.current = search ? { term, group, checked: scope.checked, overrides: scope.overrides } : undefined;
+  }, [visit, search, term, group, scope.checked, scope.overrides]);
   const accounts = search ? home.accounts.filter(row => scope.selected.includes(row.slot.slotId)) : home.accounts;
   const groups = [...new Set(accounts.flatMap(a => a.model.search?.groups ?? []))];
   const local = search && scope.selected.includes(localSearchId);
@@ -108,7 +113,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
       {pages.parents.map((parent, i) => <Action key={i} label={parent.title!} press={() => visitFolder(parent)} />)}
     </ScrollView>}
     {search ? <>
-      <TextInput autoFocus accessibilityLabel={t('catalog:query')} value={query} placeholder={t('catalog:query')}
+      <TextInput autoFocus={!actions.selection} accessibilityLabel={t('catalog:query')} value={query} placeholder={t('catalog:query')}
         className="bg-stage text-ink border-2 border-transparent focus:border-white rounded-lg p-3 text-xl"
         autoCapitalize="none" autoCorrect={false} onSubmitEditing={() => submit(query)} onChangeText={value => {
           type(value); clearTimeout(delay.current);

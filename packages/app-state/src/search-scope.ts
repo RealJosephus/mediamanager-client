@@ -52,11 +52,13 @@ export function searchSources(available: readonly string[], groups: readonly Sea
   return available.filter(id => Object.hasOwn(overrides, id) ? overrides[id] : union.has(id));
 }
 
+export type SearchScopeSelection = { checked: string[]; overrides: Record<string, boolean> };
+
 export function useSearchScope(store: SearchGroupStore, slots: readonly ConnectionSlot[], local: boolean, enabled: boolean,
-  workspaces: readonly RegisteredPluginStatus[] = []) {
+  workspaces: readonly RegisteredPluginStatus[] = [], restore?: SearchScopeSelection) {
   const [custom, setCustom] = useState<SearchGroup[]>([]), [failed, fail] = useState(false);
-  const [checked, check] = useState(['libraries', 'online', 'local']);
-  const [overrides, override] = useState<Record<string, boolean>>({});
+  const [checked, check] = useState(restore?.checked ?? ['libraries', 'online', 'local']);
+  const [overrides, override] = useState<Record<string, boolean>>(restore?.overrides ?? {});
   const revision = useRef(0);
   async function load() {
     const serial = ++revision.current;

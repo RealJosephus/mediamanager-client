@@ -11,7 +11,8 @@ import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
 import { deviceVideoOptions, discoveryWork, firstSeasonId, followingEpisode, hasWatchHistory, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
   episodeHeading, subtitleTitles, useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
-import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, type TVWork, type VideoIssue } from './TVVideoDetail';
+import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
+import { catalogWork } from '@mediamanager/app-state/catalog';
 import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { playbackSlotLabels } from '@mediamanager/app-state/playback-plugins';
@@ -654,7 +655,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       if (next) open(mergedCard(next), { related: item, visit });
       return;
     }
-    const slot = slots.find(row => row.slotId === (movie?.slotId ?? series?.detail.slotId));
+    const slot = originSlots.find(row => row.slotId === (movie?.slotId ?? series?.detail.slotId ?? work?.origin?.slotId));
     if (!slot) return;
     if (item.kind === 'track') { setTargetCard({ slot, card: item }); setMusicOpen(true); return; }
     open(card(item, item.kind === 'series' ? 'series' : 'movie', slot.slotId), { related: item, visit });
@@ -662,7 +663,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
 
   function closeDetail() {
     if (operation.current) return;
-    if (work) { selectWork(undefined); return; }
+    if (work && !work.origin) { selectWork(undefined); return; }
     setIssue(undefined); setError('');
     if (movie && series && hub) {
       setMovie(undefined);
@@ -691,7 +692,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     else if (editingAlias) { setEditingAlias(undefined); setAlias(''); }
     else if (sources) { if (overview?.landing === 'administration') close(); else setSources(false); }
     else if (issue) setIssue(undefined);
-    else if (movie || series || discovery) closeDetail();
+    else if (movie || series || discovery || work) closeDetail();
     else if (legacy && overview?.landing === 'home') setLegacy(false);
     else if (location.path.length) navigate({ path: location.path.slice(0, -1) });
     else return false;
@@ -707,7 +708,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return () => subscription.remove();
   }, []);
   // tvOS cannot redispatch an intercepted Menu press to the system. Leave the root gesture to UIKit.
-  const handlesBack = !!(disablePlugin || prompt || sync.visible || player || adminSlot || login || sources || discovery || issue || movie || series ||
+  const handlesBack = !!(disablePlugin || prompt || sync.visible || player || adminSlot || login || sources || discovery || issue || movie || series || work ||
     legacy && overview?.landing === 'home' || location.path.length || expanded || photosOpen || liveOpen || booksOpen);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !handlesBack) return;
@@ -764,6 +765,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const { card: item, slot } = entry;
     if (!hub) return;
     focus.current = cardKey(entry);
+    const visit = catalogWork(item);
+    if (visit) {
+      setError('');
+      selectWork({ ...visit, origin: { slotId: slot.slotId, id: item.id } });
+      return;
+    }
     if (item.kind === 'playlist' || item.kind === 'collection') {
       lists.push({ slot: slot.slotId, id: item.id, title: item.title });
       return;
@@ -946,7 +953,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         <Action label={t('player:thirdPartyNotices')} press={notices} />
       </View>
     </View>;
-    return withMusic(<TVHome localePrefs={localePrefs} preferredRef={homeCard} lists={lists} hub={hub} plugins={plugins} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={error || notice}
+    return withMusic(<><TVHome localePrefs={localePrefs} preferredRef={homeCard} lists={lists} hub={hub} plugins={plugins} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={work ? '' : error || notice}
       location={location} navigate={navigate} open={openCard} files={close} sources={() => { setSettingsTab('sources'); setSources(true); }}
       retry={() => void run(async () => { await hub.restorePersistedState(); return refreshSlots(hub); }, result => {
         applySlots(result); setRevision(value => value + 1);
@@ -955,7 +962,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       music={musicSlots.length ? () => setMusicOpen(true) : undefined}
       photos={photoSlots.length ? () => setPhotosOpen(true) : undefined}
       books={readerSlots.length ? () => setBooksOpen(true) : undefined}
-      shelf={changeShelf} groups={groupSlots} group={sync.open} />);
+      shelf={changeShelf} groups={groupSlots} group={sync.open} />
+      {work?.origin && <WorkPanel hub={hub} slotId={work.origin.slotId} item={work.origin} visit={work}
+        open={related} close={closeDetail} busy={busy} error={error} />}
+    </>);
   }
   return withMusic(<View className="flex-1 gap-4 bg-canvas" style={insets}>
     <LibraryHeading title={heading} lang={discovery?.titleLanguage} preferred={!!discovery || !!login && !challenge}

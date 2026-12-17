@@ -18,12 +18,12 @@ import { Modal } from './LocalizedModal';
 import { Action, ConfirmationActions, PanelHeading } from './Action';
 import { TVFolioSymbol } from './Brand';
 import { Icon } from './Icon';
-import { TVCatalog } from './TVCatalog';
+import { TVCatalog, type SearchVisit } from './TVCatalog';
 import { TVHomeSettings } from './TVHomeSettings';
 import type { openLibrary } from './library';
 
 type Page = CatalogRoute | 'libraries' | 'settings';
-export type HomeLocation = { path: Page[]; selection?: string };
+export type HomeLocation = { path: Page[]; selection?: string; search?: SearchVisit };
 type Props = {
   localePrefs: ReturnType<typeof import('@mediamanager/app-state/preferences').useLocalePreferences>;
   plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
@@ -148,6 +148,7 @@ export function TVHome(props: Props) {
   const { hub, home, location, navigate, merged, insets, live, music, photos, books } = props;
   const t = useMessages(), hero = usePreference(hub, 'hero_enabled', 'false');
   const page = location.path.at(-1), width = useWindowDimensions().width - 2 * insets.paddingHorizontal - 72 - 20;
+  const search = useRef<SearchVisit>(undefined);
   const catalog = useSearchLibrary(home, hub, location.path.some(route => typeof route === 'object' && route.type === 'search'));
   const [photo, viewPhoto] = useState<CatalogCard>();
   const [reduced, reduce] = useState(true), [preview, show] = useState<CatalogCard>(), [menu, setMenu] = useState<CatalogCard>();
@@ -173,7 +174,7 @@ export function TVHome(props: Props) {
       }
       const target = catalogTarget(entry, catalog.views, typeof page === 'object' ? page : undefined);
       if (target) { push(target); return; }
-      navigate({ ...location, selection: cardKey(entry) });
+      navigate({ ...location, selection: cardKey(entry), search: search.current });
       props.open(entry, action);
     },
     preview(entry) {
@@ -235,7 +236,7 @@ export function TVHome(props: Props) {
             <Action label={t('library:nextUp')} press={() => props.shelf('next')} />
           </View>
         </ScrollView> : page ? <TVCatalog key={JSON.stringify(page)} route={page} home={catalog} hub={hub} plugins={props.plugins} actions={actions} insets={insets}
-          visitFolder={next => navigate({ path: folderPath(location.path, next) })} />
+          visit={search} restore={location.search} visitFolder={next => navigate({ path: folderPath(location.path, next) })} />
         : <ScrollView contentContainerStyle={{ gap: 12, paddingVertical: 8 }}>
           {!!candidates.length && <Spotlight items={candidates} preview={preview} actions={actions} />}
           <View className="flex-row flex-wrap gap-3 items-center px-2">

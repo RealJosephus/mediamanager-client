@@ -2461,6 +2461,8 @@ async function openSearchCatalog(t) {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
   const film = { Id: '7'.repeat(32), Type: 'Movie', Name: 'Harbor', RunTimeTicks: 900000000 };
+  const person = { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' };
+  const studio = { Id: 'b'.repeat(32), Name: 'North Studios', Type: 'Studio' };
   const mutations = [], searches = [];
   let holdViews;
   let favorite = false, played = false;
@@ -2485,9 +2487,16 @@ async function openSearchCatalog(t) {
     }
     if (path === '/Users/' + user + '/Items/' + film.Id) return json(film);
     if (path === '/Items/' + film.Id + '/PlaybackInfo') return json({ MediaSources: [] });
+    if (path === '/Users/' + user + '/Items/' + person.Id) return json({ ...person, Overview: 'Voice actor.' });
+    if (!url.searchParams.has('ParentId') && (url.searchParams.get('PersonIds') === person.Id || url.searchParams.get('StudioIds') === studio.Id)) {
+      const items = [film, { Id: series, Name: 'Northbound', Type: 'Series' }]
+        .filter(row => row.Type === url.searchParams.get('IncludeItemTypes'));
+      return json({ Items: items, TotalRecordCount: items.length });
+    }
+    if (url.searchParams.get('SearchTerm') === studio.Name) return json({ Items: [studio], TotalRecordCount: 1 });
     if (url.searchParams.get('SearchTerm') === film.Name) return json({ Items: [film], TotalRecordCount: 1 });
     if (url.searchParams.get('SearchTerm') === 'Avery') {
-      const items = [film, { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' },
+      const items = [film, person,
         { Id: '9'.repeat(32), Name: 'Avery Moss', Type: 'Person', ProductionYear: 1985 },
         { Id: 'a'.repeat(32), Name: 'Avery May', Type: 'Person' }]
         .filter(row => !url.searchParams.has('IncludeItemTypes') || row.Type === url.searchParams.get('IncludeItemTypes'));
@@ -2559,6 +2568,35 @@ test('search keeps profile tiles aligned and offers a way out of empty filters',
   await portraits.first().waitFor();
   assert.ok(await page.locator('.scope-adjust').evaluate(node => node.matches(':focus')));
   assert.equal(await input.inputValue(), 'Avery');
+});
+
+test('search opens credits across libraries and returns to the selected work and profile', async t => {
+  const { page } = await openSearchCatalog(t);
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const input = page.getByRole('searchbox');
+  await input.fill('Avery');
+  await input.press('Enter');
+  const results = page.locator('.catalog-grid:visible');
+  const profile = results.locator('[data-kind=person] .card-link').filter({ hasText: 'Avery Day' });
+  const credits = page.locator('.person-modal[open]');
+  const movie = credits.locator('.card-link').filter({ hasText: 'Harbor' });
+  await profile.click();
+  await credits.getByText('Voice actor.').waitFor();
+  await credits.getByText('Northbound').waitFor();
+  await movie.click();
+  await page.locator('.detail-sheet .detail-back').click();
+  await credits.locator('.card-link:focus').filter({ hasText: 'Harbor' }).waitFor();
+  await page.keyboard.press('Escape');
+  await results.locator('.card-link:focus').filter({ hasText: 'Avery Day' }).waitFor();
+  assert.equal(await input.inputValue(), 'Avery');
+  await results.getByText('Avery Moss').click();
+  await credits.getByText('No matches').waitFor();
+  await page.keyboard.press('Escape');
+  await input.fill('North Studios');
+  await input.press('Enter');
+  await results.getByText('North Studios').click();
+  await credits.getByText('Northbound').waitFor();
+  await movie.waitFor();
 });
 
 test('narrow episode cards preserve titles, actions and mixed search filters across sizes', async t => {

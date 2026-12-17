@@ -1,7 +1,8 @@
 import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceCardShape, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibrarySort, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
-import { appendCards, cardKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
+import { appendCards, artwork, cardKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
+import type { WorkSelection } from './video.ts';
 import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
 import { orderKey, selectedOrder } from './library-orders.ts';
 
@@ -110,7 +111,16 @@ export function catalogIdentifiers(text: string, plugins: readonly {
   });
   return matches.length || isMediaAddress(text) ? matches : undefined;
 }
+
+export function catalogWork(card: CatalogCard['card']): WorkSelection | undefined {
+  const { id, title: name } = card;
+  if (card.kind === 'person') return { person: { id, name, imageUrl: artwork(card, 'square') } };
+  if (card.kind === 'studio') return { term: { id, name, kind: 'studio' } };
+}
+
 export function catalogTarget({ card, slot, viewId }: CatalogCard, views: readonly CatalogView[], from?: CatalogRoute): CatalogRoute | undefined {
+  // Global credits span every library on the selected source. A library tab keeps its own scope.
+  if (from?.type === 'search' && catalogWork(card)) return;
   const available = views.filter(item => item.slot.slotId === slot.slotId);
   const local = from?.type === 'library' ? available.find(item => item.view.id === from.viewId)
     : from?.type === 'category' ? available.find(item => item.view.kind === from.kind &&

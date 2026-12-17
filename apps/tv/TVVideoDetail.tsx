@@ -18,7 +18,7 @@ import type { openLibrary } from './library';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type Item = LibraryMovie | LibrarySeries;
-export type TVWork = WorkSelection & { target?: string };
+export type TVWork = WorkSelection & { target?: string; origin?: { slotId: string; id: string } };
 type Open = (card: SourceMediaCard, visit?: TVWork) => void;
 export type VideoIssue = {
   stage: string; retry(): void; skip?(): void; transcode?(): void;
@@ -185,8 +185,8 @@ function RemoteTrailers({ item }: { item: Item | SourceCatalogDetail }) {
   </View>;
 }
 
-function WorkPanel({ hub, slotId, item, visit, open, close, busy, error }: {
-  hub: Hub; slotId: string; item: VideoItem; visit: TVWork; open: Open; close(): void; busy: boolean; error: string;
+export function WorkPanel({ hub, slotId, item, visit, open, close, busy, error }: {
+  hub: Hub; slotId: string; item: VideoItem | { id: string }; visit: TVWork; open: Open; close(): void; busy: boolean; error: string;
 }) {
   const t = useMessages();
   const { movies, series, name, loading, empty } = useCredits(hub, slotId, item.id, visit);

@@ -29,14 +29,15 @@ type Source = ReturnType<typeof openLibrarySource>;
 type Open = (card: SourceMediaCard, button: HTMLButtonElement, signal?: AbortSignal) => void;
 type DetailPosition = { top: number; entry: string; offsets?: Map<string, number> };
 type DetailRows = Map<SourceVideoExtra, NonNullable<CreditPage['snapshot']>>;
-type WorkVisit = WorkSelection & {
+export type WorkVisit = WorkSelection & {
   category?: CreditKind; show?: SourceMediaCard; positions?: Map<number, DetailPosition>;
   episodes?: CreditPage['snapshot'];
 };
-const WorkNavigation = createContext<{
+type WorkActions = {
   busy: boolean; error?: string; clearError(): void;
-  rows: DetailRows; visit?: WorkVisit; select(visit?: WorkVisit): void; remember(visit: WorkVisit): void;
-} | null>(null);
+  select(visit?: WorkVisit): void; remember(visit: WorkVisit): void;
+};
+const WorkNavigation = createContext<(WorkActions & { rows: DetailRows; visit?: WorkVisit }) | null>(null);
 
 function detailRails(scroll: HTMLElement) {
   return Array.from(scroll.querySelectorAll<HTMLElement>('[data-detail-row] .rail-track'),
@@ -806,12 +807,11 @@ function CreditGroup({ page, kind, choose, viewAll }: {
   </section>;
 }
 
-function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
-  discovery?: CreditKind; visit: WorkVisit;
+export function WorksDialog({ source, slotId, itemId, visit, open, discovery, navigation }: {
+  discovery?: CreditKind; visit: WorkVisit; navigation: WorkActions;
   source: Source; slotId: string; itemId: string; open: Open;
 }) {
-  const { person, term } = visit;
-  const navigation = useContext(WorkNavigation)!;
+  const { person } = visit;
   const catalog = useCatalogPending(navigation.busy);
   const attempt = useRef<{ controller: AbortController; trigger: HTMLButtonElement }>(undefined);
   useLayoutEffect(() => () => attempt.current?.controller.abort(), []);
@@ -881,12 +881,12 @@ function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
       cover: person && <span className="person-art"><Artwork variant="avatar" url={person.imageUrl} fallback={<Icon name="user" size={32} />} /></span> }}>
     <div hidden={!!show || !!category}>
       {movies.person && <PersonProfile person={movies.person} />}
-      {(term || discovery || !empty || loading) && <div className="filmography">
+      <div className="filmography">
         {loading ? <p role="status">{t('library:loading')}</p> : empty ? <p>{t('home:noResults')}</p> : <>
           <CreditGroup kind="movie" page={movies} choose={choose} viewAll={viewAll} />
           <CreditGroup kind="series" page={series} choose={choose} viewAll={viewAll} />
         </>}
-      </div>}
+      </div>
     </div>
     {category && <div className="filmography" hidden={!!show}>
       <CreditGroup kind={category} page={category === 'movie' ? movies : series} choose={choose} />
@@ -970,7 +970,7 @@ export function Related({ source, item, open, enabled }: {
     {props && !!item.featureCount && <MoreVideos {...props} kind="features" title={t('library:extras')} />}
     {props && enabled && <MoreVideos {...props} kind="themes" optional title={t('library:themes')} />}
     <CastList people={item.people} select={works && slotId ? person => works.select({ person }) : undefined} />
-    {slotId && works?.visit && <WorksDialog source={source} slotId={slotId} itemId={item.id} discovery={discovery} visit={works.visit} open={open} />}
+    {slotId && works?.visit && <WorksDialog source={source} slotId={slotId} itemId={item.id} discovery={discovery} visit={works.visit} navigation={works} open={open} />}
     {props && enabled && <MoreVideos {...props} kind="similar" optional title={t('library:similar')} />}
   </>;
 }
