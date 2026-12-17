@@ -51,7 +51,7 @@ export async function playNativeMusic(page, fixture) {
   assert.deepEqual(fixture.opened, [fixture.intro, fixture.main]);
   assert.ok(fixture.reads.includes(fixture.main), 'libmpv must read the authorized WAV stream');
   const [[stop]] = await Promise.all([once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(15000) }),
-    button(page, 'Local playback').click()]);
+    button(page, 'Files').click()]);
   assert.ok(Math.abs(stop.PositionTicks / 10_000_000 - 8.25) < 0.1);
 }
 
