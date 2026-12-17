@@ -1813,13 +1813,20 @@ test('keeps native controls reachable with a long title and a track list on a na
       label.scrollWidth === label.clientWidth && label.getBoundingClientRect().bottom <= value.getBoundingClientRect().top;
   }), 'The track name fits on one line above the current selection');
   await tracks.tap();
+  const folded = await drawer.boundingBox();
+  const transportEdge = await page.locator('.controls').evaluate(node => node.getBoundingClientRect().bottom);
   await page.getByRole('button', { name: 'Expand panel' }).tap();
   const expanded = await drawer.boundingBox();
   assert.ok(Math.abs(expanded.y - compact.y) <= 1 && expanded.y + expanded.height <= 488);
+  assert.ok(expanded.height > folded.height && expanded.y + expanded.height <= transportEdge);
+  assert.ok(await page.locator('.controls').isHidden());
   assert.equal(await page.getByRole('button', { name: 'Subtitle track Off' }).evaluate(element => {
     const { x, y, width, height } = element.getBoundingClientRect();
     return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   }), true);
+  await drawer.locator('.resize-panel').tap();
+  assert.ok(await page.locator('.controls').isVisible());
+  assert.deepEqual(await drawer.boundingBox(), folded);
   await closePanel(page);
   await page.getByRole('button', { name: 'Open file' }).tap();
   await page.getByRole('alert').waitFor();
@@ -1857,15 +1864,18 @@ test('keeps native controls reachable with a long title and a track list on a na
   await page.getByRole('button', { name: 'Expand panel' }).tap();
   await page.setViewportSize({ width: 820, height: 900 });
   const button = page.getByRole('button', { name: 'Subtitle track Off' });
-  await button.evaluate(node => { node.style.cssText = 'position:fixed;bottom:4px;left:40px'; });
-  const anchor = await button.boundingBox();
+  // The list replaces the drawer and stays anchored to the visible transport control after rotation.
+  const tabletTrigger = page.locator('.transport-menus [data-panel=tracks]');
+  await tabletTrigger.waitFor();
+  const anchor = await tabletTrigger.boundingBox();
   await button.press('ArrowDown');
   const popup = page.getByRole('dialog', { name: 'Subtitle track' });
   assert.equal(await popup.getAttribute('data-side'), 'above');
   const box = await popup.boundingBox();
-  assert.ok(box.y + box.height <= anchor.y);
+  assert.ok(Math.abs(box.y + box.height + 8 - anchor.y) <= 1);
+  assert.equal(await drawer.evaluate(panel => getComputedStyle(panel).opacity), '0');
   await page.keyboard.press('Escape');
-  await button.evaluate(node => node.removeAttribute('style'));
+  await button.and(page.locator(':focus')).waitFor();
   await button.tap();
   assert.equal(await popup.getAttribute('data-side'), 'above');
   await page.keyboard.press('Escape');

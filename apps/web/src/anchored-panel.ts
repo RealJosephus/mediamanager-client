@@ -25,6 +25,7 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
   const nested = trigger.closest('.player-drawer');
   // The list, season picker and details share one frame, even while data is loading.
   const episodes = panel.dataset.menu === 'episodes';
+  const drawer = !episodes && panel.hasAttribute('data-player-drawer');
   let lastSize = '';
   function place() {
     const viewport = window.visualViewport;
@@ -38,8 +39,8 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     const viewportBottom = y + visibleHeight(window);
     // In a portrait sheet the top strip owns its menus. Keep their origin at the
     // pressed button even if the list needs to extend past the inline picture.
-    const inlineStrip = bounds && stage?.matches('.stage:not([data-immersive])') && target.closest('.player-strip')
-      && window.matchMedia('(orientation: portrait)').matches;
+    const portrait = window.matchMedia('(orientation: portrait)').matches;
+    const inlineStrip = bounds && stage?.matches('.stage:not([data-immersive])') && target.closest('.player-strip') && portrait;
     const belowBoundary = !inlineStrip && bounds && bounds.top >= y && viewportBottom - bounds.bottom >= 240 && bounds.height < 250;
     const edges = !inlineStrip && bounds && (belowBoundary || bounds.height >= 250) ? bounds : undefined;
     const bar = controls?.getBoundingClientRect();
@@ -50,7 +51,11 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     const keepBars = edges && !belowBoundary && edges.height >= 300;
     const top = Math.max(y, belowBoundary ? bounds.bottom : keepBars && header ? header.bottom : edges?.top ?? y) + 8;
     const aboveBar = keepBars && bar && !target.closest('.controls');
-    const bottom = Math.min(viewportBottom, belowBoundary ? Infinity : aboveBar ? bar.top : edges?.bottom ?? Infinity) - 8;
+    const compactBottom = Math.min(viewportBottom, belowBoundary ? Infinity : aboveBar ? bar.top : edges?.bottom ?? Infinity) - 8;
+    // In portrait, expanding a drawer may borrow the transport row. Its bottom edge already excludes the safe area.
+    const expandedBottom = drawer && portrait && aboveBar ? Math.min(viewportBottom, bar.bottom) - 8 : compactBottom;
+    const expanded = drawer && portrait && panel.dataset.expanded === 'true';
+    const bottom = expanded ? expandedBottom : compactBottom;
     const rtl = getComputedStyle(target).direction === 'rtl';
     let width = Math.max(0, Math.min(options.width, right - left));
     if (options.point) {
@@ -68,8 +73,10 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     const preferAbove = stage && target.closest('.controls');
     const needed = stage ? 100 : Math.min(options.height ?? Infinity, panel.scrollHeight);
     const upwards = !belowBoundary && (preferAbove ? above >= 100 || above >= below : below < needed && above > below);
-    const available = Math.max(0, Math.min(bottom - top, upwards ? above : below));
-    let height = Math.min(options.height ?? Infinity, available);
+    const room = (edge: number) => Math.max(0, Math.min(edge - top, upwards ? above : edge - box.bottom - 8));
+    const compact = Math.min(options.height ?? Infinity, room(compactBottom));
+    const available = room(expandedBottom);
+    let height = expanded ? available : compact;
     const fromRight = (options.align === 'end') !== rtl;
     let centeredTop: number | undefined;
     if (episodes) {
@@ -101,6 +108,12 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     panel.style.top = (centeredTop ?? Math.max(top, Math.min(bottom - panel.offsetHeight, upwards ? box.top - 8 - panel.offsetHeight : box.bottom + 8))) + 'px';
     panel.dataset.side = upwards ? 'above' : 'below';
     panel.toggleAttribute('data-inline-strip', !!inlineStrip);
+    if (drawer) {
+      const content = panel.querySelector<HTMLElement>(':scope > [data-group]:not([hidden])');
+      const natural = panel.offsetHeight + (content ? content.scrollHeight - content.clientHeight : 0);
+      panel.toggleAttribute('data-resizable', portrait && Math.min(natural, available) > compact + 1);
+      panel.toggleAttribute('data-over-controls', expanded && !!aboveBar && panel.getBoundingClientRect().bottom > compactBottom + 1);
+    }
     if (stage && panel instanceof HTMLDialogElement) {
       const size = panel.clientWidth + 'x' + panel.clientHeight;
       if (lastSize !== size) {
@@ -139,5 +152,7 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     panel.style.removeProperty('top');
     delete panel.dataset.side;
     panel.removeAttribute('data-inline-strip');
+    panel.removeAttribute('data-resizable');
+    panel.removeAttribute('data-over-controls');
   };
 }

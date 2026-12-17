@@ -178,7 +178,7 @@ export function PlayerPanels(props: Props) {
     if (!trigger) return;
     opener.current = trigger;
     const width = active === 'quality' ? 248 : active === 'settings' || active === 'queue' ? 288 : 328;
-    return anchorPanel(node, trigger, { player: host, width, height: expanded ? undefined : 368 });
+    return anchorPanel(node, trigger, { player: host, width, height: 368 });
   }, [active, expanded, stage, transport, available, layout]);
   useLayoutEffect(() => {
     if (!active) return;
@@ -252,13 +252,13 @@ export function PlayerPanels(props: Props) {
         if (touch.current?.id !== event.pointerId || !window.matchMedia('(orientation: portrait)').matches) return;
         const dy = event.clientY - touch.current.y;
         touch.current = null;
-        if (dy < -40) setExpanded(true);
+        if (dy < -40 && drawer.current?.hasAttribute('data-resizable')) setExpanded(true);
         if (dy > 40) { if (expanded) setExpanded(false); else close(); }
       }}>
         {fromDirectory && <button className="panel-button" aria-label={t('player:allControls')}
           title={t('player:allControls')} onClick={showDirectory}><Icon name="back" size={21} /></button>}
         <h2>{label(active ?? 'settings')}</h2>
-        <button className="panel-button resize-panel" aria-label={t(expanded ? 'player:reducePanel' : 'player:expandPanel')}
+        <button className="panel-button resize-panel" aria-expanded={expanded} aria-label={t(expanded ? 'player:reducePanel' : 'player:expandPanel')}
           onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'shrink' : 'expand'} size={20} /></button>
       </div>
       {order.map(group => <div data-group={group} key={group} hidden={active !== group}>

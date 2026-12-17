@@ -85,6 +85,7 @@
 .player-drawer-title h2 { flex: 1; font-size: 14px; font-weight: 600; margin: 0 var(--mm-space-xs); line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
 .player-drawer-title h2:first-child { margin-inline-start: calc(var(--menu-inset) - var(--mm-space-xs)); }
 .player-drawer-title .resize-panel { display: none; }
+.player-drawer[data-resizable] .resize-panel { display: grid; }
 .player-drawer > [data-group] { flex: 0 1 auto; min-height: 0; padding: var(--menu-padding) var(--menu-inset); font-size: 14px; line-height: 1.4; overflow: auto; overscroll-behavior: contain; }
 .player-drawer > [data-group] { padding-block-start: 8px; scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent; }
 .player-drawer > [hidden] { display: none; }
@@ -159,6 +160,9 @@
 }
 .player-directory button:hover, .panel-chapters button:hover, .player-drawer [aria-current=true] { background: var(--mm-surface-3); }
 @container player-menu (width < 340px) {
+  .player-drawer .native-tracks fieldset { gap: var(--mm-space-md); }
+  .player-drawer .track-group { gap: var(--mm-space-xs); }
+  .player-drawer > [data-group=tracks] { padding-block-end: var(--mm-space-xs); }
   .player-drawer :is(.player-directory button:has(bdi), .track-group .choice-trigger:has(.choice-kind)) {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; place-items: center start;
     row-gap: 1px; padding-block: 6px; line-height: 1.3;
@@ -312,8 +316,8 @@
   opacity: 0; pointer-events: none;
 }
 
-@media (orientation: portrait) {
-  .player-drawer-title .resize-panel { display: grid; }
+:is(.stage,.native-stage):has(.player-drawer[data-over-controls]) :is(.controls,.locked-actions,.transport-lock) {
+  visibility: hidden; pointer-events: none;
 }
 :where(html:not([data-reduced-motion])) .player-drawer[data-player-drawer=open]:not(:has(dialog[open])),
 :where(html:not([data-reduced-motion])) .choice-panel[open][data-player] { animation: player-menu-in 140ms ease-out; }
