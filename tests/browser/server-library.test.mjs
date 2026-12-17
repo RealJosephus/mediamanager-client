@@ -1549,8 +1549,8 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const episodeCredit = actor.getByRole('button', { name: 'E3 · Drift 0:10', exact: true });
   await episodeCredit.waitFor();
   assert.equal(await actor.locator('.episode-link').count(), 1);
-  assert.deepEqual(await episodeCredit.locator('.episode-image-label > *').allInnerTexts(), ['E3', '0:10']);
-  assert.equal(await episodeCredit.locator('.episode-body strong').innerText(), 'Drift');
+  assert.equal(await episodeCredit.locator('.episode-image').innerText(), '0:10');
+  assert.equal(await episodeCredit.locator('.episode-body strong').innerText(), 'E3 · Drift');
   assert.ok(await actor.getByRole('button', { name: /View full series/ }).isVisible());
   await episodeCredit.click();
   await page.locator('.detail-episode-picker').filter({ hasText: /^E3$/ }).waitFor();
@@ -1630,7 +1630,9 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await seasonGrid.getByRole('button', { name: /Season 1/ }).click();
   assert.equal(await hidePlayed.getAttribute('aria-pressed'), 'false');
   const partial = page.getByRole('button', { name: 'E3 · Drift 0:10', exact: true });
-  assert.equal(await partial.locator('.episode-image time').innerText(), '0:10');
+  assert.equal(await partial.locator('.episode-image').innerText(), '0:10');
+  assert.equal(await partial.locator('.episode-body strong').innerText(), 'E3 · Drift');
+  assert.equal(await playedRow.locator('.episode-body strong').innerText(), 'E1–2 · Launch');
   assert.equal(await partial.locator('.card-progress').evaluate(node => node.style.width), '40%');
   await page.getByRole('button', { name: 'E1–2 · Launch 0:10', exact: true }).click();
   await page.locator('.detail-episode-picker').filter({ hasText: /^E1–2$/ }).waitFor();
@@ -1651,8 +1653,9 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.keyboard.press('Escape');
   await episodeMenu.waitFor({ state: 'detached' });
   assert.ok(await compactPicker.evaluate(node => node === document.activeElement));
-  for (const width of [320, 360, 640, initialViewport.width]) {
+  for (const width of [320, 360, 519, 520, 640, initialViewport.width]) {
     await page.setViewportSize({ width, height: 780 });
+    await episodeNav.locator(width < 520 ? '.detail-next svg:not(.directional)' : '.detail-next svg.directional').waitFor();
     assert.ok(await episodeNav.evaluate(bar => {
       const buttons = Array.from(bar.querySelectorAll('button'));
       const rects = buttons.map(button => button.getBoundingClientRect());
@@ -1691,6 +1694,14 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.waitForFunction(() => document.fullscreenElement?.contains(document.querySelector('.stage')));
   await page.waitForFunction(() => document.querySelector('.osd-brand img')?.naturalWidth === 160, null, { timeout: 3500 });
   const toolbar = page.locator('.player-strip');
+  assert.ok(await toolbar.evaluate(node => {
+    const logo = node.querySelector('.osd-brand img').getBoundingClientRect();
+    const stage = node.closest('.stage');
+    const title = stage.querySelector('.osd-title').getBoundingClientRect();
+    const clock = stage.querySelector('.timeline-row > .time').getBoundingClientRect();
+    return logo.width > 0 && logo.left < innerWidth / 4 && logo.top < innerHeight / 4 &&
+      title.top > innerHeight / 2 && title.bottom <= clock.top + 1 && Math.abs(title.left - clock.left) <= 1;
+  }), 'Keep the logo at the top left and the title immediately above the clock');
   await toolbar.getByRole('button', { name: 'Play on another device' }).waitFor({ timeout: 3500 });
   await toolbar.getByRole('button', { name: 'Watch together' }).waitFor({ timeout: 3500 });
   assert.equal(await toolbar.locator('.player-tools > button:visible').first().getAttribute('data-panel'), 'comments');
@@ -1773,6 +1784,15 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const details = page.locator('.episode-details');
   await details.getByText(longOverview).waitFor();
   await details.getByRole('heading', { name: 'Orbit' }).waitFor();
+  const checkEpisodeSpacing = async () => {
+    const gap = await details.evaluate(node => {
+      const art = node.querySelector('.episode-still').getBoundingClientRect();
+      const meta = node.querySelector('h2').getBoundingClientRect();
+      return (meta.top - art.bottom) / art.width;
+    });
+    assert.ok(gap >= .04 && gap <= .05, 'Keep the metadata clear of the progress bar at every drawer scale');
+  };
+  await checkEpisodeSpacing();
   assert.deepEqual(await drawer.boundingBox(), originalFrame);
   // Change device metrics in place. Chromium cannot resize the host window in fullscreen.
   const cdp = await page.context().newCDPSession(page);
@@ -1791,6 +1811,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     assert.ok(Math.abs(frame.width / frame.height - 362 / 384) < .01);
     if (portrait) assert.equal(frame.width, portrait.width);
     else portrait = frame;
+    await checkEpisodeSpacing();
     const still = await details.locator('.episode-still').boundingBox();
     assert.ok(Math.abs(still.width / still.height - 16 / 9) < .01);
   }
@@ -1838,7 +1859,8 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const desktop = page.viewportSize();
   const playbackTitle = page.locator('.detail-playing .osd-title');
   assert.equal(await playbackTitle.getByRole('button').count(), 1);
-  assert.equal(await page.locator('.detail-playing .player-strip .osd-title').count(), 1);
+  assert.equal(await page.locator('.detail-playing .player-strip .osd-title').count(), 0);
+  assert.equal(await page.locator('.detail-playing .controls > .osd-title + .timeline-row').count(), 1);
   assert.ok(await playbackTitle.locator('h1').evaluate(title => {
     const style = getComputedStyle(title);
     return style.backgroundColor === 'rgba(0, 0, 0, 0)' && parseFloat(style.fontSize) <= 28 &&
@@ -1848,12 +1870,13 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   for (const width of [320, 360, 390, 430]) {
     await page.setViewportSize({ width, height: 780 });
     await page.waitForFunction(() => document.querySelector('.detail-playing .stage[data-short-picture]'));
-    await page.locator('.detail-playing .player-strip .episode-return').waitFor();
+    await playbackTitle.locator('.episode-return').waitFor();
     assert.ok(await playbackTitle.evaluate(title => {
       const button = title.querySelector('button').getBoundingClientRect();
-      const tools = title.closest('.stage').querySelector('.player-tools').getBoundingClientRect();
-      return button.height >= 44 && button.right <= tools.left && title.querySelector('.hover-title').clientWidth > 0;
-    }), 'The title fits beside the tools at ' + width);
+      const clock = title.parentElement.querySelector('.timeline-row > .time').getBoundingClientRect();
+      return button.height >= 44 && button.bottom <= clock.top + 1 && Math.abs(button.left - clock.left) <= 1 &&
+        title.querySelector('.hover-title').clientWidth > 0;
+    }), 'The title lines up above the time at ' + width);
     await page.waitForFunction(() => {
       const stage = document.querySelector('.detail-playing .stage');
       const picture = stage.getBoundingClientRect();
@@ -1870,7 +1893,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       const stage = button.closest('.stage');
       if (!button.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))) return false;
       const timeline = stage.querySelector('.timeline-row').getBoundingClientRect();
-      if (stage.hasAttribute('data-low-picture')) {
+      if (stage.hasAttribute('data-short-picture')) {
         const play = stage.querySelector('.transport-play').getBoundingClientRect();
         return bounds.top >= timeline.bottom && Math.abs(bounds.top - play.top) < 1 &&
           (bounds.right <= play.left || bounds.left >= play.right) && bounds.right <= stage.getBoundingClientRect().right;
@@ -1882,7 +1905,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     if (width === 390) {
       await page.locator('.player-strip [data-panel=settings]').tap();
       await page.locator('.player-drawer[data-menu=settings]').waitFor();
-      await playbackTitle.getByRole('button').tap();
+      await page.locator('.player-strip [data-panel=settings]').tap();
       await page.locator('.player-drawer[data-player-drawer=closed]').waitFor({ state: 'attached' });
       assert.equal(await playbackTitle.getByTitle('Stop playback').count(), 1);
     }
@@ -3531,7 +3554,7 @@ test('restores a filtered home, browses the selected library and renews an expir
     Id: String(100 + index).padStart(32, '0'), Name: 'Feature ' + (index + 1), Type: 'Movie', ParentId: library,
   }))];
   const reads = [], devices = [], imageRequests = [];
-  let login = 0, expired = false, logouts = 0;
+  let login = 0, expired = false, logouts = 0, holdDetail;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
@@ -3573,6 +3596,7 @@ test('restores a filtered home, browses the selected library and renews an expir
       return json(200, { Items: [{ Id: '6'.repeat(32), Name: 'New release', Type: 'Movie',
         PremiereDate: '2025-01-21T00:00:00Z' }], TotalRecordCount: 1 });
     }
+    if (holdDetail && path === '/Users/' + user + '/Items/' + movie) await holdDetail;
     if (path === '/Users/' + user + '/Items/' + movie) return json(200, { ...item, PartCount: 2,
       ImageTags: { Primary: 'c'.repeat(32) }, Overview: 'The cinema on the hill overlooks the town. '.repeat(11),
       MediaStreams: [{ Type: 'Audio', Index: 3, DisplayTitle: 'French' }, { Type: 'Audio', Index: 6, DisplayTitle: 'English' }] });
@@ -3912,7 +3936,18 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.setViewportSize({ width: 360, height: 760 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   const card = page.locator('.card-link').filter({ hasText: item.Name });
-  await card.click();
+  let release;
+  holdDetail = new Promise(resolve => { release = resolve; });
+  try {
+    await card.click();
+    const pending = card.locator('.card-art .catalog-pending');
+    await pending.waitFor();
+    assert.ok(await pending.evaluate(node => {
+      const art = node.parentElement.getBoundingClientRect(), box = node.getBoundingClientRect();
+      return Math.abs(art.left + art.right - box.left - box.right) <= 2 &&
+        Math.abs(art.top + art.bottom - box.top - box.bottom) <= 2;
+    }), 'The loading indicator stays centered on the selected artwork');
+  } finally { release(); }
   const sheet = page.getByRole('dialog', { name: item.Name });
   await sheet.waitFor();
   assert.equal(await sheet.evaluate(node => node.offsetWidth === innerWidth && node.scrollWidth <= node.clientWidth), true);
@@ -3920,9 +3955,8 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(await playback.count(), 2);
   const resume = await playback.first().boundingBox(), restart = await playback.last().boundingBox();
   assert.ok(resume.y === restart.y && resume.height === restart.height && resume.height >= 44 && resume.height <= 48);
-  assert.equal(restart.width, restart.height);
-  assert.equal(await playback.last().getAttribute('aria-label'), 'Start over');
-  assert.equal(await playback.last().innerText(), '');
+  assert.ok(restart.x >= resume.x + resume.width && restart.x + restart.width <= 360);
+  assert.equal(await playback.last().innerText(), 'Start over');
   assert.match(await playback.first().innerText(), /0:40/);
   assert.match(await sheet.locator('.detail-title').innerText(), /1:00 remaining/);
   assert.ok(await playback.evaluateAll(buttons => buttons.every(button => {
@@ -3935,6 +3969,10 @@ test('restores a filtered home, browses the selected library and renews an expir
   })));
   const quickActions = sheet.locator('.detail-controls .detail-action');
   assert.ok(await quickActions.count());
+  assert.ok(await sheet.evaluate(node => {
+    const buttons = node.querySelectorAll('.detail-start button, .detail-icons .detail-action');
+    return Array.from(buttons).every(button => button.clientHeight === buttons[0].clientHeight);
+  }), 'Playback buttons and secondary actions have matching visible heights');
   assert.ok(await quickActions.evaluateAll(buttons => buttons.every(button => {
     const box = button.getBoundingClientRect();
     return button.title && button.getAttribute('aria-label') && !button.innerText.trim() && button.offsetWidth >= 44 && button.offsetHeight >= 44 &&

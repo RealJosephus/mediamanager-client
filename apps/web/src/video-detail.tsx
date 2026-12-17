@@ -9,11 +9,11 @@ import { describeTrack, detailSeasons, displayTrack, editionFor, episodeLabels, 
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceTrackSummary, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail, revealRailItem } from './catalog-rail';
-import { BrowseCard } from './catalog-card';
+import { BrowseCard, useCatalogPending } from './catalog-card';
 import { moveInGrid } from './gamepad-navigation';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { AnchoredPopover, ChoiceMenu, observeScrollEdges } from './selection-controls';
-import { CardFlag } from './card-flag';
+import { CardFlag, CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { MediaImage, type MediaImageVariant } from './media-image';
 import { Modal, useModal } from './modal';
@@ -187,17 +187,15 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
         <h1 ref={heading} tabIndex={-1} lang={'titleLanguage' in item ? item.titleLanguage : undefined} dir="auto">
           {returnLink(<Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} variant="logo" alt={item.title} fallback={item.title} />)}
         </h1>
-        {!!(info.length || rating || badges.length || remaining || ends) && <div className="detail-metadata">
-          {!!(info.length || rating) && <div className="detail-facts">
-            {info.map((value, i) => <bdi key={i}>{value}</bdi>)}
-            {rating && <bdi className="detail-rating"><span aria-hidden="true">★</span>
-              <span className="sr-only">{t('catalog:rating')} </span>{rating}</bdi>}
-          </div>}
-          {!!badges.length && <div className="technical-badges">{badges.map(badge => <span key={badge} className="mm-spec-tag">{badge}</span>)}</div>}
-          {movie && (remaining || ends) && <div className="detail-progress">
-            {remaining && <><progress value={movie.position} max={movie.duration} aria-label={remaining} /><span>{remaining}</span></>}
-            {ends && <span className="detail-end-time"><Icon name="clock" size={14} />{t('library:endsAt', { time: ends })}</span>}
-          </div>}
+        {!!(info.length || rating) && <div className="detail-facts">
+          {info.map((value, i) => <bdi key={i}>{value}</bdi>)}
+          {rating && <bdi className="detail-rating"><span aria-hidden="true">★</span>
+            <span className="sr-only">{t('catalog:rating')} </span>{rating}</bdi>}
+        </div>}
+        {!!badges.length && <div className="technical-badges">{badges.map(badge => <span key={badge} className="mm-spec-tag">{badge}</span>)}</div>}
+        {movie && (remaining || ends) && <div className="detail-progress">
+          {remaining && <><progress value={movie.position} max={movie.duration} aria-label={remaining} /><span>{remaining}</span></>}
+          {ends && <span className="detail-end-time">{t('library:endsAt', { time: ends })}</span>}
         </div>}
       </header>
       {children}
@@ -324,7 +322,6 @@ export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal
   const { number: code, title } = episodeLabels(row);
   const prefix = entry.seasonNumber === 0 && season !== 0 ? t('library:special') : '';
   const name = [prefix, code, title].filter(Boolean).join(' · ') || t('home:details');
-  const numbered = code && title && !prefix;
   const time = !entry.missing && entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
   const shouldBlurSynopsis = spoilerBlur && !unblurred && !entry.played && !entry.spoilerHidden && Boolean(row.overview);
   const synopsis = useRef<HTMLSpanElement>(null);
@@ -349,14 +346,10 @@ export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal
         if (open) open(event.currentTarget as HTMLButtonElement);
         else { setUnblurred(true); if (clipped) expand(!expanded); }
       } : undefined}>
-      <span className="episode-image"><Artwork lazy url={row.thumbUrl ?? row.posterUrl} fallback={!numbered && <Icon name="film" />} />
-        {(numbered || time) && <span className="episode-image-label">
-          {numbered && <span>{code}</span>}
-          {time && <time dir="ltr">{time}</time>}
-        </span>}
-        {entry.duration > 0 && entry.position > 0 && <span className="card-progress"
-          style={{ width: Math.min(100, 100 * entry.position / entry.duration) + '%' }} />}</span>
-      <span className="episode-body"><strong dir="auto">{numbered ? title : name}</strong> {entry.played && <Icon name="check" size={16} />}
+      <span className="episode-image"><Artwork lazy url={row.thumbUrl ?? row.posterUrl} fallback={<Icon name="film" />} />
+        {time && <time dir="ltr">{time}</time>}
+        <CardProgress percent={watchedPercent(entry)} /></span>
+      <span className="episode-body"><strong dir="auto">{name}</strong> {entry.played && <Icon name="check" size={16} />}
         {entry.missing && <small>{t('library:missing')}</small>}
         {clipped && <Icon name="down" size={16} />}
         {row.overview && <span ref={synopsis}
@@ -652,6 +645,16 @@ export function SeasonSplitBackNav({ label, backToWork, current, compact, initia
   </div>;
 }
 
+export function NextEpisodeButton({ compact, title, busy, onNext }: {
+  compact: boolean; title: string; busy: boolean; onNext(): void;
+}) {
+  const t = useMessages();
+  return <button type="button" className="secondary detail-next" data-compact-next={compact || undefined}
+    aria-label={t('library:nextEpisode')} title={title} disabled={busy} onClick={onNext}>
+    <Icon name={compact ? 'next' : 'forward'} size={compact ? 18 : 20} />
+  </button>;
+}
+
 export function EpisodeSplitNextNav({ label, current, compact, canAdvance, nextTitle, initialContext, load, busy, onNext, selectEpisode }: {
   label: string;
   current: LibraryMovie;
@@ -686,10 +689,7 @@ export function EpisodeSplitNextNav({ label, current, compact, canAdvance, nextT
       }}>
       <span>{pickerLabel}</span>{load && <Icon name="down" size={14} />}
     </button>}
-    {canAdvance && <button type="button" className="secondary detail-next"
-      aria-label={t('library:nextEpisode')} title={nextTitle} disabled={busy} onClick={onNext}>
-      <Icon name="next" size={18} />
-    </button>}
+    {canAdvance && <NextEpisodeButton compact={compact} title={nextTitle} busy={busy} onNext={onNext} />}
     {open && <AnchoredPopover trigger={trigger} align={compact ? 'end' : 'start'} width={352} maxHeight={400} sheetOnCompact={false}
       title={t('player:selectEpisode')} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
       <div ref={listRef} className="season-episode-list">
@@ -790,6 +790,7 @@ function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
 }) {
   const { person, term } = visit;
   const navigation = useContext(WorkNavigation)!;
+  const catalog = useCatalogPending(navigation.busy);
   const attempt = useRef<{ controller: AbortController; trigger: HTMLButtonElement }>(undefined);
   useLayoutEffect(() => () => attempt.current?.controller.abort(), []);
   function reset() {
@@ -843,6 +844,7 @@ function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
       movies: movies.snapshot, series: series.snapshot, episodes: episodes.snapshot });
     const controller = new AbortController();
     attempt.current = { controller, trigger };
+    catalog.opening(trigger);
     open(entry, trigger, controller.signal);
   }
   function back() {
@@ -889,7 +891,7 @@ function WorksDialog({ source, slotId, itemId, visit, open, discovery }: {
       <CreditMore page={episodes} />
       {count === 0 && !episodes.failed && <p>{t('library:noEpisodeCredits')}</p>}
     </section>}
-    {navigation.busy && <p className="catalog-pending" role="status">{t('library:loading')}</p>}
+    {catalog.pending}
     {navigation.error && <div role="alert" className="catalog-notice">
       <span>{navigation.error}</span>
       <button className="secondary" onClick={() => attempt.current?.trigger.click()}>{t('common:retry')}</button>

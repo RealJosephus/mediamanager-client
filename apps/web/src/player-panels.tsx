@@ -138,7 +138,6 @@ export function PlayerPanels(props: Props) {
       observer.disconnect();
       size.disconnect();
       host.removeAttribute('data-short-picture');
-      host.removeAttribute('data-low-picture');
       host.removeAttribute('data-minimal-picture');
     };
   }, [stage, hasCast, hasEpisodes, playing]);
@@ -253,8 +252,8 @@ export function PlayerPanels(props: Props) {
       aria-description={t('player:exitImmersive')} onClick={exitImmersive}><Icon name="back" size={24} /></button>
       : exitPlayback && !props.inlineDetail && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
         aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>,
-    artwork: props.logo && props.logo !== failedLogo && <span className="osd-brand">
-      <MediaImage variant="logo" src={props.logo} onError={() => setFailedLogo(props.logo)} />
+    artwork: <span className="osd-brand">
+      {props.logo && props.logo !== failedLogo && <MediaImage variant="logo" src={props.logo} onError={() => setFailedLogo(props.logo)} />}
     </span>,
     title: <HoverTitle as={exit ? 'span' : 'h1'}>{title}</HoverTitle>,
     subtitle: props.episode && <HoverTitle>{props.episode}</HoverTitle>,

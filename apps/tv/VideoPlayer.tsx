@@ -14,14 +14,14 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
-import { diagnosticId, episodeHeading, playbackFailureText, serverStreamFallback, streamMetrics } from '@mediamanager/app-state/video';
+import { diagnosticId, episodeHeading, playbackFailureText, playbackLogo, serverStreamFallback, streamMetrics } from '@mediamanager/app-state/video';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useTvOverlay } from "./useTvOverlay";
 import { Text } from './LocalizedText';
-import { Animated, AppState, findNodeHandle, Platform, Pressable, type PressableInstance, StyleSheet, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
+import { Animated, AppState, findNodeHandle, Image, Platform, Pressable, type PressableInstance, StyleSheet, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action, NavigationAction, TVControlsActive, focusBounds } from "./Action";
 import { TVTimeline } from "./TVTimeline";
 import { nativeLibraryAudio } from '../tauri/playback/library-audio';
@@ -116,7 +116,9 @@ const styles = StyleSheet.create({
   flexible: { flex: 1, minWidth: 0 },
   timeline: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 12, paddingStart: 8, zIndex: 2 },
   transport: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 12 },
-  titleText: { ...shadow, color: '#fff', fontSize: 22, fontWeight: '700' },
+  artwork: { flex: 1, height: 52, minWidth: 0 },
+  title: { paddingStart: 8, maxWidth: '78%', gap: 3 },
+  titleText: { ...shadow, color: '#fff', fontSize: 26, fontWeight: '700' },
   subtitle: { ...shadow, color: '#ffffffcf', fontSize: 18, fontWeight: '600' },
   scrimPill: { backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
   errorBanner: { backgroundColor: "rgba(58, 18, 18, 0.92)", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 6 },
@@ -139,7 +141,7 @@ function VideoScrims() {
 
 interface VideoProps {
   item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
-  episode?: LibraryMovie;
+  movie?: LibraryMovie; seriesLogo?: string;
   network?: NetworkPlayback;
   sleep?: SleepMenu;
   compactAudio?: boolean;
@@ -192,7 +194,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
     item={{ ...props.item, uri: network.stream.url }} snapshot={snapshot} />;
 }
 
-function PlayerSurface({ item, episode, close, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
+function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
   snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; levels?: LevelController; delays: TrackDelays; qualityId?: string } | undefined };
 }) {
   const t = useMessages();
@@ -728,7 +730,8 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
     {error && <Text accessibilityRole="alert" className="text-osd">{error}</Text>}
   </View>;
 
-  const heading = episode && episodeHeading(episode);
+  const heading = movie?.type === 'episode' ? episodeHeading(movie) : undefined;
+  const logo = movie && playbackLogo(movie, seriesLogo);
   return <View className="flex-1 bg-black">
     {Surface ? <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} source={device?.file} style={StyleSheet.absoluteFill} /> : null}
     <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity }]}>
@@ -750,7 +753,9 @@ function PlayerSurface({ item, episode, close, insets, sleep, network, compactAu
         header={{
           bar: content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}>{content}</TVFocusGuideView>,
           navigation: !group && <NavigationAction overlay onFocus={wakeOsd} label={t('player:backToVideos')} press={close} />,
-          identity: content => <View style={styles.flexible}>{content}</View>,
+          artwork: <View style={styles.artwork}>{logo && <Image source={{ uri: logo }} accessible={false}
+            resizeMode="contain" style={{ width: 184, height: 76 }} />}</View>,
+          identity: content => <View style={[styles.title, (scrubbing || previewTime !== undefined) && { opacity: 0 }]}>{content}</View>,
           title: <Text numberOfLines={1} style={styles.titleText}>{heading?.heading ?? item.name}</Text>,
           subtitle: !!heading?.subtitle && <Text numberOfLines={1} style={styles.subtitle}>{heading.subtitle}</Text>,
           tools: <>

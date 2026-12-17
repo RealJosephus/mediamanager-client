@@ -17,13 +17,62 @@
   background: radial-gradient(circle closest-side, var(--mm-surface-3) calc(100% - var(--icon-edge)), transparent calc(100% - var(--icon-edge) + 1px));
 }
 .player-strip .osd-brand {
-  display: flex; flex: none; align-items: center; padding-inline-start: 8px; pointer-events: none;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  padding-inline: 6px;
+  overflow: visible;
+  pointer-events: none;
 }
 .player-strip .osd-brand img {
-  max-width: clamp(76px, 12cqi, 138px); max-height: 44px; object-fit: contain;
-  filter: drop-shadow(0 2px 6px rgb(0 0 0 / .55));
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 6px;
+  width: auto;
+  height: auto;
+  max-width: min(248px, calc(100% - 12px));
+  max-height: clamp(48px, 7.5vh, 68px);
+  object-fit: contain;
+  object-position: left top;
+  filter: drop-shadow(0 2px 10px rgb(0 0 0 / .68)) drop-shadow(0 1px 2px rgb(0 0 0 / .45));
 }
-[data-compact] .osd-brand, .player-strip:not([data-artwork]) .osd-brand { display: none; }
+.player-strip > .osd-brand:first-child img {
+  inset-block-start: 8px;
+  inset-inline-start: 18px;
+  max-width: min(264px, calc(100% - 24px));
+}
+[dir="rtl"] .player-strip .osd-brand img {
+  object-position: right top;
+}
+.player-strip .osd-brand img[data-logo-shape="square"] {
+  max-width: min(196px, calc(100% - 12px));
+  max-height: clamp(64px, 11vh, 92px);
+}
+.player-strip .osd-brand img[data-logo-shape="tall"] {
+  max-width: min(156px, calc(100% - 12px));
+  max-height: clamp(88px, 15.5vh, 128px);
+}
+:is(:fullscreen, .stage[data-immersive], .native-stage) .player-strip .osd-brand img {
+  max-width: min(312px, calc(100% - 12px));
+  max-height: clamp(56px, 8.5vh, 82px);
+}
+:is(:fullscreen, .stage[data-immersive], .native-stage) .player-strip .osd-brand img[data-logo-shape="square"] {
+  max-width: min(228px, calc(100% - 12px));
+  max-height: clamp(76px, 12.5vh, 108px);
+}
+:is(:fullscreen, .stage[data-immersive], .native-stage) .player-strip .osd-brand img[data-logo-shape="tall"] {
+  max-width: min(184px, calc(100% - 12px));
+  max-height: clamp(104px, 17.5vh, 148px);
+}
+[data-short-picture] .player-strip .osd-brand img[data-logo-shape] {
+  inset-block-start: 2px;
+  inset-inline-start: 6px;
+  max-height: 42px;
+  max-width: min(148px, calc(100% - 12px));
+}
 .player-drawer, .choice-panel[open][data-player] {
   --control-height: max(34px, var(--tap-target));
   position: fixed; z-index: 20; height: fit-content; box-sizing: border-box;
@@ -187,11 +236,6 @@
 .episode-options .episode-still :is(time,.episode-play) { zoom: max(.82, var(--episode-scale)); }
 .episode-still img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .episode-still .episode-play { position: relative; }
-.episode-still time {
-  position: absolute; z-index: 2; bottom: 5px; inset-inline-end: 4px; color: white; font-size: 11px; font-weight: 550;
-  font-variant-numeric: tabular-nums; background: #000b; padding: 1px 5px; border-radius: 4px;
-}
-.episode-still .episode-progress { position: absolute; bottom: 0; inset-inline-start: 0; height: 3px; background: white; }
 .player-drawer .episode-text {
   position: relative; flex: 1; align-self: stretch; min-width: 0; min-height: 44px; display: flex; flex-direction: column;
   align-items: stretch; justify-content: center; gap: 6px; background: transparent; padding: 0;
@@ -236,8 +280,7 @@
   background: linear-gradient(180deg, transparent 56%, var(--surface));
 }
 .episode-details .episode-play { width: 50px; z-index: 1; }
-.episode-details .episode-progress { z-index: 1; }
-.episode-overview { padding: 0 20px 20px; }
+.episode-overview { padding: var(--mm-space-lg) 20px 20px; }
 .episode-details h2 {
   display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 7px; margin: 0 0 6px;
   color: var(--mm-ink-secondary); font-size: 13px; font-weight: 550; line-height: 1.35;

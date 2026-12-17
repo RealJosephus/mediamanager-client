@@ -17,7 +17,6 @@ export const skin = `
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .player-strip { position: absolute; z-index: 1; inset: var(--safe-top) var(--safe-right) auto var(--safe-left);
   padding: 12px; display: flex; align-items: center; }
-.player-tools { margin-inline-start: auto; }
 .player-strip .panel-button, .transport-menus .panel-button { width: 44px; height: 44px; padding: 0; }
 @media (prefers-reduced-motion:no-preference) {
   .overlay { transition: opacity 120ms ease-out; }

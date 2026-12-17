@@ -18,6 +18,6 @@ dialog.playback-devices {
   display: block; min-height: 1.5em; font-size: 14px; line-height: 1.5; margin-block: 2px 0;
   white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
 }
-.playback-devices .detail-start .primary[aria-disabled=true] { opacity: .5; cursor: default; }
+.playback-devices .detail-start button[aria-disabled=true] { opacity: .5; cursor: default; }
 .playback-devices .receiver-source p > [role=status][data-error] { white-space: normal; color: var(--mm-status-err-fg); }
 .playback-devices button { min-height: 44px; white-space: normal; }

@@ -108,6 +108,11 @@ export function episodeLabels(item: EpisodeInfo) {
   return { number, tag, title: item.spoilerHidden ? '' : episodeTitle(item, number, tag) };
 }
 
+export function playbackLogo(movie: LibraryMovie, seriesLogo?: string) {
+  if (movie.type === 'channel' || movie.spoilerHidden) return;
+  return movie.logoUrl || (movie.type === 'episode' ? seriesLogo : undefined);
+}
+
 /** Use the same reading order for two-line cards, compact lists and playback overlays. */
 export function episodeHeading(item: EpisodeInfo) {
   const { tag, title } = episodeLabels(item);

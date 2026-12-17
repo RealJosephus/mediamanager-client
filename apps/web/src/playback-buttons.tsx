@@ -18,8 +18,8 @@ export function PlaybackStart({ ref, label, resume, start, disabled, pending, ch
       aria-label={label} aria-description={label && resume > 0 ? text : undefined}>
       <Icon name="play" /><span>{text}</span>
     </button>
-    {resume > 0 && <IconButton className="secondary detail-action" icon="restart" label={t('library:startOver')}
-      disabled={disabled} aria-disabled={pending} onClick={() => start(true)} />}
+    {resume > 0 && <button className="secondary" type="button" disabled={disabled} aria-disabled={pending}
+      onClick={pending ? undefined : () => start(true)}>{t('library:startOver')}</button>}
     {children}
   </div>;
 }

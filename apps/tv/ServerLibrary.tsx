@@ -843,7 +843,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   if (adminSlot && hub) return withMusic(<LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}
     close={() => setAdminSlotId(undefined)} />);
   if (player) return withMusic(<VideoPlayer key={player.generation} item={{ uri: player.stream.url, name: player.movie.title }}
-    episode={player.movie.type === 'episode' ? player.movie : undefined}
+    movie={player.movie} seriesLogo={series && player.movie.seriesId === series.detail.id && player.movie.slotId === series.detail.slotId
+      ? series.detail.logoUrl : undefined}
     insets={insets} close={() => stopPlayback()} network={player.network} />);
   if (receiver) return withMusic(<View style={insets} className="flex-1 bg-canvas justify-center items-center gap-6">
     <Text className="text-ink text-3xl font-semibold">{localText('library:receive')}</Text>

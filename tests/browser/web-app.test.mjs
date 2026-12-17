@@ -75,7 +75,7 @@ test('gamepad wakes before activation, previews mirrored seeks, and keeps focus 
   await page.locator('.native-stage.inactive').waitFor();
   await press(0);
   await focused('.transport-play');
-  assert.equal(await page.locator('.native-stage .player-strip .osd-title').count(), 1);
+  assert.equal(await page.locator('.native-stage .controls > .osd-title').count(), 1);
   assert.equal(await page.locator('.native-stage .controls').count(), 1);
   assert.equal(await page.locator('.native-stage .controls > .timeline-row:has(> .time) + .transport-row').count(), 1);
   assert.equal(await page.locator('.native-stage .transport-play').count(), 1);
@@ -368,7 +368,7 @@ test('the start bar keeps the source control still and reopens real local files 
   await next.click();
   await next.waitFor({ state: 'hidden' });
   await shelf.getByRole('button', { name: /Fifth.mp4/ }).click();
-  await page.locator('.player-strip h1').filter({ hasText: 'Fifth.mp4' }).waitFor();
+  await page.locator('.osd-title h1').filter({ hasText: 'Fifth.mp4' }).waitFor();
 });
 
 test('local file controls stay on one row with distinct touch targets in both directions', async t => {
@@ -2313,7 +2313,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       for (const extension of ['.srt', '.vtt', '.ass', '.ssa', '.sup', '.mks', '.idx', '.sub']) assert.ok(accepted.includes(extension));
       const names = ['Film.mp4', 'Film.it.SRT', 'Film.fr.vtt', 'Film.en.ass', 'Film.de.srt', 'Film.en.sup', 'Film.ja.mks', 'Film.bad.sup', 'Film.bad.mks'];
       await chooser.setFiles([...names, 'Film.dvd.idx', 'Film.dvd.sub', 'Film.bad.idx', 'Film.bad.sub'].map(name => join(root, 'direct', name)));
-      await page.locator('.player-strip').getByRole('heading', { name: 'Film.mp4', exact: true }).waitFor();
+      await page.locator('.osd-title').getByRole('heading', { name: 'Film.mp4', exact: true }).waitFor();
       assert.equal(await page.locator('[data-panel=queue]').count(), 0, 'Subtitle companions are not separate movies');
     } else {
       await page.getByLabel('Media folder').setInputFiles(join(root, route === 'offline' ? 'direct' : route));
@@ -4116,7 +4116,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await button('Back 5 s').tap();
     await page.waitForFunction(() => movie.currentTime < 39 && !movie.seeking);
     await resizeVideo(320, 180);
-    await layer.locator('[data-low-picture]').waitFor();
+    await layer.locator('[data-short-picture]').waitFor();
     const lock = await button('Lock controls').boundingBox();
     const play = await button('Play').boundingBox();
     assert.equal(lock.y, play.y);

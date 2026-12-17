@@ -122,6 +122,6 @@ function GroupVideo({ hub, movie, group, insets }: Pick<Props, 'hub' | 'insets'>
     return () => { active = false; if (stream) void stop(stream); };
   }, [hub, group, movie]);
   return network && <VideoPlayer item={{ uri: network.stream.url, name: movie.title }} network={network} insets={insets}
-    episode={movie.type === 'episode' ? movie : undefined}
+    movie={movie}
     close={() => void group.request({ type: 'stop' }).catch(() => {})} />;
 }

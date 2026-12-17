@@ -285,17 +285,9 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 }
 .detail-title .detail-return:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: .15em; }
 .detail-title .detail-return:active { opacity: .75; }
-.detail-facts, .detail-metadata, .detail-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.detail-facts, .detail-progress { font-variant-numeric: tabular-nums; }
-.detail-facts { font-weight: 500; color: var(--mm-ink); }
-.detail-body .detail-facts { column-gap: 17px; line-height: 1.5; overflow: clip; }
-.detail-body .detail-facts > bdi { position: relative; }
-.detail-body .detail-facts > bdi + bdi::before {
-  content: ''; position: absolute; inset-inline-start: -10px; inset-block-start: calc(50% - 1.5px);
-  width: 3px; height: 3px; border-radius: 50%; background-color: currentColor; opacity: .56;
-}
-.detail-rating, .detail-end-time { display: inline-flex; gap: 5px; align-items: center; }
-.detail-end-time svg { flex: none; }
+.detail-facts, .detail-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-xs) var(--panel-gap); }
+.detail-facts { font-weight: 500; color: var(--mm-ink); font-variant-numeric: tabular-nums; }
+.detail-rating { display: inline-flex; gap: 4px; align-items: center; }
 .detail-summary:has(.detail-playing > .stage[hidden]) .detail-end-time { display: none; }
 .detail-credits { display: grid; grid-template-columns: fit-content(26%) minmax(0, 1fr); margin: var(--mm-space-md) 0 0; gap: 4px 14px; }
 .detail-credits > div { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; }
@@ -314,9 +306,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 }
 .detail-term:focus-visible { outline: 2px solid var(--mm-ink); outline-offset: 0; }
 .detail-term:active { background-color: color-mix(in srgb, var(--mm-ink) 22%, var(--mm-surface-modal)); }
-.detail-progress { font-size: 13px; font-weight: 500; }
-.detail-progress:has(progress) { flex-basis: 100%; }
-.detail-end-time { color: color-mix(in srgb, var(--mm-ink) 74%, var(--mm-ink-secondary)); }
+.detail-progress { font-size: 13px; font-variant-numeric: tabular-nums; }
 .detail-progress progress { appearance: none; width: clamp(80px, 32%, 180px); height: 4px; background: color-mix(in srgb, var(--mm-ink) 25%, transparent); border-radius: 2px; overflow: hidden; border: 0; }
 .detail-progress ::-webkit-progress-bar { background-color: transparent; }
 .detail-progress ::-webkit-progress-value { background: var(--mm-ink); }
@@ -326,8 +316,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .detail-sheet .detail-title h1 { font-size: clamp(24px, 2.8vw, 36px); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance;
   color: var(--mm-ink); outline: none; margin: 0; }
 .technical-badges, .detail-controls, .detail-start, .detail-options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--mm-space-sm); min-width: 0; }
-.technical-badges { gap: 5px; }
-.technical-badges span { font-size: 11px; font-weight: 600; color: var(--mm-ink); border-radius: 4px; }
+.technical-badges span { font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--mm-ink);
+  border: 1px solid var(--mm-outline-subtle); line-height: 1.35; border-radius: 4px; padding: 2px 7px; }
 .detail-controls { margin-block-end: var(--mm-space-md); }
 .detail-controls:not(:has(button, .edition-label, .choice-menu, .detail-playing)) { display: none; }
 .detail-icons {
@@ -369,13 +359,13 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .detail-options small, .detail-episode small, .extra-row small { color: var(--mm-ink-secondary); }
 .detail-start { max-width: 100%; align-items: stretch; }
 .detail-start .primary svg { width: 18px; height: 18px; flex: none; }
-.detail-sheet .detail-start > button:is(.primary, .secondary) { --face-edge: 0px; min-height: var(--tap-target); }
-.detail-start > .start.primary { font-size: 15px; padding-inline: 20px; }
+.detail-start > button { --face-edge: var(--icon-edge); min-height: var(--tap-target); }
 .detail-start > p { flex-basis: 100%; }
 .detail-controls:has(> .detail-start) { container: playback-actions / inline-size; }
 @container playback-actions (max-width: 430px) {
   .detail-start { flex-basis: 100%; }
-  .detail-start > .start.primary { flex: 1 1 0; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
+  .detail-start > button { flex: 1 1 0; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
+  .detail-start > .primary { flex-grow: 1.3; }
 }
 .detail-controls > .detail-playing { flex-basis: 100%; min-width: 0; }
 .detail-controls:has(.detail-playing) { justify-content: flex-start; margin-block-end: 0; row-gap: var(--mm-space-md); }
@@ -491,17 +481,6 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   flex: 0 0 clamp(112px, 23%, 196px); aspect-ratio: 16 / 9;
   background: var(--mm-surface-2); border-radius: 8px; overflow: hidden; border: 1px solid var(--mm-hairline, #262628); }
 .episode-image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.episode-image-label {
-  display: grid; justify-items: center; gap: 2px; padding: 4px; font-size: .9375rem; font-weight: 600;
-  text-align: center; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
-}
-.episode-image-label time { color: var(--mm-ink-secondary); font-size: .8125rem; font-weight: 500; }
-.episode-image img + .episode-image-label {
-  position: absolute; z-index: 1; inset: auto 0 0; display: flex; flex-wrap: wrap; align-items: end; gap: 0 4px;
-  padding: 16px 6px 5px; background: linear-gradient(transparent, #000a 75%, #000c);
-  color: white; text-shadow: 0 1px 3px #000b; font-size: 11px;
-}
-.episode-image img + .episode-image-label time { margin-inline-start: auto; font: inherit; color: inherit; }
 .episode-link small { margin-inline-start: .5rem; font-variant-numeric: tabular-nums; }
 .episode-link .episode-synopsis { margin-block-start: 6px; color: var(--mm-ink-secondary); font-size: .875rem; }
 .episode-link[aria-expanded] .episode-body > svg { margin-inline-start: 6px; color: var(--mm-ink-secondary); }
@@ -757,7 +736,6 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
       transparent 90%);
   }
   .detail-title { gap: 6px; font-size: 13px; }
-  .detail-metadata .detail-facts { flex-basis: 100%; }
   .detail-credits { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .detail-credits > div { gap: 2px; }
   .detail-term { min-width: 44px; padding-inline: 8px; }
@@ -766,7 +744,6 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .detail-sheet .library-detail-actions { gap: 6px; }
   .detail-controls { justify-content: center; gap: var(--mm-space-xs) var(--mm-space-sm); }
   .detail-start { flex-basis: 100%; }
-  .detail-start > .start.primary { flex: 1; }
   .detail-synopsis { font-size: 14px; }
   .detail-episode { align-items: stretch; flex-direction: column; }
   .episode-body { font-size: 14px; }

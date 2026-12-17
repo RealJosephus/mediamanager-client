@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PlayerIcon, Icon } from './icon';
 import type { LibraryEpisode, LibraryMovie, openLibrarySource } from './library-source';
 import { bindRailDrag } from './catalog-rail';
-import { CardFlag } from './card-flag';
+import { CardFlag, CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { MediaImage } from './media-image';
 
@@ -29,9 +29,8 @@ function EpisodePlay({ item, name, busy, play, showTime = true }: {
   return <button className="episode-still" aria-label={t('common:play') + ' · ' + name} disabled={busy || item.missing} onClick={play}>
     <MediaImage variant="card" lazy src={image && !failed ? image : undefined} onError={() => setFailed(true)} />
     {!item.missing && <span className="episode-play play-disc"><Icon name="play" size={16} /></span>}
-    {showTime && item.duration > 0 && <time>{formatPlaybackTime(item.duration)}</time>}
-    {item.position > 0 && item.duration > 0 && <span className="episode-progress"
-      style={{ width: Math.min(100, 100 * item.position / item.duration) + '%' }} />}
+    {showTime && item.duration > 0 && <time dir="ltr">{formatPlaybackTime(item.duration)}</time>}
+    <CardProgress percent={watchedPercent(item)} />
   </button>;
 }
 

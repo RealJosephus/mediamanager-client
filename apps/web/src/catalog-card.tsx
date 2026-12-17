@@ -10,9 +10,10 @@ import type {
   SourceCardShape, SourceHomeView, SourceItemRefreshRequest, SourceLibraryKind, SourceLibrarySort,
   SourceLibraryTab, SourceLibraryView, SourceMediaCard, SourceRefreshMode,
 } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { FolioSymbol } from './brand';
-import { CardFlag } from './card-flag';
+import { CardFlag, CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { Icon } from './icon';
 import { MediaImage } from './media-image';
@@ -97,6 +98,23 @@ export function SourceBadge({ badge, compact }: { badge: Badge; compact?: boolea
   </bdi>;
 }
 
+// Anchor feedback to the exact instance, even when a title appears on multiple shelves.
+export function useCatalogPending(busy: boolean) {
+  const t = useMessages();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  function opening(button: HTMLButtonElement | null) {
+    setAnchor(button?.querySelector<HTMLElement>('.card-art, .episode-image, .tile-icon-box') ?? null);
+  }
+  useLayoutEffect(() => {
+    if (!busy && anchor) setAnchor(null);
+  }, [busy, anchor]);
+  const label = t('library:loading');
+  const pending = !busy ? null : anchor?.isConnected
+    ? createPortal(<span className="catalog-pending" data-card="" role="status" aria-label={label} />, anchor)
+    : <p className="catalog-pending" role="status">{label}</p>;
+  return { opening, pending };
+}
+
 function CardArtwork({ url, fallback, badge, progress = 0, backdrop, fail, children }: {
   url?: string; fallback: IconName; badge?: Badge; progress?: number; backdrop?: boolean; fail(): void; children?: ReactNode;
 }) {
@@ -105,7 +123,7 @@ function CardArtwork({ url, fallback, badge, progress = 0, backdrop, fail, child
     <MediaImage variant="card" lazy src={url} onError={fail} fallback={<Icon size={32} name={fallback} />} />
     {badge && <SourceBadge badge={badge} />}
     {children}
-    {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
+    <CardProgress percent={progress} />
   </span>;
 }
 
@@ -148,7 +166,7 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
   const url = artwork(card, shape);
   const badge = merged && actions.showSourceBadges && cardBadge(entry, actions.sourceName);
   const [broken, setBroken] = useState<string>();
-  const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
+  const progress = watchedPercent(card);
   const lib = card.kind === 'library' ? actions.libraryMenu?.(entry) : undefined;
   const film = ['episode', 'movie', 'trailer', 'video'].includes(card.kind);
   const downloadable = film && actions.download && slot.capabilities.includes('offlineDownload') && card.canDownload;

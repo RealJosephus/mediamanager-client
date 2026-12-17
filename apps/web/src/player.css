@@ -281,14 +281,14 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 }
 .playback-opening [role=status] { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0; }
 .playback-opening [role=status]:only-child { padding-inline-end: 8px; }
-.playback-opening [role=status]::before {
+:is(.playback-opening [role=status], .catalog-pending[data-card])::before {
   content: ''; width: 16px; height: 16px; border-radius: 50%;
   border: 2px solid var(--mm-outline-subtle); border-block-start-color: currentColor;
 }
 .playback-opening button { min-height: 44px; padding-inline: var(--mm-space-md); border-radius: var(--mm-radius-full); font-weight: 600; }
 .playback-opening button:hover { background: var(--mm-surface-3); }
 @keyframes media-opening { to { rotate: 360deg; } }
-:where(html:not([data-reduced-motion])) .playback-opening [role=status]::before { animation: media-opening .8s linear infinite; }
+:where(html:not([data-reduced-motion])) :is(.playback-opening [role=status], .catalog-pending[data-card])::before { animation: media-opening .8s linear infinite; }
 :is(.stage, .native-stage) > .start svg { width: 32px; height: 32px; }
 :is(.stage,.native-stage):has(> .controls) { touch-action: none; -webkit-touch-callout: none; }
 [data-controls-locked] > :is(.controls,.native-header,.native-error,.rewind-caption,.player-drawer,.playback-stats,.skip-media-segment) { display: none !important; }
@@ -313,7 +313,8 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
   font: inherit; line-height: inherit; text-shadow: inherit; text-align: start;
 }
 .osd-title .episode-return > .hover-title { max-width: 100%; }
-.player-strip .osd-title .episode-return { gap: 1px; }
+[data-short-picture] .osd-title .episode-return { gap: 1px; }
+:is(.stage,.native-stage):has(> .skip-media-segment) .osd-title { inset-inline-end: max(18%, min(50%, 220px)); }
 :is(.stage,.native-stage):not(.inactive) .osd-title .episode-return { pointer-events: auto; }
 .osd-title .episode-return:focus-visible { border-radius: var(--mm-radius-sm); }
 .osd-title .episode-return:focus-visible bdi { color: white; }
@@ -347,7 +348,7 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
 .skip-media-segment {
   position: absolute; z-index: 3; inset-inline-end: max(var(--float-edge), var(--safe-right)); inset-block-end: calc(var(--skip-bottom) + var(--safe-bottom));
   display: flex; align-items: center; color: var(--mm-btn-primary-fg); font-weight: 600; isolation: isolate;
-  max-width: calc(100% - var(--safe-left) - var(--safe-right) - 2 * var(--float-edge) - 56px);
+  max-width: calc(min(50%, 210px) - var(--float-edge));
 }
 .skip-media-segment::before { content: ''; position: absolute; inset: 2px 0; border-radius: 999px; background: var(--mm-btn-primary-bg); z-index: -1; }
 .skip-media-segment button { display: inline-flex; gap: 6px; align-items: center; justify-content: center;

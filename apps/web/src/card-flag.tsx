@@ -9,3 +9,13 @@ export function CardFlag({ played, unplayedCount }: { played?: boolean; unplayed
     {unplayedCount}
   </span> : null;
 }
+
+export function watchedPercent({ position, duration }: { position: number; duration?: number }) {
+  return duration && duration > 0 && position > 0 ? Math.min(100, 100 * position / duration) : 0;
+}
+
+export function CardProgress({ percent }: { percent: number }) {
+  return percent > 0 ? <span className="card-progress-track" aria-hidden="true">
+    <span className="card-progress" style={{ width: percent + '%' }} />
+  </span> : null;
+}

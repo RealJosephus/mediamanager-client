@@ -11,7 +11,8 @@ import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/pro
 import { Icon } from './transport';
 import { CatalogTabs, moveAlongRow } from './catalog-rail';
 import { HoverTitle } from './hover-title';
-import { BrowseCard } from './catalog-card';
+import { BrowseCard, useCatalogPending } from './catalog-card';
+import { watchedPercent } from './card-flag';
 import { IconButton } from './library-heading';
 import { RetainedPage } from './retained-page';
 import { Modal } from './modal';
@@ -41,7 +42,7 @@ import type { LibraryPlaybackBackend } from './library-movie-player';
 import { detailSeasons, flatSeries, editionFor, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
-import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, SeasonHeading, seasonLabel, Seasons, SeasonSplitBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav } from './video-detail';
+import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, seasonLabel, Seasons, SeasonSplitBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields, selectLibraryQuery } from './library-search';
@@ -221,6 +222,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const title = useRef<HTMLHeadingElement>(null), seriesTitle = useRef<HTMLHeadingElement>(null);
   // DetailSheet restores its own nested selections. Keep the original library card until the sheet closes.
   const libraryOpener = useRef<HTMLButtonElement | null>(null);
+  const catalog = useCatalogPending(busy);
+  function rememberCard(button: HTMLButtonElement | null) {
+    libraryOpener.current = button;
+    catalog.opening(button);
+  }
   const listing = useRef<AbortController>(undefined);
   const listHeading = useRef<HTMLHeadingElement>(null);
 
@@ -713,7 +719,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   }
 
   function openDiscovery(entry: MergedCatalogEntry, trigger: HTMLButtonElement, signal?: AbortSignal) {
-    if (!metadataOnlyItem) libraryOpener.current = trigger;
+    if (!metadataOnlyItem) rememberCard(trigger);
     if (entry.allSources.some(source => !source.playable)) {
       void run(async active => {
         const updatedEntry = await active.call('resolveMergedEntry', entry);
@@ -811,7 +817,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   function openCard(entry: CatalogCard, action: 'open' | 'play' | 'series' | 'download', trigger: HTMLButtonElement | null) {
     const { card, slot: { slotId } } = entry;
-    libraryOpener.current = trigger;
+    rememberCard(trigger);
     if (groupPlaying && (['channel', 'recording', 'program'].includes(card.kind) || action === 'download')) {
       setNotice(t('library:groupLiveError')); sync.resume(); return;
     }
@@ -1254,7 +1260,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </form>
         {bookPage.entries.length ? <BrowseGrid>{bookPage.entries.map(entry => <BrowseCard key={entry.id}
           title={entry.title} poster={entry.posterUrl} fallback="book-open" busy={busy} open={button => {
-            libraryOpener.current = button;
+            rememberCard(button);
             void run(active => active.call('bookManifest', entry.id, bookPage.slotId), setBook);
           }} />)}</BrowseGrid> : <EmptyState icon={bookSearch ? 'search' : 'book-open'} title={t('library:noBooks')} />}
         {bookPage.next != null && <button className="secondary" disabled={busy}
@@ -1278,11 +1284,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         const isResumeEpisode = section === 'resume' && (Boolean(resumeEntry.seriesName) || resumeEntry.episodeNumber !== undefined);
         const cardTitle = isResumeEpisode ? episodeHeading(resumeEntry).text : entry.title;
         const sub = section === 'resume' ? formatPlaybackTime(entry.position) : (entry.year !== undefined ? String(entry.year) : '');
-        const progress = section === 'resume' && entry.duration > 0 && entry.position > 0
-          ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
+        const progress = section === 'resume' ? watchedPercent(entry) : 0;
         return <BrowseCard key={entry.id} title={cardTitle} lang={entry.titleLanguage} subtitle={sub}
           poster={entry.posterUrl} fallback="film" progress={progress} busy={busy} open={button => {
-            libraryOpener.current = button;
+            rememberCard(button);
             setActiveMergedEntry(undefined);
             void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
           }} />;
@@ -1293,7 +1298,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {!showMergedList && section === 'shows' && seriesPage && (seriesPage.entries.length ? <BrowseGrid>{seriesPage.entries.map(entry =>
         <BrowseCard key={entry.id} title={entry.title} lang={entry.titleLanguage} subtitle={entry.year}
           poster={entry.posterUrl} fallback="tv" busy={busy} open={button => {
-          libraryOpener.current = button;
+          rememberCard(button);
           setActiveMergedEntry(undefined);
           openSeries(entry.id, activeSlotId);
         }} />
@@ -1303,11 +1308,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <BrowseGrid landscape>{nextUpPage.entries.map(entry => {
         const subtitle = episodeHeading(entry).text;
         const timeText = entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
-        const progress = entry.duration > 0 && entry.position > 0
-          ? Math.min(100, Math.round((entry.position / entry.duration) * 100)) : 0;
+        const progress = watchedPercent(entry);
         return <BrowseCard key={entry.id} title={subtitle} subtitle={timeText}
           poster={entry.posterUrl} fallback="film" progress={progress} busy={busy} open={button => {
-            libraryOpener.current = button;
+            rememberCard(button);
             setActiveMergedEntry(undefined);
             void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
           }} />;
@@ -1581,8 +1585,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             busy={busy}
             onNext={() => advance(undefined, playing)}
             selectEpisode={selection => advance(selection, playing)}
-          /> : canAdvance && !(playing && group) && <button className="secondary detail-next" data-compact-next aria-label={t('library:nextEpisode')} title={nextEpisodeTitle} disabled={busy}
-            onClick={() => advance(undefined, playing)}><Icon name="next" size={18} /></button>}
+          /> : canAdvance && !(playing && group) && <NextEpisodeButton compact={compactEpisodeNav}
+            title={nextEpisodeTitle} busy={busy} onNext={() => advance(undefined, playing)} />}
         </div>
         <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display} versionRecovery={versionMenu(true)}
           seriesLogo={movie.type === 'episode' ? series?.logoUrl : undefined}
@@ -1710,7 +1714,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       error={error && t(error)} clearError={() => setError(undefined)}
       close={() => { if (!busy) { setCatalogOptions(undefined); setError(undefined); } }}
       save={(values, reset) => openCatalog(catalogOptions.plugin.id, { values, reset, slotId: catalogOptions.slot?.slotId })} />}
-    {busy && !detail && !connecting && !catalogOptions && <p className="catalog-pending" role="status">{t('library:loading')}</p>}
+    {!detail && !connecting && !catalogOptions && catalog.pending}
     {error && !detail && !sourcesOpen && !connecting && <p role="alert" className="error">{t(error)}</p>}
   </section>);
 }

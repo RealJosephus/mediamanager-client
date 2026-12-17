@@ -10,7 +10,7 @@
 }
 .app:has(.catalog-shell) > .top[data-shell=true] { display: none; }
 .server-library.catalog-shell { max-width: none; margin: 0; min-width: 0; }
-.catalog-shell > :is(.error, [role=status]) { margin-inline: var(--gutter); }
+.catalog-shell > :is(.error, [role=status]:not(.catalog-pending)) { margin-inline: var(--gutter); }
 .welcome { display: grid; gap: 20px; align-items: start; }
 .welcome-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 296px), 1fr)); gap: 20px; }
 .welcome-options > section { min-width: 0; padding: 26px; border: 1px solid var(--mm-hairline); border-radius: var(--mm-radius-xxl); background: var(--mm-surface-1); }
@@ -458,16 +458,6 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
   .server-badge[data-tall] .server-mark > span { font-size: 10px; line-height: 11px; padding: 0 1px; }
   .server-badge[data-tall] .server-mark[data-more] > svg { height: 12px; }
 }
-:is(.card-art, .episode-image):has(> .card-progress)::after {
-  content: ""; position: absolute; inset: auto 0 0; height: 18px; pointer-events: none;
-  background:
-    linear-gradient(rgb(255 255 255 / .26), rgb(255 255 255 / .26)) bottom / 100% 3.5px no-repeat,
-    linear-gradient(to top, rgb(0 0 0 / .76) 0, rgb(0 0 0 / .56) 4px, rgb(0 0 0 / .2) 11px, transparent 100%);
-}
-.card-progress {
-  position: absolute; inset-inline-start: 0; bottom: 0; height: 3.5px; z-index: 1; background: #fff;
-  border-start-end-radius: 2px; border-end-end-radius: 2px; box-shadow: 0 0 4px rgb(0 0 0 / .45);
-}
 .card-caption { min-width: 0; min-height: 44px; display: flex; flex-direction: column; font-size: 15px; line-height: 20px; font-weight: 500; gap: 2px; }
 .card-caption > * { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .card-caption small { color: var(--color-secondary-ink); font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -722,6 +712,15 @@ dialog.catalog-filter-modal[open] {
   color: var(--mm-ink); background: var(--mm-surface-modal); box-shadow: var(--mm-shadow-elevated);
   pointer-events: none; animation: catalog-wait 100ms 260ms backwards;
 }
+.catalog-pending[data-card] {
+  position: absolute; display: grid; place-items: center; padding: 0;
+  width: 44px; height: 44px; color: white; background: #101013cc;
+}
+.catalog-pending[data-card]::before { --mm-outline-subtle: #ffffff52; }
+.tile-icon-box:has(.catalog-pending) { position: relative; }
+.tile-icon-box > .catalog-pending[data-card] { width: 100%; height: 100%; }
+.catalog-shell:has(.catalog-pending[data-card]) .media-card button:disabled { opacity: 1; }
+.media-card:has(.catalog-pending) > .card-shortcuts { display: none; }
 @keyframes catalog-wait { from { opacity: 0; } to { opacity: 1; } }
 [data-reduced-motion] .catalog-pending { animation-duration: 0s; }
 .discovery-view .catalog-tabs button svg, .home-shell[data-pinned] .discovery-view .catalog-tabs { display: none; }

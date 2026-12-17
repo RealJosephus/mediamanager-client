@@ -7,7 +7,7 @@ import { EpisodeScreen, useVideoDirection, useVideoFullscreen } from './video-fu
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
-import { diagnosticId, episodeHeading, playbackFailure, retryTranscode, subtitleTitles } from '@mediamanager/app-state/video';
+import { diagnosticId, episodeHeading, playbackFailure, playbackLogo, retryTranscode, subtitleTitles } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
@@ -935,7 +935,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       onFull: full, onStop: stopFromControls, onNext,
     }}
     episode={episode?.subtitle}
-    logo={live || movie.spoilerHidden ? undefined : movie.logoUrl || seriesLogo}
+    logo={playbackLogo(movie, seriesLogo)}
     onSyncPlay={onSyncPlay} renderEpisodes={episodePanel}
     cast={receiverServer && movie.slotId && (movie.type === 'movie' || movie.type === 'episode') &&
       <div className="playback-devices"><DevicePanel movie={movie} source={source} server={receiverServer} disabled={disabled}

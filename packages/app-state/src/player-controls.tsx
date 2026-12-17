@@ -75,8 +75,8 @@ export type OsdHeaderProps = {
 };
 
 // A panel host can show the header before the decoder is ready.
-export function OsdHeader({ bar, navigation, artwork, identity, title, subtitle, tools }: OsdHeaderProps) {
-  return bar(<>{navigation}{artwork}{identity(<>{title}{subtitle}</>)}{tools}</>);
+export function OsdHeader({ bar, navigation, artwork, tools }: OsdHeaderProps) {
+  return bar(<>{navigation}{artwork}{tools}</>);
 }
 
 // Hosts supply primitives and available actions. Input methods never mount
@@ -90,6 +90,7 @@ export function PlayerOsd({ header, controls, clock, timeline, row, levels, spac
   return <>
     <OsdHeader {...header} />
     {controls(<>
+      {header.identity(<>{header.title}{header.subtitle}</>)}
       {row('timeline', <>{clock}{timeline}</>)}
       {row('transport', <>
         <TransportButtons {...transport} />
