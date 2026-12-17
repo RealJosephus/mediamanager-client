@@ -326,16 +326,23 @@ for (const quality of [false, true]) test(quality
   await page.waitForFunction(audio => audio === document.querySelector('audio') && audio.paused && Math.abs(audio.currentTime - 8.25) < 0.01, original);
   assert.equal(await page.locator('.music-lyrics [aria-current="time"] .current-word').innerText(), 'Last');
   assert.deepEqual(await lyricHeights(), beforeSeek, 'Highlighting a lyric must not reflow the other lines');
-  await page.setViewportSize({ width: 568, height: 320 });
-  await page.waitForFunction(() => {
-    const pane = document.querySelector('.music-lyrics').getBoundingClientRect();
-    const line = document.querySelector('.music-lyrics [aria-current="time"]').getBoundingClientRect();
-    return line.top >= pane.top && line.bottom <= pane.bottom;
-  });
-  assert.ok(await page.locator('.music-transport button, .mm-music-seek-row input').evaluateAll(nodes => nodes.every(node => {
-    const box = node.getBoundingClientRect();
-    return box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth;
-  })));
+  for (const viewport of [{ width: 568, height: 320 }, { width: 600, height: 280 }, { width: 480, height: 300 }]) {
+    await page.setViewportSize(viewport);
+    await page.waitForFunction(() => {
+      const pane = document.querySelector('.music-lyrics').getBoundingClientRect();
+      const line = document.querySelector('.music-lyrics [aria-current="time"]').getBoundingClientRect();
+      return line.top >= pane.top && line.bottom <= pane.bottom && pane.height >= 2 * line.height;
+    });
+    assert.ok(await page.locator('.music-transport button, .mm-music-seek-row input').evaluateAll(nodes => {
+      const lyrics = document.querySelector('.music-lyrics').getBoundingClientRect();
+      const nav = document.querySelector('.home-bar nav').getBoundingClientRect();
+      return nodes.every(node => {
+        const box = node.getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= nav.top && box.left >= lyrics.right && box.right <= innerWidth &&
+          node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      });
+    }), 'Lyrics and bottom navigation must leave the transport and seek bar usable');
+  }
   await page.setViewportSize({ width: 354, height: 780 });
   await button('Play').click();
   await page.locator('.music-lyrics [aria-current="time"]').filter({ hasText: 'Echo' }).waitFor();

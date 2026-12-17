@@ -6,7 +6,8 @@
   --bar-height: var(--mm-bar-top, 48px);
   --side-left: max(var(--host-left, 0px), env(safe-area-inset-left, 0px));
   --side-right: max(var(--host-right, 0px), env(safe-area-inset-right, 0px));
-  padding: 0 var(--side-right) calc(var(--bar-bottom) + 32px) var(--side-left);
+  --catalog-bottom: calc(var(--bar-bottom) + var(--bottom-nav, 0px) + var(--catalog-end-gap, 32px));
+  padding: 0 var(--side-right) var(--catalog-bottom) var(--side-left);
 }
 .app:has(.catalog-shell) > .top[data-shell=true] { display: none; }
 .server-library.catalog-shell { max-width: none; margin: 0; min-width: 0; }
@@ -992,7 +993,7 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
 }
 @media (max-width: 1023px) {
   .app:has(.catalog-shell) { --gutter: 32px; --grid-gap: 16px; }
-  .app:has(.catalog-shell):not(:has(.home-bar[data-inline-nav])) { --bottom-nav: 56px; padding-bottom: calc(var(--bar-bottom) + 80px); }
+  .app:has(.catalog-shell):where(:not(:has(.home-bar[data-inline-nav]))) { --bottom-nav: 56px; --catalog-end-gap: 24px; }
   .home-bar:not([data-inline-nav]) > nav { position: fixed; left: 0; right: 0; bottom: 0; height: calc(56px + var(--bar-bottom));
     padding: 0 var(--side-right) var(--bar-bottom) var(--side-left); border-top: 1px solid var(--color-line);
     background: color-mix(in srgb, var(--mm-canvas) 97%, transparent); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); z-index: 41; gap: 0; margin: 0; }
