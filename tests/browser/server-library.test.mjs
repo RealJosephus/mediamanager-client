@@ -2482,7 +2482,9 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
     const rect = (node, selector) => node.querySelector(selector).getBoundingClientRect();
     const title = rect(long, '.card-caption > bdi');
     const menu = rect(long, '.card-actions');
-    return title.height > rect(short, '.card-caption > bdi').height &&
+    const line = parseFloat(getComputedStyle(long.querySelector('.card-caption > bdi')).lineHeight);
+    return Math.abs(title.height - 2 * line) < 1 && title.bottom <= rect(long, 'small').top &&
+      Math.abs(rect(short, '.card-caption > bdi').height - line) < 1 &&
       Math.abs(rect(short, 'small').top - rect(long, 'small').top) < 1 &&
       long.querySelector('.card-link').contains(document.elementFromPoint(title.right - 12, title.bottom - 3)) &&
       long.querySelector('.card-actions').contains(document.elementFromPoint(menu.right - 12, menu.bottom - 4));
