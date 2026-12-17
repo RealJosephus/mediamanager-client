@@ -5,7 +5,8 @@ import { createPortal, flushSync } from 'react-dom';
 import { PlaybackInfo } from './playback-info';
 import type { PlaybackStatistics } from './playback-statistics';
 import { createRoot } from 'react-dom/client';
-import { CorePlayer, type CorePlayerProps } from './core-player';
+import { CorePlayer, playerHeader, type CorePlayerProps } from './core-player';
+import { OsdIcon } from './osd-icon';
 
 export { awaitItems, choices, displayed, exchangePlayback, list, text } from '@mediamanager/host-core/viewport-adapter';
 
@@ -78,7 +79,13 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
     }
     root.render(<>{info}<CorePlayer t={tr} embedded={adapter.embedded} mediaId="document" levels={levels}
       state={{ time, duration: video.duration, seekable, paused: video.paused, ended: video.ended }}
-      title={title && <div className="osd-title"><h1 dir="auto">{title}</h1></div>}
+      header={playerHeader({
+        label: title || tr('controls'), title: title && <h1 dir="auto">{title}</h1>,
+        navigation: (adapter.fullPlayer() || theater.active()) &&
+          <button type="button" className="panel-button" aria-label={tr('back')} title={tr('back')}
+            onClick={() => adapter.fullPlayer() ? adapter.fullscreen() : theater.set(false)}><OsdIcon name="back" size={24} /></button>,
+        tools: <div className="player-tools" />,
+      })}
       liveLabel={seekable ? undefined : tr('live')} bufferedUntil={bufferedUntil}
       onSeek={adapter.seek} onToggle={adapter.toggle} onFull={adapter.fullscreen} onStop={adapter.stop}
       onPip={pip ? adapter.pictureInPicture : undefined} immersive={adapter.fullPlayer()}

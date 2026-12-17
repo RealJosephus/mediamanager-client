@@ -1,19 +1,35 @@
 import { usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import { boostCycle, holdDelay, rateLabel, skipGlyph } from '@mediamanager/host-core/player-osd';
+import { boostCycle, holdDelay, rateLabel, skipGlyph, skipSteps } from '@mediamanager/host-core/player-osd';
 import { OsdIcon as Icon, type OsdName } from './osd-icon';
-import { playAction, PlayerOsd, type TransportButton, type TransportState } from '@mediamanager/app-state/player-controls';
-import { skipSteps } from '@mediamanager/host-core/player-osd';
+import { playAction, PlayerOsd, type OsdHeaderProps, type TransportButton, type TransportState } from '@mediamanager/app-state/player-controls';
 import type { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
-import { TimelineScrubber, seekTarget, type TimelineProps } from './timeline-scrubber';
+import { useTimelineScrubber, seekTarget, type TimelineProps } from './timeline-scrubber';
 import { useTransportGestures } from './transport-gestures';
 import { PlayerRate, type RateMenuChange } from './player-rate';
 
 type Messages = ReturnType<typeof useMessages>;
 export type { TransportState };
 
+export function playerHeader({ ref, label, title, subtitle, navigation, artwork, tools, exit }: {
+  ref?: Ref<HTMLElement>; label: string; title: ReactNode; subtitle?: ReactNode;
+  navigation?: ReactNode; artwork?: ReactNode; tools: ReactNode;
+  exit?: { label: string; run(): void };
+}): OsdHeaderProps {
+  return {
+    bar: content => <header className="player-strip native-header" ref={ref} role="group" aria-label={label}>{content}</header>,
+    navigation, artwork, title, subtitle, tools,
+    identity: content => <div className="osd-title">
+      {exit ? <h1><button type="button" className="episode-return" onClick={exit.run}
+        title={exit.label} aria-description={exit.label}>{content}</button></h1> : content}
+    </div>,
+  };
+}
+
 export interface TransportProps extends TimelineProps {
+  header: OsdHeaderProps;
+  panels?: ReactNode;
   hide(): void;
   levels?: LevelController;
   state: TransportState;
@@ -29,7 +45,6 @@ export interface TransportProps extends TimelineProps {
 
 export interface CorePlayerProps extends TransportProps {
   t: Messages;
-  title?: ReactNode;
   theater?: ReactNode;
   fullscreenPending?: boolean;
   brightness?: { read(): number | undefined; write(percent: number): void };
@@ -354,6 +369,7 @@ export function CorePlayer(props: CorePlayerProps) {
     if (locked || boosting || hint) setFlash(undefined);
   }, [locked, boosting, hint]);
   const { t } = props;
+  const scrubber = useTimelineScrubber({ ...props, swipeTime: swipe?.cancel ? state.time : swipe?.seconds });
   const playLabel = t(playAction(state).label);
   const nextChapter = props.chapters?.find(chapter => chapter.start > state.time && chapter.start <= state.duration);
   const fullLabel = immersive ? t('player:exitImmersive') : t('player:enterImmersive');
@@ -389,28 +405,26 @@ export function CorePlayer(props: CorePlayerProps) {
     {locked && <div className="locked-actions">
       <button onClick={unlock}><Icon name="unlock" size={20} />{t('player:unlockControls')}</button>
     </div>}
-    <div className="controls" ref={toolbar}>
-      <PlayerOsd state={state} t={t} skip={skip} toggle={onToggle} title={props.title}
-        {...skipSteps(props.settings)}
-        next={props.onNext} chapter={nextChapter && (() => props.onSeek(nextChapter.start))}
-        row={(kind, content) => <div className={kind + '-row'}>{content}</div>}
-        timeline={<TimelineScrubber {...props} swipeTime={swipe?.cancel ? state.time : swipe?.seconds} />}
-        levels={<LevelControls controller={props.levels} t={t} />}
-        spacer={<span className="transport-spacer" />}
-        rate={props.levels && !props.liveLabel && <PlayerRate controller={props.levels} label={t('player:playbackSpeed')}
-          back={t('player:siteBack')} onMenu={props.embedded?.rateMenu} />}
-        panels={<span className="transport-menus" />}
-        trailing={<>
-          {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')}
-            title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={20} /></button>}
-          {props.onPip && <button className="picture-in-picture" title={t('player:pictureInPicture')}
-            aria-label={t('player:pictureInPicture')} onClick={props.onPip}><Icon name="pip" size={24} /></button>}
-          {props.theater}
-          <button disabled={props.fullscreenPending} title={fullLabel} aria-keyshortcuts="F" aria-label={fullLabel}
-            onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
-        </>}>
-        {renderButton}
-      </PlayerOsd>
-    </div>
+    <PlayerOsd state={state} t={t} skip={skip} toggle={onToggle} header={props.header}
+      {...skipSteps(props.settings)} {...scrubber}
+      controls={content => <div className="controls" ref={toolbar}>{content}</div>}
+      next={props.onNext} chapter={nextChapter && (() => props.onSeek(nextChapter.start))}
+      row={(kind, content) => <div className={kind + '-row'}>{content}</div>}
+      levels={<LevelControls controller={props.levels} t={t} />}
+      spacer={<span className="transport-spacer" />}
+      rate={props.levels && !props.liveLabel && <PlayerRate controller={props.levels} label={t('player:playbackSpeed')}
+        back={t('player:siteBack')} onMenu={props.embedded?.rateMenu} />}
+      panels={props.panels ?? <span className="transport-menus" />}
+      trailing={<>
+        {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')}
+          title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={20} /></button>}
+        {props.onPip && <button className="picture-in-picture" title={t('player:pictureInPicture')}
+          aria-label={t('player:pictureInPicture')} onClick={props.onPip}><Icon name="pip" size={24} /></button>}
+        {props.theater}
+        <button disabled={props.fullscreenPending} title={fullLabel} aria-keyshortcuts="F" aria-label={fullLabel}
+          onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
+      </>}>
+      {renderButton}
+    </PlayerOsd>
   </>;
 }

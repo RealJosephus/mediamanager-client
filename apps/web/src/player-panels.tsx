@@ -11,7 +11,8 @@ import { HoverTitle } from './hover-title';
 import { MediaImage } from './media-image';
 import { useDevicePreferences } from './device-preferences';
 import { ChoiceMenu } from './selection-controls';
-import { createPortal } from 'react-dom';
+import { playerHeader } from './core-player';
+import { Transport, type TransportProps } from './transport';
 import { anchorPanel } from './anchored-panel';
 import './player-panels.css';
 
@@ -42,7 +43,8 @@ export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void, ownSt
 type Props = Partial<Record<Group, ReactNode>> & {
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
   returnToDetail?: boolean; inlineDetail?: boolean;
-  chapters?: readonly PlaybackChapter[]; time: number; seek?(seconds: number): void;
+  chapters?: readonly PlaybackChapter[];
+  playback?: Omit<TransportProps, 'wake' | 'chapters' | 'header' | 'panels'>;
   logo?: string; episode?: string; onSyncPlay?(): void;
   renderEpisodes?(close: () => void): ReactNode;
   renderQueue?(close: () => void): ReactNode;
@@ -63,7 +65,9 @@ function ChapterList({ chapters, time, jump }: {
 /** Panels stay mounted while hidden. Closing a drawer must not tear down the shader,
  * subtitle or comment sessions running on the current video. */
 export function PlayerPanels(props: Props) {
-  const { stage, title, exitPlayback, exitImmersive, files, wake, chapters, seek, time } = props;
+  const { stage, title, exitPlayback, exitImmersive, files, wake, chapters, playback } = props;
+  const playing = !!playback;
+  const seek = playback && playback.state.seekable !== false && playback.state.duration > 0 ? playback.onSeek : undefined;
   const t = useMessages();
   const { direction } = useDevicePreferences();
   const canRotate = navigator.maxTouchPoints > 0 && ('__TAURI_INTERNALS__' in window || 'lock' in (screen.orientation ?? {}));
@@ -78,7 +82,6 @@ export function PlayerPanels(props: Props) {
   const [available, setAvailable] = useState<Group[]>([]);
   const [values, setValues] = useState<Partial<Record<Group, string>>>({});
   const [layout, setLayout] = useState<'phone' | 'medium' | 'wide'>('phone');
-  const [shallow, setShallow] = useState(false);
   const [directory, setDirectory] = useState<Group[]>([]);
   const [transport, setTransport] = useState<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -118,10 +121,6 @@ export function PlayerPanels(props: Props) {
   } : undefined, stage);
   useLayoutEffect(() => {
     const panel = drawer.current!, host = header.current!.parentElement!;
-    const locateTransport = () => setTransport(host.querySelector<HTMLElement>('.transport-menus'));
-    const mounted = new MutationObserver(locateTransport);
-    mounted.observe(host, { childList: true });
-    locateTransport();
     const refresh = () => {
       const current = order.filter(key => key === 'cast' ? hasCast : key === 'episodes' ? hasEpisodes : key === 'settings' ||
         Boolean(panel.querySelector('[data-group="' + key + '"]')?.childElementCount));
@@ -130,24 +129,19 @@ export function PlayerPanels(props: Props) {
     refresh();
     const observer = new MutationObserver(refresh);
     for (const section of panel.querySelectorAll('[data-group]')) observer.observe(section, { childList: true });
-    const resize = () => {
-      sizePlayer(host, header.current!);
-      // The title stops playback. Keep it out of the center tap zone above the transport.
-      setShallow(host.clientHeight < 360);
-    };
+    const resize = () => sizePlayer(host, header.current!);
     const size = new ResizeObserver(resize);
     size.observe(host);
     size.observe(header.current!);
     resize();
     return () => {
       observer.disconnect();
-      mounted.disconnect();
       size.disconnect();
       host.removeAttribute('data-short-picture');
       host.removeAttribute('data-low-picture');
       host.removeAttribute('data-minimal-picture');
     };
-  }, [stage, hasCast, hasEpisodes]);
+  }, [stage, hasCast, hasEpisodes, playing]);
   useLayoutEffect(() => {
     const bar = transport?.closest('.controls');
     if (!bar) return;
@@ -250,46 +244,36 @@ export function PlayerPanels(props: Props) {
       title={label(group)} data-panel={group} onClick={event => open(group, event.currentTarget)}>
       <Icon name={playerPanels[group].icon} size={24} /></button>;
   }
-  const atBottom = (group: Group) => !!transport && panelAtBottom(layout, group);
-  const inStrip = shallow && props.inlineDetail;
-  const titleAction = t(active ? 'common:close' : 'player:stop');
-  const playbackTitle = transport && <div className="osd-title">
-    {props.returnToDetail && exitPlayback
-      ? <h1><button type="button" className="episode-return" onClick={active ? close : exitPlayback} title={titleAction} aria-description={titleAction}>
-        <HoverTitle as="span">{title}</HoverTitle>
-        {props.episode && <HoverTitle>{props.episode}</HoverTitle>}
-      </button></h1>
-      : <><HoverTitle as="h1">{title}</HoverTitle>{props.episode && <HoverTitle>{props.episode}</HoverTitle>}</>}
-  </div>;
+  const atBottom = (group: Group) => playing && panelAtBottom(layout, group);
+  const exit = props.returnToDetail && exitPlayback
+    ? { label: t(active ? 'common:close' : 'player:stop'), run: active ? close : exitPlayback } : undefined;
+  const strip = playerHeader({
+    ref: header, label: title, exit,
+    navigation: exitImmersive ? <button className="panel-button" aria-label={t('library:musicBack')} title={t('player:exitImmersive')}
+      aria-description={t('player:exitImmersive')} onClick={exitImmersive}><Icon name="back" size={24} /></button>
+      : exitPlayback && !props.inlineDetail && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
+        aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>,
+    artwork: props.logo && props.logo !== failedLogo && <span className="osd-brand">
+      <MediaImage variant="logo" src={props.logo} onError={() => setFailedLogo(props.logo)} />
+    </span>,
+    title: <HoverTitle as={exit ? 'span' : 'h1'}>{title}</HoverTitle>,
+    subtitle: props.episode && <HoverTitle>{props.episode}</HoverTitle>,
+    tools: <>
+      {!exitImmersive && props.leading}
+      {files}
+      <div className="player-tools">
+        {available.includes('comments') && button('comments')}
+        {props.onSyncPlay && <button className="panel-button" aria-label={label('room')} title={label('room')}
+          aria-haspopup="dialog" onClick={props.onSyncPlay}><Icon name={playerPanels.room.icon} size={23} /></button>}
+        {available.filter(group => group !== 'comments' && group !== 'effects' && group !== 'chapterList' && !atBottom(group)).map(button)}
+      </div>
+    </>,
+  });
   return <StageContext.Provider value={stage}><ClosePanelContext.Provider value={close}>
-    {/* Keep the strip identifiable in a newly attached WebView accessibility tree,
-        including when the visible title is truncated on a phone. */}
-    <header className="player-strip native-header" ref={header} role="group" aria-label={title}>
-      <OsdHeader navigation={exitImmersive ? <button className="panel-button" aria-label={t('library:musicBack')} title={t('player:exitImmersive')}
-          aria-description={t('player:exitImmersive')} onClick={exitImmersive}><Icon name="back" size={24} /></button> : <>
-          {exitPlayback && !props.inlineDetail && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
-            aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>}
-        </>}
-        identity={<>
-          {inStrip && playbackTitle ? playbackTitle : <span className="osd-brand">
-            {props.logo && props.logo !== failedLogo && <MediaImage variant="logo" src={props.logo} onError={() => setFailedLogo(props.logo)} />}
-          </span>}
-          {!transport && <h1 title={title} dir="auto">{title}</h1>}
-        </>}
-        tools={<>
-          {!exitImmersive && props.leading}
-          {files}
-          <div className="player-tools">
-            {available.includes('comments') && button('comments')}
-            {props.onSyncPlay && <button className="panel-button" aria-label={label('room')} title={label('room')}
-              aria-haspopup="dialog" onClick={props.onSyncPlay}><Icon name={playerPanels.room.icon} size={23} /></button>}
-            {available.filter(group => group !== 'comments' && group !== 'effects' && group !== 'chapterList' && !atBottom(group)).map(button)}
-          </div>
-        </>} />
-    </header>
-    {transport && !inStrip && createPortal(playbackTitle, transport.closest('.controls')!)}
-    {transport && createPortal(transportPanelOrder
-      .filter(group => atBottom(group) && available.includes(group)).map(button), transport)}
+    {playback ? <Transport {...playback} header={strip} wake={wake} chapters={chapters}
+      panels={<span className="transport-menus" ref={setTransport}>
+        {transportPanelOrder.filter(group => atBottom(group) && available.includes(group)).map(button)}
+      </span>} /> : <OsdHeader {...strip} />}
     <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={label(active ?? 'settings')}
       data-player-drawer={active ? 'open' : 'closed'} data-menu={active} data-expanded={expanded} inert={!active} aria-hidden={!active}>
       <div className="player-drawer-title" onPointerDown={event => {
@@ -325,7 +309,7 @@ export function PlayerPanels(props: Props) {
         </div>}
         {group === 'episodes' && episodePanel}
         {group === 'queue' && props.renderQueue?.(close)}
-        {group === 'chapterList' && seek && !!chapters?.length && <ChapterList chapters={chapters} time={time}
+        {group === 'chapterList' && playback && seek && !!chapters?.length && <ChapterList chapters={chapters} time={playback.state.time}
           jump={seconds => { close(); seek(seconds); }} />}
         {(group !== 'cast' || active === 'cast') && props[group]}
       </div>)}

@@ -16,7 +16,7 @@ import { droppedFiles } from './dropped-files';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { loadPlaybackDecoder, playFile, playNetworkMovie, type FilePlayback } from './file-player';
 import { preparePlaybackAudio } from './browser-levels';
-import { Icon, PlaybackOpening, PlaybackOutput, Transport, useIdleControls } from './transport';
+import { Icon, PlaybackOpening, PlaybackOutput, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
@@ -401,8 +401,15 @@ function PlayerApp() {
             exitImmersive={immersive ? full : undefined}
             exitPlayback={phase === 'playing' ? stop : undefined}
             quality={phase === 'playing' && session.current?.renditions && <DirectQuality renditions={session.current.renditions} />}
-            time={state.time} seek={phase === 'playing' && state.duration > 0 ? seconds => {
-              void session.current?.seek(seconds).catch(reason => setError(String(reason)));
+            playback={phase === 'playing' ? {
+              hide, state, levels: session.current?.levels, video: session.current?.video, immersive,
+              onToggle: () => void toggle(), onFull: full, onStop: stop,
+              onNext: file && titles[index + 1] ? () => select(index + 1, true) : undefined,
+              onPip: session.current?.pictureInPicture ? () => void session.current?.pictureInPicture?.().catch(reason => setError(String(reason))) : undefined,
+              onSeek: time => {
+                setState(previous => ({ ...previous, time }));
+                void session.current?.seek(time).catch(reason => setError(String(reason)));
+              },
             } : undefined}
             comments={phase === 'playing' && file && <DanmakuPanel stage={stage} media={file} sidecars={title!.commentFiles}
             maskSource={session.current?.maskSource}
@@ -452,14 +459,6 @@ function PlayerApp() {
           {phase === 'opening' && <PlaybackOpening cancel={stop} />}
           {phase === 'idle' && <button className="start play-disc" disabled={!!file && prepared?.file !== file}
             aria-label={t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
-          {phase === 'playing' && <Transport wake={wake} hide={hide} state={state} levels={session.current?.levels} video={session.current?.video} chapters={session.current?.chapters}
-            immersive={immersive} onToggle={() => void toggle()} onFull={full} onStop={stop}
-            onNext={file && titles[index + 1] ? () => select(index + 1, true) : undefined}
-            onPip={session.current?.pictureInPicture ? () => void session.current?.pictureInPicture?.().catch(reason => setError(String(reason))) : undefined}
-            onSeek={time => {
-              setState(previous => ({ ...previous, time }));
-              void session.current?.seek(time).catch(reason => setError(String(reason)));
-            }} />}
         </section>
         {error && <p role="alert" className="error">{error}</p>}</section></div>}
     </main>

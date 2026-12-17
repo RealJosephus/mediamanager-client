@@ -38,6 +38,7 @@ export function sizePlayer(stage, header) {
   header.toggleAttribute('data-compact', header.clientWidth < 540);
   header.toggleAttribute('data-tight', header.clientWidth < 294);
   const height = stage.getBoundingClientRect().height;
+  header.toggleAttribute('data-artwork', height >= 360 && header.clientWidth >= 820);
   stage.toggleAttribute('data-short-picture', height < 270);
   stage.toggleAttribute('data-low-picture', height < 206);
   stage.toggleAttribute('data-minimal-picture', height < 166);

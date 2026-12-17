@@ -51,7 +51,6 @@ ${feedbackStyles}
 .seek-preview[data-touch] { bottom: 68px; }
 .level-error { position: absolute; bottom: 100%; padding: 6px 12px; background: #141416; border-radius: 8px; }
 .transport-feedback { max-width: 88%; white-space: normal; text-align: center; }
-.controls:has(.seek-preview, .mm-vol-group[data-volume-open], .mm-vol-group :focus-visible) .osd-title { visibility: hidden; }
 @media (prefers-reduced-motion:no-preference) {
   .playback-flash { animation-name: playback-flash, playback-expand; }
   .timeline-rail, .timeline-handle { transition: transform 140ms ease-out; }

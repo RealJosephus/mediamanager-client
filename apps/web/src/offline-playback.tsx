@@ -19,7 +19,7 @@ import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
-import { Icon, PlaybackOpening, PlaybackOutput, Transport, useIdleControls } from './transport';
+import { Icon, PlaybackOpening, PlaybackOutput, useIdleControls } from './transport';
 
 export function OfflinePlayback({ file, item, source, playback, back }: {
   file?: File; playback?: LibraryPlaybackBackend; item: DownloadItem; source: ReturnType<typeof openLibrarySource>; back(): void;
@@ -134,8 +134,14 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
   const chapters = item.spoilerHidden ? undefined : item.chapters.length ? item.chapters : player?.chapters;
   const panels = player && <PlayerPanels stage={stage} wake={wake} title={item.title} chapters={chapters}
     exitImmersive={immersive ? full : undefined}
-    exitPlayback={back} time={state.time} seek={state.seekable !== false && state.duration > 0
-      ? seconds => void control(() => player.seek(seconds)) : undefined}
+    exitPlayback={back}
+    playback={{
+      hide: player.nativeDisplay?.keepControlsVisible ? wake : hide, settings: item.playbackSettings, state,
+      levels: player.levels, video: player.video, hidePreviews: item.spoilerHidden, immersive,
+      onPip: player.pictureInPicture ? () => void control(() => player.pictureInPicture?.()) : undefined,
+      onToggle: () => void control(() => state.paused ? player.play() : player.pause()),
+      onSeek: seconds => void control(() => player.seek(seconds)), onFull: full, onStop: back,
+    }}
     settings={<>
       <StatisticsPanel read={player.statistics} source={t('library:downloads')} />
       <PlaybackOutput player={player} onError={() => setError(t('library:outputError'))} />
@@ -162,10 +168,6 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       {!opening && !player && !native && <button className="start play-disc" disabled={file ? prepared?.file !== file : !playback?.openOffline}
         aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')} onClick={() => void start()}><Icon name="play" /></button>}
       {prompt && <SkipSegment prompt={prompt} />}
-      {player && <Transport wake={wake} hide={player.nativeDisplay?.keepControlsVisible ? wake : hide} settings={item.playbackSettings} state={state} levels={player.levels} video={player.video} hidePreviews={item.spoilerHidden} chapters={chapters}
-        onPip={player.pictureInPicture ? () => void player.pictureInPicture?.().catch(() => setError(t('library:outputError'))) : undefined}
-        immersive={immersive} onToggle={() => void control(() => state.paused ? player.play() : player.pause())}
-        onSeek={seconds => void control(() => player.seek(seconds))} onFull={full} onStop={back} />}
       {native && error && <p className="native-error" role="alert">{error}</p>}
     </section>
     {!native && error && <p className="error" role="alert">{error}</p>}

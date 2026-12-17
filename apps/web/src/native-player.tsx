@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { CertificateChallenge } from '@mediamanager/host-core/web-engine';
 import { CertificatePrompt } from './certificate-prompt';
-import { Icon, Transport, useIdleControls } from './transport';
+import { Icon, useIdleControls } from './transport';
 import { PlayerIcon } from './icon';
 import { Brand } from './brand';
 import { StatisticsPanel } from './playback-statistics';
@@ -388,7 +388,12 @@ export function NativePlayerApp() {
       exitImmersive={immersive ? () => void full(false) : undefined}
       exitPlayback={() => void stopOrReturn()} files={files} chapters={media?.chapters}
       quality={media?.manifest && <NativeDirectQuality key={media.revision} manifest={media.manifest} revision={media.revision} clock={state} />}
-      time={state.time} seek={state.seekable !== false && state.duration > 0 ? seconds => void command('seek', { seconds }) : undefined}
+      playback={{
+        hide: state.keepControlsVisible ? wake : hide, levels, state, mediaId: state.trackRevision || state.documentRevision || state.title,
+        onPip: state.pictureInPictureAvailable ? () => void command('picture_in_picture') : undefined,
+        immersive, onToggle: () => void toggle(), onSeek: seconds => void command('seek', { seconds }),
+        onFull: () => void full(!immersive), onStop: () => void stopOrReturn(),
+      }}
       tracks={state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
         media={media} onRead={setTrackList} /> : null}
       comments={state.trackRevision ? <DanmakuPanel key={'comments-' + state.trackRevision} stage={stage} host={nativeHost}
@@ -427,10 +432,6 @@ export function NativePlayerApp() {
       </section>
     </>}
     {(error || state.notice) && <p className="native-error" role="alert">{error || headsetNotice(state.notice)}</p>}
-    {state.title && <Transport wake={wake} hide={state.keepControlsVisible ? wake : hide} levels={levels} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
-      onPip={state.pictureInPictureAvailable ? () => void command('picture_in_picture') : undefined}
-      chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
-      onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void stopOrReturn()} />}
   </main>}
   </ShellActionsProvider>;
 }

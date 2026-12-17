@@ -1,4 +1,4 @@
-import { formatPlaybackTime, holdDelay, skipSeconds, swipeSeconds } from './controls.mjs';
+import { formatPlaybackTime, holdDelay, swipeSeconds } from './controls.mjs';
 
 const clamp = (value, max) => Math.min(max, Math.max(0, value));
 const tapWindow = 260;
@@ -11,7 +11,7 @@ const tapWindow = 260;
  *   accepts(event: Event): boolean, blocked(): boolean, visible(): boolean,
  *   wake(): void, hide(): void, toggle(): void, fullscreen(): void,
  *   position(): number, duration(): number, immersive(): boolean,
- *   seek(seconds: number, origin: number): void, step(seconds: number): void, clearStep(): void,
+ *   seek(seconds: number, origin: number): void, step(forward: boolean): void, clearStep(): void,
  *   hold(): (() => void) | undefined, readLevel(kind: 'volume'|'brightness'): number | undefined,
  *   level(kind: 'volume'|'brightness', value: number): void, endLevel(): void,
  *   swipe(value?: {seconds:number,cancel:boolean,zone:number}): void, hint(text: string): void,
@@ -50,7 +50,7 @@ export function pictureGestures(surface, controls, signal) {
       controls.wake();
       if (zone === 1) controls.toggle();
       else if (controls.duration() > 0) {
-        controls.step(zone === 0 ? -skipSeconds : skipSeconds);
+        controls.step(zone !== 0);
         last = { time, x, y, zone, pointerType };
       }
       return;

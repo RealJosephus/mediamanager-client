@@ -107,7 +107,7 @@ function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolea
   </span>;
 }
 
-export function TimelineScrubber({ state, settings, mediaId, video, chapters, timelinePreview, cuePreview, previewLoader,
+export function useTimelineScrubber({ state, settings, mediaId, video, chapters, timelinePreview, cuePreview, previewLoader,
   hidePreviews, onSeek, onSkipBack, swipeTime, bufferedUntil, liveLabel, t }:
   TimelineProps & { t: ReturnType<typeof useMessages>; swipeTime?: number }) {
   const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
@@ -245,15 +245,15 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
   const times = { position: formatPlaybackTime(display), duration: formatPlaybackTime(duration) };
   const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
   const progress = canSeek ? display / duration : 0;
-  if (!canSeek && liveLabel) return <span className="time">{liveLabel}</span>;
-  return <>
-    {duration > 0 ? <button type="button" className="time" aria-pressed={total === 'pinned'}
+  if (!canSeek && liveLabel) return { clock: <span className="time">{liveLabel}</span>, timeline: null };
+  const clock = duration > 0 ? <button type="button" className="time" aria-pressed={total === 'pinned'}
       aria-label={t('player:seekPosition', times)}
       onPointerEnter={event => { if (event.pointerType === 'mouse') setTotal(value => durationDisplay(value, 'enter')); }}
       onPointerLeave={() => setTotal(value => durationDisplay(value, 'leave'))}
       onClick={() => setTotal(value => durationDisplay(value, 'toggle'))}>
       <bdi dir="ltr">{times.position}{total && <span className="time-duration"> / {times.duration}</span>}</bdi>
-    </button> : <span className="time" dir="ltr">{formatPlaybackTime(state.time)}</span>}
+    </button> : <span className="time" dir="ltr">{formatPlaybackTime(state.time)}</span>;
+  const timeline = <>
     <span className="timeline-scrubber" data-dragging={swipeTime !== undefined || visible?.dragging || undefined} data-disabled={!canSeek || undefined}
       style={{ '--ratio': progress, '--percent': progress * 100 + '%',
         '--cached': canSeek && bufferedUntil !== undefined ? Math.min(bufferedUntil / duration, 1) * 100 + '%' : undefined } as CSSProperties}>
@@ -329,4 +329,5 @@ export function TimelineScrubber({ state, settings, mediaId, video, chapters, ti
       <span className="time" dir="ltr">{formatPlaybackTime(visible.seconds)}</span>
     </div>}
   </>;
+  return { clock, timeline };
 }

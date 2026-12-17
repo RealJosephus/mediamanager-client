@@ -34,14 +34,10 @@ export const transportStyles = `
   background: #101013c9; box-shadow: inset 0 0 0 1px #ffffff26; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
 }
 .locked-actions button { min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 24px; border-radius: inherit; color: #fff; font-weight: 550; text-shadow: 0 1px 5px #000b; }
-:is(.stage,.native-stage) { --title-room: 40px; --float-bottom: calc(110px + var(--title-room)); --skip-bottom: 100px; --float-edge: 24px; }
-:is(.stage,.native-stage):has(.osd-title bdi) { --title-room: 64px; }
-:is(.stage,.native-stage):not([data-short-picture]):has(.timeline-heatmap:not(:empty)) { --float-bottom: calc(132px + var(--title-room)); --skip-bottom: 122px; }
-[data-short-picture]:is(.stage,.native-stage) { --float-bottom: 96px; --skip-bottom: 96px; --float-edge: 12px; }
-[data-short-picture] .osd-title { inset-inline: calc(max(var(--float-edge), var(--safe-left)) + 52px - var(--bar-left)) 14px; bottom: calc(100% + 2px); }
+:is(.stage,.native-stage) { --float-bottom: 110px; --skip-bottom: var(--float-bottom); --float-edge: 24px; }
+:is(.stage,.native-stage):not([data-short-picture]):has(.timeline-heatmap:not(:empty)) { --float-bottom: 132px; }
+[data-short-picture]:is(.stage,.native-stage) { --float-bottom: 96px; --float-edge: 12px; }
 [data-short-picture] .timeline-heatmap { height: 16px; }
-[data-short-picture] .osd-title h1 { font-size: 15px; }
-[data-short-picture] .osd-title bdi { font-size: 13px; }
 @media (max-width: 639px) {
   :is(.stage,.native-stage) { --float-edge: 12px; }
   .locked-actions { inset-inline-start: max(12px, var(--safe-left)); inset-block-end: max(16px, var(--safe-bottom)); }
@@ -52,9 +48,6 @@ export const transportStyles = `
 }
 /* If back and lock no longer fit vertically, dock lock in the action row. */
 [data-low-picture] .transport-row .transport-lock { position: static; background-color: ${osdControl}; }
-[data-low-picture] .osd-title, [data-short-picture]:not(:has(.transport-lock:not([hidden]))) .osd-title { inset-inline-start: 14px; }
-[data-minimal-picture] .osd-title,
-[data-low-picture]:has(.playback-flash:not([hidden]), .transport-feedback:not([hidden])) .osd-title { visibility: hidden; }
 @container transport (width < 400px) {
   [data-low-picture] .transport-row:has(.transport-lock:not([hidden])):has(.picture-in-picture) .mm-vol-group { display: none; }
 }
@@ -85,16 +78,18 @@ export const transportStyles = `
   background: transparent; color: white; font-size: clamp(14px, 2cqi, 18px);
 }
 .timeline-row .time-duration { color: #fffc; font-size: .88em; font-weight: 450; }
-.osd-title {
-  position: absolute; inset-inline: 14px 18%; bottom: 100%; pointer-events: none; text-shadow: 0 1px 6px #000b;
-  display: grid; justify-items: start; gap: 3px; line-height: 1.2;
+.player-strip .osd-title {
+  flex: 1 1 0; min-width: 0; padding-inline: 8px; pointer-events: none; text-shadow: 0 1px 5px #000b;
+  display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 2px; line-height: 1.2;
 }
-.osd-title h1, .osd-title bdi {
-  max-width: 100%; margin: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.player-strip .osd-title h1, .player-strip .osd-title bdi {
+  max-width: 100%; min-width: 0; margin: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.osd-title h1 { font-weight: 700; font-size: clamp(17px, 2.65cqi, 28px); color: #fff; }
-.osd-title bdi { font-size: clamp(14px, 2cqi, 20px); font-weight: 600; color: #ffffffcf; }
-:not([data-short-picture]) > .controls:has(.timeline-heatmap:not(:empty)) .osd-title { bottom: calc(100% + 22px); }
+.player-strip .osd-title h1 { font-size: clamp(16px, 2cqi, 22px); font-weight: 700; color: #fff; }
+.player-strip .osd-title bdi { font-size: clamp(13px, 1.6cqi, 18px); font-weight: 600; color: #ffffffcf; }
+:is([data-short-picture], [data-compact]) .osd-title h1 { font-size: 15px; }
+:is([data-short-picture], [data-compact]) .osd-title bdi { font-size: 13px; }
+.player-strip .osd-title:first-child { padding-inline-start: 10px; }
 @container transport (width < 380px) {
   .timeline-row { gap: 8px; }
 }

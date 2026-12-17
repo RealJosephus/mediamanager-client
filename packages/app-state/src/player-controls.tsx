@@ -67,30 +67,38 @@ export function TransportButtons({ state, t, back = skipSeconds, forward = skipS
   </>;
 }
 
-// The panel host can outlive the decoder, e.g. while opening a file or switching streams.
-export function OsdHeader({ navigation, identity, tools }: {
-  navigation?: ReactNode; identity: ReactNode; tools: ReactNode;
-}) {
-  return <>{navigation}{identity}{tools}</>;
+export type OsdHeaderProps = {
+  bar(content: ReactNode): ReactNode;
+  navigation?: ReactNode; artwork?: ReactNode;
+  identity(content: ReactNode): ReactNode;
+  title: ReactNode; subtitle?: ReactNode; tools: ReactNode;
+};
+
+// A panel host can show the header before the decoder is ready.
+export function OsdHeader({ bar, navigation, artwork, identity, title, subtitle, tools }: OsdHeaderProps) {
+  return bar(<>{navigation}{artwork}{identity(<>{title}{subtitle}</>)}{tools}</>);
 }
 
-// Render the same two rows for all video surfaces. Hosts supply the platform
-// primitives and available actions, never a separate row for an input device.
-export function PlayerOsd({ title, clock, timeline, row, levels, spacer, rate, panels, trailing, ...transport }: TransportProps & {
-  title?: ReactNode; clock?: ReactNode; timeline: ReactNode;
+// Hosts supply primitives and available actions. Input methods never mount
+// their own controls or choose the order of the rows.
+export function PlayerOsd({ header, controls, clock, timeline, row, levels, spacer, rate, panels, trailing, ...transport }: TransportProps & {
+  header: OsdHeaderProps; controls(content: ReactNode): ReactNode;
+  clock: ReactNode; timeline: ReactNode;
   row(kind: 'timeline' | 'transport', content: ReactNode): ReactNode;
   levels?: ReactNode; spacer: ReactNode; rate?: ReactNode; panels: ReactNode; trailing?: ReactNode;
 }) {
   return <>
-    {title}
-    {row('timeline', <>{clock}{timeline}</>)}
-    {row('transport', <>
-      <TransportButtons {...transport} />
-      {levels}
-      {spacer}
-      {rate}
-      {panels}
-      {trailing}
+    <OsdHeader {...header} />
+    {controls(<>
+      {row('timeline', <>{clock}{timeline}</>)}
+      {row('transport', <>
+        <TransportButtons {...transport} />
+        {levels}
+        {spacer}
+        {rate}
+        {panels}
+        {trailing}
+      </>)}
     </>)}
   </>;
 }

@@ -75,6 +75,9 @@ test('gamepad wakes before activation, previews mirrored seeks, and keeps focus 
   await page.locator('.native-stage.inactive').waitFor();
   await press(0);
   await focused('.transport-play');
+  assert.equal(await page.locator('.native-stage .player-strip .osd-title').count(), 1);
+  assert.equal(await page.locator('.native-stage .controls').count(), 1);
+  assert.equal(await page.locator('.native-stage .controls > .timeline-row:has(> .time) + .transport-row').count(), 1);
   assert.equal(await page.locator('.native-stage .transport-play').count(), 1);
   assert.equal(await page.locator('.native-stage .transport-skip').count(), 2);
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();

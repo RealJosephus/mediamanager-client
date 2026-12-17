@@ -57,7 +57,6 @@ export function mountControls(player, video, adapter, mountTransport) {
   overlay.dir = direction;
   overlay.setAttribute('role', 'group');
   overlay.setAttribute('aria-label', tr('controls'));
-  const top = element('div', null, 'player-strip native-header');
   const messageBox = element('div', stage, 'transport-feedback');
   messageBox.setAttribute('role', 'status');
   messageBox.hidden = true;
@@ -191,18 +190,6 @@ export function mountControls(player, video, adapter, mountTransport) {
     } catch { failed(); }
   }
 
-  const returnButton = button(top, tr('back'), () => {
-    if (fullPlayer()) fullscreen();
-    else theater.set(false);
-  }, 'back', 'panel-button');
-  function updateReturn() {
-    returnButton.hidden = !fullPlayer() && !theater.active();
-  }
-  const tools = element('div', top, 'player-tools');
-  const captions = button(tools, adapter.commentLabel, () => open('comments'), adapter.commentIcon, 'panel-button');
-  const queue = button(tools, tr('queue'), () => open('queue'), 'queue', 'panel-button');
-  const more = button(tools, tr('options'), () => open('options'), 'more', 'panel-button');
-  for (const trigger of [captions, queue, more]) trigger.setAttribute('aria-haspopup', 'dialog');
   function pictureInPicture() {
     void video.requestPictureInPicture().catch(() => { if (!signal.aborted) hint(tr('playHint'), 2000); });
   }
@@ -224,7 +211,12 @@ export function mountControls(player, video, adapter, mountTransport) {
     toggle, seek, wake, hide, fullscreen, fullPlayer, seekable, pictureInPicture, theater,
     pending: () => !!pending, stop: () => { if (!video.paused) video.pause(); },
   });
-  overlay.prepend(top);
+  const top = overlay.querySelector('.player-strip');
+  const tools = top.querySelector('.player-tools');
+  const captions = button(tools, adapter.commentLabel, () => open('comments'), adapter.commentIcon, 'panel-button');
+  const queue = button(tools, tr('queue'), () => open('queue'), 'queue', 'panel-button');
+  const more = button(tools, tr('options'), () => open('options'), 'more', 'panel-button');
+  for (const trigger of [captions, queue, more]) trigger.setAttribute('aria-haspopup', 'dialog');
   const bottom = overlay.querySelector('.controls');
   const menus = bottom.querySelector('.transport-menus');
   function updateHeatmap() {
@@ -244,7 +236,6 @@ export function mountControls(player, video, adapter, mountTransport) {
     }
   }
   function state() {
-    updateReturn();
     transport.render();
   }
 

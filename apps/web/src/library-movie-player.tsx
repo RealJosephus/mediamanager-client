@@ -34,7 +34,7 @@ import { PlaybackQuality } from './playback-quality';
 import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
-import { Icon, PlaybackOpening, PlaybackOutput, Transport, useIdleControls, type TransportState } from './transport';
+import { Icon, PlaybackOpening, PlaybackOutput, useIdleControls, type TransportState } from './transport';
 
 export type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
   statistics(): PlaybackStatistics | Promise<PlaybackStatistics>;
@@ -921,15 +921,25 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     exitImmersive={immersive && !sharedScreen ? full : undefined}
     returnToDetail={!!sharedScreen && !group}
     inlineDetail={!!sharedScreen && !group && !windowSurface && !immersive}
-    exitPlayback={stopFromControls} title={episode?.heading ?? movie.title} chapters={chapters} time={state.time}
+    exitPlayback={stopFromControls} title={episode?.heading ?? movie.title} chapters={chapters}
+    playback={{
+      hide: player.nativeDisplay?.keepControlsVisible ? wake : hide, settings: live ? undefined : movie.playbackSettings,
+      levels: player.levels, state: live ? { ...state, seekable: false } : state, video: player.video,
+      onSkipBack: active?.rewind?.skip, cuePreview: player.cuePreview, hidePreviews: !live && movie.spoilerHidden,
+      mediaId: stream?.id, timelinePreview: matchingVersion ? movie.timelinePreview : undefined, immersive,
+      onToggle: () => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause())),
+      onSeek: seconds => control(Promise.resolve((controls ?? player).seek(seconds))),
+      onPip: !group && player.pictureInPicture ? () => void player.pictureInPicture?.().catch(() => {
+        if (active === attempt.current) setError('library:outputError');
+      }) : undefined,
+      onFull: full, onStop: stopFromControls, onNext,
+    }}
     episode={episode?.subtitle}
     logo={live || movie.spoilerHidden ? undefined : movie.logoUrl || seriesLogo}
     onSyncPlay={onSyncPlay} renderEpisodes={episodePanel}
     cast={receiverServer && movie.slotId && (movie.type === 'movie' || movie.type === 'episode') &&
       <div className="playback-devices"><DevicePanel movie={movie} source={source} server={receiverServer} disabled={disabled}
         resume={state.time} tracks={stream ? trackSelection(player, stream, active?.rewind) : selection ?? {}} /></div>}
-    seek={!live && state.seekable !== false && state.duration > 0
-      ? seconds => control(Promise.resolve((controls ?? player).seek(seconds))) : undefined}
     headset={headset && player.nativeDisplay?.immersiveAvailable && <HeadsetOptions host={source.host} scope={movie.slotId} key={player.nativeDisplay.documentRevision}
         title={headset.title} sourcePacking={headset.packing}
         stereoMode={player.nativeDisplay.stereoMode} projectionMode={player.nativeDisplay.projectionMode}
@@ -986,15 +996,6 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {captionName && !inactive && <output className="rewind-caption" dir="auto">{t('player:rewoundSubtitle', { track: captionName })}</output>}
       {prompt && <SkipSegment prompt={prompt} />}
-      {phase === 'playing' && !inHeadset && player && <Transport wake={wake} hide={player.nativeDisplay?.keepControlsVisible ? wake : hide} settings={live ? undefined : movie.playbackSettings} levels={player.levels} state={live ? { ...state, seekable: false } : state} video={player.video}
-        onSkipBack={active?.rewind?.skip} cuePreview={player.cuePreview} hidePreviews={!live && movie.spoilerHidden} chapters={chapters}
-        mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
-        onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}
-        onSeek={seconds => control(Promise.resolve((controls ?? player).seek(seconds)))}
-        onPip={!group && player.pictureInPicture ? () => void player.pictureInPicture?.().catch(() => {
-          if (active === attempt.current) setError('library:outputError');
-        }) : undefined}
-        onFull={full} onStop={stopFromControls} onNext={onNext} />}
       {windowSurface && alert}
     </section>
     {!windowSurface && <>{!immersive && groupControls}{message ? <div className="mm-player-error-card">

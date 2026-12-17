@@ -3,7 +3,7 @@ import { canSeekMedia } from '@mediamanager/app-state/player-controls';
 import { pictureGestures } from '@mediamanager/host-core/picture-gestures';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { CorePlayerProps } from './core-player';
-import { skipFeedback, skipTarget } from '@mediamanager/host-core/player-osd';
+import { skipFeedback, skipSteps, skipTarget } from '@mediamanager/host-core/player-osd';
 
 const valid = ({ state }: CorePlayerProps) => canSeekMedia(state) && Number.isFinite(state.time);
 function picture(stage: HTMLElement, event: Event) {
@@ -82,7 +82,11 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
         latest.current.onSeek(seconds);
         if (seconds < origin) latest.current.onSkipBack?.(origin - seconds);
       },
-      step: skip, clearStep: () => { step = undefined; },
+      step(forward) {
+        const steps = skipSteps(latest.current.settings);
+        skip(forward ? steps.forward : -steps.back);
+      },
+      clearStep: () => { step = undefined; },
       hold() {
         const { state, levels } = latest.current;
         if (!state.paused && !state.ended) return levels?.hold();

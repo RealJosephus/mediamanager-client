@@ -1838,9 +1838,11 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const desktop = page.viewportSize();
   const playbackTitle = page.locator('.detail-playing .osd-title');
   assert.equal(await playbackTitle.getByRole('button').count(), 1);
+  assert.equal(await page.locator('.detail-playing .player-strip .osd-title').count(), 1);
   assert.ok(await playbackTitle.locator('h1').evaluate(title => {
     const style = getComputedStyle(title);
-    return parseFloat(style.fontSize) <= 28 && style.marginBlockStart === '0px' && style.marginBlockEnd === '0px';
+    return style.backgroundColor === 'rgba(0, 0, 0, 0)' && parseFloat(style.fontSize) <= 28 &&
+      style.marginBlockStart === '0px' && style.marginBlockEnd === '0px';
   }), 'Inline playback uses the player title scale and spacing inside a library page');
   const lock = page.getByRole('button', { name: 'Lock controls' });
   for (const width of [320, 360, 390, 430]) {
