@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 
 async function listen(t, server) {
@@ -64,4 +64,53 @@ test('isolated decoder workers can use shared memory and cross-origin covers loa
   assert.equal(shared, true);
   assert.equal(await loadCover(), 12);
   assert.deepEqual(cookies, ['session=cover-test', '']);
+});
+
+test('WebKit displays cross-origin artwork even when the image variant has stale CORS headers', async t => {
+  const app = await listen(t, await createPlayerServer());
+  const png = await readFile(new URL('../../apps/web/public/app-icon-512.png', import.meta.url));
+  const user = '1'.repeat(32);
+  const albums = ['Direct', 'Recovered', 'Public'].map((Name, index) => ({
+    Id: String(index + 2).repeat(32), Name, Type: 'PhotoAlbum', ImageTags: { Primary: 'cover' },
+  }));
+  const reads = [];
+  const media = await listen(t, createServer((request, response) => {
+    const { pathname: path, searchParams } = new URL(request.url, 'http://localhost');
+    const album = albums.find(item => path === '/Items/' + item.Id + '/Images/Primary');
+    if (album) {
+      const image = request.headers.accept?.includes('image/');
+      reads.push([album.Name, image, request.headers.origin]);
+      if (album.Name === 'Public') response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      else if (album.Name === 'Direct' || !image) response.setHeader('Access-Control-Allow-Origin', app);
+      return response.writeHead(200, { 'Content-Type': 'image/png', Vary: 'Accept' }).end(png);
+    }
+    response.setHeader('Access-Control-Allow-Origin', app);
+    response.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    if (request.method === 'OPTIONS') return response.writeHead(204).end();
+    const json = body => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+    if (path === '/System/Info/Public') return json({ ProductName: 'MediaManager' });
+    if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Viewer' }, AccessToken: 'login' });
+    if (path === '/Users/' + user + '/Items') {
+      const items = searchParams.get('IncludeItemTypes') === 'Photo,PhotoAlbum' ? albums : [];
+      return json({ Items: items, TotalRecordCount: items.length });
+    }
+    response.writeHead(404).end();
+  }));
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US' });
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(app);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(media);
+  await page.getByLabel('Username').fill('Viewer');
+  await button('Sign in').click();
+  await button('Library').click();
+  await button('Photos').click();
+  await page.waitForFunction(() => {
+    const images = [...document.querySelectorAll('.library-photo-thumbnail img')];
+    return images.length === 3 && images.every(image => image.naturalWidth === 512);
+  });
+  assert.deepEqual(reads.filter(([name]) => name === 'Direct'), [['Direct', true, app]]);
+  assert.ok(reads.some(([name, image, origin]) => name === 'Recovered' && !image && origin === app));
 });
