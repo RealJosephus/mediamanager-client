@@ -4399,7 +4399,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   }));
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await openTrackedPage(t, browser);
+  const page = await openTrackedPage(t, browser, { hasTouch: true });
   const button = name => page.getByRole('button', { name, exact: true });
   await page.goto(player);
   await button('Media library').click();
@@ -4452,7 +4452,9 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
       await page.setViewportSize(viewport);
     } else await picker.getByRole('button', { name: 'Weekend' }).click();
     await picker.getByText('Added to playlist.').waitFor();
-    await picker.getByRole('button', { name: 'Back', exact: true }).click();
+    await picker.getByText('Weekend', { exact: true }).waitFor();
+    assert.ok(await picker.getByRole('button', { name: 'Done' }).evaluate(node => node.matches(':focus')));
+    await picker.getByRole('button', { name: create ? 'Done' : 'Back', exact: true }).click();
   }
   await add(feature.Name, true);
   await add(short.Name);
@@ -4465,20 +4467,49 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const row = i => panel.locator('[data-member]').nth(i);
   await row(2).getByText('Only the first copy can be moved.').waitFor();
   assert.equal(await row(2).getByRole('button', { name: 'Move item up' }).count(), 0);
-  await row(1).getByRole('button', { name: 'Move item up' }).click();
+  await row(1).getByRole('button', { name: 'Move item up' }).waitFor();
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 700 });
+  const more = i => row(i).getByRole('button', { name: /More actions for/ });
+  await more(0).waitFor();
+  const handle = await row(0).locator('[data-reorder-handle]').boundingBox();
+  const trigger = await more(0).boundingBox(), bottom = await row(2).boundingBox();
+  assert.ok(handle.width >= 44 && trigger.width >= 44 && handle.x + handle.width <= trigger.x &&
+    Math.abs(handle.y - trigger.y) < 1 && (await row(0).boundingBox()).height < 80);
+  const session = await page.context().newCDPSession(page);
+  const touch = (type, y) => session.send('Input.dispatchTouchEvent', {
+    type, touchPoints: y == null ? [] : [{ x: handle.x + handle.width / 2, y }],
+  });
+  await touch('touchStart', handle.y + handle.height / 2);
+  await touch('touchMove', bottom.y + bottom.height / 2);
+  await panel.locator('[data-member="2"][data-drop=after]').waitFor();
+  assert.equal(await panel.evaluate(node => node.style.translate), '', 'Reordering must not pull down the sheet');
+  await touch('touchCancel');
+  await panel.locator('[data-drop]').waitFor({ state: 'detached' });
+  await session.detach();
+  await more(1).click();
+  await page.getByRole('dialog', { name: short.Name, exact: true }).getByRole('button', { name: 'Move item up' }).click();
   await row(0).getByText(short.Name).waitFor();
-  await row(2).getByRole('button', { name: 'Remove from playlist' }).click();
+  await more(2).click();
+  const duplicate = page.getByRole('dialog', { name: feature.Name, exact: true });
+  assert.equal(await duplicate.getByRole('button', { name: /Move item/ }).count(), 0);
+  await duplicate.getByRole('button', { name: 'Remove from playlist' }).click();
   const confirm = page.getByRole('alertdialog');
   await confirm.getByText(/every copy/).waitFor();
   await confirm.getByRole('button', { name: 'Cancel' }).click();
+  assert.ok(await more(2).evaluate(node => node.matches(':focus')));
+  await page.setViewportSize(desktop);
   assert.equal(writes.length, 4);
   await row(1).getByRole('button', { name: 'Remove from playlist' }).click();
   await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
-  await panel.getByText('Showing 1 item / 1').waitFor();
+  await panel.getByText('Showing 1 item', { exact: true }).waitFor();
+  assert.ok(await row(0).locator('.member').evaluate(node => node.matches(':focus')));
+  assert.equal(await row(0).locator('[data-reorder-handle]').count(), 0);
   editable = false;
   await row(0).getByRole('button', { name: 'Remove from playlist' }).click();
   await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
   await panel.getByRole('alert').waitFor();
+  assert.ok(await panel.getByRole('alert').locator('button').evaluate(node => node.matches(':focus')));
   assert.deepEqual(writes, [{ Name: 'Weekend', Ids: [feature.Id], UserId: user, IsPublic: false },
     'add-' + short.Id, 'add-' + feature.Id, 'move', 'remove-' + feature.Id]);
   await page.keyboard.press('Escape');

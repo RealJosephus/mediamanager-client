@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { anchorPanel, observePanelSize } from './anchored-panel';
 import { Icon, PlayerIcon } from './icon';
+import { IconButton } from './library-heading';
 import { useModal } from './modal';
 
 type Value = string | number;
@@ -310,6 +311,26 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
       }}>{t('common:apply')}</button>
     </footer>}
   </dialog>;
+}
+
+export type MenuAction = { icon: IconName; label: string; run?: () => void; narrow?: boolean; danger?: boolean };
+
+export function MoreActions({ title, actions, className, disabled }: {
+  title: string; actions: MenuAction[]; className?: string; disabled?: boolean;
+}) {
+  const t = useMessages(), trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return <>
+    <IconButton ref={trigger} label={t('home:moreActions', { name: title })} icon="more" disabled={disabled}
+      className={className} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} />
+    {open && <AnchoredPopover title={title} className="more-actions" align="end" trigger={trigger} onClose={() => setOpen(false)}>
+      {actions.map(({ icon, label, narrow, danger, run }) => run &&
+        <button type="button" key={icon} className="anchored-popover-item" data-narrow={narrow}
+          data-danger={danger} disabled={disabled} onClick={() => { setOpen(false); run(); }}>
+          <Icon name={icon} size={18} />{label}
+        </button>)}
+    </AnchoredPopover>}
+  </>;
 }
 
 export function AnchoredPopover({ title, header, headerAction, footer, hideHeader, trigger, anchor, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, className = '', visible = true, onClose, children }: {

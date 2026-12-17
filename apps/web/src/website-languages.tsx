@@ -3,6 +3,7 @@ import { message as t, resolvedUiLocale } from '@mediamanager/i18n';
 import { useMemo, useRef, useState } from 'react';
 import { Icon } from './icon';
 import { SettingSwitch } from './selection-controls';
+import { useListReorder } from './list-reorder';
 import type { Execute } from './workspace-chrome';
 
 // Common language and region tags are browseable. Searching for an explicit
@@ -40,11 +41,9 @@ export function WebsiteLanguageSettings({ languages, submit, run }: {
   const { describe, items } = useMemo(() => languageOptions(locale), [locale]);
   const { tags, followInterface } = languages;
   const [query, search] = useState<string>();
-  const [moving, setMoving] = useState<number>();
-  const [target, setTarget] = useState<number>();
   const [saving, busy] = useState(false);
   const add = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLOListElement>(null);
+  const reorder = useListReorder(saving);
   const term = query?.trim().toLowerCase().replaceAll('_', '-') ?? '';
   const matches = items.filter(item => !tags.includes(item.tag) && item.search.includes(term)).map(item => item.tag);
   if (/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/.test(term) && term.length <= 63) {
@@ -82,29 +81,14 @@ export function WebsiteLanguageSettings({ languages, submit, run }: {
     <p>{t('workspace:languageHelp')}</p>
     <SettingSwitch label={t('workspace:followInterface')} checked={followInterface} disabled={saving}
       onChange={() => void save(followInterface ? tags : [])} />
-    <ol ref={list} aria-label={t('workspace:websiteLanguages')}>
+    <ol aria-label={t('workspace:websiteLanguages')}>
       {tags.map((tag, index) => {
         function control(label: string, icon: 'chevron-right' | 'trash', click: () => void, disabled: boolean) {
           return <button type="button" aria-label={label + ' · ' + describe(tag) + ' [' + tag + ']'} title={label}
             disabled={saving || disabled} onClick={click}><Icon name={icon} size={17} /></button>;
         }
-        return <li key={tag} data-target={target === index || undefined} data-moving={moving === index || undefined}>
-          {tags.length > 1 && <span className="language-grip" aria-hidden="true"
-            onPointerDown={e => {
-              if (saving || e.button !== 0 || !e.isPrimary) return;
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setMoving(index); setTarget(index);
-            }} onPointerMove={e => {
-              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-              const rows = [...list.current!.children];
-              const found = rows.findIndex(row => row.getBoundingClientRect().bottom >= e.clientY);
-              setTarget(found < 0 ? rows.length - 1 : found);
-            }} onPointerUp={() => { if (moving === index && target !== undefined) move(index, target); }}
-            onLostPointerCapture={() => { setMoving(undefined); setTarget(undefined); }}>
-            <svg width="16" height="20" viewBox="0 0 16 20" fill="currentColor">
-              {[4, 10, 16].map(y => <g key={y}><circle cx="5" cy={y} r="1.45" /><circle cx="11" cy={y} r="1.45" /></g>)}
-            </svg>
-          </span>}
+        return <li key={tag} {...reorder.row(index)}>
+          {tags.length > 1 && reorder.handle(index, to => move(index, to))}
           {name(tag)}
           {tags.length > 1 && <div>
             {control(t('workspace:moveUp'), 'chevron-right', () => move(index, index - 1), index === 0)}

@@ -1,5 +1,4 @@
 import type { QueuedTrack } from '@mediamanager/app-state/music';
-import type { IconName } from '@mediamanager/design-tokens';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type PointerEvent, type Ref } from 'react';
@@ -7,28 +6,13 @@ import { Icon } from './icon';
 import { IconButton } from './library-heading';
 import { MediaImage } from './media-image';
 import { computeMiniPlayerArchPath } from './mini-player-arc';
-import { AnchoredPopover } from './selection-controls';
-
-type MusicAction = { icon: IconName; label: string; run: () => void; narrow?: boolean };
-
-export function MusicActions({ title, actions, compact }: { title: string; actions: MusicAction[]; compact?: boolean }) {
-  const t = useMessages(), trigger = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  return <>
-    <IconButton ref={trigger} label={t('home:moreActions', { name: title })} icon="more"
-      className={compact ? 'mm-mini-player-btn' : undefined} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} />
-    {open && <AnchoredPopover title={title} className="music-actions" align="end" trigger={trigger} onClose={() => setOpen(false)}>
-      {actions.map(action => <button key={action.icon} className="anchored-popover-item" data-narrow={action.narrow}
-        onClick={() => { setOpen(false); action.run(); }}><Icon name={action.icon} size={18} />{action.label}</button>)}
-    </AnchoredPopover>}
-  </>;
-}
+import { MoreActions, type MenuAction } from './selection-controls';
 
 export function MiniPlayer({ track, time, duration, seek, restoreButton, restore, previous, next, toggle, paused, queue,
   lyrics, stop, error, retry }: {
   track: QueuedTrack['track']; time: number; duration: number; seek?: (time: number) => void;
   restoreButton: Ref<HTMLButtonElement>; restore(): void; previous?: () => void; next?: () => void;
-  toggle?: () => void; paused: boolean; queue: MusicAction; lyrics?: () => void; stop(): void; error?: string; retry?: () => void;
+  toggle?: () => void; paused: boolean; queue: MenuAction; lyrics?: () => void; stop(): void; error?: string; retry?: () => void;
 }) {
   const t = useMessages();
   const progress = useRef<HTMLDivElement>(null);
@@ -63,7 +47,7 @@ export function MiniPlayer({ track, time, duration, seek, restoreButton, restore
     pointer.current = undefined;
     setPreview(undefined);
   }
-  const more: MusicAction[] = [queue];
+  const more: MenuAction[] = [queue];
   if (lyrics) more.push({ icon: 'subtitles', label: t('library:lyrics'), run: lyrics });
   if (previous) more.push({ icon: 'previous', label: t('library:previousTrack'), run: previous, narrow: true });
   more.push({ icon: 'stop', label: t('player:stop'), run: stop });
@@ -114,7 +98,7 @@ export function MiniPlayer({ track, time, duration, seek, restoreButton, restore
         onClick={retry ?? toggle} label={t(retry ? 'common:retry' : paused ? 'common:play' : 'common:pause')}
         icon={retry ? 'reload' : paused ? 'play' : 'pause'} />
       <IconButton className="mm-mini-player-btn" icon="next" size={16} disabled={!next} onClick={next} label={t('library:nextTrack')} />
-      <MusicActions title={track.title} actions={more} compact />
+      <MoreActions title={track.title} actions={more} className="mm-mini-player-btn" />
     </div>
   </>;
 }

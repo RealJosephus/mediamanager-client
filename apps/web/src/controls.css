@@ -551,6 +551,11 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 .anchored-popover-item[data-danger="true"] {
   color: var(--mm-status-err-fg);
 }
+.more-actions .anchored-popover-item { justify-content: flex-start; }
+.more-actions .anchored-popover-item > svg { flex: none; }
+@media (min-width: 640px) {
+  .more-actions [data-narrow=true] { display: none; }
+}
 
 /* The check stays with the selection as keyboard focus moves between rows. */
 :is(.choice-panel .choice-list button, .anchored-popover-item, .mm-scope-item):enabled:is(:focus-visible, [data-gamepad] :focus) {
@@ -569,6 +574,19 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 }
 
 @media (max-height: 320px) { :is(.choice-panel, .anchored-popover)[data-sheet=true] .choice-heading { display: none; } }
+[data-reorder-handle] {
+  display: grid; place-items: center; flex: none; width: var(--tap-target); min-height: var(--tap-target);
+  color: var(--mm-ink-secondary); cursor: grab; touch-action: none; user-select: none;
+}
+[data-reorder-handle]:hover { color: var(--mm-ink); }
+[data-reorder-row][data-dragging] { background: var(--mm-surface-3); }
+[data-reorder-row][data-dragging] [data-reorder-handle] { cursor: grabbing; }
+[data-reorder-row][data-drop] { position: relative; }
+[data-reorder-row][data-drop]::after {
+  content: ''; pointer-events: none; position: absolute; inset-inline: 0; height: 2px; border-radius: 2px; background: var(--mm-ink);
+}
+[data-reorder-row][data-drop=before]::after { top: -1px; }
+[data-reorder-row][data-drop=after]::after { bottom: -1px; }
 .mm-empty-state[role] {
   display: grid; justify-items: center; align-content: center; gap: var(--mm-space-sm);
   margin: clamp(24px, 12vh, 128px) auto; max-width: 36rem; padding-inline: var(--mm-space-md);

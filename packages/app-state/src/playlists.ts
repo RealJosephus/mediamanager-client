@@ -63,7 +63,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   const [list, set] = useState<SourceMediaList>();
   const [name, rename] = useState(''), [removing, confirm] = useState<SourceListMember>();
   const [failed, fail] = useState(''), [loading, pending] = useState(true), [saving, save] = useState(false);
-  const [saved, success] = useState(false);
+  const [saved, success] = useState<{ title?: string }>();
   const [photo, view] = useState<string>();
   const [focus, restore] = useState(selected);
   const generation = useRef(0), writing = useRef(false);
@@ -94,6 +94,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
       if (serial === generation.current) {
         const error = reason instanceof Error ? reason.message : '';
         if (['unauthorized', 'forbidden'].includes(error)) { set(undefined); show(undefined); }
+        else if (id && !offset) set(undefined);
         fail(error || 'request');
       }
     } finally { if (serial === generation.current) pending(false); }
@@ -109,12 +110,12 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     const serial = generation.current;
     save(true); fail(''); confirm(undefined);
     try {
-      await client.editPlaylist(slot, revision, change);
+      const result = await client.editPlaylist(slot, revision, change);
       if (serial !== generation.current) return;
       navigation.changed();
-      if (itemIds) success(true);
+      if (itemIds) success({ title: change.type === 'create' ? change.name : directory?.entries.find(row => row.id === result.id)?.title });
       else {
-        set(undefined);
+        // Keep the disabled rows in place until the server confirms the new order.
         if (target != null) navigation.select(target);
         await load(0, target);
       }

@@ -1,8 +1,8 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { sourceRank } from '@mediamanager/app-state/accounts';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useLayoutEffect, useRef, useState } from 'react';
-import { Icon } from './icon';
+import { useLayoutEffect, useRef } from 'react';
+import { useListReorder } from './list-reorder';
 import { IconButton } from './library-heading';
 import { Modal } from './modal';
 import './source-order.css';
@@ -12,7 +12,7 @@ export function SourceOrder({ slots, preferred, busy, error, move, close }: {
   move(id: string, delta: number): void; close(): void;
 }) {
   const t = useMessages();
-  const [drag, setDrag] = useState<{ pointer: number; from: number; to: number }>();
+  const reorder = useListReorder(busy);
   const moved = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     if (busy) return;
@@ -33,32 +33,18 @@ export function SourceOrder({ slots, preferred, busy, error, move, close }: {
         const shift = (delta: number) => {
           if (busy || !delta || index + delta < 0 || index + delta >= slots.length) return;
           const focused = document.activeElement;
-          moved.current = !drag && focused instanceof HTMLButtonElement &&
-            focused.closest('.source-order li')?.getAttribute('data-index') === String(index) ? focused : null;
+          moved.current = !reorder.dragging && focused instanceof HTMLButtonElement &&
+            focused.closest('.source-order li')?.getAttribute('data-reorder-row') === String(index) ? focused : null;
           move(slot.slotId, delta);
         };
-        return <li key={slot.slotId} data-index={index} data-dragging={drag?.from === index || undefined}
-          data-drop={drag && drag.to === index && drag.from !== index ? (drag.from < index ? 'after' : 'before') : undefined}
+        return <li key={slot.slotId} {...reorder.row(index)}
           onKeyDown={event => {
             if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
             event.preventDefault();
             event.stopPropagation();
             shift(event.key === 'ArrowUp' ? -1 : 1);
           }}>
-          <span data-reorder-handle="" aria-hidden="true" onPointerDown={event => {
-            if (busy || !event.isPrimary || event.button) return;
-            event.preventDefault();
-            event.currentTarget.setPointerCapture(event.pointerId);
-            setDrag({ pointer: event.pointerId, from: index, to: index });
-          }} onPointerMove={event => {
-            if (!drag || drag.pointer !== event.pointerId) return;
-            const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('.source-order li');
-            const to = target ? Number(target.dataset.index) : index;
-            if (to !== drag.to) setDrag({ ...drag, to });
-          }} onPointerUp={event => {
-            if (drag?.pointer === event.pointerId) shift(drag.to - index);
-            setDrag(undefined);
-          }} onLostPointerCapture={() => setDrag(undefined)}><Icon name="menu" size={16} /></span>
+          {reorder.handle(index, to => shift(to - index))}
           <bdi dir="ltr" className="source-number">{sourceRank(index)}</bdi>
           <div><bdi>{slot.serverName}</bdi>{detail && <small><bdi>{detail}</bdi></small>}</div>
           <IconButton icon="up" label={t('library:moveUp')} aria-disabled={busy || index === 0} onClick={() => shift(-1)} />

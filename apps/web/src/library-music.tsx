@@ -12,10 +12,9 @@ import { IconButton, LibraryHeading } from './library-heading';
 import { Icon } from './icon';
 import { MediaImage } from './media-image';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import { MusicActions } from './music-mini-player';
 import { LibraryMusicPlayer } from './library-music-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
-import { ChoiceMenu } from './selection-controls';
+import { ChoiceMenu, MoreActions } from './selection-controls';
 import { LibrarySearchFields, useSearchResultFocus } from './library-search';
 import { EmptyState } from './empty-state';
 import './library-music.css';
@@ -204,7 +203,7 @@ function MusicCatalog({ library, lists, field, remember }: {
             {duration && !position && <bdi className="music-time" dir="ltr">{duration}</bdi>}
             {item.kind !== 'track' && <Icon name="chevron-right" size={16} />}
           </button>
-          {playlist && queue ? <MusicActions title={item.title} actions={[queue, playlist]} />
+          {playlist && queue ? <MoreActions title={item.title} actions={[queue, playlist]} />
             : action && <IconButton icon={action.icon} label={action.label} aria-description={item.title} onClick={action.run} />}
         </div>
       </li>;

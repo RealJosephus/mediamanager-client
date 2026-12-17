@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { catalogCount } from '@mediamanager/app-state/catalog';
 import { removalMessage, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
 import { cardIcon } from '@mediamanager/app-state/home';
@@ -12,34 +12,35 @@ import { Confirmation, Modal } from './modal';
 import { ListCreationForm, ListItemTools } from './media-list';
 import { EmptyState } from './empty-state';
 import { CatalogEmptyState } from './catalog-card';
+import { useListReorder } from './list-reorder';
 
 export function LibraryPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
   const state = useMediaList(props);
   const { list, directory, removing, disabled, saved, error, loading } = state;
-  const [target, drop] = useState<number>();
+  const reorder = useListReorder(disabled, scrollWhileDragging);
   const header = useRef<HTMLElement>(null);
-  const root = useRef<HTMLDivElement>(null), restored = useRef<number>(undefined);
+  const retry = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null), restored = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (state.focus == null || loading || restored.current === state.focus) return;
-    const element = root.current?.querySelector<HTMLButtonElement>('[data-member="' + state.focus + '"] button');
-    if (element && !element.disabled) {
-      element.focus(); restored.current = state.focus;
+    if (state.saving) { restored.current = null; return; }
+    if (loading) return;
+    if (error) { retry.current?.focus(); return; }
+    if (state.focus == null || !list) return;
+    const target = list.entries.find(row => row.index === state.focus) ?? list.entries.at(-1);
+    const element = (target && root.current?.querySelector<HTMLButtonElement>('[data-member="' + target.index + '"] .member:enabled')) ??
+      header.current?.querySelector<HTMLButtonElement>('button:enabled');
+    if (element && restored.current !== element) {
+      element.focus(); restored.current = element;
     }
-  }, [state.focus, list, loading]);
-  function hover(y: number) {
+  }, [state.focus, list, loading, state.saving, error]);
+  function scrollWhileDragging(y: number) {
     const panel = root.current?.closest('dialog');
     if (!panel) return;
     const rect = panel.getBoundingClientRect();
     const top = header.current?.getBoundingClientRect().bottom ?? rect.top;
     if (y < top + 24) panel.scrollBy(0, -24);
     else if (y > rect.bottom - 72) panel.scrollBy(0, 24);
-    const rows = [...panel.querySelectorAll<HTMLElement>('[data-member]')];
-    const found = rows.find(node => {
-      const row = node.getBoundingClientRect();
-      return y >= row.top && y < row.bottom;
-    });
-    drop(found ? Number(found.dataset.member) : undefined);
   }
   function controls(member: SourceListMember, position: number) {
     if (!member.canMove && !member.canRemove) return null;
@@ -47,31 +48,21 @@ export function LibraryPlaylists(props: ListProps) {
     return <ListItemTools title={member.card.title} disabled={disabled} move={member.canMove ? {
       up: before && (() => state.move(member, before.index)), down: after && (() => state.move(member, after.index)),
     } : undefined} remove={member.canRemove ? { label: t('catalog:removeItem'), run: () => state.confirm(member) } : undefined}>
-      {member.canMove &&
-        <span className="list-grip" title={t('catalog:moveItem')} aria-hidden="true"
-          onPointerDown={event => {
-            if (disabled || event.button || !event.isPrimary) return;
-            event.currentTarget.setPointerCapture(event.pointerId); drop(member.index);
-          }}
-          onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) hover(event.clientY); }}
-          onPointerCancel={() => drop(undefined)} onLostPointerCapture={() => drop(undefined)}
-          onPointerUp={event => {
-            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-            if (target !== undefined) state.move(member, target);
-            drop(undefined);
-          }}><Icon name="menu" /></span>}
+      {member.canMove && reorder.handle(member.index, to => state.move(member, to), t('catalog:moveItem'))}
     </ListItemTools>;
   }
   const title = route.itemIds ? t('catalog:addToPlaylist') : list?.title ?? route.title ?? t('catalog:playlistTitle');
   const subtitle = [account.slot.serverName, account.slot.username].filter(Boolean).join(' · ');
   return <Modal title={title} navigation={{ icon: 'back', subtitle, ref: header, disabled: state.saving }}
     className={route.id ? 'media-list media-list-detail' : 'media-list'} onCancel={state.back}
-    dismissOnBackdrop={!state.saving && (saved || !state.name.trim())}>
+    dismissOnBackdrop={!state.saving && (!!saved || !state.name.trim())}>
     <div ref={root}>
       {state.feed && state.photo && <PhotoLightbox feed={state.feed} first={state.photo} close={(key, index) => {
         state.closePhoto(key); restoreThumbnail(root.current, key, index);
       }} />}
-      {saved ? <EmptyState icon="check" title={t('catalog:playlistSaved')} hint={route.title} /> : <>
+      {saved ? <EmptyState icon="check" title={t('catalog:playlistSaved')} hint={saved.title || route.title}>
+        <button className="primary" type="button" autoFocus onClick={state.back}>{t('common:done')}</button>
+      </EmptyState> : <>
         {route.itemIds && <>
           <p className="playlist-selection" dir="auto">{route.title}</p>
           <ListCreationForm label={t('catalog:playlistName')} action={t('catalog:playlistAddNew')}
@@ -91,9 +82,9 @@ export function LibraryPlaylists(props: ListProps) {
           {list.total != null && list.total > 0 && <p>{catalogCount(list.entries.length, t, list.total)}</p>}
           <ol>{list.entries.map((member, position) => {
             const { card, index } = member, image = card.thumbUrl ?? card.posterUrl;
-            return <li key={JSON.stringify([index, member.entryId, card.id])} data-member={index} data-target={target === index || undefined}>
+            return <li key={JSON.stringify([index, member.entryId, card.id])} data-member={index} {...reorder.row(index)}>
               <button className="member" data-slide={card.kind === 'photo' ? index : undefined} disabled={disabled || card.missing} onClick={() => state.activate(member)}>
-                <span>{index + 1}</span>
+                <span className="list-number">{index + 1}</span>
                 {image && <span className="playlist-thumb"><MediaImage variant="micro" lazy src={image} fallback={<Icon name={cardIcon[card.kind]} size={16} />} /></span>}
                 <span><bdi>{card.title}</bdi>
                   <small>{[card.seriesName, card.year, card.duration > 0 && formatPlaybackTime(card.duration),
@@ -108,7 +99,7 @@ export function LibraryPlaylists(props: ListProps) {
         </>}
         {(loading || state.saving) && <p role="status">{t('library:loading')}</p>}
         {problem && <p role="alert">{problem}</p>}
-        {error && <p role="alert">{t(error)} <button className="secondary" disabled={disabled} onClick={state.retry}>{t('catalog:refresh')}</button></p>}
+        {error && <p role="alert">{t(error)} <button ref={retry} className="secondary" disabled={disabled} onClick={state.retry}>{t('catalog:refresh')}</button></p>}
         {state.next != null && <button className="secondary" disabled={disabled} onClick={state.more}>{t('home:more')}</button>}
       </>}
     </div>

@@ -9,18 +9,7 @@
 }
 .source-order li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; margin-inline: 8px; }
 .source-order small { display: block; color: var(--mm-ink-secondary); margin-top: 2px; }
-.source-order [data-reorder-handle] {
-  display: grid; place-items: center; align-self: stretch; width: 40px; margin-inline-start: -8px;
-  color: var(--mm-ink-secondary); cursor: grab; touch-action: none; user-select: none;
-}
-.source-order [data-reorder-handle]:hover { color: var(--mm-ink); }
-.source-order [data-dragging] { background: var(--mm-surface-3); }
-.source-order [data-dragging] [data-reorder-handle] { cursor: grabbing; }
-.source-order [data-drop]::after {
-  content: ''; position: absolute; inset-inline: 0; height: 2px; border-radius: 2px; background: var(--mm-ink);
-}
-.source-order [data-drop=before]::after { top: -1px; }
-.source-order [data-drop=after]::after { bottom: -1px; }
+.source-order [data-reorder-handle] { align-self: stretch; margin-inline-start: -8px; }
 .source-order .mm-icon-button[aria-disabled=true] { opacity: .35; cursor: default; background: transparent; }
 .source-order footer { display: flex; flex: none; justify-content: flex-end; border-top: 1px solid var(--mm-hairline); padding-top: 16px; }
 @media (max-width: 440px) {

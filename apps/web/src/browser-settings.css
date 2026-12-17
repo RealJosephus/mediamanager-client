@@ -149,9 +149,7 @@
 .website-languages ol li, .website-languages li div, .language-chooser > div, .workspace .language-chooser li button { display: flex; align-items: center; }
 .website-languages ol li { min-height: 58px; padding: 6px 10px 6px 16px; padding-inline: 16px 10px; }
 .website-languages ol li + li { border-block-start: 1px solid var(--mm-hairline); }
-.website-languages li[data-moving] { opacity: .6; }
-.website-languages li[data-target] { background: var(--mm-surface-3); }
-.language-grip { display: grid; place-items: center; width: 32px; height: 44px; margin-inline-start: -10px; color: var(--mm-ink-secondary); touch-action: none; cursor: grab; }
+.website-languages [data-reorder-handle] { margin-inline-start: -12px; }
 .website-language-name { flex: 1; min-width: 0; line-height: 1.4; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
 .website-language-name bdi + bdi { color: var(--mm-ink-secondary); font-size: 13px; font-weight: 400; white-space: nowrap; }
 .workspace .website-languages button:not(.setting-switch, .language-add) { background: transparent; padding: 0; width: 36px; height: 36px; display: flex; justify-content: center; align-items: center; }

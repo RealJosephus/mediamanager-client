@@ -32,7 +32,7 @@ export function catalogControls(tab?: SourceLibraryTab) {
 
 export function catalogCount(count: number, t: typeof message, total?: number) {
   const shown = count === 1 ? t('catalog:showingOne') : t('catalog:shown', { count });
-  return total != null && total >= count ? shown + ' / ' + total : shown;
+  return total != null && total > count ? shown + ' / ' + total : shown;
 }
 
 export function catalogEmpty(tab?: SourceLibraryTab, filtered = false) {

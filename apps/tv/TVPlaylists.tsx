@@ -44,7 +44,9 @@ export function TVPlaylists(props: ListProps) {
               <Text className="text-secondary text-lg">{[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}</Text>
             </View>
           </View>
-          {saved ? <Text accessibilityLiveRegion="polite" className="text-ink text-xl">{t('catalog:playlistSaved')}</Text> :
+          {saved ? <Text accessibilityLiveRegion="polite" className="text-ink text-xl">
+            {t('catalog:playlistSaved')}{saved.title && '\n' + saved.title}
+          </Text> :
             list ? <FlashList key={list.id} data={list.entries} keyExtractor={row => String(row.index)}
               initialScrollIndex={selected < 0 ? undefined : selected}
               ListHeaderComponent={<View className="gap-3">

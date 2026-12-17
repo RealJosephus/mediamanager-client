@@ -196,10 +196,6 @@
 .music-player .mm-mini-player-btn:hover:enabled { background: var(--mm-surface-3); color: var(--mm-ink); }
 .music-player .mm-mini-player-btn--play { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
 .music-player .mm-mini-player-btn--play:hover:enabled { background: var(--mm-btn-primary-hover); color: var(--mm-btn-primary-fg); }
-.music-actions .anchored-popover-item { justify-content: flex-start; }
-@media (min-width: 640px) {
-  .music-actions [data-narrow=true] { display: none; }
-}
 @media (max-width: 639px) {
   .music-player .mm-mini-player-prev { display: none; }
   .music-player.compact .mm-mini-player-controls { gap: var(--mm-space-sm); }
