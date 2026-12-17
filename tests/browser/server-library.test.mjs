@@ -3462,13 +3462,14 @@ test('a merged music card opens the selected release and rebinds its tracks when
   assert.deepEqual(await cards.locator('.server-mark:visible').allTextContents(), ['1', '2']);
   assert.ok(await cards.locator('.server-badge').evaluate(stack => {
     const [first, second] = [...stack.children].map(item => item.getBoundingClientRect());
-    const probe = stack.firstElementChild.cloneNode(true);
+    const mark = stack.firstElementChild;
+    const probe = mark.cloneNode(true);
     probe.lastElementChild.textContent = '12';
     stack.append(probe);
-    const rect = probe.getBoundingClientRect();
+    // Hover scales the artwork. Measure layout before the transform rounds each row at a different y.
+    const sameSize = mark.offsetWidth === probe.offsetWidth && mark.offsetHeight === probe.offsetHeight;
     probe.remove();
-    return first.top > second.bottom && first.left === second.left && first.width === rect.width &&
-      first.height === rect.height && getComputedStyle(stack.firstElementChild).borderWidth === '0px';
+    return first.top > second.bottom && first.left === second.left && sameSize && getComputedStyle(mark).borderWidth === '0px';
   }));
   await button('More actions for Overture Archive').click();
   await button('Playback source ' + label('Archive')).click();
