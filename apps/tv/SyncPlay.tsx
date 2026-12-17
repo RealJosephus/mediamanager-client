@@ -60,7 +60,7 @@ export function SyncPlay({ hub, slot, seed, insets, close, api, room, visible, o
           <Action disabled={view.blocked} label={t('library:groupWaitForMe')} checked={!state.ignoreWait} toggle press={() => view.send({ type: 'ignoreWait', enabled: !state.ignoreWait })} />
         </View>
         {view.visibleEntries.map((entry, index) => <View key={entry.queueId} className="flex-row flex-wrap gap-2">
-          <Action disabled={view.blocked} label={view.title(entry) ?? t('library:groupQueueItem', { number: index + 1 })} checked={entry.queueId === state.currentId}
+          <Action disabled={view.blocked} label={view.queueItem(entry, index, t).label} checked={entry.queueId === state.currentId}
             press={() => view.send({ type: 'select', queueId: entry.queueId })} />
           {index > 0 && <Action disabled={view.blocked} label={t('library:moveUp')} press={() => view.send({ type: 'move', queueId: entry.queueId, index: index - 1 })} />}
           {index < state.entries.length - 1 && <Action disabled={view.blocked} label={t('library:moveDown')} press={() => view.send({ type: 'move', queueId: entry.queueId, index: index + 1 })} />}

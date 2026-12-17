@@ -12,13 +12,13 @@ import { Confirmation, Modal } from './modal';
 import { ListCreationForm } from './media-list';
 import { EmptyState } from './empty-state';
 import { CatalogEmptyState } from './catalog-card';
-import { ListItemTools, useListReorder } from './list-reorder';
+import { ListItemTools, scrollMediaList, useListReorder } from './list-reorder';
 
 export function LibraryPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
   const state = useMediaList(props);
   const { list, directory, removing, disabled, saved, error, loading } = state;
-  const reorder = useListReorder(disabled, scrollWhileDragging);
+  const reorder = useListReorder(disabled, scrollMediaList);
   const header = useRef<HTMLElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null), restored = useRef<HTMLButtonElement>(null);
@@ -34,14 +34,6 @@ export function LibraryPlaylists(props: ListProps) {
       element.focus(); restored.current = element;
     }
   }, [state.focus, list, loading, state.saving, error]);
-  function scrollWhileDragging(y: number) {
-    const panel = root.current?.closest('dialog');
-    if (!panel) return;
-    const rect = panel.getBoundingClientRect();
-    const top = header.current?.getBoundingClientRect().bottom ?? rect.top;
-    if (y < top + 24) panel.scrollBy(0, -24);
-    else if (y > rect.bottom - 72) panel.scrollBy(0, 24);
-  }
   function controls(member: SourceListMember, position: number) {
     if (!member.canMove && !member.canRemove) return null;
     const before = list?.entries[position - 1], after = list?.entries[position + 1];

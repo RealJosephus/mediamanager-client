@@ -40,7 +40,6 @@
 .room-queue ul .member > span { flex: 1; }
 .room-drawer .room-queue input[type=search] { scroll-margin-block-end: 60px; }
 .room-drawer .room-queue > button { overflow-wrap: anywhere; white-space: normal; }
-.room-drawer .room-occurrence[aria-current] { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
 .room-drawer .room-minimize { display: none; }
 .room-drawer .native-library-playback .room-minimize { display: inline-grid; margin-inline-start: auto; }
 .room-drawer[open]:has(.native-library-playback), .room-drawer[open]:has(.native-library-playback)::backdrop { background: transparent; }

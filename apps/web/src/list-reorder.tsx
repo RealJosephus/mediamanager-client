@@ -3,8 +3,17 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { IconButton } from './library-heading';
 import { MoreActions, type MenuAction } from './selection-controls';
 
+export function scrollMediaList(y: number, handle: HTMLElement) {
+  const panel = handle.closest('dialog');
+  if (!panel) return;
+  const rect = panel.getBoundingClientRect();
+  const top = panel.querySelector('.library-page-head')?.getBoundingClientRect().bottom ?? rect.top;
+  if (y < top + 24) panel.scrollBy(0, -24);
+  else if (y > rect.bottom - 72) panel.scrollBy(0, 24);
+}
+
 /** The sheet must leave gestures on this handle to the list. Keyboard moves use the row's buttons. */
-export function useListReorder(disabled: boolean, scroll?: (y: number) => void) {
+export function useListReorder(disabled: boolean, scroll?: typeof scrollMediaList) {
   const [drag, setDrag] = useState<{ pointer: number; from: number; to: number }>();
   const restore = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
@@ -48,8 +57,8 @@ export function useListReorder(disabled: boolean, scroll?: (y: number) => void) 
       }}
       onPointerMove={event => {
         if (drag?.pointer !== event.pointerId || drag.from !== index) return;
-        scroll?.(event.clientY);
         const handle = event.currentTarget;
+        scroll?.(event.clientY, handle);
         const target = handle.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-reorder-row]');
         const to = target && target.parentElement === handle.closest('ol') ? Number(target.dataset.reorderRow) : index;
         if (drag.to !== to) setDrag({ ...drag, to });

@@ -16,9 +16,11 @@
 .media-list .member small { font-size: 13px; font-variant-numeric: tabular-nums; }
 .media-list .member small:empty { display: none; }
 .media-list .member bdi { display: block; text-wrap: balance; }
-.media-list .member:is(:active, :focus-visible, [data-gamepad] :focus):enabled { background: var(--mm-surface-3); }
+.media-list .member[aria-current=true] { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
+.media-list .member[aria-current=true] .list-number { color: inherit; }
+.media-list .member:not([aria-current=true]):is(:active, :focus-visible, [data-gamepad] :focus):enabled { background: var(--mm-surface-3); }
 @media (hover: hover) {
-  .media-list .member:hover:enabled { background: var(--mm-surface-3); }
+  .media-list .member:not([aria-current=true]):hover:enabled { background: var(--mm-surface-3); }
 }
 .media-list ol > li + li { border-block-start: 1px solid var(--mm-hairline); }
 .playlist-thumb {

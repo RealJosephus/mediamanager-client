@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
+import type { message } from '@mediamanager/i18n';
 import type { SourceCardPage, SourceMediaCard, SourceCatalogEntry, SourceSyncGroup, SyncAction, SyncQueueEntry } from '@mediamanager/plugin-sdk';
 import type { LibraryMovie } from './library.ts';
 import type { SyncPlayRoom } from './sync-play.ts';
@@ -167,13 +168,17 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
     send(state.entries.length ? { type: 'append', itemIds: [item.id] }
       : { type: 'setQueue', itemIds: [item.id], position: 0, index: 0 });
   }
-  function title(entry: SyncQueueEntry) { return names.current.get(entry.itemId) ?? (seed?.id === entry.itemId ? seed.title : undefined); }
+  function queueItem(entry: SyncQueueEntry, index: number, t: typeof message) {
+    const title = names.current.get(entry.itemId) ?? (seed?.id === entry.itemId ? seed.title : undefined);
+    const position = t('library:groupQueueItem', { number: index + 1 });
+    return { title, label: title ? position + ' · ' + title : position };
+  }
   const movie = playback && detail?.revision === playback.revision ? detail.movie : undefined;
   function selectResult(item: SourceMediaCard) {
     if (item.kind === 'series') void search(0, item);
     else if (item.playable && !item.missing) add(item);
   }
-  return { state, groups, canCreate, name, setName, term, setTerm, results, search, add, title, send, movie,
+  return { state, groups, canCreate, name, setName, term, setTerm, results, search, add, queueItem, send, movie,
     blocked: !state.connected || state.pending || !!state.awaiting, show, listing, searching, backToResults, selectResult,
     nextResults: () => { if (!searching && results?.next != null) void search(results.next, show); },
     visibleEntries, moreQueue: visibleEntries.length < state.entries.length, showMoreQueue: () => setQueueLimit(value => value + queuePageSize),

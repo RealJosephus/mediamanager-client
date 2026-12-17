@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
+import type { SyncAction } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
 import { cardIcon } from '@mediamanager/app-state/home';
 import type { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
@@ -9,7 +10,7 @@ import { fitDialog, useModal } from './modal';
 import { EmptyState } from './empty-state';
 import { Icon } from './icon';
 import { ListCreationForm } from './media-list';
-import { ListItemTools } from './list-reorder';
+import { ListItemTools, scrollMediaList, useListReorder } from './list-reorder';
 import { IconButton, LibraryHeading } from './library-heading';
 import './library-sync-play.css';
 import { SettingSwitch } from './selection-controls';
@@ -71,6 +72,7 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
   const t = useMessages(), { state } = view;
   const field = useRef<HTMLInputElement>(null), results = useRef<HTMLUListElement>(null);
   const focusResult = useSearchResultFocus(field, results, view.searching);
+  const reorder = useListReorder(view.blocked, scrollMediaList);
   const returnIndex = useRef<number>(undefined), back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (returnIndex.current === undefined) return;
@@ -80,6 +82,10 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
       returnIndex.current = undefined;
     }
   }, [view.show]);
+  function send(action: SyncAction, index?: number) {
+    reorder.rememberFocus(index, action.type === 'remove' ? () => field.current : undefined);
+    view.send(action);
+  }
   if (!state.group) return null;
   return <>
       <div className="room-roster">
@@ -93,22 +99,29 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
       <fieldset disabled={view.blocked} className="room-queue media-list" aria-label={t('player:queue')}>
       <div className="library-nav">
         <h3>{t('player:queue')}</h3>
-        <button className="secondary" onClick={view.cycleRepeat}>{t(view.repeatLabel)}</button>
+        <button className="secondary" onClick={() => { reorder.rememberFocus(); view.cycleRepeat(); }}>{t(view.repeatLabel)}</button>
       </div>
       <div className="library-detail-actions">
-        <SettingSwitch label={t('library:groupShuffle')} checked={state.shuffled} onChange={enabled => view.send({ type: 'shuffle', enabled })} />
-        <SettingSwitch label={t('library:groupWaitForMe')} checked={!state.ignoreWait} onChange={wait => view.send({ type: 'ignoreWait', enabled: !wait })} />
+        <SettingSwitch label={t('library:groupShuffle')} checked={state.shuffled}
+          onChange={enabled => send({ type: 'shuffle', enabled })} />
+        <SettingSwitch label={t('library:groupWaitForMe')} checked={!state.ignoreWait}
+          onChange={wait => send({ type: 'ignoreWait', enabled: !wait })} />
       </div>
       {!!view.visibleEntries.length && <ol className="list-rows">{view.visibleEntries.map((entry, index) => {
-        const title = view.title(entry) ?? t('library:groupQueueItem', { number: index + 1 });
-        const move = (to: number) => view.send({ type: 'move', queueId: entry.queueId, index: to });
-        return <li key={entry.queueId}>
+        const { title, label } = view.queueItem(entry, index, t);
+        const move = (to: number) => send({ type: 'move', queueId: entry.queueId, index: to }, index);
+        return <li key={entry.queueId} {...reorder.row(index)}>
           <button className="member room-occurrence" aria-current={state.currentId === entry.queueId || undefined}
-            onClick={() => view.send({ type: 'select', queueId: entry.queueId })}><bdi>{title}</bdi></button>
-          <ListItemTools title={title} move={{
+            aria-label={label} onClick={() => send({ type: 'select', queueId: entry.queueId }, index)}>
+            {title && <span className="list-number">{index + 1}</span>}
+            <bdi>{title || label}</bdi>
+          </button>
+          <ListItemTools title={label} move={{
             up: index ? () => move(index - 1) : undefined,
             down: index < state.entries.length - 1 ? () => move(index + 1) : undefined,
-          }} remove={{ label: t('library:groupRemove'), run: () => view.send({ type: 'remove', queueId: entry.queueId }) }} />
+          }} remove={{ label: t('library:groupRemove'), run: () => send({ type: 'remove', queueId: entry.queueId }, index) }}>
+            {reorder.handle(index, move, t('catalog:moveItem'))}
+          </ListItemTools>
         </li>;
       })}</ol>}
       {view.moreQueue && <button className="secondary" onClick={view.showMoreQueue}>{t('library:groupMoreQueue')}</button>}
