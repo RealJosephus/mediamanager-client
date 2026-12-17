@@ -181,7 +181,8 @@ export function createMusicQueue(storage: QueueStorage) {
     const next = stepMusicQueue(state, key, direction);
     if (next !== state) {
       const track = next.entries.find(item => item.key === next.current)?.track;
-      change(next, true, track?.isAudiobook ? track.position : 0, completed);
+      // Seeking a paused decoder to its end also emits an ended event.
+      change(next, !completed || !paused, track?.isAudiobook ? track.position : 0, completed);
     }
   }
   return {

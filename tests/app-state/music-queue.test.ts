@@ -222,6 +222,21 @@ test('removing a paused song cues its successor without starting playback or rew
   assert.equal(queue.snapshot().attached, true);
 });
 
+test('a paused seek to the end cues the next occurrence without starting it', async () => {
+  const queue = createMusicQueue({ async loadMusicQueue() { return { entries: [], position: 0 }; }, async saveMusicQueue() {} });
+  await queue.restore();
+  queue.enqueue('listener', [track, track, track], 0);
+  queue.observe(1, 90, true, false);
+  queue.ended(1);
+  assert.equal(queue.snapshot().current, 2);
+  assert.equal(queue.snapshot().attached, false);
+  queue.select(2);
+  queue.observe(2, 119, false, false);
+  queue.ended(2);
+  assert.equal(queue.snapshot().current, 3);
+  assert.equal(queue.snapshot().attached, true);
+});
+
 test('timecoded lines follow the actual clock in either direction and plain text never acquires a seek target', () => {
   const at = lyricTimeline([{ text: 'Intro' }, { text: 'Second', start: 4.5 }, { text: 'First', start: 0, end: 3 }]);
   assert.deepEqual([-1, 0, 3, 4.5, 5, 1].map(at), [-1, 2, -1, 1, 1, 2]);
