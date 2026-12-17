@@ -95,11 +95,8 @@ export function WindowCaption() {
     const name = action === 'maximize' && caption.maximized ? 'restore' : action;
     const label = t(name === 'restore' ? 'common:restoreWindow' : name === 'maximize' ? 'common:maximize' :
       name === 'minimize' ? 'common:minimize' : 'common:close');
-    const snap = windows && action === 'maximize';
     return <button type="button" className={'caption-' + action} aria-label={label} title={label}
       ref={action === 'maximize' ? maximize : undefined}
-      onPointerEnter={snap ? () => command('hover') : undefined}
-      onPointerLeave={snap ? () => command('leave') : undefined}
       onClick={() => command(action)}>
       <Icon name={name === 'minimize' ? 'minus' : name} size={18} />
     </button>;

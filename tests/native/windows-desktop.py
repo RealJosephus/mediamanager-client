@@ -22,6 +22,12 @@ rect = api(user, "GetClientRect", w.BOOL, w.HWND, ctypes.POINTER(w.RECT))
 to_screen = api(user, "ClientToScreen", w.BOOL, w.HWND, ctypes.POINTER(w.POINT))
 position = api(user, "SetWindowPos", w.BOOL, w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT)
 activate = api(user, "SetForegroundWindow", w.BOOL, w.HWND)
+at_point = api(user, "WindowFromPoint", w.HWND, w.POINT)
+ancestor = api(user, "GetAncestor", w.HWND, w.HWND, w.UINT)
+send = api(user, "SendMessageW", w.LPARAM, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+zoomed = api(user, "IsZoomed", w.BOOL, w.HWND)
+visible = api(user, "IsWindowVisible", w.BOOL, w.HWND)
+dpi = api(user, "GetDpiForWindow", w.UINT, w.HWND)
 cursor = api(user, "SetCursorPos", w.BOOL, ctypes.c_int, ctypes.c_int)
 mouse = api(user, "mouse_event", None, w.DWORD, w.DWORD, w.DWORD, w.DWORD, ctypes.c_size_t)
 key = api(user, "keybd_event", None, w.BYTE, w.BYTE, w.DWORD, ctypes.c_size_t)
@@ -49,6 +55,21 @@ def geometry():
     if not (rect(window, ctypes.byref(area)) and to_screen(window, ctypes.byref(origin))):
         raise ctypes.WinError(ctypes.get_last_error())
     return origin.x, origin.y, area.right, area.bottom
+
+
+def maximize_target():
+    x, y, width, height = geometry()
+    scale = dpi(window) / 96
+    button_width = 34 if width < 640 * scale else 44
+    right, top = round(1.5 * button_width * scale), round(24 * scale)
+    point = w.POINT(x + width - right, y + top)
+    target = at_point(point)
+    if not target or ancestor(target, 2) != window:  # GA_ROOT
+        return None
+    packed = (point.y & 0xFFFF) << 16 | (point.x & 0xFFFF)
+    if send(target, 0x0084, 0, packed) == 9:  # WM_NCHITTEST -> HTMAXBUTTON
+        return target, right, height - top
+    return None
 
 
 def pixel():
@@ -88,14 +109,21 @@ try:
     wait("Pause via WebView2", lambda: find(None, fixture.name + " (Paused) | MediaManager") == window)
     assert position(window, None, 45, 50, 660, 425, 0x0004)
     resized = wait("Resized video", lambda: geometry()[2:] if 600 <= geometry()[2] <= 660 and color() else None)
+    for maximize in (True, False):
+        target, right, offset = wait("Native maximize hit test", maximize_target)
+        click(right=right, offset=offset)
+        wait("Maximize or restore", lambda: bool(zoomed(window)) == maximize)
+    wait("Restored video after maximize", lambda: geometry()[2:] == resized and color())
     click(fraction=0.68, offset=80)
     magenta = wait("Paused frame after seeking", lambda: color(True))
     click(right=36)
     wait("Fullscreen video", lambda: geometry()[2] == user.GetSystemMetrics(0) and color(True))
+    wait("Hide the snap target in fullscreen", lambda: not visible(target))
     key(0x1B, 0, 0, 0)
     key(0x1B, 0, 2, 0)
     wait("Restored window", lambda: geometry()[2:] == resized)
-    click(left=34, offset=geometry()[3] - 34)
+    wait("Restore the maximize hit test", maximize_target)
+    click(left=34, offset=geometry()[3] - 24)
     wait("Stopped playback", lambda: find(None, "MediaManager") == window)
     print(json.dumps({"green": green, "afterSeek": magenta, "resized": resized, "fullscreen": True, "stopped": True}))
 finally:

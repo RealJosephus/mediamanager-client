@@ -20,7 +20,7 @@ html[data-window-caption]::-webkit-scrollbar-track:vertical { margin-top: var(--
   border: none; border-radius: 0; color: var(--mm-ink-secondary); background: transparent; outline-offset: -3px;
 }
 .window-caption button svg { pointer-events: none; }
-html:not([data-window-caption=macos]) .window-caption button:hover:enabled { color: var(--mm-ink); background: var(--mm-surface-3); }
+html:not([data-window-caption=macos]) .window-caption button:is(:hover, [data-native-hover]):enabled { color: var(--mm-ink); background: var(--mm-surface-3); }
 html:not([data-window-caption=macos]) .window-caption .caption-close:hover:enabled { color: white; background: #c42b1c; }
 .window-caption button:active:enabled { opacity: .76; }
 html[data-window-caption=macos] {

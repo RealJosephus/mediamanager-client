@@ -100,18 +100,23 @@ fn place(front: HWND, back: HWND, placement: Option<Placement>) {
     }
 }
 
-// The shell owns one top-level HWND per UI thread. WebView2 paints the
-// controls, but the window manager must hit-test the real maximize target.
-thread_local! {
-    static MAXIMIZE: std::cell::Cell<Option<[i32; 4]>> = const { std::cell::Cell::new(None) };
+// WebView2 owns the client area. Windows asks the HWND under the pointer
+// for HTMAXBUTTON, so the real button needs its own non-painting hit area.
+const MAXIMIZE_ID: i32 = 0x4d4d;
+
+struct MaximizeTarget {
+    window: WebviewWindow,
+    hovered: std::cell::Cell<bool>,
 }
 
-fn maximize_hit(hwnd: HWND, mut p: POINT) -> bool {
-    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
-    (unsafe { ScreenToClient(hwnd, &mut p) != 0 })
-        && MAXIMIZE.get().is_some_and(|[x, y, right, bottom]| {
-            (x..right).contains(&p.x) && (y..bottom).contains(&p.y)
-        })
+impl MaximizeTarget {
+    fn hover(&self, hovered: bool) {
+        if self.hovered.replace(hovered) != hovered {
+            let _ = self.window.eval(format!(
+                "document.querySelector('.caption-maximize')?.toggleAttribute('data-native-hover',{hovered})"
+            ));
+        }
+    }
 }
 
 unsafe extern "system" fn caption_proc(
@@ -120,48 +125,122 @@ unsafe extern "system" fn caption_proc(
     wp: usize,
     lp: isize,
     id: usize,
-    _: usize,
+    data: usize,
 ) -> isize {
-    if message == WM_NCHITTEST
-        && maximize_hit(
-            hwnd,
-            POINT {
-                x: lp as i16 as i32,
-                y: (lp >> 16) as i16 as i32,
-            },
-        )
-    {
-        return HTMAXBUTTON as isize;
-    }
-    if message == WM_NCDESTROY {
-        unsafe {
-            RemoveWindowSubclass(hwnd, Some(caption_proc), id);
-        }
-    }
-    unsafe { DefSubclassProc(hwnd, message, wp, lp) }
-}
-
-pub(super) fn caption(
-    window: &WebviewWindow,
-    action: &str,
-    bounds: Option<[i32; 4]>,
-) -> tauri::Result<()> {
-    let hwnd = window.hwnd()?.0 as HWND;
+    use windows_sys::Win32::Graphics::Gdi::ValidateRect;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetCapture, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
+        TrackMouseEvent,
+    };
+    // The child owns the subclass data until WM_NCDESTROY.
     unsafe {
-        match action {
-            "layout" => MAXIMIZE.set(bounds),
-            // Over the child WebView the pointer is delivered to HTML. Let
-            // USER32 also see the non-client hover without emulating a click.
-            "hover" => {
-                let mut p = POINT::default();
-                if GetCursorPos(&mut p) != 0 && maximize_hit(hwnd, p) {
-                    let pos = ((p.y as u16 as isize) << 16) | p.x as u16 as isize;
-                    SendMessageW(hwnd, WM_NCMOUSEMOVE, HTMAXBUTTON as usize, pos);
+        let target = &*(data as *const MaximizeTarget);
+        match message {
+            WM_NCHITTEST => return HTMAXBUTTON as isize,
+            WM_ERASEBKGND => return 1,
+            WM_PAINT => {
+                ValidateRect(hwnd, null());
+                return 0;
+            }
+            WM_NCMOUSEMOVE if !target.hovered.get() => {
+                let mut tracking = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_NONCLIENT | TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                if TrackMouseEvent(&mut tracking) != 0 {
+                    target.hover(true);
                 }
             }
-            _ => {
-                SendMessageW(hwnd, WM_NCMOUSELEAVE, 0, 0);
+            WM_NCMOUSELEAVE => target.hover(false),
+            WM_SHOWWINDOW if wp == 0 => {
+                target.hover(false);
+                if GetCapture() == hwnd {
+                    ReleaseCapture();
+                }
             }
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+                SetCapture(hwnd);
+                return 0;
+            }
+            WM_LBUTTONUP | WM_NCLBUTTONUP if GetCapture() == hwnd => {
+                ReleaseCapture();
+                let mut point = POINT::default();
+                if GetCursorPos(&mut point) != 0 && WindowFromPoint(point) == hwnd {
+                    let owner = GetParent(hwnd);
+                    let command = if IsZoomed(owner) != 0 {
+                        SC_RESTORE
+                    } else {
+                        SC_MAXIMIZE
+                    };
+                    PostMessageW(owner, WM_SYSCOMMAND, command as usize, 0);
+                }
+                return 0;
+            }
+            WM_NCDESTROY => {
+                RemoveWindowSubclass(hwnd, Some(caption_proc), id);
+                drop(Box::from_raw(data as *mut MaximizeTarget));
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, message, wp, lp)
+    }
+}
+
+pub(super) fn caption(window: &WebviewWindow, bounds: Option<[i32; 4]>) -> tauri::Result<()> {
+    let owner = window.hwnd()?.0 as HWND;
+    unsafe {
+        let mut button = GetDlgItem(owner, MAXIMIZE_ID);
+        let Some([left, top, right, bottom]) =
+            bounds.filter(|&[x, y, right, bottom]| x >= 0 && y >= 0 && right > x && bottom > y)
+        else {
+            if !button.is_null() {
+                ShowWindow(button, SW_HIDE);
+            }
+            return Ok(());
+        };
+        if button.is_null() {
+            button = CreateWindowExW(
+                0,
+                w!("STATIC"),
+                null(),
+                WS_CHILD | WS_CLIPSIBLINGS | windows_sys::Win32::System::SystemServices::SS_NOTIFY,
+                0,
+                0,
+                0,
+                0,
+                owner,
+                MAXIMIZE_ID as HMENU,
+                GetModuleHandleW(null()),
+                null(),
+            );
+            if button.is_null() {
+                return Err(io::Error::last_os_error().into());
+            }
+            let target = Box::new(MaximizeTarget {
+                window: window.clone(),
+                hovered: std::cell::Cell::new(false),
+            });
+            let data = Box::into_raw(target);
+            if SetWindowSubclass(button, Some(caption_proc), 1, data as usize) == 0 {
+                let error = io::Error::last_os_error();
+                drop(Box::from_raw(data));
+                DestroyWindow(button);
+                return Err(error.into());
+            }
+        }
+        if SetWindowPos(
+            button,
+            HWND_TOP,
+            left,
+            top,
+            right - left,
+            bottom - top,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error().into());
         }
     }
     Ok(())
@@ -169,9 +248,6 @@ pub(super) fn caption(
 
 pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::error::Error>> {
     let front = window.hwnd()?.0 as isize;
-    unsafe {
-        SetWindowSubclass(front as HWND, Some(caption_proc), 1, 0);
-    }
     let back = unsafe {
         CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,

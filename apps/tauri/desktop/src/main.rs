@@ -498,7 +498,7 @@ fn window_caption(
         "drag" => window.start_dragging(),
         "close" => window.close(),
         #[cfg(windows)]
-        "layout" | "hover" | "leave" => platform::caption(&window, &action, bounds),
+        "layout" => platform::caption(&window, bounds),
         _ => return Err("Unknown window action".into()),
     }
     .map_err(|e| e.to_string())?;
