@@ -87,6 +87,10 @@ function actionKeys(layout: OsdLayout) {
   return { top, bottom };
 }
 
+const osdKeys = {
+  wide: actionKeys('wide'), medium: actionKeys('medium'), phone: actionKeys('phone'), opening: actionKeys('opening'),
+};
+
 function buttons(keys: (keyof OsdActions)[], actions: OsdActions) {
   return keys.map(key => <Fragment key={key}>{actions[key]}</Fragment>);
 }
@@ -102,37 +106,37 @@ export type OsdHeaderProps = {
 type Shortcuts = { actions: OsdActions; layout: OsdLayout };
 
 export function OsdMenuButtons({ actions, layout }: Shortcuts) {
-  return buttons(actionKeys(layout).bottom, actions);
+  return buttons(osdKeys[layout].bottom, actions);
 }
 
-// A panel host can show the header before the decoder is ready.
-export function OsdHeader({ header, actions, layout }: Shortcuts & { header: OsdHeaderProps }) {
-  const tools = buttons(actionKeys(layout).top, actions);
-  return header.bar(<>{header.navigation}{header.artwork}{header.tools ? header.tools(tools) : tools}</>);
-}
-
-export function PlayerOsd({ header, actions, layout, controls, clock, timeline, row, levels, spacer, rate, menus,
-  lock, pip, theater, fullscreen, ...transport }: TransportProps & Shortcuts & {
-  header: OsdHeaderProps; controls(content: ReactNode): ReactNode;
+type OsdPlayback = TransportProps & {
   clock: ReactNode; timeline: ReactNode;
   row(kind: 'timeline' | 'transport', content: ReactNode): ReactNode;
   levels?: ReactNode; spacer: ReactNode; rate?: ReactNode; menus?(content: ReactNode): ReactNode;
   lock?: ReactNode; pip?: ReactNode; theater?: ReactNode; fullscreen?: ReactNode;
-}) {
+};
+
+export function PlayerOsd(props: Shortcuts & {
+  header: OsdHeaderProps; controls(content: ReactNode): ReactNode;
+} & (OsdPlayback | { state?: never })) {
+  const { header, actions, layout, controls } = props;
+  const tools = buttons(osdKeys[layout].top, actions);
   const shortcuts = <OsdMenuButtons actions={actions} layout={layout} />;
   return <>
-    <OsdHeader header={header} actions={actions} layout={layout} />
+    {header.bar(<>{header.navigation}{header.artwork}{header.tools ? header.tools(tools) : tools}</>)}
     {controls(<>
       {header.identity(<>{header.title}{header.subtitle}</>)}
-      {row('timeline', <>{clock}{timeline}</>)}
-      {row('transport', <>
-        <TransportButtons {...transport} />
-        {levels}
-        {spacer}
-        {rate}
-        {menus ? menus(shortcuts) : shortcuts}
-        {lock}{pip}{theater}{fullscreen}
-      </>)}
+      {props.state && <>
+        {props.row('timeline', <>{props.clock}{props.timeline}</>)}
+        {props.row('transport', <>
+          <TransportButtons {...props} />
+          {props.levels}
+          {props.spacer}
+          {props.rate}
+          {props.menus ? props.menus(shortcuts) : shortcuts}
+          {props.lock}{props.pip}{props.theater}{props.fullscreen}
+        </>)}
+      </>}
     </>)}
   </>;
 }

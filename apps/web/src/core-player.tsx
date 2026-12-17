@@ -78,6 +78,10 @@ export function playerHeader({ ref, label, title, subtitle, navigation, artwork,
   };
 }
 
+export function osdControls(ref?: Ref<HTMLDivElement>) {
+  return (content: ReactNode) => <div className="controls" ref={ref}>{content}</div>;
+}
+
 export interface TransportProps extends TimelineProps {
   header: OsdHeaderProps;
   actions: OsdActions; layout: OsdLayout; menuRef: Ref<HTMLElement>;
@@ -458,7 +462,7 @@ export function CorePlayer(props: CorePlayerProps) {
     </div>}
     <PlayerOsd state={state} t={t} skip={skip} toggle={onToggle} header={props.header}
       {...skipSteps(props.settings)} {...scrubber}
-      controls={content => <div className="controls" ref={toolbar}>{content}</div>}
+      controls={osdControls(toolbar)}
       next={props.onNext} chapter={nextChapter && (() => props.onSeek(nextChapter.start))}
       row={(kind, content) => <div className={kind + '-row'}>{content}</div>}
       levels={<LevelControls controller={props.levels} t={t} />}

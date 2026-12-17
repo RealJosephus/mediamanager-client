@@ -1,5 +1,5 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { OsdHeader, playerPanels, panelOrder as order, type OsdActions, type PlayerPanel as Group } from '@mediamanager/app-state/player-controls';
+import { PlayerOsd, playerPanels, panelOrder as order, type OsdActions, type PlayerPanel as Group } from '@mediamanager/app-state/player-controls';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
@@ -10,7 +10,7 @@ import { HoverTitle } from './hover-title';
 import { MediaImage } from './media-image';
 import { useDevicePreferences } from './device-preferences';
 import { ChoiceMenu } from './selection-controls';
-import { OsdPanelButton, playerHeader, useOsdLayout } from './core-player';
+import { OsdPanelButton, osdControls, playerHeader, useOsdLayout } from './core-player';
 import { Transport, type TransportProps } from './transport';
 import { anchorPanel } from './anchored-panel';
 import './player-panels.css';
@@ -240,7 +240,7 @@ export function PlayerPanels(props: Props) {
   });
   const osd = { header: strip, actions, layout };
   return <StageContext.Provider value={stage}><ClosePanelContext.Provider value={close}>
-    {playback ? <Transport {...playback} {...osd} wake={wake} chapters={chapters} menuRef={setTransport} /> : <OsdHeader {...osd} />}
+    {playback ? <Transport {...playback} {...osd} wake={wake} chapters={chapters} menuRef={setTransport} /> : <PlayerOsd {...osd} controls={osdControls()} />}
     <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={label(active ?? 'settings')}
       data-player-drawer={active ? 'open' : 'closed'} data-menu={active} data-expanded={expanded} inert={!active} aria-hidden={!active}>
       <div className="player-drawer-title" onPointerDown={event => {
