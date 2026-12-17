@@ -96,6 +96,7 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
   }, [room, state.connected, state.pending, state.rejoinId, groupId, visible, refresh]);
 
   useEffect(() => {
+    if (groupId) setName('');
     setResults(undefined); setShow(undefined); setSearching(false); changeTerm('');
     parentResults.current = undefined;
     setQueueLimit(queuePageSize);

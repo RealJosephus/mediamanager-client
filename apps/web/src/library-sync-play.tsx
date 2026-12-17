@@ -1,14 +1,18 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
+import { cardIcon } from '@mediamanager/app-state/home';
 import type { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import { syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
-import { useModal } from './modal';
+import { fitDialog, useModal } from './modal';
+import { EmptyState } from './empty-state';
+import { Icon } from './icon';
+import { ListCreationForm, ListItemTools } from './media-list';
 import { IconButton, LibraryHeading } from './library-heading';
 import './library-sync-play.css';
 import { SettingSwitch } from './selection-controls';
-import { LibrarySearchFields } from './library-search';
+import { LibrarySearchFields, useSearchResultFocus } from './library-search';
 import type { LibraryMovie, openLibrarySource } from './library-source';
 
 type Props = { source: ReturnType<typeof openLibrarySource>; slot: ConnectionSlot; seed?: LibraryMovie;
@@ -18,6 +22,7 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
   const t = useMessages(), release = useRef<(() => Promise<boolean>) | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   useModal(dialog, undefined, visible, 'drawer');
+  useLayoutEffect(() => { if (visible) return fitDialog(dialog.current!); }, [visible]);
   const view = useSyncPlayView(room, api, visible, seed);
   const { state, movie } = view;
   useEffect(() => {
@@ -33,24 +38,26 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
     onCancel={event => { event.preventDefault(); close(); }} onToggle={event => event.stopPropagation()}>
     <section className="server-library">
     <LibraryHeading dialog title={state.group?.name || t('library:syncPlay')} subtitle={[slot.serverName, slot.username].filter(Boolean).join(' · ')}
-      action={{ icon: 'close', run: close }} />
+      action={{ icon: 'close', run: close }}>
+      {!state.group && <IconButton icon="reload" label={t('library:groupRefresh')} onClick={view.refresh}
+        disabled={!state.connected || state.pending || view.listing} />}
+    </LibraryHeading>
     {view.error && <p role="alert">{t(view.error)} {state.error === 'group-in-use' && t('library:groupOriginalTab')}</p>}
     {state.rejoinAvailable && <p role="status">{t('library:groupReconnect')}</p>}
     {!state.connected && <p role="status">{t('library:groupDisconnected')}</p>}
     {(state.pending || view.listing) && <p role="status">{t('library:loading')}</p>}
-    {!state.group ? <fieldset disabled={!state.connected || state.pending}>
-      <legend>{t('library:syncPlay')}</legend>
-      {state.rejoinAvailable && state.rejoinId && <button onClick={() => void room.join(state.rejoinId!)}>{t('library:groupRejoin')}</button>}
-      {view.canCreate && <form className="library-search" onSubmit={event => {
-        event.preventDefault(); if (view.name.trim()) void room.create(view.name.trim());
-      }}><label>{t('library:groupName')}<input value={view.name} maxLength={200} onChange={event => view.setName(event.target.value)} /></label>
-        <button disabled={!view.name.trim()}>{t('library:groupCreate')}</button></form>}
-      <button className="secondary" onClick={view.refresh}>{t('library:groupRefresh')}</button>
-      {state.connected && !view.listing && !view.error && !view.groups.length && <p>{t('library:groupEmpty')}</p>}
-      <ul>{view.groups.map(group => <li key={group.groupId}>
-        <button onClick={() => void room.join(group.groupId)}>{t('library:groupJoin', { name: group.name })}</button>
-        <span dir="auto"> {group.participants.join(', ')}</span>
-      </li>)}</ul>
+    {!state.group ? <fieldset className="media-list room-lobby" aria-label={t('library:syncPlay')} disabled={!state.connected || state.pending}>
+      {state.rejoinAvailable && state.rejoinId && <button className="secondary" onClick={() => void room.join(state.rejoinId!)}>{t('library:groupRejoin')}</button>}
+      {view.canCreate && <ListCreationForm label={t('library:groupName')} action={t('library:groupCreate')}
+        name={view.name} rename={view.setName} maxLength={200} create={() => void room.create(view.name.trim())} />}
+      {state.connected && !view.listing && !view.error && !view.groups.length && <EmptyState icon="people" title={t('library:groupEmpty')} />}
+      {!!view.groups.length && <ul>{view.groups.map(group => <li key={group.groupId}>
+        <button className="member" aria-label={t('library:groupJoin', { name: group.name })} aria-description={group.participants.join(', ')}
+          onClick={() => void room.join(group.groupId)}>
+          <Icon name="people" size={18} />
+          <span><bdi>{t('library:groupJoin', { name: group.name })}</bdi><small dir="auto">{group.participants.join(', ')}</small></span>
+        </button>
+      </li>)}</ul>}
     </fieldset> : state.playback && movie && !occupied
       ? <LibraryMoviePlayer key={state.playback.revision} movie={movie} source={source} release={release}
         disabled={false} playback={playback} group={state.playback} groupControls={controls} onStopped={() => {}} />
@@ -61,43 +68,73 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
 
 function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: ReturnType<typeof useSyncPlayView>; seed?: LibraryMovie; close(): void }) {
   const t = useMessages(), { state } = view;
+  const field = useRef<HTMLInputElement>(null), results = useRef<HTMLUListElement>(null);
+  const focusResult = useSearchResultFocus(field, results, view.searching);
+  const returnIndex = useRef<number>(undefined), back = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (returnIndex.current === undefined) return;
+    if (view.show) back.current?.focus();
+    else {
+      results.current?.querySelectorAll('button')[returnIndex.current]?.focus();
+      returnIndex.current = undefined;
+    }
+  }, [view.show]);
   if (!state.group) return null;
   return <>
       <div className="room-roster">
-        <p role="status">{t(syncStateLabel[state.group.state])}</p>
-        <p>{t('library:groupMembers')} · <span dir="auto">{state.group.participants.join(', ')}</span></p>
+        <div><p role="status">{t(syncStateLabel[state.group.state])}</p>
+          <p>{t('library:groupMembers')} · <bdi>{state.group.participants.join(', ')}</bdi></p></div>
         <button className="secondary" disabled={state.pending} onClick={() => void room.leave()}>{t('library:groupLeave')}</button>
         {state.error && <button className="secondary" disabled={state.pending} onClick={view.refresh}>{t('library:groupRefreshRoom')}</button>}
         <IconButton className="room-minimize" icon="close" label={t('common:close')} onClick={close} />
       </div>
       {state.awaiting && <p role="status">{t('library:groupConfirmation')}</p>}
-      <fieldset disabled={view.blocked} className="room-queue">
-      <legend>{t('player:queue')}</legend>
-      <div className="library-detail-actions">
+      <fieldset disabled={view.blocked} className="room-queue media-list" aria-label={t('player:queue')}>
+      <div className="library-nav">
+        <h3>{t('player:queue')}</h3>
         <button className="secondary" onClick={view.cycleRepeat}>{t(view.repeatLabel)}</button>
+      </div>
+      <div className="library-detail-actions">
         <SettingSwitch label={t('library:groupShuffle')} checked={state.shuffled} onChange={enabled => view.send({ type: 'shuffle', enabled })} />
         <SettingSwitch label={t('library:groupWaitForMe')} checked={!state.ignoreWait} onChange={wait => view.send({ type: 'ignoreWait', enabled: !wait })} />
       </div>
-      <ol>{view.visibleEntries.map((entry, index) => <li key={entry.queueId}>
-        <button className="room-occurrence" aria-current={state.currentId === entry.queueId || undefined} onClick={() => view.send({ type: 'select', queueId: entry.queueId })}>
-          {view.title(entry) ?? t('library:groupQueueItem', { number: index + 1 })}</button>
-        {index > 0 && <button className="secondary" onClick={() => view.send({ type: 'move', queueId: entry.queueId, index: index - 1 })}>{t('library:moveUp')}</button>}
-        {index < state.entries.length - 1 && <button className="secondary" onClick={() => view.send({ type: 'move', queueId: entry.queueId, index: index + 1 })}>{t('library:moveDown')}</button>}
-        <button className="secondary" onClick={() => view.send({ type: 'remove', queueId: entry.queueId })}>{t('library:groupRemove')}</button>
-      </li>)}</ol>
+      {!!view.visibleEntries.length && <ol>{view.visibleEntries.map((entry, index) => {
+        const title = view.title(entry) ?? t('library:groupQueueItem', { number: index + 1 });
+        const move = (to: number) => view.send({ type: 'move', queueId: entry.queueId, index: to });
+        return <li key={entry.queueId}>
+          <button className="member room-occurrence" aria-current={state.currentId === entry.queueId || undefined}
+            onClick={() => view.send({ type: 'select', queueId: entry.queueId })}><bdi>{title}</bdi></button>
+          <ListItemTools title={title} move={{
+            up: index ? () => move(index - 1) : undefined,
+            down: index < state.entries.length - 1 ? () => move(index + 1) : undefined,
+          }} remove={{ label: t('library:groupRemove'), run: () => view.send({ type: 'remove', queueId: entry.queueId }) }} />
+        </li>;
+      })}</ol>}
       {view.moreQueue && <button className="secondary" onClick={view.showMoreQueue}>{t('library:groupMoreQueue')}</button>}
-      {seed && <button onClick={() => view.add(seed)}>{t('library:groupAdd', { name: seed.title })}</button>}
-      <form className="library-search" onSubmit={event => { event.preventDefault(); void view.search(); }}>
-        <LibrarySearchFields label={t('library:groupSearch')} value={view.term} onChange={view.setTerm}
+      {seed && <button className="secondary" onClick={() => view.add(seed)}>{t('library:groupAdd', { name: seed.title })}</button>}
+      <form className="library-search" onSubmit={event => { event.preventDefault(); focusResult(false); void view.search(); }}>
+        <LibrarySearchFields ref={field} label={t('library:groupSearch')} value={view.term} onChange={view.setTerm}
           submitDisabled={view.searching || !view.term.trim()} />
       </form>
-      {view.show && <LibraryHeading dialog title={view.show.title} action={{ label: t('library:groupResults'), run: view.backToResults }} />}
+      {view.show && <LibraryHeading dialog title={view.show.title} action={{ ref: back, label: t('library:groupResults'), run: view.backToResults }} />}
       {view.searching && <p role="status">{t('library:loading')}</p>}
-      {view.results && <ul>{view.results.entries.map(entry => <li key={entry.id}>
-        <button onClick={() => view.selectResult(entry)}>{entry.kind === 'series' ? t('library:groupEpisodes', { name: entry.title })
-          : t('library:groupAdd', { name: [entry.seriesName ?? view.show?.title, entry.title].filter(Boolean).join(' · ') })}</button>
-      </li>)}</ul>}
-      {view.results && !view.results.entries.length && !view.searching && <p role="status">{t('library:groupNoMatches')}</p>}
+      {view.results && <ul ref={results}>{view.results.entries.map((entry, index) => {
+        const series = entry.kind === 'series', parent = entry.seriesName ?? view.show?.title;
+        const label = series ? t('library:groupEpisodes', { name: entry.title })
+          : t('library:groupAdd', { name: [parent, entry.title].filter(Boolean).join(' · ') });
+        return <li key={entry.id}>
+          <button className="member" aria-label={label} title={label} disabled={!series && (!entry.playable || entry.missing)}
+            onClick={() => {
+              if (series) returnIndex.current = index;
+              view.selectResult(entry);
+            }}>
+            <Icon name={cardIcon[entry.kind]} size={18} />
+            <span><bdi>{entry.title}</bdi>{parent && parent !== view.show?.title && <small dir="auto">{parent}</small>}</span>
+            <Icon name={series ? 'chevron-right' : 'plus'} size={18} />
+          </button>
+        </li>;
+      })}</ul>}
+      {view.results && !view.results.entries.length && !view.searching && <EmptyState icon="search" title={t('library:groupNoMatches')} />}
       {view.results?.next != null && <button className="secondary" disabled={view.searching} onClick={view.nextResults}>{t('library:groupMore')}</button>}
       </fieldset>
   </>;

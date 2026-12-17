@@ -1,4 +1,5 @@
 import { libraryCard, librarySettings } from './library-controls.mjs';
+import { checkKeyboardAccess } from './keyboard.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -128,12 +129,14 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await button('Watch together').click();
   const drawer = page.getByRole('dialog', { name: 'Watch together' });
   await drawer.getByText('No groups are available.').waitFor();
+  assert.equal(await drawer.getByText('Watch together', { exact: true }).count(), 1);
   assert.equal(await drawer.getByLabel('Group name').count(), 0);
   canCreate = true;
   await button('Refresh groups').click();
   await drawer.getByLabel('Group name').fill('   ');
   assert.ok(await button('Create group').isDisabled());
   await drawer.getByLabel('Group name').fill('Screening');
+  await checkKeyboardAccess(page, drawer.getByLabel('Group name'));
   await button('Create group').click();
   await drawer.getByRole('button', { name: 'Leave group' }).waitFor();
   await drawer.getByRole('button', { name: 'Close', exact: true }).click();
@@ -155,8 +158,14 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await button(status).click();
   await drawer.getByLabel('Search movies, shows and episodes').fill('film');
   await drawer.getByRole('button', { name: 'Search', exact: true }).click();
-  await drawer.getByRole('button', { name: 'Choose episodes of Film school' }).click();
-  await drawer.getByRole('button', { name: 'Back to search results' }).waitFor();
+  const series = drawer.getByRole('button', { name: 'Choose episodes of Film school' });
+  await series.click();
+  const back = drawer.getByRole('button', { name: 'Back to search results' });
+  await back.waitFor();
+  assert.ok(await back.evaluate(node => node.matches(':focus')));
+  await back.press('Enter');
+  assert.ok(await series.evaluate(node => node.matches(':focus')));
+  await series.press('Enter');
   await drawer.getByRole('button', { name: 'Add Film school · Framing to the group queue' }).click();
   await until(() => count('Queue') === 1);
   assert.deepEqual(requests.find(row => row.route === '/SyncPlay/Queue').body.ItemIds, [episode.Id]);

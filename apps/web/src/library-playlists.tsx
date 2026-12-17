@@ -8,9 +8,8 @@ import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { Icon } from './icon';
 import { MediaImage } from './media-image';
 import { Modal } from './modal';
-import { IconButton } from './library-heading';
+import { ListCreationForm, ListItemTools } from './media-list';
 import { EmptyState } from './empty-state';
-import './library-playlists.css';
 
 export function LibraryPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
@@ -43,8 +42,10 @@ export function LibraryPlaylists(props: ListProps) {
   function controls(member: SourceListMember, position: number) {
     if (!member.canMove && !member.canRemove) return null;
     const before = list?.entries[position - 1], after = list?.entries[position + 1];
-    return <div className="list-tools" role="group" aria-label={member.card.title}>
-      {member.canMove && <>
+    return <ListItemTools title={member.card.title} disabled={disabled} move={member.canMove ? {
+      up: before && (() => state.move(member, before.index)), down: after && (() => state.move(member, after.index)),
+    } : undefined} remove={member.canRemove ? { label: t('catalog:removeItem'), run: () => state.confirm(member) } : undefined}>
+      {member.canMove &&
         <span className="list-grip" title={t('catalog:moveItem')} aria-hidden="true"
           onPointerDown={event => {
             if (disabled || event.button || !event.isPrimary) return;
@@ -56,15 +57,8 @@ export function LibraryPlaylists(props: ListProps) {
             if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
             if (target !== undefined) state.move(member, target);
             drop(undefined);
-          }}><Icon name="menu" /></span>
-        <IconButton icon="up" label={t('catalog:playlistMoveUp')} disabled={disabled || !before}
-          onClick={() => before && state.move(member, before.index)} />
-        <IconButton icon="down" label={t('catalog:playlistMoveDown')} disabled={disabled || !after}
-          onClick={() => after && state.move(member, after.index)} />
-      </>}
-      {member.canRemove && <IconButton icon="trash" label={t('catalog:removeItem')} disabled={disabled}
-        onClick={() => state.confirm(member)} />}
-    </div>;
+          }}><Icon name="menu" /></span>}
+    </ListItemTools>;
   }
   const title = route.itemIds ? t('catalog:addToPlaylist') : list?.title ?? route.title ?? t('catalog:playlistTitle');
   const subtitle = [account.slot.serverName, account.slot.username].filter(Boolean).join(' · ');
@@ -78,15 +72,8 @@ export function LibraryPlaylists(props: ListProps) {
       {saved ? <EmptyState icon="check" title={t('catalog:playlistSaved')} hint={route.title} /> : <>
         {route.itemIds && <>
           <p className="playlist-selection" dir="auto">{route.title}</p>
-          <form className="connection-form" onSubmit={event => { event.preventDefault(); state.create(); }}>
-            <label className="login-field">{t('catalog:playlistName')}<input type="text" value={state.name} autoComplete="off"
-              onChange={event => state.rename(event.currentTarget.value)} disabled={state.saving} /></label>
-            <div className="login-actions">
-              <button type="submit" className="primary" disabled={!state.name.trim() || disabled}>
-                <Icon name="plus" size={16} />{t('catalog:playlistAddNew')}
-              </button>
-            </div>
-          </form>
+          <ListCreationForm label={t('catalog:playlistName')} action={t('catalog:playlistAddNew')}
+            name={state.name} rename={state.rename} create={state.create} disabled={disabled} busy={state.saving} />
           {!!directory?.entries.length && <p>{t('catalog:chooseList')}</p>}
         </>}
         {!!directory?.entries.length && <ul>{directory.entries.map(card => <li key={card.id}>
