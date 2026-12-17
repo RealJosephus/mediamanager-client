@@ -11,7 +11,7 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
-import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
+import { chooseTrack, outputTone, openPanel, closePanel, toggleStats, videoBack } from './playback-controls.mjs';
 
 for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' plays filtered Clusters, seeks and replaces retained audio', { timeout: 90000 }, async t => {
   const external = provider !== 'MediaManager';
@@ -321,7 +321,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(profileChecks.length, 2);
   }
   await toggleStats(page);
-  await page.locator('.osd-title .episode-return').first().click();
+  await videoBack(page).click();
   await page.locator('button.start:enabled').waitFor();
   assert.deepEqual(reports.filter(report => report.path.endsWith('/Stopped')).map(report => report.body.AudioStreamIndex), [1, 2]);
   if (external) {
@@ -336,7 +336,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(issuerRequests, 3);
     assert.equal(streamRequests, previousReads);
     await toggleStats(page);
-    await page.locator('.osd-title .episode-return').first().click();
+    await videoBack(page).click();
     await page.locator('button.start:enabled').waitFor();
     const sources = librarySettings(page, 1);
     await sources.click();
@@ -350,7 +350,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(issuerRequests, 3);
     assert.equal(profileChecks.length, 2);
     assert.equal(streamRequests, previousReads);
-    await page.locator('.osd-title .episode-return').first().click();
+    await videoBack(page).click();
     await page.locator('button.start:enabled').waitFor();
   }
 });

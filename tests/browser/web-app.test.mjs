@@ -75,7 +75,7 @@ test('gamepad wakes before activation, previews mirrored seeks, and keeps focus 
   await page.locator('.native-stage.inactive').waitFor();
   await press(0);
   await focused('.transport-play');
-  assert.equal(await page.locator('.native-stage .controls > .osd-title').count(), 1);
+  assert.equal(await page.locator('.native-stage .player-strip > .osd-title').count(), 1);
   assert.equal(await page.locator('.native-stage .controls').count(), 1);
   assert.equal(await page.locator('.native-stage .controls > .timeline-row:has(> .time) + .transport-row').count(), 1);
   assert.equal(await page.locator('.native-stage .transport-play').count(), 1);
@@ -4154,7 +4154,8 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     const checkShortcuts = async position => {
       await layer.locator(position + ' [data-panel=episodes]').waitFor();
       assert.equal(await layer.locator('.player-strip').count(), 1);
-      assert.equal(await layer.locator('.controls > .osd-title + .timeline-row').count(), 1);
+      assert.equal(await layer.locator('.player-strip > .osd-title').count(), 1);
+      assert.equal(await layer.locator('.controls > .timeline-row').count(), 1);
       assert.equal(await layer.locator('.transport-row').count(), 1);
       const keys = await layer.locator('[data-panel]').evaluateAll(nodes => nodes.map(node => node.dataset.panel).sort());
       assert.deepEqual(keys, [site === 'source-bilibili' ? 'comments' : 'tracks', 'episodes', 'settings'].sort());

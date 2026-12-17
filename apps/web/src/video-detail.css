@@ -278,12 +278,6 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .detail-summary:has(.detail-poster-frame) .detail-body { align-self: center; }
 .detail-title { min-width: 0; display: grid; gap: var(--mm-space-sm); color: var(--mm-ink); font-size: 14px; margin-block-end: var(--panel-gap); }
 .detail-title .library-context { margin: 0; color: var(--mm-ink); }
-.detail-title .detail-return {
-  display: inline-block; max-width: 100%; padding: 0; border: 0; background: none;
-  font: inherit; text-align: inherit; color: inherit; letter-spacing: inherit; text-shadow: inherit;
-}
-.detail-title .detail-return:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: .15em; }
-.detail-title .detail-return:active { opacity: .75; }
 .detail-facts, .detail-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-xs) var(--panel-gap); }
 .detail-facts { font-weight: 500; color: var(--mm-ink); font-variant-numeric: tabular-nums; }
 .detail-rating { display: inline-flex; gap: 4px; align-items: center; }

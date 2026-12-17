@@ -178,17 +178,13 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
   const badges = movie ? mediaBadges(editionFor(movie)) : [];
   const episode = 'type' in item && item.type === 'episode';
   const poster = prefs.poster.value === 'true' ? item.posterUrl : undefined;
-  const screen = useContext(EpisodeScreen);
-  const returnLink = (label: ReactNode) => playing && screen
-    ? <button className="detail-return" type="button" onClick={() => screen.stop.current?.()} title={t('player:stop')} aria-description={t('player:stop')}>{label}</button>
-    : label;
   const groups = workTerms(item);
   const episodeStart = episode && !playing && !movie?.missing && playback?.action;
   const headingAndControls = <>
     <header className="detail-title">
-      {context && <p className="library-context" dir="auto">{returnLink(context)}</p>}
+      {context && <p className="library-context" dir="auto">{context}</p>}
       <h1 ref={heading} tabIndex={-1} lang={'titleLanguage' in item ? item.titleLanguage : undefined} dir="auto">
-        {returnLink(<Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} variant="logo" alt={item.title} fallback={item.title} />)}
+        <Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} variant="logo" alt={item.title} fallback={item.title} />
       </h1>
       {!!(info.length || rating) && <div className="detail-facts">
         {info.map((value, i) => <bdi key={i}>{value}</bdi>)}
@@ -589,8 +585,10 @@ export function SeriesSeasonSplitNav<T extends SourceSeasonEntry>({ seriesTitle,
   </div>;
 }
 
-export function SeasonSplitBackNav({ label, backToWork, current, compact, initialContext, load, busy, onBack, selectSeason }: {
+export function MovieBackNav({ label, hasParent, playing, backToWork, current, compact, initialContext, load, busy, onBack, selectSeason }: {
   label: string;
+  hasParent: boolean;
+  playing: boolean;
   backToWork?: boolean;
   current: LibraryMovie;
   compact: boolean;
@@ -610,18 +608,20 @@ export function SeasonSplitBackNav({ label, backToWork, current, compact, initia
   useEffect(() => { if (compact) setOpen(false); }, [compact]);
   useCenteredCurrentFocus(open && seasons.length > 0, listRef, `${current.id}:${seasons.length}`);
 
-  const backLabel = backToWork ? t('library:musicBack') : t('library:musicBack') + ' · ' + label;
-  if (compact) {
-    return <button type="button" className="secondary detail-back" data-parent data-compact-back disabled={busy}
-      aria-label={backLabel} title={backLabel} onClick={onBack}>
-      <Icon name="back" /><span className="sr-only">{label}</span>
-    </button>;
-  }
+  const screen = useContext(EpisodeScreen);
+  const backLabel = playing || backToWork ? t('library:musicBack') : hasParent ? t('library:musicBack') + ' · ' + label : label;
+  const back = <button type="button" className="secondary detail-back" data-parent={hasParent || undefined}
+    data-compact-back={compact && hasParent || undefined} disabled={busy}
+    aria-label={backLabel} title={playing ? t('player:stop') : backLabel}
+    onClick={() => {
+      if (screen?.stop.current) screen.stop.current();
+      else onBack();
+    }}>
+    <Icon name="back" /><span className="sr-only">{label}</span>
+  </button>;
+  if (!hasParent || compact) return back;
   return <div className="detail-split-pill detail-parent-split">
-    <button type="button" className="secondary detail-back" data-parent disabled={busy}
-      aria-label={backLabel} title={backLabel} onClick={onBack}>
-      <Icon name="back" /><span className="sr-only">{label}</span>
-    </button>
+    {back}
     <button ref={trigger} type="button" className="secondary detail-season-picker"
       disabled={busy || !load} aria-haspopup="dialog" aria-expanded={open} title={label}
       onClick={() => setOpen(prev => !prev)}
@@ -1026,7 +1026,8 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
     if (!restoreStart.current || sequence || busy || disabled || !cinema.loaded) return;
     restoreStart.current = false;
     const button = start.current;
-    if (button && (document.activeElement === document.body || document.activeElement === button.closest('dialog'))) {
+    const dialog = button?.closest('dialog');
+    if (button && (document.activeElement === document.body || document.activeElement === dialog || document.activeElement === dialog?.querySelector('.detail-back'))) {
       button.focus({ preventScroll: true });
     }
   }, [sequence, busy, disabled, cinema.loaded]);

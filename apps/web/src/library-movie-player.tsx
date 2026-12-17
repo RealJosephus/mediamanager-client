@@ -919,9 +919,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   }) : undefined, [player, renderEpisodes]);
   const panels = phase === 'playing' && player && !inHeadset && <PlayerPanels stage={stage} wake={wake}
     exitImmersive={immersive && !sharedScreen ? full : undefined}
-    returnToDetail={!!sharedScreen && !group}
-    inlineDetail={!!sharedScreen && !group && !windowSurface && !immersive}
-    exitPlayback={stopFromControls} title={episode?.heading ?? movie.title} chapters={chapters}
+    exitPlayback={sharedScreen && !group && !windowSurface && !immersive ? undefined : stopFromControls}
+    title={episode?.heading ?? movie.title} chapters={chapters}
     playback={{
       hide: player.nativeDisplay?.keepControlsVisible ? wake : hide, settings: live ? undefined : movie.playbackSettings,
       levels: player.levels, state: live ? { ...state, seekable: false } : state, video: player.video,

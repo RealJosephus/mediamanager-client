@@ -1,3 +1,7 @@
+export function videoBack(page) {
+  return page.locator('.detail-sheet[open] .detail-back');
+}
+
 export function attachController() {
   const pad = { mapping: 'standard', index: 0, connected: true, axes: [0, 0],
     buttons: Array.from({ length: 16 }, () => ({ pressed: false })) };

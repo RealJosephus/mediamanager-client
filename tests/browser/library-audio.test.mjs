@@ -1,5 +1,5 @@
 import { libraryCard } from './library-controls.mjs';
-import { openPanel, closePanel } from './playback-controls.mjs';
+import { openPanel, closePanel, videoBack } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -141,9 +141,7 @@ for (const split of [false, true]) test(split
   await libraryCard(page, sidecarTitle).click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   async function returnToDetails() {
-    await page.mouse.move(0, 0);
-    await page.locator('.stage').hover({ position: { x: 24, y: 24 } });
-    await page.locator('.osd-title').getByTitle('Stop playback').first().click();
+    await videoBack(page).click();
     await page.waitForSelector('button.start:enabled');
   }
   if (split) {

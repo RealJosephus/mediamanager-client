@@ -41,7 +41,7 @@ import type { LibraryPlaybackBackend } from './library-movie-player';
 import { detailSeasons, flatSeries, editionFor, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
-import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, seasonLabel, Seasons, SeasonSplitBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav } from './video-detail';
+import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, seasonLabel, Seasons, MovieBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { LibrarySearchFields, selectLibraryQuery } from './library-search';
@@ -1554,15 +1554,18 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </article>}
       {movie && source.current && <article className="library-detail" key={movie.slotId + ':' + movie.id}>
         <div className="library-detail-actions" data-episode={hasParent || undefined}>
-          {hasParent ? <SeasonSplitBackNav
-            label={movieParent}
+          <MovieBackNav label={movieParent} hasParent={hasParent} playing={playing && !group}
             backToWork={episodeLink}
             current={movie}
             compact={compactEpisodeNav}
             initialContext={series && episodes ? { detail: series, seasonId: flatSeries(series) ? undefined : seasonId, episodes } : undefined}
             load={loadEpisodes}
             busy={busy}
-            onBack={() => { if (!episodeLink || !popRelated()) openEpisodeParent(movie, 'season'); }}
+            onBack={() => {
+              if (hasParent) {
+                if (!episodeLink || !popRelated()) openEpisodeParent(movie, 'season');
+              } else if (!popRelated()) dismissDetail();
+            }}
             selectSeason={(show, targetSeason) => {
               void run(async active => {
                 await release.current?.();
@@ -1570,9 +1573,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                 return { show, season: targetSeason.id, list };
               }, showEpisodeParent);
             }}
-          /> : <button className="secondary detail-back" disabled={busy} title={movieParent} onClick={() => {
-            if (!popRelated()) dismissDetail();
-          }}><Icon name="back" /><span>{movieParent}</span></button>}
+          />
           {seriesName && <button type="button" className="secondary detail-series" disabled={busy}
             onClick={() => openEpisodeParent(movie, 'series')}><HoverTitle>{seriesName}</HoverTitle></button>}
           {hasParent && !compactEpisodeNav ? <EpisodeSplitNextNav

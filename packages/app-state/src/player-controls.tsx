@@ -1,6 +1,6 @@
 import { skipSeconds } from '@mediamanager/host-core/player-osd';
 import type { useMessages } from '@mediamanager/i18n/react';
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 
 // Keep this module independent of the DOM, native bridges and the application store.
 // The same transport is mounted in isolated site players, the app and native TV.
@@ -97,8 +97,9 @@ function buttons(keys: (keyof OsdActions)[], actions: OsdActions) {
 
 export type OsdHeaderProps = {
   bar(content: ReactNode): ReactNode;
-  navigation?: ReactNode; artwork?: ReactNode;
-  identity(content: ReactNode): ReactNode;
+  navigation?: ReactNode;
+  artwork?: { src: string; render(src: string, onError: () => void): ReactNode };
+  identity(content: ReactNode, position: 'header' | 'timeline'): ReactNode;
   title: ReactNode; subtitle?: ReactNode;
   tools?(content: ReactNode): ReactNode;
 };
@@ -122,12 +123,17 @@ export function PlayerOsd(props: OsdFrame & OsdPlayback): ReactNode;
 export function PlayerOsd(props: OsdFrame & { state?: never }): ReactNode;
 export function PlayerOsd(props: OsdFrame & (OsdPlayback | { state?: never })) {
   const { header, actions, layout, controls } = props;
+  const [failedLogo, setFailedLogo] = useState<string>();
+  const { artwork } = header;
+  const logo = artwork && artwork.src !== failedLogo
+    ? artwork.render(artwork.src, () => setFailedLogo(artwork.src)) : null;
+  const title = header.identity(<>{header.title}{header.subtitle}</>, logo ? 'timeline' : 'header');
   const tools = buttons(osdKeys[layout].top, actions);
   const shortcuts = <OsdMenuButtons actions={actions} layout={layout} />;
   return <>
-    {header.bar(<>{header.navigation}{header.artwork}{header.tools ? header.tools(tools) : tools}</>)}
+    {header.bar(<>{header.navigation}{logo ?? title}{header.tools ? header.tools(tools) : tools}</>)}
     {controls(<>
-      {header.identity(<>{header.title}{header.subtitle}</>)}
+      {logo && title}
       {props.state && <>
         {props.row('timeline', <>{props.clock}{props.timeline}</>)}
         {props.row('transport', <>

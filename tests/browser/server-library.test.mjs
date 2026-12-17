@@ -10,7 +10,7 @@ import { chromium, firefox, webkit } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
-import { attachController, chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
+import { attachController, chooseTrack, outputTone, openPanel, closePanel, toggleStats, videoBack } from './playback-controls.mjs';
 
 async function listen(t, server) {
   // These fixtures serve HTTP only. Keep WebSocket handshakes out of the HTTP request assertions.
@@ -119,11 +119,7 @@ test('previews indexed library video with one bounded Range and leaves the pause
   const title = libraryCard(page, movie.Name);
   await title.click();
   const start = page.getByRole('button', { name: 'Start playback', exact: true });
-  const stop = { async click() {
-    await page.mouse.move(0, 0);
-    await page.locator('.stage').hover({ position: { x: 24, y: 24 } });
-    await page.locator('.osd-title .episode-return').first().click();
-  } };
+  const stop = videoBack(page);
   const slider = page.getByRole('slider', { name: 'Seek', exact: true });
   const video = page.locator('.surface video');
   async function playAndPause(bufferUntil = 0) {
@@ -803,7 +799,7 @@ test('switches between movie versions with independent resume positions and chap
   await outputTone(page, 480);
   await slider.press('PageUp');
   await page.waitForFunction(() => document.querySelector('input[type=range]')?.getAttribute('aria-valuetext')?.includes('Intermission'));
-  await page.locator('.osd-title .episode-return').first().click();
+  await videoBack(page).click();
   await page.getByRole('button', { name: 'Resume playback' }).waitFor();
 
   await versionGroup.getByRole('button', { expanded: false }).click();
@@ -827,7 +823,7 @@ test('switches between movie versions with independent resume positions and chap
   const lastPlan = requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).at(-1).body;
   assert.equal(lastPlan.MediaSourceId, extendedId);
   assert.equal(lastPlan.StartTimeTicks, saved.get(extendedId));
-  await page.locator('.osd-title .episode-return').first().click();
+  await videoBack(page).click();
   await page.getByRole('button', { name: 'Resume playback' }).waitFor();
   assert.equal(requests.filter(r => r.url.pathname.endsWith('/Stopped')).length, 3);
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
@@ -1040,7 +1036,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/Stopped')).length, 1);
 
   await closePanel(page);
-  await page.locator('.osd-title .episode-return').first().click();
+  await videoBack(page).click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).or(page.getByRole('button', { name: 'Resume playback' })).first().waitFor();
   await page.waitForFunction(() => !window.AVPlayer || window.AVPlayer.Instances.length === 0);
 
@@ -1148,7 +1144,7 @@ for (const protocol of ['HLS', 'DASH']) for (const source of ['MediaManager', 'J
     await outputTone(page, 960);
     assert.equal(await recovery.count(), 0);
     assert.equal(requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).at(-1).body.EnableDirectPlay, false);
-    await page.locator('.osd-title .episode-return').first().click();
+    await videoBack(page).click();
     await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
     const allStops = requests.filter(r => r.url.pathname.endsWith('/Stopped'));
     assert.deepEqual(allStops.map(r => r.body.PlayMethod), [
@@ -1294,7 +1290,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
 
   await chooseTrack(subtitles, 'Off');
   await closePanel(page);
-  await page.locator('.osd-title .episode-return').first().click();
+  await videoBack(page).click();
   const restart = page.getByRole('button', { name: /^(Start|Resume) playback$/ });
   try {
     await stopping.promise;
@@ -1767,6 +1763,17 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await toolbar.getByRole('button', { name: 'Watch together' }).waitFor({ timeout: 3500 });
   assert.equal(await toolbar.locator('.player-tools > button:visible').first().getAttribute('data-panel'), 'comments');
   await pause.tap();
+  const timeLabel = page.locator('.timeline-row > .time');
+  const pausedTime = await timeLabel.innerText();
+  assert.equal(await toolbar.locator('[aria-keyshortcuts=MediaStop]').count(), 1);
+  for (const selector of ['.osd-brand img', '.osd-title h1', '.osd-title bdi']) {
+    const target = page.locator(selector);
+    assert.ok(await target.evaluate(node => !node.closest('button, a')));
+    const box = await target.boundingBox();
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    assert.equal(await timeLabel.innerText(), pausedTime);
+    assert.ok(await page.evaluate(() => document.fullscreenElement?.contains(document.querySelector('.stage'))));
+  }
   const picker = page.locator('[data-panel=episodes]');
   await picker.tap();
   const rows = page.locator('.episode-options');
@@ -1919,9 +1926,11 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await pause.tap();
   const desktop = page.viewportSize();
   const playbackTitle = page.locator('.detail-playing .osd-title');
-  assert.equal(await playbackTitle.getByRole('button').count(), 1);
-  assert.equal(await page.locator('.detail-playing .player-strip .osd-title').count(), 0);
-  assert.equal(await page.locator('.detail-playing .controls > .osd-title + .timeline-row').count(), 1);
+  assert.equal(await playbackTitle.count(), 1);
+  assert.equal(await playbackTitle.getByRole('button').count(), 0);
+  assert.equal(await toolbar.locator('[aria-keyshortcuts=MediaStop]').count(), 0);
+  assert.equal(await toolbar.locator('.osd-title').count(), 1);
+  assert.equal(await page.locator('.detail-playing .controls > .timeline-row').count(), 1);
   assert.ok(await playbackTitle.locator('h1').evaluate(title => {
     const style = getComputedStyle(title);
     return style.backgroundColor === 'rgba(0, 0, 0, 0)' && parseFloat(style.fontSize) <= 28 &&
@@ -1931,13 +1940,12 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   for (const width of [320, 360, 390, 430]) {
     await page.setViewportSize({ width, height: 780 });
     await page.waitForFunction(() => document.querySelector('.detail-playing .stage[data-short-picture]'));
-    await playbackTitle.locator('.episode-return').waitFor();
     assert.ok(await playbackTitle.evaluate(title => {
-      const button = title.querySelector('button').getBoundingClientRect();
-      const clock = title.parentElement.querySelector('.timeline-row > .time').getBoundingClientRect();
-      return button.height >= 44 && button.bottom <= clock.top + 1 && Math.abs(button.left - clock.left) <= 1 &&
-        title.querySelector('.hover-title').clientWidth > 0;
-    }), 'The title lines up above the time at ' + width);
+      const strip = title.closest('.player-strip');
+      const tools = strip.querySelector('.player-tools').getBoundingClientRect();
+      const bounds = title.getBoundingClientRect();
+      return bounds.height > 0 && bounds.right <= tools.left + 1 && title.querySelector('.hover-title').clientWidth > 0;
+    }), 'Without a logo the title fits beside the toolbar at ' + width);
     await page.waitForFunction(() => {
       const stage = document.querySelector('.detail-playing .stage');
       const picture = stage.getBoundingClientRect();
@@ -1968,13 +1976,14 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       await page.locator('.player-drawer[data-menu=settings]').waitFor();
       await page.locator('.player-strip [data-panel=settings]').tap();
       await page.locator('.player-drawer[data-player-drawer=closed]').waitFor({ state: 'attached' });
-      assert.equal(await playbackTitle.getByTitle('Stop playback').count(), 1);
+      assert.equal(await toolbar.locator('[aria-keyshortcuts=MediaStop]').count(), 0);
     }
   }
   await page.setViewportSize(desktop);
-  await page.locator('.detail-title .detail-return').last().click();
+  await videoBack(page).click();
   await page.locator('.stage').waitFor({ state: 'detached' });
   await page.locator('.detail-start .start:enabled:focus').waitFor();
+  assert.equal(await page.locator('.detail-title h1').innerText(), 'Drift');
   assert.equal(await page.locator('.detail-scroll').evaluate(scroll => scroll.scrollTop), 0);
   await page.locator('.detail-back').filter({ hasText: 'Season 1' }).click();
   await page.locator('.season-heading').waitFor();
@@ -2252,7 +2261,7 @@ async function playFromLibrary(t, engine, format) {
     await slider.press('Home');
     await slider.press('PageUp');
     await page.waitForFunction(() => AVPlayer.Instances.some(player => Math.abs(Number(player.currentTime) - 20000) < 300));
-    await page.locator('.osd-title .episode-return').first().click();
+    await videoBack(page).click();
     await resume.waitFor();
     await page.waitForFunction(() => AVPlayer.Instances.length === 0);
     assert.ok(Math.abs(saved / 10000000 - 20) < 0.3);
@@ -2334,9 +2343,7 @@ async function playFromLibrary(t, engine, format) {
   const box = await slider.boundingBox();
   await slider.click({ position: { x: box.width * .65, y: box.height / 2 } });
   await page.waitForFunction(() => document.querySelector('video')?.currentTime > 18);
-  await page.mouse.move(0, 0);
-  await page.locator('.stage').hover({ position: { x: 24, y: 24 } });
-  await page.locator('.osd-title .episode-return').first().click();
+  await videoBack(page).click();
   await resume.waitFor();
   await resumeMovie();
   await page.getByRole('button', { name: 'Back to movies' }).click();

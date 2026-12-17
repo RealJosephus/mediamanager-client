@@ -62,19 +62,15 @@ export function OsdPanelButton({ panel, label, open, expanded, controls, shortcu
   </button>;
 }
 
-export function playerHeader({ ref, label, title, subtitle, navigation, artwork, tools, exit }: {
+export function playerHeader({ ref, label, title, subtitle, navigation, artwork, tools }: {
   ref?: Ref<HTMLElement>; label: string; title: ReactNode; subtitle?: ReactNode;
-  navigation?: ReactNode; artwork?: ReactNode; tools?: ReactNode;
-  exit?: { label: string; run(): void };
+  navigation?: ReactNode; artwork?: OsdHeaderProps['artwork']; tools?: ReactNode;
 }): OsdHeaderProps {
   return {
     bar: content => <header className="player-strip native-header" ref={ref} role="group" aria-label={label}>{content}</header>,
     navigation, artwork, title, subtitle,
     tools: content => <>{tools}<div className="player-tools">{content}</div></>,
-    identity: content => <div className="osd-title">
-      {exit ? <h1><button type="button" className="episode-return" onClick={exit.run}
-        title={exit.label} aria-description={exit.label}>{content}</button></h1> : content}
-    </div>,
+    identity: content => <div className="osd-title">{content}</div>,
   };
 }
 

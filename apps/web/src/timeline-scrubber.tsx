@@ -283,6 +283,11 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
           if (!canSeek || !event.isPrimary || event.button !== 0 || pointer.current) return;
           event.preventDefault();
           const input = event.currentTarget;
+          // Touch adjustment can target the slider even when the finger is on the title above it.
+          if (event.pointerType === 'touch') {
+            const rect = input.getBoundingClientRect();
+            if (event.clientY < rect.top || event.clientY >= rect.bottom) return;
+          }
           input.setAttribute('data-pointer-focus', '');
           if (event.pointerType === 'mouse') input.focus({ preventScroll: true });
           input.setPointerCapture(event.pointerId);

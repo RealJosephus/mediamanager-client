@@ -117,7 +117,8 @@ const styles = StyleSheet.create({
   timeline: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 12, paddingStart: 8, zIndex: 2 },
   transport: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 12 },
   artwork: { flex: 1, height: 52, minWidth: 0 },
-  title: { paddingStart: 8, maxWidth: '78%', gap: 3 },
+  title: { paddingStart: 8, gap: 3 },
+  timelineTitle: { maxWidth: '78%' },
   titleText: { ...shadow, color: '#fff', fontSize: 26, fontWeight: '700' },
   subtitle: { ...shadow, color: '#ffffffcf', fontSize: 18, fontWeight: '600' },
   scrimPill: { backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
@@ -764,9 +765,13 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
           header={{
             bar: content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}>{content}</TVFocusGuideView>,
             navigation: !group && <NavigationAction overlay onFocus={wakeOsd} label={t('player:backToVideos')} press={close} />,
-            artwork: <View style={styles.artwork}>{logo && <Image source={{ uri: logo }} accessible={false}
-              resizeMode="contain" style={{ width: 184, height: 76 }} />}</View>,
-            identity: content => <View style={[styles.title, (scrubbing || previewTime !== undefined) && { opacity: 0 }]}>{content}</View>,
+            artwork: logo ? {
+              src: logo,
+              render: (uri, onError) => <View style={styles.artwork}><Image source={{ uri }} accessible={false}
+                onError={onError} resizeMode="contain" style={{ width: 184, height: 76 }} /></View>,
+            } : undefined,
+            identity: (content, position) => <View style={[styles.title, position === 'header' ? styles.flexible : styles.timelineTitle,
+              position === 'timeline' && (scrubbing || previewTime !== undefined) && { opacity: 0 }]}>{content}</View>,
             title: <Text numberOfLines={1} style={styles.titleText}>{heading?.heading ?? item.name}</Text>,
             subtitle: !!heading?.subtitle && <Text numberOfLines={1} style={styles.subtitle}>{heading.subtitle}</Text>,
           }}

@@ -41,7 +41,6 @@ export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void, ownSt
 
 type Props = Partial<Record<Group, ReactNode>> & {
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
-  returnToDetail?: boolean; inlineDetail?: boolean;
   chapters?: readonly PlaybackChapter[];
   playback?: Omit<TransportProps, 'wake' | 'chapters' | 'header' | 'actions' | 'layout' | 'menuRef'>;
   logo?: string; episode?: string; onSyncPlay?(): void;
@@ -72,7 +71,6 @@ export function PlayerPanels(props: Props) {
   const canRotate = navigator.maxTouchPoints > 0 && ('__TAURI_INTERNALS__' in window || 'lock' in (screen.orientation ?? {}));
   const label = (group: Group) => t(playerPanels[group].label);
   const id = useId();
-  const [failedLogo, setFailedLogo] = useState<string>();
   const hasCast = !!props.cast;
   const hasEpisodes = !!props.renderEpisodes;
   const [active, setActive] = useState<Group>();
@@ -203,7 +201,7 @@ export function PlayerPanels(props: Props) {
       const target = event.pointerType === 'touch' ? document.elementFromPoint(event.clientX, event.clientY) : event.target;
       if (!(target instanceof Element) || drawer.current?.contains(target) ||
           target.closest('dialog[open]') && !target.closest('dialog[open]')?.contains(host) ||
-          target.closest('.player-tools, .transport-menus, .episode-return')) return;
+          target.closest('.player-tools, .transport-menus')) return;
       if (target === host || target.closest('.surface')?.parentElement === host) {
         event.preventDefault();
         event.stopPropagation();
@@ -223,18 +221,17 @@ export function PlayerPanels(props: Props) {
       icon={group === 'headset' ? <Icon name={playerPanels.headset.icon} size={24} /> : undefined} />;
   }
   if (props.onSyncPlay) actions.room = <OsdPanelButton panel="room" label={label('room')} open={props.onSyncPlay} />;
-  const exit = props.returnToDetail && exitPlayback
-    ? { label: t(active ? 'common:close' : 'player:stop'), run: active ? close : exitPlayback } : undefined;
   const strip = playerHeader({
-    ref: header, label: title, exit,
+    ref: header, label: title,
     navigation: exitImmersive ? <button className="panel-button" aria-label={t('library:musicBack')} title={t('player:exitImmersive')}
       aria-description={t('player:exitImmersive')} onClick={exitImmersive}><Icon name="back" size={24} /></button>
-      : exitPlayback && !props.inlineDetail && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
+      : exitPlayback && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}
         aria-keyshortcuts="MediaStop" onClick={exitPlayback}><Icon name="back" size={24} /></button>,
-    artwork: <span className="osd-brand">
-      {props.logo && props.logo !== failedLogo && <MediaImage variant="logo" src={props.logo} onError={() => setFailedLogo(props.logo)} />}
-    </span>,
-    title: <HoverTitle as={exit ? 'span' : 'h1'}>{title}</HoverTitle>,
+    artwork: props.logo ? {
+      src: props.logo,
+      render: (src, onError) => <span className="osd-brand"><MediaImage variant="logo" src={src} onError={onError} /></span>,
+    } : undefined,
+    title: <HoverTitle as="h1">{title}</HoverTitle>,
     subtitle: props.episode && <HoverTitle>{props.episode}</HoverTitle>,
     tools: <>{!exitImmersive && props.leading}{files}</>,
   });

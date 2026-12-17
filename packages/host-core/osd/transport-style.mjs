@@ -6,7 +6,7 @@ const scrim = stops => stops.map(({ offset, opacity }) => `rgba(0,0,0,${opacity}
 export const transportStyles = `
 .player-strip.native-header {
   position: relative; z-index: 4; flex: none; display: flex; flex-flow: row nowrap; align-items: center;
-  gap: 6px; justify-content: flex-start; min-width: 0; color: #e5e5ea;
+  gap: 6px; justify-content: flex-start; min-width: 0; color: #e5e5ea; container-type: inline-size;
 }
 .player-strip.native-header > button:first-of-type { margin-inline-start: 0; }
 .stage > .player-strip, .stage > .overlay > .player-strip { position: absolute; inset: var(--safe-top, 0px) var(--safe-right, 0px) auto var(--safe-left, 0px);
@@ -49,7 +49,7 @@ export const transportStyles = `
 }
 .locked-actions button { min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 24px; border-radius: inherit; color: #fff; font-weight: 550; text-shadow: 0 1px 5px #000b; }
 :is(.stage,.native-stage) { --float-bottom: 154px; --skip-bottom: 100px; --float-edge: 24px; }
-:is(.stage,.native-stage):has(.osd-title bdi) { --float-bottom: 174px; }
+:is(.stage,.native-stage):has(.controls > .osd-title bdi) { --float-bottom: 174px; }
 :is(.stage,.native-stage):not([data-short-picture]):has(.timeline-heatmap:not(:empty)) { --float-bottom: 196px; --skip-bottom: 122px; }
 [data-short-picture]:is(.stage,.native-stage) { --skip-bottom: 96px; --float-edge: 12px; }
 [data-short-picture] .timeline-heatmap { height: 16px; }
@@ -94,23 +94,25 @@ export const transportStyles = `
 }
 .timeline-row .time-duration { color: #fffc; font-size: .88em; font-weight: 450; }
 .osd-title {
-  position: absolute; inset-inline: 14px 18%; bottom: 100%; pointer-events: none; text-shadow: 0 1px 6px #000b;
+  pointer-events: none; text-shadow: 0 1px 6px #000b;
   display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 3px; line-height: 1.2;
 }
+.controls > .osd-title { position: absolute; inset-inline: 14px 18%; bottom: 100%; }
+.player-strip > .osd-title { flex: 1 1 0; min-width: 0; padding-inline: 8px; gap: 2px; }
+.player-strip > .osd-title:first-child { padding-inline-start: 10px; }
 .osd-title h1, .osd-title bdi {
   min-width: 0; max-width: 100%; margin: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .osd-title h1 { font-weight: 700; font-size: clamp(17px, 2.65cqi, 28px); color: #fff; }
 .osd-title bdi { font-size: clamp(14px, 2cqi, 20px); font-weight: 600; color: #ffffffcf; }
-
+.player-strip .osd-title h1 { font-size: clamp(16px, 2cqi, 22px); }
+.player-strip .osd-title bdi { font-size: clamp(13px, 1.6cqi, 18px); }
 
 .controls:has(.timeline-heatmap:not(:empty)) .osd-title { bottom: calc(100% + 22px); }
 [data-short-picture] .controls .osd-title { bottom: 100%; gap: 1px; inset-inline-end: 14px; }
-[data-short-picture] .osd-title h1 { font-size: 15px; }
-[data-short-picture] .osd-title bdi { font-size: 13px; }
-/* Leave the middle of a shallow picture available for play/pause gestures. */
-[data-short-picture] .osd-title:has(.episode-return) { inset-inline-end: calc(50% + 12px); }
-[data-minimal-picture] .osd-title,
+:is([data-short-picture], [data-compact]) .osd-title h1 { font-size: 15px; }
+:is([data-short-picture], [data-compact]) .osd-title bdi { font-size: 13px; }
+[data-minimal-picture] .controls .osd-title,
 .controls:has(.timeline-scrubber[data-dragging=true], .mm-vol-group :focus-visible, .mm-vol-group[data-volume-open]) .osd-title {
   visibility: hidden;
 }
@@ -160,11 +162,11 @@ export const transportStyles = `
   outline: 2px solid transparent; outline-offset: -2px; background: #fff; color: #101013; box-shadow: none;
 }
 @media (forced-colors: active) { .player-rate button:enabled:focus-visible { outline-color: Highlight; } }
-:is(.player-strip.native-header,.transport-row) :is(.panel-button,.choice-trigger,button):is(:active, :focus-visible, [aria-expanded=true]):not([role=option],.episode-return) {
+:is(.player-strip.native-header,.transport-row) :is(.panel-button,.choice-trigger,button):is(:active, :focus-visible, [aria-expanded=true]):not([role=option]) {
   background-color: rgb(68 68 74 / 88%);
 }
 @media (hover: hover) {
-  :is(.player-strip.native-header,.transport-row) :is(.panel-button,.choice-trigger,button):hover:not([role=option],.episode-return) {
+  :is(.player-strip.native-header,.transport-row) :is(.panel-button,.choice-trigger,button):hover:not([role=option]) {
     background-color: rgb(68 68 74 / 88%);
   }
 }
