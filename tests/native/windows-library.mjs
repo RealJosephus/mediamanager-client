@@ -1,5 +1,5 @@
 import { librarySettings } from '../browser/library-controls.mjs';
-import { openPanel, closePanel, videoBack } from '../browser/playback-controls.mjs';
+import { openPanel, closePanel } from '../browser/playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -335,7 +335,7 @@ try {
   await page.getByRole('option', { name: 'Network captions', exact: true }).click();
   await page.getByRole('button', { name: 'Subtitle track Network captions', exact: true }).waitFor();
   await closePanel(page);
-  await videoBack(page).click();
+  await page.locator('.native-library-playback').getByRole('button', { name: 'Stop playback', exact: true }).click();
   await resume.waitFor();
   const started = playing.find(entry => entry.path === 'Sessions/Playing');
   const stopped = playing.find(entry => entry.path === 'Sessions/Playing/Stopped');
