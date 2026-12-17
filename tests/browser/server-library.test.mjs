@@ -2636,6 +2636,9 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await page.getByRole('searchbox').fill('North');
   const results = page.locator('.catalog-grid:visible');
   await results.locator('.card-link').filter({ hasText: 'Northbound' }).waitFor();
+  assert.ok(await page.getByRole('searchbox').evaluate(node => node.matches(':focus')));
+  await page.keyboard.press('Enter');
+  await results.locator('.card-link:focus').filter({ hasText: 'Northbound' }).waitFor();
   assert.deepEqual(searches.at(-1), [null, 'Season,Episode']);
   assert.equal(await results.locator('.episode-caption').count(), 0);
   const types = page.getByRole('button', { name: /^Media type / });
@@ -2695,6 +2698,8 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   assert.equal((await query.boundingBox()).width, width);
   await query.press('Control+k');
   assert.ok(await query.evaluate(node => node.selectionStart === 0 && node.selectionEnd === node.value.length));
+  await query.press('Enter');
+  await results.locator('.card-link:focus').filter({ hasText: 'Northbound' }).waitFor();
   await page.locator('.catalog-search .search-clear').click();
   assert.ok(await query.evaluate(node => node.matches(':focus') && !node.value));
 });
@@ -3005,7 +3010,8 @@ test('a standalone discovery source has a searchable home, real details and seas
   await search.fill('coast');
   await search.press('Enter');
   await card(film.title).waitFor({ state: 'detached' });
-  await card(series.name).click();
+  await card(series.name).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
   await sheet.locator('.season-grid').waitFor();
   assert.match(await sheet.locator('.detail-facts').innerText(), /2 seasons/);
   assert.match(await sheet.locator('.detail-facts').innerText(), /12 episodes/);
@@ -3051,6 +3057,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   await search.fill('coast');
   await search.press('Enter');
   await page.locator('.discovery-view .mm-empty-state').waitFor();
+  assert.ok(await search.evaluate(node => node.matches(':focus')));
   await page.locator('.library-search .search-clear:visible').click();
   await page.locator('.discovery-view .catalog-grid .card-link').filter({ hasText: 'Recent but second' }).waitFor();
   assert.ok(await search.evaluate(node => node.matches(':focus') && !node.value));

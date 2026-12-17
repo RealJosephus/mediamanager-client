@@ -9,7 +9,7 @@ import { CatalogRail, CatalogTabs } from './catalog-rail';
 import { BrowseCard } from './catalog-card';
 import { HomeHeading, SkeletonRow } from './library-home';
 import { Icon } from './icon';
-import { LibrarySearchFields } from './library-search';
+import { BrowseSearch } from './library-search';
 import { Episode, Related, SeasonHeading, Seasons, SeriesSeasonSplitNav, Summary } from './video-detail';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -34,14 +34,16 @@ export function DiscoveryOrder({ order, select, busy, series }: { order: SourceD
   </CatalogTabs>;
 }
 
-function DiscoveryRow({ domain, query, source, slotId, revision, browse, order, children, ...actions }: Browse & {
-  domain: Domain | 'trending'; query: string; children?: ReactNode;
+function DiscoveryRow({ domain, query, source, slotId, revision, browse, order, children, onReady, ...actions }: Browse & {
+  domain: Domain | 'trending'; query: string; children?: ReactNode; onReady?(hasResults: boolean): void;
 }) {
   const t = useMessages();
   const [row, setRow] = useState<{ order: SourceDiscoveryOrder; page: MergedBrowseResult }>();
   const results = row?.order === order ? row.page : undefined;
   const [failed, fail] = useState(false), [attempt, retry] = useState(0);
   const [pending, setPending] = useState(true);
+  const hasResults = !!results?.entries.length;
+  useEffect(() => { if (!pending) onReady?.(hasResults); }, [pending, hasResults, onReady]);
   useEffect(() => {
     let active = true;
     setPending(true);
@@ -77,10 +79,12 @@ export function DiscoveryHome({ orders, ...props }: Omit<Browse, 'order'> & {
 }) {
   const [draft, setDraft] = useState(''), [query, search] = useState('');
   const t = useMessages(), period = usePreference(props.source, 'trending_window', 'day');
+  // Both rows load independently. A faster response from TV must not skip the first movie.
+  const [movies, setMovies] = useState<boolean>(), [shows, setShows] = useState<boolean>();
+  const waiting = !!query && (movies === undefined || !movies && shows === undefined);
   return <>
-    <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); search(draft.trim()); }}>
-      <LibrarySearchFields value={draft} onChange={value => { setDraft(value); if (!value) search(''); }} />
-    </form>
+    <BrowseSearch draft={draft} change={setDraft} query={query} loading={waiting}
+      search={text => { setMovies(undefined); setShows(undefined); search(text); }} />
     {!query && period.loaded && <DiscoveryRow {...props} domain="trending" order={period.value} query="">
       <CatalogTabs className="trend-window" selected={period.value} label={t('catalog:trending')}>
         {(['day', 'week'] as const).map(value => <button key={value} aria-pressed={period.value === value} disabled={props.busy}
@@ -89,7 +93,8 @@ export function DiscoveryHome({ orders, ...props }: Omit<Browse, 'order'> & {
     </DiscoveryRow>}
     {period.failed && <p role="alert">{t('common:preferenceError')}</p>}
     {(['movie', 'series'] as const).map(domain =>
-      <DiscoveryRow key={domain + query} {...props} domain={domain} query={query} order={orders[domain]} />)}
+      <DiscoveryRow key={domain + query} {...props} domain={domain} query={query} order={orders[domain]}
+        onReady={!query ? undefined : domain === 'movie' ? setMovies : setShows} />)}
   </>;
 }
 

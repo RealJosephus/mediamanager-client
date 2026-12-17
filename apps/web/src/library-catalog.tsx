@@ -18,7 +18,7 @@ import { Icon } from './icon';
 import { Modal, useModal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
 import { IconButton } from './library-heading';
-import { LibrarySearchFields } from './library-search';
+import { LibrarySearchFields, useSearchResultFocus } from './library-search';
 import { EmptyState } from './empty-state';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
@@ -200,6 +200,10 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       group: 'videos' as const, title: item.title, open: () => actions.offline?.open(item) }))].filter(item =>
       included.includes(item.group) && item.title.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
   const loading = pages.pending.length > 0;
+  const focusResult = useSearchResultFocus(input,
+    field => field.closest('.catalog-view')?.querySelector<HTMLButtonElement>(
+      '.media-link-result:enabled, .local-search-results button:enabled, .catalog-grid .card-link:enabled'),
+    loading || refreshing || draft.trim() !== term);
   const compact = dimensions.width < breakpoints.medium;
   const firstKind = pages.entries[0]?.card.kind;
   const mixedResults = search && !activeGroup && pages.entries.some(entry => resultShape(entry.card.kind) !== resultShape(firstKind));
@@ -311,7 +315,10 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       {sheet && route.type === 'category' && <CategoryScope route={route} home={home} change={sheet} />}
       {summary}
       {search && <form className="catalog-search" role="search" onSubmit={event => {
-        event.preventDefault(); if (!composing.current) submit(draft);
+        event.preventDefault();
+        if (composing.current) return;
+        if (draft.trim()) focusResult(draft.trim() === term);
+        submit(draft);
       }}>
         <LibrarySearchFields ref={input} value={draft} label={t('catalog:query')} placeholder={compact ? t('library:search') : undefined}
           onCompositionStart={() => { composing.current = true; clearTimeout(timer.current); }}

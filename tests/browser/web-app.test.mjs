@@ -562,7 +562,10 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await page.getByRole('button', { name: 'Clear all', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Photos', exact: true }).check();
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
-  await page.locator('.local-search-results').getByRole('button', { name: 'Harbour.png' }).click();
+  await page.locator('.local-search-results').getByRole('button', { name: 'Harbour.png' }).waitFor();
+  await page.getByRole('searchbox', { name: 'Search your library' }).press('Enter');
+  await page.locator('.local-search-results button:focus').filter({ hasText: 'Harbour.png' }).waitFor();
+  await page.keyboard.press('Enter');
   await visible('Harbour.png');
   assert.equal(await page.evaluate(() => window.photoUrls.size), 1);
   await page.keyboard.press('Escape');

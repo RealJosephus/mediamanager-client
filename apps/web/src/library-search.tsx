@@ -9,21 +9,47 @@ export function selectLibraryQuery(input: HTMLInputElement | null | undefined) {
   input.scrollIntoView({ block: 'nearest' });
 }
 
+type FirstResult = (input: HTMLInputElement) => HTMLElement | null | undefined;
+
+/** Skip row headings, sorting and pagination controls when entering a result set. */
+const firstBrowseCard: FirstResult = input => input.form?.parentElement?.querySelector<HTMLButtonElement>('.card-link:enabled');
+
 /** Only move focus after an explicit submit, while the user is still in that same query. */
-export function useSearchResultFocus(field: RefObject<HTMLInputElement | null>, list: RefObject<HTMLElement | null>, loading: boolean) {
-  const submitted = useRef<string | undefined>(undefined);
+export function useSearchResultFocus(field: RefObject<HTMLInputElement | null>, list: RefObject<HTMLElement | null> | FirstResult, loading: boolean) {
+  const submitted = useRef<{ input: HTMLInputElement; value: string }>(undefined);
   function focusFirst() {
-    const value = submitted.current;
+    const request = submitted.current;
     submitted.current = undefined;
-    if (value !== undefined && field.current === document.activeElement && field.current?.value === value) {
-      list.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus();
+    if (request && request.input === field.current && request.input === document.activeElement && request.input.value === request.value) {
+      const first = typeof list === 'function' ? list(request.input) : list.current?.querySelector<HTMLButtonElement>('button:enabled');
+      first?.focus();
     }
   }
   useEffect(() => { if (!loading) focusFirst(); }, [loading]);
   return (alreadyLoaded: boolean) => {
-    submitted.current = field.current === document.activeElement ? field.current?.value : undefined;
+    const input = field.current;
+    submitted.current = input && input === document.activeElement ? { input, value: input.value } : undefined;
     if (alreadyLoaded && !loading) focusFirst();
   };
+}
+
+export function BrowseSearch({ label, draft, change, query, search, busy = false, loading = busy, failed }: {
+  label?: string; draft: string; change(value: string): void; query: string; search(text: string): void;
+  busy?: boolean; loading?: boolean; failed?: boolean;
+}) {
+  const field = useRef<HTMLInputElement>(null);
+  const focusResult = useSearchResultFocus(field, input =>
+    !failed && query === input.value.trim() ? firstBrowseCard(input) : null, loading);
+  return <form className="library-search" role="search" onSubmit={event => {
+    event.preventDefault();
+    const text = draft.trim();
+    const current = text === query && !failed;
+    if (text) focusResult(current);
+    if (!current) search(text);
+  }}>
+    <LibrarySearchFields ref={field} label={label} submitDisabled={busy} value={draft} onChange={change}
+      resetResults={() => { if (query) search(''); }} />
+  </form>;
 }
 
 /** Submit-only lists may still be fetching the previous query when the user clears it. */

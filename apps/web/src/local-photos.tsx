@@ -5,7 +5,7 @@ import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { Icon } from './icon';
 import { EmptyState } from './empty-state';
 import { LibraryHeading } from './library-heading';
-import { LibrarySearchFields } from './library-search';
+import { LibrarySearchFields, useSearchResultFocus } from './library-search';
 import { Modal } from './modal';
 import { ChoiceMenu } from './selection-controls';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
@@ -76,6 +76,7 @@ function PhotoGrid({ entries, select, root }: {
 export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: () => void) {
   const t = useMessages(), input = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const focusResult = useSearchResultFocus(field, root, false);
   const [collection, setCollection] = useState(() => album([]));
   const { collator } = useDeviceFormats();
   const folders = useMemo(() => [...collection.folders].sort(collator.compare), [collection, collator]);
@@ -122,7 +123,7 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
       <div className="local-photo-actions">
         <form className="library-search" role="search" onSubmit={event => {
           event.preventDefault();
-          root.current?.querySelector('button')?.focus();
+          focusResult(true);
         }}>
           <LibrarySearchFields shortcut ref={field} label={t('player:searchPhotos')} value={query} onChange={search} />
         </form>

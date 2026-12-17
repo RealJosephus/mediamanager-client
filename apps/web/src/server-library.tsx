@@ -44,7 +44,7 @@ import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, seasonLabel, Seasons, MovieBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
-import { LibrarySearchFields, selectLibraryQuery } from './library-search';
+import { BrowseSearch, selectLibraryQuery } from './library-search';
 import { EmptyState } from './empty-state';
 import { CatalogSettings, InstalledPlugins } from './installed-plugins';
 import { createPortal } from 'react-dom';
@@ -1281,14 +1281,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       </div>
       {discovery && (discoveryOrder.failed || seriesOrder.failed) && <p role="alert">{t('common:preferenceError')}</p>}
       {!discovery && section !== 'books' && <CatalogTabs selected={section} label={t('home:library')}>{videoSections}</CatalogTabs>}
-      {section === 'movies' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseMovies(draft.trim(), 0, false); }}>
-        <LibrarySearchFields label={t('library:searchMovies')} submitDisabled={busy} value={draft} onChange={setDraft}
-          resetResults={() => { if (search) browseMovies('', 0, false); }} />
-      </form>}
-      {section === 'shows' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseShows(seriesDraft.trim(), 0); }}>
-        <LibrarySearchFields label={t('library:searchShows')} submitDisabled={busy} value={seriesDraft} onChange={setSeriesDraft}
-          resetResults={() => { if (seriesSearch) browseShows(''); }} />
-      </form>}
+      {section === 'movies' && <BrowseSearch label={t('library:searchMovies')} busy={busy} failed={!!error}
+        draft={draft} change={setDraft} query={search} search={text => browseMovies(text, 0, false)} />}
+      {section === 'shows' && <BrowseSearch label={t('library:searchShows')} busy={busy} failed={!!error}
+        draft={seriesDraft} change={setSeriesDraft} query={seriesSearch} search={text => browseShows(text, 0)} />}
       {discovery && (section === 'movies' && !search || section === 'shows' && !seriesSearch) &&
         <DiscoveryOrder series={section === 'shows'} order={(section === 'movies' ? discoveryOrder : seriesOrder).value} busy={busy} select={order => {
           (section === 'movies' ? discoveryOrder : seriesOrder).update(order);
@@ -1299,12 +1295,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         {readerSlots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={bookPage.slotId} disabled={busy}
           choices={accountChoices(readerSlots, locales.formatLocale)}
           onChange={slotId => browseBooks(bookSearch, 0, slotId)} />}
-        <form className="library-search" role="search" onSubmit={event => {
-          event.preventDefault(); browseBooks(bookDraft.trim(), 0, bookPage.slotId);
-        }}>
-          <LibrarySearchFields label={t('library:searchBooks')} submitDisabled={busy} value={bookDraft} onChange={setBookDraft}
-            resetResults={() => { if (bookSearch) browseBooks('', 0, bookPage.slotId); }} />
-        </form>
+        <BrowseSearch label={t('library:searchBooks')} busy={busy} failed={!!error} draft={bookDraft} change={setBookDraft}
+          query={bookSearch} search={text => browseBooks(text, 0, bookPage.slotId)} />
         {bookPage.entries.length ? <BrowseGrid>{bookPage.entries.map(entry => <BrowseCard key={entry.id}
           title={entry.title} poster={entry.posterUrl} fallback="book-open" busy={busy} open={button => {
             rememberCard(button);
