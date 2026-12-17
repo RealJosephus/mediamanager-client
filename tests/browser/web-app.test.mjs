@@ -3190,10 +3190,29 @@ test('native workspace covers a playing tab and restores its downloads after an 
     </DL><p>
     <DT><A HREF="https://film.example/?a=1&amp;b=2">Second folder</A>
     <DT><H3>Empty</H3><DL><p></DL><p></DL><p></DL><p>`));
-  await transfer.locator('.bookmark-preview').waitFor();
+  const bookmarkPreview = transfer.getByRole('dialog', { name: 'Import bookmarks' });
+  const importButton = bookmarkPreview.getByRole('button', { name: 'Import bookmarks' });
+  await bookmarkPreview.waitFor();
   assert.deepEqual(await transfer.locator('dd').allTextContents(), ['2', '3', '2']);
-  await transfer.getByRole('button', { name: 'Import bookmarks' }).click();
+  assert.ok(await bookmarkPreview.getByRole('button', { name: 'Cancel' }).evaluate(node => document.activeElement === node));
+  await page.setViewportSize({ width: 844, height: 320 });
+  await bookmarkPreview.locator('.bookmark-summary[data-below]').waitFor();
+  await importButton.hover();
+  assert.ok(await importButton.evaluate(async node => {
+    await Promise.all(node.getAnimations().map(animation => animation.finished));
+    const { color, backgroundColor } = getComputedStyle(node);
+    const rgb = value => value.match(/\d+/g).slice(0, 3).map(Number);
+    return Math.min(...rgb(backgroundColor)) - Math.max(...rgb(color)) > 150;
+  }), 'the dark theme must retain a light primary action on hover');
+  assert.ok(await importButton.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return rect.height >= 44 && rect.bottom <= innerHeight && rect.top >= 0;
+  }));
+  await page.setViewportSize({ width: 390, height: 800 });
+  await importButton.click();
   await transfer.getByRole('status').waitFor();
+  const chooseBookmarks = transfer.getByRole('button', { name: 'Import bookmarks' });
+  assert.ok(await chooseBookmarks.evaluate(node => document.activeElement === node));
   const records = page.locator('.browser-records');
   const filter = records.getByRole('textbox');
   await filter.fill('second folder');
@@ -3220,6 +3239,10 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await upload(archive);
   await transfer.locator('.bookmark-preview').waitFor();
   assert.deepEqual(await transfer.locator('dd').allTextContents(), ['0', '0', '2']);
+  assert.ok(await importButton.isDisabled());
+  await page.keyboard.press('Escape');
+  await bookmarkPreview.waitFor({ state: 'detached' });
+  assert.ok(await chooseBookmarks.evaluate(node => document.activeElement === node));
   await page.keyboard.press('Escape');
   await transfer.waitFor({ state: 'detached' });
   const matchMenu = page.locator('.address-result .record-more').first();

@@ -374,9 +374,9 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
 .workspace .space-sheet:has(.space-footer) > [data-scroll] {
   padding-block: 0 5px; scroll-padding-block: 18px;
 }
-.space-sheet > [data-above] { --fade-top: 18px; }
-.space-sheet > [data-below] { --fade-bottom: 18px; }
-.space-sheet:has(.space-footer) > :is([data-above], [data-below]) {
+.space-sheet > [data-above], .bookmark-summary[data-above] { --fade-top: 18px; }
+.space-sheet > [data-below], .bookmark-summary[data-below] { --fade-bottom: 18px; }
+.space-sheet:has(.space-footer) > :is([data-above], [data-below]), .bookmark-summary:is([data-above], [data-below]) {
   mask-image: linear-gradient(transparent, black var(--fade-top, 0px), black calc(100% - var(--fade-bottom, 0px)), transparent);
 }
 .workspace .space-sheet[data-sheet=true] .space-grid button { font-size: 15px; }

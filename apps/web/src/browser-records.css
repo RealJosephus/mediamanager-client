@@ -8,8 +8,6 @@
 }
 .browser-records > :not(.record-results) { flex: none; }
 .browser-records .bookmark-transfer { padding: 12px 0 4px; border-block: 0; border-block-start: 1px solid var(--mm-hairline); }
-.workspace .browser-records:has(.bookmark-preview) > :not(.bookmark-transfer) { display: none; }
-.browser-records .bookmark-transfer:has(.bookmark-preview) { border: 0; padding-block-start: 0; }
 .record-tools, .browser-record { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .record-tools { margin-inline: auto -8px; }
 .workspace :is(.space-sheet,.browser-setting-detail) form.browser-filter {
@@ -112,7 +110,7 @@
 }
 @media (hover: hover) {
   .workspace .record-actions button.anchored-popover-item:enabled:hover { background-color: var(--mm-surface-3); }
-  .workspace :is(.browser-records, .record-tools) button:not(.choice-trigger):enabled:hover { background-color: var(--mm-surface-3); }
+  .workspace :is(.browser-records, .record-tools) button:not(.choice-trigger, .primary):enabled:hover { background-color: var(--mm-surface-3); }
 }
 .workspace :is(.browser-records, .record-tools) :is(.record-more, .record-media, .record-open, .record-clear, .browser-filter button, .record-actions button):enabled:is(:focus-visible, [data-gamepad] :focus) {
   color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); box-shadow: none; outline: 2px solid transparent; outline-offset: -2px;
