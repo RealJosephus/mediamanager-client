@@ -98,8 +98,9 @@ function Summary({ item, context, poster, end, formatLocale, hourCycle = 'auto' 
   </View>;
 }
 
-function Synopsis({ text }: { text: string }) {
-  const t = useMessages(), [long, overflow] = useState(false), [expanded, expand] = useState(false);
+function Synopsis({ text, expansion }: { text: string; expansion?: ReturnType<typeof useCredits>['biography'] }) {
+  const t = useMessages(), [long, overflow] = useState(false), local = useState(false);
+  const [expanded, expand] = expansion ?? local;
   if (!text) return null;
   return <View className="gap-3">
     <Text accessible={false} aria-hidden style={{ position: 'absolute', width: '100%', opacity: 0 }}
@@ -189,11 +190,11 @@ export function WorkPanel({ hub, slotId, item, visit, open, close, busy, error }
   hub: Hub; slotId: string; item: VideoItem | { id: string }; visit: TVWork; open: Open; close(): void; busy: boolean; error: string;
 }) {
   const t = useMessages();
-  const { movies, series, name, loading, empty } = useCredits(hub, slotId, item.id, visit);
+  const { movies, series, name, loading, empty, biography, snapshot } = useCredits(hub, slotId, item.id, visit);
   function choose(entry: SourceMediaCard) {
     if (busy) return;
     if (item.id === entry.id && (!('discovery' in item) || item.discovery === entry.kind)) { close(); return; }
-    open(entry, { ...visit, target: entry.kind + ':' + entry.id, movies: movies.snapshot, series: series.snapshot });
+    open(entry, { ...snapshot, target: entry.kind + ':' + entry.id });
   }
   return <Panel nested title={name} close={close} restoring={!!visit.target}>
     {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
@@ -202,7 +203,7 @@ export function WorkPanel({ hub, slotId, item, visit, open, close, busy, error }
       {visit.person.imageUrl && <Image source={{ uri: visit.person.imageUrl }} style={{ height: 156, width: 104, borderRadius: 12 }} />}
       <View className="flex-1 gap-2">
         {!!visit.person.role && <Text className="text-ink text-xl">{visit.person.role}</Text>}
-        {!!movies.person?.overview && <Synopsis text={movies.person.overview} />}
+        {!!movies.person?.overview && <Synopsis text={movies.person.overview} expansion={biography} />}
       </View>
     </View>}
     {loading || empty ? <Text className="text-secondary text-lg" accessibilityLiveRegion="polite">

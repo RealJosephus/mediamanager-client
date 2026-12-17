@@ -230,10 +230,10 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
   </div>;
 }
 
-function Synopsis({ text, language }: { text: string; language?: string }) {
+function Synopsis({ text, language, expansion }: { text: string; language?: string; expansion?: ReturnType<typeof useCredits>['biography'] }) {
   const t = useMessages(), paragraph = useRef<HTMLParagraphElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const [expanded, expand] = useState(false);
+  const local = useState(false), [expanded, expand] = expansion ?? local;
   useLayoutEffect(() => {
     const node = paragraph.current, button = toggle.current;
     if (!node || !button || expanded) return;
@@ -712,7 +712,9 @@ export function EpisodeSplitNextNav({ label, current, initialContext, load, busy
   </div>;
 }
 
-function PersonProfile({ person }: { person: NonNullable<ReturnType<typeof useExtra>['person']> }) {
+function PersonProfile({ person, biography }: {
+  person: NonNullable<ReturnType<typeof useExtra>['person']>; biography: ReturnType<typeof useCredits>['biography'];
+}) {
   const { formatLocale } = useDeviceFormats(), t = useMessages();
   const time = Date.parse(person.birthDate?.slice(0, 10) ?? '');
   const born = Number.isFinite(time) && time > Date.UTC(1500, 0) ? t('library:born', {
@@ -721,7 +723,7 @@ function PersonProfile({ person }: { person: NonNullable<ReturnType<typeof useEx
   const facts = [born, person.birthplace].filter(Boolean).join(' · ');
   return <>
     {facts && <p className="person-facts" dir="auto">{facts}</p>}
-    {person.overview && <Synopsis text={person.overview} />}
+    {person.overview && <Synopsis text={person.overview} expansion={biography} />}
   </>;
 }
 
@@ -822,7 +824,7 @@ export function WorksDialog({ source, slotId, itemId, visit, open, discovery, na
   }
   function close() { reset(); navigation.select(); }
   const t = useMessages(), [show, setShow] = useState(visit.show);
-  const { id, name, movies, series, loading, empty } = useCredits(source.video, slotId, itemId, visit);
+  const { id, name, movies, series, loading, empty, biography, snapshot } = useCredits(source.video, slotId, itemId, visit);
   const selectedSeries = useMemo(() => show && { seriesId: show.id }, [show]);
   const episodes = useExtra(source.video, slotId, id, 'filmography', !!show, selectedSeries, visit.episodes);
   const [category, setCategory] = useState(visit.category);
@@ -862,8 +864,7 @@ export function WorksDialog({ source, slotId, itemId, visit, open, discovery, na
     if (entry.id === itemId && (!discovery || entry.kind === discovery)) { close(); return; }
     trigger.focus({ preventScroll: true });
     remember(trigger);
-    navigation.remember({ ...visit, category, show, positions: positions.current,
-      movies: movies.snapshot, series: series.snapshot, episodes: episodes.snapshot });
+    navigation.remember({ ...snapshot, category, show, positions: positions.current, episodes: episodes.snapshot });
     const controller = new AbortController();
     attempt.current = { controller, trigger };
     catalog.opening(trigger);
@@ -880,7 +881,7 @@ export function WorksDialog({ source, slotId, itemId, visit, open, discovery, na
     navigation={{ icon: 'back', ref: header, subtitle: show ? t('library:episodeCredits') : person?.role && creditRole(t, person.role),
       cover: person && <span className="person-art"><Artwork variant="avatar" url={person.imageUrl} fallback={<Icon name="user" size={32} />} /></span> }}>
     <div hidden={!!show || !!category}>
-      {movies.person && <PersonProfile person={movies.person} />}
+      {movies.person && <PersonProfile person={movies.person} biography={biography} />}
       <div className="filmography">
         {loading ? <p role="status">{t('library:loading')}</p> : empty ? <p>{t('home:noResults')}</p> : <>
           <CreditGroup kind="movie" page={movies} choose={choose} viewAll={viewAll} />

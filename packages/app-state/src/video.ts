@@ -393,7 +393,7 @@ export function videoActions(item: LibraryMovie | LibrarySeries, actions: VideoA
 type WorkTerm = import('@mediamanager/plugin-sdk').SourceVideoTerm & { kind: 'genre' | 'studio' };
 type ExtraSnapshot = import('@mediamanager/plugin-sdk').SourceVideoExtraPage & { key: string; failed?: boolean; busy?: boolean };
 export type WorkSelection = ({ person: NonNullable<VideoItem['people']>[number]; term?: never } | { term: WorkTerm; person?: never }) & {
-  movies?: ExtraSnapshot; series?: ExtraSnapshot;
+  movies?: ExtraSnapshot; series?: ExtraSnapshot; biographyExpanded?: boolean;
 };
 
 export function workTerms(item: VideoItem) {
@@ -416,11 +416,13 @@ function useWorks(client: VideoClient, slotId: string, id: string, domain: 'movi
 
 export function useCredits(client: VideoClient, slotId: string, itemId: string, visit: WorkSelection) {
   const id = visit.person?.id ?? itemId;
+  const biography = useState(visit.biographyExpanded ?? false);
   const movies = useWorks(client, slotId, id, 'movie', visit.term, visit.movies);
   const series = useWorks(client, slotId, id, 'series', visit.term, visit.series);
   const loading = [movies, series].every(page => page.busy && !page.entries.length);
   const empty = [movies, series].every(page => !page.busy && !page.entries.length && !page.failed && !page.more);
-  return { id, movies, series, loading, empty, name: (visit.person ?? visit.term).name };
+  const snapshot = { ...visit, biographyExpanded: biography[0], movies: movies.snapshot, series: series.snapshot };
+  return { id, movies, series, loading, empty, name: (visit.person ?? visit.term).name, biography, snapshot };
 }
 
 export function useExtra(client: VideoClient, slotId: string | undefined, id: string | undefined, kind: SourceVideoExtra,

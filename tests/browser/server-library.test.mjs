@@ -2487,7 +2487,7 @@ async function openSearchCatalog(t) {
     }
     if (path === '/Users/' + user + '/Items/' + film.Id) return json(film);
     if (path === '/Items/' + film.Id + '/PlaybackInfo') return json({ MediaSources: [] });
-    if (path === '/Users/' + user + '/Items/' + person.Id) return json({ ...person, Overview: 'Voice actor.' });
+    if (path === '/Users/' + user + '/Items/' + person.Id) return json({ ...person, Overview: 'Voice actor and narrator. '.repeat(24) });
     if (!url.searchParams.has('ParentId') && (url.searchParams.get('PersonIds') === person.Id || url.searchParams.get('StudioIds') === studio.Id)) {
       const items = [film, { Id: series, Name: 'Northbound', Type: 'Series' }]
         .filter(row => row.Type === url.searchParams.get('IncludeItemTypes'));
@@ -2581,11 +2581,13 @@ test('search opens credits across libraries and returns to the selected work and
   const credits = page.locator('.person-modal[open]');
   const movie = credits.locator('.card-link').filter({ hasText: 'Harbor' });
   await profile.click();
-  await credits.getByText('Voice actor.').waitFor();
+  const biography = credits.locator('.detail-synopsis button');
+  await biography.click();
   await credits.getByText('Northbound').waitFor();
   await movie.click();
   await page.locator('.detail-sheet .detail-back').click();
   await credits.locator('.card-link:focus').filter({ hasText: 'Harbor' }).waitFor();
+  assert.equal(await biography.getAttribute('aria-expanded'), 'true');
   await page.keyboard.press('Escape');
   await results.locator('.card-link:focus').filter({ hasText: 'Avery Day' }).waitFor();
   assert.equal(await input.inputValue(), 'Avery');
