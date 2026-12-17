@@ -220,6 +220,7 @@ export function useCatalogOrder(route: CatalogRoute, views: readonly CatalogView
 }
 
 interface Cursor extends SourceCardPage {
+  revision?: string;
   loading?: boolean;
   failed?: string;
   stalled?: number;
@@ -251,12 +252,12 @@ export function libraryTargets(route: CatalogRoute, home: Pick<LibraryHome, 'acc
     if (options.sourceIds && !options.sourceIds.includes(account.slot.slotId) || !search || !search.groups.length || options.group && !search.groups.includes(options.group) ||
       options.excludeGroups && search.groups.every(group => options.excludeGroups!.includes(group)) ||
       !options.text && !identifier && search.empty === 'none' || options.identifiers && !identifier || isMediaAddress(options.text ?? '')) return [];
-    return [{ ...account, identifier, id: JSON.stringify([account.slot.slotId, account.model.revision]) }];
+    return [{ ...account, identifier, id: account.slot.slotId }];
   });
   return routeViews(route, home).flatMap(entry => {
     const tab = options.tab ? entry.view.tabs.find(tab => normalizedTab(tab, entry.view.kind) === options.tab) : entry.view.defaultLandingTab;
     if (!tab) return [];
-    return [{ ...entry, tab, id: JSON.stringify([entry.slot.slotId, entry.view.id, entry.model.revision]) }];
+    return [{ ...entry, tab, id: JSON.stringify([entry.slot.slotId, entry.view.id]) }];
   });
 }
 
@@ -283,24 +284,28 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const pages = state.key === key ? state.pages : active;
   const current = useRef(active);
   const live = useRef(false);
-  const inFlight = useRef(new Set<string>());
+  const inFlight = useRef(new Map<string, string>());
   const seenRefresh = useRef({ key, token: refreshToken });
-  function request(target: Target, previous = false, revalidate = false) {
+  function request(target: Target, previous = false, refresh = false) {
     if (!live.current || current.current !== active) return;
     const { id, slot: { slotId }, model } = target;
     const old = active.get(id);
+    // Keep settled cards mounted across a new presentation for this same
+    // scope and query. Only the new revision can replace them or finish a read.
+    const changed = !!old && old.revision !== model.revision;
+    const revalidate = refresh || changed;
     const offset = revalidate ? (old?.previous ?? 0) : previous ? Math.max(0, (old?.previous ?? 0) - options.limit) : old ? old.next : 0;
-    if (inFlight.current.has(id) || offset === null || previous && !old?.previous) return;
+    const pending = inFlight.current;
+    if (pending.get(id) === model.revision || offset === null || previous && !old?.previous) return;
     const size = revalidate ? Math.max(options.limit, old?.entries.length ?? options.limit)
       : previous ? old!.previous! - offset : options.limit;
     function put(value: Cursor) {
-      if (current.current !== active || !live.current) return;
-      active.set(id, value);
+      if (current.current !== active || !live.current || pending.get(id) !== model.revision) return;
+      active.set(id, { ...value, revision: model.revision });
       setState({ key, pages: new Map(active) });
     }
     const before = old ?? { entries: [], next: 0 };
-    const pending = inFlight.current;
-    pending.add(id);
+    pending.set(id, model.revision);
     // An empty page is also a settled result. Keep its actions mounted during a background refresh.
     if (!revalidate || old?.failed && !old.entries.length) put({ ...before, loading: true, failed: undefined });
     const read = route.type === 'search' ? client.searchCatalog(slotId, model.revision,
@@ -310,14 +315,14 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
         filters: { ...options.filters, ...route.type === 'library' && route.filters },
         letter: !old?.entries.length || old.alphabet === 'filter' ? options.letter : undefined });
     void read.then(page => put(revalidate ? acceptPage(undefined, page, offset, false) : acceptPage(old, page, offset, previous)), error => {
-      if (revalidate && before.entries.length) return;
+      if (revalidate && !changed && before.entries.length) return;
       const failed = error instanceof Error ? error.message : 'unavailable';
-      put({ ...before, failed, retryPrevious: previous, loading: false });
-    }).finally(() => pending.delete(id));
+      put(changed ? { entries: [], next: 0, failed } : { ...before, failed, retryPrevious: previous, loading: false });
+    }).finally(() => { if (pending.get(id) === model.revision) pending.delete(id); });
   }
   const sources = JSON.stringify(targets.map(item => [item.id, item.model.revision]));
   useEffect(() => {
-    current.current = active; live.current = true; inFlight.current = new Set();
+    current.current = active; live.current = true; inFlight.current = new Map();
     seenRefresh.current = { key, token: refreshToken };
     return () => { live.current = false; };
   }, [active]);
@@ -326,8 +331,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const needsRevalidate = seenRefresh.current.key === key && seenRefresh.current.token !== refreshToken;
     if (needsRevalidate) seenRefresh.current = { key, token: refreshToken };
     for (const target of targets) {
-      if (!active.has(target.id)) request(target);
-      else if (needsRevalidate) request(target, false, true);
+      const page = active.get(target.id);
+      if (!page || needsRevalidate || page.revision !== target.model.revision) request(target, false, !!page);
     }
   }, [sources, active, foreground, key, refreshToken]);
   const result = useMemo(() => {

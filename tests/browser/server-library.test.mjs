@@ -2462,8 +2462,9 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
   const film = { Id: '7'.repeat(32), Type: 'Movie', Name: 'Harbor', RunTimeTicks: 900000000 };
   const mutations = [], searches = [];
+  let holdViews;
   let favorite = false, played = false;
-  const api = await listen(t, createServer((req, res) => {
+  const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -2473,6 +2474,7 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
     if (path === '/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava' }, ServerId: 'tv', AccessToken: 'login' });
     if (path === '/Users/' + user) return json({ Id: user, Configuration: {} });
+    if (path === '/UserViews' && holdViews) await holdViews.promise;
     if (path === '/UserViews') return json({ Items: [{ Id: library, Name: 'Drama', CollectionType: 'tvshows' }] });
     if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: { homesection0: 'smalllibrarytiles', homesection1: 'latestmedia' } });
     if (path === '/UserFavoriteItems/' + episode || path === '/Users/' + user + '/PlayedItems/' + episode) {
@@ -2758,17 +2760,23 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await page.locator('.catalog-search .search-clear').click();
   assert.ok(await query.evaluate(node => node.matches(':focus') && !node.value));
 
-  // Closing playback refreshes the source and can replace the original search result.
+  // Return to the still-mounted result before the playback refresh completes.
   await query.fill(film.Name);
   await query.press('Enter');
   const result = results.locator('.card-link').filter({ hasText: film.Name });
   await result.press('Enter');
   await button('Start playback').click();
   await page.locator('.mm-player-error-card .primary').waitFor();
+  holdViews = Promise.withResolvers();
   await videoBack(page).click();
   await page.locator('.detail-start .start:enabled').waitFor();
   await page.keyboard.press('Escape');
   await results.locator('.card-link:focus').filter({ hasText: film.Name }).waitFor();
+  const original = await result.elementHandle();
+  film.ProductionYear = 2021;
+  holdViews.resolve();
+  await result.getByText('2021').waitFor();
+  assert.ok(await original.evaluate(node => node === document.activeElement));
   assert.equal(await query.inputValue(), film.Name);
 });
 
