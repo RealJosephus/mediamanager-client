@@ -1,8 +1,36 @@
-import { useState } from 'react';
+import { useMessages } from '@mediamanager/i18n/react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { IconButton } from './library-heading';
+import { MoreActions, type MenuAction } from './selection-controls';
 
 /** The sheet must leave gestures on this handle to the list. Keyboard moves use the row's buttons. */
 export function useListReorder(disabled: boolean, scroll?: (y: number) => void) {
   const [drag, setDrag] = useState<{ pointer: number; from: number; to: number }>();
+  const restore = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    if (disabled) return;
+    restore.current?.();
+    restore.current = null;
+  });
+  // A save can disable a control or detach its keyed row. Follow the item
+  // or its neighbour without stealing focus if the user has since pressed Tab.
+  function rememberFocus(index?: number, fallback?: () => HTMLElement | null) {
+    const active = document.activeElement;
+    if (drag || !active) return;
+    const item = active.closest<HTMLElement>('[data-reorder-row]');
+    const list = item?.parentElement;
+    if (index !== undefined && item?.dataset.reorderRow !== String(index)) return;
+    restore.current = () => {
+      if (document.activeElement !== active && document.activeElement !== document.body) return;
+      const neighbour = list && index !== undefined ? list.children.item(index) ?? list.lastElementChild : null;
+      const target = item?.isConnected ? item : neighbour;
+      const button = active instanceof HTMLButtonElement && !active.disabled && active.getClientRects().length ? active :
+        Array.from(target?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? []).find(node => node.getClientRects().length);
+      const next = button ?? fallback?.();
+      next?.focus({ preventScroll: true });
+      (next?.closest('li') ?? next)?.scrollIntoView({ block: 'nearest' });
+    };
+  }
   function row(index: number) {
     return {
       'data-reorder-row': index,
@@ -37,5 +65,26 @@ export function useListReorder(disabled: boolean, scroll?: (y: number) => void) 
       </svg>
     </span>;
   }
-  return { row, handle, dragging: !!drag };
+  return { row, handle, rememberFocus };
+}
+
+export function ListItemTools({ title, move, remove, disabled, children }: {
+  title: string; move?: { up?: () => void; down?: () => void; labels?: [string, string] };
+  remove?: { label: string; run(): void }; disabled?: boolean; children?: ReactNode;
+}) {
+  const t = useMessages();
+  const actions: MenuAction[] = [];
+  const movable = move?.up || move?.down ? move : undefined;
+  if (movable) actions.push(
+    { icon: 'up', label: movable.labels?.[0] ?? t('catalog:playlistMoveUp'), run: movable.up },
+    { icon: 'down', label: movable.labels?.[1] ?? t('catalog:playlistMoveDown'), run: movable.down },
+  );
+  if (remove) actions.push({ icon: 'trash', ...remove, danger: true });
+  if (!actions.length) return null;
+  return <div className="list-tools" role="group" aria-label={title}>
+    {movable && children}
+    {actions.map(({ icon, label, run }) => <IconButton key={icon} className="list-action" icon={icon} label={label}
+      disabled={disabled || !run} onClick={run} />)}
+    <MoreActions title={title} actions={actions} disabled={disabled} className="list-more" />
+  </div>;
 }

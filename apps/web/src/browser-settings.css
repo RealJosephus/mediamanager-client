@@ -146,24 +146,21 @@
 }
 .website-languages :is(ul,ol) { list-style: none; padding: 0; margin: 0; }
 .website-languages ol, .language-chooser { border: 1px solid var(--mm-hairline); border-radius: 14px; margin-block: 10px 16px; overflow: hidden; }
-.website-languages ol li, .website-languages li div, .language-chooser > div, .workspace .language-chooser li button { display: flex; align-items: center; }
+.website-languages ol li, .language-chooser > div, .workspace .language-chooser li button { display: flex; align-items: center; }
 .website-languages ol li { min-height: 58px; padding: 6px 10px 6px 16px; padding-inline: 16px 10px; }
 .website-languages ol li + li { border-block-start: 1px solid var(--mm-hairline); }
 .website-languages [data-reorder-handle] { margin-inline-start: -12px; }
 .website-language-name { flex: 1; min-width: 0; line-height: 1.4; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
-.website-language-name bdi + bdi { color: var(--mm-ink-secondary); font-size: 13px; font-weight: 400; white-space: nowrap; }
-.workspace .website-languages button:not(.setting-switch, .language-add) { background: transparent; padding: 0; width: 36px; height: 36px; display: flex; justify-content: center; align-items: center; }
-.website-languages ol button:first-child { rotate: -90deg; }
-.website-languages ol button:nth-child(2) { rotate: 90deg; }
-.website-languages ol button:nth-child(-n+2) svg { transform: none; }
+.website-language-name bdi + bdi { color: var(--mm-ink-secondary); font-size: 13px; font-weight: 400; }
+.workspace .language-chooser button { background: transparent; padding: 0; width: 36px; height: 36px; display: flex; justify-content: center; align-items: center; }
 .workspace .website-languages .language-add { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; height: auto; }
 .language-chooser > div { padding: 8px; gap: 6px; border-block-end: 1px solid var(--mm-hairline); }
 .language-chooser ul { max-height: min(32vh, 300px); overflow-y: auto; overscroll-behavior: contain; padding: 5px; }
 .workspace .website-languages .language-chooser li button { width: 100%; min-height: 44px; height: auto; white-space: normal; text-align: start; padding: 8px 12px; }
-.workspace .website-languages button:not(.setting-switch,.language-add):is(:enabled:hover,:focus-visible) { background: var(--mm-surface-3); }
-.workspace .website-languages button:focus-visible { box-shadow: inset 0 0 0 1.5px var(--mm-outline-subtle); outline: none; }
+.workspace .language-chooser button:is(:enabled:hover,:focus-visible) { background: var(--mm-surface-3); }
+.workspace .website-languages button:not(.anchored-popover-item):focus-visible { box-shadow: inset 0 0 0 1.5px var(--mm-outline-subtle); outline: none; }
 @media (max-width: 639px), (pointer: coarse) {
-  .workspace .website-languages button:not(.setting-switch, .language-add), .workspace .website-languages input { height: 44px; width: 44px; font-size: 16px; }
+  .workspace .language-chooser :is(button,input) { height: 44px; width: 44px; font-size: 16px; }
   .workspace .website-languages ol li { padding-inline: 12px 3px; }
   .website-language-name bdi + bdi { display: block; }
 }

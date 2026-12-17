@@ -3,7 +3,7 @@ import { message as t, resolvedUiLocale } from '@mediamanager/i18n';
 import { useMemo, useRef, useState } from 'react';
 import { Icon } from './icon';
 import { SettingSwitch } from './selection-controls';
-import { useListReorder } from './list-reorder';
+import { ListItemTools, useListReorder } from './list-reorder';
 import type { Execute } from './workspace-chrome';
 
 // Common language and region tags are browseable. Searching for an explicit
@@ -71,30 +71,31 @@ export function WebsiteLanguageSettings({ languages, submit, run }: {
   }
   function move(from: number, to: number) {
     if (from === to || to < 0 || to >= tags.length) return;
+    reorder.rememberFocus(from);
     const next = [...tags];
     next.splice(to, 0, ...next.splice(from, 1));
     void save(next);
+  }
+  function remove(index: number) {
+    reorder.rememberFocus(index, () => add.current);
+    void save(tags.filter((_, i) => i !== index));
   }
   const name = (tag: string) => <span className="website-language-name"><bdi>{describe(tag)}</bdi> <bdi dir="ltr">[{tag}]</bdi></span>;
   return <div className="website-languages">
     <h3>{t('workspace:websiteLanguages')}</h3>
     <p>{t('workspace:languageHelp')}</p>
     <SettingSwitch label={t('workspace:followInterface')} checked={followInterface} disabled={saving}
-      onChange={() => void save(followInterface ? tags : [])} />
-    <ol aria-label={t('workspace:websiteLanguages')}>
+      onChange={() => { reorder.rememberFocus(); void save(followInterface ? tags : []); }} />
+    <ol className="list-rows" aria-label={t('workspace:websiteLanguages')} aria-busy={saving}>
       {tags.map((tag, index) => {
-        function control(label: string, icon: 'chevron-right' | 'trash', click: () => void, disabled: boolean) {
-          return <button type="button" aria-label={label + ' · ' + describe(tag) + ' [' + tag + ']'} title={label}
-            disabled={saving || disabled} onClick={click}><Icon name={icon} size={17} /></button>;
-        }
         return <li key={tag} {...reorder.row(index)}>
           {tags.length > 1 && reorder.handle(index, to => move(index, to))}
           {name(tag)}
-          {tags.length > 1 && <div>
-            {control(t('workspace:moveUp'), 'chevron-right', () => move(index, index - 1), index === 0)}
-            {control(t('workspace:moveDown'), 'chevron-right', () => move(index, index + 1), index === tags.length - 1)}
-            {control(t('workspace:removeLanguage'), 'trash', () => void save(tags.filter(value => value !== tag)), false)}
-          </div>}
+          {tags.length > 1 && <ListItemTools title={describe(tag) + ' [' + tag + ']'} disabled={saving} move={{
+            labels: [t('workspace:moveUp'), t('workspace:moveDown')],
+            up: index ? () => move(index, index - 1) : undefined,
+            down: index < tags.length - 1 ? () => move(index, index + 1) : undefined,
+          }} remove={{ label: t('workspace:removeLanguage'), run: () => remove(index) }} />}
         </li>;
       })}
     </ol>
@@ -111,7 +112,10 @@ export function WebsiteLanguageSettings({ languages, submit, run }: {
             onChange={event => search(event.currentTarget.value)}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing || !matches.length) return;
-              if (e.key === 'ArrowDown') e.currentTarget.closest('.language-chooser')?.querySelector<HTMLButtonElement>('ul button')?.focus();
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                e.currentTarget.closest('.language-chooser')?.querySelector<HTMLButtonElement>('ul button')?.focus();
+              }
               if (e.key === 'Enter') { e.preventDefault(); void save([...tags, matches[0]!]); }
             }} />
           <button type="button" aria-label={t('common:cancel')} onClick={cancel}><Icon name="close" size={17} /></button>

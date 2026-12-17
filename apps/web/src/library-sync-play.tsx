@@ -8,7 +8,8 @@ import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie
 import { fitDialog, useModal } from './modal';
 import { EmptyState } from './empty-state';
 import { Icon } from './icon';
-import { ListCreationForm, ListItemTools } from './media-list';
+import { ListCreationForm } from './media-list';
+import { ListItemTools } from './list-reorder';
 import { IconButton, LibraryHeading } from './library-heading';
 import './library-sync-play.css';
 import { SettingSwitch } from './selection-controls';
@@ -98,7 +99,7 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
         <SettingSwitch label={t('library:groupShuffle')} checked={state.shuffled} onChange={enabled => view.send({ type: 'shuffle', enabled })} />
         <SettingSwitch label={t('library:groupWaitForMe')} checked={!state.ignoreWait} onChange={wait => view.send({ type: 'ignoreWait', enabled: !wait })} />
       </div>
-      {!!view.visibleEntries.length && <ol>{view.visibleEntries.map((entry, index) => {
+      {!!view.visibleEntries.length && <ol className="list-rows">{view.visibleEntries.map((entry, index) => {
         const title = view.title(entry) ?? t('library:groupQueueItem', { number: index + 1 });
         const move = (to: number) => view.send({ type: 'move', queueId: entry.queueId, index: to });
         return <li key={entry.queueId}>

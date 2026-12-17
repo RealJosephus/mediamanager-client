@@ -9,10 +9,10 @@ import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { Icon } from './icon';
 import { MediaImage } from './media-image';
 import { Confirmation, Modal } from './modal';
-import { ListCreationForm, ListItemTools } from './media-list';
+import { ListCreationForm } from './media-list';
 import { EmptyState } from './empty-state';
 import { CatalogEmptyState } from './catalog-card';
-import { useListReorder } from './list-reorder';
+import { ListItemTools, useListReorder } from './list-reorder';
 
 export function LibraryPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
@@ -80,7 +80,7 @@ export function LibraryPlaylists(props: ListProps) {
           {list.overview && <p dir="auto">{list.overview}</p>}
           {list.kind === 'playlist' && !list.editable && <p>{t('catalog:readOnlyList')}</p>}
           {list.total != null && list.total > 0 && <p>{catalogCount(list.entries.length, t, list.total)}</p>}
-          <ol>{list.entries.map((member, position) => {
+          <ol className="list-rows">{list.entries.map((member, position) => {
             const { card, index } = member, image = card.thumbUrl ?? card.posterUrl;
             return <li key={JSON.stringify([index, member.entryId, card.id])} data-member={index} {...reorder.row(index)}>
               <button className="member" data-slide={card.kind === 'photo' ? index : undefined} disabled={disabled || card.missing} onClick={() => state.activate(member)}>

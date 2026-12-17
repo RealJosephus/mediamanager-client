@@ -1,6 +1,6 @@
 .modal.media-list { overflow-wrap: anywhere; }
 .modal.media-list-detail { width: min(800px, 92vw); }
-.media-list .list-tools, .media-list li, .media-list .member {
+.media-list li, .media-list .member {
   display: flex; gap: var(--mm-space-md); align-items: center;
 }
 .media-list p:not([role=alert]), .media-list small { color: var(--mm-ink-secondary); }
@@ -10,7 +10,6 @@
 .media-list .member { min-width: 0; flex: 1; text-align: start; padding: var(--mm-space-sm); min-height: var(--tap-target); border-radius: var(--mm-radius-md); overflow-wrap: anywhere; }
 .media-list .member > span { min-width: 0; }
 .media-list .member > svg { flex: none; color: var(--mm-ink-secondary); }
-.media-list ol { container: media-rows / inline-size; }
 .media-list ol .member { gap: var(--mm-space-md); min-height: 60px; line-height: 1.4; }
 .media-list .member .list-number { flex: none; min-width: 2ch; text-align: end; color: var(--mm-ink-secondary);
   font-variant-numeric: tabular-nums; font-size: 13px; }
@@ -36,9 +35,6 @@
   color: var(--mm-ink-secondary);
 }
 .playlist-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.media-list .list-tools { gap: var(--mm-space-xs); }
-.media-list .list-more[aria-expanded=false] { display: none; }
-.media-list .list-tools:has(.list-more[aria-expanded=true]) .list-action { display: none; }
 .media-list .connection-form { display: grid; gap: var(--mm-space-md); font-size: 14px; }
 .media-list .connection-form:has(~ ul) { padding-block-end: var(--mm-space-lg); border-block-end: 1px solid var(--mm-hairline); }
 .media-list .mm-empty-state[role] { margin-block: clamp(24px, 8vh, 72px); }
@@ -51,12 +47,10 @@
     padding-block-end: calc(var(--modal-inset) + var(--bar-bottom, env(safe-area-inset-bottom))); }
   .modal.media-list-detail > .library-page-head { padding-block-start: calc(var(--bar-top, 0px) + var(--mm-space-sm)); }
 }
-@container media-rows (width < 480px) {
-  .media-list ol li, .media-list .list-tools { gap: 0; }
+@container list-rows (width < 480px) {
+  .media-list ol li { gap: 0; }
   .media-list ol .member { gap: var(--mm-space-sm); padding-inline: var(--mm-space-xs); }
-  .media-list .list-action { display: none; }
-  .media-list .list-more[aria-expanded=false] { display: inline-grid; }
 }
-@container media-rows (width < 320px) {
+@container list-rows (width < 320px) {
   .media-list li:has(.list-tools) .playlist-thumb { display: none; }
 }

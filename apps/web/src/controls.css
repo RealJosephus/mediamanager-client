@@ -574,6 +574,14 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 }
 
 @media (max-height: 320px) { :is(.choice-panel, .anchored-popover)[data-sheet=true] .choice-heading { display: none; } }
+.list-rows { container: list-rows / inline-size; }
+.list-tools { display: flex; align-items: center; gap: var(--mm-space-xs); flex: none; }
+.list-tools .list-more[aria-expanded=false], .list-tools:has(.list-more[aria-expanded=true]) .list-action { display: none; }
+@container list-rows (width < 480px) {
+  .list-tools { gap: 0; }
+  .list-tools .list-action { display: none; }
+  .list-tools .list-more[aria-expanded=false] { display: inline-grid; }
+}
 [data-reorder-handle] {
   display: grid; place-items: center; flex: none; width: var(--tap-target); min-height: var(--tap-target);
   color: var(--mm-ink-secondary); cursor: grab; touch-action: none; user-select: none;

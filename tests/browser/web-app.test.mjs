@@ -3420,6 +3420,34 @@ test('native workspace covers a playing tab and restores its downloads after an 
     assert.equal(await performanceTab.getAttribute('aria-current'), 'page');
     await performanceTab.focus();
   }
+  await settings.getByRole('button', { name: 'Languages' }).click();
+  const languageList = page.getByRole('list', { name: 'Website languages' });
+  const languageRows = languageList.getByRole('listitem');
+  const languageSearch = page.getByRole('searchbox', { name: 'Search by name or language tag' });
+  for (const tag of ['de-DE', 'zh-Hant-HK']) {
+    await button('Add a language').click();
+    await languageSearch.fill(tag);
+    await languageSearch.press('Enter');
+    await languageRows.filter({ hasText: '[' + tag + ']' }).waitFor();
+  }
+  assert.equal(await languageList.locator('.list-action:visible').count(), 0);
+  assert.ok(await languageRows.first().evaluate(row => {
+    const name = row.querySelector('.website-language-name').getBoundingClientRect();
+    const more = row.querySelector('.list-more').getBoundingClientRect();
+    return name.width >= 100 && name.right <= more.left && more.width >= 44 && more.height >= 44;
+  }));
+  await languageRows.nth(1).locator('.list-more').press('Enter');
+  await button('Move up').click();
+  await languageRows.first().filter({ hasText: '[de-DE]' }).locator('.list-more:focus').waitFor();
+  await page.keyboard.press('Enter');
+  await button('Remove language').click();
+  await languageRows.first().filter({ hasText: '[en-US]' }).locator('.list-more:focus').waitFor();
+  await languageRows.last().locator('.list-more').click();
+  await button('Remove language').click();
+  await button('Add a language').and(page.locator(':focus')).waitFor();
+  assert.equal(await languageList.locator('.list-tools, [data-reorder-handle]').count(), 0);
+  await page.getByRole('switch', { name: 'Follow the interface language', checked: false }).press('Enter');
+  await page.getByRole('switch', { name: 'Follow the interface language', checked: true }).and(page.locator(':focus')).waitFor();
   await page.setViewportSize(settingsSize);
   await settings.getByRole('button', { name: 'On startup' }).click();
   const startup = page.getByRole('radiogroup', { name: 'On startup' });
