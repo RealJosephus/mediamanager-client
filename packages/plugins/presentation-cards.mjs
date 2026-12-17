@@ -229,7 +229,10 @@ export function mediaCard(row, options) {
 export function cardPage(response, offset, limit, map) {
   const page = record(response);
   if (!Array.isArray(page.Items)) throw new Error('response');
-  const total = integer(page.TotalRecordCount), count = page.Items.length, end = offset + count;
+  const reported = integer(page.TotalRecordCount), count = page.Items.length, end = offset + count;
+  // Some servers report a zero total even for a full search page. A contradictory
+  // total cannot mark the last page, so fall back to the unfiltered page size.
+  const total = reported !== undefined && count > 0 && reported < end ? undefined : reported;
   const entries = page.Items.flatMap(row => {
     const item = map(row);
     return item ? [item] : [];

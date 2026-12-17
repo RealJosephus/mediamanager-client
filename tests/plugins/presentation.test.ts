@@ -522,6 +522,25 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     assert.equal(page.next, 3);
   });
 
+  test(name + ' continues full search pages with a zero total and stops on a short page', async () => {
+    const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Shows', CollectionType: 'tvshows' }],
+      pager(_path, query) {
+        const items = query.get('StartIndex') === '0'
+          ? [{ Id: show, Name: 'Northbound', Type: 'Series' }, { Id: a, Name: 'Northbound season', Type: 'Season' }]
+          : [{ Id: b, Name: 'Northern lights', Type: 'Series' }];
+        return Response.json({ Items: items, TotalRecordCount: 0 });
+      } });
+    const model = await session.presentation!({ television: false });
+    const query = { text: 'North', excludeGroups: ['seasons'], limit: 2 } as const;
+    const first = await session.searchCatalog!(model.revision, { ...query, offset: 0 });
+    assert.deepEqual(first.entries.map(item => item.id), [show]);
+    assert.equal(first.total, undefined);
+    assert.equal(first.next, 2);
+    const last = await session.searchCatalog!(model.revision, { ...query, offset: first.next });
+    assert.deepEqual(last.entries.map(item => item.id), [b]);
+    assert.equal(last.next, null);
+  });
+
   test(name + ' keeps the series order and external identity on search cards', async () => {
     const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Shows', CollectionType: 'tvshows' }],
       pager(_path, query) {
