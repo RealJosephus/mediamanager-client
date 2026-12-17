@@ -126,6 +126,7 @@ img.mm-img[data-img-variant="avatar"][data-img-state="loaded"] {
   .mm-mini-player-cover,
   .mm-listening-cover,
   .music-cover-frame:not(.artist),
+  .home-library-cover,
   .playlist-thumb
 ):has(> img.mm-img[data-img-state="loading"]) {
   animation: mm-micro-breathe 1.5s ease-in-out infinite;
@@ -209,7 +210,7 @@ img.mm-img[data-img-variant="logo"][data-img-state="loaded"] {
 [data-reduced-motion] .home-skeleton :is(.card-art::before, .skeleton-title::after),
 [data-reduced-motion] .detail-scroll::after,
 [data-reduced-motion] .home-spotlight::before,
-[data-reduced-motion] :is(.card-menu-thumb, .mm-mini-player-cover, .mm-listening-cover, .music-cover-frame, .playlist-thumb) {
+[data-reduced-motion] :is(.card-menu-thumb, .mm-mini-player-cover, .mm-listening-cover, .music-cover-frame, .home-library-cover, .playlist-thumb) {
   animation: none !important;
 }
 
