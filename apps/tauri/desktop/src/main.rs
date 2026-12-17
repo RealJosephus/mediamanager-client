@@ -131,6 +131,8 @@ fn open_network(
 #[serde(rename_all = "camelCase")]
 struct Status {
     title: Option<String>,
+    #[cfg(target_os = "macos")]
+    window_fullscreen: Option<bool>,
     can_read_local_companion: bool,
     video_mask_providers: Vec<String>,
     playback_filters: Vec<mediamanager_native_playback::FilterKind>,
@@ -150,6 +152,9 @@ struct Status {
 
 #[tauri::command]
 fn playback_status(window: WebviewWindow) -> Result<Status, String> {
+    // AppKit may handle Escape without sending a key event to WKWebView.
+    #[cfg(target_os = "macos")]
+    let window_fullscreen = window.is_fullscreen().ok();
     let (status_out, next_title) = with_player(|state| {
         if let Some(error) = state.player.take_error() {
             state.title = None;
@@ -166,6 +171,8 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
         Ok((
             Status {
                 title: name,
+                #[cfg(target_os = "macos")]
+                window_fullscreen,
                 can_read_local_companion: state.local_file.is_some(),
                 video_mask_providers: if state.protected_content {
                     vec![]

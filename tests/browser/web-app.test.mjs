@@ -1057,6 +1057,42 @@ test('desktop transport keys respect editing, focus, delayed clocks, live media 
   assert.equal(await page.evaluate(() => window.keys.at(-2)[1]), false);
 });
 
+test('a system fullscreen exit restores the window controls and stops on the first click', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 810, height: 460 } });
+  await page.addInitScript(() => {
+    const status = { title: 'Window.mkv', time: 12, duration: 96, paused: true, ended: false };
+    window.calls = [];
+    window.__TAURI_INTERNALS__ = { invoke: async (method, args) => {
+      if (method === 'window_caption') return args.action === 'attach' ? { platform: 'macos', maximized: false } : false;
+      if (method === 'playback_status') {
+        if (window.nativeFull) window.fullscreenReads = (window.fullscreenReads ?? 0) + 1;
+        return { ...status, windowFullscreen: !!window.nativeFull };
+      }
+      if (method === 'fullscreen') window.nativeFull = args.enabled;
+      else if (method === 'stop') status.title = null;
+      else throw Error('Unexpected native command ' + method);
+      window.calls.push(method);
+    } };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  const caption = page.locator('.window-caption');
+  await caption.waitFor();
+  await page.getByRole('button', { name: 'Enter immersive view' }).click();
+  await caption.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => window.fullscreenReads >= 3);
+  // AppKit can leave the fullscreen Space without forwarding Escape to the webview.
+  await page.evaluate(() => { window.nativeFull = false; });
+  await caption.waitFor();
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.locator('.native-stage[data-empty]').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls), ['fullscreen', 'stop']);
+});
+
 test('touching hidden web and native controls reveals them before a second tap pauses the movie', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

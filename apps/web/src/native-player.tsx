@@ -35,6 +35,7 @@ import type { PlaybackTracks } from '../../tauri/playback/tracks';
 import type { SavedHeadsetLayout } from './headset-layout';
 
 interface Status extends NativePlaybackStatus {
+  windowFullscreen?: boolean | null;
   immersiveActive?: boolean;
   headsetPanel?: boolean;
   canReadLocalCompanion?: boolean;
@@ -213,6 +214,17 @@ export function NativePlayerApp() {
     await command('set_paused', { paused: !state.paused && !state.ended });
   }
   const fullscreen = useRef({ requested: false, applied: false, revision: 0 });
+  const windowFullscreen = useRef(false);
+  useEffect(() => {
+    if (state.windowFullscreen == null) return;
+    // React enters immediately. Only an observed native exit should undo it.
+    const exited = windowFullscreen.current && !state.windowFullscreen;
+    windowFullscreen.current = state.windowFullscreen;
+    if (exited && fullscreen.current.requested) {
+      fullscreen.current = { requested: false, applied: false, revision: fullscreen.current.revision + 1 };
+      setImmersive(false);
+    }
+  }, [state.windowFullscreen]);
   const full = useCallback(async (enabled: boolean) => {
     // The window can resize before the bridge returns its playback status. Escape
     // must already target fullscreen, even while the enter command is pending.
