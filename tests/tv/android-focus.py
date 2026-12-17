@@ -477,6 +477,8 @@ def local_comments():
     select_button("Back")
     wait_focus("Comment filters")
     select_button("Close")
+    wait_focus("Danmaku")
+    wait_button("Play")
     visible_comment("comments-top-filtered", red, False)
     select_button("Danmaku")
     select_button("Show danmaku")

@@ -582,7 +582,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
 
   const error = commandError || pollError;
   const { opacity, wake: wakeOsd, inactive } = useTvOverlay(!network?.audioOnly && state && !state.paused && !state.ended &&
-    !state.buffering && !error && !statistics && !scrubbing ? item.uri : undefined, menuOpen);
+    !state.buffering && !error && !statistics && !scrubbing && !menuOpen ? item.uri : undefined);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [transportHeight, setTransportHeight] = useState(0);
   const commentInsets = useMemo(() => inactive ? undefined : {
@@ -742,7 +742,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
   return <View className="flex-1 bg-black">
     {Surface ? <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} source={device?.file} style={StyleSheet.absoluteFill} /> : null}
     <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity }]}>
-      <VideoScrims />
+      {!menuOpen && <VideoScrims />}
     </Animated.View>
     {comments && state?.trackRevision && !pollError && (maskTarget || !(pendingSeek.current && Date.now() < pendingSeek.current.expires
       && Math.abs(state.time - pendingSeek.current.target) > 1))
@@ -753,7 +753,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
         press={() => { returnToPlay(); prompt.skip(); }} />
       <NavigationAction overlay icon="close" onFocus={wakeOsd} label={t('player:dismissSkip')} press={() => { returnToPlay(); prompt.dismiss(); }} />
     </View>}
-    {/* Keep the trigger mounted for focus restoration. Only the native modal should show a focus ring. */}
+    {/* Keep the trigger mounted. Modal visibility belongs to the same commit as
+        focus restoration, independent of the native idle animation. */}
+    <View pointerEvents="box-none" style={{ flex: 1, opacity: menuOpen ? 0 : 1 }}>
     <Animated.View pointerEvents={inactive ? 'none' : 'box-none'} importantForAccessibility={inactive ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={inactive} style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
       <PlaybackMenus key={'menu/' + item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
@@ -839,6 +841,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
         </PlayerOsd>}
       </PlaybackMenus>
     </Animated.View>
+    </View>
     </TVControlsActive.Provider>
     {inactive && <Pressable style={StyleSheet.absoluteFill} hasTVPreferredFocus accessible={false} focusable onPress={returnToPlay} />}
   </View>;
