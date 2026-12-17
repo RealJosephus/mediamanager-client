@@ -3,6 +3,7 @@ import { connectWindowAppearance, useWindowAppearance } from './window-appearanc
 import { useVideoFullscreen } from './video-fullscreen';
 import { DevicePreferences, useDevicePreferences } from './device-preferences';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { mediaFailureCode, playbackFailureText } from '@mediamanager/app-state/video';
 import { connectBackNavigation } from './back-navigation';
 import { connectGamepadNavigation } from './gamepad-navigation';
 import { renderDesignTokenStylesheet } from '@mediamanager/design-tokens';
@@ -184,6 +185,11 @@ function PlayerApp() {
     if (operation.current) return;
     preparePlaybackAudio();
     const controller = new AbortController();
+    const reportPlaybackFailure = (reason: unknown) => {
+      if (controller.signal.aborted) return;
+      setError(mediaFailureCode(reason) ? playbackFailureText(reason, !file) :
+        reason instanceof Error ? reason.message : String(reason));
+    };
     operation.current = controller; setError(''); setPhase('opening');
     if (!resume && phase === 'idle' && automatic.value === 'true' && !audioOnly) enterOnPlay();
     try {
@@ -192,8 +198,7 @@ function PlayerApp() {
       if (!file && !stream) throw new Error(t('home:streamUnavailable'));
       const open = (audio: AssociatedAudioFile<File> | undefined, allTracks: boolean) =>
         file
-          ? playFile(container, frame, file, prepared!.probe, controller.signal,
-            message => { if (!controller.signal.aborted) setError(message); }, audio, title?.captions, allTracks)
+          ? playFile(container, frame, file, prepared!.probe, controller.signal, reportPlaybackFailure, audio, title?.captions, allTracks)
           : playNetworkMovie(container, frame, {
             url: stream!.url,
             title: stream!.title,
@@ -204,7 +209,7 @@ function PlayerApp() {
             audioIndices: [],
             isHls: stream!.isHls,
             playMethod: 'DirectPlay',
-          }, controller.signal, message => { if (!controller.signal.aborted) setError(message); });
+          }, controller.signal, reportPlaybackFailure);
       let player: FilePlayback, restoreTrack = -1;
       try { player = await open(source, allAudioTracks); }
       catch (reason) {
@@ -248,7 +253,8 @@ function PlayerApp() {
       if (!controller.signal.aborted) { setState(player.state()); setPhase('playing'); }
     } catch (reason) {
       if (controller.signal.aborted) return;
-      void stop(); setError(reason instanceof Error ? reason.message : String(reason));
+      reportPlaybackFailure(reason);
+      void stop();
     }
   }
   async function toggle() {

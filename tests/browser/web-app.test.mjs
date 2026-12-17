@@ -700,6 +700,17 @@ test('plays an extensionless stream from the start hub while keeping its query o
   assert.ok(ranges.length >= 2);
   assert.equal(await page.getByText(/sample-access/).count(), 0);
   await page.getByRole('button', { name: 'Stop playback' }).click();
+
+  // Replay the same signed link through the decoder without a Web Audio device.
+  await page.evaluate(() => {
+    HTMLMediaElement.prototype.canPlayType = () => '';
+    window.AudioContext = undefined;
+  });
+  const replay = page.getByRole('button', { name: 'Start playback' });
+  await replay.click();
+  assert.equal(await page.getByRole('alert').innerText(), 'Could not initialize audio output.');
+  assert.ok(await replay.isEnabled());
+  assert.equal(await page.getByText(/sample-access/).count(), 0);
 });
 
 test('previews played video frames without seeking or opening another media source', async t => {
