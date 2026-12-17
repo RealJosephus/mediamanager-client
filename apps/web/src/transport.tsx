@@ -9,12 +9,12 @@ import 'virtual:player-feedback.css';
 export { Icon } from './icon';
 export type { TransportState, TransportProps } from './core-player';
 
-export function PlaybackOpening({ cancel, backdrop }: { cancel?: () => void; backdrop?: Ref<HTMLDivElement> }) {
+export function PlaybackPending({ cancel, backdrop, closing }: { cancel?: () => void; backdrop?: Ref<HTMLDivElement>; closing?: boolean }) {
   const t = useMessages();
   return <>
     {backdrop && <div ref={backdrop} className="playback-backdrop" aria-hidden="true" />}
     <div className="playback-opening">
-      <span role="status">{t('player:opening')}</span>
+      <span role="status">{t(closing ? 'library:loading' : 'player:opening')}</span>
       {cancel && <button type="button" onClick={cancel}>{t('common:cancel')}</button>}
     </div>
   </>;

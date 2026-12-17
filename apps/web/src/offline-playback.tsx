@@ -19,7 +19,7 @@ import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
-import { Icon, PlaybackOpening, PlaybackOutput, useIdleControls } from './transport';
+import { Icon, PlaybackPending, PlaybackOutput, useIdleControls } from './transport';
 
 export function OfflinePlayback({ file, item, source, playback, back }: {
   file?: File; playback?: LibraryPlaybackBackend; item: DownloadItem; source: ReturnType<typeof openLibrarySource>; back(): void;
@@ -164,7 +164,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       ref={stage} data-immersive={immersive || undefined} tabIndex={-1} aria-label={t('player:mediaPlayer')} style={safeArea}>
       <div className="surface" ref={surface} />
       {panels}
-      {opening && !player && <PlaybackOpening cancel={back} />}
+      {opening && !player && <PlaybackPending cancel={back} />}
       {!opening && !player && !native && <button className="start play-disc" disabled={file ? prepared?.file !== file : !playback?.openOffline}
         aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')} onClick={() => void start()}><Icon name="play" /></button>}
       {prompt && <SkipSegment prompt={prompt} />}

@@ -147,6 +147,9 @@
 .detail-tools > button { margin: calc(var(--top) + 8px) var(--side) 0; max-width: 174px; }
 .detail-sheet .detail-tools button.app-settings { width: var(--tap-target); padding: 0; justify-content: center; }
 .detail-scroll:has(.detail-playing) .detail-tools .app-settings { display: none; }
+.detail-scroll:has(.detail-playing) .library-detail-actions { padding-inline-end: var(--side); }
+.library-detail:has(.detail-playing .next-episode) .library-detail-actions[data-transport-visible] .detail-next:not(:focus-visible) { display: none; }
+.library-detail:has(.detail-playing .next-episode) .library-detail-actions[data-transport-visible] .detail-episode-picker { border-radius: var(--control-radius); }
 .detail-sheet .secondary { background-color: color-mix(in srgb, var(--mm-surface-3) 94%, var(--mm-surface-modal)); max-width: 100%; }
 .detail-sheet button.secondary:is(:hover, :focus-visible, [aria-pressed=true], [aria-expanded=true]) {
   background-color: var(--mm-surface-3);

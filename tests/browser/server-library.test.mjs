@@ -1732,6 +1732,8 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     return node.querySelector('.detail-playing .stage').getBoundingClientRect()[edge] - toolbar.bottom;
   }, edge);
   assert.ok(Math.abs((await playerEdge('top')) - 8) <= 1);
+  assert.equal(await episodeNav.locator('.detail-next').isVisible(), false);
+  assert.equal(await page.getByRole('button', { name: 'Next episode', exact: true }).count(), 1);
   assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Season 1', 'Starlight', 'E1–2', '']);
   await backdrop('season-art');
   const stageHeight = (await page.locator('.detail-playing .stage').boundingBox()).height;
@@ -1743,6 +1745,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.waitForFunction(() => document.querySelector('.detail-playing .stage').getBoundingClientRect().bottom <=
     document.querySelector('.library-detail-actions').getBoundingClientRect().bottom + 1);
   assert.ok(Math.abs(await playerEdge('bottom')) <= 1);
+  await episodeNav.locator('.detail-next').waitFor();
   await move(-stageHeight);
   await page.waitForFunction(() => Math.abs(document.querySelector('.detail-playing .stage').getBoundingClientRect().top -
     document.querySelector('.library-detail-actions').getBoundingClientRect().bottom - 8) <= 1);

@@ -16,7 +16,7 @@ import { droppedFiles } from './dropped-files';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { loadPlaybackDecoder, playFile, playNetworkMovie, type FilePlayback } from './file-player';
 import { preparePlaybackAudio } from './browser-levels';
-import { Icon, PlaybackOpening, PlaybackOutput, useIdleControls } from './transport';
+import { Icon, PlaybackPending, PlaybackOutput, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
@@ -459,7 +459,7 @@ function PlayerApp() {
                 {i === index && <Icon name="check" size={16} />}
               </button>
             </li>)}</ol></aside> : undefined} />
-          {phase === 'opening' && <PlaybackOpening cancel={stop} />}
+          {phase === 'opening' && <PlaybackPending cancel={stop} />}
           {phase === 'idle' && <button className="start play-disc" disabled={!!file && prepared?.file !== file}
             aria-label={t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
         </section>

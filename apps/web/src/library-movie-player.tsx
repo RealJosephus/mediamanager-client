@@ -34,7 +34,7 @@ import { PlaybackQuality } from './playback-quality';
 import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
-import { Icon, PlaybackOpening, PlaybackOutput, useIdleControls, type TransportState } from './transport';
+import { Icon, PlaybackPending, PlaybackOutput, useIdleControls, type TransportState } from './transport';
 
 export type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
   statistics(): PlaybackStatistics | Promise<PlaybackStatistics>;
@@ -102,12 +102,16 @@ function alignInlinePlayer(frame: HTMLElement, present?: LibraryPlaybackBackend[
   const toolbar = article?.querySelector<HTMLElement>('.library-detail-actions');
   if (!scroll || !article || !toolbar) return;
   let start = 0, end = 0, origin = 0, glidePos = 0, first = true;
+  let transportStart = 0, transportEnd = 0;
   let timer: number | undefined;
   let anim = 0;
   let expectedTop: number | null = null;
   let holding = false;
   let previous = '';
   const placeVideo = () => {
+    // Keep the sticky shortcut available when the transport has scrolled out of reach.
+    const here = scroll.scrollTop;
+    toolbar.toggleAttribute('data-transport-visible', here >= transportStart && here < transportEnd);
     if (!present) return;
     const box = frame.getBoundingClientRect();
     if (!box.width || !box.height) return;
@@ -193,6 +197,8 @@ function alignInlinePlayer(frame: HTMLElement, present?: LibraryPlaybackBackend[
     const top = here + box.top - scroll.getBoundingClientRect().top;
     start = Math.max(0, Math.round(top - parseFloat(getComputedStyle(scroll).scrollPaddingBlockStart)));
     end = Math.ceil(top + box.height - toolbar.offsetHeight);
+    transportStart = Math.floor(top + box.height - scroll.clientHeight);
+    transportEnd = end - (parseFloat(getComputedStyle(toolbar).getPropertyValue('--tap-target')) || 44);
     // Short descriptions still need enough room for the video to clear the sticky toolbar.
     article.style.minHeight = 'calc(var(--detail-height) + ' + end + 'px)';
     if (atStart || atEnd) snapImmediate(atStart ? start : end);
@@ -318,6 +324,7 @@ function alignInlinePlayer(frame: HTMLElement, present?: LibraryPlaybackBackend[
   if ('onscrollend' in window) scroll.addEventListener('scrollend', settle);
   return () => {
     observer.disconnect();
+    toolbar.removeAttribute('data-transport-visible');
     window.visualViewport?.removeEventListener('resize', placeVideo);
     window.visualViewport?.removeEventListener('scroll', placeVideo);
     frame.removeEventListener('sheet-position', placeVideo);
@@ -990,7 +997,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       {inHeadset && <header className="native-header">
         <button className="secondary" aria-label={t('player:stop')} onClick={stopFromControls}><Icon name="back" /></button>
       </header>}
-      {phase === 'opening' && <PlaybackOpening backdrop={screen?.setOpening} cancel={group ? undefined : stopFromControls} />}
+      {(phase === 'opening' || phase === 'stopping' && !error) && <PlaybackPending backdrop={screen?.setOpening}
+        closing={phase === 'stopping'} cancel={group || phase === 'stopping' ? undefined : stopFromControls} />}
       {phase === 'idle' && !recovering && (!group || error === 'library:tapToPlay') && <button className="start play-disc" disabled={disabled} onClick={() => void start()}
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {captionName && !inactive && <output className="rewind-caption" dir="auto">{t('player:rewoundSubtitle', { track: captionName })}</output>}
