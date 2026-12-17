@@ -1,4 +1,4 @@
-import { librarySettings } from './library-controls.mjs';
+import { libraryCard, librarySettings } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -204,7 +204,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
-  await page.getByRole('button', { name: 'Filtered Original', exact: true }).click();
+  await libraryCard(page, movie.Name).click();
   if (denyPlayback) {
     await page.getByRole('button', { name: 'Start playback', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: 'The server reported a playback limit.' }).waitFor();

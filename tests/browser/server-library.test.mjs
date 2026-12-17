@@ -1,4 +1,4 @@
-import { librarySettings } from './library-controls.mjs';
+import { libraryCard, librarySettings } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -116,7 +116,7 @@ test('previews indexed library video with one bounded Range and leaves the pause
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
-  const title = page.getByRole('button', { name: movie.Name, exact: true });
+  const title = libraryCard(page, movie.Name);
   await title.click();
   const start = page.getByRole('button', { name: 'Start playback', exact: true });
   const stop = { async click() {
@@ -271,11 +271,11 @@ test('cancels a device code and restores the account paired with a new code', as
   approved = true;
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
-  await page.getByRole('button', { name: 'Paired library' }).waitFor();
+  await libraryCard(page, 'Paired library').waitFor();
   await page.reload();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
-  await page.getByRole('button', { name: 'Paired library' }).waitFor();
+  await libraryCard(page, 'Paired library').waitFor();
   assert.equal(issued, 2);
   assert.equal(redeems, 1);
 });
@@ -1649,7 +1649,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     const still = document.querySelector('.detail-poster');
     return still?.naturalWidth && new URL(still.src).searchParams.get('tag') === 'launch-still';
   });
-  for (const width of [initialViewport.width, 900, 899, 828, 640]) {
+  for (const width of [initialViewport.width, 900, 899, 828, 713, 640]) {
     await page.setViewportSize({ width, height: 641 });
     assert.ok(await page.locator('.detail-summary').evaluate(summary => {
       const image = summary.querySelector('.detail-poster');
@@ -1659,7 +1659,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       const synopsis = summary.querySelector('.detail-synopsis').getBoundingClientRect();
       return Math.abs(art.width / art.height - image.naturalWidth / image.naturalHeight) < 0.02 &&
         play.top > art.bottom && Math.abs(play.left - art.left) <= 2 && play.right <= art.right + 2 &&
-        controls.left > art.right && synopsis.top >= Math.max(controls.bottom, play.bottom) &&
+        controls.left > art.right && play.bottom >= controls.bottom - 1 && synopsis.top >= play.bottom &&
         Math.abs(synopsis.left - art.left) <= 2 && summary.scrollWidth <= summary.clientWidth;
     }), 'Playback stays under the episode still and the synopsis clears both columns at ' + width);
   }
@@ -1969,7 +1969,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await seasonGrid.waitFor();
   await page.getByRole('button', { name: 'Back to TV shows' }).click();
   await page.locator('.catalog-tabs').getByRole('button', { name: 'Next up', exact: true }).click();
-  const nextCard = page.locator('.card-link:visible').filter({ hasText: 'Drift' });
+  const nextCard = libraryCard(page, 'Drift');
   await nextCard.waitFor();
   assert.match(await nextCard.innerText(), /Starlight\s+S1E3\s*·\s*Drift/);
   await nextCard.locator('.card-art').click({ button: 'right', position: { x: 18, y: 22 } });
@@ -2335,7 +2335,8 @@ async function playFromLibrary(t, engine, format) {
   assert.equal(searches.at(-1).url.searchParams.get('StartIndex'), '0');
   await page.getByRole('button', { name: 'Continue watching' }).click();
   await page.getByRole('heading', { name: 'Continue watching' }).waitFor();
-  const continuing = page.getByRole('button', { name: /^Film 41 0:/ });
+  const continuing = libraryCard(page, 'Film 41');
+  assert.match(await continuing.locator('.resume-caption').innerText(), /Resume at 0:/);
   await continuing.click();
   await resumeMovie();
   await slider.press('End');

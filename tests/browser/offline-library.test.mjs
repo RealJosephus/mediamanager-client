@@ -1,4 +1,4 @@
-import { librarySettings } from './library-controls.mjs';
+import { libraryCard, librarySettings } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -103,7 +103,7 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await button(page, 'Sign in').click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
-  await button(page, item.Name).click();
+  await libraryCard(page, item.Name).click();
   const versions = page.getByRole('group', { name: 'Version' });
   await versions.getByRole('button').click();
   await versions.getByRole('option', { name: 'Original' }).click();

@@ -1,4 +1,4 @@
-import { librarySettings } from './library-controls.mjs';
+import { libraryCard, librarySettings } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -121,7 +121,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await button('Sign in').click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
-  await button(movie.Name).click();
+  await libraryCard(page, movie.Name).click();
   await page.getByRole('heading', { name: movie.Name, exact: true }).waitFor({ timeout: 8000 }).catch(async error => {
     t.diagnostic(await page.locator('body').innerText()); throw error;
   });
@@ -143,7 +143,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await button('Back to movies').click();
   await page.getByRole('dialog', { name: movie.Name }).waitFor({ state: 'hidden' });
   await button(status).waitFor();
-  await button(movie.Name).click();
+  await libraryCard(page, movie.Name).click();
   await page.getByRole('dialog', { name: movie.Name }).getByRole('button', { name: 'Add The group film to the group queue' }).click();
   const count = route => requests.filter(entry => entry.route === '/SyncPlay/' + route).length;
   await until(() => count('Ready') === 1);

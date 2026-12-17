@@ -476,6 +476,9 @@ dialog.modal.home-settings { width: min(720px, 96vw); padding: 0 var(--menu-inse
 .card-actions { position: absolute; bottom: 2px; inset-inline-end: -4px; display: grid; place-items: center;
   min-height: 38px; min-width: 38px; border-radius: 50%; color: var(--color-secondary-ink); }
 .card-actions::after { content: ""; position: absolute; inset: -4px; }
+/* Keep the edge target inside the grid, including its extra hit area. */
+.catalog-grid > .media-card .card-actions { inset-inline-end: 0; }
+.catalog-grid > .media-card .card-actions::after { inset-inline: -6px 0; }
 .card-actions::before { content: ""; position: absolute; width: 28px; height: 28px; border-radius: 50%; }
 .card-actions svg { position: relative; }
 .card-actions[aria-expanded=true] { color: var(--mm-ink); }

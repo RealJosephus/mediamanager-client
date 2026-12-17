@@ -180,10 +180,11 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
   const seasonOf = search && card.kind === 'season' && card.seriesName;
   const title = episode?.heading || seasonOf || card.title;
   const year = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
-  const remaining = resume ? remainingTime(card) : undefined;
-  const timeOnArt = !!remaining && !compact && shape === 'landscape';
+  const resumeTime = resume ? remainingTime(card) ??
+    (!card.duration && card.position > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(card.position) }) : undefined) : undefined;
+  const timeOnArt = !!resumeTime && !compact && shape === 'landscape';
   const context = seasonOf ? seasonCaption(card, t) : episode?.subtitle ||
-    (year ?? (!remaining && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined));
+    (year ?? (!resumeTime && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined));
   const menuContext = lib ? [t(`catalog:${lib.view.kind}` as const), lib.sourceLabel].filter(Boolean).join(' · ') : context;
   const canShuffleLibrary = !!lib && !['live-tv', 'playlists', 'collections'].includes(lib.view.kind);
   const unplayed = card.kind === 'series' || card.kind === 'season' ? card.unplayedCount : undefined;
@@ -255,7 +256,7 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
       show();
     }}>
     <button className={compact ? 'card-link mm-tile' : 'card-link'} data-item-key={cardKey(entry)} data-slide={card.kind === 'photo' ? cardKey(entry) : undefined} type="button" ref={trigger} disabled={busy}
-      aria-label={timeOnArt ? [title, [context, remaining].filter(Boolean).join(' · ')].join(' ') : undefined}
+      aria-label={timeOnArt ? [title, [context, resumeTime].filter(Boolean).join(' · ')].join(' ') : undefined}
       aria-description={badge ? badge.title : undefined}
       onFocus={() => preview?.(entry)} onBlur={() => preview?.()}
       onPointerDown={event => {
@@ -280,15 +281,15 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
             : card.kind === 'series' ? 'tv' : card.kind === 'photo' ? 'photo'
             : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'}>
         <CardFlag played={progress > 0 ? undefined : card.played} unplayedCount={unplayed} />
-        {timeOnArt && <span className="resume-caption">{remaining}</span>}
+        {timeOnArt && <span className="resume-caption">{resumeTime}</span>}
       </CardArtwork>}
       {compact && <span className="tile-icon-box">
         <Icon name={card.kind === 'library' ? 'library' : 'folder'} size={18} />
         {badge && <SourceBadge badge={badge} compact />}
       </span>}
       <CardCaption title={title} lang={card.titleLanguage}>
-        {remaining && !timeOnArt ? <small className="resume-caption">
-          {context && <><HoverTitle>{String(context)}</HoverTitle>{' · '}</>}<span>{remaining}</span>
+        {resumeTime && !timeOnArt ? <small className="resume-caption">
+          {context && <><HoverTitle>{String(context)}</HoverTitle>{' · '}</>}<span>{resumeTime}</span>
         </small> : episode?.code && episode.name ? <small className="episode-caption">
           <bdi>{episode.code}</bdi><span> · </span><HoverTitle>{episode.name}</HoverTitle>
         </small> : context || undefined}

@@ -781,7 +781,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .detail-summary > .episode-artwork { width: 100%; }
   .episode-artwork + .detail-body:has(.episode-info) { display: contents; }
   .episode-artwork + .detail-body > .episode-info { grid-area: 1 / 2 / 3 / 3; }
-  .episode-artwork + .detail-body > .detail-start { grid-area: 2 / 1; }
+  .episode-artwork + .detail-body > .detail-start { grid-area: 2 / 1; align-self: end; }
   .episode-info ~ :not(.detail-start) { grid-column: 1 / -1; }
 }
 @media (max-height: 480px) {

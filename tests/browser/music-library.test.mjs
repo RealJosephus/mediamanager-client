@@ -1,3 +1,4 @@
+import { libraryCard } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -364,7 +365,7 @@ for (const quality of [false, true]) test(quality
   await button('Minimize player').click();
   await button('Library').click();
   await button('All movies').click();
-  await page.getByRole('button', { name: /^Listening room/ }).click();
+  await libraryCard(page, film.Name).click();
   await page.waitForFunction(() => document.querySelector('.music-player.compact audio')?.paused === false);
   await Promise.all([stopped(), page.locator('.detail-start button.start').click()]);
   await page.locator('.detail-sheet [role=alert]').first().waitFor();

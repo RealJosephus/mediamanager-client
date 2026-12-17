@@ -1,3 +1,4 @@
+import { libraryCard } from './library-controls.mjs';
 import { openPanel, closePanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -137,7 +138,7 @@ for (const split of [false, true]) test(split
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
-  await page.getByRole('button', { name: sidecarTitle, exact: true }).click();
+  await libraryCard(page, sidecarTitle).click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   async function returnToDetails() {
     await page.mouse.move(0, 0);

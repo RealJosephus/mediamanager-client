@@ -1,3 +1,4 @@
+import { libraryCard } from './library-controls.mjs';
 import { openPanel, closePanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -164,7 +165,7 @@ for (const scenario of ['quest', 'renewal', 'phone']) test(scenario === 'phone'
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
-  await page.getByRole('button', { name: 'Gallery', exact: true }).click();
+  await libraryCard(page, 'Gallery').click();
   const play = page.locator('.detail-start button.start'), panel = page.locator('[data-panel="headset"]');
   if (phone) {
     const sheet = page.locator('.media-sheet');
