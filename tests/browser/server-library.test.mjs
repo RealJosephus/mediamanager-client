@@ -216,6 +216,20 @@ test('previews indexed library video with one bounded Range and leaves the pause
   assert.equal(sheets, 1);
   assert.equal(probes.length, 5);
   await stop.click();
+
+  // A WebView can play native files but have no Web Audio for decoded FLAC.
+  // Negotiation must not send it back into the same unplayable MKV.
+  await start.waitFor();
+  const beforeUnsupported = mediaReads.length;
+  await page.evaluate(() => { window.AudioContext = undefined; });
+  await start.click();
+  const recovery = page.locator('.mm-player-error-card');
+  await recovery.getByRole('button', { name: 'Retry' }).waitFor();
+  assert.equal(await recovery.getByRole('alert').innerText(), 'There is no supported playback method for this version.');
+  assert.equal(mediaReads.length, beforeUnsupported);
+  assert.equal(await page.getByRole('button', { name: 'Back to details', exact: true }).count(), 1);
+  await stop.click();
+  await page.locator('.detail-start .start:enabled:focus').waitFor();
 });
 test('cancels a device code and restores the account paired with a new code', async t => {
   const player = await listen(t, await createPlayerServer());

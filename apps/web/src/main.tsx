@@ -16,6 +16,7 @@ import { droppedFiles } from './dropped-files';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { loadPlaybackDecoder, playFile, playNetworkMovie, type FilePlayback } from './file-player';
 import { preparePlaybackAudio } from './browser-levels';
+import { browserDecoderAvailable } from './playback-probe';
 import { Icon, PlaybackPending, PlaybackOutput, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
@@ -265,6 +266,7 @@ function PlayerApp() {
     if (!player || !title) return;
     const source = title.companions[next];
     if (source || allAudioTracks) {
+      if (!browserDecoderAvailable()) { setError(t('diagnostics:audioFailed')); return; }
       setLoadingAudioTracks(true); setError('');
       try { await loadPlaybackDecoder(); }
       catch (reason) {

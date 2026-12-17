@@ -1,6 +1,7 @@
 import type { LevelController } from '@mediamanager/app-state/playback-levels';
 import { serverStreamFallback } from '@mediamanager/app-state/video';
 import { confirmHls } from './direct-stream';
+import { browserDecoderAvailable } from './playback-probe';
 import { adoptPreparedAudioContext, appleTouchBrowser, browserLevels } from './browser-levels';
 import { mediaLanguageName, mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { createRenditions, separateVideoRenditions, type Renditions, type VideoVariant } from '@mediamanager/app-state/renditions';
@@ -316,7 +317,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   if (movie.separateVideo && (!split || !movie.audioTracks?.length || movie.protectedContent)) throw Error('unsupported');
   const ordinal = movie.audioIndex === undefined ? -1 : movie.audioIndices.indexOf(movie.audioIndex);
   const preferredAudio = !movie.isHls && ordinal >= 0 && movie.audioIndices.length > 1
-    ? { ordinal, count: movie.audioIndices.length, decoderAvailable: Boolean(movie.extension) } : undefined;
+    ? { ordinal, count: movie.audioIndices.length, decoderAvailable: !!movie.extension && browserDecoderAvailable() } : undefined;
   const files = movie.playMethod === 'DirectPlay' && !movie.protectedContent && !movie.isLive ? movie.externalAudio : undefined;
   let cluster: Awaited<ReturnType<typeof openMatroskaWindows>>;
   if (!files?.length && movie.matroskaWindows && movie.extension === 'mkv' && movie.playMethod === 'DirectPlay' && !movie.contentType) {
@@ -553,6 +554,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     } catch (error) { await destroy(); throw error; }
   }
   if (companion || media.libraryAudio?.length) {
+    if (!browserDecoderAvailable()) throw Error(file ? t('diagnostics:audioFailed') : 'media-audio-output');
     const Engine = await loadPlaybackDecoder();
     signal.throwIfAborted();
     return playHybrid(Engine, companion ?? media.libraryAudio![0]!.file,
@@ -561,7 +563,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   const type = native?.contentType.split(';', 1)[0];
   const url = typeof input === 'string' ? input : URL.createObjectURL(type && input.type !== type ? input.slice(0, input.size, type) : input);
   const adaptive = !!media.isHls || media.extension === 'mpd' || media.extension === 'm3u8';
-  const preferManifestEngine = adaptive && !media.protectedContent &&
+  const preferManifestEngine = adaptive && !media.protectedContent && browserDecoderAvailable() &&
     (typeof MediaSource !== 'undefined' || 'ManagedMediaSource' in window);
   try {
     const selected = await openWebPlayback({ container: surface, presentationContainer: stage, signal,
@@ -582,6 +584,10 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         const { host, player } = await loadPlayer(Engine, failure === undefined ? undefined : () => false);
         let embeddedIndex: number | undefined, initialAudioId: number | undefined;
         try {
+          // Check after demuxing so silent files still play. Starting the audio
+          // pipeline without Web Audio can leave its startup promise pending.
+          if (!browserDecoderAvailable() && player.getStreams().some(stream => stream.mediaType === 'Audio'))
+            throw Error(file ? t('diagnostics:audioFailed') : 'media-audio-output');
           if (media.audioIndex !== undefined) {
             initialAudioId = player.getStreams().find(stream => stream.mediaType === 'Audio' && stream.index === media.audioIndex)?.id;
           }

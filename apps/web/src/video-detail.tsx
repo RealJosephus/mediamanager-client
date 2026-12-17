@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { EpisodeScreen, useEpisodeScreen } from './video-fullscreen';
 import { preparePlaybackAudio } from './browser-levels';
 import { loadPlaybackDecoder } from './file-player';
+import { browserDecoderAvailable } from './playback-probe';
 import { cardIcon } from '@mediamanager/app-state/home';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { diagnosticValue, formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
@@ -1047,7 +1048,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   async function begin(at: number, mode: 'all' | 'main' | 'skip' = 'all', next?: { steps: VideoStep[]; index: number }) {
     preparePlaybackAudio();
     // Overlap engine startup with playback negotiation only once playback is requested.
-    if (!playback && !movie.protectedContent && editionFor(movie)?.container?.toLowerCase() === 'mkv')
+    if (!playback && !movie.protectedContent && browserDecoderAvailable() && editionFor(movie)?.container?.toLowerCase() === 'mkv')
       void loadPlaybackDecoder().catch(() => {});
     const serial = ++request.current;
     setBusy(true); setProblem(undefined);

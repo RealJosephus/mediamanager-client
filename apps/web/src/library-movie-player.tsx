@@ -18,7 +18,7 @@ import { qualityLabel, retainVideoQuality } from '@mediamanager/app-state/rendit
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { probeBrowserPlaybackTypes } from './playback-probe';
+import { browserDecoderAvailable, probeBrowserPlaybackTypes } from './playback-probe';
 import { playNetworkMovie, type FilePlayback, type NetworkMovie } from './file-player';
 import { preparePlaybackAudio } from './browser-levels';
 import type { NativePlaybackStatus } from './native-library-playback';
@@ -59,7 +59,7 @@ export interface LibraryPlaybackBackend {
 }
 const browserPlayback: LibraryPlaybackBackend = {
   supportsMatroskaWindows: true,
-  open: playNetworkMovie, supportedTypes: probeBrowserPlaybackTypes, decoderAvailable: () => typeof WebAssembly === 'object',
+  open: playNetworkMovie, supportedTypes: probeBrowserPlaybackTypes, decoderAvailable: browserDecoderAvailable,
 };
 interface Attempt {
   recovery: PlaybackRecovery;
@@ -583,17 +583,18 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         active.videoLimits = live ? undefined : await playback.videoLimits?.();
         if (signal.aborted) return;
         const limits = active.videoLimits;
+        const decoder = playback.decoderAvailable();
         const prepared = live
-          ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), playback.decoderAvailable())
+          ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), decoder)
           : await active.recovery.prepare(options.previous, recoveryId => source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
-          playback.decoderAvailable(), {
+          decoder, {
             mediaSourceId: options.previous?.mediaSourceId ?? (!movie.versionIdIsPlaceholder ? movie.versionId :
               resolvedEdition.current?.item === movie.id && resolvedEdition.current.slot === movie.slotId ? resolvedEdition.current.id : undefined),
             recoveryId, preferredTier: options.previous?.preferredTier, subtitleStreamIndex: restore?.tracks.subtitle ?? selection?.subtitle,
             quality: options.quality, audioStreamIndex: options.audioStreamIndex ?? failure?.audioStreamIndex ?? selection?.audio,
-            supportsExternalAudio: !movie.protectedContent && (playback.nativeSurface === true ||
+            supportsExternalAudio: decoder && !movie.protectedContent && (playback.nativeSurface === true ||
               typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function' && (typeof MediaSource === 'function' || 'ManagedMediaSource' in window)),
-            supportsMatroskaWindows: playback.supportsMatroskaWindows && !movie.protectedContent,
+            supportsMatroskaWindows: decoder && playback.supportsMatroskaWindows && !movie.protectedContent,
             directVideoProfiles: limits ? playback.directVideoProfiles?.map(profile => ({ ...profile,
               videoCodecs: profile.videoCodecs.filter(codec => limits.videoCodecs.includes(codec)) })) : playback.directVideoProfiles,
             videoLimits: limits,
@@ -1006,11 +1007,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       {windowSurface && alert}
     </section>
     {!windowSurface && <>{!immersive && groupControls}{message ? <div className="mm-player-error-card">
-      <div className="mm-player-error-message">
-        {alert}
-        {recovery && !live && movie.type !== 'recording' && <IconButton icon="close" label={t('library:backToDetails')}
-          disabled={disabled} onClick={() => void finish()} />}
-      </div>
+      {alert}
       <div className="mm-player-error-actions">
         {recovery && <button type="button" ref={retry} className="primary" disabled={disabled} onClick={() => void start()}>
           <Icon name="reload" />{t('common:retry')}

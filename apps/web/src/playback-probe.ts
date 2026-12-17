@@ -13,3 +13,9 @@ export function probeBrowserPlaybackTypes(): string[] {
   const probe = document.createElement('video');
   return HOST_PLAYBACK_MIME_TYPES.filter(type => probe.canPlayType(type) !== '');
 }
+
+// A browser can support WebAssembly and native media elements without the
+// Web Audio output required to play a decoded soundtrack.
+export function browserDecoderAvailable() {
+  return typeof WebAssembly === 'object' && typeof AudioContext === 'function';
+}

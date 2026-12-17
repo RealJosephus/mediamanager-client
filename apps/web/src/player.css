@@ -407,9 +407,7 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
 }
 .stage[hidden] + .mm-player-error-card { margin-top: 0; }
-.mm-player-error-message { display: flex; align-items: center; justify-content: space-between; gap: var(--mm-space-sm); }
-.mm-player-error-message .error { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
-.mm-player-error-message .mm-icon-button { margin-inline-end: -8px; }
+.mm-player-error-card > .error { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .mm-player-error-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .mm-player-error-actions button { min-height: var(--tap-target); }
 .mm-player-error-actions [aria-expanded=true] { color: var(--mm-ink); background-color: var(--mm-surface-3); }
