@@ -29,11 +29,6 @@ export function playerLayout(width) {
   return width >= 640 ? 'wide' : width >= 452 ? 'medium' : 'phone';
 }
 
-export function panelAtBottom(layout, group) {
-  return group === 'queue' || group === 'quality' || layout !== 'phone' && group === 'episodes' ||
-    layout === 'wide' && (group === 'tracks' || group === 'settings');
-}
-
 export function sizePlayer(stage, header) {
   header.toggleAttribute('data-compact', header.clientWidth < 540);
   header.toggleAttribute('data-tight', header.clientWidth < 294);

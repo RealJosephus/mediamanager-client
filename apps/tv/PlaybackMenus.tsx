@@ -1,11 +1,11 @@
 import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import { audioPanels, playerPanels, transportPanelOrder } from '@mediamanager/app-state/player-controls';
+import { audioPanels, OsdMenuButtons, playerPanels, type OsdActions } from '@mediamanager/app-state/player-controls';
 import { qualityLabel } from '@mediamanager/app-state/renditions';
 import { delayLimitMs, useTrackDelay, type TrackDelays } from '@mediamanager/app-state/track-delay';
 import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireOptionalNativeModule } from 'expo';
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Text } from './LocalizedText';
 import { FlatList, ScrollView, StyleSheet, TextInput, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
@@ -68,7 +68,8 @@ function TrackDelay({ kind, revision, surface, delays }: {
 
 type Menu = 'tracks' | 'chapters' | 'quality' | 'sleep' | 'levels';
 
-export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, subtitleTitles }: {
+export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, subtitleTitles }: {
+  children?(actions: OsdActions): ReactNode;
   audioOnly?: boolean;
   sleep?: SleepMenu;
   levels?: LevelController;
@@ -216,11 +217,6 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
   const buttons = { tracks: tracksButton, chapters: chaptersButton, quality: qualityButton, levels: levelButton, sleep: sleepButton };
   const visible = { tracks: showTracks, chapters: showChapters, quality: selectedQuality && quality && quality.options.length > 1,
     levels: showLevels, sleep };
-  const shortcuts: Partial<Record<typeof transportPanelOrder[number], Menu>> = {
-    chapterList: 'chapters', quality: 'quality', tracks: 'tracks', settings: 'levels',
-  };
-  const triggers = transportPanelOrder.map(key => shortcuts[key]).filter((key): key is Menu => !!key && !!visible[key]);
-  if (sleep) triggers.push('sleep');
   const panels = {
     tracks: playerPanels.tracks, chapters: playerPanels.chapterList, levels: playerPanels.settings,
     quality: audioOnly ? audioPanels.quality : playerPanels.quality,
@@ -239,18 +235,25 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
       nextFocusUp: timeline,
     };
   }
-  if (!triggers.length && !open) return null;
+  if (!children && !Object.values(visible).some(Boolean) && !open) return null;
   const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
   const active = (next < 0 ? chapters.length : next) - 1;
   const menuTitle = open ? t(panels[open].label) : '';
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
     label={temporary && track.kind === 'subtitle' && track.selected ? t('player:rewoundSubtitle', { track: track.label }) : track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
   const rewindTrack = temporary && current && subtitles.find(track => track.selected);
-  return <View className="flex-row flex-wrap gap-3">
-    {triggers.map(key => <Action key={key} {...trigger(key)} />)}
-    {rewindTrack && <Text numberOfLines={1} className="self-center text-osd text-lg px-3 py-1 rounded-xl" style={styles.panel}>
+  const button = (key: Menu) => visible[key] ? <Action {...trigger(key)} /> : null;
+  const actions: OsdActions = {
+    chapterList: button('chapters'), quality: button('quality'), tracks: button('tracks'),
+    settings: button('levels'), sleep: button('sleep'),
+    rewind: rewindTrack && <Text numberOfLines={1} className="self-center text-osd text-lg px-3 py-1 rounded-xl" style={styles.panel}>
       {t('player:rewoundSubtitle', { track: rewindTrack.label })}
-    </Text>}
+    </Text>,
+  };
+  return <>
+    {children ? children(actions) : <View className="flex-row flex-wrap gap-3">
+      <OsdMenuButtons actions={actions} layout="wide" />
+    </View>}
     <Modal visible={open !== null} transparent onRequestClose={() => setOpen(null)} onDismiss={() => returnFocus.current?.requestTVFocus?.()}>
       <View style={styles.backdrop}>
         <View className="h-full w-1/2 gap-3" style={[styles.panel, insets]}>
@@ -330,5 +333,5 @@ export function PlaybackMenus({ quality, audioOnly, sleep, levels, delays, expec
         </View>
       </View>
     </Modal>
-  </View>;
+  </>;
 }

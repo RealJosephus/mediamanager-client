@@ -1,7 +1,7 @@
 import { usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import { boostCycle, holdDelay, rateLabel, skipGlyph, skipSteps } from '@mediamanager/host-core/player-osd';
+import { boostCycle, holdDelay, playerLayout, sizePlayer, rateLabel, skipGlyph, skipSteps } from '@mediamanager/host-core/player-osd';
 import { OsdIcon as Icon, type OsdName } from './osd-icon';
-import { playAction, PlayerOsd, type OsdHeaderProps, type TransportButton, type TransportState } from '@mediamanager/app-state/player-controls';
+import { playAction, PlayerOsd, playerPanels, type PlayerPanel, type OsdLayout, type OsdActions, type OsdHeaderProps, type TransportButton, type TransportState } from '@mediamanager/app-state/player-controls';
 import type { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
@@ -12,14 +12,65 @@ import { PlayerRate, type RateMenuChange } from './player-rate';
 type Messages = ReturnType<typeof useMessages>;
 export type { TransportState };
 
+export function useOsdLayout(playing = true) {
+  const header = useRef<HTMLElement>(null);
+  const [transport, setTransport] = useState<HTMLElement | null>(null);
+  const [layout, setLayout] = useState<OsdLayout>('phone');
+  const focus = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const strip = header.current!;
+    const stage = strip.closest<HTMLElement>('.stage, .native-stage')!;
+    const bar = transport?.closest('.controls');
+    const observer = new ResizeObserver(entries => {
+      sizePlayer(stage, strip);
+      const measured = entries.find(entry => entry.target === bar);
+      if (!measured) return;
+      const next = playerLayout(measured.contentRect.width);
+      setLayout(next);
+    });
+    observer.observe(strip);
+    observer.observe(stage);
+    if (bar) observer.observe(bar);
+    sizePlayer(stage, strip);
+    return () => {
+      observer.disconnect();
+      stage.removeAttribute('data-short-picture');
+      stage.removeAttribute('data-minimal-picture');
+    };
+  }, [transport, playing]);
+  useLayoutEffect(() => {
+    const root = header.current!.parentElement!;
+    if (focus.current) root.querySelector<HTMLElement>('[data-panel="' + focus.current + '"]')?.focus({ preventScroll: true });
+    focus.current = undefined;
+    return () => {
+      const active = (root.getRootNode() as Document | ShadowRoot).activeElement;
+      if (active instanceof HTMLElement && root.contains(active)) focus.current = active.dataset.panel;
+    };
+  }, [layout]);
+  return { header, layout: playing ? layout : 'opening' as const, transport, setTransport };
+}
+
+export function OsdPanelButton({ panel, label, open, expanded, controls, shortcut, icon }: {
+  panel: PlayerPanel; label: string; open(trigger: HTMLButtonElement): void;
+  expanded?: boolean; controls?: string; shortcut?: string; icon?: ReactNode;
+}) {
+  const name = playerPanels[panel].icon;
+  return <button type="button" className="panel-button" aria-label={label} aria-haspopup="dialog"
+    aria-expanded={expanded} aria-controls={controls} aria-keyshortcuts={shortcut}
+    title={label} data-panel={panel} onClick={event => open(event.currentTarget)}>
+    {icon ?? (name !== 'vr-headset' && <Icon name={name} size={24} />)}
+  </button>;
+}
+
 export function playerHeader({ ref, label, title, subtitle, navigation, artwork, tools, exit }: {
   ref?: Ref<HTMLElement>; label: string; title: ReactNode; subtitle?: ReactNode;
-  navigation?: ReactNode; artwork?: ReactNode; tools: ReactNode;
+  navigation?: ReactNode; artwork?: ReactNode; tools?: ReactNode;
   exit?: { label: string; run(): void };
 }): OsdHeaderProps {
   return {
     bar: content => <header className="player-strip native-header" ref={ref} role="group" aria-label={label}>{content}</header>,
-    navigation, artwork, title, subtitle, tools,
+    navigation, artwork, title, subtitle,
+    tools: content => <>{tools}<div className="player-tools">{content}</div></>,
     identity: content => <div className="osd-title">
       {exit ? <h1><button type="button" className="episode-return" onClick={exit.run}
         title={exit.label} aria-description={exit.label}>{content}</button></h1> : content}
@@ -29,7 +80,7 @@ export function playerHeader({ ref, label, title, subtitle, navigation, artwork,
 
 export interface TransportProps extends TimelineProps {
   header: OsdHeaderProps;
-  panels?: ReactNode;
+  actions: OsdActions; layout: OsdLayout; menuRef: Ref<HTMLElement>;
   hide(): void;
   levels?: LevelController;
   state: TransportState;
@@ -414,16 +465,15 @@ export function CorePlayer(props: CorePlayerProps) {
       spacer={<span className="transport-spacer" />}
       rate={props.levels && !props.liveLabel && <PlayerRate controller={props.levels} label={t('player:playbackSpeed')}
         back={t('player:siteBack')} onMenu={props.embedded?.rateMenu} />}
-      panels={props.panels ?? <span className="transport-menus" />}
-      trailing={<>
-        {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')}
-          title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={20} /></button>}
-        {props.onPip && <button className="picture-in-picture" title={t('player:pictureInPicture')}
-          aria-label={t('player:pictureInPicture')} onClick={props.onPip}><Icon name="pip" size={24} /></button>}
-        {props.theater}
-        <button disabled={props.fullscreenPending} title={fullLabel} aria-keyshortcuts="F" aria-label={fullLabel}
-          onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
-      </>}>
+      actions={props.actions} layout={props.layout}
+      menus={content => <span className="transport-menus" ref={props.menuRef}>{content}</span>}
+      lock={navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')}
+        title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={20} /></button>}
+      pip={props.onPip && <button className="picture-in-picture" title={t('player:pictureInPicture')}
+        aria-label={t('player:pictureInPicture')} onClick={props.onPip}><Icon name="pip" size={24} /></button>}
+      theater={props.theater}
+      fullscreen={<button disabled={props.fullscreenPending} title={fullLabel} aria-keyshortcuts="F" aria-label={fullLabel}
+        onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>}>
       {renderButton}
     </PlayerOsd>
   </>;

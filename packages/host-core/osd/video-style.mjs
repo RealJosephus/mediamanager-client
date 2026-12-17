@@ -15,9 +15,6 @@ export const skin = `
 .surface { pointer-events: auto; touch-action: none; -webkit-touch-callout: none; }
 .picture-dimmer { background: black; pointer-events: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.player-strip { position: absolute; z-index: 1; inset: var(--safe-top) var(--safe-right) auto var(--safe-left);
-  padding: 12px; display: flex; align-items: center; }
-.player-strip .panel-button, .transport-menus .panel-button { width: 44px; height: 44px; padding: 0; }
 @media (prefers-reduced-motion:no-preference) {
   .overlay { transition: opacity 120ms ease-out; }
   .stage[data-idle] .overlay { transition: opacity 500ms ease; }

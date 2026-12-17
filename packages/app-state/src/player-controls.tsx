@@ -1,6 +1,6 @@
 import { skipSeconds } from '@mediamanager/host-core/player-osd';
 import type { useMessages } from '@mediamanager/i18n/react';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 
 // Keep this module independent of the DOM, native bridges and the application store.
 // The same transport is mounted in isolated site players, the app and native TV.
@@ -19,7 +19,6 @@ export const playerPanels = {
 } as const;
 export type PlayerPanel = keyof typeof playerPanels;
 export const panelOrder = Object.keys(playerPanels) as PlayerPanel[];
-export const transportPanelOrder = ['episodes', 'queue', 'chapterList', 'quality', 'tracks', 'settings'] as const;
 export const audioPanels = {
   quality: { icon: 'music', label: 'library:audioQuality' },
   sleep: { icon: 'moon', label: 'library:sleepTimer' },
@@ -67,28 +66,62 @@ export function TransportButtons({ state, t, back = skipSeconds, forward = skipS
   </>;
 }
 
+export type OsdLayout = 'wide' | 'medium' | 'phone' | 'opening';
+export type OsdActions = Partial<Record<PlayerPanel | 'mask' | 'stop' | 'sleep' | 'filters' | 'rewind', ReactNode>>;
+
+// There is one location for each action. Hosts supply capabilities, never a row of buttons.
+function actionKeys(layout: OsdLayout) {
+  const opening = layout === 'opening';
+  const compact = layout !== 'wide';
+  const small = opening || layout === 'phone';
+  const top: (keyof OsdActions)[] = ['mask', 'comments', 'room'];
+  const bottom: (keyof OsdActions)[] = [];
+  if (compact) top.push('tracks');
+  top.push('headset');
+  (small ? top : bottom).push('episodes');
+  (opening ? top : bottom).push('queue', 'chapterList', 'quality');
+  if (compact) top.push('settings');
+  else bottom.push('tracks', 'settings');
+  top.push('cast', 'stop');
+  bottom.push('sleep', 'rewind', 'filters', 'effects');
+  return { top, bottom };
+}
+
+function buttons(keys: (keyof OsdActions)[], actions: OsdActions) {
+  return keys.map(key => <Fragment key={key}>{actions[key]}</Fragment>);
+}
+
 export type OsdHeaderProps = {
   bar(content: ReactNode): ReactNode;
   navigation?: ReactNode; artwork?: ReactNode;
   identity(content: ReactNode): ReactNode;
-  title: ReactNode; subtitle?: ReactNode; tools: ReactNode;
+  title: ReactNode; subtitle?: ReactNode;
+  tools?(content: ReactNode): ReactNode;
 };
 
-// A panel host can show the header before the decoder is ready.
-export function OsdHeader({ bar, navigation, artwork, tools }: OsdHeaderProps) {
-  return bar(<>{navigation}{artwork}{tools}</>);
+type Shortcuts = { actions: OsdActions; layout: OsdLayout };
+
+export function OsdMenuButtons({ actions, layout }: Shortcuts) {
+  return buttons(actionKeys(layout).bottom, actions);
 }
 
-// Hosts supply primitives and available actions. Input methods never mount
-// their own controls or choose the order of the rows.
-export function PlayerOsd({ header, controls, clock, timeline, row, levels, spacer, rate, panels, trailing, ...transport }: TransportProps & {
+// A panel host can show the header before the decoder is ready.
+export function OsdHeader({ header, actions, layout }: Shortcuts & { header: OsdHeaderProps }) {
+  const tools = buttons(actionKeys(layout).top, actions);
+  return header.bar(<>{header.navigation}{header.artwork}{header.tools ? header.tools(tools) : tools}</>);
+}
+
+export function PlayerOsd({ header, actions, layout, controls, clock, timeline, row, levels, spacer, rate, menus,
+  lock, pip, theater, fullscreen, ...transport }: TransportProps & Shortcuts & {
   header: OsdHeaderProps; controls(content: ReactNode): ReactNode;
   clock: ReactNode; timeline: ReactNode;
   row(kind: 'timeline' | 'transport', content: ReactNode): ReactNode;
-  levels?: ReactNode; spacer: ReactNode; rate?: ReactNode; panels: ReactNode; trailing?: ReactNode;
+  levels?: ReactNode; spacer: ReactNode; rate?: ReactNode; menus?(content: ReactNode): ReactNode;
+  lock?: ReactNode; pip?: ReactNode; theater?: ReactNode; fullscreen?: ReactNode;
 }) {
+  const shortcuts = <OsdMenuButtons actions={actions} layout={layout} />;
   return <>
-    <OsdHeader {...header} />
+    <OsdHeader header={header} actions={actions} layout={layout} />
     {controls(<>
       {header.identity(<>{header.title}{header.subtitle}</>)}
       {row('timeline', <>{clock}{timeline}</>)}
@@ -97,8 +130,8 @@ export function PlayerOsd({ header, controls, clock, timeline, row, levels, spac
         {levels}
         {spacer}
         {rate}
-        {panels}
-        {trailing}
+        {menus ? menus(shortcuts) : shortcuts}
+        {lock}{pip}{theater}{fullscreen}
       </>)}
     </>)}
   </>;

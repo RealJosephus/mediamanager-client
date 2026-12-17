@@ -1,10 +1,8 @@
 import { skin } from './video-style.mjs';
-import { formatPlaybackTime as clock, osdPaths, panelAtBottom, playerLayout, sizePlayer } from './controls.mjs';
+import { formatPlaybackTime as clock, osdPaths } from './controls.mjs';
 
 const paths = {
-  ...osdPaths, sound: osdPaths.volume, muted: osdPaths.mute, captions: osdPaths.subtitles, queue: osdPaths['list-tree'],
-  more: osdPaths.settings,
-  theater: 'M2 5h20v14H2ZM4.5 7.5v9h15v-9Z',
+  back: osdPaths.back,
   check: 'M3 12l1.5-1.5 5 5 10-10L21 7 9.5 18.5Z', next: 'M8 5l1.6-1.5L18 12l-8.4 8.5L8 19l7-7Z',
 };
 function element(tag, parent, cls = '', text) {
@@ -25,21 +23,19 @@ function icon(name) {
   svg.append(path);
   return svg;
 }
-function label(button, text, glyph, withText = false) {
-  if (button.title === text && button.dataset.glyph === glyph) return;
-  button.title = text;
-  button.setAttribute('aria-label', text);
-  button.dataset.glyph = glyph;
-  button.replaceChildren(...(glyph ? [icon(glyph)] : []));
-  if (withText || !glyph) element('span', button, '', text);
-}
-function button(parent, text, click, glyph, cls = '', withText = false) {
-  const node = element('button', parent, cls);
+function button(parent, text, click, glyph) {
+  const node = element('button', parent);
   node.type = 'button';
-  label(node, text, glyph, withText);
+  node.title = text;
+  node.setAttribute('aria-label', text);
+  if (glyph) {
+    node.dataset.glyph = glyph;
+    node.append(icon(glyph));
+  } else element('span', node, '', text);
   node.addEventListener('click', event => { event.stopPropagation(); click(); });
   return node;
 }
+
 // Bind the page element and its contextual actions to the shared player.
 export function mountControls(player, video, adapter, mountTransport) {
   const { tr, direction, theater, original } = adapter;
@@ -116,7 +112,7 @@ export function mountControls(player, video, adapter, mountTransport) {
     items.replaceChildren();
     curtain.hidden = true;
     wake();
-    if (focusBack) (focus?.isConnected && focus.offsetWidth ? focus : more).focus({ preventScroll: true });
+    if (focusBack) (focus?.isConnected && focus.offsetWidth ? focus : shortcut('settings')).focus({ preventScroll: true });
   }
   function lock(release) {
     if (unlock === release) return;
@@ -200,40 +196,23 @@ export function mountControls(player, video, adapter, mountTransport) {
       if (!changed) {
         open('options');
         items.querySelector('[data-opens="speed"]')?.focus({ preventScroll: true });
-      } else more.focus({ preventScroll: true });
+      } else shortcut('settings').focus({ preventScroll: true });
     }
     wake();
   }
   const info = element('div', null, 'playback-info');
   const transport = mountTransport(overlay, video, {
+    open, placeMenu, commentPanel: adapter.commentPanel, commentLabel: adapter.commentLabel,
     tr, title: adapter.title, info, stage, metrics: adapter.metrics, statistics: adapter.statistics,
     embedded: { surface, busy: () => !!section || !!dismissRate || dragging(), back, lock, rateMenu },
     toggle, seek, wake, hide, fullscreen, fullPlayer, seekable, pictureInPicture, theater,
     pending: () => !!pending, stop: () => { if (!video.paused) video.pause(); },
   });
-  const top = overlay.querySelector('.player-strip');
-  const tools = top.querySelector('.player-tools');
-  const captions = button(tools, adapter.commentLabel, () => open('comments'), adapter.commentIcon, 'panel-button');
-  const queue = button(tools, tr('queue'), () => open('queue'), 'queue', 'panel-button');
-  const more = button(tools, tr('options'), () => open('options'), 'more', 'panel-button');
-  for (const trigger of [captions, queue, more]) trigger.setAttribute('aria-haspopup', 'dialog');
   const bottom = overlay.querySelector('.controls');
-  const menus = bottom.querySelector('.transport-menus');
+  const shortcut = panel => overlay.querySelector('[data-panel="' + panel + '"]');
   function updateHeatmap() {
     const heat = bottom.querySelector('.timeline-heatmap');
     if (heat && visible()) adapter.heatmap(heat, seekable());
-  }
-  function layout(width) {
-    sizePlayer(stage, top);
-    const mode = playerLayout(width);
-    for (const [group, node] of [['episodes', queue], ['settings', more]]) {
-      const parent = panelAtBottom(mode, group) ? menus : tools;
-      if (parent !== node.parentElement) {
-        const focused = shadow.activeElement === node;
-        parent.insertBefore(node, node === queue && more.parentElement === parent ? more : null);
-        if (focused) node.focus({ preventScroll: true });
-      }
-    }
   }
   function state() {
     transport.render();
@@ -322,8 +301,9 @@ export function mountControls(player, video, adapter, mountTransport) {
   }
   function placeMenu() {
     if (!section) return;
-    const trigger = !parentOption && ({ comments: captions, queue })[section];
-    const target = trigger?.offsetWidth ? trigger : more;
+    const panel = section === 'comments' ? adapter.commentPanel : section === 'queue' ? 'episodes' : 'settings';
+    const trigger = !parentOption && shortcut(panel);
+    const target = trigger?.offsetWidth ? trigger : shortcut('settings');
     const anchor = target.getBoundingClientRect();
     const bounds = stage.getBoundingClientRect();
     const x = anchor.left - bounds.left + (anchor.width - sheet.offsetWidth) / 2;
@@ -358,7 +338,8 @@ export function mountControls(player, video, adapter, mountTransport) {
       submenu(tr('quality'), 'quality');
       items.append(info);
       if (seekable() && !bottom.querySelector('.choice-trigger')?.offsetWidth) submenu(tr('speed'), 'speed');
-      if (!queue.offsetWidth) submenu(tr('queue'), 'queue');
+      if (!shortcut(adapter.commentPanel)?.offsetWidth) submenu(adapter.commentLabel, 'comments');
+      if (!shortcut('episodes')?.offsetWidth) submenu(tr('queue'), 'queue');
       const pip = bottom.querySelector('.picture-in-picture');
       if (pip && !pip.offsetWidth) option(tr('pictureInPicture'), () => { close(true); pictureInPicture(); });
       if (!bottom.querySelector('.theater')?.offsetWidth) option(theater.active() ? tr('showPage') : tr('theater'), () => { close(true); theater.set(!theater.active()); });
@@ -410,8 +391,7 @@ export function mountControls(player, video, adapter, mountTransport) {
   if (relative) player.style.position = 'relative';
   player.setAttribute('data-mm-player', '');
   root.setAttribute('data-mm-skin', '');
-  const observer = new ResizeObserver(entries => {
-    layout(entries.find(entry => entry.target === bottom)?.contentRect.width ?? bottom.clientWidth - 8);
+  const observer = new ResizeObserver(() => {
     placeMenu();
     player.style.setProperty('--mm-controls-height', Math.ceil(bottom.getBoundingClientRect().height + 12) + 'px');
   });

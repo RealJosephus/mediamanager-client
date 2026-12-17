@@ -108,7 +108,9 @@ export function episodeLabels(item: EpisodeInfo) {
   return { number, tag, title: item.spoilerHidden ? '' : episodeTitle(item, number, tag) };
 }
 
-export function playbackLogo(movie: LibraryMovie, seriesLogo?: string) {
+export function playbackLogo(movie: Pick<LibraryMovie, 'logoUrl' | 'spoilerHidden'> & {
+  type: LibraryMovie['type'] | 'recording';
+} | { type: 'channel' }, seriesLogo?: string) {
   if (movie.type === 'channel' || movie.spoilerHidden) return;
   return movie.logoUrl || (movie.type === 'episode' ? seriesLogo : undefined);
 }

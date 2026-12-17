@@ -123,7 +123,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       }
     } finally { if (!signal.aborted || !active.current) setOpening(false); }
   }
-  async function control(work: () => void | Promise<void>) {
+  async function control(work: () => void | Promise<unknown>) {
     try { await work(); if (player && player === active.current?.player) setState(player.state()); }
     catch { setError(t('library:playError')); }
   }

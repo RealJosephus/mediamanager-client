@@ -1,6 +1,5 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { panelAtBottom, playerLayout, sizePlayer } from '@mediamanager/host-core/player-osd';
-import { OsdHeader, playerPanels, panelOrder as order, transportPanelOrder, type PlayerPanel as Group } from '@mediamanager/app-state/player-controls';
+import { OsdHeader, playerPanels, panelOrder as order, type OsdActions, type PlayerPanel as Group } from '@mediamanager/app-state/player-controls';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
@@ -11,7 +10,7 @@ import { HoverTitle } from './hover-title';
 import { MediaImage } from './media-image';
 import { useDevicePreferences } from './device-preferences';
 import { ChoiceMenu } from './selection-controls';
-import { playerHeader } from './core-player';
+import { OsdPanelButton, playerHeader, useOsdLayout } from './core-player';
 import { Transport, type TransportProps } from './transport';
 import { anchorPanel } from './anchored-panel';
 import './player-panels.css';
@@ -44,7 +43,7 @@ type Props = Partial<Record<Group, ReactNode>> & {
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
   returnToDetail?: boolean; inlineDetail?: boolean;
   chapters?: readonly PlaybackChapter[];
-  playback?: Omit<TransportProps, 'wake' | 'chapters' | 'header' | 'panels'>;
+  playback?: Omit<TransportProps, 'wake' | 'chapters' | 'header' | 'actions' | 'layout' | 'menuRef'>;
   logo?: string; episode?: string; onSyncPlay?(): void;
   renderEpisodes?(close: () => void): ReactNode;
   renderQueue?(close: () => void): ReactNode;
@@ -81,11 +80,10 @@ export function PlayerPanels(props: Props) {
   const [fromDirectory, setFromDirectory] = useState(false);
   const [available, setAvailable] = useState<Group[]>([]);
   const [values, setValues] = useState<Partial<Record<Group, string>>>({});
-  const [layout, setLayout] = useState<'phone' | 'medium' | 'wide'>('phone');
+  const { header, layout, transport, setTransport } = useOsdLayout(playing);
   const [directory, setDirectory] = useState<Group[]>([]);
-  const [transport, setTransport] = useState<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const header = useRef<HTMLElement>(null), drawer = useRef<HTMLElement>(null);
+  const drawer = useRef<HTMLElement>(null);
   const returnTo = useRef<Group | undefined>(undefined);
   const touch = useRef<{ id: number; y: number } | null>(null);
   const close = useCallback(() => {
@@ -120,7 +118,7 @@ export function PlayerPanels(props: Props) {
     open('tracks', direct?.getClientRects().length ? direct : stage.current?.querySelector<HTMLElement>('[data-panel=settings]') ?? undefined);
   } : undefined, stage);
   useLayoutEffect(() => {
-    const panel = drawer.current!, host = header.current!.parentElement!;
+    const panel = drawer.current!;
     const refresh = () => {
       const current = order.filter(key => key === 'cast' ? hasCast : key === 'episodes' ? hasEpisodes : key === 'settings' ||
         Boolean(panel.querySelector('[data-group="' + key + '"]')?.childElementCount));
@@ -129,28 +127,8 @@ export function PlayerPanels(props: Props) {
     refresh();
     const observer = new MutationObserver(refresh);
     for (const section of panel.querySelectorAll('[data-group]')) observer.observe(section, { childList: true });
-    const resize = () => sizePlayer(host, header.current!);
-    const size = new ResizeObserver(resize);
-    size.observe(host);
-    size.observe(header.current!);
-    resize();
-    return () => {
-      observer.disconnect();
-      size.disconnect();
-      host.removeAttribute('data-short-picture');
-      host.removeAttribute('data-minimal-picture');
-    };
-  }, [stage, hasCast, hasEpisodes, playing]);
-  useLayoutEffect(() => {
-    const bar = transport?.closest('.controls');
-    if (!bar) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = entry!.contentRect.width;
-      setLayout(playerLayout(width));
-    });
-    observer.observe(bar);
     return () => observer.disconnect();
-  }, [transport]);
+  }, [stage, hasCast, hasEpisodes, playing]);
   // CSS can hide a shortcut when safe insets or rotation leave too little room.
   // Only surface that action in settings while it has no visible button.
   useLayoutEffect(() => {
@@ -236,14 +214,15 @@ export function PlayerPanels(props: Props) {
     return () => document.removeEventListener('pointerdown', outside, true);
   }, [active, close, stage]);
 
-  function button(group: Group) {
-    return <button key={group} className="panel-button" aria-label={label(group)}
-      aria-expanded={fromDirectory && active ? group === 'settings' : group === active} aria-haspopup="dialog"
-      aria-controls={id} aria-keyshortcuts={group === 'tracks' ? 'C' : undefined}
-      title={label(group)} data-panel={group} onClick={event => open(group, event.currentTarget)}>
-      <Icon name={playerPanels[group].icon} size={24} /></button>;
+  const actions: OsdActions = {};
+  for (const group of available) {
+    if (group === 'effects' || group === 'chapterList') continue;
+    actions[group] = <OsdPanelButton panel={group} label={label(group)} controls={id}
+      expanded={fromDirectory && active ? group === 'settings' : group === active}
+      shortcut={group === 'tracks' ? 'C' : undefined} open={trigger => open(group, trigger)}
+      icon={group === 'headset' ? <Icon name={playerPanels.headset.icon} size={24} /> : undefined} />;
   }
-  const atBottom = (group: Group) => playing && panelAtBottom(layout, group);
+  if (props.onSyncPlay) actions.room = <OsdPanelButton panel="room" label={label('room')} open={props.onSyncPlay} />;
   const exit = props.returnToDetail && exitPlayback
     ? { label: t(active ? 'common:close' : 'player:stop'), run: active ? close : exitPlayback } : undefined;
   const strip = playerHeader({
@@ -257,22 +236,11 @@ export function PlayerPanels(props: Props) {
     </span>,
     title: <HoverTitle as={exit ? 'span' : 'h1'}>{title}</HoverTitle>,
     subtitle: props.episode && <HoverTitle>{props.episode}</HoverTitle>,
-    tools: <>
-      {!exitImmersive && props.leading}
-      {files}
-      <div className="player-tools">
-        {available.includes('comments') && button('comments')}
-        {props.onSyncPlay && <button className="panel-button" aria-label={label('room')} title={label('room')}
-          aria-haspopup="dialog" onClick={props.onSyncPlay}><Icon name={playerPanels.room.icon} size={23} /></button>}
-        {available.filter(group => group !== 'comments' && group !== 'effects' && group !== 'chapterList' && !atBottom(group)).map(button)}
-      </div>
-    </>,
+    tools: <>{!exitImmersive && props.leading}{files}</>,
   });
+  const osd = { header: strip, actions, layout };
   return <StageContext.Provider value={stage}><ClosePanelContext.Provider value={close}>
-    {playback ? <Transport {...playback} header={strip} wake={wake} chapters={chapters}
-      panels={<span className="transport-menus" ref={setTransport}>
-        {transportPanelOrder.filter(group => atBottom(group) && available.includes(group)).map(button)}
-      </span>} /> : <OsdHeader {...strip} />}
+    {playback ? <Transport {...playback} {...osd} wake={wake} chapters={chapters} menuRef={setTransport} /> : <OsdHeader {...osd} />}
     <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={label(active ?? 'settings')}
       data-player-drawer={active ? 'open' : 'closed'} data-menu={active} data-expanded={expanded} inert={!active} aria-hidden={!active}>
       <div className="player-drawer-title" onPointerDown={event => {

@@ -4115,8 +4115,18 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await page.waitForFunction(() => movie.currentTime >= 39 && !movie.seeking);
     await button('Back 5 s').tap();
     await page.waitForFunction(() => movie.currentTime < 39 && !movie.seeking);
+    const checkShortcuts = async position => {
+      await layer.locator(position + ' [data-panel=episodes]').waitFor();
+      assert.equal(await layer.locator('.player-strip').count(), 1);
+      assert.equal(await layer.locator('.controls > .osd-title + .timeline-row').count(), 1);
+      assert.equal(await layer.locator('.transport-row').count(), 1);
+      const keys = await layer.locator('[data-panel]').evaluateAll(nodes => nodes.map(node => node.dataset.panel).sort());
+      assert.deepEqual(keys, [site === 'source-bilibili' ? 'comments' : 'tracks', 'episodes', 'settings'].sort());
+    };
+    await checkShortcuts('.transport-menus');
     await resizeVideo(320, 180);
     await layer.locator('[data-short-picture]').waitFor();
+    await checkShortcuts('.player-tools');
     const lock = await button('Lock controls').boundingBox();
     const play = await button('Play').boundingBox();
     assert.equal(lock.y, play.y);
@@ -4131,6 +4141,7 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await page.keyboard.press('Escape');
     assert.ok(await button('Video options').evaluate(row => row.matches(':focus')));
     await resizeVideo(640, 360);
+    await checkShortcuts('.transport-menus');
     await button('Lock controls').click();
     await button('Unlock controls').waitFor();
     assert.equal(await button('Play').isVisible(), false);

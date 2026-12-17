@@ -1,11 +1,12 @@
 import { playbackLevels } from '@mediamanager/app-state/playback-levels';
 import { maximumPlaybackRate } from '@mediamanager/host-core/player-osd';
 import { installPlayer as attach } from '@mediamanager/host-core/viewport-adapter';
+import { useLayoutEffect } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { PlaybackInfo } from './playback-info';
 import type { PlaybackStatistics } from './playback-statistics';
 import { createRoot } from 'react-dom/client';
-import { CorePlayer, playerHeader, type CorePlayerProps } from './core-player';
+import { CorePlayer, OsdPanelButton, playerHeader, useOsdLayout, type CorePlayerProps } from './core-player';
 import { OsdIcon } from './osd-icon';
 
 export { awaitItems, choices, displayed, exchangePlayback, list, text } from '@mediamanager/host-core/viewport-adapter';
@@ -17,6 +18,10 @@ export function installPlayer(site: Parameters<typeof attach>[0]) {
 
 interface DocumentAdapter {
   info: HTMLElement;
+  commentLabel: string;
+  commentPanel: 'tracks' | 'comments';
+  open(section: 'comments' | 'queue' | 'options'): void;
+  placeMenu(): void;
   stage: HTMLElement;
   statistics: { visible: boolean };
   metrics(): Partial<PlaybackStatistics> & { reason?: string } | undefined;
@@ -66,8 +71,15 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
     if (read()[key] !== (key === 'muted' ? !!value : value)) throw Error('Unsupported media setting');
   });
 
-  function render() {
-    levels.refresh(read());
+  function DocumentPlayer() {
+    const { header, layout, setTransport } = useOsdLayout();
+    useLayoutEffect(adapter.placeMenu, [layout]);
+    const panel = adapter.commentPanel;
+    const actions = {
+      [panel]: <OsdPanelButton panel={panel} label={adapter.commentLabel} open={() => adapter.open('comments')} />,
+      episodes: <OsdPanelButton panel="episodes" label={tr('queue')} open={() => adapter.open('queue')} />,
+      settings: <OsdPanelButton panel="settings" label={tr('options')} open={() => adapter.open('options')} />,
+    };
     const time = video.currentTime;
     const seekable = adapter.seekable();
     const pip = document.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function' &&
@@ -77,14 +89,14 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
     for (let i = 0; i < video.buffered.length; i++) {
       if (video.buffered.start(i) <= time && video.buffered.end(i) >= time) bufferedUntil = video.buffered.end(i);
     }
-    root.render(<>{info}<CorePlayer t={tr} embedded={adapter.embedded} mediaId="document" levels={levels}
+    return <>{info}<CorePlayer t={tr} embedded={adapter.embedded} mediaId="document" levels={levels}
       state={{ time, duration: video.duration, seekable, paused: video.paused, ended: video.ended }}
+      actions={actions} layout={layout} menuRef={setTransport}
       header={playerHeader({
-        label: title || tr('controls'), title: title && <h1 dir="auto">{title}</h1>,
+        ref: header, label: title || tr('controls'), title: title && <h1 dir="auto">{title}</h1>,
         navigation: (adapter.fullPlayer() || theater.active()) &&
           <button type="button" className="panel-button" aria-label={tr('back')} title={tr('back')}
             onClick={() => adapter.fullPlayer() ? adapter.fullscreen() : theater.set(false)}><OsdIcon name="back" size={24} /></button>,
-        tools: <div className="player-tools" />,
       })}
       liveLabel={seekable ? undefined : tr('live')} bufferedUntil={bufferedUntil}
       onSeek={adapter.seek} onToggle={adapter.toggle} onFull={adapter.fullscreen} onStop={adapter.stop}
@@ -96,7 +108,11 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
           <path d="M2 5h20v14H2ZM4.5 7.5v9h15v-9Z" />
         </svg>
       </button>}
-    /></>);
+    /></>;
+  }
+  function render() {
+    levels.refresh(read());
+    root.render(<DocumentPlayer />);
   }
   flushSync(render);
   return {

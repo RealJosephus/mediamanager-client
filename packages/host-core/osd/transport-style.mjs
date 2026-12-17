@@ -4,6 +4,20 @@ const scrim = stops => stops.map(({ offset, opacity }) => `rgba(0,0,0,${opacity}
 
 // One stylesheet for the app transport and the isolated video surface.
 export const transportStyles = `
+.player-strip.native-header {
+  position: relative; z-index: 4; flex: none; display: flex; flex-flow: row nowrap; align-items: center;
+  gap: 6px; justify-content: flex-start; min-width: 0; color: #e5e5ea;
+}
+.player-strip.native-header > button:first-of-type { margin-inline-start: 0; }
+.stage > .player-strip, .stage > .overlay > .player-strip { position: absolute; inset: var(--safe-top, 0px) var(--safe-right, 0px) auto var(--safe-left, 0px);
+  padding: 6px; }
+.player-strip[data-compact] .player-tools [data-panel=headset],
+.player-strip[data-tight] .player-tools [data-panel=comments],
+.player-strip[data-tight] .player-tools [data-panel=tracks] { display: none; }
+.player-strip .panel-button, .transport-menus .panel-button, .player-drawer .panel-button {
+  display: grid; flex: none; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0;
+  color: inherit; border-radius: 50%;
+}
 .transport-row > button { flex: none; padding: 0; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
 /* The controls avoid the cutout. The scrim covers the full picture, including the native stage padding. */
 .player-strip::before {

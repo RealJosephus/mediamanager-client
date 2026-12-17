@@ -749,78 +749,82 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
     {/* Keep the trigger mounted for focus restoration. Only the native modal should show a focus ring. */}
     <Animated.View pointerEvents={inactive ? 'none' : 'box-none'} importantForAccessibility={inactive ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={inactive} style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
-      <PlayerOsd {...transport}
-        header={{
-          bar: content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}>{content}</TVFocusGuideView>,
-          navigation: !group && <NavigationAction overlay onFocus={wakeOsd} label={t('player:backToVideos')} press={close} />,
-          artwork: <View style={styles.artwork}>{logo && <Image source={{ uri: logo }} accessible={false}
-            resizeMode="contain" style={{ width: 184, height: 76 }} />}</View>,
-          identity: content => <View style={[styles.title, (scrubbing || previewTime !== undefined) && { opacity: 0 }]}>{content}</View>,
-          title: <Text numberOfLines={1} style={styles.titleText}>{heading?.heading ?? item.name}</Text>,
-          subtitle: !!heading?.subtitle && <Text numberOfLines={1} style={styles.subtitle}>{heading.subtitle}</Text>,
-          tools: <>
-            {comments && maskRevision && !!eligibleMasks?.length && <ForegroundMask key={pluginKey('video-mask') + maskRevision}
-              available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} preparing={!!activePlan && activePlan !== readyMask} failed={maskError}
-              change={plan => { setReadyMask(undefined); setMaskError(false); setMask(plan ? { revision: maskRevision, plan } : undefined); }}
-              interact={wakeOsd} onOpen={setMenuOpen} />}
-            {commentMedia && !network?.stream.isLive && <DanmakuControls allowed={allowed} maskUnavailable={!eligibleMasks?.length || maskError} key={pluginKey('danmaku') + commentMedia.scope + '/' + item.uri}
-              media={commentMedia} duration={duration} interact={wakeOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />}
-            {group && <Action overlay iconOnly icon="stop" onFocus={wakeOsd} label={t('player:stop')} press={close} />}
-          </>,
-        }}
-        controls={content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.transportGroup}>
-          {error ? <View style={styles.errorBanner}>
-            <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text>
-          </View> : null}
-          {statistics && state?.statistics ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
-            {[state.statistics.output, state.statistics.context, diagnosticValue('decoder', state.statistics.hardwareDecoder), state.statistics.mediaType,
-              state.statistics.videoCodec, diagnosticValue('color', state.statistics.transfer), diagnosticValue('color', state.statistics.colorMatrix),
-              diagnosticValue('color', state.statistics.colorLevels), diagnosticValue('color', state.statistics.colorPrimaries),
-              state.statistics.audioCodec, state.statistics.audioOutput, state.statistics.audioFormat,
-              state.statistics.width && state.statistics.height ? metric(state.statistics.width) + ' × ' + metric(state.statistics.height) : undefined,
-              state.statistics.sourceFps ? metric(Number(state.statistics.sourceFps.toFixed(3))) + ' fps' : undefined,
-              state.statistics.dropped != null ? t('player:droppedFrames') + ' ' + metric(state.statistics.dropped) : undefined].filter(Boolean).join(" · ")}
-          </Text> : null}
-          {statistics && network && <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
-            {[diagnosticId(network.stream.slotId), diagnosticId(network.stream.mediaSourceId), diagnosticId(network.stream.selectedQualityId), renditions?.current().label,
-              ...streamMetrics(triedFallback.current ? serverStreamFallback() : network.stream.streamStripStats, formatLocale)
-                .map(([label, value]) => label + ' ' + value)].filter(Boolean).join(" · ")}
-          </Text>}
-          {statistics && formattedNotice ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">{formattedNotice}</Text> : null}
-          {content}
-          {statistics && output ? <Action overlay nextFocusUp={statsAnchor} onFocus={wakeOsd} label={t('player:outputMode', { mode: t(outputs[output]) })} press={() =>
-            command(handle => handle.setVideoOutputMode(output === "auto" ? "gpu" : output === "gpu" ? "direct" : "auto"))} /> : null}
-        </TVFocusGuideView>}
-        row={(kind, content) => <View style={styles[kind]}>{content}</View>}
-        clock={<Text style={styles.tabularTime}>{formatPlaybackTime(displayTime)}{scrubbing && duration > 0 ? ' / ' + formatPlaybackTime(duration) : ''}</Text>}
-        timeline={duration > 0 && <TVTimeline key={'timeline/' + item.uri} onAnchor={setTimelineAnchor}
-          time={state?.ended ? duration : rawTime} duration={duration} seekable={canSeek}
-          back={back} forward={forward} preview={network?.timelinePreview} peek={previewTime}
-          chapters={network?.hideChapters ? undefined : network?.chapters?.length ? network.chapters : localChapters}
-          down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}
-        levels={<Action overlay iconOnly icon="info" ref={attachStats} nextFocusUp={timeline} primary={statistics}
-          focusable={!leavingTimeline} onFocus={wakeOsd} label={t('common:statistics')}
-          press={() => { wakeOsd(); setStatistics(value => !value); }} />}
-        spacer={<View style={styles.flexible} />}
-        panels={<TVControlsActive.Provider value={!inactive && !leavingTimeline}>
-          <PlaybackMenus key={'menu/' + item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
-            chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
-            levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
-            temporary={temporary !== undefined} manualSubtitle={rewind?.cancel}
-            expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
-            quality={quality} delays={delays}
-            timeline={timeline} onChapters={setLocalChapters}
-            bookChapters={network?.chapters} hideChapters={network?.hideChapters}
-            libraryAudio={audioControls} external={network?.stream.externalSubtitles}
-            stream={network?.stream} subtitleTitles={network?.subtitleTitles}
-            attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined} />
-          {filterControls}
-          {!!state?.trackRevision && state.videoShaderAvailable && !network?.stream.protectedContent &&
-            <VideoShaders key={pluginKey('video-shader') + state.trackRevision} allowed={allowed} revision={state.trackRevision} tier={state.videoShaderTier ?? 'fast'} scope={network?.stream.slotId}
-              interact={wakeOsd} onOpen={setMenuOpen} apply={applyShader} />}
-        </TVControlsActive.Provider>}>
-        {renderButton}
-      </PlayerOsd>
+      <PlaybackMenus key={'menu/' + item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
+        chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
+        levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
+        temporary={temporary !== undefined} manualSubtitle={rewind?.cancel}
+        expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
+        quality={quality} delays={delays}
+        timeline={timeline} onChapters={setLocalChapters}
+        bookChapters={network?.chapters} hideChapters={network?.hideChapters}
+        libraryAudio={audioControls} external={network?.stream.externalSubtitles}
+        stream={network?.stream} subtitleTitles={network?.subtitleTitles}
+        attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined}>
+        {actions => <PlayerOsd {...transport}
+          header={{
+            bar: content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}>{content}</TVFocusGuideView>,
+            navigation: !group && <NavigationAction overlay onFocus={wakeOsd} label={t('player:backToVideos')} press={close} />,
+            artwork: <View style={styles.artwork}>{logo && <Image source={{ uri: logo }} accessible={false}
+              resizeMode="contain" style={{ width: 184, height: 76 }} />}</View>,
+            identity: content => <View style={[styles.title, (scrubbing || previewTime !== undefined) && { opacity: 0 }]}>{content}</View>,
+            title: <Text numberOfLines={1} style={styles.titleText}>{heading?.heading ?? item.name}</Text>,
+            subtitle: !!heading?.subtitle && <Text numberOfLines={1} style={styles.subtitle}>{heading.subtitle}</Text>,
+          }}
+          layout="wide"
+          actions={{
+            ...actions,
+            mask: comments && !!maskRevision && !!eligibleMasks?.length && <ForegroundMask key={pluginKey('video-mask') + maskRevision}
+                available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} preparing={!!activePlan && activePlan !== readyMask} failed={maskError}
+                change={plan => { setReadyMask(undefined); setMaskError(false); setMask(plan ? { revision: maskRevision, plan } : undefined); }}
+                interact={wakeOsd} onOpen={setMenuOpen} />,
+            comments: commentMedia && !network?.stream.isLive && <DanmakuControls allowed={allowed} maskUnavailable={!eligibleMasks?.length || maskError} key={pluginKey('danmaku') + commentMedia.scope + '/' + item.uri}
+                media={commentMedia} duration={duration} interact={wakeOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />,
+            stop: group && <Action overlay iconOnly icon="stop" onFocus={wakeOsd} label={t('player:stop')} press={close} />,
+            filters: filterControls,
+            effects: !!state?.trackRevision && state.videoShaderAvailable && !network?.stream.protectedContent &&
+              <VideoShaders key={pluginKey('video-shader') + state.trackRevision} allowed={allowed} revision={state.trackRevision} tier={state.videoShaderTier ?? 'fast'} scope={network?.stream.slotId}
+                interact={wakeOsd} onOpen={setMenuOpen} apply={applyShader} />,
+          }}
+          controls={content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.transportGroup}>
+            {error ? <View style={styles.errorBanner}>
+              <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text>
+            </View> : null}
+            {statistics && state?.statistics ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
+              {[state.statistics.output, state.statistics.context, diagnosticValue('decoder', state.statistics.hardwareDecoder), state.statistics.mediaType,
+                state.statistics.videoCodec, diagnosticValue('color', state.statistics.transfer), diagnosticValue('color', state.statistics.colorMatrix),
+                diagnosticValue('color', state.statistics.colorLevels), diagnosticValue('color', state.statistics.colorPrimaries),
+                state.statistics.audioCodec, state.statistics.audioOutput, state.statistics.audioFormat,
+                state.statistics.width && state.statistics.height ? metric(state.statistics.width) + ' × ' + metric(state.statistics.height) : undefined,
+                state.statistics.sourceFps ? metric(Number(state.statistics.sourceFps.toFixed(3))) + ' fps' : undefined,
+                state.statistics.dropped != null ? t('player:droppedFrames') + ' ' + metric(state.statistics.dropped) : undefined].filter(Boolean).join(" · ")}
+            </Text> : null}
+            {statistics && network && <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
+              {[diagnosticId(network.stream.slotId), diagnosticId(network.stream.mediaSourceId), diagnosticId(network.stream.selectedQualityId), renditions?.current().label,
+                ...streamMetrics(triedFallback.current ? serverStreamFallback() : network.stream.streamStripStats, formatLocale)
+                  .map(([label, value]) => label + ' ' + value)].filter(Boolean).join(" · ")}
+            </Text>}
+            {statistics && formattedNotice ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">{formattedNotice}</Text> : null}
+            {content}
+            {statistics && output ? <Action overlay nextFocusUp={statsAnchor} onFocus={wakeOsd} label={t('player:outputMode', { mode: t(outputs[output]) })} press={() =>
+              command(handle => handle.setVideoOutputMode(output === "auto" ? "gpu" : output === "gpu" ? "direct" : "auto"))} /> : null}
+          </TVFocusGuideView>}
+          row={(kind, content) => <View style={styles[kind]}>{content}</View>}
+          clock={<Text style={styles.tabularTime}>{formatPlaybackTime(displayTime)}{scrubbing && duration > 0 ? ' / ' + formatPlaybackTime(duration) : ''}</Text>}
+          timeline={duration > 0 && <TVTimeline key={'timeline/' + item.uri} onAnchor={setTimelineAnchor}
+            time={state?.ended ? duration : rawTime} duration={duration} seekable={canSeek}
+            back={back} forward={forward} preview={network?.timelinePreview} peek={previewTime}
+            chapters={network?.hideChapters ? undefined : network?.chapters?.length ? network.chapters : localChapters}
+            down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}
+          levels={<Action overlay iconOnly icon="info" ref={attachStats} nextFocusUp={timeline} primary={statistics}
+            focusable={!leavingTimeline} onFocus={wakeOsd} label={t('common:statistics')}
+            press={() => { wakeOsd(); setStatistics(value => !value); }} />}
+          spacer={<View style={styles.flexible} />}
+          menus={content => <TVControlsActive.Provider value={!inactive && !leavingTimeline}>
+            {content}
+          </TVControlsActive.Provider>}>
+          {renderButton}
+        </PlayerOsd>}
+      </PlaybackMenus>
     </Animated.View>
     </TVControlsActive.Provider>
     {inactive && <Pressable style={StyleSheet.absoluteFill} hasTVPreferredFocus accessible={false} focusable onPress={returnToPlay} />}
