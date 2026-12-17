@@ -67,33 +67,36 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
   const [draft, setDraft] = useState('');
   const [discChoice, setDiscChoice] = useState<{ route: MusicRoute; number?: number }>();
   const [result, setResult] = useState<{ route: MusicRoute; slotId: string; page: SourceMusicPage<MusicItem> }>();
-  const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
-  const page = result?.route === route && result.slotId === slot.slotId ? result.page : empty;
+  const [request, setRequest] = useState<{ route: MusicRoute; slotId: string; failed: boolean }>();
+  const active = request?.route === route && request.slotId === slot.slotId ? request : undefined;
+  const loaded = result?.route === route && result.slotId === slot.slotId;
+  const page = loaded ? result.page : empty;
+  const queueView = route.shelf === 'queue';
+  const failed = !!active?.failed;
+  // A new query has no result yet, including the render before its fetch effect starts.
+  const loading = !queueView && !failed && (!loaded || !!active);
   const epoch = useRef(0);
-  const loaded = useRef<{ slotId: string; route: MusicRoute }>(undefined);
   const fetchPage = useCallback(async (offset: number) => {
-    const request = ++epoch.current;
-    setFailed(false);
-    setLoading(true);
+    const id = ++epoch.current;
+    setRequest({ route, slotId: slot.slotId, failed: false });
     try {
       const received = await loadMusic(api, slot.slotId, route, offset);
-      if (request !== epoch.current) return;
-      loaded.current = { slotId: slot.slotId, route };
+      if (id !== epoch.current) return;
       setResult(previous => {
         const entries = offset && previous?.route === route && previous.slotId === slot.slotId
           ? [...new Map([...previous.page.entries, ...received.entries].map(entry => [entry.id, entry])).values()] : received.entries;
         return { route, slotId: slot.slotId, page: { entries, next: received.next } };
       });
-    } catch { if (request === epoch.current) setFailed(true); }
-    finally { if (request === epoch.current) setLoading(false); }
+      setRequest(undefined);
+    } catch { if (id === epoch.current) setRequest({ route, slotId: slot.slotId, failed: true }); }
   }, [api, route, slot.slotId]);
   useEffect(() => { setDraft(route.search); }, [route, slot.slotId]);
   useEffect(() => {
     if (!expanded) return;
-    if (route.shelf !== 'queue' && (loaded.current?.route !== route || loaded.current.slotId !== slot.slotId)) void fetchPage(0);
-    else { setFailed(false); setLoading(false); }
+    if (!queueView && !loaded) void fetchPage(0);
+    else setRequest(undefined);
     return () => { ++epoch.current; };
-  }, [route, slot.slotId, fetchPage, expanded]);
+  }, [queueView, loaded, fetchPage, expanded]);
 
   const controls = useMemo(() => createMusicQueue(api), [api]);
   const queue = useSyncExternalStore(controls.subscribe, controls.snapshot);
@@ -105,7 +108,6 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     controls.retain(new Set(slots.map(slot => slot.slotId)));
   }, [slots, controls, queue.ready]);
   const currentIndex = queue.entries.findIndex(entry => entry.key === queue.current && slots.some(slot => slot.slotId === entry.slotId));
-  const queueView = route.shelf === 'queue';
   const albumTracks = route.album ? page.entries.filter(entry => entry.kind === 'track') : [];
   const discs = [...new Set(albumTracks.map(track => track.discNumber ?? 1))];
   const discNumber = discChoice?.route === route && discChoice.number !== undefined && discs.includes(discChoice.number)

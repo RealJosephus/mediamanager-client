@@ -86,8 +86,17 @@ for (const quality of [false, true]) test(quality
   await button('The Quartet').and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill('quart');
+  const emptyResults = await page.locator('.music-library').evaluateHandle(pane => {
+    let flashed = false;
+    const observer = new MutationObserver(records => {
+      if (records.some(record => [...record.addedNodes].some(node => node.matches?.('.mm-empty-state')))) flashed = true;
+    });
+    observer.observe(pane, { childList: true });
+    return () => { observer.disconnect(); return flashed; };
+  });
   await page.keyboard.press('Enter');
   await button('The Quartet').and(page.locator(':focus')).waitFor();
+  assert.equal(await emptyResults.evaluate(finish => finish()), false, 'A pending artist search must never flash no results');
   await page.keyboard.press('Control+k');
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('searchbox').inputValue(), '');
