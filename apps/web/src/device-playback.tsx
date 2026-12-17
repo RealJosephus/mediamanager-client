@@ -1,5 +1,5 @@
 import { message as localText } from '@mediamanager/i18n';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanager/app-state/library';
 import type { Preselection } from '@mediamanager/app-state/video';
@@ -7,6 +7,7 @@ import type { openLibrarySource } from './library-source';
 import { skipTarget } from '@mediamanager/host-core/player-osd';
 import { InlineTransport, PlaybackStart } from './playback-buttons';
 import { IconButton } from './library-heading';
+import { Icon } from './icon';
 import { Modal } from './modal';
 import './device-playback.css';
 
@@ -15,12 +16,19 @@ type Props = {
   tracks: Preselection; resume: number; disabled: boolean;
 };
 
-export function DevicePlayback(props: Props) {
+export function DevicePlayback({ showLabel, ...props }: Props & { showLabel?: boolean }) {
   const [opened, open] = useState(false);
+  const label = localText('library:cast');
+  function show(event: MouseEvent<HTMLButtonElement>) {
+    event.currentTarget.focus({ preventScroll: true });
+    open(true);
+  }
   return <>
-    <IconButton className="secondary detail-action" icon="tv" disabled={props.disabled} aria-haspopup="dialog"
-      label={localText('library:cast')} onClick={() => open(true)} />
-    {opened && <Modal navigation={{ icon: 'close' }} dismissOnBackdrop title={localText('library:cast')} onCancel={() => open(false)} className="playback-devices">
+    {showLabel ? <button type="button" className="secondary" disabled={props.disabled} aria-haspopup="dialog" onClick={show}>
+      <Icon name="tv" size={18} />{label}
+    </button> : <IconButton className="secondary detail-action" icon="tv" disabled={props.disabled} aria-haspopup="dialog"
+      label={label} onClick={show} />}
+    {opened && <Modal navigation={{ icon: 'close' }} dismissOnBackdrop title={label} onCancel={() => open(false)} className="playback-devices">
       <DevicePanel {...props} />
     </Modal>}
   </>;

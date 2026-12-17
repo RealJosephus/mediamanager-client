@@ -74,7 +74,7 @@ test('previews indexed library video with one bounded Range and leaves the pause
     if (!path.startsWith('/media/')) return app(req, res);
     const json = body => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     if (path === '/media/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
-    if (path === '/media/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Viewer' }, AccessToken: token });
+    if (path === '/media/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Viewer' }, AccessToken: token, ServerId: 'film-server' });
     if (path === '/media/Videos/' + id + '/stream' && url.searchParams.get('ApiKey') === token) {
       const range = /^bytes=(\d+)-(\d*)$/u.exec(req.headers.range ?? '');
       const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || bytes.length - 1), bytes.length - 1);
@@ -97,6 +97,7 @@ test('previews indexed library video with one bounded Range and leaves the pause
       return res.writeHead(200, { 'Content-Type': 'image/png' }).end(sheet);
     }
     if (!req.headers.authorization?.includes('Token="' + token + '"')) return res.writeHead(401).end();
+    if (path === '/media/Sessions') return json([]);
     if (path === '/media/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
     if (path === '/media/Users/' + user + '/Items/' + id) return json({ ...movie, Trickplay: withSheet
       ? { [id]: { 160: { Width: 160, Height: 90, TileWidth: 1, TileHeight: 1, Interval: 180000, ThumbnailCount: 1 } } } : undefined });
@@ -228,6 +229,17 @@ test('previews indexed library video with one bounded Range and leaves the pause
   assert.equal(await recovery.getByRole('alert').innerText(), 'There is no supported playback method for this version.');
   assert.equal(mediaReads.length, beforeUnsupported);
   assert.equal(await page.getByRole('button', { name: 'Back to details', exact: true }).count(), 1);
+  const cast = recovery.getByRole('button', { name: 'Play on another device' });
+  await cast.click();
+  await page.getByRole('dialog', { name: 'Play on another device' }).getByText('No receivers available.').waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(await cast.evaluate(button => button === document.activeElement));
+  await page.setViewportSize({ width: 320, height: 568 });
+  await recovery.getByRole('button', { name: 'Diagnostic details' }).click();
+  await recovery.locator('.mm-player-error-diag').waitFor();
+  assert.ok(await recovery.evaluate(card => card.scrollWidth <= card.clientWidth &&
+    [...card.querySelectorAll('button')].every(button => button.offsetHeight >= 44)));
+  assert.equal(mediaReads.length, beforeUnsupported);
   await stop.click();
   await page.locator('.detail-start .start:enabled:focus').waitFor();
 });

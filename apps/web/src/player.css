@@ -386,24 +386,34 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .error { color: var(--mm-status-err-fg); margin-top: 10px; }
 .stage[hidden] { display: none; }
 .mm-player-error-card {
-  margin-top: 12px; padding: 12px 16px 16px; border-radius: 12px;
+  margin-top: 12px; padding: 8px var(--panel-padding) var(--panel-padding); border-radius: var(--mm-radius-md);
   background: var(--mm-surface-modal); border: 1px solid var(--mm-hairline);
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--mm-space-sm);
+  container: playback-failure / inline-size;
 }
 .stage[hidden] + .mm-player-error-card { margin-top: 0; }
 .mm-player-error-card > .error { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
-.mm-player-error-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.mm-player-error-actions button { min-height: var(--tap-target); }
-.mm-player-error-actions [aria-expanded=true] { color: var(--mm-ink); background-color: var(--mm-surface-3); }
-.mm-player-error-actions .primary svg { width: 18px; height: 18px; }
-.mm-player-error-diag {
-  margin: 0; padding: 10px 12px; border-radius: 8px;
-  background: var(--mm-canvas); border: 1px solid var(--mm-hairline);
-  color: var(--mm-ink-secondary); font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  white-space: pre-wrap; overflow-wrap: anywhere;
+.mm-player-error-card > [aria-expanded=true] { color: var(--mm-ink); background-color: var(--mm-surface-3); }
+.mm-player-error-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); }
+.mm-player-error-actions > button, .mm-player-error-diag > button {
+  min-height: var(--tap-target); max-width: 100%; padding-inline: var(--mm-space-md); overflow-wrap: anywhere;
 }
-.mm-player-error-diag > div { display: flex; flex-wrap: wrap; column-gap: 12px; }
-.mm-player-error-diag dd { margin: 0; user-select: text; }
+.mm-player-error-actions > button svg { width: 18px; height: 18px; flex: none; }
+.mm-player-error-diag {
+  grid-column: 1 / -1; display: grid; gap: var(--mm-space-md); min-width: 0; font-size: .8125rem;
+  padding-block-start: var(--mm-space-md); border-block-start: 1px solid var(--mm-hairline);
+}
+.mm-player-error-diag dl { display: grid; margin: 0; gap: var(--mm-space-sm) var(--panel-padding); overflow-wrap: anywhere; }
+.mm-player-error-diag dt { color: var(--mm-ink-secondary); }
+.mm-player-error-diag dd { margin: 0; user-select: text; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+@container playback-failure (min-width: 26rem) {
+  .mm-player-error-diag dl { grid-template-columns: minmax(0, auto) minmax(0, 1fr); }
+  .mm-player-error-diag dl > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; }
+  .mm-player-error-diag > button { justify-self: start; }
+}
+@container playback-failure (max-width: 25.99rem) {
+  .mm-player-error-actions > button { flex: 1 0 auto; }
+}
 :root:has(.native-stage) { background: transparent; }
 .native-stage {
   position: fixed; inset: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; color: #e5e5ea;

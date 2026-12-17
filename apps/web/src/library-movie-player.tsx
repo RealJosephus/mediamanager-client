@@ -27,7 +27,7 @@ import type { SavedHeadsetLayout } from './headset-layout';
 import type { SourceDirectVideoProfile, SourceSpatialVideo, SourceVideoLimits } from '@mediamanager/plugin-sdk';
 import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-source';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
-import { DevicePanel } from './device-playback';
+import { DevicePanel, DevicePlayback } from './device-playback';
 import { IconButton, LibraryHeading } from './library-heading';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { PlaybackQuality } from './playback-quality';
@@ -903,11 +903,13 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     const frame = stage.current;
     if (recovering) {
       const button = retry.current;
-      if (recovery && button && (document.activeElement === document.body || frame?.contains(document.activeElement))) {
+      const focused = document.activeElement;
+      if (recovery && button && (focused === document.body || focused === frame?.closest('dialog') || frame?.contains(focused))) {
         // Bring the title back when it fits, keeping the recovery actions visible in landscape.
         const scroll = frame?.closest<HTMLElement>('.detail-scroll');
         if (scroll) {
-          const bottom = button.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top + scroll.scrollTop;
+          const actions = button.parentElement ?? button;
+          const bottom = actions.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top + scroll.scrollTop;
           scroll.scrollTop = Math.max(0, bottom + 24 - scroll.clientHeight);
         }
         button.focus();
@@ -943,6 +945,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     close();
     if (resume && player.state().paused) control(Promise.resolve(player.play()));
   }) : undefined, [player, renderEpisodes]);
+  const receiver = receiverServer && movie.slotId && (movie.type === 'movie' || movie.type === 'episode')
+    ? { movie, source, server: receiverServer, disabled } : undefined;
   const panels = phase === 'playing' && player && !inHeadset && <PlayerPanels stage={stage} wake={wake}
     exitImmersive={immersive && !sharedScreen ? full : undefined}
     exitPlayback={sharedScreen && !group && !windowSurface && !immersive ? undefined : stopFromControls}
@@ -962,8 +966,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     episode={episode?.subtitle}
     logo={playbackLogo(movie, seriesLogo)}
     onSyncPlay={onSyncPlay} renderEpisodes={episodePanel}
-    cast={receiverServer && movie.slotId && (movie.type === 'movie' || movie.type === 'episode') &&
-      <div className="playback-devices"><DevicePanel movie={movie} source={source} server={receiverServer} disabled={disabled}
+    cast={receiver &&
+      <div className="playback-devices"><DevicePanel {...receiver}
         resume={state.time} tracks={stream ? trackSelection(player, stream, active?.rewind) : selection ?? {}} /></div>}
     headset={headset && player.nativeDisplay?.immersiveAvailable && <HeadsetOptions host={source.host} scope={movie.slotId} key={player.nativeDisplay.documentRevision}
         title={headset.title} sourcePacking={headset.packing}
@@ -1028,23 +1032,27 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     </section>
     {!windowSurface && <>{!immersive && groupControls}{message ? <div className="mm-player-error-card">
       {alert}
-      <div className="mm-player-error-actions">
-        {recovery && <button type="button" ref={retry} className="primary" disabled={disabled} onClick={() => void start()}>
+      <IconButton icon="info" label={t('library:diagnosticDetails')} aria-expanded={diagOpen} onClick={() => setDiagOpen(open => !open)} />
+      {recovery && <div className="mm-player-error-actions">
+        <button type="button" ref={retry} className="primary" disabled={disabled} onClick={() => void start()}>
           <Icon name="reload" />{t('common:retry')}
-        </button>}
-        {recovery && failure?.transcode && <button type="button" className="secondary" disabled={disabled}
+        </button>
+        {failure?.transcode && <button type="button" className="secondary" disabled={disabled}
           onClick={() => void start({ quality: failure.transcode })}>{t('library:tryTranscode')}</button>}
-        {recovery && versionRecovery}
-        <IconButton icon="info" label={t('library:diagnosticDetails')} aria-expanded={diagOpen} onClick={() => setDiagOpen(open => !open)} />
-        {diagOpen && diagnosticSummary && typeof navigator.clipboard?.writeText === 'function' && <IconButton icon="copy" label={t('library:copyDiagnostics')}
+        {versionRecovery}
+        {message === 'library:unsupported' && receiver && <DevicePlayback {...receiver} showLabel
+          resume={failure.position} tracks={selection ?? {}} />}
+      </div>}
+      {diagOpen && diagnosticRows && <div className="mm-player-error-diag">
+        <dl>{diagnosticRows.map(([label, value]) =>
+          <div key={label}><dt>{label}</dt><dd><bdi dir="ltr">{value}</bdi></dd></div>)}</dl>
+        {diagnosticSummary && typeof navigator.clipboard?.writeText === 'function' && <button type="button" className="secondary"
           onClick={async () => {
             try { await navigator.clipboard.writeText(diagnosticSummary); setCopied(true); }
             catch { setCopied(false); }
-          }} />}
-      </div>
-      {diagOpen && copied !== undefined && <span role="status">{t(copied ? 'common:copied' : 'workspace:copyFailed')}</span>}
-      {diagOpen && diagnosticRows && <dl className="mm-player-error-diag">{diagnosticRows.map(([label, value]) =>
-        <div key={label}><dt>{label}</dt><dd><bdi dir="ltr">{value}</bdi></dd></div>)}</dl>}
+          }}><Icon name="copy" size={16} />{t('library:copyDiagnostics')}</button>}
+        {copied !== undefined && <span role="status">{t(copied ? 'common:copied' : 'workspace:copyFailed')}</span>}
+      </div>}
     </div> : null}</>}
   </>;
 }
