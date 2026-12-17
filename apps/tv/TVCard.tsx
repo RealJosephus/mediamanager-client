@@ -1,5 +1,7 @@
 import { artwork, cardBadge, cardIcon, cardKey, type CatalogCard } from '@mediamanager/app-state/home';
 import { episodeHeading } from '@mediamanager/app-state/video';
+import { folderItemCount } from '@mediamanager/app-state/catalog';
+import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceName, SourceBadge } from '@mediamanager/app-state/accounts';
 import Svg, { Path } from 'react-native-svg';
 import { TVFolioSymbol } from './Brand';
@@ -97,13 +99,14 @@ export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { en
   const { card } = entry, layout = televisionGrid(shape, actions.width, adjust);
   const episode = card.kind === 'episode' ? episodeHeading(card) : undefined;
   const title = episode?.heading ?? card.title;
-  const subtitle = episode?.subtitle ?? card.seriesName ?? card.year;
+  const folderCount = folderItemCount(card, useMessages());
+  const subtitle = folderCount ?? episode?.subtitle ?? card.seriesName ?? card.year;
   const badge = actions.merged && actions.showSourceBadges ? cardBadge(entry, actions.sourceName) : undefined;
   const url = artwork(card, shape);
   const [broken, setBroken] = useState<string>();
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
   const preferred = actions.selection ? actions.selection === cardKey(entry) : first;
-  return <Pressable accessibilityRole="imagebutton" accessibilityLabel={episode?.text ?? title}
+  return <Pressable accessibilityRole="imagebutton" accessibilityLabel={folderCount ? title + ' · ' + folderCount : episode?.text ?? title}
     accessibilityHint={badge?.title}
     ref={preferred ? actions.preferredRef : undefined} hasTVPreferredFocus={preferred}
     onFocus={() => actions.preview(entry)} onBlur={() => actions.preview()} onPress={() => actions.select(entry, 'open')}

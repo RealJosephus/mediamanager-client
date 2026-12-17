@@ -35,6 +35,14 @@ export function catalogCount(count: number, t: typeof message, total?: number) {
   return total != null && total > count ? shown + ' / ' + total : shown;
 }
 
+export function cardOpenLabel(card: CatalogCard['card']) {
+  return card.kind === 'folder' ? 'player:openFolder' as const : 'home:details' as const;
+}
+
+export function folderItemCount(card: CatalogCard['card'], t: typeof message) {
+  if (card.kind === 'folder' && card.childCount != null) return t('catalog:folderItems', { count: card.childCount });
+}
+
 export function catalogEmpty(tab?: SourceLibraryTab, filtered = false) {
   if (filtered) return { icon: 'filter', title: 'home:noResults' } as const;
   switch (tab) {
@@ -42,6 +50,7 @@ export function catalogEmpty(tab?: SourceLibraryTab, filtered = false) {
     case 'movies': return { icon: 'film', title: 'library:empty' } as const;
     case 'series': return { icon: 'tv', title: 'library:noShows' } as const;
     case 'favorites': return { icon: 'heart', title: 'catalog:favoritesNone' } as const;
+    case 'folders': return { icon: 'folder', title: 'player:emptyFolder' } as const;
     case 'playlists': return { icon: 'list-tree', title: 'catalog:playlistNone' } as const;
     case 'books': return { icon: 'book-open', title: 'library:noBooks' } as const;
     case 'photos': case 'photo-albums': return { icon: 'photo', title: 'player:emptyPhotos' } as const;

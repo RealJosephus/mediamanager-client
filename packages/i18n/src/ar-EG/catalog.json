@@ -164,6 +164,7 @@
   "playlistName": "اسم قائمة التشغيل الجديدة",
   "playlistTitle": "قوائم التشغيل الخاصة بك",
   "playlistSaved": "تمت الإضافة إلى قائمة التشغيل.",
+  "folderItems": "{count, plural, =0 {مجلد فارغ} one {عنصر واحد} two {عنصران} few {# عناصر} many {# عنصرًا} other {# عنصر}}",
   "favoritesNone": "لا توجد عناصر في المفضّلة بعد.",
   "cardMenuHint": "اختر «{action}» من قائمة الإجراءات في بطاقة العنصر.",
   "browseTab": "استعراض {name}",

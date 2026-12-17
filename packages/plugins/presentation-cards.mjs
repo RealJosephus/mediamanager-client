@@ -194,11 +194,13 @@ export function mediaCard(row, options) {
   const name = typeof row.Name === 'string' && row.Name.trim() ? row.Name : undefined;
   const episodeNumber = kind === 'season' ? undefined : integer(row.IndexNumber);
   const seasonNumber = integer(kind === 'season' ? row.IndexNumber : row.ParentIndexNumber);
+  const childCount = kind === 'folder' ? integer(row.ChildCount) : undefined;
   if (!name && (kind !== 'episode' || episodeNumber === undefined)) return;
   const seriesId = optionalId(row.SeriesId);
   return {
     id, kind, title: name ?? 'S' + String(seasonNumber ?? 0).padStart(2, '0') + 'E' + String(episodeNumber).padStart(2, '0'),
     overview: !hide && typeof row.Overview === 'string' ? row.Overview : '',
+    childCount: childCount != null && childCount >= 0 ? childCount : undefined,
     position: seconds(row.UserData?.PlaybackPositionTicks), duration: seconds(row.RunTimeTicks),
     activityAt: typeof activity === 'string' && Number.isFinite(Date.parse(activity)) ? new Date(activity).toISOString() : undefined,
     communityRating: Number.isFinite(row.CommunityRating) ? row.CommunityRating : undefined,

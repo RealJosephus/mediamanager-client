@@ -65,6 +65,7 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
   });
   if (limit) params.set('Limit', String(limit));
   if (tab !== 'folders') params.set('Recursive', 'true');
+  else params.set('Fields', params.get('Fields') + ',ChildCount');
   if (search?.trim()) params.set('SearchTerm', search.trim());
   let path = 'Users/' + encodeURIComponent(userId) + '/Items';
   const group = named[tab];

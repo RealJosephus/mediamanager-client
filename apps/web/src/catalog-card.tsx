@@ -1,5 +1,5 @@
 import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
-import { catalogEmpty } from '@mediamanager/app-state/catalog';
+import { cardOpenLabel, catalogEmpty, folderItemCount } from '@mediamanager/app-state/catalog';
 import { accountChoices, type SourceName, type SourceBadge as Badge } from '@mediamanager/app-state/accounts';
 import { artwork, cardBadge, cardIcon, cardKey, libraryKindIcon, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
 import { episodeHeading, remainingTime } from '@mediamanager/app-state/video';
@@ -197,7 +197,7 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
   const resumeTime = resume ? remainingTime(card) ??
     (!card.duration && card.position > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(card.position) }) : undefined) : undefined;
   const timeOnArt = !!resumeTime && !compact && shape === 'landscape';
-  const context = seasonOf ? seasonCaption(card, t) : episode?.subtitle ||
+  const context = seasonOf ? seasonCaption(card, t) : folderItemCount(card, t) || episode?.subtitle ||
     (year ?? (!resumeTime && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined));
   const menuContext = lib ? [t(`catalog:${lib.view.kind}` as const), lib.sourceLabel].filter(Boolean).join(' · ') : context;
   const canShuffleLibrary = !!lib && !['live-tv', 'playlists', 'collections'].includes(lib.view.kind);
@@ -426,7 +426,7 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
             )}
             <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('open')}>
               <Icon name={icon} size={17} />
-              <span className="mm-scope-item-title">{t('home:details')}</span>
+              <span className="mm-scope-item-title">{t(cardOpenLabel(card))}</span>
             </button>
             {card.seriesId && (
               <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('series')}>

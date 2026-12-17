@@ -164,6 +164,7 @@
   "playlistName": "新播放列表名稱",
   "playlistTitle": "你的播放列表",
   "playlistSaved": "已添加到播放列表。",
+  "folderItems": "{count, plural, =0 {空白資料夾} other {# 個項目}}",
   "favoritesNone": "暫無收藏。",
   "cardMenuHint": "在卡片的更多操作中選擇「{action}」。",
   "browseTab": "瀏覽{name}",

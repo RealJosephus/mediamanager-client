@@ -118,13 +118,19 @@ test('folder navigation uses the account preference and requests only direct chi
       pager(_path, query) {
         assert.equal(query.get('ParentId'), a);
         assert.equal(query.has('Recursive'), false);
-        return Response.json({ Items: [{ Id: b, Name: 'Cameras', IsFolder: true, Type: 'Folder' }], TotalRecordCount: 1 });
+        const fields = query.get('Fields')!.split(',');
+        assert.ok(fields.includes('ChildCount') && !fields.includes('RecursiveItemCount') && !fields.includes('Path'));
+        const folder = { Name: 'Cameras', IsFolder: true, Type: 'Folder' };
+        return Response.json({ Items: [{ ...folder, Id: b, ChildCount: 0 }, { ...folder, Id: song, ChildCount: 17 },
+          { ...folder, Id: show }, { ...folder, Id: episode, ChildCount: -1 }], TotalRecordCount: 4 });
       } });
     const model = await session.presentation!({ television: false });
     assert.equal(model.library.autoJumpSingleFolder, jump);
     const page = await session.libraryPage!(model.revision, { viewId: set, parentId: a, tab: 'folders', offset: 0, limit: 48 });
-    assert.deepEqual(page.entries.map(item => [item.kind, item.id]), [['folder', b]]);
-    assert.equal(page.total, 1);
+    assert.deepEqual(page.entries.map(item => [item.kind, item.id, item.childCount]), [
+      ['folder', b, 0], ['folder', song, 17], ['folder', show, undefined], ['folder', episode, undefined],
+    ]);
+    assert.equal(page.total, 4);
     assert.equal(page.next, null);
   }
 });

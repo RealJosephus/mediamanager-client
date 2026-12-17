@@ -59,6 +59,7 @@ export const messageFields = {
   'catalog:currentOnly': ['name'],
   'catalog:cardMenuHint': ['action'],
   'catalog:browseTab': ['name'],
+  'catalog:folderItems': ['count'],
   'catalog:shown': ["count"],
   'catalog:openIn': ["name"],
   'home:moreActions': ["name"],

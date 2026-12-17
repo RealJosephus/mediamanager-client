@@ -2,7 +2,7 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { canAddToList, type useListNavigation } from '@mediamanager/app-state/playlists';
-import { catalogTarget, folderPath, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { cardOpenLabel, catalogTarget, folderPath, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, homeSectionTitle, homeSlots, mediaCategories, musicSource, useSearchLibrary, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
 import { TVChoices } from './PluginFields';
 import { usePreference } from '@mediamanager/app-state/preferences';
@@ -84,7 +84,7 @@ function Spotlight({ items, preview, actions }: { items: CatalogCard[]; preview?
       {!!card.overview && <Text numberOfLines={3} className="text-ink text-xl">{card.overview}</Text>}
       <View className="flex-row gap-3">
         {card.playable && <Action primary label={t('common:play')} press={() => actions.select(value, 'play')} />}
-        <Action label={t('home:details')} press={() => actions.select(value, 'open')} />
+        <Action label={t(cardOpenLabel(card))} press={() => actions.select(value, 'open')} />
         {items.length > 1 && <>
           <Action label={t('home:previous')} press={() => select((index + items.length - 1) % items.length)} />
           <Action label={t('home:next')} press={() => select((index + 1) % items.length)} />
@@ -119,7 +119,7 @@ function TVCardMenu({ entry, actions, hub, home, lists, close }: {
           <ConfirmationActions label={t('home:removeResume')} busy={busy} cancel={close} confirm={() => void save(true)} />
         </> : <>
           {card.playable && <Action label={t('common:play')} preferred press={() => { close(); actions.select(entry, 'play'); }} />}
-          <Action label={t('home:details')} preferred={!card.playable} press={() => { close(); actions.select(entry, 'open'); }} />
+          <Action label={t(cardOpenLabel(card))} preferred={!card.playable} press={() => { close(); actions.select(entry, 'open'); }} />
           {entry.musicSources && <TVChoices label={t('library:playableSource')} selected={[slot.slotId]}
             choices={accountChoices(entry.musicSources.map(item => item.slot))} disabled={busy} choose={id => {
               const target = musicSource(entry, id);

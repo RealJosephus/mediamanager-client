@@ -164,6 +164,7 @@
   "playlistName": "Name der neuen Wiedergabeliste",
   "playlistTitle": "Deine Wiedergabelisten",
   "playlistSaved": "Zur Wiedergabeliste hinzugefügt.",
+  "folderItems": "{count, plural, =0 {Leerer Ordner} one {# Eintrag} other {# Einträge}}",
   "favoritesNone": "Noch keine Favoriten.",
   "cardMenuHint": "Wähle im Menü einer Medienkarte „{action}“.",
   "browseTab": "{name} durchsuchen",

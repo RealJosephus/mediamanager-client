@@ -12,7 +12,7 @@ import { breakpoints, mediaGrid } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardKind, SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, CatalogEmptyState, SkeletonCard, type CatalogActions } from './catalog-card';
 import { CatalogTabs } from './catalog-rail';
 import { moveInGrid } from './gamepad-navigation';
@@ -348,12 +348,13 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       </form>}
       {search && !link && groups.length > 0 && <SearchTypeFilter groups={groups} excluded={excluded} onChange={exclude} />}
     </div>
-    {!!pages.parents.length && visitFolder && <nav aria-label={t('catalog:folderPath')} className="folder-path">
-      {pages.parents.map((parent, i) => <span key={i}>
-        <button onClick={() => visitFolder(parent)} dir="auto">{parent.title}</button><Icon name="chevron-right" size={14} />
-      </span>)}
-      <bdi aria-current="page">{title}</bdi>
-    </nav>}
+    {!!pages.parents.length && visitFolder && <CatalogTabs label={t('catalog:folderPath')} className="folder-path" selected={title}>
+      {pages.parents.map((parent, i) => <Fragment key={i}>
+        <button onClick={() => visitFolder(parent)} dir="auto" title={parent.title}>{parent.title}</button>
+        <Icon name="chevron-right" size={14} />
+      </Fragment>)}
+      <bdi aria-current="page" title={title}>{title}</bdi>
+    </CatalogTabs>}
     {search ? <>
       <SearchSources scope={scope} local={hasLocal} sourceName={home.sourceName} current={home.scope.merged ? undefined : home.scope.activeSlotId} />
       {direct.map(({ site, id, input }) => <button type="button" className="media-link-result" key={site.id}

@@ -164,6 +164,7 @@
   "playlistName": "새 재생목록 이름",
   "playlistTitle": "내 재생목록",
   "playlistSaved": "재생목록에 추가했습니다.",
+  "folderItems": "{count, plural, =0 {빈 폴더} other {항목 #개}}",
   "favoritesNone": "아직 즐겨찾기가 없습니다.",
   "cardMenuHint": "카드의 더보기 메뉴에서 ‘{action}’을 선택하세요.",
   "browseTab": "{name} 둘러보기",

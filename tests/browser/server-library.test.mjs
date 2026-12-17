@@ -2556,7 +2556,8 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
     if (grid?.childElementCount !== 36) return false;
     const row = grid.firstElementChild.getBoundingClientRect().height;
     const gap = parseFloat(getComputedStyle(grid).rowGap);
-    return Math.abs(grid.getBoundingClientRect().height - (row + gap) * grid.childElementCount + gap) < 1;
+    const long = grid.children[1].getBoundingClientRect().height;
+    return Math.abs(grid.getBoundingClientRect().height - (row + gap) * (grid.childElementCount - 1) - long) < 1;
   });
   await checkListHeight();
   await button('Card size Medium').click();
@@ -4333,6 +4334,68 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(await libraries.getAttribute('aria-pressed'), 'true');
   await libraries.click();
   assert.equal(await adjust.textContent(), '0/2');
+});
+
+test('nested folders distinguish direct counts and keep the path clear of Back on touch screens', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const [user, root, empty, films, year, clip] = ['1', '2', '3', '4', '5', '6'].map(n => n.repeat(32));
+  const folder = (Id, Name, ChildCount) => ({ Id, Name, Type: 'Folder', IsFolder: true, ChildCount, UserData: { IsFavorite: false } });
+  const children = new Map([
+    [root, [folder(empty, 'Recordings', 0), folder(films, 'Recordings', 1)]],
+    [films, [folder(year, 'Autumn screening collection', 1)]],
+    [year, [{ Id: clip, Name: 'Across the mountains at dawn', Type: 'Movie', ProductionYear: 2025 }]],
+  ]);
+  const api = await listen(t, createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/System/Info/Public') return json({ ProductName: 'MediaManager' });
+    if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava' }, ServerId: 'folders', AccessToken: 'login' });
+    if (path === '/Users/' + user) return json({ Id: user, Configuration: {} });
+    if (path === '/UserViews') return json({ Items: [{ Id: root, Name: 'Family archive', CollectionType: 'folders' }] });
+    if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: { homesection0: 'smalllibrarytiles' } });
+    const items = children.get(url.searchParams.get('ParentId')) ?? [];
+    return json({ Items: items, TotalRecordCount: items.length });
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser, { hasTouch: true, viewport: { width: 320, height: 568 } });
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByLabel('Username').fill('Ava');
+  await button('Sign in').click();
+  await button('Family archive').click();
+  const grid = page.locator('.catalog-grid:visible');
+  await grid.getByText('Empty folder', { exact: true }).waitFor();
+  await grid.getByText('1 item', { exact: true }).click();
+  await libraryCard(page, 'Autumn screening collection').click();
+  const link = libraryCard(page, 'Across the mountains at dawn');
+  await link.waitFor();
+  const path = page.locator('.folder-path:visible');
+  assert.ok(await path.evaluate(nav => {
+    const rect = nav.getBoundingClientRect(), current = nav.querySelector('[aria-current]').getBoundingClientRect();
+    const back = nav.closest('.catalog-view').querySelector('.catalog-heading button').getBoundingClientRect();
+    return nav.scrollWidth > nav.clientWidth && rect.top >= back.bottom && rect.height <= back.height &&
+      current.left >= rect.left - 1 && current.right <= rect.right + 1;
+  }));
+  assert.ok(await link.evaluate(node => {
+    const title = node.querySelector('.card-caption > bdi').getBoundingClientRect();
+    const menu = node.closest('.media-card').querySelector('.card-actions').getBoundingClientRect();
+    return title.height > 30 && title.right <= menu.left && menu.width >= 44 &&
+      node.contains(document.elementFromPoint(title.right - 4, title.bottom - 4));
+  }));
+  const back = await page.locator('.catalog-heading:visible > button').first().boundingBox();
+  await page.touchscreen.tap(back.x + back.width / 2, back.y + back.height - 2);
+  await libraryCard(page, 'Autumn screening collection').waitFor();
+  assert.ok(await libraryCard(page, 'Autumn screening collection').evaluate(node => node.matches(':focus')));
+  await path.getByRole('button', { name: 'Family archive' }).click();
+  await grid.getByText('Empty folder', { exact: true }).waitFor();
+  assert.equal(await path.count(), 0);
 });
 
 test('persistent playlists preserve duplicate rows, recheck permissions and confirm removal of all copies', { timeout: 90000 }, async t => {

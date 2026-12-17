@@ -164,6 +164,7 @@
   "playlistName": "New playlist name",
   "playlistTitle": "Your playlists",
   "playlistSaved": "Added to playlist.",
+  "folderItems": "{count, plural, =0 {Empty folder} one {# item} other {# items}}",
   "favoritesNone": "No favourites yet.",
   "cardMenuHint": "Choose “{action}” from the More actions menu on a card.",
   "browseTab": "Browse {name}",

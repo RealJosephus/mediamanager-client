@@ -14,6 +14,7 @@ export type SourceLibrarySort = 'title' | 'date-added' | 'release' | 'year' | 'r
 
 export interface SourceMediaCard extends SourceCatalogEntry {
   kind: SourceCardKind;
+  childCount?: number;
   endYear?: number;
   versionId?: string;
   parentId?: string;

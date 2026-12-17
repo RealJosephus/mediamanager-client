@@ -164,6 +164,7 @@
   "playlistName": "Nombre de la nueva lista",
   "playlistTitle": "Tus listas de reproducción",
   "playlistSaved": "Se ha añadido a la lista.",
+  "folderItems": "{count, plural, =0 {Carpeta vacía} one {# elemento} other {# elementos}}",
   "favoritesNone": "Aún no hay favoritos.",
   "cardMenuHint": "Elige «{action}» en el menú de opciones de una tarjeta.",
   "browseTab": "Explorar {name}",

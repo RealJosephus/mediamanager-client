@@ -164,6 +164,7 @@
   "playlistName": "新しいプレイリスト名",
   "playlistTitle": "自分のプレイリスト",
   "playlistSaved": "プレイリストに追加しました。",
+  "folderItems": "{count, plural, =0 {空のフォルダ} other {# 項目}}",
   "favoritesNone": "お気に入りはまだありません。",
   "cardMenuHint": "カードのメニューから「{action}」を選択してください。",
   "browseTab": "{name}を見る",

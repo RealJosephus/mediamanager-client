@@ -164,6 +164,7 @@
   "playlistName": "Nom de la nouvelle liste",
   "playlistTitle": "Vos listes de lecture",
   "playlistSaved": "Ajout à la liste de lecture effectué.",
+  "folderItems": "{count, plural, =0 {Dossier vide} one {# élément} other {# éléments}}",
   "favoritesNone": "Aucun favori pour le moment.",
   "cardMenuHint": "Dans le menu d’une vignette, choisissez « {action} ».",
   "browseTab": "Parcourir la section {name}",
