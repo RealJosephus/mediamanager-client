@@ -793,6 +793,7 @@ test('previews played video frames without seeking or opening another media sour
     await page.getByLabel('Media files').setInputFiles(chaptered);
     await page.getByRole('button', { name: 'Start playback' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    assert.equal(await page.locator('.audio-backdrop').count(), Number(!!audioOptions[extension]), extension);
     if (extension === 'mkv') assert.equal(await page.evaluate(() => window.AVPlayer?.Instances.length), 1);
     else {
       assert.equal(await video.count(), 1);
@@ -822,6 +823,24 @@ test('previews played video frames without seeking or opening another media sour
     await page.waitForFunction(() => window.systemPosition === null);
     await title.waitFor({ state: 'detached' });
   }
+  const song = join(work, 'Chapters.mp3'), second = join(work, 'Second song.mp3');
+  await copyFile(song, second);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByLabel('Media files').setInputFiles([song, second]);
+  const queue = page.getByRole('button', { name: 'Play queue', exact: true });
+  await queue.waitFor();
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  await page.getByRole('button', { name: 'Next track', exact: true }).click();
+  await page.getByRole('heading', { name: 'Second song.mp3' }).waitFor();
+  await page.waitForFunction(() => document.querySelector('.surface video')?.currentTime > 4);
+  assert.ok(await page.locator('.stage').evaluate(stage => {
+    const disc = stage.querySelector('.audio-record').getBoundingClientRect();
+    const controls = stage.querySelector('.controls');
+    return !stage.classList.contains('inactive') && getComputedStyle(controls).opacity === '1' &&
+      disc.height > 100 && disc.bottom < controls.getBoundingClientRect().top;
+  }), 'Audio keeps the shared controls visible after the video idle timeout');
+  await queue.click();
+  assert.equal(await page.locator('.player-drawer aside [aria-current=true]').getAttribute('aria-label'), 'Second song.mp3');
 });
 
 test('native direct playback switches only confirmed manifest tracks and retains a manual choice across polls', async t => {

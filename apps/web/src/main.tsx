@@ -72,7 +72,9 @@ function PlayerApp() {
   const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
   const queuedFile = useRef<File | undefined>(undefined);
   const activeMediaName = file?.name ?? networkStream?.title ?? null;
-  const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !error && !state.paused && !state.ended ? activeMediaName : null);
+  const mediaType = prepared?.file === file ? prepared?.probe?.contentType : undefined;
+  const audioOnly = !!file && (mediaType ? mediaType.startsWith('audio/') : localAudio(file));
+  const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !audioOnly && !error && !state.paused && !state.ended ? activeMediaName : null);
   const audio = session.current?.audio;
   const hasUnlistedAudio = session.current?.hasUnlistedAudioTracks?.();
   const captions = session.current?.captions;
@@ -182,7 +184,7 @@ function PlayerApp() {
     preparePlaybackAudio();
     const controller = new AbortController();
     operation.current = controller; setError(''); setPhase('opening');
-    if (!resume && phase === 'idle' && automatic.value === 'true' && !(file && localAudio(file))) enterOnPlay();
+    if (!resume && phase === 'idle' && automatic.value === 'true' && !audioOnly) enterOnPlay();
     try {
       const stream = !file && networkStream ? await resolveDirectStream(networkStream, controller.signal).catch(() => undefined) : undefined;
       controller.signal.throwIfAborted();
@@ -397,21 +399,22 @@ function PlayerApp() {
       {!libraryOpen && !reading && (file || networkStream) && <div className="content"><section className="now">
         <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} data-immersive={immersive || undefined} aria-label={t('player:mediaPlayer')}>
           <div className="surface" ref={surface} />
-          <PlayerPanels stage={stage} wake={wake} title={activeMediaName ?? ''} chapters={session.current?.chapters}
+          <PlayerPanels stage={stage} wake={wake} title={activeMediaName ?? ''} chapters={session.current?.chapters} audioOnly={audioOnly}
             exitImmersive={immersive ? full : undefined}
             exitPlayback={phase === 'playing' ? stop : undefined}
             quality={phase === 'playing' && session.current?.renditions && <DirectQuality renditions={session.current.renditions} />}
             playback={phase === 'playing' ? {
-              hide, state, levels: session.current?.levels, video: session.current?.video, immersive,
+              hide: audioOnly ? wake : hide, state, levels: session.current?.levels, video: session.current?.video, immersive,
               onToggle: () => void toggle(), onFull: full, onStop: stop,
               onNext: file && titles[index + 1] ? () => select(index + 1, true) : undefined,
-              onPip: session.current?.pictureInPicture ? () => void session.current?.pictureInPicture?.().catch(reason => setError(String(reason))) : undefined,
+              nextLabel: audioOnly ? t('library:nextTrack') : undefined,
+              onPip: !audioOnly && session.current?.pictureInPicture ? () => void session.current?.pictureInPicture?.().catch(reason => setError(String(reason))) : undefined,
               onSeek: time => {
                 setState(previous => ({ ...previous, time }));
                 void session.current?.seek(time).catch(reason => setError(String(reason)));
               },
             } : undefined}
-            comments={phase === 'playing' && file && <DanmakuPanel stage={stage} media={file} sidecars={title!.commentFiles}
+            comments={phase === 'playing' && file && (!audioOnly || !!title?.commentFiles.length) && <DanmakuPanel stage={stage} media={file} sidecars={title!.commentFiles}
             maskSource={session.current?.maskSource}
             fingerprint={{ title: file.name.replace(/\.[^.]+$/, ''), fileName: file.name, durationSeconds: state.duration }}
             clock={() => session.current?.state()} levels={session.current?.levels} />}
@@ -421,7 +424,7 @@ function PlayerApp() {
             </>}
             effects={phase === 'playing' && <>
               <PlaybackFilterControls target={session.current?.filterTarget} />
-              <VideoShaderControls target={session.current?.shaderTarget} />
+              {!audioOnly && <VideoShaderControls target={session.current?.shaderTarget} />}
             </>}
             tracks={<>
               {!!title?.companions.length && <fieldset className="audio-options" disabled={phase === 'opening' || loadingAudioTracks}

@@ -46,11 +46,11 @@ export type TransportButton = { label: string; press(): void } & (
 
 type TransportProps = {
   state: TransportState; t: ReturnType<typeof useMessages>; back?: number; forward?: number;
-  skip(seconds: number): void; toggle(): void; next?(): void; chapter?(): void;
+  skip(seconds: number): void; toggle(): void; next?(): void; nextLabel?: string; chapter?(): void;
   children(button: TransportButton): ReactNode;
 };
 
-export function TransportButtons({ state, t, back = skipSeconds, forward = skipSeconds, skip, toggle, next, chapter, children }: TransportProps) {
+export function TransportButtons({ state, t, back = skipSeconds, forward = skipSeconds, skip, toggle, next, nextLabel, chapter, children }: TransportProps) {
   const seekable = canSeekMedia(state);
   const play = playAction(state);
   function jump(seconds: number) {
@@ -61,7 +61,7 @@ export function TransportButtons({ state, t, back = skipSeconds, forward = skipS
     {seekable && jump(-back)}
     {children({ kind: 'toggle', icon: play.icon, label: t(play.label), press: toggle })}
     {seekable && jump(forward)}
-    {next ? children({ kind: 'next-episode', icon: 'next', label: t('library:nextEpisode'), press: next })
+    {next ? children({ kind: 'next-episode', icon: 'next', label: nextLabel ?? t('library:nextEpisode'), press: next })
       : seekable && chapter && children({ kind: 'next-chapter', icon: 'next', label: t('player:nextChapter'), press: chapter })}
   </>;
 }
@@ -78,8 +78,8 @@ function actionKeys(layout: OsdLayout) {
   const bottom: (keyof OsdActions)[] = [];
   if (compact) top.push('tracks');
   top.push('headset');
-  (small ? top : bottom).push('episodes');
-  (opening ? top : bottom).push('queue', 'chapterList', 'quality');
+  (small ? top : bottom).push('episodes', 'queue');
+  (opening ? top : bottom).push('chapterList', 'quality');
   if (compact) top.push('settings');
   else bottom.push('tracks', 'settings');
   top.push('cast', 'stop');

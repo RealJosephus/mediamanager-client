@@ -90,6 +90,7 @@ export interface TransportProps extends TimelineProps {
   onFull(): void;
   onStop(): void;
   onNext?(): void;
+  nextLabel?: string;
   onPip?(): void;
 }
 
@@ -459,7 +460,7 @@ export function CorePlayer(props: CorePlayerProps) {
     <PlayerOsd state={state} t={t} skip={skip} toggle={onToggle} header={props.header}
       {...skipSteps(props.settings)} {...scrubber}
       controls={osdControls(toolbar)}
-      next={props.onNext} chapter={nextChapter && (() => props.onSeek(nextChapter.start))}
+      next={props.onNext} nextLabel={props.nextLabel} chapter={nextChapter && (() => props.onSeek(nextChapter.start))}
       row={(kind, content) => <div className={kind + '-row'}>{content}</div>}
       levels={<LevelControls controller={props.levels} t={t} />}
       spacer={<span className="transport-spacer" />}

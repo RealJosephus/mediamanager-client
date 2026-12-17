@@ -2,7 +2,7 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlayerOsd, playerPanels, panelOrder as order, type OsdActions, type PlayerPanel as Group } from '@mediamanager/app-state/player-controls';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
+import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode, type RefObject } from 'react';
 import { PlayerIcon as Icon } from './icon';
@@ -43,7 +43,7 @@ type Props = Partial<Record<Group, ReactNode>> & {
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
   chapters?: readonly PlaybackChapter[];
   playback?: Omit<TransportProps, 'wake' | 'chapters' | 'header' | 'actions' | 'layout' | 'menuRef'>;
-  logo?: string; episode?: string; onSyncPlay?(): void;
+  logo?: string; episode?: string; audioOnly?: boolean; onSyncPlay?(): void;
   renderEpisodes?(close: () => void): ReactNode;
   renderQueue?(close: () => void): ReactNode;
 };
@@ -221,6 +221,7 @@ export function PlayerPanels(props: Props) {
       icon={group === 'headset' ? <Icon name={playerPanels.headset.icon} size={24} /> : undefined} />;
   }
   if (props.onSyncPlay) actions.room = <OsdPanelButton panel="room" label={label('room')} open={props.onSyncPlay} />;
+  const subtitle = props.audioOnly ? chapterTitleAt(chapters, playback?.state.time ?? 0) : props.episode;
   const strip = playerHeader({
     ref: header, label: title,
     navigation: exitImmersive ? <button className="panel-button" aria-label={t('library:musicBack')} title={t('player:exitImmersive')}
@@ -232,11 +233,14 @@ export function PlayerPanels(props: Props) {
       render: (src, onError) => <span className="osd-brand"><MediaImage variant="logo" src={src} onError={onError} /></span>,
     } : undefined,
     title: <HoverTitle as="h1">{title}</HoverTitle>,
-    subtitle: props.episode && <HoverTitle>{props.episode}</HoverTitle>,
+    subtitle: subtitle && <HoverTitle>{subtitle}</HoverTitle>,
     tools: <>{!exitImmersive && props.leading}{files}</>,
   });
   const osd = { header: strip, actions, layout };
   return <StageContext.Provider value={stage}><ClosePanelContext.Provider value={close}>
+    {props.audioOnly && <div className="playback-backdrop audio-backdrop" aria-hidden="true" data-started={playing || undefined}>
+      <div className="audio-record">{playing && <Icon name="music" size={40} />}</div>
+    </div>}
     {playback ? <Transport {...playback} {...osd} wake={wake} chapters={chapters} menuRef={setTransport} /> : <PlayerOsd {...osd} controls={osdControls()} />}
     <section className="player-drawer" id={id} ref={drawer} role="dialog" tabIndex={-1} aria-label={label(active ?? 'settings')}
       data-player-drawer={active ? 'open' : 'closed'} data-menu={active} data-expanded={expanded} inert={!active} aria-hidden={!active}>

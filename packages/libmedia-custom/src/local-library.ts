@@ -7,7 +7,7 @@ const audio = /\.(?:mka|flac|dts|truehd|ac3|eac3|wav|mp3|m4[ab]|aac|oga|ogg|opus
 const sidecar = /\.(?:mka|flac|dts)$/i;
 const caption = /\.(?:vtt|srt|ass|ssa|sup|mks|idx|sub)$/i;
 const xml = /\.xml$/i;
-export function localAudio(file: File) {
+export function localAudio(file: Pick<File, 'name' | 'type'>) {
   return audio.test(file.name) || !video.test(file.name) && file.type.startsWith('audio/');
 }
 export function localPhoto(file: File) {

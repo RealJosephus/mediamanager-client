@@ -161,7 +161,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .library-version { margin: 0 0 1rem; }
 .library-version .choice-trigger span, .library-version .choice-list button span { font-variant-numeric: tabular-nums; }
 .library-detail > dl { display: grid; grid-template-columns: max-content auto; gap: .35rem 1rem; font-variant-numeric: tabular-nums; }
-.content { padding-top: clamp(16px, 3vh, 36px); }
+.content { --stage-gap: clamp(16px, 3vh, 36px); padding-top: var(--stage-gap); }
 .stage { isolation: isolate; position: relative; aspect-ratio: 16 / 9; background: #000; color: #e5e5ea; border-radius: 0; filter: none; backdrop-filter: none; }
 /* The stage receives shortcuts programmatically. Only its controls are tab stops. */
 :is(.stage,.native-stage)[tabindex="-1"]:focus { outline: none; }
@@ -278,6 +278,43 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
   background: #000;
 }
 .playback-backdrop > img { width: 100%; height: 100%; object-fit: cover; filter: brightness(.62); }
+.now > .stage:not([data-immersive]):has(> .audio-backdrop) {
+  aspect-ratio: auto; overflow: clip; border-radius: var(--mm-radius-xxl);
+  height: min(840px, 100dvh - var(--safe-top, 0px) - var(--mm-bar-top, 48px) - var(--stage-gap) - max(var(--safe-bottom), 24px));
+}
+.playback-backdrop.audio-backdrop {
+  container-type: size; display: grid; place-items: center;
+  padding: var(--safe-top, 0px) var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px);
+  background: radial-gradient(ellipse at 30% 4%, #623e40, transparent 68%),
+    radial-gradient(ellipse at 92% 70%, #32354d, transparent 70%), #100f14;
+}
+.audio-record {
+  display: grid; place-items: center; width: min(78cqw, 100cqh - 140px, 400px); aspect-ratio: 1;
+  border-radius: 50%; border: 1px solid #ffffff36;
+  background: radial-gradient(circle, transparent 35%, #0004 35.5%, transparent 36% 50%, #0005 50.5%, transparent 51% 66%, #111 67%),
+    repeating-radial-gradient(circle, transparent 0 2px, #ffffff10 2.5px 3px),
+    repeating-conic-gradient(from 6deg, #121214, #39393e 36deg, #161619 65deg, #0d0d10 135deg, #121214 180deg);
+  box-shadow: inset 0 0 0 3px #09090c, 0 18px 36px #0006, 0 4px 8px #0003;
+}
+.audio-record::before, .audio-record svg { grid-area: 1 / 1; }
+.audio-record::before {
+  content: ''; width: 38%; aspect-ratio: 1; border-radius: inherit;
+  background: linear-gradient(140deg, #ee9260, #bf4a53 60%, #8c354e); box-shadow: inset 0 0 0 1px #ffffff38, 0 0 0 2px #0005;
+}
+.audio-record svg { width: 16%; height: auto; color: white; }
+.audio-backdrop[data-started] .audio-record { width: min(78cqw, 100cqh - 200px, 400px); translate: 0 -20px; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduced-motion]) .audio-record { transition: translate var(--mm-motion-card-lift), width var(--mm-motion-card-lift); }
+}
+@container (height < 252px) {
+  .audio-backdrop .audio-record { display: none; }
+}
+@media (hover: none), (max-width: 520px) {
+  .audio-backdrop ~ .player-strip .osd-title h1:only-child {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    white-space: normal; overflow-wrap: anywhere; text-wrap: balance;
+  }
+}
 .playback-opening {
   position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content;
   display: flex; align-items: center; gap: var(--mm-space-sm); color: var(--mm-ink);
