@@ -13,23 +13,11 @@ import { Confirmation, Modal } from './modal';
 import { Icon } from './icon';
 import { CredentialField } from './credential-field';
 import { EmptyState } from './empty-state';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type RefObject } from 'react';
 import type { openLibrarySource } from './library-source';
 import type { ComicReader } from './comic-reader';
 import type { PdfReader } from './pdf-reader';
-import { AnchoredPopover, rangeFillStyle } from './selection-controls';
-
-function ReadingChoice<T extends string>({ label, value, choices, onChange }: {
-  label: string; value: T; choices: { value: T; label: string; paper?: string }[]; onChange(value: T): void;
-}) {
-  const name = useId();
-  return <fieldset aria-label={label}>
-    <div>{choices.map(choice => <label key={choice.value}>
-      <input type="radio" name={name} className="sr-only" checked={choice.value === value} onChange={() => onChange(choice.value)} />
-      <span>{choice.paper && <i aria-hidden="true" style={{ background: choice.paper }} />}{choice.label}</span>
-    </label>)}</div>
-  </fieldset>;
-}
+import { AnchoredPopover, rangeFillStyle, SegmentedControl } from './selection-controls';
 
 function PageNumber({ page, total, jump, finish }: { page: number; total: number; jump(page: number): void; finish(): void }) {
   const t = useMessages();
@@ -410,17 +398,26 @@ export default function BookReader({ book, source, release, back }: {
     </div>}
     {settings && reader && <AnchoredPopover title={t('reader:settings')} trigger={preferences} align="end"
       width={376} maxHeight={530} className="reader-settings" onClose={() => setSettings(false)}>
-      {reader.mode !== 'comic' && <ReadingChoice<ReadingTheme> label={t('reader:paper')} value={theme} onChange={paperPreference.update}
-        choices={[{ value: 'light', label: t('reader:white'), paper: readingColors('light').paper },
-          { value: 'sepia', label: t('reader:sepia'), paper: readingColors('sepia').paper },
-          { value: 'dark', label: t('reader:dark'), paper: readingColors('dark').paper }]} />}
-      {(reader.mode === 'epub' || (total ?? 0) > 1) &&
-        <ReadingChoice<ReadingLayout> label={t('reader:layout')} value={pageMode.value} onChange={pageMode.update}
+      {reader.mode !== 'comic' && <fieldset>
+        <legend>{t('reader:paper')}</legend>
+        <SegmentedControl<ReadingTheme> value={theme} onChange={paperPreference.update}
+          choices={(['light', 'sepia', 'dark'] as const).map(value => ({
+            value, label: t(value === 'light' ? 'reader:white' : `reader:${value}`),
+            icon: <i aria-hidden="true" style={{ background: readingColors(value).paper }} />,
+          }))} />
+      </fieldset>}
+      {(reader.mode === 'epub' || (total ?? 0) > 1) && <fieldset>
+        <legend>{t('reader:layout')}</legend>
+        <SegmentedControl<ReadingLayout> value={pageMode.value} onChange={pageMode.update}
           choices={[{ value: 'auto', label: t('common:automatic') }, { value: 'single', label: t('reader:single') },
-            { value: 'paired', label: t('reader:paired') }]} />}
-      <ReadingChoice<ReadingDirection | 'auto'> label={t('reader:direction')} value={override ?? 'auto'} onChange={setDirection}
-        choices={[{ value: 'auto', label: t('reader:publication') }, { value: 'ltr', label: t('reader:ltr') },
-          { value: 'rtl', label: t('reader:rtl') }]} />
+            { value: 'paired', label: t('reader:paired') }]} />
+      </fieldset>}
+      <fieldset>
+        <legend>{t('reader:direction')}</legend>
+        <SegmentedControl<ReadingDirection | 'auto'> value={override ?? 'auto'} onChange={setDirection}
+          choices={[{ value: 'auto', label: t('reader:publication') }, { value: 'ltr', label: t('reader:ltr') },
+            { value: 'rtl', label: t('reader:rtl') }]} />
+      </fieldset>
       {reader.mode === 'pdf' && <label>{t('reader:zoom', { percent: zoom })}
         <input aria-label={t('library:readerZoom')} type="range" min="50" max="200" step="10" value={zoom} style={rangeFillStyle(zoom, 50, 200)}
           onChange={event => setZoom(Number(event.currentTarget.value))} /></label>}

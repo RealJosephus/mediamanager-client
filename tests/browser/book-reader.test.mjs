@@ -123,7 +123,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     await page.getByRole('button', { name: 'Reading settings' }).click();
     const panel = page.getByRole('dialog', { name: 'Reading settings' });
     const option = panel.getByRole('group', { name: label }).getByRole('radio', { name, exact: true });
-    await panel.getByText(name, { exact: true }).click();
+    await option.check();
     assert.ok(await option.isChecked());
     assert.equal(await panel.getByRole('button', { name: 'Close', exact: true }).count(), 0);
     await page.mouse.click(4, 12);
@@ -240,8 +240,9 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   assert.equal((await sheet.boundingBox()).width, 354);
   assert.ok((await sheet.boundingBox()).height < 330);
   assert.equal(await sheet.getByRole('group', { name: 'Paper' }).getByRole('radio').count(), 3);
-  assert.ok(await sheet.locator('fieldset label').evaluateAll(labels =>
-    labels.length === 9 && labels.every(label => label.getBoundingClientRect().height >= 44)));
+  assert.deepEqual(await sheet.locator('legend:visible').allInnerTexts(), ['Paper', 'Page layout', 'Reading direction']);
+  assert.ok(await sheet.getByRole('radio').evaluateAll(inputs =>
+    inputs.length === 9 && inputs.every(input => input.getBoundingClientRect().height >= 44)));
   await sheet.getByRole('slider', { name: 'Zoom' }).press('ArrowRight');
   await sheet.getByText('Zoom 110%').waitFor();
   await sheet.getByRole('slider', { name: 'Zoom' }).press('ArrowLeft');

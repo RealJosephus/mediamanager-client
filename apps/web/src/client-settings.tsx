@@ -20,7 +20,7 @@ import type {
   ConnectionSlot, openLibrarySource, RegisteredSourcePluginInfo, WatchSyncDestination,
 } from './library-source';
 import { Modal } from './modal';
-import { AnchoredPopover, ChoiceMenu, moveMenuFocus, SettingSwitch } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, moveMenuFocus, SegmentedControl, SettingSwitch } from './selection-controls';
 import { useDanmakuPreference } from './danmaku-preference';
 import { InstalledPlugins } from './installed-plugins';
 import { BrandScopeCapsule, useShellActions, type ScopeCapsuleProps } from './shell-bar';
@@ -424,14 +424,10 @@ export function ClientSettingsModal({
               <section className="mm-settings-card mm-appearance-card" aria-label={t('home:appearance')}>
                 <div className="mm-theme-picker" role="radiogroup" aria-label={t('home:appearance')}>
                   <span>{t('home:appearance')}</span>
-                  <div>
-                    {(['dark', 'light'] as const).map(mode => <label key={mode}>
-                      <input type="radio" name="app-appearance" checked={theme.value === mode}
-                        onChange={() => theme.update(mode)} />
-                      <span><Icon name={mode === 'dark' ? 'moon' : 'sun'} size={17} />
-                        {t(mode === 'dark' ? 'home:settingsDark' : 'home:settingsLight')}</span>
-                    </label>)}
-                  </div>
+                  <SegmentedControl<typeof theme.value> value={theme.value} onChange={theme.update} choices={[
+                    { value: 'dark', label: t('home:settingsDark'), icon: <Icon name="moon" size={17} /> },
+                    { value: 'light', label: t('home:settingsLight'), icon: <Icon name="sun" size={17} /> },
+                  ]} />
                 </div>
                 <ChoiceMenu<typeof motion.value>
                   label={t('home:reduceMotion')}

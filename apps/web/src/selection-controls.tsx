@@ -12,6 +12,18 @@ import { useModal } from './modal';
 
 type Value = string | number;
 
+export function SegmentedControl<T extends Value>({ value, choices, onChange }: {
+  value: T; choices: readonly { value: T; label: string; icon?: ReactNode }[]; onChange(value: T): void;
+}) {
+  const name = useId();
+  return <div className="mm-segments">
+    {choices.map(choice => <label key={choice.value}>
+      <input type="radio" name={name} checked={value === choice.value} onChange={() => onChange(choice.value)} />
+      <span>{choice.icon}{choice.label}</span>
+    </label>)}
+  </div>;
+}
+
 type StepButton = { label: string; press?: () => void };
 
 export function NumberStepper({ decrease, increase, step, reset, children }: {
