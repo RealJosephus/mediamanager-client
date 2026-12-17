@@ -1606,11 +1606,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           }}>
           {(action, activeSource) => (
             <Summary item={movie} source={activeSource} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
-              context={hasParent ? compactEpisodeNav && formatEpisodeTag(movie) : episodeContext} playing={playing && !group}>
-              <div className="detail-controls">
-                {action}
-                {playing && movie.overview && <h2 className="playing-synopsis-heading">{t('library:synopsis')}</h2>}
-                <div className="detail-icons">
+              context={hasParent ? compactEpisodeNav && formatEpisodeTag(movie) : episodeContext} playing={playing && !group}
+              playback={{
+                action,
+                icons: <div className="detail-icons">
                   {!playing && openSyncPlay && <IconButton className="secondary detail-action" icon="people"
                     label={group ? t('library:groupAdd', { name: movie.title }) : t('library:syncPlay')}
                     disabled={busy || !!group && !!(syncState?.pending || syncState?.awaiting)}
@@ -1629,16 +1628,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                     });
                   }} />}
                   {detailActions(movie)}
-                </div>
-                <div className="detail-options">
+                </div>,
+                options: <div className="detail-options">
                   {playbackSource(movie)}
                   {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
                     <legend>{t('library:version')}</legend>
                     {versionMenu(false)}
                   </fieldset>}
                   {!playing && <TrackPicker movie={movie} value={tracks} change={patch => chooseTrack({ key: editionKey, selected: { ...manual, ...patch } })} disabled={busy} />}
-                </div>
-              </div>
+                </div>,
+              }}>
               {movie.spoilerHidden && <button className="secondary" disabled={busy} onClick={() => void run(active =>
                 active.call('details', movie.id, movie.versionId, movie.slotId, true), setMovie)}>{t('library:showSpoiler')}</button>}
             </Summary>

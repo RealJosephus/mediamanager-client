@@ -155,7 +155,8 @@ function DetailBackdrop({ item, season, series }: {
     <Artwork key={url} url={url} variant="backdrop" className="detail-backdrop" fallback={fallback} />, null);
 }
 
-export function Summary({ item, locale, hourCycle = 'auto', heading, settings, source, context, children, playing }: {
+export function Summary({ item, locale, hourCycle = 'auto', heading, settings, source, context, children, playing, playback }: {
+  playback?: { action: ReactNode; options: ReactNode; icons: ReactNode };
   playing?: boolean;
   item: VideoItem; locale: string; hourCycle?: 'auto' | 'h23' | 'h12';
   heading: RefObject<HTMLHeadingElement | null>; source: Source; settings?: SourceDisplaySettings; context?: ReactNode; children?: ReactNode;
@@ -182,26 +183,38 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
     ? <button className="detail-return" type="button" onClick={() => screen.stop.current?.()} title={t('player:stop')} aria-description={t('player:stop')}>{label}</button>
     : label;
   const groups = workTerms(item);
+  const episodeStart = episode && !playing && !movie?.missing && playback?.action;
+  const headingAndControls = <>
+    <header className="detail-title">
+      {context && <p className="library-context" dir="auto">{returnLink(context)}</p>}
+      <h1 ref={heading} tabIndex={-1} lang={'titleLanguage' in item ? item.titleLanguage : undefined} dir="auto">
+        {returnLink(<Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} variant="logo" alt={item.title} fallback={item.title} />)}
+      </h1>
+      {!!(info.length || rating) && <div className="detail-facts">
+        {info.map((value, i) => <bdi key={i}>{value}</bdi>)}
+        {rating && <bdi className="detail-rating"><span aria-hidden="true">★</span>
+          <span className="sr-only">{t('catalog:rating')} </span>{rating}</bdi>}
+      </div>}
+      {!!badges.length && <div className="technical-badges">{badges.map(badge => <span key={badge} className="mm-spec-tag">{badge}</span>)}</div>}
+      {movie && (remaining || ends) && <div className="detail-progress">
+        {remaining && <><progress value={movie.position} max={movie.duration} aria-label={remaining} /><span>{remaining}</span></>}
+        {ends && <span className="detail-end-time">{t('library:endsAt', { time: ends })}</span>}
+      </div>}
+    </header>
+    {playback && <div className="detail-controls">
+      {episodeStart ? <>{playback.options}{playback.icons}</> : <>
+        {playback.action}
+        {playing && item.overview && <h2 className="playing-synopsis-heading">{t('library:synopsis')}</h2>}
+        {playback.icons}
+        {playback.options}
+      </>}
+    </div>}
+  </>;
   return <div className="detail-summary">
     <Artwork url={poster} variant="card" frameClassName={episode ? 'detail-poster-frame episode-artwork' : 'detail-poster-frame'}
       className="detail-poster" />
     <div className="detail-body">
-      <header className="detail-title">
-        {context && <p className="library-context" dir="auto">{returnLink(context)}</p>}
-        <h1 ref={heading} tabIndex={-1} lang={'titleLanguage' in item ? item.titleLanguage : undefined} dir="auto">
-          {returnLink(<Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} variant="logo" alt={item.title} fallback={item.title} />)}
-        </h1>
-        {!!(info.length || rating) && <div className="detail-facts">
-          {info.map((value, i) => <bdi key={i}>{value}</bdi>)}
-          {rating && <bdi className="detail-rating"><span aria-hidden="true">★</span>
-            <span className="sr-only">{t('catalog:rating')} </span>{rating}</bdi>}
-        </div>}
-        {!!badges.length && <div className="technical-badges">{badges.map(badge => <span key={badge} className="mm-spec-tag">{badge}</span>)}</div>}
-        {movie && (remaining || ends) && <div className="detail-progress">
-          {remaining && <><progress value={movie.position} max={movie.duration} aria-label={remaining} /><span>{remaining}</span></>}
-          {ends && <span className="detail-end-time">{t('library:endsAt', { time: ends })}</span>}
-        </div>}
-      </header>
+      {episodeStart ? <><div className="episode-info">{headingAndControls}</div>{episodeStart}</> : headingAndControls}
       {children}
       <Synopsis text={item.overview} language={'overviewLanguage' in item ? item.overviewLanguage : undefined} />
       {!!groups.length && <dl className="detail-credits" onKeyDown={moveInGrid}>

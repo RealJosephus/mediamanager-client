@@ -1649,19 +1649,30 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     const still = document.querySelector('.detail-poster');
     return still?.naturalWidth && new URL(still.src).searchParams.get('tag') === 'launch-still';
   });
-  assert.ok(await page.locator('.detail-summary').evaluate(summary => {
-    const image = summary.querySelector('.detail-poster');
-    const art = image.getBoundingClientRect();
-    const controls = summary.querySelector('.detail-controls').getBoundingClientRect();
-    const synopsis = summary.querySelector('.detail-synopsis').getBoundingClientRect();
-    return Math.abs(art.width / art.height - image.naturalWidth / image.naturalHeight) < 0.02 &&
-      controls.left > art.right && synopsis.top >= Math.max(controls.bottom, art.bottom) && Math.abs(synopsis.left - art.left) <= 2;
-  }), 'The episode still keeps its aspect ratio and the synopsis clears both columns');
+  for (const width of [initialViewport.width, 900, 899, 828, 640]) {
+    await page.setViewportSize({ width, height: 641 });
+    assert.ok(await page.locator('.detail-summary').evaluate(summary => {
+      const image = summary.querySelector('.detail-poster');
+      const art = image.getBoundingClientRect();
+      const play = summary.querySelector('.detail-start').getBoundingClientRect();
+      const controls = summary.querySelector('.detail-controls').getBoundingClientRect();
+      const synopsis = summary.querySelector('.detail-synopsis').getBoundingClientRect();
+      return Math.abs(art.width / art.height - image.naturalWidth / image.naturalHeight) < 0.02 &&
+        play.top > art.bottom && Math.abs(play.left - art.left) <= 2 && Math.abs(play.right - art.right) <= 2 &&
+        controls.left > art.right && synopsis.top >= Math.max(controls.bottom, play.bottom) &&
+        Math.abs(synopsis.left - art.left) <= 2 && summary.scrollWidth <= summary.clientWidth;
+    }), 'Playback stays under the episode still and the synopsis clears both columns at ' + width);
+  }
   const episodeNav = page.locator('.library-detail-actions[data-episode]');
   await episodeNav.locator('.detail-next').waitFor();
   assert.equal(await episodeNav.locator(':is(.detail-season-picker, .detail-episode-picker) svg').count(), 0);
   assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Season 1', 'Starlight', 'E1–2', '']);
   await page.setViewportSize({ width: 360, height: 780 });
+  assert.ok(await page.locator('.detail-summary').evaluate(summary => {
+    const play = summary.querySelector('.detail-start').getBoundingClientRect();
+    const controls = summary.querySelector('.detail-controls').getBoundingClientRect();
+    return play.top >= controls.bottom && play.bottom <= summary.querySelector('.detail-synopsis').getBoundingClientRect().top;
+  }), 'Phone playback follows the episode actions and precedes the synopsis');
   const compactPicker = episodeNav.getByRole('button', { name: 'Episodes', exact: true });
   await compactPicker.tap();
   const episodeMenu = page.locator('.season-episode-popover');
