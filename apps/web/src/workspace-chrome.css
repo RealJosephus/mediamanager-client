@@ -27,7 +27,7 @@
 .browser-tab-end .browser-private bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .workspace .space-bar button:is([aria-pressed=true], [aria-checked=true], [aria-expanded=true]),
 .workspace .browser-tab-bar button[aria-expanded=true] { color: var(--mm-ink); background: var(--mm-surface-3); }
-.workspace button:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px currentColor; }
+.workspace button:focus-visible:not(:where(.catalog-tabs button)) { outline: none; box-shadow: inset 0 0 0 1.5px currentColor; }
 .workspace .space-bar button.address-capsule {
   height: var(--mm-capsule-height, 34px); border-radius: 9999px; flex: 1 1 120px; min-width: 0; width: auto; gap: 8px;
   padding-inline: 12px; background: var(--mm-surface-2);

@@ -81,22 +81,26 @@ export function bindRailDrag(track: HTMLElement, vertical = false) {
   } };
 }
 
-function feather(element: HTMLElement) {
-  const offset = Math.abs(element.scrollLeft);
-  const hasPrev = offset >= 1, hasNext = element.scrollWidth - element.clientWidth - offset >= 1;
+function feather(element: HTMLElement, vertical = false) {
+  const offset = vertical ? element.scrollTop : Math.abs(element.scrollLeft);
+  const overflow = vertical ? element.scrollHeight - element.clientHeight : element.scrollWidth - element.clientWidth;
+  const hasPrev = offset >= 1, hasNext = overflow - offset >= 1;
   element.dataset.feather = hasPrev && hasNext ? 'both' : hasPrev ? 'start' : hasNext ? 'end' : 'none';
   return { hasPrev, hasNext };
 }
 
 export function moveAlongRow(event: KeyboardEvent<HTMLElement>) {
-  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-      !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const row = event.currentTarget;
+  const vertical = row.classList.contains('catalog-tabs') && getComputedStyle(row).flexDirection === 'column';
+  const previous = vertical ? 'ArrowUp' : 'ArrowLeft', forward = vertical ? 'ArrowDown' : 'ArrowRight';
+  if (![previous, forward, 'Home', 'End'].includes(event.key)) return;
   const buttons = [...row.querySelectorAll<HTMLButtonElement>(':scope > button:enabled, :scope > .media-card > button.card-link:enabled')];
   const index = buttons.findIndex(button => button === event.target);
   if (index < 0) return;
   event.preventDefault();
-  const step = (event.key === 'ArrowLeft') !== (getComputedStyle(row).direction === 'rtl') ? -1 : 1;
+  const reverse = !vertical && getComputedStyle(row).direction === 'rtl';
+  const step = (event.key === previous) !== reverse ? -1 : 1;
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
     (index + step + buttons.length) % buttons.length;
   buttons[next]?.focus({ preventScroll: true });
@@ -104,7 +108,7 @@ export function moveAlongRow(event: KeyboardEvent<HTMLElement>) {
 }
 
 function revealTab(element: HTMLElement, keepFocus = false) {
-  if (element.scrollWidth <= element.clientWidth) return;
+  if (element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight) return;
   const tab = (keepFocus && element.querySelector(':scope > button:focus-visible')) ||
     element.querySelector('[aria-pressed=true], [aria-current=page]');
   if (tab) revealRailItem(element, tab);
@@ -113,11 +117,16 @@ function revealTab(element: HTMLElement, keepFocus = false) {
 export function revealRailItem(element: HTMLElement, tab: Element) {
   // Only pan the rail. A resize or a changing queue count must not scroll the page.
   const bounds = element.getBoundingClientRect(), item = tab.getBoundingClientRect();
+  const style = getComputedStyle(element);
   // Match keyboard navigation's scroll padding so the selected tab clears the edge fades.
-  const inset = Math.min(parseFloat(getComputedStyle(element).scrollPaddingInlineStart) || 0,
-    Math.max(0, (bounds.width - item.width) / 2));
-  if (item.left < bounds.left + inset) element.scrollLeft += item.left - bounds.left - inset;
-  else if (item.right > bounds.right - inset) element.scrollLeft += item.right - bounds.right + inset;
+  const vertical = style.flexDirection === 'column';
+  const start = vertical ? item.top - bounds.top : item.left - bounds.left;
+  const end = vertical ? bounds.bottom - item.bottom : bounds.right - item.right;
+  const padding = parseFloat(vertical ? style.scrollPaddingBlockStart : style.scrollPaddingInlineStart) || 0;
+  const inset = Math.min(padding, Math.max(0, (start + end) / 2));
+  const axis = vertical ? 'scrollTop' : 'scrollLeft';
+  if (start < inset) element[axis] += start - inset;
+  else if (end < inset) element[axis] += inset - end;
 }
 
 export function useButtonRail<T extends HTMLElement>(count: number) {
@@ -125,14 +134,24 @@ export function useButtonRail<T extends HTMLElement>(count: number) {
   useLayoutEffect(() => {
     const element = nav.current;
     if (!element) return;
-    const update = () => feather(element);
+    const tabs = element.classList.contains('catalog-tabs');
+    let vertical = tabs && getComputedStyle(element).flexDirection === 'column';
+    let drag = bindRailDrag(element, vertical);
+    const update = () => feather(element, vertical);
     const observer = new ResizeObserver(() => {
-      if (element.classList.contains('catalog-tabs')) revealTab(element, true);
+      if (tabs) {
+        const column = getComputedStyle(element).flexDirection === 'column';
+        if (column !== vertical) {
+          drag.release();
+          vertical = column;
+          drag = bindRailDrag(element, vertical);
+        }
+        revealTab(element, true);
+      }
       update();
     });
     observer.observe(element);
     for (const tab of element.children) observer.observe(tab);
-    const drag = bindRailDrag(element);
     const reveal = (event: FocusEvent) => {
       if (event.target instanceof HTMLElement && event.target.matches(':focus-visible, [data-gamepad] :focus')) {
         drag.stop();

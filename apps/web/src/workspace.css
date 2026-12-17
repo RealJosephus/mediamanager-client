@@ -4,12 +4,12 @@
 .workspace header, .workspace nav, .workspace form, .workspace-actions, .workspace-row { display: flex; align-items: center; gap: 6px; }
 .workspace header, .workspace nav, .workspace > form { flex: none; padding: 8px 12px; }
 .workspace nav { overflow-x: auto; padding-top: 0; scrollbar-width: thin; }
-.workspace button:not(:where(.primary, .secondary, .choice-menu button, .space-options button)) {
+.workspace button:not(:where(.primary, .secondary, .choice-menu button, .space-options button, .catalog-tabs button)) {
   border-radius: var(--control-radius); padding: var(--mm-space-sm) var(--mm-space-md); font-size: var(--control-font);
   font-weight: 500; background-color: var(--mm-surface-2); flex: none; white-space: nowrap;
 }
 .workspace :is(button.primary, button.secondary) { max-width: 100%; overflow-wrap: anywhere; }
-.workspace button:not(:where(.primary)):hover:enabled { background-color: var(--mm-surface-3); }
+.workspace button:not(:where(.primary, .catalog-tabs button)):hover:enabled { background-color: var(--mm-surface-3); }
 .workspace button[aria-pressed=true], .workspace .workspace-submit { color: var(--mm-canvas); background-color: var(--mm-ink); }
 .workspace button[aria-pressed=true]:hover, .workspace .workspace-submit:hover:enabled { background-color: var(--mm-ink); }
 .workspace .workspace-exit { background: transparent; padding-inline: 8px; color: var(--mm-ink-secondary); }

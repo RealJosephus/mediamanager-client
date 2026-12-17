@@ -6,6 +6,7 @@ import { DiscardChanges } from './modal';
 import { message as t } from '@mediamanager/i18n';
 import { Icon } from './icon';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { CatalogTabs } from './catalog-rail';
 import type { Execute } from './workspace-chrome';
 import './browser-settings.css';
 import { WebsiteLanguageSettings } from './website-languages';
@@ -121,15 +122,12 @@ export function BrowserSettings({ preferences, selected, select, run, videoSetti
   return <div className="browser-settings">
     <aside>
       <h1>{preferences.title}</h1>
-      <nav aria-label={preferences.title}>
+      <CatalogTabs label={preferences.title} selected={active.label}>
         {sections.map((section, index) => <button key={section.label}
-          aria-current={section === active ? 'page' : undefined} type="button" onClick={event => {
-            leave(index);
-            event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-          }}>
+          aria-current={section === active ? 'page' : undefined} type="button" onClick={() => leave(index)}>
           {isIconName(section.icon) && <Icon name={section.icon} size={19} />}{section.label}
         </button>)}
-      </nav>
+      </CatalogTabs>
     </aside>
     <div key={active.label} className="browser-setting-page" hidden={!!detail} onClickCapture={event => {
       const link = (event.target as Element).closest<HTMLButtonElement>('.browser-setting-link');

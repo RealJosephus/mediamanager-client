@@ -3393,6 +3393,24 @@ test('native workspace covers a playing tab and restores its downloads after an 
     await detail.waitFor({ state: 'detached' });
     assert.ok(await link.evaluate(node => document.activeElement === node));
   }
+  const settingsSize = page.viewportSize();
+  const performanceTab = settings.getByRole('button', { name: 'Performance' });
+  await performanceTab.click();
+  for (const [width, height] of [[780, 334], [274, 488]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(() => {
+      const nav = document.querySelector('.browser-settings nav');
+      const bounds = nav.getBoundingClientRect(), current = nav.querySelector('[aria-current=page]').getBoundingClientRect();
+      const css = getComputedStyle(nav), x = parseFloat(css.scrollPaddingInlineStart), y = parseFloat(css.scrollPaddingBlockStart);
+      return current.left >= bounds.left + x - 1 && current.right <= bounds.right - x + 1 &&
+        current.top >= bounds.top + y - 1 && current.bottom <= bounds.bottom - y + 1;
+    });
+    await performanceTab.press(width > height ? 'ArrowDown' : 'ArrowRight');
+    await settings.getByRole('button', { name: 'Languages' }).and(page.locator(':focus')).waitFor();
+    assert.equal(await performanceTab.getAttribute('aria-current'), 'page');
+    await performanceTab.focus();
+  }
+  await page.setViewportSize(settingsSize);
   await settings.getByRole('button', { name: 'On startup' }).click();
   const startup = page.getByRole('radiogroup', { name: 'On startup' });
   await startup.getByRole('radio', { name: 'Continue where you left off', checked: true }).press('ArrowDown');
