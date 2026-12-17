@@ -9,9 +9,11 @@ export function HoverTitle({ as: Tag = 'bdi', className, lang, children }: { as?
     if (!viewport) return;
     const track = viewport.firstElementChild as HTMLElement;
     const measure = () => {
-      const width = track.getBoundingClientRect().width;
+      // The scrolling transform can change a bounding rectangle by a fraction
+      // of a pixel. Compare layout widths so a title stops as soon as it fits.
+      const width = track.offsetWidth;
       const wrapped = getComputedStyle(viewport).whiteSpace !== 'nowrap';
-      const clipped = wrapped ? viewport.scrollHeight > viewport.clientHeight : width > viewport.getBoundingClientRect().width;
+      const clipped = wrapped ? viewport.scrollHeight > viewport.clientHeight : width > viewport.clientWidth;
       if (clipped && !wrapped && !reduced) {
         track.dataset.repeat = children;
         track.style.animationDuration = (width / 36 + 1) + 's';

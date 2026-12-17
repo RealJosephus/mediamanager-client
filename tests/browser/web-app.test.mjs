@@ -1925,7 +1925,9 @@ test('keeps native controls reachable with a long title and a track list on a na
   assert.ok(await landscapeTrack.evaluate(node => document.activeElement === node));
   await page.waitForFunction(() => {
     const box = document.querySelector('[data-player-drawer="open"]').getBoundingClientRect();
-    return Math.abs(box.top - document.querySelector('[data-panel=settings]').getBoundingClientRect().bottom - 8) <= 1;
+    const title = document.querySelector('.native-header h1').getBoundingClientRect();
+    return title.height > 0 && title.top >= document.querySelector('[data-panel=settings]').getBoundingClientRect().bottom &&
+      Math.abs(box.top - title.bottom - 8) <= 1;
   });
   await page.touchscreen.tap(6, 250);
   await drawer.waitFor({ state: 'detached' });
