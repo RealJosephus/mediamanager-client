@@ -73,8 +73,20 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
   const parentAction = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
 
+  function publish(session: CommentSession, prefs: DanmakuSettings) {
+    show({ session, revision: revision.current, settings: prefs, toggleMask(key) {
+      if (client.current !== session || locked.current) return;
+      const current = currentSettings.current;
+      const next = { ...current, [key]: current[key] === false };
+      save(session, next);
+      publish(session, next);
+    } });
+  }
   function display(session: CommentSession, n: number, prefs: DanmakuSettings) {
-    setCount(n); show(n ? { session, revision: ++revision.current, offset: prefs.offset, layout: prefs.layout ?? commentDefaults } : undefined);
+    setCount(n);
+    if (!n) return show(undefined);
+    revision.current++;
+    publish(session, prefs);
   }
   function save(session: CommentSession, next: DanmakuSettings) {
     currentSettings.current = next; setSettings(next);
@@ -229,7 +241,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     if (!validOffset(offset) || !client.current) return;
     const next = { ...currentSettings.current, offset };
     save(client.current, next);
-    if (count) show({ session: client.current, revision: revision.current, offset, layout });
+    if (count) publish(client.current, next);
   }
   function changeLayout(patch: Partial<CommentLayout>) {
     run((session, signal) => applySettings(session, signal, { ...settings, layout: { ...layout, ...patch } }));
@@ -318,7 +330,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
                 <View className="flex-row flex-wrap gap-2">
                   <Action label={t('common:cancel')} disabled={unavailable} press={() => setPreview(undefined)} />
                   <Action label={t('danmaku:applyImport')} primary disabled={unavailable} press={() => run(async (session, signal) => {
-                    await applySettings(session, signal, { ...preview, layout: settings.layout });
+                    await applySettings(session, signal, { ...settings, rules: preview.rules, offset: preview.offset });
                     if (!signal.aborted) { setPreview(undefined); setFileNotice(t('danmaku:saved')); }
                   })} />
                 </View>

@@ -108,7 +108,7 @@ export function Action({ ref, icon, iconOnly, label, accessibilityLabel, descrip
       focused && (light ? (primary ? styles.lightPrimaryFocus : styles.lightFocus) : (primary ? styles.primaryFocused : styles.focused)),
       toggle && styles.toggleRow, option && { minHeight: 64, justifyContent: "flex-start" }, disabled && { opacity: 0.4 }]}>
       {glyph && <ActionGlyph name={glyph} color={ink} overlay={overlay} size={glyph === "check" && !iconOnly ? 24 : 32} />}
-      {!iconOnly && <Text numberOfLines={checked === undefined ? undefined : 1} style={[styles.label, tabularNums && styles.tabular]}
+      {!iconOnly && <Text numberOfLines={checked === undefined ? undefined : toggle ? 2 : 1} style={[styles.label, tabularNums && styles.tabular]}
         className={light ? (primary ? "text-white text-lg font-semibold" : "text-black text-lg font-semibold")
           : primary ? "text-black text-lg font-semibold" : overlay ? "text-osd text-lg font-semibold" : "text-ink text-lg font-semibold"}>
         {label}{description ? <Text style={{ fontWeight: "400", color: light ? colors.light.inkSecondary : tv.colors.inkSecondary }}>{"\n" + description}</Text> : null}

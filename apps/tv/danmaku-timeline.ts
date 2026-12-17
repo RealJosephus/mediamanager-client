@@ -1,22 +1,35 @@
-import type { CommentLayout } from '@mediamanager/app-state/danmaku';
+import type { CommentLayout, commentMaskMode } from '@mediamanager/app-state/danmaku';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
 
 export const laneCount = 10;
 export const windowSeconds = 3;
+export const topScrimPercent = 17;
 const scrollSeconds = 8, fixedSeconds = 4;
 // The isolated TV program imports this module without the React application.
 export function commentLanes(layout?: CommentLayout) {
   return Math.max(1, Math.floor(laneCount * (layout?.area ?? 100) / 100 / (layout?.fontScale ?? 1)));
 }
-export function lineMetrics(height: number, layout: CommentLayout) {
-  const limit = height * layout.area / 100;
-  const font = Math.max(1, Math.floor(Math.min(42, height / (laneCount + 4)) * layout.fontScale));
+export function lineMetrics(height: number, layout: CommentLayout, controls?: { top: number; bottom: number }) {
+  const top = controls ? Math.ceil(Math.max(controls.top, height * topScrimPercent / 100)) : 0;
+  const available = Math.max(0, height - top - (controls?.bottom ?? 0));
+  const lanes = commentLanes(layout);
+  const limit = available * layout.area / 100;
+  const preferred = Math.min(42, height / (laneCount + 4)) * layout.fontScale;
+  const font = Math.max(1, Math.floor(Math.min(preferred, limit / (1.25 * lanes))));
   const lineHeight = Math.floor(font * 1.25);
-  const step = Math.max(0, limit - lineHeight) / Math.max(1, commentLanes(layout) - 1);
-  return { font, lineHeight, step };
+  const step = Math.max(0, limit - lineHeight) / Math.max(1, lanes - 1);
+  return { top, font, lineHeight, step };
 }
+export type LineMetrics = ReturnType<typeof lineMetrics>;
 export interface TVComment {
   start: number; end: number; lane: number; moving: boolean; color: string; text: string;
+}
+
+const empty: readonly TVComment[] = [];
+export function commentLayers(cues: readonly TVComment[] = empty, mode: ReturnType<typeof commentMaskMode>) {
+  if (mode === 'off') return { overlay: cues, masked: empty };
+  if (mode === 'all') return { overlay: empty, masked: cues };
+  return { overlay: cues.filter(cue => !cue.moving), masked: cues.filter(cue => cue.moving) };
 }
 
 // Reserve the lane until its last glyph leaves. This bounds native text views even for

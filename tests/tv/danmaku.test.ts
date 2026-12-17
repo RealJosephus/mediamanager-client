@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { commentLanes, commentWindow, laneCount, lineMetrics, placeComments, windowSeconds } from '../../apps/tv/danmaku-timeline.ts';
+import { commentLanes, commentLayers, commentWindow, laneCount, lineMetrics, placeComments, windowSeconds } from '../../apps/tv/danmaku-timeline.ts';
 import { commentDefaults, commentMaskMode, commentWrites, InvalidRule, InvalidRuleFile, previewRules, readSettings, restoreComments, ruleFile,
   stepOffset, validOffset } from '../../packages/app-state/src/danmaku.ts';
 import { danmakuFont, layoutDanmaku, visibleDanmaku } from '../../apps/web/src/danmaku-layout.ts';
@@ -23,6 +23,24 @@ test('TV bursts reserve bounded lanes across fixed and scrolling comments and re
   const settings = { offset: -3.5, rules: [{ id: '0', kind: 'regex', pattern: 'spoiler', enabled: true }] };
   assert.deepEqual(readSettings(JSON.parse(JSON.stringify(settings))), settings);
   assert.throws(() => readSettings({ ...settings, rules: [{ ...settings.rules[0], pattern: '[' }] }));
+});
+
+test('TV comments clear the measured OSD and each lane belongs to exactly one renderer', () => {
+  const cues = placeComments([{ text: 'head', mode: 'top', timeSeconds: 0 }, { text: 'crawl', timeSeconds: 0 },
+    { text: 'foot', mode: 'bottom', timeSeconds: 0 }]);
+  assert.deepEqual(commentLayers(cues, 'off'), { overlay: cues, masked: [] });
+  assert.deepEqual(commentLayers(cues, 'scroll'), { overlay: [cues[0], cues[2]], masked: [cues[1]] });
+  assert.deepEqual(commentLayers(cues, 'all'), { overlay: [], masked: cues });
+  for (const height of [540, 720, 1080]) for (const area of [25, 50, 75, 100]) for (const fontScale of [.75, 1, 1.25, 1.5]) {
+    const layout = { ...commentDefaults, area, fontScale };
+    const controls = { top: 108, bottom: 180 };
+    const { top, step, lineHeight } = lineMetrics(height, layout, controls);
+    const lanes = commentLanes(layout);
+    assert.ok(top >= Math.max(controls.top, height * .17));
+    assert.ok(lanes === 1 || step >= lineHeight);
+    assert.ok(top + (lanes - 1) * step + lineHeight <= height - controls.bottom);
+    assert.equal(lineMetrics(height, layout).top, 0);
+  }
 });
 
 test('teardown discards late services, rejects pending work and releases a TV VM only once', async () => {

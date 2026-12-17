@@ -399,11 +399,13 @@ def test_network_library():
     wait_focus("Network television")
 
 
-def visible_comment(name, rgb, present=True, horizontal=(0.25, 0.75), timeout=8):
+def visible_comment(name, rgb, present=True, horizontal=(0.25, 0.75), timeout=8, controls=True):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         image = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))).convert("RGB")
-        band = image.crop((int(image.width * horizontal[0]), 0, int(image.width * horizontal[1]), image.height // 6))
+        height = image.height // 6
+        top = height if controls and present else 0
+        band = image.crop((int(image.width * horizontal[0]), top, int(image.width * horizontal[1]), height * (2 if controls else 1)))
         ink = sum(all(abs(a - b) < 35 for a, b in zip(pixel, rgb)) for pixel in band.getdata())
         if (ink >= 20) == present:
             image.save(out / (name + ".png"))
@@ -423,6 +425,7 @@ def local_comments():
     select_button("Close")
     wait_focus("Danmaku")
     visible_comment("comments-paused", red)
+    visible_comment("comments-clear-of-header", red, False, controls=False)
     select_button("Foreground mask · Off")
     select_button("Mobile samples per second.*", activate=False, scroll=True)
     remote("DPAD_RIGHT")
@@ -430,10 +433,15 @@ def local_comments():
     remote("DPAD_LEFT")
     wait_focus("Mobile samples per second · 7.*")
     select_button("Apply foreground mask", scroll=True)
-    # The first hardware frame compiles the model on the emulator. Verify both
-    # native scene acceptance and actual rendering while playback remains paused.
     wait_button("Foreground mask · On", timeout=40)
     visible_comment("comments-mask-paused", red, timeout=40)
+    # Force fixed comments through the native renderer even with controls visible.
+    select_button("Foreground mask · On")
+    select_button("Suspend masking while controls are visible")
+    select_button("Exclude fixed comments from masking")
+    select_button("Close")
+    wait_focus("Foreground mask · On")
+    visible_comment("comments-mask-native", red, timeout=40)
     for _ in range(6):
         select_button("Forward 5 s")
     wait_text(r"0:3\d")
@@ -443,13 +451,15 @@ def local_comments():
     wait_text(r"0:0\d")
     visible_comment("comments-after-rewind", red)
     select_button("Foreground mask · On")
+    select_button("Suspend masking while controls are visible")
+    select_button("Exclude fixed comments from masking")
     select_button("Off")
     wait_button("Foreground mask · Off")
     select_button("Back 5 s")
     wait_text("0:00")
     remote("MEDIA_PLAY")
     visible_comment("scrolling-right", (255, 255, 0), horizontal=(0.75, 1))
-    visible_comment("scrolling-left", (255, 255, 0), horizontal=(0, 0.25))
+    visible_comment("scrolling-left", (255, 255, 0), horizontal=(0, 0.25), controls=False)
     remote("MEDIA_PAUSE")
     wait_button("Play")
     select_button("Back 5 s")
@@ -539,7 +549,7 @@ def test_live_guide():
     wait_pixel("live-channel", (0, 255, 255))
     remote("MEDIA_PAUSE")
     wait_transport("Play", "Play")
-    controls = [node.get("content-desc") for node in window()]
+    controls = [control_label(node) for node in window()]
     assert "Play" in controls and not any(re.fullmatch(r"(Back|Forward) \d+ s", label) for label in controls), controls
     remote("BACK")
     select_button("Record this program")

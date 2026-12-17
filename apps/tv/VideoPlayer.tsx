@@ -36,6 +36,7 @@ import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
 import { VideoShaders } from './VideoShaders';
 import { DanmakuControls } from './DanmakuControls';
 import { DanmakuOverlay, type CommentDisplay } from './DanmakuOverlay';
+import { topScrimPercent } from './danmaku-timeline';
 import type { CommentMedia } from './danmaku-media';
 import type { ShaderTier } from '@mediamanager/host-core/video-shaders';
 import { deviceVideoInput, type CachedMedia, type NetworkSurface } from "./media-files";
@@ -135,7 +136,7 @@ function VideoScrims() {
         {osdScrims[edge].map(({ offset, opacity }) => <Stop key={offset} offset={offset} stopColor="#000" stopOpacity={opacity} />)}
       </LinearGradient>)}
     </Defs>
-    <Rect width="100%" height="17%" fill="url(#top)" />
+    <Rect width="100%" height={`${topScrimPercent}%`} fill="url(#top)" />
     <Rect width="100%" y="64%" height="36%" fill="url(#bottom)" />
   </Svg>;
 }
@@ -582,6 +583,11 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
   const error = commandError || pollError;
   const { opacity, wake: wakeOsd, inactive } = useTvOverlay(!network?.audioOnly && state && !state.paused && !state.ended &&
     !state.buffering && !error && !statistics && !scrubbing ? item.uri : undefined, menuOpen);
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const [transportHeight, setTransportHeight] = useState(0);
+  const commentInsets = useMemo(() => inactive ? undefined : {
+    top: insets.paddingVertical + headerHeight, bottom: insets.paddingVertical + transportHeight,
+  }, [inactive, insets.paddingVertical, headerHeight, transportHeight]);
   const returnToPlay = useCallback(() => {
     wakeOsd();
     if (playFocused.current && !inactive) return;
@@ -740,7 +746,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
     </Animated.View>
     {comments && state?.trackRevision && !pollError && (maskTarget || !(pendingSeek.current && Date.now() < pendingSeek.current.expires
       && Math.abs(state.time - pendingSeek.current.target) > 1))
-      ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} mask={maskTarget} /> : null}
+      ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} mask={maskTarget} controls={commentInsets} /> : null}
     <TVControlsActive.Provider value={!inactive}>
     {prompt && !menuOpen && <View className="absolute z-10 flex-row items-center gap-3" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
       <Action primary onFocus={wakeOsd} label={prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}
@@ -763,7 +769,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
         attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined}>
         {actions => <PlayerOsd {...transport}
           header={{
-            bar: content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}>{content}</TVFocusGuideView>,
+            bar: content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}
+              onLayout={event => setHeaderHeight(event.nativeEvent.layout.height)}>{content}</TVFocusGuideView>,
             navigation: !group && <NavigationAction overlay onFocus={wakeOsd} label={t('player:backToVideos')} press={close} />,
             artwork: logo ? {
               src: logo,
@@ -778,7 +785,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
           layout="wide"
           actions={{
             ...actions,
-            mask: comments && !!maskRevision && !!eligibleMasks?.length && <ForegroundMask key={pluginKey('video-mask') + maskRevision}
+            mask: comments && !!maskRevision && !!eligibleMasks?.length && <ForegroundMask key={pluginKey('video-mask') + maskRevision} comments={comments}
                 available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} preparing={!!activePlan && activePlan !== readyMask} failed={maskError}
                 change={plan => { setReadyMask(undefined); setMaskError(false); setMask(plan ? { revision: maskRevision, plan } : undefined); }}
                 interact={wakeOsd} onOpen={setMenuOpen} />,
@@ -790,7 +797,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
               <VideoShaders key={pluginKey('video-shader') + state.trackRevision} allowed={allowed} revision={state.trackRevision} tier={state.videoShaderTier ?? 'fast'} scope={network?.stream.slotId}
                 interact={wakeOsd} onOpen={setMenuOpen} apply={applyShader} />,
           }}
-          controls={content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.transportGroup}>
+          controls={content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.transportGroup}
+            onLayout={event => setTransportHeight(event.nativeEvent.layout.height)}>
             {error ? <View style={styles.errorBanner}>
               <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text>
             </View> : null}

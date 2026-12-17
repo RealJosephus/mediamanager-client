@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Text } from './LocalizedText';
 import { View } from 'react-native';
 import { nativeMaskConfiguration, type NativeMaskUpdate } from '../tauri/playback/foreground-mask';
-import { lineMetrics, type TVComment } from './danmaku-timeline';
+import type { LineMetrics, TVComment } from './danmaku-timeline';
 
 export interface TVMaskTarget {
   plan: MaskPlan;
@@ -13,9 +13,13 @@ export interface TVMaskTarget {
   ready(): void;
 }
 
-export function MaskedCommentWindow({ target, cues, width, height, offset, layout, loaded }: {
+interface SceneProps {
   target: TVMaskTarget; layout: CommentLayout; loaded: boolean; cues: readonly TVComment[]; width: number; height: number; offset: number;
-}) {
+  metrics: LineMetrics;
+}
+
+export function MaskedCommentWindow(props: SceneProps) {
+  const { target, width, height, metrics } = props;
   const [active, setActive] = useState<TVMaskTarget>();
   useEffect(() => {
     let live = true;
@@ -23,16 +27,12 @@ export function MaskedCommentWindow({ target, cues, width, height, offset, layou
       () => { if (live) target.failed(); });
     return () => { live = false; void target.update({ type: 'clear' }).catch(() => {}); };
   }, [target]);
-  return <MeasuredScene key={[width, height, layout.fontScale].join('/')} target={target} cues={cues}
-    layout={layout} loaded={loaded} configured={active === target}
-    width={Math.round(width)} height={Math.round(height)} offset={offset} />;
+  return <MeasuredScene key={[width, metrics.font].join('/')} {...props} configured={active === target}
+    width={Math.round(width)} height={Math.round(height)} />;
 }
 
-function MeasuredScene({ target, cues, width, height, offset, layout, loaded, configured }: {
-  configured: boolean;
-  target: TVMaskTarget; layout: CommentLayout; loaded: boolean; cues: readonly TVComment[]; width: number; height: number; offset: number;
-}) {
-  const { font, lineHeight, step } = lineMetrics(height, layout);
+function MeasuredScene({ target, cues, width, height, offset, layout, loaded, configured, metrics }: SceneProps & { configured: boolean }) {
+  const { top, font, lineHeight, step } = metrics;
   const labels = useMemo(() => Array.from(new Set(cues.map(c => c.text))), [cues]);
   const [ink, setInk] = useState(new Map<string, number>());
   // Bound glyph metrics to the displayed window, including on long live sessions.
@@ -48,13 +48,13 @@ function MeasuredScene({ target, cues, width, height, offset, layout, loaded, co
       const to = cue.moving ? -size : from;
       return [{ start: Math.max(0, start), end,
         fromX: Math.round(from + (to - from) * Math.max(0, -start) / (end - start)), toX: Math.round(to),
-        y: Math.round(step * cue.lane), color: parseInt(cue.color.slice(1), 16), text: cue.text }];
+        y: Math.round(top + step * cue.lane), color: parseInt(cue.color.slice(1), 16), text: cue.text }];
     });
     void target.update({ type: 'scene', width, height, font, opacity: layout.opacity, cues: rows }).then(
       () => { if (live && loaded) target.ready(); },
       () => { if (live) target.failed(); });
     return () => { live = false; };
-  }, [target, width, height, cues, offset, ink, labels, font, step, configured, loaded, layout.opacity]);
+  }, [target, width, height, cues, offset, ink, labels, font, top, step, configured, loaded, layout.opacity]);
   return <View style={{ position: 'absolute', width, opacity: 0, alignItems: 'flex-start' }}>
     {labels.map(text => <Text key={text} numberOfLines={1} allowFontScaling={false}
       style={{ maxWidth: width, fontSize: font, lineHeight, includeFontPadding: false, fontWeight: '600' }}

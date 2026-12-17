@@ -13,6 +13,7 @@ import { Modal } from './LocalizedModal';
 import { Action, PanelHeading } from './Action';
 import { PluginFields } from './PluginFields';
 import { openComments } from './danmaku-runtime';
+import type { CommentDisplay } from './DanmakuOverlay';
 
 const providers = masks.flatMap(entry => {
   const checked = validatePluginManifest(entry.manifest);
@@ -21,7 +22,8 @@ const providers = masks.flatMap(entry => {
     ? [{ manifest: checked.manifest, bytecode: entry.bytecode }] : [];
 });
 
-export function ForegroundMask({ available, selected, preparing, change, scope, interact, onOpen, failed }: {
+export function ForegroundMask({ comments, available, selected, preparing, change, scope, interact, onOpen, failed }: {
+  comments: CommentDisplay;
   available: readonly string[]; selected?: MaskPlan; preparing: boolean; change(plan?: MaskPlan): void; scope: string;
   interact(): void; onOpen(open: boolean): void; failed: boolean;
 }) {
@@ -64,6 +66,9 @@ export function ForegroundMask({ available, selected, preparing, change, scope, 
         <ScrollView className="bg-black p-6 w-2/3" contentContainerStyle={{ gap: 8 }}>
           <PanelHeading title={localText('library:maskPlugin')} preferred overlay close={close} />
           <Action label={localText('common:off')} overlay checked={!selected} press={() => { change(); close(); }} />
+          {selected && (['unmaskControls', 'unmaskFixed'] as const).map(key =>
+            <Action key={key} overlay toggle label={t(`danmaku:${key}`)} checked={comments.settings[key] !== false}
+              disabled={busy} press={() => comments.toggleMask(key)} />)}
           {eligible.map(p => <Action key={p.manifest.id} label={pluginLabel(p.manifest)} overlay checked={p === provider} disabled={busy}
             press={() => { setId(p.manifest.id); setValues(defaultValuesForSchema(p.manifest.uiSchema)); setError(false); }} />)}
           {schema && <PluginFields ranges schema={schema} values={values} scope={id + '/' + scope} locale={locale}

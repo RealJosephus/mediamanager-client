@@ -3,14 +3,16 @@ import XCTest
 
 extension FocusTests {
     @MainActor
-    private func commentInk(_ color: [Int], present: Bool = true, horizontal: ClosedRange<Double> = 0.25...0.75, name: String) throws {
+    private func commentInk(_ color: [Int], present: Bool = true, horizontal: ClosedRange<Double> = 0.25...0.75,
+                            controls: Bool = true, name: String) throws {
         let deadline = Date().addingTimeInterval(8), context = CIContext()
         repeat {
             let screenshot = XCUIScreen.main.screenshot()
             let image = try XCTUnwrap(screenshot.image.cgImage)
             let left = Int(Double(image.width) * horizontal.lowerBound)
-            let width = Int(Double(image.width) * horizontal.upperBound) - left, height = image.height / 6
-            let band = CGRect(x: CGFloat(left), y: CGFloat(image.height - height),
+            let width = Int(Double(image.width) * horizontal.upperBound) - left, row = image.height / 6
+            let bottom = row * (controls ? 2 : 1), height = bottom - (controls && present ? row : 0)
+            let band = CGRect(x: CGFloat(left), y: CGFloat(image.height - bottom),
                               width: CGFloat(width), height: CGFloat(height))
             var pixels = [UInt8](repeating: 0, count: 4 * width * height)
             pixels.withUnsafeMutableBytes {
@@ -44,9 +46,17 @@ extension FocusTests {
         selectButton("Close")
         XCTAssertTrue(focused("Danmaku").waitForExistence(timeout: 5), app.debugDescription)
         try commentInk(red, name: "Paused opening comments")
+        try commentInk(red, present: false, controls: false, name: "Clear of header")
         selectButton("Foreground mask · Off")
         selectButton("Apply foreground mask")
         XCTAssertTrue(app.buttons["Foreground mask · On"].waitForExistence(timeout: 35), app.debugDescription)
+        try commentInk(red, name: "Paused with masking suspended")
+        selectButton("Foreground mask · On")
+        selectButton("Suspend masking while controls are visible", type: .any)
+        selectButton("Exclude fixed comments from masking", type: .any)
+        selectButton("Close")
+        XCTAssertTrue(focused("Foreground mask · On").waitForExistence(timeout: 5), app.debugDescription)
+        try commentInk(red, name: "Paused native mask")
         for _ in 0..<6 { selectButton("Forward 5 s") }
         // The first Metal inference can still be compiling when Select is delivered.
         // Require the decoded frame and playback clock before sampling the overlay.
@@ -59,13 +69,15 @@ extension FocusTests {
         _ = try pixel([0, 255, 0], name: "Paused mask rewind")
         try commentInk(red, name: "Comments after rewind")
         selectButton("Foreground mask · On")
+        selectButton("Suspend masking while controls are visible", type: .any)
+        selectButton("Exclude fixed comments from masking", type: .any)
         selectButton("Off", type: .any)
         XCTAssertTrue(app.buttons["Foreground mask · Off"].waitForExistence(timeout: 8))
         selectButton("Back 5 s")
         XCTAssertTrue(app.staticTexts["0:00"].waitForExistence(timeout: 10), app.debugDescription)
         XCUIRemote.shared.press(.playPause)
         try commentInk([255, 255, 0], horizontal: 0.75...1, name: "Scrolling comment enters on the right")
-        try commentInk([255, 255, 0], horizontal: 0...0.25, name: "Scrolling comment reaches the left")
+        try commentInk([255, 255, 0], horizontal: 0...0.25, controls: false, name: "Scrolling comment reaches the left")
         XCUIRemote.shared.press(.playPause)
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Back 5 s")
