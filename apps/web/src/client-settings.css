@@ -552,6 +552,7 @@ dialog.modal.mm-connect-wizard[data-short] { --wizard-edge: 8px; }
 .login-options[open] { padding-block-end: 4px; }
 .login-options .schema-section { gap: var(--mm-space-xs); }
 .login-options > label { margin-block: 6px 12px; }
+.login-options:has(.schema-section) > label input { scroll-margin-block-end: calc(78px + var(--control-height)); }
 .login-options .setting-switch { width: 100%; text-align: start; }
 .connection-form [role=alert] { margin: 0; font-size: 13px; font-weight: 400; line-height: 1.45; }
 .server-address-error {

@@ -58,6 +58,11 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
   const current = typeof values.address === 'string' ? values.address : '';
   const failed = !manual && result === '';
 
+  // Detection can insert a sign-in method below the alias after the keyboard has already opened.
+  useLayoutEffect(() => {
+    advanced.current?.querySelector(':scope > label input:focus')?.scrollIntoView({ block: 'nearest' });
+  }, [manual, result]);
+
   useLayoutEffect(() => {
     const node = form.current;
     if (!node) return;

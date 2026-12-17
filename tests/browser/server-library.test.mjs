@@ -3728,6 +3728,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.getByLabel('Username').fill('Ava');
   await page.locator('.login-options summary').click();
   await page.getByLabel('Server alias (optional)').fill('  Living room  ');
+  await button('Sign-in method Server account').waitFor();
   await checkKeyboardAccess(page, page.getByLabel('Server alias (optional)'));
   await button('Sign in').click();
   await page.getByRole('heading', { name: 'Continue watching' }).waitFor();
