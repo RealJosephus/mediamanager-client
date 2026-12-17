@@ -62,7 +62,7 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
     {!!actions.length && <button className="record-more" ref={trigger} type="button" aria-label={title} title={title}
       aria-haspopup="dialog" aria-expanded={!!open} onClick={() => show({})}><Icon name="more" size={18} /></button>}
     {open && <AnchoredPopover trigger={trigger} title={name} point={open.point} align="end" width={264} className="record-actions"
-      hideHeader onClose={() => show(undefined)}>
+      hideHeader={!children} onClose={() => show(undefined)}>
       {actions.map((action, index) => {
         const removeFile = action.download?.operation === 'delete';
         const clear = action.id === 'clearVisits';

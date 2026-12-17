@@ -3693,6 +3693,13 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(covered.tabId, open.tabId);
   assert.equal(covered.pauseMedia, false);
   assert.equal(covered.bounds, undefined);
+  const fileActions = play.locator('..').locator('.record-more');
+  await fileActions.click();
+  const fileMenu = page.getByRole('dialog', { name: 'Sample.mp4', exact: true });
+  await fileMenu.locator('.anchored-popover-head').getByText('Sample.mp4', { exact: true }).waitFor();
+  await fileMenu.locator('button[data-danger]').waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(await fileActions.evaluate(node => node.matches(':focus')));
   await play.getByText('Sample.mp4', { exact: true }).click();
   await page.getByRole('alertdialog').getByText('Sample.mp4', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
