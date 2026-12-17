@@ -46,8 +46,8 @@
 .mm-settings-card .choice-menu:has(.choice-trigger:is(:focus-visible, [data-gamepad] :focus)) {
   color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg);
 }
-.mm-settings-modal .mm-settings-card .choice-menu .choice-trigger:hover:not(:focus-visible, [aria-expanded=true]) { background-color: transparent; }
-.mm-settings-modal .mm-settings-card .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
+.mm-settings-card .choice-menu .choice-trigger:hover:not(:focus-visible, [aria-expanded=true]) { background-color: transparent; }
+.mm-settings-card .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
 .mm-connect-wizard :is(.plugin-panel .choice-trigger, .library-heading button):enabled:is(:focus-visible, [data-gamepad] :focus),
 .mm-settings-modal .mm-settings-head .mm-settings-section:is(:focus-visible, [data-gamepad] :focus),
 .mm-settings-modal .mm-source-heading .mm-source-more:is(:focus-visible, [data-gamepad] :focus),

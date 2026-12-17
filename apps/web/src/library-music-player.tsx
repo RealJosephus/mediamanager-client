@@ -376,22 +376,22 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       : library.attached && (!output || !ready) && <p role="status" className="music-opening">{t('library:loading')}</p>)}
     <AnchoredPopover visible={settingsOpen && hasOptions && !compact} trigger={settings} align="end"
       title={optionsLabel} className="music-listening-options" onClose={() => setSettingsOpen(false)}>
-      {output && <PlaybackQuality audioOnly options={output.stream.qualities} selected={output.stream.selectedQualityId}
-        disabled={!ready} select={quality => output.selectQuality(quality.id)} />}
-      {chapters.length > 0 && <fieldset className="audio-options">
-        <legend>{t('player:chapters')}</legend>
-        <ChoiceMenu<number> label={t('player:chapters')} hideLabel disabled={!canSeek} value={chapter < 0 ? undefined : chapter}
-          choices={chapters.map(({ start, title }, index) => ({ value: index,
-            label: formatPlaybackTime(start) + ' · ' + (title || t('player:numberedChapter', { number: index + 1 })) }))}
-          onChange={index => seek(chapters[index]!.start)} />
-      </fieldset>}
-      {library.attached && <fieldset className="audio-options">
-        <legend>{t(audioPanels.sleep.label)}</legend>
-        <ChoiceMenu<SleepPreset> label={t(audioPanels.sleep.label)} hideLabel value={library.sleep?.preset ?? 0}
-          choices={sleepPresets.map(value => ({ value, label: sleepLabel(value, t) }))} onChange={queue.setSleep} />
-        {library.sleep?.until && <time dateTime={new Date(library.sleep.until).toISOString()}>
-          {(formatTime ?? formatWallClockTime)(library.sleep.until)}</time>}
-      </fieldset>}
+      <div className="mm-settings-card">
+        {output && <PlaybackQuality audioOnly options={output.stream.qualities} selected={output.stream.selectedQualityId}
+          disabled={!ready} select={quality => output.selectQuality(quality.id)} />}
+        {chapters.length > 0 && <fieldset aria-label={t('player:chapters')}>
+          <ChoiceMenu<number> label={t('player:chapters')} disabled={!canSeek} value={chapter < 0 ? undefined : chapter}
+            choices={chapters.map(({ start, title }, index) => ({ value: index,
+              label: formatPlaybackTime(start) + ' · ' + (title || t('player:numberedChapter', { number: index + 1 })) }))}
+            onChange={index => seek(chapters[index]!.start)} />
+        </fieldset>}
+        {library.attached && <fieldset aria-label={t(audioPanels.sleep.label)}>
+          <ChoiceMenu<SleepPreset> label={t(audioPanels.sleep.label)} value={library.sleep?.preset ?? 0}
+            valueSuffix={library.sleep?.until && <> · <time dateTime={new Date(library.sleep.until).toISOString()}>
+              {(formatTime ?? formatWallClockTime)(library.sleep.until)}</time></>}
+            choices={sleepPresets.map(value => ({ value, label: sleepLabel(value, t) }))} onChange={queue.setSleep} />
+        </fieldset>}
+      </div>
       {filterTarget && <PlaybackFilterControls target={filterTarget} host={host} />}
     </AnchoredPopover>
     {listening.readingLyrics && <MusicLyrics lyrics={listening.lyrics} time={time} seek={canSeek ? seek : undefined} />}

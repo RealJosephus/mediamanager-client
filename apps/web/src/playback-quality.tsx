@@ -20,10 +20,12 @@ export function PlaybackQuality({ options, selected, renditions, audioOnly, disa
   const choices = menu.options.map(entry => ({ value: entry.id, label: qualityLabel(entry, t) }));
   if (!choices.length) return null;
   const label = t((audioOnly ? audioPanels : playerPanels).quality.label);
-  return <fieldset className="audio-options" disabled={disabled}>
-    <legend>{label}</legend>
-    {choices.length === 1 ? <span className="quality-static">{choices[0]!.label}<Icon name="check" size={16} /></span> :
-      <ChoiceMenu<string> label={label} hideLabel value={menu.selected} disabled={disabled}
+  return <fieldset className={audioOnly ? undefined : 'audio-options'} disabled={disabled} aria-label={audioOnly ? label : undefined}>
+    {!audioOnly && <legend>{label}</legend>}
+    {choices.length === 1 ? <span className="quality-static">
+      {audioOnly && <span>{label}</span>}{choices[0]!.label}<Icon name="check" size={16} />
+    </span> :
+      <ChoiceMenu<string> label={label} hideLabel={!audioOnly} value={menu.selected} disabled={disabled}
         choices={choices} onChange={id => {
           if (id === menu.selected) return;
           if (renditions && id.startsWith('local:')) {

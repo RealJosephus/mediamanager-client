@@ -90,6 +90,7 @@ interface MenuProps<T extends Value> {
   label: string;
   /** Use a shorter row label when the surrounding group already names the context. */
   shortLabel?: string;
+  valueSuffix?: ReactNode;
   description?: string;
   hideLabel?: boolean;
   inlineLabel?: string;
@@ -151,7 +152,9 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
       {triggerIcon && <TriggerIcon name={triggerIcon} size={15} />}
       {!props.multiple && props.value !== undefined && props.renderIcon?.(props.value)}
       {props.inlineLabel && <span className="choice-kind" aria-hidden="true">{props.inlineLabel}</span>}
-      <span id={id + '-value'} className={props.iconOnly ? 'sr-only' : undefined} dir="auto">{summary || placeholder || t('common:choose')}</span>
+      <span id={id + '-value'} className={props.iconOnly ? 'sr-only' : undefined} dir="auto">
+        {summary || placeholder || t('common:choose')}{props.valueSuffix}
+      </span>
       <Icon name={props.inlineLabel ? 'chevron-right' : 'down'} size={16} />
     </button>
     {opening && !unavailable && <ChoicePanel id={id} source={props} trigger={trigger} opening={opening}

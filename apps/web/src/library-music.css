@@ -115,36 +115,21 @@
 .mm-listening-meta strong { font-size: 16px; font-weight: 600; line-height: 1.25; }
 .mm-listening-sub { font-size: 13px; color: var(--color-secondary-ink); }
 .music-listening-options .anchored-popover-body { padding-inline: var(--menu-inset); }
-.music-listening-options .audio-options { min-width: 0; max-width: 100%; margin: 0; gap: var(--mm-space-sm); font-size: var(--control-font); }
-.music-listening-options .audio-options + .audio-options { margin-block-start: var(--panel-gap); }
-.music-listening-options .audio-options legend { margin-bottom: var(--mm-space-xs); }
+.music-listening-options .mm-settings-card { background: transparent; padding: 0; font-size: 15px; }
+.music-listening-options .mm-settings-card fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .music-listening-options .quality-static {
-  display: inline-flex; align-items: center; gap: var(--menu-icon-gap); min-height: var(--control-height);
-  font-weight: 600; padding-inline: var(--control-padding); background: var(--mm-surface-2); border-radius: var(--control-radius);
+  display: flex; align-items: center; gap: var(--mm-space-xs); min-height: var(--tap-target);
+  color: var(--mm-ink-secondary); font-size: 14px; padding-inline-end: var(--mm-space-xs); overflow-wrap: anywhere;
 }
+.music-listening-options .quality-static > span { margin-inline-end: auto; font-size: 15px; color: var(--mm-ink); }
+.music-listening-options .quality-static > svg { flex: none; }
 .music-listening-options summary { display: list-item; cursor: pointer; min-height: var(--tap-target); line-height: var(--tap-target); }
-.music-listening-options time { font-variant-numeric: tabular-nums; color: var(--color-secondary-ink); }
+.music-listening-options time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mm-music-seek-row {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
   gap: var(--mm-space-sm); min-height: var(--tap-target); font-size: 12px; color: var(--color-secondary-ink);
 }
-.mm-music-seek-row input[type="range"] { min-width: 0; height: var(--tap-target); }
-.music-player:not(.compact) input[type="range"] {
-  width: 100%; height: var(--tap-target); margin: 0; cursor: pointer; appearance: none; -webkit-appearance: none; background: transparent; accent-color: var(--mm-ink);
-}
-.music-player input[type="range"]::-webkit-slider-runnable-track {
-  height: 4px; border-radius: 999px;
-  background: linear-gradient(to right, var(--mm-ink) 0%, var(--mm-ink) var(--mm-range-pct, 0%), var(--mm-outline-subtle) var(--mm-range-pct, 0%), var(--mm-outline-subtle) 100%);
-}
-[dir=rtl] .music-player input[type="range"]::-webkit-slider-runnable-track {
-  background: linear-gradient(to left, var(--mm-ink) 0%, var(--mm-ink) var(--mm-range-pct, 0%), var(--mm-outline-subtle) var(--mm-range-pct, 0%), var(--mm-outline-subtle) 100%);
-}
-.music-player input[type="range"]::-webkit-slider-thumb {
-  appearance: none; -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: var(--mm-ink); border: 0;
-}
-.music-player input[type="range"]::-moz-range-track { height: 4px; border-radius: 999px; background: var(--mm-outline-subtle); }
-.music-player input[type="range"]::-moz-range-progress { height: 4px; border-radius: 999px; background: var(--mm-ink); }
-.music-player input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--mm-ink); border: 0; }
+.mm-music-seek-row input[type="range"] { min-width: 0; width: 100%; height: var(--tap-target); margin: 0; }
 
 /* Refined 58px var(--mm-surface-2) Floating Audio Mini-Player Pill with Contour-Hugging Progress Arc */
 .music-player.compact {

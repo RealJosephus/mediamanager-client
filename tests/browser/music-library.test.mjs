@@ -251,6 +251,7 @@ for (const quality of [false, true]) test(quality
     assert.equal(await button('Lyrics').count(), 0);
     await page.locator('.mm-listening-sub').filter({ hasText: 'Arrival' }).waitFor();
     assert.deepEqual(await page.locator('.music-transport .transport-skip text').allTextContents(), ['15', '30']);
+    await page.setViewportSize({ width: 568, height: 320 });
     await button('Playback settings').click();
     const chapters = page.getByRole('group', { name: 'Chapters' });
     await chapters.getByRole('button', { name: /Arrival/ }).click();
@@ -266,10 +267,18 @@ for (const quality of [false, true]) test(quality
     };
     await setSleep('15 min');
     await sleep.locator('time[datetime]').waitFor();
+    assert.ok(await page.locator('.music-listening-options .anchored-popover-body').evaluate(body => {
+      const rect = body.getBoundingClientRect();
+      return [...body.querySelectorAll('.choice-trigger, time')].every(control => {
+        const box = control.getBoundingClientRect();
+        return box.top >= rect.top && box.bottom <= rect.bottom && box.left >= rect.left && box.right <= rect.right;
+      });
+    }), 'Show the chapter, timer and stop time together on a short screen');
     await setSleep('Off');
     assert.equal(await sleep.locator('time').count(), 0);
     await setSleep('End of track');
     await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.locator('.music-row').getByRole('button', { name: /Add to queue/ }).first().click();
     await button('Queue (2)').click();
     const [closed] = await Promise.all([stopped(), page.locator('audio').evaluate(audio => {
