@@ -73,22 +73,6 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .track-delay-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); min-width: 0; }
 .track-delay { display: grid; width: 100%; min-width: 0; gap: var(--mm-space-xs); }
 .track-delay label { color: inherit; font-size: 13px; }
-.delay-stepper {
-  display: grid; grid-template-columns: minmax(var(--tap-target),1fr) minmax(0,1.5fr) minmax(var(--tap-target),1fr) var(--tap-target);
-  align-items: stretch; min-width: 0; position: relative; isolation: isolate;
-}
-.delay-stepper::before {
-  content: ''; position: absolute; inset: var(--control-edge) 0; inset-inline-end: var(--tap-target); z-index: -1;
-  background: var(--mm-surface-2); border-radius: var(--control-radius);
-}
-.delay-stepper :is(.secondary, input) {
-  display: flex; align-items: center; justify-content: center; min-width: 0; width: 100%; min-height: var(--control-height);
-  margin: 0; padding: var(--mm-space-xs); font-variant-numeric: tabular-nums; font-weight: 500;
-}
-.delay-stepper button.secondary { background-color: transparent; color: var(--mm-ink-secondary); font-size: 14px; }
-.delay-stepper button.secondary:is(:hover, :focus-visible, :active) { background-color: var(--mm-surface-3); color: var(--mm-ink); }
-.delay-stepper input { appearance: textfield; text-align: center; font-size: 16px; background-color: transparent; }
-.delay-stepper input::-webkit-inner-spin-button { appearance: none; }
 .track-delay .error { width: 100%; margin: 0; }
 .track-delay-actions .secondary { min-width: 44px; }
 .empty { max-width: 600px; margin: clamp(24px, 30dvh - 80px, 240px) auto 0; text-align: center; }

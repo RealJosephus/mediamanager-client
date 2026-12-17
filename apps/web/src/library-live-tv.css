@@ -119,14 +119,17 @@
   display: grid; gap: var(--mm-space-lg); min-width: 0; border: 0; border-radius: var(--panel-radius);
   background: var(--mm-surface-1); padding: var(--panel-padding);
 }
-.live-recording:empty, .live-detail > .library-nav:empty, .live-summary:empty { display: none; }
+.live-recording:empty, .live-actions:empty, .live-summary:empty { display: none; }
+.live-actions { justify-content: flex-start; }
+.live-actions button > span { display: flex; align-items: center; justify-content: center; gap: var(--mm-space-sm); }
 .live-recording > .choice-menu { justify-content: space-between; gap: var(--mm-space-sm); font-size: 14px; flex-wrap: wrap; }
+.live-recording > .choice-menu > span:not(.sr-only) { max-width: 100%; }
 .live-recording .choice-trigger { max-width: 100%; white-space: normal; }
-.live-recording > button { justify-self: start; }
+@media (min-width: 640px) {
+  .live-recording > button { justify-self: start; }
+}
 .live-recording p { color: var(--mm-ink-secondary); font-size: 14px; line-height: 1.5; }
 .live-field { display: grid; gap: var(--mm-space-xs); align-items: center; }
-.live-field .delay-stepper { grid-template-columns: 1fr minmax(90px, 2fr) 1fr var(--tap-target); }
-.live-field .delay-stepper input { border: 0; padding-inline: var(--mm-space-xs); }
 .live-field input:is(:focus, [aria-invalid=true]) { outline: 2px solid var(--mm-ink-secondary); outline-offset: -2px; }
 .live-field input[aria-invalid=true] { outline-color: var(--mm-status-err-fg); }
 .live-field [role=alert] { color: var(--mm-status-err-fg); font-size: 13px; }

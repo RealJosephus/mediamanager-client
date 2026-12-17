@@ -11,6 +11,23 @@ import { useModal } from './modal';
 
 type Value = string | number;
 
+type StepButton = { label: string; press?: () => void };
+
+export function NumberStepper({ decrease, increase, step, reset, children }: {
+  decrease: StepButton; increase: StepButton; step?: number; reset?: StepButton; children: ReactNode;
+}) {
+  function button(action: StepButton, content: ReactNode) {
+    return <button type="button" className="secondary" aria-label={action.label} title={action.label}
+      disabled={!action.press} onClick={action.press}>{content}</button>;
+  }
+  return <div className="number-stepper" data-reset={reset ? true : undefined}>
+    {button(decrease, step ? <bdi dir="ltr">−{step}</bdi> : <Icon name="minus" />)}
+    {children}
+    {button(increase, step ? <bdi dir="ltr">+{step}</bdi> : <Icon name="plus" />)}
+    {reset && button(reset, <Icon name="reload" size={17} />)}
+  </div>;
+}
+
 export function observeScrollEdges(list: HTMLElement) {
   const edges = () => {
     list.toggleAttribute('data-above', list.scrollTop > 1);

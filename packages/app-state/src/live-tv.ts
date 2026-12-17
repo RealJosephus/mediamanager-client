@@ -59,6 +59,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const timersOpen = section === 'timers' || section === 'series';
   const [program, setProgram] = useState<SourceEpgProgram>();
   const [timer, setTimer] = useState<SourceRecordingTimer>();
+  const [timerPrompt, setTimerPrompt] = useState<'discard' | 'cancel'>();
   const [anyTime, setAnyTime] = useState(true);
   const [before, setBefore] = useState('0'), [after, setAfter] = useState('0'), [keep, setKeep] = useState('0');
   const minimum = timer?.minimumPaddingSeconds ?? 0;
@@ -72,15 +73,17 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     const valid = validTimerValue(field.value, field.min, field.original);
     const stepBy = (direction: 1 | -1) => field.set(String(Math.min(2147483647,
       Math.max(field.min, (valid ? Number(field.value) : 0) + direction * field.step))));
-    return { ...field, valid, stepBy };
+    return { ...field, valid, stepBy, canDecrease: !valid || Number(field.value) > field.min, canIncrease: !valid || Number(field.value) < 2147483647 };
   });
-  const valid = fields.every(field => field.valid);
+  const changed = !!timer && (fields.some(field => !field.valid || Number(field.value) !== field.original)
+    || timer.series && anyTime !== (timer.recordAnyTime ?? true));
   const [channels, setChannels] = useState<readonly SourceChannelEntry[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [programs, setPrograms] = useState<readonly SourceEpgProgram[]>([]);
   const [timers, setTimers] = useState<readonly SourceRecordingTimer[]>([]);
   const [basis, setBasis] = useState<'utc' | 'server'>('server');
   const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
+  const canSave = changed && fields.every(field => field.valid) && !saving;
   const [error, setError] = useState<'library:forbidden' | 'library:requestError'>();
   const [notice, setNotice] = useState<'library:recordingScheduled' | 'library:recordingUpdated' | 'library:recordingCancelled'>();
   const [revision, setRevision] = useState(0);
@@ -143,14 +146,14 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     // The previous view has a different time window and channel selection.
     // Clear its actions in the same commit as the view switch, before effects run.
     setChannels([]); setPrograms([]); setTimers([]); setRecordings([]);
-    setProgram(undefined); setTimer(undefined); setChannel(undefined);
+    setProgram(undefined); setTimer(undefined); setTimerPrompt(undefined); setChannel(undefined);
     setRecordingPages([0]); setSelectedTime(undefined); changeSection(name);
   }
   function chooseProgram(value: SourceEpgProgram) {
     setProgram(value); setAnyTime(true); setNotice(undefined);
   }
   function chooseTimer(value: SourceRecordingTimer) {
-    setTimer(value); setAnyTime(value.recordAnyTime ?? true); setNotice(undefined);
+    setTimer(value); setTimerPrompt(undefined); setAnyTime(value.recordAnyTime ?? true); setNotice(undefined);
     setBefore(String(value.prePaddingSeconds)); setAfter(String(value.postPaddingSeconds)); setKeep(String(value.keepUpTo ?? 0));
   }
   function move(direction: -1 | 1) {
@@ -159,8 +162,10 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     date.setDate(date.getDate() + direction);
     setSelectedTime(+date);
   }
-  function back(): boolean {
+  function back(discard = false): boolean {
     if (pendingWrite.current) return true;
+    if (timerPrompt) { setTimerPrompt(undefined); if (!discard) return true; }
+    if (changed && !discard) { setTimerPrompt('discard'); return true; }
     if (program) setProgram(undefined);
     else if (timer) setTimer(undefined);
     else if (timersOpen || isRecordings) setSection(previous.current);
@@ -195,7 +200,9 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     sections, section, setSection, recordings, isRecordings,
     channels, byChannel, channel, setChannel, program, chooseProgram, timers, timersOpen, timer, chooseTimer,
     airing: (id: string) => byChannel.get(id)?.filter(row => Date.parse(row.startIso) <= clock && Date.parse(row.endIso) > clock) ?? [],
-    startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, setAnyTime, fields, valid,
+    startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, setAnyTime, fields, canSave,
+    timerPrompt, requestCancel: () => setTimerPrompt('cancel'), dismissPrompt: () => setTimerPrompt(undefined),
+    discard: () => back(true),
     loading, saving, error, notice, clock, move, back, now: () => { setClock(Date.now()); setSelectedTime(undefined); },
     refresh: () => setRevision(value => value + 1),
     nextPage: () => { if (next !== null) setOffsets(previous => [...previous, next]); },
@@ -203,11 +210,14 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     schedule: (series: boolean) => program && write(() => api.scheduleRecording(slotId, {
       programId: program.id, channelId: program.channelId, series, recordAnyTime: anyTime,
     }), 'library:recordingScheduled'),
-    save: () => timer && valid && write(() => api.editRecordingTimer(slotId, timer.id, timer.series, {
+    save: () => timer && canSave && write(() => api.editRecordingTimer(slotId, timer.id, timer.series, {
       prePaddingSeconds: Number(before), postPaddingSeconds: Number(after),
       keepUpTo: timer.series && timer.keepUpTo !== undefined ? Number(keep) : undefined, recordAnyTime: timer.series ? anyTime : undefined,
     }), 'library:recordingUpdated'),
-    cancel: () => timer && write(() => api.cancelRecordingTimer(slotId, timer.id, timer.series), 'library:recordingCancelled'),
+    cancel: () => {
+      setTimerPrompt(undefined);
+      return timer && write(() => api.cancelRecordingTimer(slotId, timer.id, timer.series), 'library:recordingCancelled');
+    },
   };
 }
 

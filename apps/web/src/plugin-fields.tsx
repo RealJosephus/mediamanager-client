@@ -1,12 +1,11 @@
 import { message as localText } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useId } from 'react';
 import { SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
-import { Icon } from './icon';
 import { CredentialField } from './credential-field';
 import { Modal } from './modal';
-import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
+import { ChoiceMenu, MultiChoiceMenu, NumberStepper, SettingSwitch } from './selection-controls';
 
 export { defaultValuesForSchema } from '@mediamanager/plugin-sdk';
 export type PluginFieldValues = Record<string, UiFieldValue>;
@@ -24,19 +23,21 @@ const controls: FieldControls = {
     ? <div className="schema-status-card" role="status"><strong>{label}</strong><span className="admin-note">{text}</span></div>
     : <span role={error ? 'alert' : 'status'}>{text}</span>,
   Input: function FieldInput({ label, value, disabled, change, multiline, field }) {
-    const t = useMessages();
-    if (field?.kind === 'number') return <div className="schema-number">
-      <label>{label}<input type="number" min={field.min} max={field.max} step={field.step ?? 'any'}
-        required={field.required} disabled={disabled} value={value} onChange={event => change(event.currentTarget.value)} /></label>
-      {([-1, 1] as const).map(direction => {
+    const t = useMessages(), id = useId();
+    if (field?.kind === 'number') {
+      const step = (direction: -1 | 1) => {
         const next = stepNumber(field, value, direction);
-        const title = t(direction > 0 ? 'admin:increase' : 'admin:decrease', { name: label });
-        return <button key={direction} className="secondary" type="button" disabled={disabled || next === undefined}
-          aria-label={title} title={title} onClick={() => { if (next !== undefined) change(String(next)); }}>
-          <Icon name={direction > 0 ? 'plus' : 'minus'} />
-        </button>;
-      })}
-    </div>;
+        return { label: t(direction > 0 ? 'admin:increase' : 'admin:decrease', { name: label }),
+          press: disabled || next === undefined ? undefined : () => change(String(next)) };
+      };
+      return <div className="schema-number">
+        <label htmlFor={id}>{label}</label>
+        <NumberStepper decrease={step(-1)} increase={step(1)}>
+          <input id={id} dir="ltr" type="number" min={field.min} max={field.max} step={field.step ?? 'any'}
+            required={field.required} disabled={disabled} value={value} onChange={event => change(event.currentTarget.value)} />
+        </NumberStepper>
+      </div>;
+    }
     return <label>{label}{multiline
     ? <textarea className="schema-textarea" aria-label={label} rows={4} value={value} required={field?.required} disabled={disabled}
       onChange={event => change(event.currentTarget.value)} />

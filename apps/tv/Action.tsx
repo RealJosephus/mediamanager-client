@@ -5,6 +5,7 @@ import { createContext, useContext, useState, type ComponentProps, type ReactNod
 import { useMessages } from '@mediamanager/i18n/react';
 import { navigationLabels } from '@mediamanager/app-state/back-stack';
 import { Text } from './LocalizedText';
+import { Modal } from './LocalizedModal';
 import { Pressable, ScrollView, StyleSheet, TVFocusGuideView, View, type LayoutChangeEvent, type PressableInstance } from "react-native";
 
 export const TVControlsActive = createContext(true);
@@ -44,6 +45,21 @@ export function CatalogTabs<T extends string>({ items, selected, label, select }
     contentContainerStyle={{ ...actionListContent, alignItems: 'center' }}>
     {items.map(item => <Action rail key={item} label={label(item)} selected={item === selected} press={() => select(item)} />)}
   </ScrollView>;
+}
+
+export function ConfirmationDialog({ title, children, ...actions }: ComponentProps<typeof ConfirmationActions> & {
+  title: string; children?: ReactNode;
+}) {
+  return <Modal transparent onRequestClose={actions.cancel}>
+    <View className="flex-1 items-center justify-center bg-black/70">
+      <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
+        style={{ width: '50%', padding: 28, gap: 16, backgroundColor: '#141416', borderRadius: 24 }}>
+        <Text accessibilityRole="header" className="text-ink text-xl" numberOfLines={3}>{title}</Text>
+        {children}
+        <ConfirmationActions {...actions} />
+      </TVFocusGuideView>
+    </View>
+  </Modal>;
 }
 
 // A modal has its own focus environment. Its initial focus can be chosen by

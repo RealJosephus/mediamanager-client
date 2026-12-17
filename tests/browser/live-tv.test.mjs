@@ -155,17 +155,36 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Series timers').click();
     await page.getByRole('button', { name: /Studio broadcast/ }).click();
     await page.getByText('Series recording · Every day', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 274, height: 488 });
+    assert.ok(await page.locator('.live-recording .number-stepper').evaluateAll(rows => rows.length === 3 && rows.every(row =>
+      row.scrollWidth <= row.clientWidth && [...row.querySelectorAll('button')].every(button => {
+        const box = button.getBoundingClientRect();
+        return box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= innerWidth;
+      }))));
     const padding = page.getByRole('textbox', { name: 'Start early (seconds)' });
     assert.equal(await padding.inputValue(), '-30');
+    assert.ok(await button('Save timer').isDisabled());
     await padding.fill('-60');
     assert.equal(await button('Save timer').isEnabled(), false);
     assert.equal(await padding.getAttribute('aria-describedby'), await page.getByRole('alert').getAttribute('id'));
+    await page.keyboard.press('Escape');
+    await button('Continue editing').and(page.locator(':focus')).waitFor();
+    await button('Continue editing').click();
+    assert.equal(await padding.inputValue(), '-60');
     await button('Restore Start early (seconds) to -30').click();
     assert.equal(await padding.inputValue(), '-30');
     assert.equal(await padding.getAttribute('aria-describedby'), null);
     await button('Increase Finish late (seconds)').click();
     assert.equal(await page.getByRole('textbox', { name: 'Finish late (seconds)' }).inputValue(), '150');
+    assert.ok(await button('Save timer').isEnabled());
     await button('Decrease Finish late (seconds)').click();
+    assert.ok(await button('Save timer').isDisabled());
+    await page.getByRole('textbox', { name: /Episodes to keep/ }).fill('7');
+    await button('Back').click();
+    await button('Discard changes').click();
+    await page.getByRole('button', { name: /Studio broadcast/ }).and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: /Studio broadcast/ }).click();
+    assert.equal(await page.getByRole('textbox', { name: /Episodes to keep/ }).inputValue(), String(rule.KeepUpTo));
     await page.getByRole('textbox', { name: /Episodes to keep/ }).fill('12');
     await button('Save timer').click();
     await page.getByRole('status').filter({ hasText: 'Recording timer updated' }).waitFor();

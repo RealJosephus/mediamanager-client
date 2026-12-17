@@ -4,7 +4,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useId } from 'react';
 import { audioTrackLabel, type FilePlayback } from './file-player';
 import { Icon } from './icon';
-import { ChoiceMenu } from './selection-controls';
+import { ChoiceMenu, NumberStepper } from './selection-controls';
 
 export function TrackDelayField({ subtitle, value, write, changed }: {
   subtitle?: boolean; value: number; write(ms: number): void | Promise<void>; changed?(value: number): void;
@@ -12,9 +12,10 @@ export function TrackDelayField({ subtitle, value, write, changed }: {
   const t = useMessages(), input = useTrackDelay(value, write, changed), id = useId();
   return <div className="track-delay" aria-busy={input.saving}>
     <label htmlFor={id}>{t(subtitle ? 'player:subtitleDelay' : 'player:audioDelay')}</label>
-    <div className="delay-stepper">
-      <button type="button" className="secondary" aria-label={t('player:delayDown', { value: 50 })}
-        disabled={input.value === -delayLimitMs} onClick={() => input.step(-50)}><bdi dir="ltr">−50</bdi></button>
+    <NumberStepper step={50}
+      decrease={{ label: t('player:delayDown', { value: 50 }), press: input.value === -delayLimitMs ? undefined : () => input.step(-50) }}
+      increase={{ label: t('player:delayUp', { value: 50 }), press: input.value === delayLimitMs ? undefined : () => input.step(50) }}
+      reset={{ label: t('player:resetDelay'), press: () => input.submit(0) }}>
       <input id={id} dir="ltr" type="number" step={1} min={-delayLimitMs} max={delayLimitMs} value={input.text}
         aria-invalid={input.error === 'player:delayRange'} onChange={event => input.edit(event.currentTarget.value, true)}
         onBlur={() => { if (input.value === undefined) input.cancel(); }}
@@ -24,11 +25,7 @@ export function TrackDelayField({ subtitle, value, write, changed }: {
             event.preventDefault(); event.stopPropagation(); input.cancel();
           }
         }} />
-      <button type="button" className="secondary" aria-label={t('player:delayUp', { value: 50 })}
-        disabled={input.value === delayLimitMs} onClick={() => input.step(50)}><bdi dir="ltr">+50</bdi></button>
-      <button type="button" className="secondary" aria-label={t('player:resetDelay')} title={t('player:resetDelay')}
-        onClick={() => input.submit(0)}><Icon name="reload" size={17} /></button>
-    </div>
+    </NumberStepper>
     {input.error && <p className="error" role="alert">{t(input.error)}</p>}
   </div>;
 }

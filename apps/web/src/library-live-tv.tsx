@@ -8,10 +8,10 @@ import { Icon } from './icon';
 import { EmptyState } from './empty-state';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
-import { Confirmation, Modal } from './modal';
+import { Confirmation, DiscardChanges, Modal } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
 import { CatalogTabs } from './catalog-rail';
-import { ChoiceMenu } from './selection-controls';
+import { ChoiceMenu, NumberStepper } from './selection-controls';
 import './library-live-tv.css';
 
 type Props = { source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string;
@@ -42,7 +42,6 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   const [recording, play] = useState<SourceRecordingEntry | undefined>(() => target?.kind === 'recording' ?
     { ...target, inProgress: true, canPlay: target.playable } : undefined);
   const release = useRef<(() => Promise<boolean>) | null>(null);
-  const [confirm, setConfirm] = useState(false);
   const canRecord = slot.capabilities.includes('manageRecordings');
   const { program, timer, channel } = guide;
   const detail = program ?? timer;
@@ -50,7 +49,6 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     if (target && (recording || watching)) { close(); return; }
     if (recording) { play(undefined); guide.refresh(); }
     else if (watching) watch(undefined);
-    else if (confirm) setConfirm(false);
     else if (!guide.back()) close();
   };
   useBackAction('page', () => { if (!guide.saving) back(); }, 1 + Number(!!(program || timer || channel)) + Number(guide.timersOpen || guide.isRecordings));
@@ -118,12 +116,12 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       {detail ? <div className="live-detail">
         <LiveSummary guide={guide} title={station} program={program} timer={timer} />
         {program?.overview && <p dir="auto">{program.overview}</p>}
-        {program && <div className="library-nav">
+        {program && <div className="dialog-actions live-actions">
           {selectedChannel && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
-            <button className="primary" data-live-item="watch" onClick={() => watch(selectedChannel)}><Icon name="play" size={16} />{t('library:watchChannel')}</button>}
+            <button className="primary" data-live-item="watch" onClick={() => watch(selectedChannel)}><span><Icon name="play" size={16} />{t('library:watchChannel')}</span></button>}
           {!program.timerId && !program.recording && canRecord && Date.parse(program.endIso) > Date.now() &&
-              <button className="secondary" disabled={guide.saving} onClick={() => void guide.schedule(false)}>
-                <Icon name="clock" size={16} />{t('library:recordProgram')}</button>}
+            <button className="secondary" disabled={guide.saving} onClick={() => void guide.schedule(false)}>
+              <span><Icon name="clock" size={16} />{t('library:recordProgram')}</span></button>}
         </div>}
         <fieldset className="live-recording" disabled={guide.saving}>
           {canRecord && program?.isSeries && !program.seriesTimerId && Date.parse(program.endIso) > Date.now() && <>
@@ -133,14 +131,15 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
           {canRecord && timer && <>
             {timer.series && <Airtime guide={guide} start={timer.startIso} />}
             {guide.fields.map(field => <TimerField key={field.label} field={field} />)}
-            <div className="library-nav live-save">
-              <button className="primary" disabled={!guide.valid} onClick={() => void guide.save()}>{t('library:saveTimer')}</button>
-              <button className="secondary" onClick={() => setConfirm(true)}>
-                {t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}</button>
+            <div className="dialog-actions live-save">
+              <button className="primary" disabled={!guide.canSave} onClick={() => void guide.save()}><span>{t('library:saveTimer')}</span></button>
+              <button className="secondary" data-danger onClick={guide.requestCancel}>
+                <span>{t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}</span></button>
             </div>
-            {confirm && <Confirmation title={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}
-              onCancel={() => setConfirm(false)} cancelLabel={t('library:keepTimer')}
-              action={{ label: t('library:confirmCancelTimer'), danger: true, run: () => { setConfirm(false); void guide.cancel(); } }}>
+            {guide.timerPrompt === 'discard' && <DiscardChanges onCancel={guide.dismissPrompt} discard={guide.discard} />}
+            {guide.timerPrompt === 'cancel' && <Confirmation title={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}
+              onCancel={guide.dismissPrompt} cancelLabel={t('library:keepTimer')}
+              action={{ label: t('library:confirmCancelTimer'), danger: true, run: guide.cancel }}>
               <strong dir="auto">{timer.title}</strong>
               <p>{t(timer.series ? 'library:cancelSeriesNotice' : 'library:cancelOneNotice')}</p>
             </Confirmation>}
@@ -162,7 +161,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
         {guide.loading ? <p role="status">{t('library:loading')}</p> : !guide.error && (!guide.timers.length
           ? <EmptyState icon="clock" title={t(guide.section === 'series' ? 'library:noSeriesTimers' : 'library:noRecordingTimers')} />
           : <ul className="live-list">
-          {guide.timers.map(row => <li key={String(row.series) + row.id}><button data-live-item={row.id} onClick={() => { setConfirm(false); guide.chooseTimer(row); }}>
+          {guide.timers.map(row => <li key={String(row.series) + row.id}><button data-live-item={row.id} onClick={() => guide.chooseTimer(row)}>
             <Icon name="clock" size={18} /><strong dir="auto">{row.title}</strong><span>{[row.series ? t('library:seriesTimer') : row.status, row.channelName,
               row.startIso && guide.formats.date.format(new Date(row.startIso)), programTime(guide, row, true)].filter(Boolean).join(' · ')}</span>
           </button></li>)}
@@ -213,17 +212,14 @@ function TimerField({ field }: { field: LiveGuide['fields'][number] }) {
   const restore = t('library:restoreTimerValue', { name: label, value: original });
   return <div className="live-field">
     <label htmlFor={id}>{label}</label>
-    <div className="delay-stepper">
-      <button type="button" className="secondary" aria-label={t('admin:decrease', { name: label })}
-        disabled={field.valid && Number(field.value) <= field.min} onClick={() => field.stepBy(-1)}><bdi dir="ltr">−{field.step}</bdi></button>
+    <NumberStepper step={field.step}
+      decrease={{ label: t('admin:decrease', { name: label }), press: field.canDecrease ? () => field.stepBy(-1) : undefined }}
+      increase={{ label: t('admin:increase', { name: label }), press: field.canIncrease ? () => field.stepBy(1) : undefined }}
+      reset={{ label: restore, press: field.value === String(original) ? undefined : () => field.set(String(original)) }}>
       <input id={id} dir="ltr" type="text" inputMode={field.min < 0 ? 'text' : 'numeric'} value={field.value}
         aria-invalid={!field.valid} aria-describedby={field.valid ? undefined : id + '-error'}
         onChange={event => field.set(event.target.value)} />
-      <button type="button" className="secondary" aria-label={t('admin:increase', { name: label })}
-        disabled={field.valid && Number(field.value) >= 2147483647} onClick={() => field.stepBy(1)}><bdi dir="ltr">+{field.step}</bdi></button>
-      <button type="button" className="secondary" disabled={field.value === String(original)}
-        aria-label={restore} title={restore} onClick={() => field.set(String(original))}><Icon name="reload" size={17} /></button>
-    </div>
+    </NumberStepper>
     {!field.valid && <span id={id + '-error'} role="alert">
       {!field.value ? t('fields:required') : Number(field.value) < field.min ? t('fields:minimum', { value: field.min })
         : t('library:timerRange', { min: field.min })}

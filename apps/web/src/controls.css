@@ -66,7 +66,7 @@ dialog[open]::backdrop { opacity: var(--sheet-dim, 1); }
    extends vertically, so add its inset to the outer vertical radius only.
    The two radii at the painted edge are then equal at every input density. */
 :where(.primary, .secondary, .choice-trigger, .choice-static, .choice-panel footer button,
-  .scope-chips > button, .detail-term, .delay-stepper input) {
+  .scope-chips > button, .detail-term, .number-stepper input) {
   --face-edge: var(--control-edge);
   min-height: var(--control-height);
   padding: var(--mm-space-xs) var(--control-padding);
@@ -581,10 +581,25 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   .mm-empty-state[role] { margin-block: var(--mm-space-lg); }
 }
 
-.schema-number { display: flex; align-items: end; gap: 8px; }
-.schema-number label { flex: 1; min-width: 0; }
-.schema-number input { font-variant-numeric: tabular-nums; min-height: var(--tap-target); width: 100%; }
-.schema-number button.secondary { display: grid; padding: 0; place-items: center; min-width: var(--tap-target); min-height: var(--tap-target); }
+.schema-number { display: grid; gap: var(--mm-space-xs); min-width: 0; }
+.number-stepper {
+  --reset-width: 0px;
+  display: grid; grid-template-columns: minmax(var(--tap-target), 1fr) minmax(0, 1.5fr) minmax(var(--tap-target), 1fr) var(--reset-width);
+  align-items: stretch; min-width: 0; position: relative; isolation: isolate;
+}
+.number-stepper[data-reset] { --reset-width: var(--tap-target); }
+.number-stepper::before {
+  content: ''; position: absolute; inset: var(--control-edge) 0; inset-inline-end: var(--reset-width); z-index: -1;
+  background: var(--mm-surface-2); border-radius: var(--control-radius);
+}
+.number-stepper :is(.secondary, input) {
+  display: flex; align-items: center; justify-content: center; min-width: 0; width: 100%; min-height: max(44px, var(--control-height));
+  margin: 0; padding: var(--mm-space-xs); font-variant-numeric: tabular-nums; font-weight: 500;
+}
+.number-stepper button.secondary { background-color: transparent; color: var(--mm-ink-secondary); font-size: 14px; }
+.number-stepper button.secondary:enabled:is(:hover, :focus-visible, :active) { background-color: var(--mm-surface-3); color: var(--mm-ink); }
+.number-stepper input[type] { appearance: textfield; border: 0; text-align: center; font-size: 16px; background-color: transparent; }
+.number-stepper input::-webkit-inner-spin-button { appearance: none; }
 
 :is([data-theme="light"], [data-polarity="light"]) .switch-track {
   background: color-mix(in srgb, var(--mm-ink) 16%, var(--mm-surface-2));

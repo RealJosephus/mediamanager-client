@@ -11,9 +11,8 @@ import { FlashList } from '@shopify/flash-list';
 import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
-import { Modal } from './LocalizedModal';
 import { ProgramGrid } from './ProgramGrid';
-import { Action, CatalogTabs, ConfirmationActions, LibraryHeading, NavigationAction, actionListContent } from './Action';
+import { Action, CatalogTabs, ConfirmationDialog, LibraryHeading, NavigationAction, actionListContent } from './Action';
 import type { openLibrary } from './library';
 import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 
@@ -35,14 +34,12 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
     if (target?.kind === 'channel' || target?.channelId) return { id: target.channelId ?? target.id, name: target.title };
     return undefined;
   });
-  const [confirm, setConfirm] = useState(false);
   const { channel, program, timer } = guide;
   const canRecord = slot.capabilities.includes('manageRecordings');
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
   const back = () => {
     if (watching && target) { close(); return; }
     if (watching) { if ('inProgress' in watching) guide.refresh(); watch(undefined); }
-    else if (confirm) setConfirm(false);
     else if (!guide.back()) close();
   };
   const onBack = useRef(back);
@@ -93,23 +90,20 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
               <Text className="text-ink text-lg flex-1">{label}</Text>
               <TextInput className="text-ink text-xl bg-stage border-2 border-secondary focus:border-white rounded-lg px-4 py-2"
                 accessibilityLabel={label} value={field.value} onChangeText={field.set} keyboardType={field.min < 0 ? 'default' : 'number-pad'} />
-              <Action label={'−' + field.step} description={t('admin:decrease', { name: label })} press={() => field.stepBy(-1)} />
-              <Action label={'+' + field.step} description={t('admin:increase', { name: label })} press={() => field.stepBy(1)} />
+              <Action label={'−' + field.step} description={t('admin:decrease', { name: label })} disabled={!field.canDecrease} press={() => field.stepBy(-1)} />
+              <Action label={'+' + field.step} description={t('admin:increase', { name: label })} disabled={!field.canIncrease} press={() => field.stepBy(1)} />
             </View>
             {!field.valid && <Text accessibilityRole="alert" className="text-ink text-lg">{t('library:timerRange', { min: field.min })}</Text>}
           </View>;
         })}
-        <Action label={t('library:saveTimer')} disabled={!guide.valid} press={() => void guide.save()} />
-        <Action label={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} press={() => setConfirm(true)} />
-        {confirm && <Modal visible transparent onRequestClose={() => setConfirm(false)}>
-          <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
-            style={{ flex: 1, backgroundColor: '#0A0A0AF5', gap: 20, justifyContent: 'center', alignItems: 'center' }}>
-            <Text className="text-ink text-3xl">{timer.title}</Text>
-            <Text className="text-ink text-xl">{t(timer.series ? 'library:cancelSeriesNotice' : 'library:cancelOneNotice')}</Text>
-            <ConfirmationActions label={t('library:confirmCancelTimer')} cancelLabel={t('library:keepTimer')} cancel={() => setConfirm(false)}
-              confirm={() => { setConfirm(false); void guide.cancel(); }} />
-          </TVFocusGuideView>
-        </Modal>}
+        <Action label={t('library:saveTimer')} disabled={!guide.canSave} press={() => void guide.save()} />
+        <Action label={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} press={guide.requestCancel} />
+        {guide.timerPrompt === 'discard' && <ConfirmationDialog title={t('workspace:discardQuestion')} label={t('catalog:discardChanges')}
+          cancelLabel={t('admin:stay')} cancel={guide.dismissPrompt} confirm={guide.discard} />}
+        {guide.timerPrompt === 'cancel' && <ConfirmationDialog title={timer.title} label={t('library:confirmCancelTimer')}
+          cancelLabel={t('library:keepTimer')} cancel={guide.dismissPrompt} confirm={guide.cancel}>
+          <Text className="text-ink text-xl">{t(timer.series ? 'library:cancelSeriesNotice' : 'library:cancelOneNotice')}</Text>
+        </ConfirmationDialog>}
       </>}
       {guide.saving && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
     </ScrollView> : guide.isRecordings ? <>
@@ -128,7 +122,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
         ListEmptyComponent={<Text className="text-secondary text-lg">{t(guide.section === 'series' ? 'library:noSeriesTimers' : 'library:noRecordingTimers')}</Text>}
         renderItem={({ item }) => <View className="p-1"><Action label={[item.title, item.series ? t('library:seriesTimer') : item.status,
           item.channelName, item.startIso && guide.formats.date.format(new Date(item.startIso)), programTime(guide, item, true)].filter(Boolean).join(' · ')}
-          press={() => { setConfirm(false); guide.chooseTimer(item); }} /></View>} />}
+          press={() => guide.chooseTimer(item)} /></View>} />}
     </> : <>
       {(channel || guide.section === 'grid') && <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Action iconOnly icon="chevron-left" label={t(channel ? 'library:guidePreviousDay' : 'library:guideEarlier')} press={() => guide.move(-1)} />

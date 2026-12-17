@@ -8,9 +8,8 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
 import { Text } from './LocalizedText';
-import { BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
-import { Modal } from './LocalizedModal';
-import { Action, ConfirmationActions, LibraryHeading } from './Action';
+import { BackHandler, ScrollView, TextInput, View } from 'react-native';
+import { Action, ConfirmationDialog, LibraryHeading } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVLocaleSettings } from './TVLocaleSettings';
 
@@ -71,16 +70,8 @@ export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
       home={home} account={account} editor={editor} controller={controller} panel={panel} dirty={dirty} ask={ask}
       changed={value => { setDirty(value); if (value) controller.dirty(); }} /> :
       !error && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
-    {confirmation && <Modal transparent onRequestClose={() => ask(undefined)}>
-      <View className="flex-1 items-center justify-center bg-black/70">
-        <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
-          style={{ width: '50%', padding: 28, gap: 16, backgroundColor: '#141416', borderRadius: 24 }}>
-          <Text className="text-ink text-xl">{confirmation.text}</Text>
-          <ConfirmationActions label={confirmation.label} cancel={() => ask(undefined)}
-            confirm={() => { ask(undefined); confirmation.confirm(); }} />
-        </TVFocusGuideView>
-      </View>
-    </Modal>}
+    {confirmation && <ConfirmationDialog title={confirmation.text} label={confirmation.label} cancel={() => ask(undefined)}
+      confirm={() => { ask(undefined); confirmation.confirm(); }} />}
   </View>;
 }
 

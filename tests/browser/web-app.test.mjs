@@ -1901,7 +1901,7 @@ test('keeps native controls reachable with a long title and a track list on a na
   const [audioGroup, subtitleGroup] = await groups.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
   assert.equal(audioGroup.x, subtitleGroup.x);
   assert.ok(audioGroup.bottom <= subtitleGroup.top);
-  assert.ok(await groups.locator('.delay-stepper').evaluateAll(rows => rows.every(row =>
+  assert.ok(await groups.locator('.number-stepper').evaluateAll(rows => rows.length === 2 && rows.every(row =>
     row.scrollWidth <= row.clientWidth && [...row.children].every(control => control.getBoundingClientRect().height >= 44))));
   const landscapeTrack = drawer.getByRole('button', { name: 'Audio track Commentary recording 1', exact: true });
   await landscapeTrack.tap();
