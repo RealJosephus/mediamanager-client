@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { EpisodeScreen, useEpisodeScreen } from './video-fullscreen';
 import { preparePlaybackAudio } from './browser-levels';
 import { loadPlaybackDecoder } from './file-player';
+import { cardIcon } from '@mediamanager/app-state/home';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { diagnosticValue, formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
 import { describeTrack, detailSeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, remainingTime, resolveVideoStep, resumeAt, useExtra,
@@ -934,7 +935,7 @@ function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
           const info = entry.kind === 'episode' ? [entry.seriesName, formatEpisodeTag(entry)].filter(Boolean).join(' · ') : entry.year;
           return <button key={entry.id + i} data-detail-entry={kind + ':' + entry.id} disabled={entry.missing} onClick={event => open(entry, event.currentTarget)}>
             <span className="extra-thumb">
-              <Artwork lazy variant="card" url={entry.thumbUrl ?? entry.posterUrl} fallback={<Icon name={entry.kind === 'track' ? 'music' : 'film'} />} />
+              <Artwork lazy variant="card" url={entry.thumbUrl ?? entry.posterUrl} fallback={<Icon name={cardIcon[entry.kind]} />} />
             </span>
             <HoverTitle>{entry.title}</HoverTitle>
             {info && <HoverTitle as="small">{String(info)}</HoverTitle>}

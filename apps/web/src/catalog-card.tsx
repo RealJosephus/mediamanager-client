@@ -1,13 +1,13 @@
 import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
 import { accountChoices, type SourceName, type SourceBadge as Badge } from '@mediamanager/app-state/accounts';
-import { cardBadge, cardKey, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
+import { artwork, cardBadge, cardIcon, cardKey, libraryKindIcon, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
 import { episodeHeading, remainingTime } from '@mediamanager/app-state/video';
 import { sourceBadgeCells, type IconName } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type {
-  SourceCardShape, SourceHomeView, SourceItemRefreshRequest, SourceLibraryKind, SourceLibrarySort,
+  SourceCardShape, SourceHomeView, SourceItemRefreshRequest, SourceLibrarySort,
   SourceLibraryTab, SourceLibraryView, SourceMediaCard, SourceRefreshMode,
 } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -36,12 +36,6 @@ export interface LibraryCardMenu {
   customize(): void;
 }
 
-const libraryKindIcon: Record<SourceLibraryKind, IconName> = {
-  movies: 'film', series: 'tv', music: 'music', books: 'book-open', audiobooks: 'volume', photos: 'photo',
-  'home-videos': 'film', 'music-videos': 'music', collections: 'layers', playlists: 'list-tree', 'live-tv': 'live',
-  folders: 'folder', mixed: 'library',
-};
-
 export interface CatalogActions {
   sourceName: SourceName;
   localItems?: readonly import('./search-sources').LocalSearchItem[];
@@ -60,10 +54,6 @@ export interface CatalogActions {
 
 export function shapeOf(view: SourceHomeView): SourceCardShape {
   return view === 'square-cards' ? 'square' : view === 'poster-cards' ? 'poster' : view === 'list' ? 'list' : 'landscape';
-}
-
-export function artwork(card: SourceMediaCard, shape: SourceCardShape) {
-  return shape === 'poster' || shape === 'square' ? card.posterUrl ?? card.thumbUrl : card.thumbUrl ?? card.backdropUrl ?? card.posterUrl;
 }
 
 function seasonCaption(card: SourceMediaCard, t: ReturnType<typeof useMessages>) {
@@ -150,9 +140,9 @@ export function BrowseCard({ title, lang, subtitle, poster, fallback, progress, 
   </article>;
 }
 
-export function CardButton({ entry, actions, shape, compact, resume, search, mixedResults }: {
+export function CardButton({ entry, actions, shape, compact, libraryArt, resume, search, mixedResults }: {
   entry: CatalogCard; actions: CatalogActions; shape: SourceCardShape; compact?: boolean; resume?: boolean; search?: boolean;
-  mixedResults?: boolean;
+  mixedResults?: boolean; libraryArt?: boolean;
 }) {
   const { card, slot } = entry, { source, busy, merged, openCard, preview } = actions;
   const t = useMessages(), trigger = useRef<HTMLButtonElement>(null), moreTrigger = useRef<HTMLButtonElement>(null);
@@ -168,6 +158,9 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
   const [broken, setBroken] = useState<string>();
   const progress = watchedPercent(card);
   const lib = card.kind === 'library' ? actions.libraryMenu?.(entry) : undefined;
+  const icon = lib ? libraryKindIcon[lib.view.kind] : cardIcon[card.kind];
+  const tile = libraryArt || (shape === 'square' && !compact && !mixedResults &&
+    (card.kind === 'person' || card.kind === 'author' || card.kind === 'genre'));
   const film = ['episode', 'movie', 'trailer', 'video'].includes(card.kind);
   const downloadable = film && actions.download && slot.capabilities.includes('offlineDownload') && card.canDownload;
   const addable = actions.lists?.available(slot.slotId) && (canAddToList(card)
@@ -226,6 +219,7 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
     finally { setSaving(false); }
   }
   return <article className="media-card" data-shape={shape} data-compact={compact || undefined} data-menu-open={!!dialog || undefined}
+    data-kind={card.kind} data-tile={tile || undefined}
     data-result={mixedResults ? 'mixed' : undefined}
     onPointerEnter={event => { if (event.pointerType === 'mouse') preview?.(entry); }}
     onPointerLeave={() => preview?.()}
@@ -276,15 +270,12 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
       onPointerUp={cancelPress} onPointerCancel={cancelPress} onClick={() => activate('open')}>
       {!compact && <CardArtwork url={broken === url ? undefined : url} backdrop={mixedResults} fail={() => setBroken(url)}
         progress={progress} badge={badge || undefined}
-        fallback={card.kind === 'library' ? libraryKindIcon[lib?.view.kind ?? 'mixed']
-            : card.kind === 'collection' ? 'layers' : card.kind === 'playlist' ? 'list-tree'
-            : card.kind === 'series' ? 'tv' : card.kind === 'photo' ? 'photo'
-            : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'}>
+        fallback={icon}>
         <CardFlag played={progress > 0 ? undefined : card.played} unplayedCount={unplayed} />
         {timeOnArt && <span className="resume-caption">{resumeTime}</span>}
       </CardArtwork>}
       {compact && <span className="tile-icon-box">
-        <Icon name={card.kind === 'library' ? 'library' : 'folder'} size={18} />
+        <Icon name={icon} size={18} />
         {badge && <SourceBadge badge={badge} compact />}
       </span>}
       <CardCaption title={title} lang={card.titleLanguage}>
@@ -320,8 +311,7 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
         header={<>
           <span className="card-menu-thumb" data-thumb-shape={lib || shape === 'banner' ? 'landscape' : shape} aria-hidden="true">
             <MediaImage variant="micro" decoding="sync" src={broken === url ? undefined : url} onError={() => setBroken(url)}
-              fallback={<Icon size={18} name={lib ? libraryKindIcon[lib.view.kind] : card.kind === 'library' ? 'library'
-                : card.kind === 'book' ? 'book-open' : shape === 'square' ? 'music' : 'film'} />} />
+              fallback={<Icon size={18} name={icon} />} />
           </span>
           <span><bdi title={title}>{title}</bdi>{menuContext && <small dir="auto" title={String(menuContext)}>{menuContext}</small>}</span>
         </>}
@@ -337,7 +327,7 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
         <div className="mm-scope-menu">
           {lib ? <>
             <button type="button" className="mm-scope-item" disabled={saving} onClick={() => { setDialog(undefined); lib.open(); }}>
-              <Icon name={libraryKindIcon[lib.view.kind]} size={17} />
+              <Icon name={icon} size={17} />
               <span className="mm-scope-item-title">{t('home:openLibrary')}</span>
             </button>
             {canShuffleLibrary && (
@@ -413,7 +403,7 @@ export function CardButton({ entry, actions, shape, compact, resume, search, mix
               </button>
             )}
             <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('open')}>
-              <Icon name="film" size={17} />
+              <Icon name={icon} size={17} />
               <span className="mm-scope-item-title">{t('home:details')}</span>
             </button>
             {card.seriesId && (

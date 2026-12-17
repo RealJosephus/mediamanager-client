@@ -1,7 +1,9 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
+import type { IconName } from '@mediamanager/design-tokens';
 import type { message } from '@mediamanager/i18n';
 import type {
-  SourceCardPage, SourceHomeSection, SourceHomeView, SourceLibraryView, SourceLibrarySort, SourceMediaCard, SourcePresentation, SourcePresentationRequest,
+  SourceCardKind, SourceCardPage, SourceCardShape, SourceHomeSection, SourceHomeView, SourceLibraryKind, SourceLibraryView,
+  SourceLibrarySort, SourceMediaCard, SourcePresentation, SourcePresentationRequest,
 } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { createLibraryHub, MergedCatalogEntry } from './library.ts';
@@ -12,6 +14,23 @@ import { sourceBadge, sourceNames, type SourceName } from './accounts.ts';
 
 type Hub = ReturnType<typeof createLibraryHub>;
 export const catalogPageSize = 48;
+export const libraryKindIcon: Record<SourceLibraryKind, IconName> = {
+  movies: 'film', series: 'tv', music: 'music', books: 'book-open', audiobooks: 'volume', photos: 'photo',
+  'home-videos': 'film', 'music-videos': 'music', collections: 'layers', playlists: 'list-tree', 'live-tv': 'live',
+  folders: 'folder', mixed: 'library',
+};
+
+export const cardIcon: Record<SourceCardKind, IconName> = {
+  movie: 'film', series: 'tv', episode: 'tv', season: 'tv', video: 'film', trailer: 'film', collection: 'layers',
+  playlist: 'list-tree', artist: 'user', album: 'music', track: 'music', audiobook: 'volume', book: 'book-open',
+  photo: 'photo', 'photo-album': 'photo', folder: 'folder', library: 'library', channel: 'live', program: 'live',
+  recording: 'tv', genre: 'grid', tag: 'bookmark', studio: 'building', person: 'user', author: 'user',
+};
+
+export function artwork(card: SourceMediaCard, shape: SourceCardShape) {
+  return shape === 'poster' || shape === 'square' ? card.posterUrl ?? card.thumbUrl : card.thumbUrl ?? card.backdropUrl ?? card.posterUrl;
+}
+
 export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'homeEditor'
   | 'editHome' | 'updatePresentation' | 'refreshItem' | 'setPlayed' | 'hideFromResume' | 'setFavorite' | 'saveLibraryOrders'>;
 export type ConnectionOverview = Awaited<ReturnType<Hub['connectionOverview']>>;

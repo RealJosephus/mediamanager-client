@@ -1,4 +1,4 @@
-import { cardBadge, cardKey, type CatalogCard } from '@mediamanager/app-state/home';
+import { artwork, cardBadge, cardIcon, cardKey, type CatalogCard } from '@mediamanager/app-state/home';
 import { episodeHeading } from '@mediamanager/app-state/video';
 import type { SourceName, SourceBadge } from '@mediamanager/app-state/accounts';
 import Svg, { Path } from 'react-native-svg';
@@ -99,7 +99,7 @@ export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { en
   const title = episode?.heading ?? card.title;
   const subtitle = episode?.subtitle ?? card.seriesName ?? card.year;
   const badge = actions.merged && actions.showSourceBadges ? cardBadge(entry, actions.sourceName) : undefined;
-  const url = shape === 'square' || shape === 'poster' ? card.posterUrl ?? card.thumbUrl : card.thumbUrl ?? card.backdropUrl ?? card.posterUrl;
+  const url = artwork(card, shape);
   const [broken, setBroken] = useState<string>();
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
   const preferred = actions.selection ? actions.selection === cardKey(entry) : first;
@@ -114,17 +114,17 @@ export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { en
     {({ focused }) => <>
       {tileWidth ? <View style={{ width: badge?.stacked ? 90 : 40, height: badge?.stacked ? 68 : 36, alignItems: 'center', justifyContent: 'center' }}>
         {focused && badge ? <ServerMarks badge={badge} compact height={badge.stacked ? 68 : 36} reduced={actions.reduced} /> :
-          <Icon name={card.kind === 'library' ? 'library' : 'folder'} size={24} color={tv.colors.inkSecondary} />}
+          <Icon name={cardIcon[card.kind]} size={24} color={tv.colors.inkSecondary} />}
       </View> : <View style={[styles.frame, { width: shape === 'list' ? 140 : layout.size, aspectRatio: layout.ratio }]}>
-        {url && broken !== url ? <Image source={{ uri: url }} resizeMode="cover" accessible={false} onError={() => setBroken(url)}
-          style={StyleSheet.absoluteFill} /> : <Icon name={card.kind === 'library' ? 'library' : shape === 'square' ? 'music' : 'film'} color="#a1a1a6" />}
+        {url && broken !== url ? <Image source={{ uri: url }} resizeMode={card.kind === 'studio' ? 'contain' : 'cover'} accessible={false} onError={() => setBroken(url)}
+          style={StyleSheet.absoluteFill} /> : <Icon name={cardIcon[card.kind]} color={tv.colors.inkSecondary} />}
         {focused && badge && <ServerMarks badge={badge} list={shape === 'list'} reduced={actions.reduced}
           height={(shape === 'list' ? 140 : layout.size) / layout.ratio} />}
         {!card.played && (card.kind === 'series' || card.kind === 'season') && !!card.unplayedCount &&
           <Text style={styles.unplayed}>{card.unplayedCount}</Text>}
         {progress > 0 && <View style={{ backgroundColor: '#fff', position: 'absolute', bottom: 0, start: 0, height: 2, width: `${progress}%` }} />}
       </View>}
-      <View style={tileWidth ? { flex: 1 } : undefined}>
+      <View style={tileWidth || shape === 'list' ? { flex: 1 } : undefined}>
         <Text style={[styles.title, !!tileWidth && { marginTop: 0 }]} numberOfLines={1}>{title}</Text>
         {!!subtitle && <Text style={styles.label} numberOfLines={1}>{subtitle}</Text>}
       </View>

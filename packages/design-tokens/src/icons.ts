@@ -65,6 +65,7 @@ export const icons = {
   desktop: line('M3 4h18v12H3Zm9 12v4m-5 0h10'),
   mobile: line('M6 4q0-2 2-2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2ZM11 18h2'),
   theater: line('M2 5h20v14H2ZM6 9h12v6H6Z'),
+  building: line('M3 21h18M5 21V4a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v17m0-12h4a1 1 0 0 1 1 1v11M8.5 7h3m-3 4h3m-3 4h3M10 19v2'),
   shader: line('m10 5 2.5 6.5L19 14l-6.5 2.5L10 23l-2.5-6.5L1 14l6.5-2.5ZM19 2v6m-3-3h6'),
   'vr-headset': line('M5 6h14q3 0 3 3v7q0 2-2 2h-4l-3-3h-2l-3 3H4q-2 0-2-2V9q0-3 3-3Z', 'M6 12h2m8 0h2'),
   people: line('M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21q0-6 8-6t8 6M17 4a4 4 0 0 1 0 8m2 3q3 1 3 6'),

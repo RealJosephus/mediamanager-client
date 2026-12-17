@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { catalogFilters, defaultSearchExclusions, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
+import { catalogFilters, catalogShape, defaultSearchExclusions, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
@@ -48,6 +48,7 @@ function resultShape(kind?: SourceSearchGroup | SourceCardKind): 'landscape' | '
   switch (kind) {
     case 'episodes': case 'videos': case 'photos': case 'programs':
     case 'episode': case 'video': case 'photo': case 'program': case 'trailer': case 'recording': return 'landscape';
+    case 'persons': case 'person': case 'author': case 'genre':
     case 'albums': case 'artists': case 'songs': case 'channels':
     case 'album': case 'artist': case 'track': case 'audiobook': case 'channel': return 'square';
     default: return 'poster';
@@ -191,7 +192,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const firstKind = pages.entries[0]?.card.kind;
   const mixedResults = search && !activeGroup && pages.entries.some(entry => resultShape(entry.card.kind) !== resultShape(firstKind));
   const shape = search ? resultShape(activeGroup ?? firstKind) :
-    style ?? (tab === 'episodes' || tab === 'upcoming' || tab === 'videos' || tab === 'photos' ? 'landscape' : first?.defaultViewShape ?? 'poster');
+    style ?? catalogShape(tab, first?.defaultViewShape);
   // Keep the index mounted while its own request replaces the current page.
   const [lastIndex, rememberIndex] = useState<{ tab: typeof tab; mode: 'filter' | 'jump' }>();
   const mode = (pages.single?.total ?? 0) > 30 || letter ? pages.single?.alphabet : undefined;

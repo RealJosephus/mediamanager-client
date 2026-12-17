@@ -2,14 +2,14 @@ import { backStack, useBackAction } from '@mediamanager/app-state/back-stack';
 import { RetainedPage } from './retained-page';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { cardKey, catalogPageSize, homeSectionTitle, homeSlots, mediaCategories, useSearchLibrary, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
+import { artwork, cardKey, catalogPageSize, homeSectionTitle, homeSlots, libraryKindIcon, mediaCategories, useSearchLibrary, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
 import { moved } from '@mediamanager/app-state/home-editor';
 import { usePreference } from '@mediamanager/app-state/preferences';
-import { tileColumns, breakpoints, type IconName } from '@mediamanager/design-tokens';
+import { tileColumns, breakpoints } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceHomeView, SourceLibraryKind, SourceLibrarySort, SourceLibraryTab } from '@mediamanager/plugin-sdk';
+import type { SourceHomeView, SourceLibrarySort, SourceLibraryTab } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CardButton, artwork, shapeOf, type CatalogActions } from './catalog-card';
+import { CardButton, shapeOf, type CatalogActions } from './catalog-card';
 import { selectLibraryQuery } from './library-search';
 import { CatalogRail, moveAlongRow } from './catalog-rail';
 import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from './library-catalog';
@@ -83,11 +83,6 @@ function Spotlight({ items, actions, preview }: { items: CatalogCard[]; actions:
   </section>;
 }
 
-const categoryIcon: Record<SourceLibraryKind, IconName> = {
-  movies: 'film', series: 'tv', music: 'music', books: 'book-open', audiobooks: 'volume', photos: 'photo',
-  'home-videos': 'film', 'music-videos': 'music', collections: 'layers', playlists: 'list-tree', 'live-tv': 'tv',
-  folders: 'folder', mixed: 'library',
-};
 type BrowseCategory = (route: CategoryRoute) => void;
 
 export function HomeHeading({ title, edit, onOpen, children, busy }: { title: string; edit?: () => void; onOpen?: () => void; children?: ReactNode; busy?: boolean }) {
@@ -132,11 +127,11 @@ function HomeStrip({ row, actions, home, browse, openRow, edit }: {
   const cards = categories ? [...categories.keys()].map(kind =>
     <button key={kind} className="card-link mm-tile category-tile" data-item-key={kind}
       disabled={actions.busy} aria-haspopup="dialog" onClick={() => browse({ type: 'category', kind })}>
-      <span className="tile-icon-box"><Icon name={categoryIcon[kind]} size={18} /></span>
+      <span className="tile-icon-box"><Icon name={libraryKindIcon[kind]} size={18} /></span>
       <span className="card-caption"><bdi>{t(`catalog:${kind}` as const)}</bdi></span>
       <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>
     </button>) : visible.map(entry => <CardButton key={cardKey(entry)} entry={entry}
-      actions={selected ? { ...actions, merged: false } : actions} compact={tiles} shape={shape}
+      actions={selected ? { ...actions, merged: false } : actions} compact={tiles} libraryArt={libraryArt} shape={shape}
       resume={section.kind === 'resume-video'} />);
   if (buffered || row.more.length) cards.push(<button key="more" className="load-card" onClick={() => {
     if (section.releaseCategory && actions.merged) showMore(count => count + catalogPageSize);

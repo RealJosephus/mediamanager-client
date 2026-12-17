@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { catalogFilters, catalogIdentifiers, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { catalogFilters, catalogIdentifiers, catalogShape, routeViews, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore } from '@mediamanager/app-state/search-scope';
 import { TVSearchSources } from './TVSearchSources';
@@ -33,7 +33,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   const applied = catalogFilters(filters, t);
   const [draft, edit] = useState<Filters>();
   const [style, changeShape] = useState<SourceCardShape>();
-  const shape = style ?? (tab === 'episodes' || tab === 'videos' || tab === 'photos' ? 'landscape' : first?.defaultViewShape ?? 'poster');
+  const shape = style ?? catalogShape(tab, first?.defaultViewShape);
   const [size, resize] = useState(0), [letter, jump] = useState<string>(), [error, fail] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const delay = useRef<ReturnType<typeof setTimeout>>(undefined);

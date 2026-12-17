@@ -1,4 +1,4 @@
-import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibrarySort, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
+import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceCardShape, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibrarySort, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
 import { appendCards, cardKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
@@ -15,6 +15,15 @@ export type CategoryRoute = { type: 'category'; kind: SourceLibraryKind; slotId?
 export type CatalogRoute = { type: 'search' } | CategoryRoute | LibraryRoute;
 export const defaultSearchExclusions: readonly SourceSearchGroup[] = ['seasons', 'episodes'];
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
+
+export function catalogShape(tab?: SourceLibraryTab, fallback: SourceCardShape = 'poster'): SourceCardShape {
+  switch (tab) {
+    case 'episodes': case 'upcoming': case 'videos': case 'photos': return 'landscape';
+    case 'persons': case 'authors': case 'genres': return 'square';
+    case 'studios': case 'tags': case 'folders': return 'list';
+    default: return fallback;
+  }
+}
 
 /** Describe only the editable filters. Genre, person and folder constraints belong to the route. */
 export function catalogFilters(filters: Filters, t: typeof message) {

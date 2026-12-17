@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appendCards, cardKey, homeRows, homeSlots, mediaCategories, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
+import { appendCards, artwork, cardIcon, cardKey, homeRows, homeSlots, mediaCategories, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
 import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
 import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogIdentifiers, catalogLanding, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, singleFolderDestination,
+import { catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, singleFolderDestination,
   type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
@@ -100,6 +100,19 @@ function account(id: string, ...kinds: SourceHomeKind[]): AccountHome {
 function card(id: string, versionId = '', activityAt?: string): SourceMediaCard {
   return { kind: 'episode', id, versionId, title: id, playable: true, duration: 123, position: 11, overview: '', activityAt };
 }
+
+test('catalog artwork follows the tab while missing images retain the item identity', () => {
+  const item = { ...card('art'), posterUrl: 'primary', thumbUrl: 'thumb' };
+  assert.equal(artwork(item, catalogShape('persons')), 'primary');
+  assert.equal(artwork(item, catalogShape('episodes')), 'thumb');
+  assert.equal(catalogShape('genres'), 'square');
+  assert.equal(catalogShape('studios'), 'list');
+  assert.equal(catalogShape('folders'), 'list');
+  assert.equal(catalogShape('movies', 'banner'), 'banner');
+  assert.equal(cardIcon.person, 'user');
+  assert.equal(cardIcon.folder, 'folder');
+  assert.equal(cardIcon.series, 'tv');
+});
 
 test('my media uses authorized home tiles and can narrow a category to an account or library', () => {
   const accounts = [account('one'), account('two')];
