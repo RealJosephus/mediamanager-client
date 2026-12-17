@@ -1433,6 +1433,10 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + ep1Id) {
       json(200, { Id: ep1Id, Type: 'Episode', Name: 'Launch', SeriesId: seriesId, SeriesName: 'Starlight',
         ImageTags: { Primary: 'launch-still' }, SeriesPrimaryImageTag: 'series-poster',
+        MediaSources: [{ Id: ep1Id, MediaStreams: [
+          { Type: 'Audio', Index: 1, Codec: 'opus', Language: 'jpn', IsDefault: true },
+          { Type: 'Subtitle', Index: 2, Codec: 'srt', Language: 'eng' },
+        ] }],
         ParentLogoItemId: seriesId, ParentLogoImageTag: 'show-logo', BackdropImageTags: ['missing-art'],
         ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, Overview: 'Double premiere.', RunTimeTicks: 100000000,
         UserData: { PlaybackPositionTicks: saved.get(ep1Id) } });
@@ -1667,7 +1671,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await episodeNav.locator('.detail-next').waitFor();
   assert.equal(await episodeNav.locator(':is(.detail-season-picker, .detail-episode-picker) svg').count(), 0);
   assert.deepEqual(await episodeNav.locator('button').allTextContents(), ['Season 1', 'Season 1', 'Starlight', 'E1–2', '']);
-  for (const width of [616, 375, 360]) {
+  for (const width of [616, 440, 375, 360]) {
     await page.setViewportSize({ width, height: width === 616 ? 641 : width === 375 ? 667 : 780 });
     assert.ok(await page.locator('.detail-summary').evaluate(summary => {
       const play = summary.querySelector('.detail-start').getBoundingClientRect();
@@ -1677,8 +1681,17 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
         play.top >= controls.bottom && play.bottom <= synopsis.top;
     }), 'Phone playback is centered at its content width after the episode actions at ' + width);
   }
-  const compactPicker = episodeNav.getByRole('button', { name: 'Episodes', exact: true });
-  await compactPicker.tap();
+  assert.ok(await page.locator('.detail-tracks').evaluate(tracks => {
+    const audio = tracks.querySelector('.choice-static');
+    const subtitles = tracks.querySelector('.choice-trigger');
+    if (!audio || !subtitles || audio.closest('button') || audio.tabIndex >= 0) return false;
+    const value = getComputedStyle(audio), picker = getComputedStyle(subtitles);
+    return value.backgroundColor !== 'rgba(0, 0, 0, 0)' && value.backgroundColor === picker.backgroundColor &&
+      value.color === picker.color && value.borderRadius === picker.borderRadius && audio.offsetHeight === subtitles.offsetHeight;
+  }), 'Single audio track shares the subtitle surface without a false selection affordance');
+  await page.setViewportSize({ width: 616, height: 641 });
+  const episodePicker = episodeNav.locator('.detail-episode-picker');
+  await episodePicker.tap();
   const episodeMenu = page.locator('.season-episode-popover');
   const checkedEpisode = episodeMenu.locator('button[aria-current=true]');
   assert.match(await checkedEpisode.innerText(), /Launch/);
@@ -1688,10 +1701,11 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   assert.match(await checkedEpisode.innerText(), /Launch/);
   await page.keyboard.press('Escape');
   await episodeMenu.waitFor({ state: 'detached' });
-  assert.ok(await compactPicker.evaluate(node => node === document.activeElement));
-  for (const width of [320, 360, 519, 520, 640, initialViewport.width]) {
+  assert.ok(await episodePicker.evaluate(node => node === document.activeElement));
+  for (const width of [320, 360, 440, 519, 520, 640, initialViewport.width]) {
     await page.setViewportSize({ width, height: 780 });
     await episodeNav.locator(width < 520 ? '.detail-next svg:not(.directional)' : '.detail-next svg.directional').waitFor();
+    assert.equal(await episodePicker.count(), width < 520 ? 0 : 1, 'Episode picker visibility at ' + width);
     assert.ok(await episodeNav.evaluate(bar => {
       const buttons = Array.from(bar.querySelectorAll('button'));
       const rects = buttons.map(button => button.getBoundingClientRect());

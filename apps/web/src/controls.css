@@ -65,7 +65,7 @@ dialog[open]::backdrop { opacity: var(--sheet-dim, 1); }
 /* Text actions and pickers share one silhouette. The transparent target
    extends vertically, so add its inset to the outer vertical radius only.
    The two radii at the painted edge are then equal at every input density. */
-:where(.primary, .secondary, .choice-trigger, .choice-panel footer button,
+:where(.primary, .secondary, .choice-trigger, .choice-static, .choice-panel footer button,
   .scope-chips > button, .detail-term, .delay-stepper input) {
   --face-edge: var(--control-edge);
   min-height: var(--control-height);
@@ -359,7 +359,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   overflow-wrap: anywhere;
 }
 .choice-menu > span:not(.sr-only) { flex-shrink: 0; max-width: 50%; }
-.choice-menu .choice-trigger {
+.choice-menu .choice-trigger, .choice-static {
   display: inline-flex;
   align-items: center;
   gap: var(--menu-icon-gap);

@@ -318,7 +318,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .technical-badges span { font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--mm-ink);
   border: 1px solid var(--mm-outline-subtle); line-height: 1.35; border-radius: 4px; padding: 2px 7px; }
 .detail-controls { margin-block-end: var(--mm-space-md); }
-.detail-controls:not(:has(button, .edition-label, .choice-menu, .detail-playing)) { display: none; }
+.detail-controls:not(:has(button, .edition-label, .choice-static, .choice-menu, .detail-playing)) { display: none; }
 .detail-icons {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: inherit; gap: inherit; max-width: 100%;
 }
@@ -712,7 +712,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .detail-sheet .library-detail-actions .detail-split-pill > .detail-next { width: var(--tap-target); padding-inline: 0; }
   .detail-sheet .library-detail-actions .detail-split-pill > :is(.detail-season-picker, .detail-episode-picker) { padding-inline: 8px; }
   .detail-sheet .library-detail-actions[data-episode] { gap: 6px; }
-  .detail-episode-split { margin-inline-start: auto; max-width: 54%; }
+  .detail-episode-split, .detail-next[data-compact-next] { margin-inline-start: auto; max-width: 54%; }
   .detail-sheet .library-detail-actions button.detail-next[data-compact-next] { width: var(--tap-target); min-width: 40px; padding: 0; justify-content: center; }
   .detail-poster-frame { display: none; }
   .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) {
@@ -803,8 +803,9 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .detail-options:empty { display: none; }
 .detail-options > .library-version { flex: 0 1 auto; }
 .detail-options .choice-menu { max-width: 100%; min-width: 0; }
-.detail-options .choice-trigger {
-  width: 100%; min-width: 0;
+.detail-options .choice-trigger { width: 100%; }
+.detail-options :is(.choice-trigger, .choice-static) {
+  min-width: 0;
   box-shadow: inset 0 0 0 1px var(--mm-hairline);
 }
 @media (min-width: 640px) {
@@ -813,10 +814,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
 .detail-options .library-version .choice-menu { width: 100%; }
 .detail-tracks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); min-width: 0; max-width: 100%; }
 .detail-body > .detail-controls .detail-tracks .choice-menu { flex: 1 1 auto; }
-.detail-tracks .edition-label { display: flex; align-items: center; gap: 8px; padding-inline: var(--mm-space-xs); min-width: 0; }
-.detail-options:has(> .detail-tracks:only-child > .edition-label:only-child) { margin-block-start: var(--mm-space-xs); }
-.detail-tracks .edition-label:only-child { min-height: 24px; padding-inline: 0; font-size: 13px; }
-.detail-tracks .edition-label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.detail-tracks .choice-static { max-width: 100%; }
+.detail-tracks .choice-static span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .detail-tracks svg { flex: none; }
 .detail-tracks .choice-option-main {
   flex: 1; flex-flow: row wrap; gap: 2px var(--mm-space-md); align-items: baseline; justify-content: space-between;
@@ -828,8 +827,8 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body {
   .detail-body > .detail-controls .detail-tracks { flex: 1 1 100%; }
   .detail-body > .detail-controls .detail-tracks > * { flex: 1 1 0; }
   .detail-body > .detail-controls .detail-tracks .choice-menu { flex-basis: 0; }
-  .detail-tracks .choice-trigger { padding-inline: var(--mm-space-sm); }
-  .detail-body > .detail-controls .detail-options .detail-tracks:has(.edition-label) { flex: 1 1 200px; }
-  .detail-tracks .edition-label { flex: 0 1 auto; }
-  .detail-tracks .edition-label:not(:only-child) { max-width: 46%; }
+  .detail-tracks :is(.choice-trigger, .choice-static) { padding-inline: var(--mm-space-sm); }
+  .detail-body > .detail-controls .detail-options .detail-tracks:has(.choice-static) { flex: 1 1 200px; }
+  .detail-tracks .choice-static { flex: 0 1 auto; }
+  .detail-tracks .choice-static:not(:only-child) { max-width: 46%; }
 }

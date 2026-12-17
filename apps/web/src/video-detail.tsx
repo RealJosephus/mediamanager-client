@@ -476,7 +476,7 @@ export function TrackPicker({ movie, value, change, disabled }: {
   const subtitles = edition?.tracks?.filter(track => track.kind === 'subtitle') ?? [];
   if (!audio.length && !subtitles.length) return null;
   return <div className="detail-tracks">
-    {audio.length === 1 ? <span className="edition-label" title={displayTrack(audio[0]!)}>
+    {audio.length === 1 ? <span className="choice-static" title={displayTrack(audio[0]!)}>
       <Icon name="volume" size={16} /><span><span className="sr-only">{t('player:audioTrack')} </span>
         {describeTrack(audio[0]!).label}</span>
     </span> : audio.length > 1 &&
@@ -672,16 +672,13 @@ export function NextEpisodeButton({ compact, title, busy, onNext }: {
   </button>;
 }
 
-export function EpisodeSplitNextNav({ label, current, compact, canAdvance, nextTitle, initialContext, load, busy, onNext, selectEpisode }: {
+export function EpisodeSplitNextNav({ label, current, initialContext, load, busy, selectEpisode, children }: {
   label: string;
   current: LibraryMovie;
-  compact: boolean;
-  canAdvance: boolean;
-  nextTitle: string;
+  children: ReactNode;
   initialContext?: EpisodeContext;
   load?: () => Promise<EpisodeContext | undefined>;
   busy: boolean;
-  onNext(): void;
   selectEpisode(choice: EpisodeContext & { next: LibraryEpisode }): void;
 }) {
   const t = useMessages();
@@ -692,10 +689,8 @@ export function EpisodeSplitNextNav({ label, current, compact, canAdvance, nextT
 
   useCenteredCurrentFocus(open && !!resolved?.episodes.length, listRef, `${current.id}:${resolved?.episodes.length ?? 0}`);
 
-  if (compact && !load && !canAdvance) return null;
-  const pickerLabel = compact ? t('player:selectEpisode') : label;
   return <div className="detail-split-pill detail-episode-split">
-    {(!compact || load) && <button ref={trigger} type="button" className="secondary detail-episode-picker"
+    <button ref={trigger} type="button" className="secondary detail-episode-picker"
       disabled={busy || !load} aria-haspopup="dialog" aria-expanded={open} title={t('player:selectEpisode') + ' · ' + label}
       onClick={() => setOpen(prev => !prev)}
       onKeyDown={event => {
@@ -704,10 +699,10 @@ export function EpisodeSplitNextNav({ label, current, compact, canAdvance, nextT
           setOpen(true);
         }
       }}>
-      <span>{pickerLabel}</span>
-    </button>}
-    {canAdvance && <NextEpisodeButton compact={compact} title={nextTitle} busy={busy} onNext={onNext} />}
-    {open && <AnchoredPopover trigger={trigger} align={compact ? 'end' : 'start'} width={352} maxHeight={400} sheetOnCompact={false}
+      <span>{label}</span>
+    </button>
+    {children}
+    {open && <AnchoredPopover trigger={trigger} align="start" width={352} maxHeight={400} sheetOnCompact={false}
       title={t('player:selectEpisode')} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
       <div ref={listRef} className="season-episode-list">
         {resolved ? (resolved.episodes.length ? resolved.episodes.map(entry => {

@@ -1108,6 +1108,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     detect={url => source.current!.call('detectSource', url)} connect={connectSource} />;
 
   const compactEpisodeNav = useCompactEpisodeNav();
+  const nextButton = canAdvance && !(playing && group) && <NextEpisodeButton compact={compactEpisodeNav}
+    title={nextEpisodeTitle} busy={busy} onNext={() => advance(undefined, playing)} />;
   const seasons = useMemo(() => series ? detailSeasons(series, episodes) : [], [series, episodes]);
   if (!keepLibrary) return null;
   if (!restored || !error && (!theme.loaded || !localePrefs.uiLocale.loaded)) {
@@ -1573,19 +1575,14 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           }}><Icon name="back" /><span>{movieParent}</span></button>}
           {seriesName && <button type="button" className="secondary detail-series" disabled={busy}
             onClick={() => openEpisodeParent(movie, 'series')}><HoverTitle>{seriesName}</HoverTitle></button>}
-          {hasParent ? <EpisodeSplitNextNav
+          {hasParent && !compactEpisodeNav ? <EpisodeSplitNextNav
             label={episodeContext || t('library:episodes')}
             current={movie}
-            compact={compactEpisodeNav}
-            canAdvance={canAdvance && !(playing && group)}
-            nextTitle={nextEpisodeTitle}
             initialContext={series && episodes ? { detail: series, seasonId: flatSeries(series) ? undefined : seasonId, episodes } : undefined}
             load={loadEpisodes}
             busy={busy}
-            onNext={() => advance(undefined, playing)}
             selectEpisode={selection => advance(selection, playing)}
-          /> : canAdvance && !(playing && group) && <NextEpisodeButton compact={compactEpisodeNav}
-            title={nextEpisodeTitle} busy={busy} onNext={() => advance(undefined, playing)} />}
+          >{nextButton}</EpisodeSplitNextNav> : nextButton}
         </div>
         <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display} versionRecovery={versionMenu(true)}
           seriesLogo={movie.type === 'episode' ? series?.logoUrl : undefined}
