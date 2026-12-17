@@ -10,6 +10,7 @@
   "layout": "Diseño de página",
   "single": "Una página",
   "paired": "Dos páginas",
+  "pairedHint": "Dos páginas requieren una vista horizontal amplia",
   "direction": "Dirección de lectura",
   "publication": "Según la publicación",
   "rtl": "De derecha a izquierda",

@@ -10,6 +10,7 @@
   "layout": "Seitenlayout",
   "single": "Einzelseite",
   "paired": "Doppelseite",
+  "pairedHint": "Doppelseiten brauchen ein breites Querformat",
   "direction": "Leserichtung",
   "publication": "Wie im Buch vorgegeben",
   "rtl": "Von rechts nach links",

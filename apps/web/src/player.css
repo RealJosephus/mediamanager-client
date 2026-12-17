@@ -558,6 +558,8 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .reader-settings .anchored-popover-body { gap: var(--mm-space-sm); padding-block-start: 0; }
 .reader-settings fieldset { border: 0; padding: 0; margin: 0; min-width: 0; font-size: 13px; }
 .reader-settings legend { padding: 0; margin-block-end: 2px; color: var(--mm-ink-secondary); font-weight: 600; line-height: 1.25; }
+.reader-settings legend:has(small) { display: flex; width: 100%; justify-content: space-between; gap: var(--mm-space-sm); }
+.reader-settings legend small { font-size: 12px; font-weight: 400; text-align: end; text-wrap: balance; }
 .reader-settings .anchored-popover-body > label { display: flex; align-items: center; gap: var(--panel-gap); white-space: nowrap; font-size: 14px; font-variant-numeric: tabular-nums; }
 .reader-settings fieldset i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid color-mix(in srgb, currentColor 32%, transparent); flex: none; }
 .reader-settings input[type=range] { min-width: 0; flex: 1; height: var(--control-height); }

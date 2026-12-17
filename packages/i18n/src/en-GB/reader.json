@@ -10,6 +10,7 @@
   "layout": "Page layout",
   "single": "Single page",
   "paired": "Two pages",
+  "pairedHint": "Two pages need a wide landscape view",
   "direction": "Reading direction",
   "publication": "Publication direction",
   "rtl": "Right to left",

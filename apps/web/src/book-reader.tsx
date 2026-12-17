@@ -426,7 +426,9 @@ export default function BookReader({ book, source, release, back }: {
           }))} />
       </fieldset>}
       {(reader.mode === 'epub' || (total ?? 0) > 1) && <fieldset>
-        <legend>{t('reader:layout')}</legend>
+        <legend>{t('reader:layout')}
+          <small role="status">{pageMode.value === 'paired' && !paired && t('reader:pairedHint')}</small>
+        </legend>
         <SegmentedControl<ReadingLayout> value={pageMode.value} onChange={pageMode.update}
           choices={[{ value: 'auto', label: t('common:automatic') }, { value: 'single', label: t('reader:single') },
             { value: 'paired', label: t('reader:paired') }]} />

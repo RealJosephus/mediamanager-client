@@ -10,6 +10,7 @@
   "layout": "Mise en page",
   "single": "Une page",
   "paired": "Deux pages",
+  "pairedHint": "Deux pages nécessitent une vue paysage assez large",
   "direction": "Sens de lecture",
   "publication": "Sens de la publication",
   "rtl": "De droite à gauche",

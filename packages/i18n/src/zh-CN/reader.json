@@ -10,6 +10,7 @@
   "layout": "页面布局",
   "single": "单页",
   "paired": "双页",
+  "pairedHint": "窗口横向且足够宽时显示双页",
   "direction": "阅读方向",
   "publication": "按出版物设置",
   "rtl": "从右到左",

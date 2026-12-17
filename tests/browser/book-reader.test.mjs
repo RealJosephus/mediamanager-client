@@ -277,6 +277,14 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await page.setViewportSize({ width: 980, height: 720 });
   await layout('Two pages');
   await checkPair();
+  await volume.getByRole('button', { name: 'Reading settings' }).click();
+  await page.setViewportSize({ width: 354, height: 780 });
+  await sheet.getByText('Two pages need a wide landscape view').waitFor();
+  assert.ok(await sheet.getByRole('radio', { name: 'Two pages' }).isChecked());
+  await page.setViewportSize({ width: 980, height: 720 });
+  await sheet.getByText('Two pages need a wide landscape view').waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await checkPair();
   await appearance('Dark');
   assert.equal(await volume.getAttribute('data-paper'), 'dark');
   assert.equal(await content.locator('.reader-text-layer').count(), 2);
