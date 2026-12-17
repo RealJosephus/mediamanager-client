@@ -173,7 +173,7 @@ for (const scenario of ['quest', 'renewal', 'phone']) test(scenario === 'phone'
     await sheet.locator('.detail-back').waitFor();
     await back();
     await sheet.waitFor({ state: 'detached' });
-    await page.getByRole('button', { name: 'Gallery', exact: true }).click();
+    await libraryCard(page, 'Gallery').click();
     await play.click();
     const stage = sheet.locator('.stage[data-native-inline]');
     await stage.locator('.playback-opening [role=status]').waitFor();
