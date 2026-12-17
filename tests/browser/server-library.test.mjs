@@ -2460,6 +2460,7 @@ async function playFromLibrary(t, engine, format) {
 test('narrow episode cards preserve titles, actions and mixed search filters across sizes', async t => {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
+  const film = { Id: '7'.repeat(32), Type: 'Movie', Name: 'Harbor', RunTimeTicks: 900000000 };
   const mutations = [], searches = [];
   let favorite = false, played = false;
   const api = await listen(t, createServer((req, res) => {
@@ -2480,6 +2481,9 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
       else played = true;
       return res.writeHead(204).end();
     }
+    if (path === '/Users/' + user + '/Items/' + film.Id) return json(film);
+    if (path === '/Items/' + film.Id + '/PlaybackInfo') return json({ MediaSources: [] });
+    if (url.searchParams.get('SearchTerm') === film.Name) return json({ Items: [film], TotalRecordCount: 1 });
     if (url.searchParams.has('SearchTerm')) {
       const include = url.searchParams.get('IncludeItemTypes');
       searches.push([include, url.searchParams.get('ExcludeItemTypes')]);
@@ -2743,6 +2747,19 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await results.locator('.card-link:focus').filter({ hasText: 'Northbound' }).waitFor();
   await page.locator('.catalog-search .search-clear').click();
   assert.ok(await query.evaluate(node => node.matches(':focus') && !node.value));
+
+  // Closing playback refreshes the source and can replace the original search result.
+  await query.fill(film.Name);
+  await query.press('Enter');
+  const result = results.locator('.card-link').filter({ hasText: film.Name });
+  await result.press('Enter');
+  await button('Start playback').click();
+  await page.locator('.mm-player-error-card .primary').waitFor();
+  await videoBack(page).click();
+  await page.locator('.detail-start .start:enabled').waitFor();
+  await page.keyboard.press('Escape');
+  await results.locator('.card-link:focus').filter({ hasText: film.Name }).waitFor();
+  assert.equal(await query.inputValue(), film.Name);
 });
 
 test('a folder breadcrumb returns to the selected ancestor and removes deeper pages from Back', { timeout: 60000 }, async t => {

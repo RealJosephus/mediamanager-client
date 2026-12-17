@@ -395,7 +395,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       </nav>}
     </>}
     {pages.previous.length > 0 && <button className="secondary" onClick={() => { rememberAnchor(); pages.loadPrevious(); }}>{t('home:previous')}</button>}
-    {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" onKeyDown={moveInGrid} aria-busy={loading} ref={items} style={{
+    {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" onKeyDown={moveInGrid} aria-busy={loading || refreshing} ref={items} style={{
       '--columns': columns, '--user-cards-size-adjust': size,
     } as CSSProperties}>
       {/* content-visibility remembers even offscreen heights across layout changes. */}

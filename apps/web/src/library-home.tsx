@@ -556,14 +556,15 @@ export function LibraryHomeScreen(props: Props) {
       <button className="secondary" disabled={props.busy} onClick={() => props.reconnect(slot)}>{t('home:reconnect')}</button>
     </div>)}
     <div className="home-body" hidden={!active}>
-      <RetainedPage active={foreground && (!path.length || sheet)}>
+      <RetainedPage active={foreground && (!path.length || sheet)} covered={props.detailOpen && !browsing}>
         <HomeContent key={home.key} home={home} actions={actions} hero={hero.value === 'true'} edit={() => edit({})}
           open={libraryButton} manage={props.manage} browse={browse} resolveRowAction={resolveRowAction} />
       </RetainedPage>
       {sheet ? <CatalogSheet pages={pages} depth={path.length} visible={browsing} covered={!!props.detailOpen}
         home={home} actions={actions} back={pop} change={route => setPath([route])}
         visitFolder={next => setPath(previous => folderPath(previous, next))} />
-        : pages.map((route, i) => <RetainedPage key={JSON.stringify([i, route])} active={foreground && i === path.length - 1}>
+        : pages.map((route, i) => <RetainedPage key={JSON.stringify([i, route])} active={foreground && i === path.length - 1}
+          covered={props.detailOpen}>
         <CatalogScreen route={route} home={searchIndex >= 0 && i >= searchIndex ? catalog : home}
           actions={actions} pinned={docked} foreground={foreground && !props.detailOpen && i === path.length - 1} back={pop}
           visitFolder={next => {

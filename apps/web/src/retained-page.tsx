@@ -13,13 +13,17 @@ const cards = (parent: Element) => [...parent.querySelectorAll<HTMLElement>('[da
 const available = (node: HTMLElement) => !node.matches(':disabled') && node.getClientRects().length > 0;
 
 /** Keep the mounted route and its filters. Use stable keys when a refresh replaces the original DOM node. */
-export function RetainedPage({ active, children, className }: { active: boolean; children: ReactNode; className?: string }) {
+export function RetainedPage({ active, covered, children, className }: {
+  active: boolean; covered?: boolean; children: ReactNode; className?: string;
+}) {
   const ref = useRef<HTMLDivElement>(null), position = useRef(0), target = useRef<Point>(undefined);
   const seen = useRef(false);
+  // A detail overlay leaves the page visible. Freeze its anchor while playback refreshes the cards.
+  const foreground = active && !covered;
 
   useLayoutEffect(() => {
     const root = ref.current;
-    if (!active || !root) return;
+    if (!foreground || !root) return;
     let observer: MutationObserver | undefined;
     function remember(event: Event) {
       const node = event.target instanceof Element && event.target.closest<HTMLElement>('button, input, [tabindex], a');
@@ -96,6 +100,6 @@ export function RetainedPage({ active, children, className }: { active: boolean;
       root.removeEventListener('click', remember, true);
       window.removeEventListener('scroll', scroll);
     };
-  }, [active]);
+  }, [foreground]);
   return <div ref={ref} className={className} hidden={!active} inert={!active}>{children}</div>;
 }
