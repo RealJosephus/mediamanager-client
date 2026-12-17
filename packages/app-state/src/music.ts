@@ -134,10 +134,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
   return {
     shelves: musicShelves.filter(shelf => shelf !== 'audiobooks' || slot.capabilities.includes('audiobooks')),
     slot, route, entries, draft, failed, loading, nested: trail.length > 1, queueView, discHeading,
-    setDraft(value: string) {
-      setDraft(value);
-      if (!value && route.search) navigate([...trail.slice(0, -1), { ...route, search: '' }]);
-    },
+    setDraft,
     count: queue.entries.length, current, isCurrent, visibleTracks, discs, discNumber,
     controls, sleep: queue.sleep, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId, storageError: queue.storageError,
     retryStorage() { if (queue.ready) controls.flush(); else void controls.restore(); },
@@ -160,7 +157,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
       } else navigate([{ shelf, search: '' }]);
     },
     back() { if (trail.length > 1) navigate(trail.slice(0, -1)); },
-    search() { navigate([...trail.slice(0, -1), { ...route, search: draft.trim() }]); },
+    search(text: string) { navigate([...trail.slice(0, -1), { ...route, search: text.trim() }]); },
     open(item: MusicItem, sources?: readonly CardSource[]) {
       if (item.kind === 'artist') navigate([...trail, { shelf: 'albums', search: '', artist: item, sources }]);
       else if (item.kind === 'album') navigate([...trail, { shelf: 'tracks', search: '', album: item, sources }]);

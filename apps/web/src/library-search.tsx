@@ -13,6 +13,7 @@ type FirstResult = (input: HTMLInputElement) => HTMLElement | null | undefined;
 
 /** Skip row headings, sorting and pagination controls when entering a result set. */
 const firstBrowseCard: FirstResult = input => input.form?.parentElement?.querySelector<HTMLButtonElement>('.card-link:enabled');
+const firstListButton = (list: RefObject<HTMLElement | null>) => list.current?.querySelector<HTMLButtonElement>('button:enabled');
 
 /** Only move focus after an explicit submit, while the user is still in that same query. */
 export function useSearchResultFocus(field: RefObject<HTMLInputElement | null>, list: RefObject<HTMLElement | null> | FirstResult, loading: boolean) {
@@ -21,7 +22,7 @@ export function useSearchResultFocus(field: RefObject<HTMLInputElement | null>, 
     const request = submitted.current;
     submitted.current = undefined;
     if (request && request.input === field.current && request.input === document.activeElement && request.input.value === request.value) {
-      const first = typeof list === 'function' ? list(request.input) : list.current?.querySelector<HTMLButtonElement>('button:enabled');
+      const first = typeof list === 'function' ? list(request.input) : firstListButton(list);
       first?.focus();
     }
   }
@@ -33,21 +34,25 @@ export function useSearchResultFocus(field: RefObject<HTMLInputElement | null>, 
   };
 }
 
-export function BrowseSearch({ label, draft, change, query, search, busy = false, loading = busy, failed }: {
+export function BrowseSearch({ label, draft, change, query, search, busy = false, loading = busy, failed, field, results, shortcut }: {
   label?: string; draft: string; change(value: string): void; query: string; search(text: string): void;
   busy?: boolean; loading?: boolean; failed?: boolean;
+  field?: RefObject<HTMLInputElement | null>; results?: RefObject<HTMLElement | null>; shortcut?: boolean;
 }) {
-  const field = useRef<HTMLInputElement>(null);
-  const focusResult = useSearchResultFocus(field, input =>
-    !failed && query === input.value.trim() ? firstBrowseCard(input) : null, loading);
+  const local = useRef<HTMLInputElement>(null);
+  const input = field ?? local;
+  const focusResult = useSearchResultFocus(input, node => {
+    if (failed || query !== node.value.trim()) return null;
+    return results ? firstListButton(results) : firstBrowseCard(node);
+  }, loading);
   return <form className="library-search" role="search" onSubmit={event => {
     event.preventDefault();
     const text = draft.trim();
     const current = text === query && !failed;
-    if (text) focusResult(current);
+    if (text || results) focusResult(current);
     if (!current) search(text);
   }}>
-    <LibrarySearchFields ref={field} label={label} submitDisabled={busy} value={draft} onChange={change}
+    <LibrarySearchFields ref={input} shortcut={shortcut} label={label} submitDisabled={busy} value={draft} onChange={change}
       resetResults={() => { if (query) search(''); }} />
   </form>;
 }

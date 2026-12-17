@@ -135,6 +135,7 @@ for (const engine of [chromium, webkit]) {
     await page.keyboard.press('Enter');
     await submitted;
     await page.getByRole('button', { name: 'Missing', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Sunrise', exact: true }).and(page.locator(':focus')).waitFor();
     const failed = page.waitForResponse(response => response.status() === 503 && response.url().includes('StartIndex=3'));
     await page.getByRole('button', { name: 'Sunrise', exact: true }).click();
     await sunlight.waitFor();

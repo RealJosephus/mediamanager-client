@@ -9,7 +9,7 @@ import { MediaImage } from './media-image';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
-import { LibrarySearchFields, useSearchResultFocus } from './library-search';
+import { BrowseSearch } from './library-search';
 import { EmptyState } from './empty-state';
 
 export function LibraryPhotos({ source, slots, currentSlot, close }: {
@@ -32,7 +32,6 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
   const grid = useRef<HTMLUListElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const returning = useRef<string | undefined>(undefined);
-  const submit = useSearchResultFocus(field, grid, gallery.loading);
   useLayoutEffect(() => {
     const id = returning.current;
     returning.current = undefined;
@@ -55,11 +54,9 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
       {slots.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:activeSource')} value={slot.slotId}
         choices={accountChoices(slots)} onChange={choose} />}
     </LibraryHeading>
-    <form className="library-search" role="search" onSubmit={event => {
-      event.preventDefault(); submit(draft.trim() === gallery.search); gallery.setSearch(draft.trim());
-    }}>
-      <LibrarySearchFields shortcut ref={field} label={t('player:searchPhotos')} value={draft} onChange={setDraft} resetResults={() => gallery.setSearch('')} />
-    </form>
+    <BrowseSearch shortcut field={field} results={grid} label={t('player:searchPhotos')} draft={draft} change={setDraft}
+      query={gallery.search} loading={gallery.loading} failed={gallery.failed}
+      search={text => gallery.failed && text === gallery.search ? gallery.retry() : gallery.setSearch(text)} />
     {gallery.loading && <p role="status">{t('library:loading')}</p>}
     {gallery.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={gallery.retry}>{t('common:retry')}</button></p>}
     {!!gallery.page.entries.length && <ul ref={grid} className="library-photo-grid">

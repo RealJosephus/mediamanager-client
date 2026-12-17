@@ -114,6 +114,7 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
 
 function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>; slots: readonly ConnectionSlot[] }) {
   const t = useMessages(), { route } = library;
+  const search = () => library.search(library.draft);
   return <>
     {slots.length > 1 && <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) => <Action key={value}
       label={label} checked={library.slot.slotId === value}
@@ -122,8 +123,11 @@ function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useL
       label={shelf => t(musicShelfLabel[shelf]) + (shelf === 'queue' && library.count ? ' (' + library.count + ')' : '')} />
     {!route.album && !library.queueView && <View className="flex-row items-center gap-3">
       <TextInput className="flex-1 bg-stage text-ink rounded-lg px-4 py-2 text-xl" accessibilityLabel={t('library:search')}
-        value={library.draft} onChangeText={library.setDraft} onSubmitEditing={library.search} />
-      <Action label={t('library:search')} press={library.search} />
+        value={library.draft} onChangeText={value => {
+          library.setDraft(value);
+          if (!value && route.search) library.search('');
+        }} onSubmitEditing={search} />
+      <Action label={t('library:search')} press={search} />
     </View>}
     {library.discs.length > 1 && <View className="flex-row flex-wrap gap-2">
       <Action label={t('library:allDiscs')} checked={library.discNumber === undefined} press={() => library.chooseDisc()} />

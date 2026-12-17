@@ -16,7 +16,7 @@ import { LibraryMusicPlayer } from './library-music-player';
 import { ListItemTools, scrollMediaList, useListReorder } from './list-reorder';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, MoreActions } from './selection-controls';
-import { LibrarySearchFields, useSearchResultFocus } from './library-search';
+import { BrowseSearch } from './library-search';
 import { EmptyState } from './empty-state';
 import './library-music.css';
 
@@ -135,17 +135,10 @@ function MusicCatalog({ library, lists, field, queueTab, remember }: {
   const t = useMessages(), { route } = library;
   const list = useRef<HTMLOListElement>(null);
   const reorder = useListReorder(false, scrollMediaList);
-  const submit = useSearchResultFocus(field, list, library.loading);
   const play = t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc');
   return <>
-    {!route.album && !library.queueView && <form className="library-search" role="search" onSubmit={event => {
-      event.preventDefault();
-      const loaded = library.draft.trim() === route.search && !library.failed;
-      submit(loaded);
-      if (!loaded) library.search();
-    }}>
-      <LibrarySearchFields shortcut ref={field} value={library.draft} onChange={library.setDraft} />
-    </form>}
+    {!route.album && !library.queueView && <BrowseSearch shortcut field={field} results={list} draft={library.draft}
+      change={library.setDraft} query={route.search} loading={library.loading} failed={library.failed} search={library.search} />}
     {library.visibleTracks.length > 0 && <div className="library-detail-actions">
       {library.discs.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:musicDiscs')} value={String(library.discNumber ?? 'all')}
         choices={[{ value: 'all', label: t('library:allDiscs') }, ...library.discs.map(number => ({ value: String(number), label: t('library:musicDisc', { number }) }))]}
@@ -161,7 +154,7 @@ function MusicCatalog({ library, lists, field, queueTab, remember }: {
     {!library.loading && !library.failed && !library.entries.length &&
       <EmptyState icon={route.search ? 'search' : 'music'} title={t(library.queueView ? 'library:musicQueueEmpty' : 'library:musicEmpty')}>
         {route.search && <button className="secondary" onClick={() => {
-          library.setDraft(''); field.current?.focus();
+          library.setDraft(''); library.search(''); field.current?.focus();
         }}>{t('catalog:reset')}</button>}
       </EmptyState>}
     <ol className={library.queueView ? 'music-list list-rows' : 'music-list'} ref={list}>{library.entries.map((item, index) => {

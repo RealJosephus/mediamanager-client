@@ -24,6 +24,13 @@
   .music-navigation .library-page-title > bdi, .music-navigation .music-cover-frame { display: none; }
   .music-library { scroll-padding-block-start: var(--mm-bar-top, 48px); }
   .music-stage .music-list { margin-block: var(--mm-space-xs); }
+  @container music-library (min-width: 440px) {
+    .music-stage:not([data-lyrics]) .music-navigation {
+      display: flex; align-items: center; gap: var(--mm-space-md); position: sticky; inset-block-start: 0; z-index: 3;
+    }
+    .music-navigation .library-page-head { min-width: 0; flex: 1 0 auto; max-width: 42%; position: static; }
+    .music-navigation .catalog-tabs { min-width: 0; margin-inline-start: auto; }
+  }
 }
 @container music-library (width < 380px) {
   .music-item { gap: var(--mm-space-sm); padding-inline: var(--mm-space-sm); }
@@ -49,6 +56,7 @@
 .music-cover { flex: none; width: 100%; height: 100%; object-fit: cover; display: block; }
 .music-cover.artist { border-radius: 50%; }
 .music-list { list-style: none; padding: 0; margin-block: var(--panel-padding); }
+.music-list:empty { display: none; }
 .music-list [data-dragging] .music-row { background: var(--mm-surface-3); }
 @container list-rows (width < 340px) {
   .music-row .music-cover-frame { display: none; }
