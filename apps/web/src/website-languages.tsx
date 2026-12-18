@@ -1,6 +1,7 @@
 import type { WebsiteLanguages, WorkspaceAction } from '@mediamanager/plugin-sdk';
+import { navigationLabels, useBackAction } from '@mediamanager/app-state/back-stack';
 import { message as t, resolvedUiLocale } from '@mediamanager/i18n';
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './icon';
 import { SettingSwitch } from './selection-controls';
 import { ListItemTools, useListReorder } from './list-reorder';
@@ -42,8 +43,26 @@ export function WebsiteLanguageSettings({ languages, submit, run }: {
   const { tags, followInterface } = languages;
   const [query, search] = useState<string>();
   const [saving, busy] = useState(false);
-  const add = useRef<HTMLButtonElement>(null);
+  const add = useRef<HTMLButtonElement>(null), results = useRef<HTMLUListElement>(null);
   const reorder = useListReorder(saving);
+  const choosing = query !== undefined;
+  useBackAction('drawer', choosing ? cancel : undefined);
+  useLayoutEffect(() => {
+    const chooser = results.current?.parentElement;
+    if (!chooser) return;
+    // Keep the search and its results together when the keyboard reduces the viewport.
+    const page = chooser.closest('.browser-setting-page');
+    const reveal = () => {
+      if (chooser.querySelector('input:focus')) chooser.scrollIntoView({
+        block: page && page.clientHeight < chooser.offsetHeight ? 'start' : 'nearest',
+      });
+    };
+    const resize = new ResizeObserver(reveal);
+    resize.observe(chooser);
+    if (page) resize.observe(page);
+    return () => resize.disconnect();
+  }, [choosing]);
+  useLayoutEffect(() => { if (results.current) results.current.scrollTop = 0; }, [query]);
   const term = query?.trim().toLowerCase().replaceAll('_', '-') ?? '';
   const matches = items.filter(item => !tags.includes(item.tag) && item.search.includes(term)).map(item => item.tag);
   if (/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/.test(term) && term.length <= 63) {
@@ -59,8 +78,8 @@ export function WebsiteLanguageSettings({ languages, submit, run }: {
   }
 
   function cancel() {
+    reorder.rememberFocus(undefined, () => add.current);
     search(undefined);
-    requestAnimationFrame(() => add.current?.focus());
   }
   async function save(next: readonly string[]) {
     if (saving) return;
@@ -102,24 +121,22 @@ export function WebsiteLanguageSettings({ languages, submit, run }: {
       <button className="language-add secondary" ref={add} type="button" disabled={saving} onClick={() => search('')}>
         <Icon name="plus" size={17} />{t('workspace:addLanguage')}
       </button> :
-      <div className="language-chooser" onKeyDown={e => {
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
-      }}>
+      <div className="language-chooser">
         <div>
+          <button type="button" aria-label={t(navigationLabels.back)} onClick={cancel}><Icon name="back" /></button>
           <input type="search" autoFocus autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
-            aria-label={t('workspace:findLanguage')} placeholder={t('workspace:findLanguage')} value={query} dir="auto"
+            aria-label={t('workspace:findLanguage')} placeholder={t('library:search')} value={query} dir="auto"
             onChange={event => search(event.currentTarget.value)}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing || !matches.length) return;
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                e.currentTarget.closest('.language-chooser')?.querySelector<HTMLButtonElement>('ul button')?.focus();
+                results.current?.querySelector('button')?.focus();
               }
               if (e.key === 'Enter') { e.preventDefault(); void save([...tags, matches[0]!]); }
             }} />
-          <button type="button" aria-label={t('common:cancel')} onClick={cancel}><Icon name="close" size={17} /></button>
         </div>
-        <ul aria-label={t('workspace:addLanguage')} onKeyDown={event => {
+        <ul ref={results} aria-label={t('workspace:addLanguage')} onKeyDown={event => {
           if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
           event.preventDefault();
           const li = (event.target as Element).closest('li');

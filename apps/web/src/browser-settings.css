@@ -146,6 +146,7 @@
 }
 .website-languages :is(ul,ol) { list-style: none; padding: 0; margin: 0; }
 .website-languages ol, .language-chooser { border: 1px solid var(--mm-hairline); border-radius: 14px; margin-block: 10px 16px; overflow: hidden; }
+.language-chooser { scroll-margin-block-end: 12px; }
 .website-languages ol li, .language-chooser > div, .workspace .language-chooser li button { display: flex; align-items: center; }
 .website-languages ol li { min-height: 58px; padding: 6px 10px 6px 16px; padding-inline: 16px 10px; }
 .website-languages ol li + li { border-block-start: 1px solid var(--mm-hairline); }

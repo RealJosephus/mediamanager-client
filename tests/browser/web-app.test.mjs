@@ -3502,7 +3502,35 @@ test('native workspace covers a playing tab and restores its downloads after an 
     const more = row.querySelector('.list-more').getBoundingClientRect();
     return name.width >= 100 && name.right <= more.left && more.width >= 44 && more.height >= 44;
   }));
-  await languageRows.nth(1).locator('.list-more').press('Enter');
+  await button('Add a language').click();
+  const candidates = page.locator('.language-chooser ul');
+  await candidates.evaluate(list => { list.scrollTop = list.scrollHeight; });
+  await languageSearch.fill('fr');
+  await page.waitForFunction(() => {
+    const list = document.querySelector('.language-chooser ul');
+    const first = list.querySelector('button').getBoundingClientRect();
+    const search = document.querySelector('.language-chooser input').getBoundingClientRect();
+    return !list.scrollTop && first.bottom <= innerHeight && search.top >= list.closest('.browser-setting-page').getBoundingClientRect().top;
+  });
+  assert.match(await candidates.getByRole('button').first().innerText(), /\[fr\]/);
+  // A keyboard user can focus the row as soon as the chooser closes, before the next paint.
+  const languageMenu = languageRows.nth(1).locator('.list-more');
+  await languageMenu.evaluate(button => {
+    const section = button.closest('.website-languages');
+    const observer = new MutationObserver(() => {
+      if (!section.querySelector('.language-add:enabled')) return;
+      observer.disconnect();
+      button.focus();
+    });
+    observer.observe(section, { childList: true, subtree: true });
+  });
+  await languageSearch.press('Escape');
+  await languageSearch.waitFor({ state: 'detached' });
+  assert.ok(await languageMenu.evaluate(async button => {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    return document.activeElement === button;
+  }));
+  await page.keyboard.press('Enter');
   await button('Move up').click();
   await languageRows.first().filter({ hasText: '[de-DE]' }).locator('.list-more:focus').waitFor();
   await page.keyboard.press('Enter');
