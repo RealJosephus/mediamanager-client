@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { OfflineDownloads, type DownloadItem } from '../../apps/web/src/offline-media.ts';
-import type { OfflineFiles } from '../../apps/web/src/offline-files.ts';
+import { supportsSyncFiles, type OfflineFiles } from '../../apps/web/src/offline-files.ts';
 import { openDownloadBody, writeDownloadBody } from '../../apps/web/src/offline-transfer.ts';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { createConnectionSlot } from '../../packages/host-core/src/index.ts';
@@ -14,6 +14,34 @@ const item: DownloadItem = { slotId: 'alice', itemId: 'movie', versionId: 'cut',
   extension: 'mp4', duration: 100, position: 0, type: 'movie', chapters: [] };
 const full = (body: string, etag = '"first"') => new Response(body, {
   headers: { ETag: etag, 'Content-Type': 'video/mp4', 'Content-Length': String(body.length) },
+});
+
+test('probe the worker file operation before selecting OPFS, without swallowing storage errors', async () => {
+  const opened = new Set<string>();
+  const files = new Set<string>();
+  let failure: string | undefined;
+  const root = {
+    async getFileHandle(name: string, options: { create: boolean }) {
+      assert.match(name, /^\.mm-probe-/);
+      assert.ok(options.create && !files.has(name));
+      files.add(name);
+      return { async createSyncAccessHandle() {
+        if (failure) throw new DOMException('Unavailable', failure);
+        opened.add(name);
+        return { close() { opened.delete(name); } };
+      } };
+    },
+    async removeEntry(name: string) {
+      assert.ok(!opened.has(name));
+      assert.ok(files.delete(name));
+    },
+  } as unknown as FileSystemDirectoryHandle;
+  assert.deepEqual(await Promise.all([supportsSyncFiles(root), supportsSyncFiles(root)]), [true, true]);
+  failure = 'NotSupportedError';
+  assert.equal(await supportsSyncFiles(root), false);
+  failure = 'QuotaExceededError';
+  await assert.rejects(supportsSyncFiles(root), { name: failure });
+  assert.equal(files.size, 0);
 });
 
 async function waitForBytes(downloads: OfflineDownloads, bytes: number) {

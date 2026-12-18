@@ -24,7 +24,9 @@ async function checkProvider() {
   }
 }
 
-for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, false, 'IndexedDB'], [webkit, true, 'IndexedDB']]) {
+for (const [engine, secure, backend] of [
+  [chromium, true, 'OPFS'], [chromium, false, 'IndexedDB'], [webkit, true, 'IndexedDB'], [webkit, true, 'a persistent profile'],
+]) {
   test(`${engine.name()} preserves independent library accounts in ${backend} on ${secure ? 'loopback' : 'LAN HTTP'}`, async t => {
     const host = secure ? '127.0.0.1' : 'mediamanager-lan.test';
     const accounts = {
@@ -84,9 +86,11 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
     t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
     const origin = `http://${host}:${server.address().port}`;
     const args = secure ? [] : ['--host-resolver-rules=MAP mediamanager-lan.test 127.0.0.1', '--no-proxy-server'];
-    const browser = await engine.launch({ args });
-    t.after(() => browser.close());
-    const context = await browser.newContext({ locale: 'en-US' });
+    const persistent = backend === 'a persistent profile';
+    const browser = persistent ? undefined : await engine.launch({ args });
+    const context = browser ? await browser.newContext({ locale: 'en-US' })
+      : await engine.launchPersistentContext('', { locale: 'en-US' });
+    t.after(() => (browser ?? context).close());
     async function openLibrary(page) {
       await page.goto(origin);
       assert.equal(await page.evaluate(() => isSecureContext), secure);
@@ -133,13 +137,17 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
         assert.equal(escaped, 0);
       }
     }
-    assert.equal(await reopened.evaluate(async useOpfs => {
-      if (useOpfs) {
-        const root = await navigator.storage.getDirectory();
-        return (await (await root.getFileHandle('library.sqlite3')).getFile()).size > 0;
-      }
-      return (await indexedDB.databases()).some(db => db.name === 'mediamanager-idb');
-    }, backend === 'OPFS'), true);
+    const stores = await reopened.evaluate(async () => {
+      const root = await navigator.storage?.getDirectory?.().catch(() => undefined);
+      const file = await root?.getFileHandle('library.sqlite3').catch(() => undefined);
+      const idb = (await indexedDB.databases()).some(db => db.name === 'mediamanager-idb');
+      const probes = [];
+      if (root) for await (const name of root.keys()) if (name.startsWith('.mm-probe-')) probes.push(name);
+      return { opfs: !!file && (await file.getFile()).size > 0, idb, probes };
+    });
+    assert.deepEqual(stores.probes, []);
+    assert.notEqual(stores.opfs, stores.idb, 'The same profile must use just one library database');
+    if (!persistent) assert.equal(stores.opfs, backend === 'OPFS');
     const leave = reopened.getByRole('button', { name: 'Sign out', exact: true });
     await leave.press('Enter');
     const review = reopened.getByRole('alertdialog', { name: 'Sign out of all sources?' });

@@ -15,6 +15,20 @@ interface WorkerFile extends FileSystemFileHandle {
   }>;
 }
 
+/** Some WebKit backends expose the worker API and open the directory, but reject synchronous files. */
+export async function supportsSyncFiles(root: FileSystemDirectoryHandle) {
+  const name = '.mm-probe-' + crypto.randomUUID();
+  const file = await root.getFileHandle(name, { create: true }) as WorkerFile;
+  try {
+    const handle = await file.createSyncAccessHandle();
+    handle.close();
+    return true;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotSupportedError') return false;
+    throw error;
+  } finally { await root.removeEntry(name); }
+}
+
 export function opfsMediaFiles(root: FileSystemDirectoryHandle): OfflineFiles {
   async function slotDirectory(slotId: string, create: boolean) {
     // Both directory levels use host-issued IDs. Remote titles and IDs never become paths.

@@ -5,7 +5,7 @@ import { ClientMediaStore, initializeSchema, selectWebSqliteVfs, type SqlExecuto
 import schema from '@mediamanager/sqlite-engine/schema.sql?raw';
 import { IndexedDbLocks } from './indexeddb-locks';
 import { downloadChannel, OfflineDownloads } from './offline-media';
-import { opfsMediaFiles } from './offline-files';
+import { opfsMediaFiles, supportsSyncFiles } from './offline-files';
 import { prepareOfflinePlayback } from './offline-player-assets';
 
 class WebMediaStore extends ClientMediaStore {
@@ -39,10 +39,10 @@ export async function openWebMediaStore(withDownloads = true) {
   });
   let opfsRoot: FileSystemDirectoryHandle | undefined;
   if (vfs === 'OPFSCoopSyncVFS') {
-    // Ephemeral WebKit contexts expose the API but reject opening the origin's directory.
-    // Resolve the backend before touching any database file.
-    try { opfsRoot = await navigator.storage.getDirectory(); }
-    catch { vfs = 'IDBBatchAtomicVFS'; }
+    // Resolve capability before opening SQLite. A database error must never silently switch stores.
+    const root = await navigator.storage.getDirectory().catch(() => undefined);
+    if (root && await supportsSyncFiles(root)) opfsRoot = root;
+    else vfs = 'IDBBatchAtomicVFS';
   }
   const module = await SQLiteModule({ locateFile: () => wasmUrl });
   const sqlite = Factory(module);
