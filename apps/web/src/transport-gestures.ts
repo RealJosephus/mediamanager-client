@@ -7,6 +7,33 @@ import { skipFeedback, skipSteps, skipTarget } from '@mediamanager/host-core/pla
 
 type SeekPointer = PointerEvent<HTMLInputElement>;
 
+// WebKit can emit pointermove when a menu moves under a resting cursor.
+// movementX/Y can be zero on real mouse input too, so compare viewport coordinates.
+const stationaryMoves = new WeakSet<Event>();
+export function isStationaryPointer(event: Event) { return stationaryMoves.has(event); }
+
+export function trackPointerActivity(target: EventTarget, active?: () => void) {
+  let x: number | undefined, y: number | undefined;
+  function observe(event: Event) {
+    const pointer = event as globalThis.PointerEvent;
+    if (pointer.pointerType === 'mouse') {
+      if (event.type === 'pointermove' && pointer.clientX === x && pointer.clientY === y) {
+        stationaryMoves.add(event);
+        return;
+      }
+      x = pointer.clientX;
+      y = pointer.clientY;
+    } else if (event.type !== 'pointerdown') return;
+    active?.();
+  }
+  target.addEventListener('pointerdown', observe, true);
+  target.addEventListener('pointermove', observe, true);
+  return () => {
+    target.removeEventListener('pointerdown', observe, true);
+    target.removeEventListener('pointermove', observe, true);
+  };
+}
+
 export function seekPosition(event: SeekPointer, duration: number) {
   const bounds = event.currentTarget.getBoundingClientRect();
   const view = window.visualViewport;

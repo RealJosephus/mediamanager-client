@@ -1,6 +1,7 @@
 import { lyricText, type TrackLyrics } from '@mediamanager/app-state/music';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef } from 'react';
+import { centerScrollItem } from './anchored-panel';
 import { EmptyState } from './empty-state';
 
 export function MusicLyrics({ lyrics, time, seek }: { lyrics: TrackLyrics; time: number; seek?: (time: number) => void }) {
@@ -11,7 +12,7 @@ export function MusicLyrics({ lyrics, time, seek }: { lyrics: TrackLyrics; time:
     if (!pane || !row || active < 0) return;
     function center() {
       if (!pane || !row || (pane.contains(document.activeElement) && document.activeElement?.matches(':focus-visible'))) return;
-      pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top - (pane.clientHeight - row.clientHeight) / 2;
+      centerScrollItem(pane, row);
     }
     const observer = new ResizeObserver(center);
     observer.observe(pane);

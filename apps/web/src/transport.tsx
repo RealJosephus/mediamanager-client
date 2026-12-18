@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { FilePlayback } from './file-player';
 import { CorePlayer, type TransportProps } from './core-player';
 import { observeVideoCues } from './video-cues';
+import { isStationaryPointer } from './transport-gestures';
 import { brightnessControl } from './window-appearance';
 import 'virtual:player-feedback.css';
 export { Icon } from './icon';
@@ -56,6 +57,7 @@ export function useIdleControls(playingTitle: string | null | undefined) {
       }
     };
     const pointer = (event: PointerEvent) => {
+      if (isStationaryPointer(event)) return;
       if (tabbing) { tabbing = false; update(); }
       if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('.controls,.player-strip')) {
         pressed = event.pointerId;

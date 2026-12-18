@@ -2,6 +2,7 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import { rateLabel, rateSteps } from '@mediamanager/host-core/player-osd';
 import { OsdIcon } from './osd-icon';
+import { isStationaryPointer } from './transport-gestures';
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 // Keep the picker on the picture. Scroll by whole rows so neither end of
@@ -118,7 +119,9 @@ export function PlayerRate({ controller, label, back, onMenu }: {
       <div id={id} role="listbox" aria-label={label} ref={list}>
         {values.map((value, index) => <button key={value} type="button" role="option" aria-selected={value === rate}
           tabIndex={active === index ? 0 : -1} onClick={() => { void controller.update({ rate: value }); dismiss(true); }}
-          onPointerMove={event => { if (!event.buttons && event.pointerType === 'mouse') setActive(index); }}>
+          onPointerMove={event => {
+            if (!event.buttons && event.pointerType === 'mouse' && !isStationaryPointer(event.nativeEvent)) setActive(index);
+          }}>
           {rateLabel(value)}
           {value === rate && <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6" fill="none" stroke="currentColor" strokeWidth="2" /></svg>}
         </button>)}

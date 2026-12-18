@@ -5,8 +5,9 @@ import {
   Fragment, useId, useLayoutEffect, useRef, useState,
   type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react';
-import { anchorPanel, observePanelSize, observeScrollEdges } from './anchored-panel';
+import { anchorPanel, centerScrollItem, observePanelSize, observeScrollEdges } from './anchored-panel';
 import { moveInGrid } from './gamepad-navigation';
+import { isStationaryPointer } from './transport-gestures';
 import { Icon, PlayerIcon } from './icon';
 import { IconButton } from './library-heading';
 import { useModal } from './modal';
@@ -70,8 +71,7 @@ export function useCenteredCurrentFocus(open: boolean, listRef: RefObject<HTMLEl
     const target = list?.querySelector<HTMLButtonElement>('button[aria-current]:enabled')
       ?? list?.querySelector<HTMLButtonElement>('button:enabled');
     if (target && scroller) {
-      scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-        - (scroller.clientHeight - target.offsetHeight) / 2;
+      centerScrollItem(scroller, target);
       if (!list?.closest('dialog')?.querySelector('input[type=search]:focus')) target.focus({ preventScroll: true });
       return observeScrollEdges(scroller);
     }
@@ -83,7 +83,7 @@ const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-t
 // Keep Enter on the row the mouse actually moved to. A stationary pointer
 // must not take focus back when the keyboard scrolls a menu underneath it.
 function followMenuPointer(event: PointerEvent<HTMLElement>) {
-  if (event.pointerType !== 'mouse' || event.buttons) return;
+  if (event.pointerType !== 'mouse' || event.buttons || isStationaryPointer(event.nativeEvent)) return;
   const selector = menuRows + ', button:is([role=option],.scope-filter-actions button,.search-filter-options button,.alphabet-grid button):enabled';
   const item = (event.target as Element).closest<HTMLElement>(selector);
   const active = event.currentTarget.ownerDocument.activeElement;
@@ -307,6 +307,19 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   const current = enabled.some(item => item.value === active) ? active : enabled[0]!.value;
   useModal(dialog, trigger, true, 'selection');
   usePanelPlacement(dialog, trigger, opening.touch);
+  // Show the surrounding choices on entry and rotation. Arrow keys then move one row at a time.
+  useLayoutEffect(() => {
+    const pane = list.current!;
+    let width = 0, height = 0;
+    function center() {
+      if (width === pane.clientWidth && height === pane.clientHeight) return;
+      width = pane.clientWidth; height = pane.clientHeight;
+      const row = pane.querySelector('button[tabindex="0"]');
+      if (row) centerScrollItem(pane, row);
+    }
+    center();
+    return observePanelSize(center, pane);
+  }, []);
   useLayoutEffect(() => {
     const row = list.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]');
     if (row?.matches(':focus:hover')) return;

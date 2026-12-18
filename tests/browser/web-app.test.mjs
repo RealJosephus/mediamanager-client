@@ -1923,7 +1923,14 @@ test('switches native tracks by kind and discards late results after reopening t
   ]);
   await page.evaluate(() => { window.delayTracks = true; });
   await page.getByRole('button', { name: 'Subtitle track Off' }).click();
+  const off = page.getByRole('option', { name: 'Off', exact: true });
+  const box = await off.boundingBox();
+  const pointer = { pointerType: 'mouse', clientX: Math.round(box.x + box.width / 2), clientY: Math.round(box.y + box.height / 2) };
+  await page.mouse.move(pointer.clientX, pointer.clientY);
   await page.keyboard.press('ArrowDown');
+  await off.dispatchEvent('pointermove', pointer);
+  assert.equal(await page.locator('[role=option]:focus').innerText(), 'Track 1 · English',
+    'A stationary cursor cannot change the pending keyboard selection');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => !!window.releaseTracks);
   assert.deepEqual(await page.evaluate(() => window.trackRequests.at(-1)), { revision: 1, kind: 'subtitle', id: 1 });
@@ -2152,9 +2159,17 @@ test('keeps native controls reachable with a long title and a track list on a na
   const side = await picker.boundingBox();
   const trigger = await page.locator('.transport-menus [data-panel=tracks]').boundingBox();
   assert.ok(side.width === 328 && side.x + side.width <= 780 - 14 && Math.abs(side.y + side.height + 8 - trigger.y) <= 1);
-  await page.keyboard.press('End');
+  for (let i = 0; i < 9; i++) await page.keyboard.press('ArrowDown');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForFunction(() => document.querySelector('.choice-panel[data-side=below]')?.getBoundingClientRect().width === 328);
+  await page.waitForFunction(() => {
+    const active = document.activeElement;
+    const list = active?.closest('[role=listbox]');
+    if (!list || !active.textContent.includes('recording 10')) return false;
+    const view = list.getBoundingClientRect(), row = active.getBoundingClientRect();
+    return Math.abs(row.top + row.bottom - view.top - view.bottom) <= 2;
+  });
+  await page.keyboard.press('End');
   await page.setViewportSize({ width: 274, height: 488 });
   await page.waitForFunction(() => {
     const active = document.activeElement;

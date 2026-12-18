@@ -8,6 +8,7 @@ import type { PlaybackStatistics } from './playback-statistics';
 import { createRoot } from 'react-dom/client';
 import { CorePlayer, OsdPanelButton, playerHeader, useOsdLayout, type CorePlayerProps } from './core-player';
 import { OsdIcon } from './osd-icon';
+import { trackPointerActivity } from './transport-gestures';
 
 export { awaitItems, choices, displayed, exchangePlayback, list, text } from '@mediamanager/host-core/viewport-adapter';
 
@@ -43,6 +44,7 @@ interface DocumentAdapter {
 
 function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter: DocumentAdapter) {
   const root = createRoot(container);
+  const releasePointer = trackPointerActivity(container);
   const { tr, theater } = adapter;
   const stage = { current: adapter.stage };
   const digits = new Intl.NumberFormat();
@@ -116,7 +118,7 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
   }
   flushSync(render);
   return {
-    render, remove: () => root.unmount(),
+    render, remove: () => { releasePointer(); root.unmount(); },
     mute: () => levels.toggleMute(),
   };
 }

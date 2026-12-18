@@ -1,5 +1,13 @@
 import { visibleHeight } from './window-appearance';
 
+/** Scroll just this list, even during a scaled popover transition. */
+export function centerScrollItem(list: HTMLElement, item: Element) {
+  const view = list.getBoundingClientRect(), row = item.getBoundingClientRect();
+  if (!view.height || !row.height || list.scrollHeight <= list.clientHeight) return;
+  const scale = view.height / list.offsetHeight;
+  list.scrollTop += (row.top - view.top + row.height / 2) / scale - list.clientTop - list.clientHeight / 2;
+}
+
 export function observeScrollEdges(list: HTMLElement, focusable = false) {
   const edges = () => {
     if (focusable) list.tabIndex = list.scrollHeight > list.clientHeight + 1 ? 0 : -1;
@@ -43,7 +51,6 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
   // The list, season picker and details share one frame, even while data is loading.
   const episodes = panel.dataset.menu === 'episodes';
   const drawer = !episodes && panel.hasAttribute('data-player-drawer');
-  let lastSize = '';
   function place() {
     const viewport = window.visualViewport;
     const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
@@ -130,17 +137,6 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
       const natural = panel.offsetHeight + (content ? content.scrollHeight - content.clientHeight : 0);
       panel.toggleAttribute('data-resizable', portrait && Math.min(natural, available) > compact + 1);
       panel.toggleAttribute('data-over-controls', expanded && !!aboveBar && panel.getBoundingClientRect().bottom > compactBottom + 1);
-    }
-    if (stage && panel instanceof HTMLDialogElement) {
-      const size = panel.clientWidth + 'x' + panel.clientHeight;
-      if (lastSize !== size) {
-        lastSize = size;
-        const row = panel.querySelector<HTMLElement>('[role=option][tabindex="0"]');
-        const list = row?.closest<HTMLElement>('[role=listbox]');
-        if (row && list && panel.dataset.player === 'speed') {
-          list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - row.offsetHeight) / 2;
-        } else row?.scrollIntoView({ block: 'nearest' });
-      }
     }
   }
   const release = observePanelSize(place, panel, trigger, stage, controls);

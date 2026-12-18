@@ -1,4 +1,5 @@
 import { backStack } from '@mediamanager/app-state/back-stack';
+import { trackPointerActivity } from './transport-gestures';
 import { directionalTarget, gamepadReader, type Direction, type PadAction } from '@mediamanager/app-state/gamepad';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
@@ -149,9 +150,9 @@ function handle(action: PadAction) {
 }
 
 export function connectGamepadNavigation() {
-  if (!navigator.getGamepads) return () => {};
   const readers = new Map<number, ReturnType<typeof gamepadReader>>();
   let frame = 0, waitForRelease = false;
+  const releasePointer = trackPointerActivity(window, pointer);
   function reset() {
     cancelAnimationFrame(frame);
     frame = 0;
@@ -160,10 +161,7 @@ export function connectGamepadNavigation() {
     pointer();
   }
   function pointer() {
-    document.documentElement.removeAttribute('data-gamepad');
-  }
-  function mouse(event: PointerEvent) {
-    if (event.pointerType === 'mouse' && document.documentElement.hasAttribute('data-gamepad')) pointer();
+    if (document.documentElement.hasAttribute('data-gamepad')) document.documentElement.removeAttribute('data-gamepad');
   }
   function poll(now: number) {
     frame = 0;
@@ -190,14 +188,12 @@ export function connectGamepadNavigation() {
     }
   }
   function start() {
-    if (!frame && !document.hidden) frame = requestAnimationFrame(poll);
+    if (!frame && !document.hidden && typeof navigator.getGamepads === 'function') frame = requestAnimationFrame(poll);
   }
   function visibility() { if (document.hidden) reset(); else start(); }
   window.addEventListener('gamepadconnected', start);
   window.addEventListener('focus', start);
   window.addEventListener('blur', reset);
-  window.addEventListener('pointerdown', pointer, true);
-  window.addEventListener('pointermove', mouse, true);
   window.addEventListener('keydown', pointer, true);
   document.addEventListener('visibilitychange', visibility);
   start();
@@ -206,8 +202,7 @@ export function connectGamepadNavigation() {
     window.removeEventListener('gamepadconnected', start);
     window.removeEventListener('focus', start);
     window.removeEventListener('blur', reset);
-    window.removeEventListener('pointerdown', pointer, true);
-    window.removeEventListener('pointermove', mouse, true);
+    releasePointer();
     window.removeEventListener('keydown', pointer, true);
     document.removeEventListener('visibilitychange', visibility);
   };
