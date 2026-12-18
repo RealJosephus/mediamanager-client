@@ -1015,10 +1015,35 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await pause.waitFor();
   await outputTone(page, 480);
 
+  const comments = page.locator('.stage .danmaku-panel');
+  if (!dash) {
+    // Keep automatic matching offline. This choice belongs to the film, not its first decoder.
+    await page.context().route('https://**/*', route => route.abort());
+    await openPanel(page, 'comments');
+    await comments.getByRole('switch', { name: 'Show danmaku' }).click();
+    const xml = comments.getByLabel('Open comment XML').and(page.locator(':enabled'));
+    await xml.waitFor({ state: 'attached' });
+    assert.ok(await xml.evaluate(input => {
+      const label = input.parentElement.getBoundingClientRect();
+      const icon = input.parentElement.querySelector('svg').getBoundingClientRect();
+      return Math.abs(icon.y + icon.height / 2 - label.y - label.height / 2) < 1;
+    }), 'The library form must not stack the folder icon above its text');
+    await xml.setInputFiles({ name: 'Manual.xml', mimeType: 'text/xml',
+      buffer: Buffer.from('<i><d p="1,5,25,16711680,0,0,user,1">Comment</d></i>') });
+    await comments.getByText('1 comment', { exact: true }).waitFor();
+    await closePanel(page);
+  }
   await openPanel(page, 'quality');
   await chooseTrack(quality, '360p · 720 kbps');
   await pause.waitFor();
   await outputTone(page, 960);
+  if (!dash) {
+    await openPanel(page, 'comments');
+    await comments.getByText('Manual.xml', { exact: true }).waitFor();
+    await comments.getByText('1 comment', { exact: true }).waitFor();
+    await comments.getByRole('switch', { name: 'Show danmaku' }).click();
+    await closePanel(page);
+  }
   const waitWidth = width => page.waitForFunction(expected => document.querySelector('.surface video')?.videoWidth === expected
     || window.AVPlayer?.Instances.some(instance => !instance.isMSE() && instance.getStats().width === expected
       && Number(instance.getStats().videoFrameRenderCount) > 0), width);

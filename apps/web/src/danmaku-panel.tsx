@@ -7,7 +7,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
 import { pluginInputValues, restoreSchemaValues, type DanmakuComment, type DanmakuFingerprint,
   type DanmakuMatch, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { openPluginWorker } from './library-source';
 import type { LibraryHost } from './library-host-port';
 import { PluginFields, type PluginFieldValues } from './plugin-fields';
@@ -303,21 +303,28 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
 }
 
 export function DanmakuPanel(props: PlaybackComments) {
-  const revision = usePlaybackPluginRevision('danmaku', 'video-mask');
   const { title, fileName, seasonNumber, episodeNumber } = props.fingerprint;
-  return <ScopedComments key={JSON.stringify([props.scope, revision, title, fileName, seasonNumber, episodeNumber])} {...props} />;
+  return useDanmakuPanel(JSON.stringify([props.scope, title, fileName, seasonNumber, episodeNumber]), props);
 }
 
-function ScopedComments(props: PlaybackComments) {
+// A server can reopen the decoder to switch audio or quality. Keep the chosen timeline
+// with the viewing session, while workers and renderers still follow the active player.
+export function useDanmakuPanel(session: string | undefined, props?: PlaybackComments) {
+  const revision = usePlaybackPluginRevision('danmaku', 'video-mask');
+  const key = JSON.stringify([session, revision]);
+  const selection = useMemo<RefObject<CurrentSelection>>(() => ({ current: { settings: initialDanmakuSettings } }), [key]);
+  return props && <ScopedComments key={key} {...props} selection={selection} />;
+}
+
+function ScopedComments(props: PlaybackComments & { selection: RefObject<CurrentSelection> }) {
   const t = useMessages(), setting = useDanmakuPreference(props.preferences, props.host);
   const enabled = setting.value === 'true';
   const setEnabled = (value: boolean) => setting.update(value ? 'true' : 'false');
-  const selection = useRef<CurrentSelection>({ settings: initialDanmakuSettings });
   usePlayerAction('d', () => setEnabled(!enabled));
   return <div className="danmaku-panel">
     <SettingSwitch label={t('danmaku:enable')} checked={enabled} onChange={setEnabled}
       description={enabled ? undefined : t('danmaku:autoMatchHint')} />
     {setting.failed && <p role="status">{t('common:preferenceError')}</p>}
-    {setting.loaded && enabled && <DanmakuSession {...props} selection={selection} />}
+    {setting.loaded && enabled && <DanmakuSession {...props} />}
   </div>;
 }

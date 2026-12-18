@@ -31,7 +31,7 @@ import { DevicePanel, DevicePlayback } from './device-playback';
 import { IconButton, LibraryHeading } from './library-heading';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { PlaybackQuality } from './playback-quality';
-import { DanmakuPanel } from './danmaku-panel';
+import { useDanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
 import { Icon, PlaybackPending, PlaybackOutput, useIdleControls, type TransportState } from './transport';
@@ -838,7 +838,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       if (id !== undefined) titles.set(id, title);
     }
   }
-  const prompt = useSegmentSkip(JSON.stringify([movie.slotId, movie.id, version, round, group?.revision]),
+  const sessionKey = JSON.stringify([movie.slotId, movie.id, version, round, group?.revision]);
+  const prompt = useSegmentSkip(sessionKey,
     matchingVersion && phase === 'playing' && !player?.nativeDisplay?.immersiveActive && (!group || group.active)
       ? movie.segments : undefined, state, live ? undefined : movie.playbackSettings,
     seconds => { if (player && active === attempt.current) control(Promise.resolve((controls ?? player).seek(seconds))); });
@@ -934,11 +935,13 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     stream={{ slotId: stream?.slotId ?? movie.slotId, mediaSourceId: stream?.mediaSourceId,
       audioTrack: audio && audioLabels.get(audio.selected())?.label,
       quality: negotiated ? qualityLabel(negotiated, t) : undefined, rendition: rendition?.current().label }} />;
-  const danmaku = !live && phase === 'playing' && player && <DanmakuPanel stage={stage} preferences={source} host={source.host} scope={movie.slotId}
-    maskSource={player.maskSource}
-    fingerprint={{ title: movie.seriesName || movie.title, seasonNumber: movie.seasonNumber, episodeNumber: movie.episodeNumber,
-      durationSeconds: state.duration || movie.duration }} clock={nativeActive ? state : () => player.state()} levels={player.levels}
-    readSidecar={movie.canReadDanmakuSidecar && movie.slotId ? () => source.call('readDanmakuSidecar', movie.slotId!, movie.id) : undefined} />;
+  const danmaku = useDanmakuPanel(phase === 'idle' ? undefined : sessionKey, !live && phase === 'playing' && player ? {
+    stage, preferences: source, host: source.host, scope: movie.slotId, maskSource: player.maskSource,
+    fingerprint: { title: movie.seriesName || movie.title, seasonNumber: movie.seasonNumber, episodeNumber: movie.episodeNumber,
+      durationSeconds: state.duration || movie.duration },
+    clock: nativeActive ? state : () => player.state(), levels: player.levels,
+    readSidecar: movie.canReadDanmakuSidecar && movie.slotId ? () => source.call('readDanmakuSidecar', movie.slotId!, movie.id) : undefined,
+  } : undefined);
   const chapters = live || movie.spoilerHidden ? undefined : matchingVersion && movie.chapters.length ? movie.chapters : player?.chapters;
   const episode = movie.type === 'episode' ? episodeHeading(movie) : undefined;
   const episodePanel = useMemo(() => renderEpisodes && player ? (close: () => void) => renderEpisodes(resume => {
