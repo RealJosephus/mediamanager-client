@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef } from 'react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { SyncAction } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -7,7 +7,7 @@ import type { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import { syncItemAction, syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { fitDialog, useModal } from './modal';
-import { EmptyState } from './empty-state';
+import { EmptyState, InlineError } from './empty-state';
 import { ListCreationForm, ListOption } from './media-list';
 import { ListItemTools, useListReorder } from './list-reorder';
 import { IconButton, LibraryHeading } from './library-heading';
@@ -26,11 +26,31 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
   useLayoutEffect(() => { if (visible) return fitDialog(dialog.current!); }, [visible]);
   const view = useSyncPlayView(room, api, visible, seed);
   const { state, movie } = view;
+  const feedback = useId();
+  const inForm = view.createFailed && view.canCreate;
+  const focused = useRef<HTMLElement>(null), dismiss = useRef<HTMLButtonElement>(null);
+  const groupId = state.group?.groupId;
+  useLayoutEffect(() => {
+    if (dialog.current) dialog.current.scrollTop = 0;
+  }, [groupId]);
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!node?.open || state.pending || !visible) return;
+    if (inForm) node.querySelector('.list-creation')?.scrollIntoView({ block: 'nearest' });
+    // A disabled fieldset releases focus until the server confirms the operation.
+    const target = focused.current;
+    if (document.activeElement === document.body || document.activeElement === node) {
+      (target?.isConnected && !target.matches(':disabled') ? target : dismiss.current)?.focus({ preventScroll: true });
+    }
+  }, [state.pending, groupId, inForm, visible]);
   useEffect(() => {
     if (occupied && state.playback) state.playback.failed();
   }, [occupied, state.playback]);
   const controls = state.group && <RoomControls room={room} view={view} seed={seed} close={close} />;
   return <dialog ref={dialog} className="room-drawer" aria-label={t('library:syncPlay')}
+    onFocusCapture={event => {
+      if (event.target instanceof HTMLElement && event.target !== dialog.current) focused.current = event.target;
+    }}
     onClick={event => {
       if (event.target !== dialog.current) return;
       const rect = dialog.current.getBoundingClientRect();
@@ -39,18 +59,21 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
     onCancel={event => { event.preventDefault(); close(); }} onToggle={event => event.stopPropagation()}>
     <section className="server-library">
     <LibraryHeading dialog title={state.group?.name || t('library:syncPlay')} subtitle={[slot.serverName, slot.username].filter(Boolean).join(' · ')}
-      action={{ icon: 'close', run: close }}>
+      action={{ icon: 'close', run: close, ref: dismiss }}>
       {!state.group && <IconButton icon="reload" label={t('library:groupRefresh')} onClick={view.refresh}
-        disabled={!state.connected || state.pending || view.listing} />}
+        disabled={!state.connected || state.pending} aria-disabled={view.listing} aria-busy={view.listing} />}
     </LibraryHeading>
-    {view.error && <p role="alert">{t(view.error)} {state.error === 'group-in-use' && t('library:groupOriginalTab')}</p>}
+    {view.error && !inForm && <InlineError id={feedback}>{t(view.error) + (state.error === 'group-in-use' ? ' ' + t('library:groupOriginalTab') : '')}</InlineError>}
     {state.rejoinAvailable && <p role="status">{t('library:groupReconnect')}</p>}
     {!state.connected && <p role="status">{t('library:groupDisconnected')}</p>}
-    {(state.pending || view.listing) && <p role="status">{t('library:loading')}</p>}
-    {!state.group ? <fieldset className="media-list room-lobby" aria-label={t('library:syncPlay')} disabled={!state.connected || state.pending}>
+    {state.group && state.pending && <p role="status">{t('library:loading')}</p>}
+    {!state.group ? <fieldset className="media-list room-lobby" aria-label={t('library:syncPlay')}
+      disabled={!state.connected || state.pending} aria-busy={state.pending || view.listing}>
       {state.rejoinAvailable && state.rejoinId && <button className="secondary" onClick={() => void room.join(state.rejoinId!)}>{t('library:groupRejoin')}</button>}
       {view.canCreate && <ListCreationForm label={t('library:groupName')} action={t('library:groupCreate')}
-        name={view.name} rename={view.setName} maxLength={200} create={() => void room.create(view.name.trim())} />}
+        name={view.name} rename={view.setName} maxLength={200} create={() => void room.create(view.name.trim())}
+        error={inForm && view.error ? t(view.error) : undefined} />}
+      {(state.pending || view.listing) && <p role="status">{t('library:loading')}</p>}
       {state.connected && !view.listing && !view.error && !view.groups.length && <EmptyState icon="people" title={t('library:groupEmpty')} />}
       {!!view.groups.length && <ul>{view.groups.map(group => <li key={group.groupId}>
         <ListOption icon="people" label={t('library:groupJoin', { name: group.name })} detail={group.participants.join(', ')}

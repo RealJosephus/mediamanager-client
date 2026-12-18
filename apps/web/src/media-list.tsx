@@ -1,4 +1,5 @@
-import type { ComponentProps } from 'react';
+import { useId, type ComponentProps } from 'react';
+import { InlineError } from './empty-state';
 import { Icon } from './icon';
 import './media-list.css';
 
@@ -15,20 +16,22 @@ export function ListOption({ icon, label, detail, action, ...props }: {
   </button>;
 }
 
-export function ListCreationForm({ label, action, name, rename, create, disabled, busy, maxLength, autoFocus }: {
+export function ListCreationForm({ label, action, name, rename, create, disabled, busy, maxLength, autoFocus, error }: {
   label: string; action: string; name: string; rename(value: string): void; create(): void;
-  disabled?: boolean; busy?: boolean; maxLength?: number; autoFocus?: boolean;
+  disabled?: boolean; busy?: boolean; maxLength?: number; autoFocus?: boolean; error?: string;
 }) {
-  return <form className="connection-form" onSubmit={event => {
+  const feedback = useId();
+  return <form className="connection-form list-creation" onSubmit={event => {
     event.preventDefault();
     if (name.trim() && !disabled && !busy) create();
   }}>
     <label className="login-field">{label}<input type="text" value={name} autoComplete="off" maxLength={maxLength} autoFocus={autoFocus}
-      onChange={event => rename(event.currentTarget.value)} disabled={busy} /></label>
+      aria-describedby={error ? feedback : undefined} onChange={event => rename(event.currentTarget.value)} disabled={busy} /></label>
     <div className="login-actions">
-      <button type="submit" className="primary" disabled={!name.trim() || disabled || busy}>
+      <button type="submit" className="primary" disabled={!name.trim() || disabled || busy} aria-describedby={error ? feedback : undefined}>
         <Icon name="plus" size={16} />{action}
       </button>
     </div>
+    {error && <InlineError id={feedback}>{error}</InlineError>}
   </form>;
 }

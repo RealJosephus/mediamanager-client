@@ -9,7 +9,8 @@ export type SyncApi = Pick<Hub, 'listSyncGroups' | 'getSyncGroup' | 'createSyncG
   | 'leaveSyncGroup' | 'syncClock' | 'sendSyncAction'> & {
   decodeSyncEvent(slotId: string, message: unknown): SyncEvent | undefined | Promise<SyncEvent | undefined>;
 };
-type GroupError = 'missing' | 'denied' | 'not-member' | 'group-in-use' | 'request' | 'playback';
+type GroupError = 'missing' | 'denied' | 'not-member' | 'group-in-use' | 'request' | 'playback'
+  | 'create-denied' | 'create-unconfirmed' | 'join-unconfirmed';
 export interface SyncRoomState {
   connected: boolean;
   pending: boolean;
@@ -29,6 +30,12 @@ export interface SyncRoomState {
 const empty: SyncRoomState = { connected: false, pending: false, entries: [], repeat: 'none', shuffled: false, ignoreWait: false };
 const errorCode = (reason: unknown): GroupError => reason instanceof Error && ['forbidden', 'unauthorized'].includes(reason.message)
   ? 'denied' : reason instanceof Error && reason.message === 'group-in-use' ? 'group-in-use' : 'request';
+
+// A successful directory refresh cannot confirm a preceding create or join request.
+function entryError(error: GroupError, creating: boolean): GroupError {
+  if (creating && error === 'denied') return 'create-denied';
+  return error === 'request' ? creating ? 'create-unconfirmed' : 'join-unconfirmed' : error;
+}
 
 function confirms(action: SyncAction, before: SyncRoomState, event: SyncEvent) {
   if (event.type === 'command') return action.type === event.operation;
@@ -75,7 +82,7 @@ export class SyncPlayRoom {
   #ping = 0;
   #issued = false;
   #leaving = false;
-  #expect?: { id?: string };
+  #expect?: { id?: string; creating?: boolean };
   #release?: () => void;
   #ack?: ReturnType<typeof setTimeout>;
   #clockTimer?: ReturnType<typeof setInterval>;
@@ -137,6 +144,9 @@ export class SyncPlayRoom {
       throw reason;
     }
   }
+  dismissLobbyError() {
+    if (!this.#state.group && !this.#state.pending && this.#state.error) this.#set({ error: undefined });
+  }
   create(name: string) {
     if (!name.trim() || name.trim().length > 200) return Promise.resolve();
     return this.#enter(undefined, name.trim());
@@ -154,7 +164,7 @@ export class SyncPlayRoom {
       if (!this.#current(epoch)) return;
       await this.#enqueue(async () => {
         if (!this.#current(epoch)) return;
-        this.#expect = { id };
+        this.#expect = { id, creating: !id };
         this.#issued = true;
         if (id) await this.#api.joinSyncGroup(this.slotId, id);
         else {
@@ -165,12 +175,12 @@ export class SyncPlayRoom {
       });
       if (this.#current(epoch) && this.#expect) {
         // A successful HTTP status can precede a socket rejection. Only a joined event grants control.
-        this.#ack = setTimeout(() => { void this.#reset(true, 'request').catch(() => {}); }, 10000);
+        this.#ack = setTimeout(() => { void this.#reset(true, entryError('request', !id)).catch(() => {}); }, 10000);
       }
     } catch (reason) {
       if (this.#current(epoch)) {
         const error = errorCode(reason);
-        await this.#reset(this.#issued && error !== 'denied', error).catch(() => {});
+        await this.#reset(this.#issued && error !== 'denied', entryError(error, !id)).catch(() => {});
       }
     }
   }
@@ -285,7 +295,7 @@ export class SyncPlayRoom {
     }
     if (event.type === 'error') {
       if (event.groupId && event.groupId !== (group?.groupId ?? this.#expect?.id)) return;
-      if (group || this.#expect) void this.#reset(false, event.reason,
+      if (group || this.#expect) void this.#reset(false, group ? event.reason : entryError(event.reason, !!this.#expect?.creating),
         event.reason === 'not-member' ? group?.groupId ?? this.#expect?.id : undefined);
       return;
     }

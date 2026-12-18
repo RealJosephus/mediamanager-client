@@ -24,6 +24,9 @@
   padding: calc(var(--safe-top, 0px) + 14px) 0 14px; border-bottom: 1px solid var(--color-line); }
 .room-drawer[data-short] .server-library > .library-page-head { padding-block: var(--safe-top, 0px) 0; }
 .room-drawer[data-short] { scroll-padding-block-start: calc(var(--safe-top, 0px) + 56px); }
+.room-drawer .server-library > .mm-inline-error { margin-block-start: var(--mm-space-md); }
+.room-drawer[data-short] .room-lobby { padding-block-start: var(--mm-space-sm); }
+.room-drawer[data-short] .room-lobby .list-creation:has(~ ul) { padding-block-end: 0; border: 0; }
 .room-drawer p { overflow-wrap: anywhere; min-width: 0; }
 .room-drawer :is(ul, ol, fieldset) { list-style: none; padding: 0; margin: 0; min-width: 0; border: 0; }
 .room-drawer fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-md); }

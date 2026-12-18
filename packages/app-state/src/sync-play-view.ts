@@ -55,6 +55,7 @@ export function useRoomSession(api: SyncLibraryView | undefined, slots: readonly
 export const syncStateLabel = { idle: 'library:groupIdle', waiting: 'library:groupWaiting', paused: 'library:groupPaused',
   playing: 'library:groupPlaying' } as const;
 export const syncErrorLabel = { denied: 'library:groupDenied', missing: 'library:groupMissing', 'not-member': 'library:groupLeft',
+  'create-denied': 'library:groupCreateDenied', 'create-unconfirmed': 'library:groupCreateUnconfirmed', 'join-unconfirmed': 'library:groupJoinUnconfirmed',
   'group-in-use': 'library:groupInUse', request: 'library:requestError', playback: 'library:groupPlaybackError' } as const;
 const repeatLabels = { none: 'library:groupRepeatNone', one: 'library:groupRepeatOne', all: 'library:groupRepeatAll' } as const;
 const nextRepeat = { none: 'one', one: 'all', all: 'none' } as const;
@@ -73,7 +74,7 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
   const state = useSyncExternalStore(room.subscribe, room.snapshot);
   const [groups, setGroups] = useState<readonly SourceSyncGroup[]>([]);
   const [canCreate, setCanCreate] = useState(false);
-  const [name, setName] = useState('');
+  const [name, changeName] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [readError, setReadError] = useState(false);
   const [term, changeTerm] = useState('');
@@ -94,10 +95,11 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
   useEffect(() => {
     let active = true;
     setReadError(false);
-    setCanCreate(false);
-    setGroups([]);
     setListing(false);
-    if (state.connected && !groupId && !state.pending && (visible || state.rejoinId)) {
+    if (!state.connected || groupId || (!visible && !state.rejoinId)) {
+      setCanCreate(false);
+      setGroups([]);
+    } else if (!state.pending) {
       setListing(true);
       void room.list().then(list => {
         if (active) { setCanCreate(list.canCreate); setGroups(list.groups); setListing(false); }
@@ -107,7 +109,7 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
   }, [room, state.connected, state.pending, state.rejoinId, groupId, visible, refresh]);
 
   useEffect(() => {
-    if (groupId) setName('');
+    if (groupId) changeName('');
     setResults(undefined); setShow(undefined); setSearching(false); changeTerm('');
     parentResults.current = undefined;
     setQueueLimit(queuePageSize);
@@ -190,10 +192,19 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
     if (item.kind === 'series') void search(0, item);
     else if (item.playable && !item.missing) add(item);
   }
-  return { state, groups, canCreate, name, setName, term, setTerm, results, search, add, queueItem, send, movie,
+  const createFailed = state.error === 'create-denied' || state.error === 'create-unconfirmed';
+  function setName(next: string) {
+    if (createFailed) room.dismissLobbyError();
+    changeName(next);
+  }
+  function refreshRoom() {
+    if (groupId) void room.refresh();
+    else { room.dismissLobbyError(); setRefresh(value => value + 1); }
+  }
+  return { state, groups, canCreate, createFailed, name, setName, term, setTerm, results, search, add, queueItem, send, movie,
     blocked: !state.connected || state.pending || !!state.awaiting, show, listing, searching, backToResults, selectResult,
     nextResults: () => { if (!searching && results?.next != null) void search(results.next, show); },
     visibleEntries, moreQueue: visibleEntries.length < state.entries.length, showMoreQueue: () => setQueueLimit(value => value + queuePageSize),
     repeatLabel: repeatLabels[state.repeat], cycleRepeat: () => send({ type: 'repeat', mode: nextRepeat[state.repeat] }),
-    refresh: () => { if (groupId) void room.refresh(); else setRefresh(value => value + 1); }, error: state.error ? syncErrorLabel[state.error] : readError ? 'library:requestError' as const : undefined };
+    refresh: refreshRoom, error: state.error ? syncErrorLabel[state.error] : readError ? 'library:requestError' as const : undefined };
 }

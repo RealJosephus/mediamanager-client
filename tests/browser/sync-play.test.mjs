@@ -1,5 +1,5 @@
 import { libraryCard, librarySettings } from './library-controls.mjs';
-import { checkKeyboardAccess } from './keyboard.mjs';
+import { checkKeyboardAccess, keyboardInset } from './keyboard.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -96,7 +96,11 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
             return json({ RequestReceptionTime: now, ResponseTransmissionTime: now });
           }
           if (route === '/SyncPlay/List') return json(created ? [group] : []);
-          if (route === '/SyncPlay/New') { created = true; update('GroupJoined', group); return json(group); }
+          if (route === '/SyncPlay/New') {
+            if (body.GroupName === 'Restricted') return json({}, 403);
+            if (body.GroupName === 'Interrupted') return json({}, 503);
+            created = true; update('GroupJoined', group); return json(group);
+          }
           if (route === '/SyncPlay/Join') { update('GroupJoined', group); queue(); return empty(); }
           if (route === '/SyncPlay/SetNewQueue') { queue(); return empty(); }
           if (route === '/SyncPlay/SetRepeatMode') { repeat = body.Mode; queue('RepeatMode'); return empty(); }
@@ -137,8 +141,34 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await button('Refresh groups').click();
   await drawer.getByLabel('Group name').fill('   ');
   assert.ok(await button('Create group').isDisabled());
-  await drawer.getByLabel('Group name').fill('Screening');
-  await checkKeyboardAccess(page, drawer.getByLabel('Group name'));
+  const groupName = drawer.getByLabel('Group name'), original = page.viewportSize();
+  await page.setViewportSize({ width: 568, height: 488 });
+  await keyboardInset(page, 320);
+  await groupName.fill('Restricted');
+  await groupName.press('Enter');
+  await drawer.getByRole('alert').filter({ hasText: 'This account can’t create groups.' }).waitFor();
+  await groupName.and(page.locator(':focus')).waitFor();
+  assert.equal(await groupName.inputValue(), 'Restricted');
+  await page.waitForFunction(() => {
+    const form = document.querySelector('.room-lobby form');
+    const box = form.getBoundingClientRect();
+    return box.top >= form.closest('dialog').querySelector('header').getBoundingClientRect().bottom && box.bottom <= 168;
+  });
+  await groupName.fill('Interrupted');
+  assert.equal(await drawer.getByRole('alert').count(), 0);
+  await groupName.press('Enter');
+  await drawer.getByRole('alert').filter({ hasText: 'The server didn’t confirm creation.' }).waitFor();
+  await groupName.and(page.locator(':focus')).waitFor();
+  await drawer.locator('.room-lobby[aria-busy="false"]').waitFor();
+  assert.equal(await groupName.inputValue(), 'Interrupted');
+  assert.equal(await drawer.getByRole('alert').count(), 1);
+  const count = route => requests.filter(entry => entry.route === '/SyncPlay/' + route).length;
+  assert.equal(count('Leave'), 1, 'release unconfirmed membership before creating another group');
+  await groupName.fill('Screening');
+  assert.equal(await drawer.getByRole('alert').count(), 0);
+  await keyboardInset(page, 0);
+  await page.setViewportSize(original);
+  await checkKeyboardAccess(page, groupName);
   await button('Create group').click();
   await drawer.getByRole('button', { name: 'Leave group' }).waitFor();
   await drawer.getByRole('button', { name: 'Close', exact: true }).click();
@@ -150,13 +180,12 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await button(status).waitFor();
   await libraryCard(page, movie.Name).click();
   await page.getByRole('dialog', { name: movie.Name }).getByRole('button', { name: 'Add The group film to the group queue' }).click();
-  const count = route => requests.filter(entry => entry.route === '/SyncPlay/' + route).length;
   await until(() => count('Ready') === 1);
   const element = page.locator('.surface video');
   assert.deepEqual(await element.evaluate(v => [v.paused, v.currentTime]), [true, 3]);
   await page.keyboard.press('Escape');
   await drawer.waitFor({ state: 'hidden' });
-  assert.equal(count('Leave'), 0);
+  assert.equal(count('Leave'), 1, 'minimizing the player keeps the confirmed membership');
   await button(status).click();
   await drawer.getByLabel('Search movies, shows and episodes').fill('film');
   await drawer.getByRole('button', { name: 'Search', exact: true }).click();
@@ -251,7 +280,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await drawer.getByRole('button', { name: 'Rejoin group', exact: true }).click();
   await until(() => count('Join') === 1 && count('Ready') >= 3);
   await button('Leave group').click();
-  await until(() => count('Leave') === 1);
+  await until(() => count('Leave') === 2);
   const reader = await open();
   await librarySettings(reader).click();
   await reader.getByRole('button', { name: 'Watch together' }).click();

@@ -65,6 +65,35 @@ test('only the joining account consumes frames and HTTP 204 alone does not grant
   assert.equal(owned(), false);
 });
 
+test('a directory refresh cannot confirm a group write or hide a creation denial', async t => {
+  const { room, frame, requests, owned } = fixture({
+    async createSyncGroup(_, name) {
+      if (name === 'offline') throw new Error('request');
+      if (name === 'restricted') throw new Error('forbidden');
+      return group;
+    },
+    async joinSyncGroup() { throw new Error('request'); },
+  });
+  t.after(() => room.close());
+  await room.create('offline');
+  await room.list();
+  assert.equal(room.snapshot().error, 'create-unconfirmed');
+  assert.deepEqual(requests, ['leave']);
+  assert.equal(owned(), false);
+  room.dismissLobbyError();
+  assert.equal(room.snapshot().error, undefined);
+  await room.create('restricted');
+  await room.list();
+  assert.equal(room.snapshot().error, 'create-denied');
+  await room.create('awaiting approval');
+  await frame({ type: 'error', reason: 'denied', groupId: group.groupId });
+  assert.equal(room.snapshot().error, 'create-denied');
+  await room.join(group.groupId);
+  await room.list();
+  assert.equal(room.snapshot().error, 'join-unconfirmed');
+  assert.equal(owned(), false);
+});
+
 test('late decoded commands and a closing join cannot outlive the owning connection', async () => {
   const response = Promise.withResolvers<void>(), decoding = Promise.withResolvers<SyncEvent>();
   const { room, frame, requests, owned } = fixture({
