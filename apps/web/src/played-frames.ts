@@ -3,11 +3,13 @@ export function watchPlayedFrames(video: HTMLVideoElement, onFrame: (start: numb
   const frames = new Map<number, string>();
   const interval = 5, limit = 64;
   const bucket = (seconds: number) => Math.floor(seconds / interval);
+  const view = video.ownerDocument.defaultView;
   let canvas: HTMLCanvasElement | undefined;
   let encoding = false, closed = false, unavailable = false;
+  let settling = false, paint: number | undefined;
 
   function sample() {
-    if (closed || unavailable || encoding || video.seeking || video.readyState < video.HAVE_CURRENT_DATA
+    if (closed || unavailable || encoding || settling || video.seeking || video.readyState < video.HAVE_CURRENT_DATA
       || !video.videoWidth || !video.videoHeight || video.ownerDocument.hidden) return;
     const key = bucket(video.currentTime);
     if (frames.has(key)) return;
@@ -40,8 +42,23 @@ export function watchPlayedFrames(video: HTMLVideoElement, onFrame: (start: numb
       unavailable = !(reason instanceof DOMException && reason.name === 'InvalidStateError');
     }
   }
-  const events = ['loadeddata', 'timeupdate', 'seeked'];
-  for (const event of events) video.addEventListener(event, sample);
+  function seeking() {
+    if (paint !== undefined) view?.cancelAnimationFrame(paint);
+    paint = undefined;
+    settling = true;
+  }
+  function seeked() {
+    seeking();
+    const ready = () => { paint = undefined; settling = false; sample(); };
+    if (!view) return ready();
+    // At a paused seek, timeupdate and seeked can both see the previous bitmap.
+    // Allow one paint before caching it. A paused video may never present another frame.
+    paint = view.requestAnimationFrame(() => { paint = view.requestAnimationFrame(ready); });
+  }
+  video.addEventListener('seeking', seeking);
+  video.addEventListener('seeked', seeked);
+  video.addEventListener('loadeddata', sample);
+  video.addEventListener('timeupdate', sample);
   sample();
   return {
     at(seconds: number) {
@@ -51,7 +68,11 @@ export function watchPlayedFrames(video: HTMLVideoElement, onFrame: (start: numb
     },
     close() {
       closed = true;
-      for (const event of events) video.removeEventListener(event, sample);
+      if (paint !== undefined) view?.cancelAnimationFrame(paint);
+      video.removeEventListener('seeking', seeking);
+      video.removeEventListener('seeked', seeked);
+      video.removeEventListener('loadeddata', sample);
+      video.removeEventListener('timeupdate', sample);
       for (const url of frames.values()) URL.revokeObjectURL(url);
       frames.clear();
     },

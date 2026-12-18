@@ -3,6 +3,54 @@ import test from 'node:test';
 import { resolveObjectURL } from 'node:buffer';
 import { watchPlayedFrames } from '../../apps/web/src/played-frames.ts';
 
+test('a paused seek samples the newly painted image, even across a second seek or close', () => {
+  const pending = new Map<number, () => void>();
+  const painted: number[] = [];
+  let sequence = 0, visible = 0;
+  const view = {
+    requestAnimationFrame(draw: () => void) { pending.set(++sequence, draw); return sequence; },
+    cancelAnimationFrame(id: number) { pending.delete(id); },
+  };
+  const canvas = {
+    width: 0, height: 0, getContext: () => ({ drawImage() { painted.push(visible); } }),
+    toBlob(done: BlobCallback) { done(new Blob(['frame'], { type: 'image/jpeg' })); },
+  };
+  const video = Object.assign(new EventTarget(), {
+    currentTime: 0, seeking: false, readyState: 4, HAVE_CURRENT_DATA: 2, videoWidth: 192, videoHeight: 108,
+    ownerDocument: { hidden: false, defaultView: view, createElement: () => canvas },
+  });
+  const frames = watchPlayedFrames(video as unknown as HTMLVideoElement, () => {});
+  function seek(seconds: number) {
+    video.seeking = true;
+    video.dispatchEvent(new Event('seeking'));
+    video.currentTime = seconds;
+    video.seeking = false;
+    video.dispatchEvent(new Event('timeupdate'));
+    video.dispatchEvent(new Event('seeked'));
+  }
+  function paint() {
+    for (const [id, draw] of [...pending]) { pending.delete(id); draw(); }
+    visible = video.currentTime;
+  }
+  try {
+    seek(12);
+    paint();
+    assert.equal(frames.at(12), undefined);
+    paint();
+    assert.ok(frames.at(12));
+    seek(18);
+    paint();
+    seek(24);
+    paint();
+    paint();
+    assert.deepEqual(painted, [0, 12, 24]);
+    assert.equal(frames.at(18), undefined);
+    seek(31);
+    paint();
+  } finally { frames.close(); }
+  assert.equal(pending.size, 0);
+});
+
 test('bounds played frame previews and releases pending captures when the movie closes', () => {
   const callbacks: BlobCallback[] = [];
   const canvas = {
