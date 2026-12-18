@@ -209,7 +209,8 @@ function PlayerApp() {
       }
       const open = (audio: AssociatedAudioFile<File> | undefined, allTracks: boolean) =>
         file
-          ? playFile(container, frame, file, prepared!.probe, controller.signal, reportPlaybackFailure, audio, title?.captions, allTracks)
+          ? playFile(container, frame, file, prepared!.probe, controller.signal, reportPlaybackFailure,
+            { companion: audio, captions: title?.captions, allAudioTracks: allTracks })
           : playNetworkMovie(container, frame, {
             url: stream!.url,
             title: stream!.title,

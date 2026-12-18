@@ -264,9 +264,25 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     || Number(document.querySelector('input[aria-label="Seek"]')?.value) >= 2.5);
   await button(offline, 'Stop playback').click();
   await offline.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Play offline');
+  if (decoder) await offline.evaluate(() => {
+    // Clearing newly attached MSE buffers with a second seek can stall the first resumed frame.
+    const engine = window.AVPlayer.prototype, { seek, play } = engine;
+    const starts = new WeakMap();
+    engine.seek = function (time, ...args) {
+      starts.set(this, Number(time));
+      return seek.call(this, time, ...args);
+    };
+    engine.play = function (...args) {
+      window.resumeAtMs = starts.get(this) ?? 0;
+      engine.seek = seek;
+      engine.play = play;
+      return play.apply(this, args);
+    };
+  });
   await button(offline, 'Play offline').click();
   await button(offline, 'Stop playback').waitFor();
   await offline.waitForFunction(() => Number(document.querySelector('input[aria-label="Seek"]')?.value) >= 2.5);
+  if (decoder) assert.ok(await offline.evaluate(() => window.resumeAtMs >= 2500), 'The MKV must open at its bookmark before playback begins');
   if (!decoder) {
     await offline.locator('input[aria-label="Seek"]').press('End');
     await offline.getByText('Watched', { exact: true }).waitFor();

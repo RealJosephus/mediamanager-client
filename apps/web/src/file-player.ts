@@ -226,10 +226,12 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['
 }
 
 export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
-  onError: (message: string) => void, companion?: AssociatedAudioFile<File>, captions: readonly LocalCaption[] = [],
-  allAudioTracks = false): Promise<FilePlayback> {
+  onError: (message: string) => void, options: {
+    companion?: AssociatedAudioFile<File>; captions?: readonly LocalCaption[]; allAudioTracks?: boolean; startTime?: number;
+  } = {}): Promise<FilePlayback> {
+  const { companion, captions = [], allAudioTracks, startTime } = options;
   const { overlays, plain } = await prepareSubtitleFiles(captions, signal);
-  const open = (descriptor: Probe) => openMedia(surface, stage, { input: file, title: file.name,
+  const open = (descriptor: Probe) => openMedia(surface, stage, { input: file, title: file.name, startTime,
     native: descriptor, audioTrackCount: descriptor?.audioTrackCount }, signal, onError, companion, plain);
   let session: FilePlayback;
   if (allAudioTracks && probe) {
@@ -342,7 +344,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
       ] : undefined,
       startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
       cluster: filtered, isLive: movie.isLive, groupTransport: movie.groupTransport, startPaused: movie.startPaused,
-      native: !split && movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime,
+      native: !split && movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio,
         crossOrigin: 'anonymous', preferredAudio, groupTransport: movie.groupTransport, startPaused: movie.startPaused } : undefined,
     }, signal, message => { if (!opening || !movie.fallbackUrl && !filtered) onError(message); }, undefined, []);
     opening = false;
@@ -399,7 +401,7 @@ interface MediaInput {
   input: File | string; title: string; startTime?: number; extension?: string; audioTrackCount?: number; audioIndex?: number;
   isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
   cluster?: Awaited<ReturnType<typeof openMatroskaWindows>>;
-  native?: Omit<NativePlaybackSource, 'url' | 'metadata' | 'textTracks'>;
+  native?: Omit<NativePlaybackSource, 'url' | 'metadata' | 'textTracks' | 'startTime'>;
 }
 
 async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: MediaInput, signal: AbortSignal,
@@ -564,7 +566,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   try {
     const selected = await openWebPlayback({ container: surface, presentationContainer: stage, signal,
       preferManifestEngine,
-      native: !software && native ? { ...native, url, metadata: { title }, textTracks, seekable: !media.isLive } : undefined,
+      native: !software && native ? { ...native, url, startTime: media.startTime, metadata: { title }, textTracks, seekable: !media.isLive } : undefined,
       openEngine: async function openEngine(failure?: string, retryMuxed = false): Promise<FilePlayback> {
         if (typeof input === 'string' && !media.extension) throw new Error('unsupported');
         const Engine = await loadPlaybackDecoder();

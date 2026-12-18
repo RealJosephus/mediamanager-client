@@ -147,13 +147,12 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
         player = await playFile(surface.current, stage.current, file, prepared.probe, signal, message => {
           if (mediaFailureCode(message)) failed(message);
           else if (!signal.aborted) setError(message);
-        });
+        }, { startTime: position.current });
       } else if (!file && playback?.openOffline) {
         player = await playback.openOffline({ ...item, position: position.current }, signal, failed);
       } else throw new Error('missing');
       if (signal.aborted) { await player.destroy(); return; }
       attempt.player = player;
-      if (file && position.current > 0) await player.seek(position.current);
       if (!signal.aborted) setState(player.state());
     } catch (reason) {
       failed(reason);
