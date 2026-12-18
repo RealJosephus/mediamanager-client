@@ -1748,6 +1748,7 @@ test('switches native tracks by kind and discards late results after reopening t
   const controls = captionDelay.locator('xpath=../..');
   await controls.getByRole('button', { name: 'Decrease by 50 ms' }).click();
   assert.equal(await captionDelay.inputValue(), '-100000');
+  assert.ok(await captionDelay.evaluate(input => input.scrollWidth <= input.clientWidth), 'Show the sign and every digit at the delay limit');
   assert.equal(await controls.getByRole('button', { name: 'Decrease by 50 ms' }).isDisabled(), true);
   await controls.getByRole('button', { name: 'Reset to zero' }).click();
   assert.deepEqual(await page.evaluate(() => window.delayRequests), [

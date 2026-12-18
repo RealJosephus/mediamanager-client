@@ -178,7 +178,7 @@ export function PlayerPanels(props: Props) {
     if (!trigger) return;
     opener.current = trigger;
     const width = active === 'quality' ? 248 : active === 'settings' || active === 'queue' ? 288 : 328;
-    return anchorPanel(node, trigger, { player: host, width, height: 368 });
+    return anchorPanel(node, trigger, { player: host, width, height: active === 'comments' ? 432 : 368 });
   }, [active, expanded, stage, transport, available, layout]);
   useLayoutEffect(() => {
     if (!active) return;

@@ -136,17 +136,16 @@
 .player-drawer fieldset.track-group { margin-block-end: var(--mm-space-lg); }
 .player-drawer fieldset.audio-options:last-child { margin-block-end: 0; }
 .player-drawer[data-menu=tracks] > [data-group=tracks] { padding-block-start: var(--mm-space-xs); }
-.player-drawer:is([data-menu=tracks], [data-menu=settings]) { container: player-menu / inline-size; }
-.player-drawer .track-delay label { font-size: 12.5px; line-height: 1.3; text-wrap: balance; }
-@container player-menu (min-width: 306px) {
-  .player-drawer .track-delay { grid-template-columns: minmax(0, 1fr) 180px; align-items: center; gap: 6px; }
+.player-drawer:is([data-menu=tracks], [data-menu=settings], [data-menu=comments]) { container: player-menu / inline-size; }
+.player-drawer .track-delay label { font-size: 12.5px; line-height: 1.3; word-break: keep-all; overflow-wrap: anywhere; }
+.player-drawer .track-delay .number-stepper { --stepper-input-min: clamp(0px, 100% - 3 * var(--tap-target), 74px); }
+.player-drawer .track-delay .number-stepper input { padding-inline: 0; }
+@container player-menu (min-width: 320px) {
+  .player-drawer .track-delay { grid-template-columns: minmax(0, 1fr) 210px; align-items: center; gap: 6px; }
   .player-drawer .track-delay .error { grid-column: 1 / -1; }
   .player-drawer fieldset.track-group { margin-block-end: 6px; gap: 4px; }
 }
 .player-drawer .native-tracks .choice-trigger { flex: 1; }
-.player-drawer .track-delay-actions { gap: 5px; width: 100%; }
-.player-drawer .track-delay-actions button { padding: 5px; flex: 1 1 54px; font-weight: 500; font-size: 13px; justify-content: center; }
-.player-drawer .track-delay-actions button:last-child { flex-grow: 2; overflow-wrap: anywhere; }
 .player-directory { margin: 0 calc(-1 * var(--menu-item-padding)) var(--mm-space-xs); }
 .player-directory button svg:last-child { margin-inline-start: auto; opacity: .6; }
 .player-directory button span { flex: 1; }
@@ -163,7 +162,7 @@
   .player-drawer .native-tracks fieldset { gap: var(--mm-space-md); }
   .player-drawer .track-group { gap: var(--mm-space-xs); }
   .player-drawer > [data-group=tracks] { padding-block-end: var(--mm-space-xs); }
-  .player-drawer :is(.player-directory button:has(bdi), .track-group .choice-trigger:has(.choice-kind)) {
+  .player-drawer :is(.player-directory button:has(bdi), .track-group .choice-trigger:has(.choice-kind)):not(:where(.danmaku-panel *)) {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; place-items: center start;
     row-gap: 1px; padding-block: 6px; line-height: 1.3;
   }

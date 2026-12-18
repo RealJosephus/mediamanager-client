@@ -1,29 +1,47 @@
 import { useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { ruleFileLimit, type DanmakuFilterRule } from '@mediamanager/plugin-sdk';
-import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { ChoiceMenu, PlaybackDelay, PlaybackOptions, SettingSwitch } from './selection-controls';
 import { Icon } from './icon';
 
 export { initialDanmakuSettings, type DanmakuSettings } from '@mediamanager/app-state/danmaku';
 import { commentDefaults, commentOptions, delayLimit, InvalidRule, InvalidRuleFile, kinds, layoutKeys, layoutLabel,
   modes, previewRules, readSettings, ruleFile, stepOffset, validOffset, type DanmakuSettings } from '@mediamanager/app-state/danmaku';
 
-export function DanmakuFilters({ settings, busy, onChange }: {
+interface SettingsProps {
   settings: DanmakuSettings; busy: boolean; onChange(next: DanmakuSettings): void;
-}) {
+}
+
+export function DanmakuDelay({ settings, busy, onChange }: SettingsProps) {
+  const t = useMessages(), [draft, setDraft] = useState<string>();
+  const invalid = draft !== undefined && (!draft.trim() || !validOffset(Number(draft)));
+  const clear = () => setDraft(undefined);
+  function setOffset(offset: number) {
+    clear();
+    onChange({ ...settings, offset });
+  }
+  return <fieldset disabled={busy}>
+    <PlaybackDelay label={t('danmaku:delay')} increment={.5} step={.1} min={-delayLimit} max={delayLimit}
+      decrease={{ label: t('danmaku:earlier'), press: settings.offset <= -delayLimit ? undefined : () => setOffset(stepOffset(settings.offset, -.5)) }}
+      increase={{ label: t('danmaku:later'), press: settings.offset >= delayLimit ? undefined : () => setOffset(stepOffset(settings.offset, .5)) }}
+      reset={() => setOffset(0)} cancel={invalid ? clear : undefined} onBlur={clear}
+      value={draft ?? settings.offset} aria-invalid={invalid} error={invalid ? t('danmaku:invalidOffset') : undefined}
+      onChange={event => {
+        const { value, valueAsNumber } = event.currentTarget;
+        setDraft(value);
+        if (validOffset(valueAsNumber)) onChange({ ...settings, offset: valueAsNumber });
+      }} />
+  </fieldset>;
+}
+
+export function DanmakuFilters({ settings, busy, group, onChange }: SettingsProps & { group: string }) {
   const t = useMessages();
   const [kind, setKind] = useState<DanmakuFilterRule['kind']>('keyword');
   const [pattern, setPattern] = useState(''), [invalid, setInvalid] = useState(false);
-  const [offsetDraft, setOffsetDraft] = useState<string>();
   const [preview, setPreview] = useState<DanmakuSettings>();
   const [importError, setImportError] = useState<string>();
   const picker = useRef(0);
   const layout = settings.layout ?? commentDefaults;
-  const badOffset = offsetDraft !== undefined && (!offsetDraft.trim() || !validOffset(Number(offsetDraft)));
-  function step(value: number) {
-    setOffsetDraft(undefined);
-    onChange({ ...settings, offset: stepOffset(settings.offset, value) });
-  }
   function apply(raw: unknown) {
     try { const next = readSettings(raw); setImportError(undefined); setInvalid(false); onChange(next); return true; }
     catch { setImportError(undefined); setInvalid(true); return false; }
@@ -54,25 +72,15 @@ export function DanmakuFilters({ settings, busy, onChange }: {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return <>
-    <details>
-      <summary>{t('danmaku:appearance')}</summary>
-      {layoutKeys.map(key => <ChoiceMenu<number> key={key} label={t(`danmaku:${key}`)} disabled={busy}
-        choices={commentOptions[key].map(value => ({ value, label: layoutLabel(key, value) }))}
-        value={layout[key]} onChange={value => onChange({ ...settings, layout: { ...layout, [key]: value } })} />)}
-    </details>
-    <details>
-    <summary>{t('danmaku:filter')}</summary>
-    <fieldset disabled={busy}>
-      <label>{t('danmaku:delay')}<input type="number" step="0.1" min={-delayLimit} max={delayLimit} aria-invalid={badOffset} value={offsetDraft ?? settings.offset}
-        onBlur={() => setOffsetDraft(undefined)} onChange={event => {
-          setOffsetDraft(event.target.value);
-          if (validOffset(event.target.valueAsNumber)) onChange({ ...settings, offset: event.target.valueAsNumber });
-        }} /></label>
-      {badOffset && <p role="alert">{t('danmaku:invalidOffset')}</p>}
-      <div className="track-delay-actions">
-        <button type="button" className="secondary" disabled={settings.offset <= -delayLimit} onClick={() => step(-.5)}>{t('danmaku:earlier')}</button>
-        <button type="button" className="secondary" disabled={settings.offset >= delayLimit} onClick={() => step(.5)}>{t('danmaku:later')}</button>
+    <PlaybackOptions name={group} label={t('danmaku:appearance')}>
+      <div className="track-group">
+        {layoutKeys.map(key => <ChoiceMenu<number> key={key} label={t(`danmaku:${key}`)} inlineLabel={t(`danmaku:${key}`)}
+          hideLabel disabled={busy} choices={commentOptions[key].map(value => ({ value, label: layoutLabel(key, value) }))}
+          value={layout[key]} onChange={value => onChange({ ...settings, layout: { ...layout, [key]: value } })} />)}
       </div>
+    </PlaybackOptions>
+    <PlaybackOptions name={group} label={t('danmaku:filter')}>
+    <fieldset disabled={busy}>
       <ChoiceMenu label={t('danmaku:filterBy')} value={kind} disabled={busy}
         choices={kinds.map(value => ({ value, label: t(`danmaku:${value}`) }))}
         onChange={value => { setKind(value); setPattern(value === 'mode' ? 'scroll' : ''); }} />
@@ -95,12 +103,12 @@ export function DanmakuFilters({ settings, busy, onChange }: {
         <p role="status">{t('danmaku:preview', { count: preview.rules.length, offset: preview.offset })}</p>
         <button type="button" className="secondary" onClick={() => setPreview(undefined)}>{t('common:cancel')}</button>
         <button type="button" className="primary" onClick={() => {
-          if (apply({ ...settings, rules: preview.rules, offset: preview.offset })) { setOffsetDraft(undefined); setPreview(undefined); }
+          if (apply({ ...settings, rules: preview.rules, offset: preview.offset })) { setPreview(undefined); }
         }}>{t('danmaku:applyImport')}</button>
       </section>}
       {importError && <p role="alert">{importError}</p>}
       {invalid && <p role="alert">{t('danmaku:invalidFilter')}</p>}
     </fieldset>
-    </details>
+    </PlaybackOptions>
   </>;
 }

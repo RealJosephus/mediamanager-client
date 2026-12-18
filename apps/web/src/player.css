@@ -76,11 +76,9 @@ details.audio-options[open] > summary > svg { transform: rotate(180deg); }
 .audio-options .choice-trigger { max-width: 100%; }
 .audio-options .choice-trigger span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .audio-options input { width: 6rem; margin-inline-start: .5rem; }
-.track-delay-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); min-width: 0; }
 .track-delay { display: grid; width: 100%; min-width: 0; gap: var(--mm-space-xs); }
 .track-delay label { color: inherit; font-size: 13px; }
 .track-delay .error { width: 100%; margin: 0; }
-.track-delay-actions .secondary { min-width: 44px; }
 .empty { max-width: 600px; margin: clamp(24px, 30dvh - 80px, 240px) auto 0; text-align: center; }
 .empty-symbol { display: grid; place-items: center; margin: 0 auto var(--mm-space-lg); width: 64px; height: 64px; background: var(--mm-surface-2); border-radius: var(--mm-radius-lg); }
 .empty-symbol svg { width: 32px; height: 32px; }
@@ -204,14 +202,16 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .danmaku-matches button:is(:focus-visible, [data-gamepad] :focus) svg { color: inherit; }
 .danmaku-mask-options { padding-inline-start: 16px; margin-block-end: 8px; }
 .danmaku-mask-options .setting-switch { min-height: 44px; padding-block: 7px; font-size: 14px; line-height: 1.4; }
-.danmaku-panel summary { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; font-size: 15px; }
-.danmaku-panel summary::after { content: ''; margin-inline-start: auto; width: 7px; height: 7px; transform: rotate(45deg);
-  border-inline-end: 2px solid currentColor; border-block-end: 2px solid currentColor; margin-inline-end: 6px; }
-.danmaku-panel details[open] > summary::after { transform: rotate(225deg); }
+.danmaku-panel details.audio-options { display: block; margin: 0; min-width: 0; }
+.danmaku-panel summary { font-size: 15px; }
+.danmaku-panel .track-group { gap: var(--mm-space-xs); }
+.danmaku-panel .track-group .choice-menu { margin: 0; }
+.danmaku-panel .track-group .choice-trigger .choice-kind { flex: 1; max-width: none; white-space: normal; }
+.danmaku-panel .track-group .choice-trigger span[dir] { flex: none; font-variant-numeric: tabular-nums; }
 .danmaku-panel .choice-menu { flex-wrap: wrap; margin-block: 8px; }
 .danmaku-panel .choice-trigger { flex: 1 1 100%; }
-.danmaku-panel label, .danmaku-panel .schema-section { display: grid; gap: .35rem; margin-block: .5rem; }
-.danmaku-panel input { width: 100%; min-width: 0; min-height: 36px; border: 1px solid var(--mm-outline-subtle); border-radius: 6px; padding: 4px 8px; }
+.danmaku-panel details label, .danmaku-panel .schema-section { display: grid; gap: .35rem; margin-block: .5rem; }
+.danmaku-panel details input { margin: 0; width: 100%; min-width: 0; min-height: 36px; border: 1px solid var(--mm-outline-subtle); border-radius: 6px; padding: 4px 8px; }
 .danmaku-panel .danmaku-file {
   position: relative; display: flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 44px; margin-block: 4px; background: var(--mm-surface-3); border-radius: var(--mm-radius-md);

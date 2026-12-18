@@ -3,7 +3,7 @@ import { breakpoints, type IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import {
   Fragment, useId, useLayoutEffect, useRef, useState,
-  type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
+  type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react';
 import { anchorPanel, observePanelSize } from './anchored-panel';
 import { Icon, PlayerIcon } from './icon';
@@ -38,6 +38,25 @@ export function NumberStepper({ decrease, increase, step, reset, children }: {
     {children}
     {button(increase, step ? <bdi dir="ltr">+{step}</bdi> : <Icon name="plus" />)}
     {reset && button(reset, <Icon name="reload" size={17} />)}
+  </div>;
+}
+
+export function PlaybackDelay({ label, decrease, increase, increment, reset, error, saving, cancel, ...input }: {
+  label: string; decrease: StepButton; increase: StepButton; increment: number; reset(): void;
+  error?: string; saving?: boolean; cancel?(): void;
+} & ComponentProps<'input'>) {
+  const t = useMessages(), id = useId();
+  return <div className="track-delay" aria-busy={saving}>
+    <label htmlFor={id}>{label}</label>
+    <NumberStepper step={increment} decrease={decrease} increase={increase}
+      reset={{ label: t('player:resetDelay'), press: reset }}>
+      <input {...input} id={id} dir="ltr" type="number" aria-describedby={error ? id + '-error' : undefined}
+        onKeyDown={event => {
+          if (cancel && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); }
+          else input.onKeyDown?.(event);
+        }} />
+    </NumberStepper>
+    {error && <p id={id + '-error'} className="error" role="alert">{error}</p>}
   </div>;
 }
 
@@ -149,8 +168,8 @@ export function MultiChoiceMenu<T extends Value>(props: MenuProps<T> & { value: 
   return <Menu<T> {...props} multiple />;
 }
 
-export function PlaybackOptions({ ref, label, onOpen, children }: {
-  ref?: RefObject<HTMLDetailsElement | null>; label: string; onOpen(): void; children: ReactNode;
+export function PlaybackOptions({ ref, label, name, onOpen, children }: {
+  ref?: RefObject<HTMLDetailsElement | null>; label: string; name?: string; onOpen?(): void; children: ReactNode;
 }) {
   const local = useRef<HTMLDetailsElement>(null);
   const target = ref ?? local;
@@ -165,7 +184,15 @@ export function PlaybackOptions({ ref, label, onOpen, children }: {
       item?.scrollIntoView({ block: 'nearest' });
     }, panel);
   }, [target]);
-  return <details ref={target} className="audio-options" onToggle={event => { if (event.currentTarget.open) onOpen(); }}>
+  return <details ref={target} className="audio-options" name={name} onToggle={event => {
+    const section = event.currentTarget;
+    if (!section.open) return;
+    onOpen?.();
+    const body = section.closest<HTMLElement>('.player-drawer > [data-group]');
+    if (!body?.clientHeight) return;
+    const bounds = section.getBoundingClientRect(), viewport = body.getBoundingClientRect();
+    if (bounds.top < viewport.top || bounds.bottom > viewport.bottom) body.scrollTop += bounds.top - viewport.top - 6;
+  }}>
     <summary>{label}<Icon name="down" size={16} /></summary>
     {children}
   </details>;

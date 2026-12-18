@@ -646,7 +646,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 .schema-number { display: grid; gap: var(--mm-space-xs); min-width: 0; }
 .number-stepper {
   --reset-width: 0px;
-  display: grid; grid-template-columns: minmax(var(--tap-target), 1fr) minmax(0, 1.5fr) minmax(var(--tap-target), 1fr) var(--reset-width);
+  display: grid; grid-template-columns: minmax(var(--tap-target), 1fr) minmax(var(--stepper-input-min, 0px), 1.5fr) minmax(var(--tap-target), 1fr) var(--reset-width);
   align-items: stretch; min-width: 0; position: relative; isolation: isolate;
 }
 .number-stepper[data-reset] { --reset-width: var(--tap-target); }

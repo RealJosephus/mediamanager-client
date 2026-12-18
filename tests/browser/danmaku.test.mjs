@@ -138,6 +138,12 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await openPanel(page, 'comments');
   const appearance = panel.getByText('Comment appearance', { exact: true });
   await appearance.click();
+  await page.waitForFunction(() => {
+    const options = document.querySelectorAll('.danmaku-panel details[open] .choice-trigger');
+    const body = options[0]?.closest('[data-group]')?.getBoundingClientRect();
+    return options.length === 4 && options[0].getBoundingClientRect().top >= body.top &&
+      options[3].getBoundingClientRect().bottom <= body.bottom;
+  });
   async function setAppearance(label, value) {
     await panel.getByRole('button', { name: new RegExp('^' + label + ' ') }).click();
     await panel.getByRole('option', { name: value, exact: true }).click();
@@ -151,10 +157,13 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.equal(await video.evaluate(el => getComputedStyle(el).opacity), '1');
   await appearance.click();
   const filters = panel.getByText('Comment filters', { exact: true });
-  await filters.click();
   const offset = panel.getByLabel('Comment delay (seconds)');
   await offset.fill('600.1');
   await panel.getByRole('alert').filter({ hasText: 'Enter a delay' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await offset.inputValue(), '0');
+  assert.ok(await offset.isVisible());
+  await offset.fill('600.1');
   await offset.blur();
   assert.equal(await offset.inputValue(), '0');
   await offset.fill('-600');
@@ -166,9 +175,9 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await closePanel(page);
   await colorFrame(1);
   await openPanel(page, 'comments');
-  await offset.fill('0');
+  await panel.getByRole('button', { name: 'Reset to zero' }).click();
+  assert.equal(await offset.inputValue(), '0');
   await heat.waitFor();
-  await filters.click();
   await panel.getByText('Find comments online', { exact: true }).click();
   const proxy = panel.getByLabel('CORS proxy URL', { exact: false });
   assert.match(await proxy.inputValue(), /^https:\/\/.+\/cors\/$/);

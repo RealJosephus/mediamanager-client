@@ -7,12 +7,12 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
 import { pluginInputValues, restoreSchemaValues, type DanmakuComment, type DanmakuFingerprint,
   type DanmakuMatch, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { openPluginWorker } from './library-source';
 import type { LibraryHost } from './library-host-port';
 import { PluginFields, type PluginFieldValues } from './plugin-fields';
 import { Icon } from './icon';
-import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { ChoiceMenu, PlaybackOptions, SettingSwitch } from './selection-controls';
 import { DanmakuLayer } from './video-mask-controls';
 import { DanmakuHeatmap } from './danmaku-heatmap';
 import type { CommentClock } from './danmaku-layout';
@@ -20,7 +20,7 @@ import { useDanmakuPreference } from './danmaku-preference';
 import type { PreferenceStore } from '@mediamanager/app-state/preferences';
 import type { LevelController } from '@mediamanager/app-state/playback-levels';
 import type { MaskFrameSource } from './video-mask-plan';
-import { DanmakuFilters, initialDanmakuSettings, type DanmakuSettings } from './danmaku-filters';
+import { DanmakuDelay, DanmakuFilters, initialDanmakuSettings, type DanmakuSettings } from './danmaku-filters';
 
 type ClockSample = { time: number; paused: boolean; ended: boolean; buffering?: boolean };
 interface PlaybackComments {
@@ -49,7 +49,7 @@ interface CurrentSelection {
 function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, scope = 'local', media, sidecars, readLocalSidecar,
   readSidecar, readFingerprint, selection }: PlaybackComments & { selection: RefObject<CurrentSelection> }) {
   const t = useMessages(), client = useRef<ReturnType<typeof openPluginWorker>>(null);
-  const closePanel = useClosePlayerPanel();
+  const closePanel = useClosePlayerPanel(), group = useId();
   const [choosing, setChoosing] = useState(false), [automaticError, setAutomaticError] = useState<MessageKey>();
   const [plugins, setPlugins] = useState<RegisteredPluginStatus[]>([]), [plugin, setPlugin] = useState<RegisteredPluginStatus>();
   const [writes] = useState(commentWrites);
@@ -247,8 +247,8 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
         if (!xml) throw new Error('xml');
         await load(worker, undefined, xml);
       })}>{t('danmaku:sidecar')}</button>}
-      <details>
-        <summary>{t('danmaku:online')}</summary>
+      <DanmakuDelay key={plugin.id} settings={settings} busy={busy} onChange={updateSettings} />
+      <PlaybackOptions name={group} label={t('danmaku:online')}>
         <form className="danmaku-lookup" onSubmit={event => {
           event.preventDefault();
           const submitter = (event.nativeEvent as SubmitEvent).submitter;
@@ -276,12 +276,12 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
           onClick={() => setPage(page - 12)}>{t('danmaku:previousMatches')}</button>}
         {matches && page + 12 < matches.length && <button className="secondary" disabled={busy}
           onClick={() => setPage(page + 12)}>{t('danmaku:moreMatches')}</button>}
-      </details>
+      </PlaybackOptions>
       {saveError && <p role="alert">{t('danmaku:saveFailed')}</p>}
     </>}
     {error && <p role="alert">{t(error)}</p>}
     {rendererFailed && <p role="alert">{t('danmaku:rendererError')}</p>}
-    {plugin && <DanmakuFilters key={plugin.id} settings={settings} busy={busy} onChange={updateSettings} />}
+    {plugin && <DanmakuFilters key={plugin.id} group={group} settings={settings} busy={busy} onChange={updateSettings} />}
     {!!comments?.length && stage.current && <DanmakuHeatmap stage={stage.current} comments={comments}
       duration={fingerprint.durationSeconds ?? 0} offset={settings.offset} />}
     {!!comments?.length && stage.current && client.current && !rendererFailed &&
