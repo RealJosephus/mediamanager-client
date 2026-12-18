@@ -1140,7 +1140,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {!!catalog?.warnings?.length && <Text className="text-secondary text-lg">{t('library:sourceUnavailable', { names: catalog.warnings.join(', ') })}</Text>}
       <FlashList data={catalog?.entries ?? []} numColumns={4} drawDistance={480} keyExtractor={entry => entry.key}
         ListEmptyComponent={catalog ? <Text className="text-secondary text-lg">{t('library:empty')}</Text> : undefined}
-        ListFooterComponent={catalog?.next != null ? <Action label={t('library:loadMore')} press={() => {
+        ListFooterComponent={catalog?.next != null ? <Action label={t(shelf === 'movie' ? 'library:loadMore' : shelf === 'series' ?
+          'library:loadMoreShows' : shelf === 'next' ? 'library:loadMoreNextUp' : 'home:more')} pending={busy} press={() => {
           const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
           void run(() => load(hub, shelf, slot ?? '', query, catalog.next!, catalog.cursor), page => setCatalog(catalog.cursor ? page : { ...page,
             entries: [...new Map([...catalog.entries, ...page.entries].map(entry => [entry.key, entry])).values()] }));

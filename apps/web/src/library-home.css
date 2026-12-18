@@ -163,7 +163,7 @@
 .anchored-popover[data-sheet=true] .library-nav { grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr)); }
 dialog.modal.home-settings { width: min(720px, 96vw); height: min(736px, 94dvh); padding: 0; }
 dialog.modal.home-settings[open] { display: flex; flex-direction: column; }
-:is(.discovery-view, .catalog-view, .live-guide) .catalog-notice {
+:is(.discovery-view, .catalog-view, .live-guide, .music-library) .catalog-notice {
   padding: var(--mm-space-md); border: 1px solid var(--color-line); border-radius: var(--mm-radius-lg);
 }
 .source-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--mm-space-sm); }
@@ -178,7 +178,7 @@ dialog.modal.home-settings[open] { display: flex; flex-direction: column; }
   .home-shell > .mm-empty-state > svg { display: none; }
   .mm-empty-state > .source-actions { margin-block-start: 0; }
 }
-.discovery-view .catalog-notice > span { min-width: min(100%, 7rem); }
+:is(.discovery-view, .music-library) .catalog-notice > span { min-width: min(100%, 7rem); }
 .discovery-view > .catalog-notice + .mm-load-button { margin-block-start: var(--mm-space-md); }
 .home-title, .home-row header, .catalog-heading, .catalog-search, .catalog-tools {
   display: flex; align-items: center; gap: 8px; justify-content: space-between;

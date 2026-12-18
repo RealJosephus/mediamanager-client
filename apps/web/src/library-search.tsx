@@ -20,10 +20,10 @@ const firstListButton = (list: RefObject<HTMLElement | null>) => list.current?.q
 
 /** Enter the first new item after an explicit request. Don't interrupt later typing or navigation. */
 export function usePageAction(grid: RefObject<HTMLElement | null>, loading: boolean, selector: string,
-  fallback: RefObject<HTMLElement | null>, scope?: string) {
+  fallback: RefObject<HTMLElement | null>, scope?: unknown) {
   const action = useRef<HTMLButtonElement>(null);
   const recovery = useRef<HTMLButtonElement>(null);
-  const requested = useRef<{ button: HTMLButtonElement; scope?: string; previous: Set<HTMLButtonElement> }>(undefined);
+  const requested = useRef<{ button: HTMLButtonElement; scope?: unknown; previous: Set<HTMLButtonElement> }>(undefined);
   function request(load: () => void, button = action.current) {
     if (!button || loading || requested.current) return;
     button.focus({ preventScroll: true });

@@ -2,7 +2,7 @@ import type { SourceListMember, SourcePhotoAlbumEntry, SourcePhotoEntry, SourceP
 import { formatDateShort, formatMeasurement, formatWallClockTime, type HourCyclePreference } from '@mediamanager/i18n';
 import { useDeviceFormats } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { cardKey, type CatalogCard, type HomeClient, type LibraryHome } from './home.ts';
+import { appendEntries, cardKey, type CatalogCard, type HomeClient, type LibraryHome } from './home.ts';
 import type { useCatalogPages } from './catalog.ts';
 
 export type LoadPhotos = (search: string, offset: number, slotId: string, albumId?: string) => Promise<SourcePhotoPage>;
@@ -67,9 +67,9 @@ export function usePhotoLibrary(load: LoadPhotos, slotId: string) {
       if (request !== epoch.current) return;
       if (received.next !== null && (!Number.isSafeInteger(received.next) || received.next <= offset)) throw new Error('response');
       setFailed(false);
-      setPage(previous => ({ next: received.next, entries: [...new Map(
-        [...offset ? previous.entries : [], ...received.entries].map(entry => [entry.kind + ':' + entry.id, entry]),
-      ).values()] }));
+      setPage(previous => ({ next: received.next, entries: appendEntries(
+        offset ? previous.entries : [], received.entries, entry => entry.kind + ':' + entry.id,
+      ) }));
     } catch { if (request === epoch.current) setFailed(true); }
     finally { if (request === epoch.current) setLoading(false); }
   }, [load, slotId, search, album?.id]);

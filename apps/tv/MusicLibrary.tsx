@@ -11,7 +11,7 @@ import { FlashList } from '@shopify/flash-list';
 import { useEffect, useMemo, useRef, type Ref } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, Image, Pressable, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
-import { Action, CatalogTabs, LibraryHeading, Reorder } from './Action';
+import { Action, CatalogTabs, LibraryHeading, PageFooter, Reorder } from './Action';
 import { Icon } from './Icon';
 import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
 import { MusicLyrics } from './MusicLyrics';
@@ -138,16 +138,12 @@ function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useL
       <Action primary label={t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc')} press={() => library.enqueue(library.visibleTracks, 0)} />
       <Action label={t(library.discNumber === undefined ? 'library:queueAlbum' : 'library:queueDisc')} press={() => library.enqueue(library.visibleTracks)} />
     </View>}
-    {library.loading && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
-    {library.failed && <View className="flex-row items-center gap-3">
-      <Text accessibilityRole="alert" className="text-osd">{t('library:requestError')}</Text>
-      <Action label={t('common:retry')} press={library.retry} />
-    </View>}
     <FlashList key={[library.slot.slotId, route.shelf, route.artist?.id, route.album?.id, route.search].join(':')}
       data={library.entries} drawDistance={480} keyExtractor={item => item.kind === 'track' && item.queueId !== undefined ? String(item.queueId) : item.id}
       ListEmptyComponent={library.loading || library.failed ? undefined :
         <Text className="text-secondary text-lg">{t(library.queueView ? 'library:musicQueueEmpty' : 'library:musicEmpty')}</Text>}
-      ListFooterComponent={library.canLoadMore && !library.loading ? <Action label={t('library:musicLoadMore')} press={library.loadMore} /> : undefined}
+      ListFooterComponent={<PageFooter more={library.canLoadMore} loading={library.loading} load={library.loadMore} retry={library.retry}
+        error={library.failed ? t(library.canLoadMore ? 'library:moreFailed' : 'library:requestError') : undefined} />}
       renderItem={({ item, index, target }) => {
         const disc = library.discHeading(index);
         const queueId = item.kind === 'track' ? item.queueId : undefined;

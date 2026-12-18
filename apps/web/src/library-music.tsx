@@ -19,8 +19,8 @@ import { focusAndReveal } from './gamepad-navigation';
 import { ListItemTools, useListReorder } from './list-reorder';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, MoreActions } from './selection-controls';
-import { BrowseSearch } from './library-search';
-import { EmptyState } from './empty-state';
+import { BrowseSearch, usePageAction } from './library-search';
+import { EmptyState, LoadButton, RetryNotice } from './empty-state';
 import './library-music.css';
 
 export default function LibraryMusic({ source, lists, target, consumed, slots, currentSlot, playback, expanded, expand, occupied, formatTime }: {
@@ -57,7 +57,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   const field = useRef<HTMLInputElement>(null);
   const queueTab = useRef<HTMLButtonElement>(null);
   const pane = useRef<HTMLElement>(null);
-  const origins = useRef(new WeakMap<typeof route, string>());
+  const origins = useRef(new WeakMap<typeof route, { id: string; top: number }>());
   const returning = useRef(false);
   const trackList = library.queueView || !!route.album || route.shelf === 'tracks' || route.shelf === 'audiobooks';
   useLayoutEffect(() => {
@@ -70,10 +70,11 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     const list = pane.current;
     if (!list || !returning.current || !library.entries.length) return;
     returning.current = false;
-    const id = origins.current.get(route);
+    const origin = origins.current.get(route);
     origins.current.delete(route);
-    const item = list.querySelector<HTMLButtonElement>(id ? '[data-music-id="' + CSS.escape(id) + '"]' : '.music-item[aria-current]');
+    const item = list.querySelector<HTMLButtonElement>(origin ? '[data-music-id="' + CSS.escape(origin.id) + '"]' : '.music-item[aria-current]');
     if (!item || document.activeElement !== heading.current) return;
+    if (origin) list.scrollTop = origin.top;
     focusAndReveal(item);
   }, [expanded, route, listening.readingLyrics, library.entries.length, library.queueReady]);
 
@@ -135,26 +136,27 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
       </div>
       {library.storageError && <p role="alert">{t('library:musicStorageError')} <button className="secondary" onClick={library.retryStorage}>{t('common:retry')}</button></p>}
       {!library.queueReady && !library.storageError && <p role="status">{t('library:loading')}</p>}
-      {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} field={field} queueTab={queueTab}
-        remember={id => origins.current.set(route, id)} />}
+      {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} field={field} heading={heading} queueTab={queueTab}
+        remember={id => origins.current.set(route, { id, top: pane.current?.scrollTop ?? 0 })} />}
     </section>}
     {current && <LibraryMusicPlayer entry={current} library={library} listening={listening} playback={playback} host={source.host}
       compact={!expanded} restore={() => expand(true)} formatTime={formatTime} />}
   </div>;
 }
 
-function MusicCatalog({ library, lists, field, queueTab, remember }: {
+function MusicCatalog({ library, lists, field, heading, queueTab, remember }: {
   lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>; field: RefObject<HTMLInputElement | null>;
-  queueTab: RefObject<HTMLButtonElement | null>;
+  heading: RefObject<HTMLHeadingElement | null>; queueTab: RefObject<HTMLButtonElement | null>;
   remember(id: string): void;
 }) {
   const t = useMessages(), { route } = library;
   const list = useRef<HTMLOListElement>(null);
+  const { action, request } = usePageAction(list, library.loading, '.music-item', route.album ? heading : field, route);
   const reorder = useListReorder(false);
   const play = t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc');
   return <>
     {!route.album && !library.queueView && <BrowseSearch shortcut field={field} results={list} draft={library.draft}
-      change={library.setDraft} query={route.search} loading={library.loading} failed={library.failed} search={library.search}
+      change={library.setDraft} query={route.search} loading={library.loading} failed={library.failed && !library.canLoadMore} search={library.search}
       empty={!library.entries.length ? t('library:musicEmpty') : undefined} />}
     {library.visibleTracks.length > 0 && <div className="library-detail-actions">
       {library.discs.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:musicDiscs')} value={String(library.discNumber ?? 'all')}
@@ -166,8 +168,7 @@ function MusicCatalog({ library, lists, field, queueTab, remember }: {
       <IconButton icon="queue-add" label={t(library.discNumber === undefined ? 'library:queueAlbum' : 'library:queueDisc')}
         onClick={() => library.enqueue(library.visibleTracks)} />
     </div>}
-    {library.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={library.retry}>{t('common:retry')}</button></p>}
-    {library.loading && <p role="status">{t('library:loading')}</p>}
+    {library.loading && !library.failed && !library.canLoadMore && <p role="status">{t('library:loading')}</p>}
     {!library.loading && !library.failed && !library.entries.length && (library.queueView || route.album || !route.search) &&
       <EmptyState icon="music" title={t(library.queueView ? 'library:musicQueueEmpty' : 'library:musicEmpty')} />}
     <ol className={library.queueView ? 'music-list list-rows' : 'music-list'} ref={list}>{library.entries.map((item, index) => {
@@ -227,6 +228,8 @@ function MusicCatalog({ library, lists, field, queueTab, remember }: {
         </div>
       </li>;
     })}</ol>
-    {library.canLoadMore && <button disabled={library.loading} className="secondary" onClick={library.loadMore}>{t('library:musicLoadMore')}</button>}
+    {library.failed ? <RetryNotice ref={action} message={t(library.canLoadMore ? 'library:moreFailed' : 'library:requestError')}
+      emptyIcon={library.canLoadMore ? undefined : 'music'} pending={library.loading} retry={() => request(library.retry)} />
+      : library.canLoadMore && <LoadButton ref={action} label={t('home:more')} pending={library.loading} load={() => request(library.loadMore)} />}
   </>;
 }

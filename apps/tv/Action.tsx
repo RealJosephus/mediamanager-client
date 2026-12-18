@@ -10,6 +10,17 @@ import { Pressable, ScrollView, StyleSheet, TVFocusGuideView, View, type LayoutC
 
 export const TVControlsActive = createContext(true);
 
+export function PageFooter({ more, loading, error, retry, load }: {
+  more: boolean; loading: boolean; error?: string; retry(): void; load(): void;
+}) {
+  const t = useMessages();
+  if (!more && !error) return loading ? <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text> : null;
+  return <View className="flex-row items-center gap-3">
+    {error && <Text accessibilityRole="alert" className="flex-1 text-osd">{error}</Text>}
+    <Action label={t(loading ? 'library:loading' : error ? 'common:retry' : 'home:more')} pending={loading} press={error ? retry : load} />
+  </View>;
+}
+
 export function Reorder({ index, count, move, compact }: { index: number; count: number; move(to: number): void; compact?: boolean }) {
   const t = useMessages();
   return <>

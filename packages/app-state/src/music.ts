@@ -2,7 +2,7 @@ import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { SourceAlbumEntry, SourceArtistEntry, SourceMusicPage, SourceTrackEntry } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { createLibraryHub } from './library.ts';
-import type { CardSource } from './home.ts';
+import { appendEntries, type CardSource } from './home.ts';
 import { createMusicQueue } from './music-queue.ts';
 export { sleepLabel, sleepPresets, type SleepPreset, stepMusicQueue, type QueuedTrack } from './music-queue.ts';
 export { useTrackLyrics, lyricText, type TrackLyrics } from './music-lyrics.ts';
@@ -34,7 +34,10 @@ export function albumOrder(tracks: readonly SourceTrackEntry[]) {
     || (a.trackNumber ?? Number.MAX_SAFE_INTEGER) - (b.trackNumber ?? Number.MAX_SAFE_INTEGER));
 }
 
-const root: MusicRoute = { shelf: 'artists', search: '' };
+// Keep loaded pages only for the open navigation path. Going back should not
+// refetch the first page or discard the artist that led to an album.
+type Visit = { route: MusicRoute; page?: SourceMusicPage<MusicItem> };
+const musicRoot = (): Visit => ({ route: { shelf: 'artists', search: '' } });
 const empty: SourceMusicPage<MusicItem> = { entries: [], next: null };
 async function loadMusic(api: MusicLibraryApi, slotId: string, route: MusicRoute, offset: number): Promise<SourceMusicPage<MusicItem>> {
   if (route.album) {
@@ -61,35 +64,38 @@ async function loadMusic(api: MusicLibraryApi, slotId: string, route: MusicRoute
 export function useMusicLibrary(api: MusicLibraryApi, slots: readonly ConnectionSlot[], currentSlot?: string, expanded = true) {
   const [chosen, setChosen] = useState<string>();
   const slot = slots.find(entry => entry.slotId === (chosen ?? currentSlot)) ?? slots[0]!;
+  const root = useMemo(musicRoot, [slot.slotId]);
   const [navigation, setNavigation] = useState({ slotId: slot.slotId, trail: [root] });
   const trail = navigation.slotId === slot.slotId ? navigation.trail : [root];
-  const route = trail.at(-1)!;
+  const { route, page: cached } = trail.at(-1)!;
   const [draft, setDraft] = useState('');
   const [discChoice, setDiscChoice] = useState<{ route: MusicRoute; number?: number }>();
-  const [result, setResult] = useState<{ route: MusicRoute; slotId: string; page: SourceMusicPage<MusicItem> }>();
-  const [request, setRequest] = useState<{ route: MusicRoute; slotId: string; failed: boolean }>();
+  const [request, setRequest] = useState<{ route: MusicRoute; slotId: string; failed: boolean; pending: boolean }>();
   const active = request?.route === route && request.slotId === slot.slotId ? request : undefined;
-  const loaded = result?.route === route && result.slotId === slot.slotId;
-  const page = loaded ? result.page : empty;
+  const loaded = !!cached;
+  const page = cached ?? empty;
   const queueView = route.shelf === 'queue';
   const failed = !!active?.failed;
   // A new query has no result yet, including the render before its fetch effect starts.
-  const loading = !queueView && !failed && (!loaded || !!active);
+  const loading = !queueView && (active?.pending ?? !loaded);
   const epoch = useRef(0);
-  const fetchPage = useCallback(async (offset: number) => {
+  const fetchPage = useCallback(async (offset: number, retrying = false) => {
     const id = ++epoch.current;
-    setRequest({ route, slotId: slot.slotId, failed: false });
+    setRequest({ route, slotId: slot.slotId, failed: retrying, pending: true });
     try {
       const received = await loadMusic(api, slot.slotId, route, offset);
       if (id !== epoch.current) return;
-      setResult(previous => {
-        const entries = offset && previous?.route === route && previous.slotId === slot.slotId
-          ? [...new Map([...previous.page.entries, ...received.entries].map(entry => [entry.id, entry])).values()] : received.entries;
-        return { route, slotId: slot.slotId, page: { entries, next: received.next } };
+      if (received.next !== null && (!Number.isSafeInteger(received.next) || received.next <= offset)) throw new Error('response');
+      setNavigation(previous => {
+        const path = previous.slotId === slot.slotId ? previous.trail : [root];
+        const visit = path.at(-1)!;
+        if (visit.route !== route) return previous;
+        const entries = appendEntries(offset ? visit.page?.entries ?? [] : [], received.entries, entry => entry.id);
+        return { slotId: slot.slotId, trail: [...path.slice(0, -1), { route, page: { entries, next: received.next } }] };
       });
       setRequest(undefined);
-    } catch { if (id === epoch.current) setRequest({ route, slotId: slot.slotId, failed: true }); }
-  }, [api, route, slot.slotId]);
+    } catch { if (id === epoch.current) setRequest({ route, slotId: slot.slotId, failed: true, pending: false }); }
+  }, [api, route, slot.slotId, root]);
   useEffect(() => { setDraft(route.search); }, [route, slot.slotId]);
   useEffect(() => {
     if (!expanded) return;
@@ -127,7 +133,9 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     if (!index || disc !== (visibleTracks[index - 1]?.discNumber ?? 1)) return disc;
   }
 
-  function navigate(next: MusicRoute[], slotId = slot.slotId) {
+  function navigate(next: Visit[], slotId = slot.slotId) {
+    ++epoch.current;
+    setRequest(undefined);
     setNavigation({ slotId, trail: next });
   }
   function enqueue(tracks: readonly SourceTrackEntry[], start?: number) {
@@ -143,26 +151,26 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     chooseDisc(number?: number) { setDiscChoice({ route, number }); },
     previous: currentIndex > 0, next: currentIndex >= 0 && currentIndex + 1 < queue.entries.length,
     canLoadMore: !queueView && page.next !== null,
-    loadMore() { if (!loading && page.next !== null) void fetchPage(page.next); },
-    retry() { void fetchPage(page.next ?? 0); },
+    loadMore() { if (!loading && !failed && page.next !== null) void fetchPage(page.next); },
+    retry() { if (!loading && failed) void fetchPage(page.next ?? 0, true); },
     chooseSource(id: string, keepItem = true) {
-      if (!slots.some(item => item.slotId === id)) return;
+      if (id === slot.slotId || !slots.some(item => item.slotId === id)) return;
       const target = keepItem ? musicRouteForSource(route, id) : undefined;
       setChosen(id);
-      navigate(target ? [root, target] : [root], id);
+      navigate(target ? [musicRoot(), { route: target }] : [musicRoot()], id);
     },
     chooseShelf(shelf: MusicShelf) {
       if (shelf === 'queue') {
-        if (!queueView) navigate([...trail, { shelf, search: '' }]);
+        if (!queueView) navigate([...trail, { route: { shelf, search: '' } }]);
       } else if (route.artist && (shelf === 'tracks' || shelf === 'albums')) {
-        navigate([...trail.slice(0, -1), { shelf, search: '', artist: route.artist, sources: route.sources }]);
-      } else navigate([{ shelf, search: '' }]);
+        navigate([...trail.slice(0, -1), { route: { shelf, search: '', artist: route.artist, sources: route.sources } }]);
+      } else navigate([{ route: { shelf, search: '' } }]);
     },
     back() { if (trail.length > 1) navigate(trail.slice(0, -1)); },
-    search(text: string) { navigate([...trail.slice(0, -1), { ...route, search: text.trim() }]); },
+    search(text: string) { navigate([...trail.slice(0, -1), { route: { ...route, search: text.trim() } }]); },
     open(item: MusicItem, sources?: readonly CardSource[]) {
-      if (item.kind === 'artist') navigate([...trail, { shelf: 'albums', search: '', artist: item, sources }]);
-      else if (item.kind === 'album') navigate([...trail, { shelf: 'tracks', search: '', album: item, sources }]);
+      if (item.kind === 'artist') navigate([...trail, { route: { shelf: 'albums', search: '', artist: item, sources } }]);
+      else if (item.kind === 'album') navigate([...trail, { route: { shelf: 'tracks', search: '', album: item, sources } }]);
       else if (item.queueId !== undefined) controls.select(item.queueId);
       else if (route.album) enqueue(visibleTracks, visibleTracks.findIndex(track => track.id === item.id));
       else enqueue([item], 0);

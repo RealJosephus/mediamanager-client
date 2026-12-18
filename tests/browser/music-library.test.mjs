@@ -15,6 +15,7 @@ for (const quality of [false, true]) test(quality
   const user = '1'.repeat(32), token = 'music-test-token', fixture = createMusicFixture(user, token);
   const film = { Id: '9'.repeat(32), Type: 'Movie', Name: 'Listening room', RunTimeTicks: 600_000_000 };
   const { intro, main, reports, reads, opened, discReads, lyricReads } = fixture;
+  const artistPages = [], firstAppend = Promise.withResolvers();
   if (quality) fixture.transcode = (wave, rate, ticks) => execFileSync('ffmpeg', [
     '-v', 'error', '-i', 'pipe:0', '-ss', String(ticks / 1e7), '-vn', '-ar', '44100', '-c:a', 'libmp3lame',
     '-b:a', String(rate), '-f', 'mp3', 'pipe:1'], { input: wave });
@@ -31,6 +32,18 @@ for (const quality of [false, true]) test(quality
           const chunks = [];
           for await (const chunk of req) chunks.push(chunk);
           const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+          if (path === '/Artists' && params.get('SearchTerm') === 'Live') {
+            const offset = Number(params.get('StartIndex'));
+            artistPages.push(offset);
+            if (offset === 40 && artistPages.length === 2) {
+              await firstAppend.promise;
+              return json({}, 503);
+            }
+            const artists = Array.from({ length: 45 }, (_, i) => ({
+              Id: i === 40 ? '2'.repeat(32) : i.toString(16).padStart(32, '0'), Type: 'MusicArtist', Name: 'Live ' + (i + 1),
+            }));
+            return json({ Items: artists.slice(offset, offset + 40), TotalRecordCount: artists.length });
+          }
           if (fixture.respond(path.slice(1), params, req, res, body)) return;
           if (!req.headers.authorization?.includes('Token="' + token + '"')) return json({}, 401);
           if (path === '/Users/' + user + '/Items') {
@@ -84,6 +97,39 @@ for (const quality of [false, true]) test(quality
   await page.getByRole('button', { name: /Two Sides/ }).waitFor();
   await page.keyboard.press('Escape');
   await button('The Quartet').and(page.locator(':focus')).waitFor();
+  if (!quality) {
+    const pane = page.locator('.music-library'), focus = page.locator(':focus');
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.getByRole('searchbox').fill('Live');
+    await page.keyboard.press('Enter');
+    await button('Live 1').and(focus).waitFor();
+    const moreArtists = button('Load more');
+    await moreArtists.scrollIntoViewIfNeeded();
+    try {
+      await moreArtists.press('Enter');
+      await pane.locator('.mm-load-button[aria-busy=true]:focus').waitFor();
+      await page.keyboard.press('Enter');
+    } finally { firstAppend.resolve(); }
+    await button('Retry').and(focus).waitFor();
+    assert.equal(await moreArtists.count(), 0);
+    assert.ok(await pane.evaluate(panel => {
+      const notice = panel.querySelector('[role=alert]').getBoundingClientRect();
+      return notice.top >= panel.querySelector('.library-navigation').getBoundingClientRect().bottom &&
+        notice.bottom <= panel.getBoundingClientRect().bottom + 1;
+    }), 'The error and retry control should be visible next to the last artist');
+    await page.keyboard.press('Enter');
+    const artist = button('Live 41').and(focus);
+    await artist.waitFor();
+    const top = await pane.evaluate(panel => panel.scrollTop);
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: /Two Sides/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await artist.waitFor();
+    assert.equal(await pane.evaluate(panel => panel.scrollTop), top);
+    assert.equal(await pane.locator('.music-item').count(), 45);
+    assert.deepEqual(artistPages, [0, 40, 40]);
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill('quart');
   const emptyResults = await page.locator('.music-library').evaluateHandle(pane => {

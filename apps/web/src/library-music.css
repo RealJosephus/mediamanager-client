@@ -69,6 +69,7 @@
 .music-cover.artist { border-radius: 50%; }
 .music-list { list-style: none; padding: 0; margin-block: var(--panel-padding); }
 .music-list:empty { display: none; }
+.music-library > .mm-load-button { min-height: var(--tap-target); outline-offset: -3px; }
 .music-list [data-dragging] .music-row { background: var(--mm-surface-3); }
 @container list-rows (width < 340px) {
   .music-row .music-cover-frame { display: none; }
