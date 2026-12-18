@@ -5,7 +5,7 @@ import { Modal } from './LocalizedModal';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';
 import { formatMeasurement, formatNumber, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
-import { useMessages } from '@mediamanager/i18n/react';
+import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { syncItemAction } from '@mediamanager/app-state/sync-play-view';
 import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
   useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
@@ -269,7 +269,7 @@ function DetailActions({ item, actions, busy }: { item: Item; actions: VideoActi
 function Controls({ props, inline }: { props: Common & MovieProps; inline: boolean }) {
   const { movie, busy, formatLocale } = props, t = useMessages();
   const version = editionFor(movie), info = mediaFacts(version, formatLocale).join(' · ');
-  const groups = mediaTrackGroups(version?.tracks);
+  const groups = mediaTrackGroups(version?.tracks, deviceTrackPreferences());
   const [manual, choose] = useState<Preselection>({}), [technical, explain] = useState(false);
   const values = { ...preferredTracks(version?.tracks, props.trackPreferences, manual.audio), ...manual };
   const play = (position: number) => props.play(position, values);

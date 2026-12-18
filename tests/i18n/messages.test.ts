@@ -6,7 +6,7 @@ import { localeLoaders } from '../../packages/i18n/src/locales.ts';
 import {
   accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatMeasurement, formatWallClockTime, i18n, languageMatchesPreference,
   extensionLabels, headsetNotice, ruleTransferLabels, videoOutputNotice, preferredTracks, supportedLocaleCatalog, type TrackPreferences,
-  inlineStep, localeTag, mediaLanguageName, mediaTrackLabel, message, metadataFallbackChain, resolveCjkGlyphVariant,
+  inlineStep, localeTag, mediaLanguageName, mediaTrackLabel, message, metadataFallbackChain, orderMediaTracks, resolveCjkGlyphVariant,
   resolveFormatLocale, resolveMetadataLocale, textDirection, translateServerContractTerm,
 } from '../../packages/i18n/src/index.ts';
 
@@ -33,6 +33,27 @@ test('track choices respect manual audio, forced captions, script and unconfigur
   assert.deepEqual(accountTrackSettings({ ...user, audioLanguage: 'original', subtitleLanguage: 'off' }),
     { audioLanguage: '', subtitleLanguage: '', playDefaultAudio: true, subtitleMode: 'None' });
   assert.equal(accountTrackSettings({ ...user, audioLanguage: 'follow-ui', uiLocale: 'de-DE' }).audioLanguage, 'deu');
+});
+
+test('long track menus surface the preferred script and language without renumbering decoder tracks', () => {
+  const tracks = [
+    { id: 21, language: 'ger' }, { id: 4, language: 'jpn' }, { id: 2, language: 'eng' },
+    { id: 9, language: 'zho', title: 'zh-Hans.Simplified' },
+    { id: 7, language: 'zho', title: 'zh-Hant.Traditional' },
+    { id: 51, language: 'en', title: 'Commentary' }, { id: 12, title: 'cht' },
+  ];
+  const prefs: TrackPreferences = { uiLocale: 'zh-HK', audioLanguage: 'original', subtitleLanguage: 'follow-ui', subtitleMode: 'Default' };
+  const ids = (changes: Partial<TrackPreferences>, kind: 'audio' | 'subtitle' = 'subtitle') =>
+    orderMediaTracks(tracks, kind, { ...prefs, ...changes }).map(track => track.id);
+  assert.deepEqual(ids({}), [7, 12, 9, 21, 4, 2, 51]);
+  assert.deepEqual(ids({ uiLocale: 'zh-CN' }), [9, 7, 12, 21, 4, 2, 51]);
+  assert.deepEqual(ids({ subtitleLanguage: 'eng' }), [2, 51, 21, 4, 9, 7, 12]);
+  assert.deepEqual(ids({ audioLanguage: 'ja' }, 'audio'), [4, 21, 2, 9, 7, 51, 12]);
+  assert.equal(orderMediaTracks(tracks, 'audio', prefs), tracks);
+  assert.equal(orderMediaTracks(tracks, 'subtitle', { ...prefs, subtitleLanguage: 'off' }), tracks);
+  const short = tracks.slice(0, 5);
+  assert.equal(orderMediaTracks(short, 'subtitle', prefs), short);
+  assert.deepEqual(tracks.map(track => track.id), [21, 4, 2, 9, 7, 51, 12]);
 });
 
 test('measurement precision follows the selected region without grouping pixel or frame counts', () => {

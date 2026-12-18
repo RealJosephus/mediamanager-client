@@ -112,25 +112,30 @@ const trackVariants = [
   ['el', /^Greek, Modern \(1453-\)$/i],
 ] as const;
 
-/** Match only whole language titles. Extra text can identify a different edition. */
-export function mediaLanguageTitle(tag: string | null | undefined, title: string) {
-  const language = mediaLanguageName(tag);
+function titleVariant(tag: string | null | undefined, title: string) {
   // External subtitle files can report just a Chinese script code as the
   // title, with no language tag. Keep named editions and conflicting tags.
   const script = mediaLanguageAliases[title.toLowerCase()] ?? title;
-  if (/^zh-(?:Hans|Hant)$/i.test(script) && (!language || tag && languageMatchesPreference(tag, script)))
-    return mediaLanguageName(script);
-  if (!language || !tag) return;
+  if (/^zh-(?:Hans|Hant)$/i.test(script) && (!tag?.trim() || tag.toLowerCase() === 'und' || languageMatchesPreference(tag, script)))
+    return script;
+  if (!tag) return;
   // Sidecar titles can repeat their locale, e.g. "es-419.Latin American".
   // Strip it only for a matching variant, never for a named translation.
-  const variant = trackVariants.find(([locale, pattern]) => {
+  return trackVariants.find(([locale, pattern]) => {
     const qualified = title.toLowerCase().startsWith(locale.toLowerCase() + '.');
     if (!pattern.test(qualified ? title.slice(locale.length + 1) : title) || !languageMatchesPreference(tag, locale)) return false;
     const region = parseMediaLanguage(tag)?.region;
     const variantRegion = parseMediaLanguage(locale)?.region;
     return !region || !variantRegion || region === variantRegion;
-  });
-  if (variant) return mediaLanguageName(variant[0]);
+  })?.[0];
+}
+
+/** Match only whole language titles. Extra text can identify a different edition. */
+export function mediaLanguageTitle(tag: string | null | undefined, title: string) {
+  const variant = titleVariant(tag, title);
+  if (variant) return mediaLanguageName(variant);
+  const language = mediaLanguageName(tag);
+  if (!language || !tag) return;
   if ([language, languageDisplayName(tag, 'en-US'), tag].some(name => name?.toLowerCase() === title.toLowerCase()) ||
     /^[a-z]{2,3}(?:-[a-z\d]{2,4})*$/i.test(title) && mediaLanguageName(title) === language) return language;
 }
@@ -415,6 +420,27 @@ export interface TrackPreferences {
   subtitleMode: 'Default' | 'Smart' | 'Always' | 'OnlyForced' | 'None';
   preferAudio?: boolean;
   preferSubtitles?: boolean;
+}
+
+/** Reorder long menus only. Playback defaults and decoder indices stay in provider order. */
+export function orderMediaTracks<T extends { language?: string | null; title?: string | null }>(
+  tracks: readonly T[], kind: 'audio' | 'subtitle', preferences?: TrackPreferences,
+): readonly T[] {
+  const language = kind === 'audio' ? preferences?.audioLanguage : preferences?.subtitleLanguage ?? 'follow-ui';
+  if (tracks.length < 6 || !language || language === 'original' || language === 'off') return tracks;
+  const target = parseMediaLanguage(language === 'follow-ui'
+    ? preferences ? resolveUiLocale(preferences.uiLocale) : resolvedUiLocale() : language);
+  if (!target) return tracks;
+  const matches: T[] = [], variants: T[] = [], other: T[] = [];
+  for (const track of tracks) {
+    const tag = (track.title && titleVariant(track.language, track.title.trim())) || track.language;
+    const actual = tag && parseMediaLanguage(tag);
+    if (!actual || actual.language !== target.language) other.push(track);
+    else if (target.script && actual.script && actual.script !== target.script ||
+             target.region && actual.region && actual.region !== target.region) variants.push(track);
+    else matches.push(track);
+  }
+  return matches.length || variants.length ? [...matches, ...variants, ...other] : tracks;
 }
 
 const serverLanguages: Readonly<Record<string, string>> = {

@@ -1,6 +1,6 @@
 import type { QualityOption, SourceAudioTrack, SourceCatalogDetail, SourceVideoFilter, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message } from '@mediamanager/i18n';
+import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message, orderMediaTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { mergeCatalogEntries, normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
 import { videoCandidate, videoGroup } from './catalog-merge.ts';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedCatalogEntry, MergedSourceRef } from './library.ts';
@@ -240,7 +240,7 @@ export function mediaFacts(edition: SourceMediaVersion | undefined, locale?: str
 }
 
 /** Keep track names and indexes identical in the picker and media information. */
-export function mediaTrackGroups(tracks: readonly SourceTrackSummary[] = []) {
+export function mediaTrackGroups(tracks: readonly SourceTrackSummary[] = [], preferences?: TrackPreferences) {
   return (['audio', 'subtitle'] as const).flatMap(kind => {
     const items = tracks.filter(track => track.kind === kind).map(track => ({ track, ...describeTrack(track) }));
     if (!items.length) return [];
@@ -253,14 +253,15 @@ export function mediaTrackGroups(tracks: readonly SourceTrackSummary[] = []) {
       const flags = [mixed && track.external && message('library:externalTrack'), track.default && message('home:default')]
         .filter(Boolean).join(' · ');
       const subtitle = [detail, flags].filter(Boolean).join(' · ');
-      return { value: track.index, label, subtitle, note: shared ? flags : subtitle, preferred: track.default };
+      return { value: track.index, label, subtitle, note: shared ? flags : subtitle, preferred: track.default,
+        language: track.language, title: track.title };
     });
     // A server's default subtitle is not necessarily enabled by the player.
     const fallback = kind === 'audio' ? rows.find(row => row.preferred) ?? rows[0] : undefined;
     const choices = [
       { value: -2, label: message('common:automatic'), subtitle: fallback?.label, triggerLabel: fallback?.label },
       ...(kind === 'subtitle' ? [{ value: -1, label: message('common:off') }] : []),
-      ...rows,
+      ...orderMediaTracks(rows, kind, preferences),
     ];
     return [{ kind, title: message(kind === 'audio' ? 'library:techAudio' : 'library:techSubtitle'), shared, rows, choices }];
   });

@@ -163,6 +163,12 @@ test('track labels localize server defaults without losing named editions', asyn
   assert.deepEqual(captions!.choices.map(row => row.value), [-2, -1, 8, 12]);
   assert.equal(displayTrack(captions!.choices[0]!), '自动');
   assert.deepEqual(captions!.rows.map(row => row.note), ['SRT · 默认', 'ASS · 外挂']);
+  const [longList] = mediaTrackGroups(['jpn', 'eng', 'ger', 'fre', 'spa', 'kor', 'cht', 'chs'].map((language, index) =>
+    ({ kind: 'subtitle', index: index + 10, language })), {
+    uiLocale: 'zh-CN', audioLanguage: 'original', subtitleLanguage: 'follow-ui', subtitleMode: 'Default',
+  });
+  assert.deepEqual(longList!.choices.map(row => row.value), [-2, -1, 17, 16, 10, 11, 12, 13, 14, 15]);
+  assert.deepEqual(longList!.rows.map(row => row.value), [10, 11, 12, 13, 14, 15, 16, 17]);
   const labels = audioTrackLabels([{ index: 34 }, { index: 33 }, { index: 7 }], {
     ...feature.versions[0]!, tracks: [
       { ...audio, index: 33 }, { ...audio, index: 34, default: true }, { ...audio, index: 45 },

@@ -1842,6 +1842,8 @@ test('switches native tracks by kind and discards late results after reopening t
     const tracks = [
       { kind: 'audio', id: 1, title: 'Main', language: 'eng', selected: true },
       { kind: 'audio', id: 2, title: 'Commentary', language: 'fra', selected: false },
+      ...['ara', 'ces', 'dan', 'deu', 'ell', 'fra', 'por', 'kor'].map((language, index) =>
+        ({ kind: 'subtitle', id: index + 10, title: language, language, selected: false })),
       { kind: 'subtitle', id: 1, title: null, language: 'eng', selected: true },
     ];
     const chapters = [[{ start: 0, title: 'Opening' }, { start: 8, title: 'Finale' }], [{ start: 0, title: 'New chapter' }]];
@@ -1883,6 +1885,8 @@ test('switches native tracks by kind and discards late results after reopening t
   await page.getByRole('option', { name: 'Commentary · French' }).press('Enter');
   await page.getByRole('button', { name: /Audio track Commentary · French/ }).waitFor();
   await page.getByRole('button', { name: /Subtitle track Track 1 · English/ }).click();
+  assert.deepEqual((await page.getByRole('option').allTextContents()).slice(0, 3), ['Off', 'Track 1 · English', 'Arabic']);
+  assert.equal(await page.getByRole('option', { selected: true }).innerText(), 'Track 1 · English');
   await page.getByRole('option', { name: 'Off', exact: true }).click();
   await page.getByRole('button', { name: 'Subtitle track Off' }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.trackRequests), [
@@ -1911,8 +1915,10 @@ test('switches native tracks by kind and discards late results after reopening t
   ]);
   await page.evaluate(() => { window.delayTracks = true; });
   await page.getByRole('button', { name: 'Subtitle track Off' }).click();
-  await page.getByRole('option', { name: 'Track 1 · English' }).click();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
   await page.waitForFunction(() => !!window.releaseTracks);
+  assert.deepEqual(await page.evaluate(() => window.trackRequests.at(-1)), { revision: 1, kind: 'subtitle', id: 1 });
   const pending = page.getByRole('button', { name: 'Subtitle track Off' });
   assert.equal(await pending.evaluate(button => button === document.activeElement), true);
   assert.equal(await pending.getAttribute('aria-disabled'), 'true');

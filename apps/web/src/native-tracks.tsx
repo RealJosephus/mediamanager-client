@@ -4,8 +4,7 @@ import { nativeRenditions, type NativeManifest } from '@mediamanager/app-state/r
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
-import { ChoiceMenu } from './selection-controls';
-import { SingleAudioTrack, TrackDelayField } from './playback-tracks';
+import { PlaybackTrackMenu, SingleAudioTrack, TrackDelayField } from './playback-tracks';
 import { DirectQuality } from './playback-quality';
 
 /** Reuse the open decoder and its track IDs. A clock refresh or an audio-track
@@ -91,18 +90,17 @@ export function NativeTrackMenus({ revision, media, onRead }: {
   const delay = (kind: TrackKind, milliseconds: number) => invoke<void>('playback_track_delay', { revision, kind, milliseconds });
   const audio = tracks.filter(track => track.kind === 'audio'), subtitles = tracks.filter(track => track.kind === 'subtitle');
   if (!audio.length && !subtitles.length && !error) return null;
-  const choice = (track: PlaybackTrack) => ({ value: track.id, label: mediaTrackLabel(track, track.id) });
+  const choice = (track: PlaybackTrack) => ({ value: track.id, language: track.language, title: track.title, label: mediaTrackLabel(track, track.id) });
   return <div className="native-tracks">
     <fieldset aria-busy={busy} aria-label={t('player:audioAndSubtitles')}>
       {audio.length > 0 && <div className="track-group">
         {audio.length === 1 && <SingleAudioTrack track={audio[0]!} />}
-        {audio.length > 1 && <ChoiceMenu label={t('player:audioTrack')} inlineLabel={t('player:audioTrack')} hideLabel triggerIcon="volume" choices={audio.map(choice)} disabled={busy}
+        {audio.length > 1 && <PlaybackTrackMenu kind="audio" tracks={audio.map(choice)} disabled={busy}
           value={audio.find(track => track.selected)?.id} onChange={id => void select('audio', id)} />}
         <TrackDelayField value={media?.audioDelayMs ?? 0} write={ms => delay('audio', ms)} />
       </div>}
       {subtitles.length > 0 && <div className="track-group">
-        <ChoiceMenu label={t('player:subtitleTrack')} inlineLabel={t('player:subtitles')} hideLabel triggerIcon="subtitles" disabled={busy}
-          choices={[{ value: 0, label: t('common:off') }, ...subtitles.map(choice)]}
+        <PlaybackTrackMenu kind="subtitle" off={0} disabled={busy} tracks={subtitles.map(choice)}
           value={subtitles.find(track => track.selected)?.id ?? 0} onChange={id => void select('subtitle', id)} />
         <TrackDelayField subtitle value={media?.subtitleDelayMs ?? 0} write={ms => delay('subtitle', ms)} />
       </div>}

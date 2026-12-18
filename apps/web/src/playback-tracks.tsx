@@ -1,9 +1,9 @@
 import { delayLimitMs, useTrackDelay } from '@mediamanager/app-state/track-delay';
-import { mediaLanguageName, mediaLanguageTitle, mediaTrackLabel } from '@mediamanager/i18n';
-import { useMessages } from '@mediamanager/i18n/react';
+import { mediaLanguageName, mediaLanguageTitle, mediaTrackLabel, orderMediaTracks } from '@mediamanager/i18n';
+import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { audioTrackLabel, type FilePlayback } from './file-player';
 import { Icon } from './icon';
-import { ChoiceMenu, PlaybackDelay } from './selection-controls';
+import { ChoiceMenu, PlaybackDelay, type ChoiceOption } from './selection-controls';
 
 export function TrackDelayField({ subtitle, value, write, changed }: {
   subtitle?: boolean; value: number; write(ms: number): void | Promise<void>; changed?(value: number): void;
@@ -21,6 +21,20 @@ export function TrackDelayField({ subtitle, value, write, changed }: {
 }
 
 type SelectTrack = (change: () => Promise<void>) => void;
+
+type TrackChoice = ChoiceOption<number> & { language?: string | null; title?: string | null };
+
+export function PlaybackTrackMenu({ kind, tracks, value, disabled, off = -1, onChange }: {
+  kind: 'audio' | 'subtitle'; tracks: readonly TrackChoice[]; value?: number; disabled?: boolean;
+  off?: number; onChange(value: number): void;
+}) {
+  const t = useMessages(), audio = kind === 'audio';
+  const choices = orderMediaTracks(tracks, kind, deviceTrackPreferences());
+  return <ChoiceMenu<number> label={t(audio ? 'player:audioTrack' : 'player:subtitleTrack')}
+    inlineLabel={t(audio ? 'player:audioTrack' : 'player:subtitles')} hideLabel triggerIcon={audio ? 'volume' : 'subtitles'}
+    value={value} disabled={disabled} onChange={onChange}
+    choices={audio ? choices : [{ value: off, label: t('common:off') }, ...choices]} />;
+}
 
 export function SingleAudioTrack({ track }: { track: { title?: string | null; language?: string | null } }) {
   const t = useMessages();
@@ -47,9 +61,9 @@ export function AudioTracks({ audio, single, labels, select, delay, onDelay, mor
   if (!showMenu && !fixed && !audio?.delay && !more) return null;
   return <fieldset className="audio-options track-group" disabled={disabled} aria-label={t('player:audioTracks')}>
     {!showMenu && fixed && <SingleAudioTrack track={fixed} />}
-    {showMenu && <ChoiceMenu<number> label={t('player:audioTrack')} inlineLabel={t('player:audioTrack')} hideLabel triggerIcon="volume" value={audio.selected()}
-      choices={audio.tracks.map((track, ordinal) => ({
-        value: track.id, ...(labels?.get(track.id) ?? { label: audioTrackLabel(track, ordinal) }),
+    {showMenu && <PlaybackTrackMenu kind="audio" value={audio.selected()}
+      tracks={audio.tracks.map((track, ordinal) => ({
+        value: track.id, language: track.language, title: track.title, ...(labels?.get(track.id) ?? { label: audioTrackLabel(track, ordinal) }),
       }))}
       onChange={next => select(() => audio.select(next))} />}
     {more && <button disabled={more.loading} aria-busy={more.loading} onClick={more.open}>{t('player:showAllAudioTracks')}</button>}
@@ -67,15 +81,15 @@ export function SubtitleTracks({ captions, titles, select, delay, onDelay, tempo
 }) {
   const t = useMessages();
   return <fieldset className="audio-options track-group" aria-label={t('player:subtitles')}>
-    <ChoiceMenu<number> label={t('player:subtitleTrack')} inlineLabel={t('player:subtitles')} hideLabel triggerIcon="subtitles" value={captions.selected()}
-      choices={[{ value: -1, label: t('common:off') }, ...captions.tracks.map(track => {
+    <PlaybackTrackMenu kind="subtitle" value={captions.selected()}
+      tracks={captions.tracks.map(track => {
         const title = titles?.get(track.id);
         const supplement = title && !track.label.includes(title);
         const name = supplement ? title : track.label;
         const label = mediaLanguageTitle(track.language, name) || name;
-        return { value: track.id, subtitle: supplement && track.label !== label ? track.label : undefined,
+        return { value: track.id, language: track.language, title: name, subtitle: supplement && track.label !== label ? track.label : undefined,
           label: temporary && track.id === captions.selected() ? t('player:rewoundSubtitle', { track: label }) : label };
-      })]}
+      })}
       onChange={next => select(() => captions.select(next))} />
     <TrackDelayField subtitle value={delay} changed={onDelay} write={ms => captions.delay(ms)} />
   </fieldset>;

@@ -5,7 +5,7 @@ import { preparePlaybackAudio } from './browser-levels';
 import { loadPlaybackDecoder } from './file-player';
 import { browserDecoderAvailable } from './playback-probe';
 import { cardIcon } from '@mediamanager/app-state/home';
-import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
+import { deviceTrackPreferences, useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
 import { detailSeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, remainingTime, resolveVideoStep, resumeAt, useExtra,
   useCredits, useVideoPreferences, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
@@ -450,7 +450,7 @@ export function TrackPicker({ movie, value, change, disabled }: {
   movie: LibraryMovie; value: Preselection; change(selection: Preselection): void; disabled: boolean;
 }) {
   const edition = editionFor(movie), t = useMessages();
-  const groups = mediaTrackGroups(edition?.tracks);
+  const groups = mediaTrackGroups(edition?.tracks, deviceTrackPreferences());
   if (!groups.length) return null;
   return <div className="detail-tracks">
     {groups.map(({ kind, rows, choices }) => {
