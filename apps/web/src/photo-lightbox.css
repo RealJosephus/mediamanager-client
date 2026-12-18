@@ -83,7 +83,7 @@ body:has(.photo-lightbox[open]) { overflow: hidden; }
   gap: var(--mm-space-sm); justify-content: center; padding: var(--mm-space-sm) var(--mm-space-md);
   border: 1px solid var(--mm-hairline); border-radius: var(--mm-radius-lg); font-size: .875rem; text-align: start;
 }
-.photo-retry span { min-width: min(100%, 8rem); }
+.catalog-notice.photo-retry span { min-width: min(100%, 7rem); text-wrap: balance; }
 .photo-retry button { min-height: 44px; }
 .photo-lightbox .photo-retry {
   pointer-events: auto; width: max-content; max-width: min(100%, 26rem); background: var(--mm-surface-modal);
