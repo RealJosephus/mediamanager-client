@@ -53,9 +53,10 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     : key === 'timers' || key === 'series' ? features.timers : true);
   const offset = offsets.at(-1)!;
   const [clock, setClock] = useState(Date.now);
-  const [selectedTime, setSelectedTime] = useState<number>();
-  const [channel, setChannel] = useState<SourceChannelEntry>();
-  const anchor = section === 'onNow' && !channel ? clock : selectedTime ?? clock;
+  const [gridTime, setGridTime] = useState<number>();
+  const [schedule, setSchedule] = useState<{ channel: SourceChannelEntry; time: number | undefined }>();
+  const channel = schedule?.channel;
+  const anchor = (schedule ? schedule.time : section === 'grid' ? gridTime : undefined) ?? clock;
   const timersOpen = section === 'timers' || section === 'series';
   const [program, setProgram] = useState<SourceEpgProgram>();
   const [timer, setTimer] = useState<SourceRecordingTimer>();
@@ -147,7 +148,17 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     // Clear its actions in the same commit as the view switch, before effects run.
     setChannels([]); setPrograms([]); setTimers([]); setRecordings([]);
     setProgram(undefined); setTimer(undefined); setTimerPrompt(undefined); setChannel(undefined);
-    setRecordingPages([0]); setSelectedTime(undefined); changeSection(name);
+    setRecordingPages([0]); changeSection(name);
+  }
+  function setChannel(value?: SourceChannelEntry) {
+    // A channel opens on the guide's date. Browsing its daily schedule must not move the guide.
+    setSchedule(value && { channel: value, time: section === 'grid' ? gridTime : undefined });
+    setNotice(undefined);
+  }
+  function setSelectedTime(time: number | undefined) {
+    if (schedule) setSchedule({ ...schedule, time });
+    else setGridTime(time);
+    setNotice(undefined);
   }
   function chooseProgram(value: SourceEpgProgram) {
     setProgram(value); setAnyTime(true); setNotice(undefined);
