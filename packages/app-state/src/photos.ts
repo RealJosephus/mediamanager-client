@@ -10,7 +10,7 @@ const empty: SourcePhotoPage = { entries: [], next: null };
 
 export type Slide = {
   key: string; id: string; title: string; slotId?: string; photo?: SourcePhotoEntry;
-  file?: { size: number; lastModified: number };
+  file?: { size: number; lastModified: number }; directory?: string;
 };
 export type PhotoFeed = {
   slides: Slide[];

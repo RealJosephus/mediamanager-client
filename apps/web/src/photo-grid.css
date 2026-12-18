@@ -7,7 +7,8 @@
 .library-photo-thumbnail { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; background: var(--mm-surface-2); border-radius: var(--control-radius); overflow: hidden; }
 .library-photo-thumbnail img { width: 100%; height: 100%; object-fit: cover; }
 .photo-caption { display: flex; gap: var(--mm-space-xs); align-items: center; min-width: 0; font-size: 13px; }
-.photo-caption bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photo-caption bdi, .photo-directory { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photo-directory { font-size: 12px; line-height: 1.25; color: var(--mm-ink-secondary); }
 .library-photo-thumbnail img[data-index] { position: absolute; inset: 0; }
 .library-photo-thumbnail img[data-failed], .library-photo-thumbnail img[data-index]:not([data-failed]) + svg { visibility: hidden; }
 .library-photo-thumbnail svg, .photo-caption svg { color: var(--mm-ink-secondary); }

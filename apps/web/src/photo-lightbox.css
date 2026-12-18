@@ -25,7 +25,8 @@ body:has(.photo-lightbox[open]) { overflow: hidden; }
 .photo-lightbox > header {
   top: 0; padding-block: calc(8px + var(--edge-t)) 24px; background: linear-gradient(#000c, #0008 56%, transparent);
 }
-.photo-lightbox > header strong { flex: 1; margin-inline: 5px; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.photo-lightbox > header .library-page-title { margin-inline: 5px; padding: 0; text-align: start; line-height: 1.35; }
+.photo-lightbox > header bdi { color: #d3d3d8; }
 .photo-lightbox > header span { flex: none; margin-inline-end: 4px; font-size: .875rem; font-variant-numeric: tabular-nums; color: #d3d3d8; }
 /* Keep Arabic-Indic digit groups in the same order across neutral separators. */
 .photo-lightbox > header span[dir=ltr], .photo-info dd bdi[dir=ltr] { unicode-bidi: isolate-override; }

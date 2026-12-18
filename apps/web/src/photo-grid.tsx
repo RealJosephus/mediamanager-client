@@ -9,8 +9,9 @@ import './photo-grid.css';
 type LocalEntry = { key: string; path: string; title: string; file: File };
 type Entry = LocalEntry | SourcePhotoPage['entries'][number];
 
-export function PhotoGrid<T extends Entry>({ entries, root, select, reset }: {
+export function PhotoGrid<T extends Entry>({ entries, root, select, reset, subtitle }: {
   entries: readonly T[]; root: RefObject<HTMLUListElement | null>; select(entry: T): void; reset?(): void;
+  subtitle?(entry: T): string;
 }) {
   const t = useMessages();
   // Only lease object URLs near the viewport. Server artwork uses MediaImage's own lazy loading.
@@ -50,6 +51,7 @@ export function PhotoGrid<T extends Entry>({ entries, root, select, reset }: {
       const local = 'file' in entry;
       const album = !local && entry.kind === 'album';
       const id = local ? entry.key : entry.id;
+      const context = subtitle?.(entry);
       return <li key={(album ? 'album:' : 'photo:') + id}>
         <button type="button" title={local ? entry.path : entry.title} data-slide={album ? undefined : id}
           data-album={album ? id : undefined} onClick={() => select(entry)}>
@@ -66,6 +68,7 @@ export function PhotoGrid<T extends Entry>({ entries, root, select, reset }: {
             <bdi>{entry.title}</bdi>
             {album && <span className="sr-only">{t('player:photoAlbum')}</span>}
           </span>
+          {context && <bdi className="photo-directory">{context}</bdi>}
         </button>
       </li>;
     })}

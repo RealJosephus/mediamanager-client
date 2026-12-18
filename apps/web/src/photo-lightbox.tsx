@@ -205,7 +205,10 @@ export function PhotoLightbox({ feed, first, close }: {
     {chrome && <>
       <header>
         <IconButton icon="back" label={t('player:backToPhotos')} onClick={exit} />
-        <strong dir="auto" aria-live="polite" title={slide?.title}>{slide?.title}</strong>
+        <div className="library-page-title" aria-live="polite">
+          <strong dir="auto" title={slide?.title}>{slide?.title}</strong>
+          {slide?.directory && <bdi title={slide.directory}>{slide.directory}</bdi>}
+        </div>
         {viewer.sequence && <span dir="ltr">{formatMeasurement(index + 1, formatLocale)} / {formatMeasurement(feed.slides.length, formatLocale)}{feed.more || feed.loading || feed.retry ? '+' : ''}</span>}
         {hasInfo && <IconButton icon="info" ref={infoButton} label={t('player:photoDetails')} aria-haspopup="dialog"
           aria-expanded={details} onClick={viewer.toggleDetails} />}
@@ -237,6 +240,7 @@ export function PhotoLightbox({ feed, first, close }: {
             {facts.map(([label, value]) => <div key={label}><dt>{t(label)}</dt>
               <dd><bdi dir={label === 'player:photoDimensions' ? 'ltr' : 'auto'}>{value}</bdi></dd></div>)}
             {file && <div><dt>{t('player:photoFileSize')}</dt><dd dir="auto">{formatBytes(file.size, formatLocale)}</dd></div>}
+            {slide?.directory && <div><dt>{t('fields:directory')}</dt><dd><bdi>{slide.directory}</bdi></dd></div>}
             {file && file.lastModified > 0 && <div><dt>{t('player:photoModified')}</dt><dd dir="auto">
               {formatDateShort(file.lastModified, formatLocale)} · {formatWallClockTime(file.lastModified, formatLocale, hourCycle)}
             </dd></div>}
