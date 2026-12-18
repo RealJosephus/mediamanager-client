@@ -368,8 +368,25 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 .dialog-actions { display: flex; flex-wrap: wrap; gap: var(--mm-space-sm); justify-content: flex-end; }
 .confirmation .dialog-actions { flex: none; margin-block-start: var(--mm-space-lg); }
 .modal.confirmation[data-short] { --modal-clearance: 8px; width: min(560px, calc(100vw - 24px)); padding: 12px 16px; }
-.confirmation[data-short] h2 { font-size: 17px; }
+.confirmation[data-short] h2 { font-size: 17px; line-height: 1.28; }
 .confirmation[data-short] .dialog-actions { margin-block-start: 10px; }
+.confirmation[data-short]:has(.dialog-actions > :nth-child(3)) { padding: 8px 10px; }
+.confirmation[data-short] .dialog-actions:has(> :nth-child(3)) {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--mm-space-xs); margin-block-start: 6px;
+}
+.confirmation[data-short] .dialog-actions:has(> :nth-child(3)) > button {
+  min-width: 0; padding: 4px; font-size: 13px; line-height: 1.25;
+}
+@media (max-width: 359px) {
+  /* Lend space to the longest word before breaking any of the three actions. */
+  .confirmation[data-short] .dialog-actions:has(> :nth-child(3)) { display: flex; flex-wrap: nowrap; }
+  .confirmation[data-short] .dialog-actions:has(> :nth-child(3)) > button {
+    flex: 1 1 min-content; min-width: var(--tap-target); overflow-wrap: break-word; padding: 1px 2px; letter-spacing: -.015em;
+  }
+  .confirmation[data-short] .dialog-actions:has(> :nth-child(3)) > button > span { width: auto; text-wrap: balance; }
+}
+.confirmation[data-short] .confirmation-details { margin-block-start: var(--mm-space-xs); font-size: 14px; }
+.confirmation[data-short] .confirmation-body p { line-height: 1.35; }
 .dialog-actions > button { min-width: min(96px, 100%); max-width: 100%; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
 .dialog-actions > button[data-danger] { color: var(--mm-status-err-fg); }
 .dialog-actions > button.secondary:enabled:is(:focus-visible, [data-gamepad] :focus) {
@@ -647,6 +664,14 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   display: flex; align-items: flex-start; gap: 6px; color: var(--mm-status-err-fg); overflow-wrap: anywhere;
 }
 .mm-inline-error svg { flex: none; margin-block-start: 2px; }
+.catalog-notice {
+  --mm-btn-subtle-bg: color-mix(in srgb, var(--mm-surface-2), var(--mm-ink) 12%);
+  --mm-btn-subtle-hover: color-mix(in srgb, var(--mm-surface-2), var(--mm-ink) 20%);
+  display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px var(--gutter);
+  background: var(--mm-surface-2); border-block-end: 1px solid var(--color-line); }
+.catalog-notice span { flex: 1; min-width: min(100%, 10rem); overflow-wrap: anywhere; }
+.catalog-notice > button { min-height: var(--tap-target); min-width: min(100%, 72px); margin-inline-start: auto; }
+.catalog-notice > button.secondary:is(:focus-visible, [data-gamepad] :focus) { color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); }
 .catalog-pending {
   position: fixed; inset: 0; z-index: 20; margin: auto; width: fit-content; height: fit-content;
   padding: 12px 18px; border-radius: var(--mm-radius-full); font-size: 14px; font-weight: 500;

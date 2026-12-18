@@ -48,6 +48,9 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   const server = await createPlayerServer(process.env.MM_WEB_DIST);
   const library = crossOrigin ? createServer() : server;
   let cancelledSizeReads = 0, offline = false, fileUnavailable = false;
+  const progressBlock = Promise.withResolvers();
+  let holdProgress = false;
+  const attempts = [];
   const serveApp = server.listeners('request')[0];
   if (!crossOrigin) server.off('request', serveApp);
   library.on('request', async (request, response) => {
@@ -92,6 +95,8 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
       return json(200, { Items: entries, TotalRecordCount: entries.length });
     }
     if (book && progressRoute && request.method === 'POST') {
+      attempts.push(body);
+      if (holdProgress) await progressBlock.promise;
       if (offline) return json(503, {});
       book.position = body.PlaybackPositionTicks;
       saves.push({ format: book.format, id: book.Id, body });
@@ -258,6 +263,16 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor({ state: 'detached' });
     if (title === 'Ranged Comic') {
       await choose(/^Reading direction/, 'Right to left');
+      const current = content.getByRole('img', { name: 'Page 1', exact: true });
+      const image = await current.getAttribute('src');
+      const before = reads.length;
+      for (const width of [320, 568, 980]) {
+        await page.setViewportSize({ width, height: 720 });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await page.locator('.book-reader[aria-busy=false]').waitFor();
+        assert.equal(await current.getAttribute('src'), image);
+      }
+      assert.equal(reads.length, before, 'Resizing a single comic page does not re-read the archive');
       await content.click({ position: { x: 90, y: 200 } });
       await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
       await content.focus();
@@ -353,20 +368,60 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     offline = true;
     const mark = page.getByRole('button', { name: 'Mark as read', exact: true });
     await mark.click();
-    await page.getByText(/^Your position is saved on this device/).waitFor();
+    await page.getByText(/^Progress saved on this device/).waitFor();
     assert.ok(await mark.isEnabled());
     await page.getByRole('button', { name: 'Back to books' }).click();
-    const guard = page.getByRole('alertdialog', { name: 'Save reading progress?' });
+    const guard = page.getByRole('alertdialog', { name: 'Sync reading progress?' });
+    const keep = guard.getByRole('button', { name: 'Close book' });
+    assert.equal(await keep.getAttribute('data-danger'), null);
+    await page.setViewportSize({ width: 274, height: 168 });
+    assert.ok(await guard.evaluate(panel => [...panel.querySelectorAll('button')].every(button => {
+      const box = button.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight && box.height >= 44 &&
+        button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    })));
     await guard.getByRole('button', { name: 'Continue reading' }).click();
+    await content.and(page.locator(':focus')).waitFor();
     await content.getByText('The second PDF page', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 568, height: 168 });
+    const retry = volume.getByRole('button', { name: 'Retry sync' });
+    await retry.waitFor();
+    assert.ok(await retry.evaluate(button => {
+      const box = button.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight && box.height >= 44 &&
+        button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }));
+    await page.setViewportSize({ width: 980, height: 720 });
     await page.getByRole('button', { name: 'Back to books' }).click();
-    await guard.getByRole('button', { name: 'Leave without saving' }).click();
+    await keep.click();
+    const restored = attempts.length;
     await open('Paged PDF');
+    await content.getByText('The second PDF page', { exact: true }).waitFor();
+    await retry.waitFor();
+    assert.equal(attempts.length, restored + 1, 'Only offer Retry after automatic sync fails');
+    holdProgress = true;
+    const before = attempts.length;
+    await retry.press('Enter');
+    const saving = volume.locator('.reader-save button[aria-busy=true]');
+    await saving.and(page.locator(':focus')).waitFor();
+    assert.ok(await saving.isDisabled());
+    await page.keyboard.press('Enter');
+    offline = false;
+    holdProgress = false;
+    progressBlock.resolve();
+    await volume.locator('.reader-save').waitFor({ state: 'detached' });
+    await content.and(page.locator(':focus')).waitFor();
+    assert.equal(attempts.length, before + 1);
+    assert.equal(saves.at(-1)?.body.PlaybackPositionTicks, 10000);
+    offline = true;
+    await page.keyboard.press('PageUp');
+    await content.getByText('The first PDF page', { exact: true }).waitFor();
+    await next();
     await content.getByText('The second PDF page', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Back to books' }).click();
     await guard.waitFor();
     offline = false;
-    await guard.getByRole('button', { name: 'Retry save' }).click();
+    await guard.getByRole('button', { name: 'Retry sync' }).click();
     await open('Paged PDF');
     await content.getByText('The second PDF page', { exact: true }).waitFor();
   }

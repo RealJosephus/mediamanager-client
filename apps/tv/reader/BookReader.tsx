@@ -192,17 +192,17 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
     </View>}
     {(theme.failed || layout.failed || directionError) && <Text accessibilityRole="alert" className="text-ink">{t('common:preferenceError')}</Text>}
     {progress.failure && !progress.confirm && <View className="flex-row gap-3 items-center">
-      <Text accessibilityRole="alert" className="text-ink text-lg">{t(progress.failure === 'local' ? 'reader:local' : 'reader:failed')}</Text>
-      <Action label={t('reader:retry')} press={() => void progress.flush()} />
+      <Text accessibilityRole="alert" className="flex-1 text-ink text-lg">{t(progress.feedback.message)}</Text>
+      <Action label={t(progress.feedback.retry)} disabled={progress.saving || progress.exiting} press={() => void progress.flush()} />
     </View>}
     {progress.confirm && <Modal transparent onRequestClose={stay}>
       <View className="flex-1 items-center justify-center bg-black/70">
         <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
           style={{ maxWidth: '80%', padding: 28, gap: 20, backgroundColor: '#171719', borderRadius: 16 }}>
-          <Text accessibilityRole="header" className="text-ink text-2xl">{t('reader:unsaved')}</Text>
-          <Text accessibilityRole="alert" className="text-ink text-xl">{t(progress.failure === 'local' ? 'reader:local' : 'reader:failed')}</Text>
-          <Action label={t('reader:retry')} disabled={progress.exiting} preferred primary press={() => void back()} />
-          <Action label={t('reader:discard')} disabled={progress.exiting} press={() => void back(true)} />
+          <Text accessibilityRole="header" className="text-ink text-2xl">{t(progress.feedback.title)}</Text>
+          <Text accessibilityRole="alert" className="text-ink text-xl">{t(progress.feedback.message)}</Text>
+          <Action label={t(progress.feedback.retry)} disabled={progress.exiting} preferred primary press={() => void back()} />
+          <Action label={t(progress.feedback.leave)} disabled={progress.exiting} press={() => void back(true)} />
           <Action label={t('reader:stay')} disabled={progress.exiting} press={stay} />
         </TVFocusGuideView>
       </View>

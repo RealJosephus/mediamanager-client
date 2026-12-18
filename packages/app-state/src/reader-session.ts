@@ -7,18 +7,24 @@ export function useReaderProgress(book: BookState, save: (progress: SourceBookPr
   const completed = useRef(book.finished === true);
   const marking = useRef(false), alive = useRef(false), leaving = useRef(false);
   const [finished, setFinished] = useState(completed.current);
-  const [failure, setFailure] = useState<'local' | 'failed' | undefined>(book.pendingSync ? 'local' : undefined);
+  // A restored position is queued for sync once its page is ready. Don't offer
+  // a retry until that attempt actually fails.
+  const [failure, setFailure] = useState<'local' | 'failed'>();
+  const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(false), [exiting, setExiting] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [queue] = useState(() => bookProgress(async position => {
-    await save(position);
-    if (position.finished) { completed.current = true; marking.current = false; }
+    if (alive.current) setSaving(true);
+    try {
+      await save(position);
+      if (position.finished) { completed.current = true; marking.current = false; }
+    } finally { if (alive.current) setSaving(false); }
   }));
   const flush = useCallback(async () => {
     clearTimeout(timer.current);
     try {
       await queue.flush();
-      if (alive.current) setFailure(undefined);
+      if (alive.current) { setFailure(undefined); setConfirm(false); }
       return true;
     } catch (reason) {
       // Only a confirmed completion may follow subsequent page turns.
@@ -67,5 +73,9 @@ export function useReaderProgress(book: BookState, save: (progress: SourceBookPr
     if (alive.current) { setExiting(false); setConfirm(true); }
     return false;
   }, [queue, flush]);
-  return { accept, finished, finish, failure, flush, exit, exiting, leaving, confirm, stay: () => setConfirm(false) };
+  // The source only reports a local copy after writing the current position to storage.
+  const feedback = failure === 'local'
+    ? { message: 'reader:local', title: 'reader:syncQuestion', leave: 'reader:back', retry: 'reader:retrySync', danger: false } as const
+    : { message: 'reader:failed', title: 'reader:unsaved', leave: 'reader:discard', retry: 'reader:retry', danger: true } as const;
+  return { accept, finished, finish, failure, feedback, saving, flush, exit, exiting, leaving, confirm, stay: () => setConfirm(false) };
 }

@@ -163,14 +163,6 @@
 .anchored-popover[data-sheet=true] .library-nav { grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr)); }
 dialog.modal.home-settings { width: min(720px, 96vw); height: min(736px, 94dvh); padding: 0; }
 dialog.modal.home-settings[open] { display: flex; flex-direction: column; }
-.catalog-notice {
-  --mm-btn-subtle-bg: color-mix(in srgb, var(--mm-surface-2), var(--mm-ink) 12%);
-  --mm-btn-subtle-hover: color-mix(in srgb, var(--mm-surface-2), var(--mm-ink) 20%);
-  display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px var(--gutter);
-  background: var(--mm-surface-2); border-block-end: 1px solid var(--color-line); }
-.catalog-notice span { flex: 1; min-width: min(100%, 10rem); overflow-wrap: anywhere; }
-.catalog-notice > button { min-height: var(--tap-target); min-width: min(100%, 72px); margin-inline-start: auto; }
-.catalog-notice > button.secondary:is(:focus-visible, [data-gamepad] :focus) { color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); }
 :is(.discovery-view, .catalog-view, .live-guide) .catalog-notice {
   padding: var(--mm-space-md); border: 1px solid var(--color-line); border-radius: var(--mm-radius-lg);
 }

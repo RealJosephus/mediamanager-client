@@ -12,7 +12,7 @@ import Contents from './reader-contents';
 import { Confirmation, InputPrompt } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
 import { CredentialField } from './credential-field';
-import { EmptyState } from './empty-state';
+import { EmptyState, RetryNotice } from './empty-state';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { openLibrarySource } from './library-source';
 import type { ComicReader } from './comic-reader';
@@ -98,7 +98,8 @@ export default function BookReader({ book, source, release, back }: {
   const preferences = useRef<HTMLButtonElement>(null), outline = useRef<HTMLButtonElement>(null);
   const [phase, setPhase] = useState<ReadingPhase>({ stage: 'loading' });
   const progress = useReaderProgress(book, value => source.reportBookProgress(book.id, value, book.slotId));
-  const { accept, exiting } = progress;
+  const { accept, exiting, feedback } = progress;
+  const retrySave = useRef<HTMLButtonElement>(null);
   const [override, setOverride] = useState(book.directionOverride);
   const [directionError, setDirectionError] = useState(false);
   const [page, setPage] = useState(book.format === 'epub' ? 0 : book.position ?? 0);
@@ -230,9 +231,15 @@ export default function BookReader({ book, source, release, back }: {
     return () => { void shutdown().catch(() => undefined); };
   }, [book, wake, accept, openAttempt]);
 
+  // Comics scale in CSS. Loading a new blob on resize would re-read the archive
+  // even when a keyboard or a sync notice is all that changed.
+  const pdf = reader?.mode === 'pdf';
+  const available = pdf ? Math.max(160, Math.floor(width * zoom / (spread.pages.length * 100))) : 0;
+  const limit = pdf && (paired || expanded) ? Math.max(1, Math.floor(height * zoom / 100)) : Infinity;
+  const measured = width > 0 && height > 0;
   useEffect(() => {
     const host = surface.current;
-    if (!reader || reader.mode === 'epub' || !host || width <= 0 || height <= 0) return;
+    if (!reader || reader.mode === 'epub' || !host || !measured) return;
     const controller = new AbortController();
     const { signal } = controller;
     const urls: string[] = [];
@@ -241,8 +248,6 @@ export default function BookReader({ book, source, release, back }: {
     void (async () => {
       try {
         const pages = document.createDocumentFragment();
-        const available = Math.max(160, Math.floor(width * zoom / (spread.pages.length * 100)));
-        const limit = paired || expanded ? Math.max(1, Math.floor(height * zoom / 100)) : Infinity;
         // A solid archive can only extract one entry at a time. Publish both pages together.
         for (const index of spread.pages) {
           const leaf = document.createElement('div');
@@ -276,7 +281,9 @@ export default function BookReader({ book, source, release, back }: {
       }
     })();
     return () => { controller.abort(); for (const url of urls) URL.revokeObjectURL(url); };
-  }, [reader, page, width, height, zoom, paired, expanded, theme, t, accept, pageAttempt]);
+  }, [reader, page, measured, available, limit, paired, theme, t, accept, pageAttempt]);
+
+  useEffect(() => { if (progress.failure) wake(); }, [progress.failure, wake]);
 
   const previous = reader?.mode === 'epub' ? !reader.book.view.renderer.atStart : spread.previous !== undefined;
   const next = reader?.mode === 'epub' ? !reader.book.view.renderer.atEnd : spread.next !== undefined;
@@ -412,8 +419,13 @@ export default function BookReader({ book, source, release, back }: {
             jump={target => { if (reader.mode === 'epub') showSection(reader.book.view.goToFraction(target)); }} />}
         {pageButton(true)}
       </div>
-      {progress.failure && !progress.confirm && <aside role="alert">{t(progress.failure === 'local' ? 'reader:local' : 'reader:failed')}
-        <button disabled={exiting} className="secondary" onClick={() => void progress.flush()}>{t('reader:retry')}</button></aside>}
+      {progress.failure && !progress.confirm && <RetryNotice ref={retrySave} className="reader-save"
+        message={t(feedback.message)} actionLabel={t(feedback.retry)} pending={progress.saving || exiting}
+        retry={async () => {
+          const button = retrySave.current;
+          if (await progress.flush() && (document.activeElement === button || document.activeElement === document.body))
+            surface.current?.focus({ preventScroll: true });
+        }} />}
     </div>}
     {settings && reader && <AnchoredPopover title={t('reader:settings')} trigger={preferences} align="end"
       width={376} maxHeight={530} className="reader-settings" onClose={() => setSettings(false)}>
@@ -461,10 +473,11 @@ export default function BookReader({ book, source, release, back }: {
         issue={prompt.wrong ? t('library:readerWrongPassword') : undefined}
         onChange={() => { if (prompt.wrong) setPrompt({ ...prompt, wrong: false }); }} />
     </InputPrompt>}
-    {progress.confirm && <Confirmation title={t('reader:unsaved')} busy={exiting} onCancel={progress.stay} cancelLabel={t('reader:stay')}
-      alternative={{ label: t('reader:discard'), danger: true, run: () => void exit(true) }}
-      action={{ label: t('reader:retry'), run: () => void exit() }}>
-      <p role="alert">{t(progress.failure === 'local' ? 'reader:local' : 'reader:failed')}</p>
+    {progress.confirm && <Confirmation title={t(feedback.title)} busy={exiting} cancelLabel={t('reader:stay')}
+      onCancel={() => { progress.stay(); requestAnimationFrame(() => surface.current?.focus({ preventScroll: true })); }}
+      alternative={{ label: t(feedback.leave), danger: feedback.danger, run: () => void exit(true) }}
+      action={{ label: t(feedback.retry), run: () => void exit() }}>
+      <p role={feedback.danger ? 'alert' : 'status'}>{t(feedback.message)}</p>
     </Confirmation>}
     {contents && reader && <Contents trigger={outline} close={() => setContents(false)}
       chapters={reader.mode === 'pdf' ? undefined : reader.book.toc}
