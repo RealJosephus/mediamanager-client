@@ -108,9 +108,10 @@ export const transportStyles = `
   flex-wrap: wrap; row-gap: 6px;
 }
 @container (width < 420px) {
-  :is(.stage,.native-stage):not([data-short-picture]) .player-strip > .osd-title { order: 1; flex: 1 0 100%; }
-  :is(.stage,.native-stage):not([data-short-picture]) .player-strip > .osd-title + button { margin-inline-start: auto; }
-  :is(.stage,.native-stage):not([data-short-picture]) .player-strip > button + .player-tools { margin-inline-start: 0; }
+  /* The container can shrink a frame before the observer enables wrapping. */
+  :is(.stage,.native-stage):not([data-short-picture]) .player-strip[data-compact] > .osd-title { order: 1; flex: 1 0 100%; }
+  :is(.stage,.native-stage):not([data-short-picture]) .player-strip[data-compact] > .osd-title + button { margin-inline-start: auto; }
+  :is(.stage,.native-stage):not([data-short-picture]) .player-strip[data-compact] > button + .player-tools { margin-inline-start: 0; }
 }
 .osd-title h1, .osd-title bdi {
   min-width: 0; max-width: 100%; margin: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

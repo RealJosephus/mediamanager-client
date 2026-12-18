@@ -386,6 +386,14 @@ test('local file controls stay on one row with distinct touch targets in both di
   await bar.getByRole('button', { name: 'Open files' }).waitFor();
   assert.deepEqual(await bar.locator('button').evaluateAll(nodes => nodes.map(node => node.ariaLabel)),
     ['Open stream URL', 'Media library', 'Open folder', 'Open files']);
+  assert.ok(await page.locator('.now > .stage').evaluate(stage => {
+    // Measure the first narrow layout before ResizeObserver can reclassify the picture.
+    const strip = stage.querySelector('.player-strip'), width = stage.style.width;
+    stage.style.width = '274px';
+    const fits = strip.scrollWidth === strip.clientWidth;
+    stage.style.width = width;
+    return fits;
+  }), 'The initial title fits alongside settings while the window shrinks');
   for (const [width, dir] of [[274, 'ltr'], [274, 'rtl'], [320, 'ltr'], [354, 'rtl'], [640, 'ltr'], [1024, 'rtl'], [1280, 'ltr']]) {
     await page.setViewportSize({ width, height: 720 });
     await page.evaluate(dir => {
