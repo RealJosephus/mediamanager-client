@@ -630,17 +630,18 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
   const rawTime = state && Number.isFinite(state.time) && state.time > 0 ? state.time : 0;
   const duration = state && Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
   const { back, forward } = network?.audioOnly ? { back: 30, forward: 30 } : skipSteps(network?.playbackSettings);
-  const seekTo = useCallback((seconds: number) => {
+  const seekTo = useCallback((seconds: number, skip?: ReturnType<typeof skipTarget>) => {
     if (!canSeek) return;
-    pendingSeek.current = skipTarget(null, rawTime, duration, seconds - rawTime, Date.now());
+    pendingSeek.current = skip ?? skipTarget(null, rawTime, duration, seconds - rawTime, Date.now());
     if (network?.reposition) return network.reposition(seconds);
     command(handle => group ? group.request({ type: 'seek', position: seconds }) : handle.seek(seconds));
   }, [command, group, network, canSeek, rawTime, duration]);
   const step = useCallback((delta: number) => skipTarget(pendingSeek.current, rawTime, duration, delta, Date.now()), [rawTime, duration]);
   const seekBy = useCallback((delta: number) => {
-    const { base, target } = step(delta);
+    const next = step(delta);
+    const { base, target } = next;
     if (target === base) return;
-    seekTo(target);
+    seekTo(target, next);
     if (canSeek && target < base) void rewind?.skip(base - target);
   }, [seekTo, step, canSeek, rewind]);
 

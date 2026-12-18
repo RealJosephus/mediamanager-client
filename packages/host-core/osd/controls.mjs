@@ -36,15 +36,29 @@ export function sizePlayer(stage, header) {
   stage.toggleAttribute('data-minimal-picture', height < 166);
 }
 
-// A decoder can still report the old position when the next tap arrives.
-// Accumulate from the pending target and report only the distance actually travelled.
+/** @typedef {{ target: number, expires: number }} SeekPoint */
+/** @typedef {SeekPoint & { at: number, base: number, total: number, history: SeekPoint[] }} SkipTarget */
+
+/**
+ * The decoder may acknowledge an earlier tap while a later seek is still in flight.
+ * Match only recent targets so an unrelated seek starts a new sequence.
+ * @param {SkipTarget | null | undefined} previous
+ * @param {number} time
+ * @param {number} duration
+ * @param {number} seconds
+ * @param {number} now
+ * @returns {SkipTarget}
+ */
 export function skipTarget(previous, time, duration, seconds, now) {
+  const history = previous?.history.filter(point => now < point.expires) ?? [];
   const pending = previous && now < previous.expires &&
-    (Math.abs(time - previous.at) < 1 || Math.abs(time - previous.target) < .1) ? previous : undefined;
+    (Math.abs(time - previous.at) < 1 || Math.abs(time - previous.target) < .1 ||
+      history.some(point => Math.abs(time - point.target) < .1)) ? previous : undefined;
   const base = pending?.target ?? time;
   const target = Math.min(duration, Math.max(0, base + seconds));
   const total = (pending && Math.sign(pending.total) === Math.sign(seconds) ? pending.total : 0) + target - base;
-  return { at: time, base, target, total, expires: now + 1000 };
+  if (pending && target !== base) history.push({ target: pending.target, expires: pending.expires });
+  return { at: time, base, target, total, expires: now + 1000, history: pending ? history : [] };
 }
 
 /** @param {number} seconds */
