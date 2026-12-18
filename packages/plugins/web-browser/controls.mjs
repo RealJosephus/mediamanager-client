@@ -41,7 +41,7 @@ export function controls(state, ui) {
     button('reload', tr('reload'), {}, { icon: 'reload', disabled: !tab });
   const close = selected && button('close', tr('closeTab'), { tabId: selected.tabId }, { icon: 'close' });
   const backAction = panel === 'settings' ? close : panel ? (panel === 'scriptEditor' ? section('scripts', tr('cancel')) :
-    panel === 'edit' && ui.fromBookmarks ? section('bookmarks', tr('backToBookmarks')) :
+    panel === 'edit' && ui.bookmarkOrigin ? section(ui.bookmarkOrigin, tr(ui.bookmarkOrigin === 'history' ? 'history' : 'backToBookmarks')) :
     tab && !tab.crashed ? section(undefined, tr('returnToPage')) : panel !== 'new' && panel !== 'recovery' ?
       section(tab?.crashed ? 'recovery' : undefined, tr('back')) : blank && selected && tabs.length > 1 ? close : undefined) :
     ui.finding ? button('find', tr('closeFindBar')) : tab?.canGoBack ? back : tab?.parentTabId ? close : undefined;

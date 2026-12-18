@@ -169,8 +169,39 @@ export function RecordTools({ title, actions, run }: { title: string; actions: A
   </div>;
 }
 
-export function BrowserRecords({ kind, snapshot, panel, run }: {
+function recordScroller(list: HTMLElement) {
+  return getComputedStyle(list).overflowY === 'visible' ? list.closest<HTMLElement>('[data-scroll]') ?? list : list;
+}
+
+// The editor replaces the whole sheet. Restore the list after its dialog has opened
+// and its initial filter focus has been applied, without changing later refreshes.
+export function useRecordReturn(snapshot: WorkspaceSnapshot | undefined, panel: Panel | undefined) {
+  const sheet = snapshot?.controls?.chrome?.activeSheet, profile = snapshot?.activeProfileId;
+  const results = useRef<HTMLDivElement>(null);
+  const origin = useRef<{ sheet: typeof sheet; profile: typeof profile; key: string; index: number; top: number }>(undefined);
+  useLayoutEffect(() => {
+    if (sheet === 'bookmark-editor') return;
+    const previous = origin.current, list = results.current;
+    origin.current = undefined;
+    if (!previous || !list || previous.sheet !== sheet || previous.profile !== profile) return;
+    const index = panel?.rows.findIndex(row => row.key === previous.key) ?? -1;
+    const rows = list.querySelectorAll<HTMLElement>('.browser-record');
+    const row = rows[index < 0 ? Math.min(previous.index, rows.length - 1) : index];
+    const menu = row?.querySelector<HTMLButtonElement>('.record-more');
+    if (!row || !menu) return;
+    recordScroller(list).scrollTop = previous.top;
+    menu.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
+  }, [sheet, profile]);
+  function remember(key: string, index: number) {
+    if (results.current) origin.current = { sheet, profile, key, index, top: recordScroller(results.current).scrollTop };
+  }
+  return { results, remember };
+}
+
+export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
   kind: 'history' | 'bookmarks' | 'downloads'; snapshot: WorkspaceSnapshot; panel: Panel; run: Execute;
+  navigation: ReturnType<typeof useRecordReturn>;
 }) {
   const { formatLocale, hourCycle } = useDeviceFormats();
   const day = useMemo(() => new Intl.DateTimeFormat(formatLocale, { dateStyle: 'medium' }), [formatLocale]);
@@ -182,7 +213,7 @@ export function BrowserRecords({ kind, snapshot, panel, run }: {
   const downloads = new Map(kind === 'downloads' ? snapshot.downloads.map(item => [item.id, item] as const) : []);
   const filter = panel.forms?.find(form => form.submit.id === 'filter' && form.fields.length);
   const folders = panel.actions.filter(action => action.id === 'folder');
-  const results = useRef<HTMLDivElement>(null);
+  const { results } = navigation;
   const focused = useRef<{ key: string; index: number }>(undefined);
   useLayoutEffect(() => {
     const previous = focused.current, list = results.current;
@@ -232,7 +263,10 @@ export function BrowserRecords({ kind, snapshot, panel, run }: {
         return <Fragment key={row.key}>
           {heading && <h3>{heading}</h3>}
           <RecordMenu className="browser-record" name={row.title} swipe={visit && snapshot.controls?.chrome?.linkMenu?.delete} actions={url
-            ? [...linkActions(snapshot, url).slice(0, bookmark ? 2 : 3), ...other] : other} run={run}
+            ? [...linkActions(snapshot, url).slice(0, bookmark ? 2 : 3), ...other] : other} run={action => {
+              if (action.id === 'edit') navigation.remember(row.key, index);
+              return run(action);
+            }}
             onFocus={() => { focused.current = { key: row.key, index }; }}>
             {open ? <button className="record-open" type="button" disabled={open.disabled}
               aria-label={mediaLabel} aria-description={media ? row.title : undefined}

@@ -3385,6 +3385,12 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.locator('.record-actions').getByRole('button', { name: 'Edit', exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await page.locator('.record-actions').waitFor({ state: 'detached' });
+  const lastBookmark = records.locator('.record-more').last();
+  await lastBookmark.press('Enter');
+  await page.locator('.record-actions').getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.locator('.bookmark-editor').waitFor();
+  await page.keyboard.press('Escape');
+  await lastBookmark.and(page.locator(':focus')).waitFor();
   const [bookmarksFile] = await Promise.all([page.waitForEvent('download'),
     transfer.getByRole('button', { name: 'Export bookmarks' }).click()]);
   const archive = await readFile(await bookmarksFile.path());

@@ -223,6 +223,28 @@ test('bookmark edits return to the page or the original filtered folder and reje
   } finally { await registry.disposeAll(); }
 });
 
+test('adding a bookmark from history preserves the filtered visits on cancel and save', async () => {
+  const { session, registry } = await packaged(environment().transport);
+  try {
+    const url = 'https://example.org/cinema';
+    await session.executeAction('go', { address: url });
+    const visits = (await session.getSnapshot()).history;
+    await session.executeAction('panel', { name: 'history' });
+    await session.executeAction('filter', { query: 'cinema' });
+    const edit = await session.executeAction('edit', { url });
+    const back = edit.controls!.chrome!.back!;
+    const cancelled = await session.executeAction(back.id, back.payload);
+    assert.equal(cancelled.controls?.chrome?.activeSheet, 'history');
+    assert.equal(cancelled.searchQuery, 'cinema');
+    await session.executeAction('edit', { url });
+    const saved = await session.executeAction('bookmark', { title: 'Film', url });
+    assert.equal(saved.controls?.chrome?.activeSheet, 'history');
+    assert.equal(saved.searchQuery, 'cinema');
+    assert.equal(saved.controls?.panel?.rows[0]?.key, visits[0]!.id);
+    assert.equal(saved.bookmarks[0]?.url, url);
+  } finally { await registry.disposeAll(); }
+});
+
 test('the packaged workspace localizes its own actions without translating profile names or interpolating their content', async () => {
   const { transport } = environment();
   const { session, registry } = await packaged(transport, undefined, 'es-AR');

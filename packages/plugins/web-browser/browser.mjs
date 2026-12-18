@@ -54,7 +54,7 @@ export async function openWorkspace(_values, context) {
   let tabs = [], closedTabs = [], bookmarks = [], history = [], downloads = [], search = defaultEngine();
   let removed;
   let sites = [], cleared = false;
-  let contextMenu, bookmarkTarget, bookmarkList;
+  let contextMenu, bookmarkTarget, bookmarkOrigin;
   let permissions = [];
   let layout = new Map();
   let performance, nextCheck = 0, lastActive, keepActive = [];
@@ -84,8 +84,8 @@ export async function openWorkspace(_values, context) {
   const save = (ordered = tabs) => write('session', { activeTabId, search: selectedEngine, tabs: ordered.map(savedTab), closedTabs });
 
   function show(next) {
-    const restore = next === 'bookmarks' && panel === 'edit' ? bookmarkList : undefined;
-    bookmarkList = next === 'edit' && panel === 'bookmarks' ? { query, folder } : undefined;
+    const restore = panel === 'edit' && next === bookmarkOrigin?.panel ? bookmarkOrigin : undefined;
+    bookmarkOrigin = next === 'edit' && (panel === 'bookmarks' || panel === 'history') ? { panel, query, folder } : undefined;
     cleared = false;
     sites = [];
     contextMenu = bookmarkTarget = undefined;
@@ -779,7 +779,7 @@ export async function openWorkspace(_values, context) {
           [{ id: id(), profileId: activeProfileId, createdAt: Date.now(), ...values }, ...bookmarks];
         await writeBookmarks(next);
         bookmarks = next;
-        show(bookmarkList ? 'bookmarks' : undefined);
+        show(bookmarkOrigin?.panel);
         if (folder && !bookmarks.some(row => row.folder === folder)) folder = '';
         break;
       }
@@ -879,7 +879,7 @@ export async function openWorkspace(_values, context) {
         canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, certificateWarning: t.certificateWarning,
         crashed: t.crashed, video: t.video })) };
-    return { ...state, controls: controls(state, { tr, panel, query, folder, editId, fromBookmarks: !!bookmarkList, finding, findText, search, closedTabs, undoToken: removed?.token,
+    return { ...state, controls: controls(state, { tr, panel, query, folder, editId, bookmarkOrigin: bookmarkOrigin?.panel, finding, findText, search, closedTabs, undoToken: removed?.token,
       matchingScripts: scripts?.filter(item => current()?.matchingScriptIds?.includes(item.id)),
       preferences, languages, userAgents: engine.userAgents, settingsId: tabs.find(item => item.settings)?.tabId,
       performance, keepActive, hasWebPages: tabs.some(item => item.url !== 'about:blank'),

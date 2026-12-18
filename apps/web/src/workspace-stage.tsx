@@ -16,7 +16,7 @@ import { VideoShaderControls, WorkspaceVideoShaderControls } from './video-shade
 import './workspace.css';
 import { WorkspaceFilters } from './workspace-filters';
 import { BookmarkTransfer } from './bookmark-transfer';
-import { BrowserRecords, RecordMenu, RecordTools } from './browser-records';
+import { BrowserRecords, RecordMenu, RecordTools, useRecordReturn } from './browser-records';
 
 function workspaceFailure(error: unknown, fallback: 'workspace:actionFailed' | 'workspace:openFailed' | 'workspace:updateFailed') {
   if (error instanceof Error && error.name === 'WorkspaceMessage' && error.message.trim() && error.message.length <= 1024) {
@@ -394,12 +394,14 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     !chrome?.back || action.id !== chrome.back.id || action.label !== chrome.back.label);
   const records = chrome?.mode === 'browser' &&
     (chrome.activeSheet === 'history' || chrome.activeSheet === 'bookmarks' || chrome.activeSheet === 'downloads') ? chrome.activeSheet : undefined;
+  const recordNavigation = useRecordReturn(snapshot, panel);
   const commands = panel?.scriptImport && tabId && snapshot && !tab?.sleeping && !suspended
     ? owner.current?.scriptCommands?.(snapshot.activeProfileId, tabId) : undefined;
   const panelBody = panel && (chrome?.activeSheet === 'privacy' && panel.removal ?
     <ClearBrowsingData panel={panel} key={snapshot?.activeProfileId} run={run} /> : chrome?.activeSheet === 'shields' && panel.filterLists ?
     <WorkspaceFilters panel={panel} run={run} /> : records && snapshot ?
-    <BrowserRecords key={records + ':' + snapshot.activeProfileId} kind={records} snapshot={snapshot} panel={panel} run={run} /> : <>
+    <BrowserRecords key={records + ':' + snapshot.activeProfileId} kind={records} snapshot={snapshot} panel={panel} run={run}
+      navigation={recordNavigation} /> : <>
     {!!commands?.length && <section className="script-commands">
       <h3>{localText('workspace:scriptCommands')}</h3>
       {commands.map(command => <button type="button" key={command.token} onClick={() => {
