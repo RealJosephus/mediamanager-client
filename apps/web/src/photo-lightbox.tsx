@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type R
 import { IconButton } from './library-heading';
 import { focusAndReveal } from './gamepad-navigation';
 import { AnchoredPopover } from './selection-controls';
-import { EmptyState, RetryNotice } from './empty-state';
+import { EmptyState, LoadButton, RetryNotice } from './empty-state';
 import { formatBytes } from './download-size';
 import { ImagePending, MediaImage } from './media-image';
 import { useModal } from './modal';
@@ -201,6 +201,7 @@ export function PhotoLightbox({ feed, first, close }: {
     }
   }
   return <dialog ref={dialog} className="photo-lightbox" data-theme="dark" aria-label={slide?.title ?? t('player:photos')} role="dialog" aria-modal="true"
+    data-broken={broken || undefined}
     onPointerDownCapture={event => {
       if (!scene.current?.contains(event.target as Node)) cancelTap();
       event.currentTarget.dataset.input = 'pointer';
@@ -225,12 +226,15 @@ export function PhotoLightbox({ feed, first, close }: {
     }}>
     <div ref={scene} tabIndex={0} className="photo-scene" role="group" aria-label={t('player:photoControls')} data-zoomed={zoomed}
       onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
-      {broken ? <EmptyState role="alert" icon="photo" title={t('player:photoUnavailable')} hint={slide?.title} /> : photo ?
+      {!broken && photo &&
         <MediaImage variant="lightbox" imgRef={image} key={slide?.key} src={photo.imageUrl} alt={photo.title}
           style={{ transform: 'translate(' + transform.x + 'px, ' + transform.y + 'px) scale(' + transform.scale + ')' }}
-          onError={() => viewer.mark(true)} onLoad={({ currentTarget }) => viewer.mark(false, currentTarget.naturalWidth, currentTarget.naturalHeight)} /> : null}
+          onError={() => viewer.mark(true)} onLoad={({ currentTarget }) => viewer.mark(false, currentTarget.naturalWidth, currentTarget.naturalHeight)} />}
       {(viewer.pending || viewer.waiting) && <ImagePending label={t('library:loading')} />}
     </div>
+    {broken && <EmptyState role="alert" icon="photo" title={t('player:photoUnavailable')} hint={chrome ? undefined : slide?.title}>
+      {chrome && viewer.reload && <LoadButton compactIcon="reload" label={t('player:photoReload')} load={viewer.reload} />}
+    </EmptyState>}
     {chrome && <>
       <header>
         <IconButton icon="back" label={t('player:backToPhotos')} onClick={exit} />

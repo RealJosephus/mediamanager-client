@@ -151,6 +151,7 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
   const [mode, setMode] = useState<'visible' | 'hidden' | 'playing'>('visible');
   const playing = mode === 'playing', chrome = mode === 'visible';
   const [details, info] = useState(false);
+  const [imageAttempt, loadImage] = useState(0);
   const [resolved, resolve] = useState<{ key: string; photo?: SourcePhotoEntry }>();
   const [loaded, ready] = useState<{ key: string; url: string; error: boolean; width?: number; height?: number }>();
   const photo = slide?.photo ?? (resolved?.key === key ? resolved?.photo : undefined);
@@ -179,7 +180,7 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
       if (active) resolve({ key: token, photo: value.id === slide.id ? value : undefined });
     }, () => { if (active) resolve({ key: token }); });
     return () => { active = false; };
-  }, [client, acquire, key, slide?.id, slide?.slotId, slide?.photo]);
+  }, [client, acquire, key, slide?.id, slide?.slotId, slide?.photo, imageAttempt]);
   useEffect(() => {
     if (slide && index + 3 >= slides.length && !loading && !retry) more?.();
   }, [key, index, slides.length, loading, retry, more]);
@@ -230,6 +231,10 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
       if (playing) pause();
       else if (hasNext && !failed) { info(false); setMode('playing'); }
     },
+    reload: broken && (slide?.photo || client && slide?.slotId) ? () => {
+      pause(); ready(undefined); resolve(undefined);
+      loadImage(attempt => attempt + 1);
+    } : undefined,
     retry() { if (!loading) { pause(); retry?.(); } },
   };
 }

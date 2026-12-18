@@ -16,13 +16,16 @@ export function CatalogNotice({ message, pending, className, children, role = 's
   </div>;
 }
 
-export function LoadButton({ label, pending, load, ref }: {
-  label: string; pending?: boolean; load(): void; ref?: Ref<HTMLButtonElement>;
+export function LoadButton({ label, pending, load, ref, compactIcon }: {
+  label: string; pending?: boolean; load(): void; ref?: Ref<HTMLButtonElement>; compactIcon?: IconName;
 }) {
   const t = useMessages();
   return <button ref={ref} type="button" className="secondary mm-load-button"
-    aria-disabled={pending || undefined} aria-busy={pending || undefined} aria-label={pending ? t('library:loading') : undefined}
-    onClick={() => { if (!pending) load(); }}><bdi>{label}</bdi></button>;
+    aria-disabled={pending || undefined} aria-busy={pending || undefined}
+    aria-label={pending ? t('library:loading') : compactIcon ? label : undefined} title={compactIcon ? label : undefined}
+    onClick={() => { if (!pending) load(); }}>
+    {compactIcon && <Icon name={compactIcon} size={18} />}<bdi>{label}</bdi>
+  </button>;
 }
 
 export function RetryNotice({ message, retry, pending, className, emptyIcon, hint, ref }: {
@@ -30,7 +33,7 @@ export function RetryNotice({ message, retry, pending, className, emptyIcon, hin
   ref?: Ref<HTMLButtonElement>;
 }) {
   const t = useMessages();
-  const action = <LoadButton ref={ref} label={t('common:retry')} pending={pending} load={retry} />;
+  const action = <LoadButton ref={ref} compactIcon="reload" label={t('common:retry')} pending={pending} load={retry} />;
   return emptyIcon ? <EmptyState role="alert" icon={emptyIcon} title={message} hint={hint}>{action}</EmptyState> :
     <CatalogNotice role="alert" className={className} pending={pending} message={message}>{action}</CatalogNotice>;
 }

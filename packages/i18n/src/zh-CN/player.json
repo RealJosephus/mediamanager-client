@@ -165,6 +165,7 @@
   "cacheUnavailable": "媒体缓存不可用。",
   "photoUnavailable": "无法显示此照片。",
   "photoLoadFailed": "无法加载照片。",
+  "photoReload": "重新加载照片",
   "photoMoreFailed": "无法加载更多照片。",
   "cacheDuplicate": "此电视上已有同名文件。请打开该文件或选择其他文件。",
   "invalidAddress": "请输入完整的媒体地址。",

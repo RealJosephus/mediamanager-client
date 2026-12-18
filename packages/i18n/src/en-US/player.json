@@ -165,6 +165,7 @@
   "cacheUnavailable": "The media cache is unavailable.",
   "photoUnavailable": "This photo could not be displayed.",
   "photoLoadFailed": "Couldn’t load photos.",
+  "photoReload": "Reload photo",
   "photoMoreFailed": "Couldn’t load more photos.",
   "cacheDuplicate": "A file with this name is already on this TV. Open it or choose a different file.",
   "invalidAddress": "Enter a complete media address.",

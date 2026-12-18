@@ -659,7 +659,8 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 }
 /* Keep the label's width and height so a translated progress message never moves the action. */
 .mm-load-button[aria-busy=true] { position: relative; }
-.mm-load-button[aria-busy=true] > bdi { visibility: hidden; }
+.mm-load-button > svg { display: none; }
+.mm-load-button[aria-busy=true] > * { visibility: hidden; }
 .mm-load-button[aria-busy=true]::after { content: ''; position: absolute; inset: 0; margin: auto; }
 .mm-empty-state[role] {
   display: grid; justify-items: center; align-content: center; gap: var(--mm-space-sm);

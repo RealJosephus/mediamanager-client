@@ -165,6 +165,7 @@
   "cacheUnavailable": "Cache multimédia indisponible.",
   "photoUnavailable": "Impossible d’afficher cette photo.",
   "photoLoadFailed": "Impossible de charger les photos.",
+  "photoReload": "Recharger la photo",
   "photoMoreFailed": "Impossible de charger plus de photos.",
   "cacheDuplicate": "Un fichier de ce nom existe déjà sur ce téléviseur. Ouvrez-le ou choisissez un autre fichier.",
   "invalidAddress": "Saisissez l’adresse complète du média.",

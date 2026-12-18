@@ -41,6 +41,7 @@ export function TVPhotoLightbox({ feed, first, close }: {
       <View className="flex-1 gap-3" style={insets}>
         {chrome && <TVFocusGuideView style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
           <NavigationAction label={t('player:backToPhotos')} preferred={!!feed.wrap} press={exit} />
+          {viewer.reload && <Action label={t('player:photoReload')} press={viewer.reload} />}
           {viewer.previous && <Action label={t('player:previousPhoto')} press={() => viewer.step(-1)} />}
           {viewer.next && <Action label={t('player:nextPhoto')} press={() => viewer.step(1)} />}
           {(viewer.next || playing) && <Action label={t(playing ? 'player:photoStop' : 'player:photoSlideshow')} press={viewer.togglePlayback} />}

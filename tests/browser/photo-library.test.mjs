@@ -7,7 +7,7 @@ import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { keyboardInset } from './keyboard.mjs';
 
 const png = await readFile(new URL('../../apps/web/public/app-icon-512.png', import.meta.url));
-const ids = Object.fromEntries(['user', 'album', 'sunrise', 'yard', 'live', 'mislabelled', 'lost', 'lake'].map((name, index) => [name, String(index + 1).repeat(32)]));
+const ids = Object.fromEntries(['user', 'album', 'sunrise', 'yard', 'live', 'mislabelled', 'lost', 'lake', 'park'].map((name, index) => [name, String(index + 1).repeat(32)]));
 const photo = (name, title) => ({ Id: ids[name], Type: 'Photo', MediaType: 'Photo', Name: title });
 const token = 'photo-test-token';
 
@@ -17,6 +17,7 @@ for (const engine of [chromium, webkit]) {
     const serve = app.listeners('request')[0];
     app.off('request', serve);
     const queries = [], fullSize = [];
+    const unavailable = new Set([ids.park]);
     const recovery = [Promise.withResolvers(), Promise.withResolvers()];
     const attempts = [0, 0];
     let prefetch = 0;
@@ -28,8 +29,11 @@ for (const engine of [chromium, webkit]) {
       if (path === 'System/Info/Public') return json(200, { ProductName: 'MediaManager' });
       if (path === 'Users/AuthenticateByName') return json(200, { User: { Id: ids.user, Name: 'Gallery viewer' }, AccessToken: token, ServerId: 'photo-fixture' });
       const image = /^Items\/([0-9]+)\/Images\/Primary$/.exec(path);
-      if (image && url.searchParams.get('ApiKey') === token && [ids.album, ids.sunrise, ids.yard, ids.lake].includes(image[1])) {
-        if (url.searchParams.get('MaxWidth') === '4096') fullSize.push(image[1]);
+      if (image && url.searchParams.get('ApiKey') === token && [ids.album, ids.sunrise, ids.yard, ids.lake, ids.park].includes(image[1])) {
+        if (url.searchParams.get('MaxWidth') === '4096') {
+          fullSize.push(image[1]);
+          if (unavailable.has(image[1])) return json(503, {});
+        }
         return response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length }).end(png);
       }
       if (!request.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
@@ -54,7 +58,7 @@ for (const engine of [chromium, webkit]) {
           if (++prefetch === 1) return json(503, {});
           return json(200, { Items: [photo('lake', 'Blue lake')], TotalRecordCount: 4 });
         }
-        return json(200, { Items: [photo('sunrise', 'Sunrise'), photo('lost', 'Missing'), photo('yard', 'Green yard')], TotalRecordCount: 4 });
+        return json(200, { Items: [photo('sunrise', 'Sunrise'), photo('lost', 'Missing'), photo('park', 'Green yard')], TotalRecordCount: 4 });
       }
       if (url.searchParams.get('StartIndex') === '3') return json(200, { Items: [photo('yard', 'Green yard')], TotalRecordCount: 4 });
       return json(200, { Items: [{ ...photo('sunrise', 'Sunrise'), CameraModel: 'Model B', ExposureTime: 0.008, IsoSpeedRating: 125 },
@@ -204,6 +208,32 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await missing.getByRole('button', { name: 'Retry' }).count(), 0);
     await page.keyboard.press('ArrowRight');
     const green = page.getByRole('dialog', { name: 'Green yard' });
+    const reload = green.getByRole('button', { name: 'Reload photo' });
+    await reload.waitFor();
+    await green.getByRole('button', { name: 'Retry' }).waitFor();
+    await page.setViewportSize({ width: 274, height: 168 });
+    assert.ok(await green.evaluate(dialog => {
+      for (const [edge, pixels] of [['top', 20], ['bottom', 12], ['left', 19], ['right', 19]]) {
+        dialog.style.setProperty('--host-' + edge, pixels + 'px');
+      }
+      const buttons = [...dialog.querySelectorAll('button')].filter(button => button.getClientRects().length);
+      return buttons.length >= 4 && buttons.every(button => {
+        const box = button.getBoundingClientRect();
+        return box.width >= 44 && box.height >= 44 && box.left >= 19 && box.top >= 20 &&
+          box.right <= innerWidth - 19 && box.bottom <= innerHeight - 12 &&
+          button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      });
+    }), 'Failure to load one photo and failure to fetch the next page have separate, reachable actions');
+    unavailable.clear();
+    await reload.press('Enter');
+    await green.getByRole('img', { name: 'Green yard' }).waitFor();
+    const infoBox = await green.getByRole('button', { name: 'Photo information' }).boundingBox();
+    const pageRetry = await green.getByRole('button', { name: 'Retry' }).boundingBox();
+    assert.ok(infoBox.y + infoBox.height <= pageRetry.y, 'Paging recovery stays clear of the restored image controls');
+    await green.evaluate(dialog => {
+      for (const edge of ['top', 'bottom', 'left', 'right']) dialog.style.removeProperty('--host-' + edge);
+    });
+    assert.equal(prefetch, 1, 'Reloading the failed photo does not request the next page');
     await page.setViewportSize({ width: 320, height: 568 });
     const message = green.getByRole('alert');
     await message.waitFor();

@@ -165,6 +165,7 @@
   "cacheUnavailable": "メディアキャッシュを利用できません。",
   "photoUnavailable": "この写真を表示できませんでした。",
   "photoLoadFailed": "写真を読み込めませんでした。",
+  "photoReload": "写真を再読み込み",
   "photoMoreFailed": "続きの写真を読み込めませんでした。",
   "cacheDuplicate": "このテレビには同名のファイルがあります。開くか別のファイルを選択してください。",
   "invalidAddress": "メディアの完全なアドレスを入力してください。",

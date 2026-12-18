@@ -165,6 +165,7 @@
   "cacheUnavailable": "ذاكرة الوسائط المؤقتة غير متاحة.",
   "photoUnavailable": "تعذّر عرض هذه الصورة.",
   "photoLoadFailed": "تعذّر تحميل الصور.",
+  "photoReload": "إعادة تحميل الصورة",
   "photoMoreFailed": "تعذّر تحميل المزيد من الصور.",
   "cacheDuplicate": "يوجد ملف بهذا الاسم على التلفزيون. افتحه أو اختر ملفًا آخر.",
   "invalidAddress": "أدخل عنوان الوسائط الكامل.",
