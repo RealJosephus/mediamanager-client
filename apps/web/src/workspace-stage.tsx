@@ -17,7 +17,7 @@ import './workspace.css';
 import { WorkspaceFilters } from './workspace-filters';
 import { BookmarkEditor } from './browser-address';
 import { BookmarkTransfer } from './bookmark-transfer';
-import { BrowserRecords, RecordMenu, RecordTools, useRecordReturn } from './browser-records';
+import { BrowserRecords, recordAction, recordClick, RecordMenu, RecordTools, useRecordReturn } from './browser-records';
 
 function workspaceFailure(error: unknown, fallback: 'workspace:actionFailed' | 'workspace:openFailed' | 'workspace:updateFailed') {
   if (error instanceof Error && error.name === 'WorkspaceMessage' && error.message.trim() && error.message.length <= 1024) {
@@ -30,8 +30,7 @@ import { WorkspaceHome, WorkspaceToolbar, type Execute } from './workspace-chrom
 
 function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run: Execute }) {
   return actions?.map((action, index) => <button key={action.id + '-' + index} type="button" className="secondary" disabled={action.disabled}
-    data-dismiss={action.id === 'panel' || undefined} aria-pressed={action.pressed} onClick={() => run(action)}>{action.copyAddress ? localText('workspace:copy') : action.download
-      ? action.download.operation === 'play' ? localText('workspace:playFile') : action.download.operation === 'read' ? localText('workspace:readFile') : localText('workspace:deleteFile') : action.label}</button>);
+    data-dismiss={action.id === 'panel' || undefined} aria-pressed={action.pressed} onClick={recordClick(action, run)}>{recordAction(action).label}</button>);
 }
 
 type Panel = NonNullable<WorkspaceControls['panel']>;
@@ -304,21 +303,21 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
         if (url.username || url.password || !['https:', 'http:'].includes(url.protocol) || url.href.length > 32768) {
           throw Error(localText('workspace:invalidAddress'));
         }
-        setConfirm({ action: { id: action.id, label: localText('workspace:copy'), copyAddress: url.href,
-          confirmation: localText('workspace:copyQuestion') + ' ' + url.href } });
+        setConfirm({ action: { id: action.id, ...recordAction(action), copyAddress: url.href } });
       } catch { setError(localText('workspace:invalidAddress')); }
     } else if (action.pageDownload) {
       const transfer = action.pageDownload;
       if (transfer.tabId !== tabId || !owner.current?.downloadTarget) return;
-      setConfirm({ action: { ...action, confirmation: localText('workspace:downloadQuestion') + ' ' + transfer.url }, data });
+      setConfirm({ action: { id: action.id, payload: action.payload, pageDownload: transfer,
+        label: localText('workspace:download'), confirmation: localText('workspace:downloadQuestion') }, data });
     } else if (action.download) {
-      const confirmation = action.download.operation === 'delete'
-        ? localText('workspace:deleteQuestion') : action.download.operation === 'read'
-          ? localText('workspace:readQuestion') : localText('workspace:playQuestion');
-      opener.current = document.activeElement as HTMLElement | null;
-      setConfirm({ action: { ...action, confirmation }, data });
-    } else if (action.confirmation) setConfirm({ action, data });
-    else return dispatch.current(action, data);
+      if (action.download.operation !== 'delete') opener.current = document.activeElement as HTMLElement | null;
+      setConfirm({ action: { id: action.id, payload: action.payload, download: action.download, ...recordAction(action) }, data });
+    } else if (action.confirmation) {
+      const clear = action.id === 'clearVisits' || action.id === 'clearWebData';
+      setConfirm({ action: clear ? { ...action, danger: true, label: localText('catalog:clear') } :
+        action.danger ? action : { ...action, label: localText('workspace:confirm') }, data });
+    } else return dispatch.current(action, data);
   };
   async function accept() {
     if (!confirm) return;
@@ -490,7 +489,9 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       </div>
     </Modal>}
     {confirm && !question && <Confirmation className="workspace-confirm" title={confirm.action.confirmation ?? confirm.action.label} onCancel={() => setConfirm(undefined)}
-      action={{ label: confirm.action.danger ? confirm.action.label : localText('workspace:confirm'), danger: confirm.action.danger, run: accept }}>
+      action={{ label: confirm.action.label, danger: confirm.action.danger, run: accept }}>
+      {(confirm.action.copyAddress || confirm.action.pageDownload) &&
+        <p dir="ltr" className="workspace-confirm-url">{confirm.action.copyAddress ?? confirm.action.pageDownload?.url}</p>}
       {confirm.action.download && <p><bdi>{snapshot?.downloads.find(item =>
         item.id === confirm.action.download?.id && item.profileId === confirm.action.download.profileId)?.fileName}</bdi></p>}
       {confirm.action.id === panel?.removal?.submit.id && <ul>

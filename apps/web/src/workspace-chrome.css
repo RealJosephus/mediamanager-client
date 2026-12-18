@@ -307,6 +307,7 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
   color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg); box-shadow: none;
 }
 .workspace-confirm ul { list-style: none; padding: 0; }
+.workspace-confirm-url { font-size: 14px; text-align: start; unicode-bidi: isolate; user-select: text; }
 .workspace-confirm li { margin-block: 10px; font-size: 15px; }
 .workspace-confirm li small { display: block; font-size: 13px; color: var(--mm-ink-secondary); }
 .space-sheet > [data-scroll] { overflow-y: auto; min-height: 0; padding: var(--menu-padding) var(--menu-inset); overscroll-behavior: contain; }

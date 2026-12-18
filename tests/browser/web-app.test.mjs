@@ -4171,12 +4171,26 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.evaluate(() => document.querySelector('.workspace-surface').style.transform = 'translateY(12px)');
   await page.waitForFunction(y => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds?.y === y, open.bounds.y + 18);
   await page.evaluate(() => document.querySelector('.workspace-surface').style.removeProperty('transform'));
-  await page.evaluate(() => { window.menu = [{ link: 'https://downloads.test/album', media: 'https://downloads.test/Sample.mp4' }]; });
+  const albumURL = 'https://downloads.test/album/' + 'long-path-example-'.repeat(38) + 'video.webm?part=4';
+  await page.setViewportSize({ width: 568, height: 206 });
+  await page.evaluate(link => { window.menu = [{ link, media: 'https://downloads.test/Sample.mp4' }]; }, albumURL);
+  const copyLink = page.getByRole('button', { name: 'Copy address', exact: true }).first();
+  await copyLink.click();
+  const copyPrompt = page.getByRole('alertdialog', { name: 'Copy this address to the clipboard?', exact: true });
+  await copyPrompt.getByText(albumURL, { exact: true }).waitFor();
+  await copyPrompt.locator('.confirmation-body[data-below]').waitFor();
+  await page.keyboard.press('End');
+  await copyPrompt.locator('.confirmation-body[data-above]:not([data-below])').waitFor();
+  await copyPrompt.getByRole('button', { name: 'Cancel' }).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await copyLink.and(page.locator(':focus')).waitFor();
+  await page.setViewportSize({ width: 390, height: 800 });
   await button('Download media').click();
   await button('Cancel').click();
   assert.equal(await page.evaluate(() => window.operations.some(call => call.operation === 'downloadTarget')), false);
   await button('Download media').click();
-  await button('Confirm').click();
+  await page.getByRole('alertdialog').getByText('https://downloads.test/Sample.mp4', { exact: true }).waitFor();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Download', exact: true }).click();
   await page.getByRole('dialog', { name: 'Downloads' }).waitFor();
   assert.equal(await page.evaluate(() => window.operations.find(call => call.operation === 'downloadTarget')?.url),
     'https://downloads.test/Sample.mp4');
@@ -4237,13 +4251,30 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await fileMenu.locator('button[data-danger]').waitFor();
   await page.keyboard.press('Escape');
   assert.ok(await fileActions.evaluate(node => node.matches(':focus')));
+  await fileActions.click();
+  await fileMenu.getByRole('button', { name: 'Remove from list' }).and(page.locator(':not([data-danger])')).waitFor();
+  await fileMenu.getByRole('button', { name: 'Delete file' }).click();
+  const confirmFile = page.getByRole('alertdialog');
+  await confirmFile.getByText('Sample.mp4', { exact: true }).waitFor();
+  await page.setViewportSize({ width: 568, height: 168 });
+  await confirmFile.locator('button[data-danger]').getByText('Delete file', { exact: true }).waitFor();
+  await confirmFile.getByRole('button', { name: 'Cancel' }).and(page.locator(':focus')).waitFor();
+  assert.ok(await confirmFile.evaluate(node => node.scrollHeight <= node.clientHeight + 1 &&
+    [...node.querySelectorAll('button')].every(button => {
+      const box = button.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight && box.height >= 44 &&
+        button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    })));
+  await page.keyboard.press('Enter');
+  await fileActions.and(page.locator(':focus')).waitFor();
+  await page.setViewportSize(listViewport);
   await play.getByText('Sample.mp4', { exact: true }).click();
   await page.getByRole('alertdialog').getByText('Sample.mp4', { exact: true }).waitFor();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Escape');
   await play.and(page.locator(':focus')).waitFor();
   await play.click();
-  await button('Confirm').click();
+  await confirmFile.getByRole('button', { name: 'Play in player' }).click();
   await page.locator('.osd-title').getByText('Sample.mp4').waitFor();
   assert.equal(await button('Stop playback').count(), 1);
   assert.equal(await button('Back to downloads').count(), 0);
@@ -4254,7 +4285,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   const read = button('Open in reader');
   async function openDownloadedBook() {
     await read.click();
-    await button('Confirm').click();
+    await confirmFile.getByRole('button', { name: 'Open in reader' }).click();
     await page.getByLabel('PDF password', { exact: true }).fill('reader-fixture');
     await button('Open PDF').click();
   }

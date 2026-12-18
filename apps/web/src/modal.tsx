@@ -121,29 +121,30 @@ export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number) {
 
 type ConfirmAction = { label: string; run(): void; disabled?: boolean; danger?: boolean };
 
-export function Confirmation({ title, children, onCancel, cancelLabel, action, alternative, busy, dismissOnBackdrop, className = '', scrollable }: {
+export function Confirmation({ title, children, onCancel, cancelLabel, action, alternative, busy, dismissOnBackdrop, className = '' }: {
   title: string; children?: ReactNode; onCancel(): void; cancelLabel?: string; action: ConfirmAction;
-  alternative?: ConfirmAction; busy?: boolean; dismissOnBackdrop?: boolean; className?: string; scrollable?: boolean;
+  alternative?: ConfirmAction; busy?: boolean; dismissOnBackdrop?: boolean; className?: string;
 }) {
   const t = useMessages(), description = useId();
   const body = useRef<HTMLDivElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   // showModal can focus an overflowing description before it reaches the first button.
   useLayoutEffect(() => { cancelButton.current?.focus({ preventScroll: true }); }, []);
-  useLayoutEffect(() => {
-    if (scrollable && body.current) return observeScrollEdges(body.current, true);
-  }, [scrollable]);
+  useLayoutEffect(() => observeScrollEdges(body.current!, true), []);
   const cancel = () => { if (!busy) onCancel(); };
   function button(item: ConfirmAction, primary = false) {
     return <button type="button" className={primary && !item.danger ? 'primary' : 'secondary'} data-danger={item.danger || undefined}
       disabled={busy || item.disabled} onClick={() => item.run()}><span>{item.label}</span></button>;
   }
-  return <Modal alert title={title} className={'confirmation ' + className + (scrollable ? ' confirmation-scrollable' : '')} onCancel={cancel}
+  return <Modal alert hideTitle title={title} className={'confirmation ' + className} onCancel={cancel}
     describedBy={children ? description : undefined} dismissOnBackdrop={dismissOnBackdrop}>
-    {children && <div id={description} ref={body} className="confirmation-body" data-scroll={scrollable ? '' : undefined}>{children}</div>}
+    <div ref={body} className="confirmation-body" data-scroll="">
+      <h2>{title}</h2>
+      {children && <div className="confirmation-details" id={description}>{children}</div>}
+    </div>
     <footer className="dialog-actions" onKeyDown={event => {
       const list = body.current;
-      if (!scrollable || !list || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (!list || list.tabIndex < 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const step = Math.max(1, list.clientHeight - 24);
       switch (event.key) {
         case 'PageDown': list.scrollTop += step; break;

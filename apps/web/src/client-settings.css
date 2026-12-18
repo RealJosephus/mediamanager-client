@@ -309,7 +309,7 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
   gap: var(--mm-space-sm);
 }
 
-.source-removal .confirmation-body { font-size: 14px; row-gap: var(--mm-space-sm); }
+.source-removal .confirmation-details { font-size: 14px; row-gap: var(--mm-space-sm); }
 .source-removal .confirmation-body ul { padding: 0; }
 .source-removal li { display: flex; align-items: center; gap: var(--mm-space-sm); padding-block: 6px; }
 .source-removal li + li { border-block-start: 1px solid var(--mm-hairline); }

@@ -238,7 +238,7 @@ export function controls(state, ui) {
         rows.push({ key: id, title: profileName(item), detail: item.ephemeral ? tr('privateHint') : tr('storedOnDevice'),
           actions: [button('profile', tr('use'), { id }, { pressed: id === activeProfileId }),
             ...(!item.builtInDefault ? [button('deleteProfile', tr('delete'), { id },
-              { confirmation: tr('deleteProfileConfirm', { name: profileName(item) }) })] : [])] });
+              { danger: true, confirmation: tr('deleteProfileConfirm', { name: profileName(item) }) })] : [])] });
       }
       break;
     case 'context': {
@@ -299,7 +299,7 @@ export function controls(state, ui) {
       empty = tr(ui.query ? 'noMatchingDownloads' : 'emptyDownloads');
       if (!ui.query) actions.push(button('clearDownloads', tr('clearList'), {}, {
         disabled: !downloads.some(item => item.status !== 'downloading'),
-        confirmation: tr('clearListConfirm'),
+        danger: true, confirmation: tr('clearListConfirm'),
       }));
       for (const item of downloads) {
         const { id, profileId, fileName, status } = item;
@@ -336,7 +336,7 @@ export function controls(state, ui) {
               ? [button('extension', tr('runOnTab'), { profileId, kind: 'perform', id, tabId: tab.tabId })] : []),
             button('extension', enabled ? tr('disable') : tr('enable'), { profileId, id, kind: enabled ? 'disable' : 'enable' }, { pressed: enabled }),
             button('extension', tr('remove'), { profileId, id, kind: 'remove' },
-              { confirmation: tr('removeExtensionConfirm', { name, profile: profileName(profile) }) }),
+              { danger: true, confirmation: tr('removeExtensionConfirm', { name, profile: profileName(profile) }) }),
           ] });
       }
       break;
@@ -356,7 +356,7 @@ export function controls(state, ui) {
             button('enableScript', enabled ? tr('disable') : tr('enable'), { profileId, id, enabled: !enabled }),
             ...(script.sourceUrl ? [button('checkScript', tr('checkUpdate'), { profileId, id })] : []),
             button('editScript', tr('edit'), { profileId, id }),
-            button('removeScript', tr('remove'), { profileId, id }, { confirmation: tr('removeScriptConfirm', { name, profile: profileName(profile) }) }),
+            button('removeScript', tr('remove'), { profileId, id }, { danger: true, confirmation: tr('removeScriptConfirm', { name, profile: profileName(profile) }) }),
           ] });
       }
       break;

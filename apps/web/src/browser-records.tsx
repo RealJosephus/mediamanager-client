@@ -1,4 +1,4 @@
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { message as t } from '@mediamanager/i18n';
 import { useDeviceFormats } from '@mediamanager/i18n/react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
@@ -15,6 +15,25 @@ import './browser-records.css';
 
 type Panel = NonNullable<WorkspaceControls['panel']>;
 type Actions = readonly WorkspaceAction[];
+
+// Labels for actions on the clipboard and on local files belong to the host.
+export function recordAction(action: WorkspaceAction): Pick<WorkspaceAction, 'label' | 'confirmation' | 'danger'> {
+  if (action.copyAddress) return { label: t('workspace:copy'), confirmation: t('workspace:copyQuestion') };
+  switch (action.download?.operation) {
+    case 'delete': return { label: t('workspace:deleteFile'), confirmation: t('workspace:deleteQuestion'), danger: true };
+    case 'play': return { label: t('workspace:playFile'), confirmation: t('workspace:playQuestion') };
+    case 'read': return { label: t('workspace:readFile'), confirmation: t('workspace:readQuestion') };
+    default: return action;
+  }
+}
+
+// WebKit doesn't focus a button on tap. Give the dialog a stable place to return to.
+export function recordClick(action: WorkspaceAction, run: Execute) {
+  return (event: MouseEvent<HTMLButtonElement>) => {
+    if (action.confirmation || action.copyAddress || action.download || action.pageDownload) event.currentTarget.focus({ preventScroll: true });
+    void run(action);
+  };
+}
 
 export function linkActions(snapshot: WorkspaceSnapshot, url: string, bookmarkId?: string, visitId?: string): WorkspaceAction[] {
   const labels = snapshot.controls?.chrome?.linkMenu;
@@ -66,10 +85,9 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
     {open && <AnchoredPopover trigger={trigger} title={name} point={open.point} align="end" width={264} className="record-actions"
       hideHeader={!children} onClose={() => show(undefined)}>
       {actions.map((action, index) => {
-        const removeFile = action.download?.operation === 'delete';
+        const { label, danger } = recordAction(action);
         const clear = action.id === 'clearVisits';
-        const remove = removeFile || action === removeRow || action.danger || action.id === 'deleteProfile' ||
-          action.id === 'removeScript' || action.payload?.kind === 'remove' || (clear && !action.payload?.hours && !action.payload?.site);
+        const remove = action === removeRow || danger || (clear && !action.payload?.hours && !action.payload?.site);
         const icon = remove ? 'trash' : action.icon ? action.icon : clear ? action.payload?.site ? 'globe' : 'clock'
           : action.id === 'edit' || action.id === 'editScript' ? 'edit' : action.id === 'checkScript' ? 'reload'
           : action.id === 'panel' ? 'settings' : action.id === 'extension' ? 'play' : 'close';
@@ -77,7 +95,7 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
           disabled={action.disabled} data-danger={remove || undefined}
           onClick={() => { show(undefined); void run(action); }}>
           <Icon name={icon} size={17} />
-          <span>{removeFile ? t('workspace:deleteFile') : action.label}</span>
+          <span>{label}</span>
         </button>;
       })}
     </AnchoredPopover>}
@@ -167,7 +185,7 @@ export function RecordTools({ panel, actions, run }: { panel: Panel; actions: Ac
       onChange={index => void run(folders[index]!)} />}
     {!!tools.length && <div className="record-tools">
       {clear ? <button className="record-clear" type="button" disabled={clear.disabled} title={clear.label} aria-label={clear.label}
-        onClick={() => void run(clear)}><Icon name="trash" size={16} /><span>{clear.label}</span></button>
+        onClick={recordClick(clear, run)}><Icon name="trash" size={16} /><span>{clear.label}</span></button>
         : <RecordMenu name={panel.title} actions={tools} run={run} />}
     </div>}
     {filter && <RecordFilter form={filter} run={run} />}
@@ -249,7 +267,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
         const fileActions = row.actions.filter(action => action.download && action.download.operation !== 'delete');
         const open = fileActions[0] ?? row.actions.find(action => action.id === 'open');
         const media = open?.download?.operation;
-        const mediaLabel = media && t(media === 'play' ? 'workspace:playFile' : 'workspace:readFile');
+        const mediaLabel = open?.download && recordAction(open).label;
         const other = row.actions.filter(action => action !== open && !fileActions.includes(action));
         const labelId = file ? listId + '-' + index : undefined;
         const downloading = file?.status === 'downloading';
@@ -281,14 +299,14 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
             onFocus={() => { focused.current = { key: row.key, index }; }}>
             {open ? <button className={rowClass} type="button" disabled={open.disabled}
               aria-label={mediaLabel} aria-description={url} aria-describedby={labelId}
-              title={[mediaLabel, row.title, row.detail].filter(Boolean).join('\n')} onClick={() => void run(open)}>
+              title={[mediaLabel, row.title, row.detail].filter(Boolean).join('\n')} onClick={recordClick(open, run)}>
               {text}
             </button> : <div className={rowClass} title={[row.title, row.detail].filter(Boolean).join('\n')}>{text}</div>}
             {fileActions.slice(1).map(action => {
               const play = action.download?.operation === 'play';
-              const name = t(play ? 'workspace:playFile' : 'workspace:readFile');
+              const { label: name } = recordAction(action);
               return <button key={action.id} type="button" className="record-media" title={name}
-                aria-label={name} aria-describedby={labelId} disabled={action.disabled} onClick={() => void run(action)}>
+                aria-label={name} aria-describedby={labelId} disabled={action.disabled} onClick={recordClick(action, run)}>
                 <Icon name={play ? 'play' : 'book-open'} size={18} /></button>;
             })}
           </RecordMenu>
