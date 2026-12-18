@@ -40,6 +40,12 @@ export function observePanelSize(update: () => void, ...elements: (HTMLElement |
   };
 }
 
+/** A shortcut can move between bars or collapse into settings while its panel is open. */
+export function playerPanelButton(stage: HTMLElement, group?: string) {
+  const shortcut = group && stage.querySelector<HTMLElement>('[data-panel="' + group + '"]');
+  return shortcut && shortcut.getClientRects().length ? shortcut : stage.querySelector<HTMLElement>('[data-panel=settings]');
+}
+
 /** Place a fixed panel in the visible part of its viewport, including after panning or opening a keyboard. */
 export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
   player?: HTMLElement; width: number; height?: number; align?: 'start' | 'end';
@@ -47,18 +53,16 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
 }) {
   const stage = options.player;
   const controls = stage?.querySelector<HTMLElement>('.controls');
-  const nested = trigger.closest('.player-drawer');
+  const nested = trigger.closest<HTMLElement>('.player-drawer');
   // The list, season picker and details share one frame, even while data is loading.
   const episodes = panel.dataset.menu === 'episodes';
   const drawer = !episodes && panel.hasAttribute('data-player-drawer');
   function place() {
     const viewport = window.visualViewport;
     const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
-    // A sub-menu replaces its parent in the same position. The opener can move
-    // between the top and bottom bars when the player rotates.
-    const target = stage && (nested || !trigger.getClientRects().length)
-      ? stage.querySelector<HTMLElement>('[data-panel][aria-expanded=true]') ??
-        stage.querySelector<HTMLElement>('[data-panel=settings]') ?? trigger : trigger;
+    // A sub-menu replaces its parent in the same position.
+    const menu = nested?.dataset.menu ?? panel.dataset.menu;
+    const target = stage && (menu || !trigger.getClientRects().length) ? playerPanelButton(stage, menu) ?? trigger : trigger;
     const bounds = stage?.getBoundingClientRect();
     const viewportBottom = y + visibleHeight(window);
     // In a portrait sheet the top strip owns its menus. Keep their origin at the

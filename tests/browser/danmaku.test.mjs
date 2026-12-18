@@ -357,8 +357,24 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await layer.waitFor();
   assert.equal(await closed.count(), 1);
   assert.equal(await pending.count(), 0);
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 568 });
+  const shortcut = stage.locator('[data-panel=comments]');
+  await shortcut.waitFor();
   await openPanel(page, 'comments');
   await panel.locator('.danmaku-status').getByText('Verified · Pilot').waitFor();
+  assert.equal(await shortcut.getAttribute('aria-expanded'), 'true');
+  await page.setViewportSize({ width: 274, height: 488 });
+  const settingsButton = stage.locator('[data-panel=settings]');
+  await settingsButton.and(page.locator('[aria-expanded=true]')).waitFor();
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('[data-player-drawer=open]').getBoundingClientRect();
+    const opener = document.querySelector('[data-panel=settings]').getBoundingClientRect();
+    return Math.abs(panel.top - opener.bottom - 8) <= 1 && panel.bottom <= innerHeight;
+  });
+  await page.keyboard.press('Escape');
+  await settingsButton.and(page.locator(':focus[aria-expanded=false]')).waitFor();
+  await page.setViewportSize(desktop);
 
   await replay('Broken');
   const failed = panel.getByText('Could not load danmaku from this source.');

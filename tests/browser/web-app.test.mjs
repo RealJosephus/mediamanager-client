@@ -2174,6 +2174,7 @@ test('keeps native controls reachable with a long title and a track list on a na
   await page.waitForFunction(() => {
     const active = document.activeElement;
     if (!active?.closest('.choice-panel[data-side=below]') || !active.textContent.includes('recording 20')) return false;
+    if (!document.querySelector('[data-panel=settings][aria-expanded=true]')?.getClientRects().length) return false;
     const box = active.getBoundingClientRect();
     return active.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
   });

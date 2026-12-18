@@ -12,7 +12,7 @@ import { useDevicePreferences } from './device-preferences';
 import { ChoiceMenu } from './selection-controls';
 import { OsdPanelButton, osdControls, playerHeader, useOsdLayout } from './core-player';
 import { Transport, type TransportProps } from './transport';
-import { anchorPanel } from './anchored-panel';
+import { anchorPanel, playerPanelButton } from './anchored-panel';
 import './player-panels.css';
 
 type Stage = RefObject<HTMLElement | null>;
@@ -80,7 +80,7 @@ export function PlayerPanels(props: Props) {
   const [values, setValues] = useState<Partial<Record<Group, string>>>({});
   const { header, layout, transport, setTransport } = useOsdLayout(playing);
   const [directory, setDirectory] = useState<Group[]>([]);
-  const opener = useRef<HTMLElement | null>(null);
+  const activeButton = active && directory.includes(active) ? 'settings' : active;
   const drawer = useRef<HTMLElement>(null);
   const returnTo = useRef<Group | undefined>(undefined);
   const touch = useRef<{ id: number; y: number } | null>(null);
@@ -88,10 +88,7 @@ export function PlayerPanels(props: Props) {
     setActive(undefined);
     setExpanded(false);
     wake();
-    const previous = opener.current;
-    const fallback = stage.current?.querySelector<HTMLButtonElement>('[data-panel="settings"]');
-    (previous?.getClientRects().length ? previous : fallback)?.focus({ preventScroll: true });
-    opener.current = null;
+    if (stage.current) playerPanelButton(stage.current, drawer.current?.dataset.menu)?.focus({ preventScroll: true });
   }, [stage, wake]);
   const episodePanel = useMemo(() => active === 'episodes' ? props.renderEpisodes?.(close) : null,
     [active, props.renderEpisodes, close]);
@@ -101,20 +98,14 @@ export function PlayerPanels(props: Props) {
     setActive('settings');
   }
   useBackAction('drawer', active ? fromDirectory ? showDirectory : close : undefined);
-  const open = (group: Group, trigger?: HTMLElement) => {
+  const open = (group: Group, viaDirectory = false) => {
     wake();
-    if (active === group || (fromDirectory && trigger === opener.current)) return close();
-    if (trigger) {
-      opener.current = trigger;
-      setExpanded(false);
-    }
-    setFromDirectory(active === 'settings' && !trigger);
+    if (active === group || activeButton === group) return close();
+    if (!viaDirectory) setExpanded(false);
+    setFromDirectory(viaDirectory);
     setActive(group);
   };
-  usePlayerAction('c', available.includes('tracks') ? () => {
-    const direct = stage.current?.querySelector<HTMLElement>('[data-panel=tracks]');
-    open('tracks', direct?.getClientRects().length ? direct : stage.current?.querySelector<HTMLElement>('[data-panel=settings]') ?? undefined);
-  } : undefined, stage);
+  usePlayerAction('c', available.includes('tracks') ? () => open('tracks') : undefined, stage);
   useLayoutEffect(() => {
     const panel = drawer.current!;
     const refresh = () => {
@@ -132,12 +123,9 @@ export function PlayerPanels(props: Props) {
   useLayoutEffect(() => {
     const strip = header.current!;
     const refresh = () => {
-      const groups = available.filter(item => {
-        if (item === 'settings') return false;
-        const selector = '[data-panel="' + item + '"]';
-        const shortcut = strip.querySelector(selector) ?? transport?.querySelector(selector);
-        return !shortcut?.getClientRects().length;
-      });
+      const host = stage.current;
+      if (!host) return;
+      const groups = available.filter(item => item !== 'settings' && playerPanelButton(host, item)?.dataset.panel !== item);
       setDirectory(before => before.join() === groups.join() ? before : groups);
     };
     const observer = new ResizeObserver(refresh);
@@ -145,7 +133,7 @@ export function PlayerPanels(props: Props) {
     if (transport) observer.observe(transport);
     refresh();
     return () => observer.disconnect();
-  }, [available, layout, transport]);
+  }, [available, layout, transport, stage]);
   // The decoder-specific menus are mounted even while closed. Mirror their
   // confirmed, localized choices without starting a second playback session.
   useLayoutEffect(() => {
@@ -171,12 +159,8 @@ export function PlayerPanels(props: Props) {
   useLayoutEffect(() => {
     const node = drawer.current, host = stage.current;
     if (!active || !node || !host) return;
-    const previous = opener.current?.dataset.panel;
-    const preferred = previous && host.querySelector<HTMLElement>('[data-panel="' + previous + '"]');
-    const fallback = host.querySelector<HTMLElement>('[data-panel=settings]');
-    const trigger = preferred && preferred.getClientRects().length ? preferred : fallback;
+    const trigger = playerPanelButton(host, active);
     if (!trigger) return;
-    opener.current = trigger;
     const width = active === 'quality' ? 248 : active === 'settings' || active === 'queue' ? 288 : 328;
     return anchorPanel(node, trigger, { player: host, width, height: active === 'comments' ? 432 : 368 });
   }, [active, expanded, stage, transport, available, layout]);
@@ -216,8 +200,8 @@ export function PlayerPanels(props: Props) {
   for (const group of available) {
     if (group === 'effects' || group === 'chapterList') continue;
     actions[group] = <OsdPanelButton panel={group} label={label(group)} controls={id}
-      expanded={fromDirectory && active ? group === 'settings' : group === active}
-      shortcut={group === 'tracks' ? 'C' : undefined} open={trigger => open(group, trigger)}
+      expanded={group === activeButton}
+      shortcut={group === 'tracks' ? 'C' : undefined} open={() => open(group)}
       icon={group === 'headset' ? <Icon name={playerPanels.headset.icon} size={24} /> : undefined} />;
   }
   if (props.onSyncPlay) actions.room = <OsdPanelButton panel="room" label={label('room')} open={props.onSyncPlay} />;
@@ -263,7 +247,7 @@ export function PlayerPanels(props: Props) {
       </div>
       {order.map(group => <div data-group={group} key={group} hidden={active !== group}>
         {group === 'settings' && active === 'settings' && directory.length > 0 && <div className="player-directory">{directory.map(item =>
-          <button key={item} data-go={item} onClick={() => open(item)}><Icon name={playerPanels[item].icon} size={20} /><span>{label(item)}</span>
+          <button key={item} data-go={item} onClick={() => open(item, true)}><Icon name={playerPanels[item].icon} size={20} /><span>{label(item)}</span>
             {values[item] && <bdi title={values[item]} aria-hidden="true">{values[item]}</bdi>}
             <Icon name="chevron-right" size={16} /></button>)}</div>}
         {group === 'settings' && active === 'settings' && canRotate && <div className="track-group">
