@@ -65,7 +65,10 @@ export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number) {
   function resize() {
     const height = visibleHeight(window);
     if (sheetBelow) dialog.dataset.sheet = String(window.innerWidth < sheetBelow);
-    dialog.style.setProperty('--visible-height', height + 'px');
+    // The new viewport lays out before its resize callback. Keep unobstructed dialogs
+    // responsive on that first frame, and still respect a keyboard or zoomed viewport.
+    const full = height === window.innerHeight && CSS.supports('height', '100dvh');
+    dialog.style.setProperty('--visible-height', full ? '100dvh' : height + 'px');
     // The software keyboard can shrink the visual viewport without changing media queries.
     dialog.toggleAttribute('data-short', height < 300);
     dialog.style.top = (viewport?.offsetTop ?? 0) + 'px';

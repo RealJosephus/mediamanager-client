@@ -569,6 +569,7 @@ test('opens local albums, releases object URLs and finds individual photos witho
   };
   assert.ok(await album.getByRole('button', { name: 'Harbour.png' }).evaluate(insideResults));
   const searchTop = (await photoSearch.boundingBox()).y;
+  assert.ok(searchTop >= 0 && searchTop < 300, 'The search field must stay on screen from the first landscape frame');
   await photoSearch.fill('not in this album');
   const noMatch = album.getByRole('status');
   await noMatch.getByText('No photos or albums found.').waitFor();
