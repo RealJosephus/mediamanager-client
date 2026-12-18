@@ -17,7 +17,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, IsNews: true, IsLive: true, IsPremiere: true, StartDate: start, EndDate: end };
   const capture = { Id: '8'.repeat(32), Name: 'Current recording', Type: 'Video', ChannelName: 'Studio TV' };
   const requests = [];
-  let rule;
+  let rule, refreshRecordings;
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=12', '-f', 'lavfi', '-i', 'sine=frequency=440',
     '-t', '12', '-threads', '1', '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-g', '12', '-sc_threshold', '0',
     '-c:a', 'aac', '-f', 'hls', '-hls_time', '1', '-hls_list_size', '0', '-hls_playlist_type', 'event', '-hls_flags', 'omit_endlist',
@@ -51,8 +51,11 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
           const items = rows.filter(row => url.searchParams.get('ChannelIds').includes(row.ChannelId));
           return json({ Items: items, TotalRecordCount: items.length });
         }
-        if (path === 'LiveTv/Recordings') return json({ Items: url.searchParams.has('IsInProgress') ? [capture] :
-          [capture, { Id: '9'.repeat(32), Name: 'Evening report', Type: 'Episode' }] });
+        if (path === 'LiveTv/Recordings') {
+          if (refreshRecordings) await refreshRecordings.promise;
+          return json({ Items: url.searchParams.has('IsInProgress') ? [capture] :
+            [capture, { Id: '9'.repeat(32), Name: 'Evening report', Type: 'Episode' }] });
+        }
         if (path === 'Items/' + capture.Id + '/PlaybackInfo') return json({
           PlaySessionId: 'b'.repeat(32), MediaSources: [{ Id: capture.Id, Container: 'ts', SupportsTranscoding: true,
             TranscodingSubProtocol: 'hls', TranscodingUrl: '/media/live.m3u8', DefaultAudioStreamIndex: 1,
@@ -236,8 +239,14 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(await button('Back').count(), 0);
     await page.locator('.live-summary').getByText('Recording · Studio TV', { exact: true }).waitFor();
     assert.ok(requests.some(req => req.path === 'Sessions/Playing' && req.body.ItemId === capture.Id));
-    await button('Stop playback').click();
-    await page.getByRole('button', { name: /Current recording/ }).and(page.locator(':focus')).waitFor();
+    const recording = page.getByRole('button', { name: /Current recording/ });
+    refreshRecordings = Promise.withResolvers();
+    try {
+      await button('Stop playback').click();
+      await page.locator('.live-guide').getByText('Loading…', { exact: true }).waitFor();
+      assert.equal(await recording.count(), 0);
+    } finally { refreshRecordings.resolve(); }
+    await recording.and(page.locator(':focus')).waitFor();
     assert.equal(requests.filter(req => req.path === 'LiveStreams/Open').length, 1);
     assert.equal(requests.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).length, 1);
   } catch (error) {

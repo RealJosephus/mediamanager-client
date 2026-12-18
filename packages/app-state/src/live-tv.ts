@@ -204,7 +204,9 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     timerPrompt, requestCancel: () => setTimerPrompt('cancel'), dismissPrompt: () => setTimerPrompt(undefined),
     discard: () => back(true),
     loading, saving, error, notice, clock, move, back, now: () => { setClock(Date.now()); setSelectedTime(undefined); },
-    refresh: () => setRevision(value => value + 1),
+    // Returning from playback mounts the list before the read effect runs. Don't
+    // restore focus to a stale recording that will disappear during refresh.
+    refresh: () => { setLoading(true); setRevision(value => value + 1); },
     nextPage: () => { if (next !== null) setOffsets(previous => [...previous, next]); },
     previousPage: () => setOffsets(previous => previous.length > 1 ? previous.slice(0, -1) : previous),
     schedule: (series: boolean) => program && write(() => api.scheduleRecording(slotId, {
