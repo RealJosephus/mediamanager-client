@@ -69,11 +69,17 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   const video = page.locator('.surface video'), output = page.locator('.video-shader-output');
   async function shot() {
-    // Composited menus must be gone before requesting a video screenshot.
+    // Compositor readback can lag both video presentation and WebGPU work.
+    // Require a stationary picture independently of the comparison below.
     const hide = await page.addStyleTag({ content: '.stage > :not(.surface) {visibility:hidden!important}' });
     try {
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      return await video.screenshot();
+      let previous = await video.screenshot();
+      for (let i = 0; i < 6; i++) {
+        const current = await video.screenshot();
+        if (previous.equals(current)) return current;
+        previous = current;
+      }
+      assert.fail('Paused video never presented two identical frames');
     } finally { await hide.evaluate(el => el.remove()); }
   }
   async function seekFrame(time) {
@@ -99,9 +105,6 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
     try { return frame.timestamp; }
     finally { frame.close(); }
   };
-  await seekFrame(2.5);
-  assert.equal(await video.evaluate(timestamp), 2_500_000);
-  const original = await shot();
   async function choose(label, name) {
     await page.getByRole('button', { name: new RegExp('^' + label + ' ') }).click();
     await page.getByRole('option', { name, exact: true }).click();
@@ -115,6 +118,10 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
   assert.ok(await page.getByRole('button', { name: 'Video shader Off', exact: true }).isEnabled());
   assert.equal(assets.length, 0);
   assert.equal(await output.count(), 0);
+  // Capture the reference in exactly the same panel and scroll position as the effects.
+  await seekFrame(2.5);
+  assert.equal(await video.evaluate(timestamp), 2_500_000);
+  const original = await shot();
   await choose('Video shader', 'AMD FSR 1.0');
   await output.waitFor({ state: 'visible' });
   assert.deepEqual(await output.evaluate(el => [el.width, el.height]), [256, 144]);
