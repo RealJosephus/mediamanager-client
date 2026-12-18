@@ -23,6 +23,10 @@ async function recoverArtwork(src: string, signal: AbortSignal) {
 
 export type MediaImageVariant = 'card' | 'backdrop' | 'avatar' | 'micro' | 'lightbox' | 'logo';
 type ImagePhase = 'loading' | 'cached' | 'loaded' | 'error';
+export function ImagePending({ label }: { label: string }) {
+  return <span className="catalog-pending" data-card="" role="status" aria-label={label} />;
+}
+
 type LogoShape = 'tall' | 'square' | 'wide';
 
 function classifyLogo(width: number, height: number): LogoShape | undefined {

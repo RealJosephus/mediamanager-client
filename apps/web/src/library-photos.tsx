@@ -2,7 +2,7 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePhotoLibrary, type LoadPhotos } from '@mediamanager/app-state/photos';
 import { useMessages } from '@mediamanager/i18n/react';
-import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
+import { PhotoLightbox, PhotoLoadError, restoreThumbnail } from './photo-lightbox';
 import { LibraryHeading } from './library-heading';
 import { PhotoGrid } from './photo-grid';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
@@ -62,8 +62,7 @@ function PhotoBrowser({ slot, slots, load, choose, close }: {
       }} reset={gallery.search ? () => {
         setDraft(''); gallery.setSearch(''); field.current?.focus();
       } : undefined} />}
-    {gallery.failed ? <div role="alert" className="catalog-notice"><span>{t('library:requestError')}</span>
-      <button className="secondary" onClick={gallery.retry}>{t('common:retry')}</button></div>
+    {gallery.failed ? <PhotoLoadError more={gallery.page.next !== null} retry={gallery.retry} />
       : gallery.loading ? <p role="status">{t('library:loading')}</p>
       : gallery.page.next !== null && <button className="secondary" onClick={gallery.loadMore}>{t('home:more')}</button>}
   </section>;

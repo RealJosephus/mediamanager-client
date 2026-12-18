@@ -47,8 +47,10 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
       dialog.close();
       if (!doc.querySelector('dialog[open]')) doc.documentElement.removeAttribute('data-preserve-gutter');
       if (!(opener instanceof HTMLElement) || !opener.isConnected) return;
+      // On a pointer press WebKit may restore the parent dialog itself instead of its trigger.
+      const parent = opener.closest('dialog');
       const restore = () => {
-        if (opener.isConnected && (doc.activeElement === doc.body || doc.activeElement === dialog)) {
+        if (opener.isConnected && (doc.activeElement === doc.body || doc.activeElement === dialog || doc.activeElement === parent)) {
           opener.focus({ preventScroll: true });
         }
       };

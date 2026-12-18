@@ -164,6 +164,7 @@
   "downloadFailed": "ダウンロードに失敗しました。",
   "cacheUnavailable": "メディアキャッシュを利用できません。",
   "photoUnavailable": "この写真を表示できませんでした。",
+  "photoMoreFailed": "続きの写真を読み込めませんでした。",
   "cacheDuplicate": "このテレビには同名のファイルがあります。開くか別のファイルを選択してください。",
   "invalidAddress": "メディアの完全なアドレスを入力してください。",
   "requireHttps": "HTTPS のメディアアドレスを使ってください。",

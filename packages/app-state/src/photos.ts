@@ -147,7 +147,9 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
   const index = slideLocation(slides, selection.key, selection.index);
   const slide = slides[index], key = slide?.key, next = slides[index + 1], previous = slides[index - 1];
   const [waiting, wait] = useState<string>();
-  const [playing, play] = useState(false), [chrome, show] = useState(true), [details, info] = useState(false);
+  const [mode, setMode] = useState<'visible' | 'hidden' | 'playing'>('visible');
+  const playing = mode === 'playing', chrome = mode === 'visible';
+  const [details, info] = useState(false);
   const [resolved, resolve] = useState<{ key: string; photo?: SourcePhotoEntry }>();
   const [loaded, ready] = useState<{ key: string; url: string; error: boolean; width?: number; height?: number }>();
   const photo = slide?.photo ?? (resolved?.key === key ? resolved?.photo : undefined);
@@ -180,7 +182,11 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
   useEffect(() => {
     if (slide && index + 3 >= slides.length && !loading && !retry) more?.();
   }, [key, index, slides.length, loading, retry, more]);
-  function pause() { play(false); wait(undefined); }
+  function pause() {
+    // Interrupting a slideshow reveals its controls. Preserve an explicitly hidden toolbar.
+    setMode(current => current === 'playing' ? 'visible' : current);
+    wait(undefined);
+  }
   function advance(direction: -1 | 1) {
     const target = slides[index + direction] ?? (loop ? slides[direction === 1 ? 0 : slides.length - 1] : undefined);
     if (target) {
@@ -198,14 +204,15 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
   tick.current = () => advance(1);
   useEffect(() => {
     if (!playing || waiting || !(settled || broken)) return;
-    if (!hasNext || failed) { play(false); show(true); return; }
+    if (!hasNext || failed) { pause(); return; }
     const timer = setTimeout(() => tick.current(), 5000);
     return () => clearTimeout(timer);
   }, [playing, waiting, key, settled, broken, failed, hasNext]);
   function mark(error: boolean, width?: number, height?: number) {
     if (key && photo) ready({ key, url: photo.imageUrl, error, width, height });
   }
-  return { slide, index, photo, broken, mark, chrome, details, playing, pause, waiting, failed,
+  return { slide, index, photo, broken, pending: !settled && !broken, mark, chrome, details, playing, pause, waiting, failed,
+    sequence: slides.length > 1 || hasNext || failed,
     previous: !!(previous || loop), next: !failed && hasNext, facts: photoFacts(photo && settled && !photo.width && !photo.height
       ? { ...photo, width: loaded?.width, height: loaded?.height } : photo, formatLocale, hourCycle),
     step(direction: -1 | 1) { pause(); advance(direction); },
@@ -216,11 +223,11 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
       ready(undefined); resolve(undefined);
       select({ key: target.key, index: position });
     },
-    toggleChrome() { pause(); info(false); show(value => !value); },
-    toggleDetails() { pause(); info(value => !value); show(true); },
+    toggleChrome() { wait(undefined); info(false); setMode(chrome ? 'hidden' : 'visible'); },
+    toggleDetails() { wait(undefined); info(value => !value); setMode('visible'); },
     togglePlayback() {
-      if (playing) { pause(); show(true); }
-      else { info(false); play(true); show(false); }
+      if (playing) pause();
+      else if (hasNext && !failed) { info(false); setMode('playing'); }
     },
     retry() { pause(); retry?.(); },
   };

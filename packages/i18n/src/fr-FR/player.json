@@ -164,6 +164,7 @@
   "downloadFailed": "Le téléchargement a échoué.",
   "cacheUnavailable": "Cache multimédia indisponible.",
   "photoUnavailable": "Impossible d’afficher cette photo.",
+  "photoMoreFailed": "Impossible de charger la suite des photos.",
   "cacheDuplicate": "Un fichier de ce nom existe déjà sur ce téléviseur. Ouvrez-le ou choisissez un autre fichier.",
   "invalidAddress": "Saisissez l’adresse complète du média.",
   "requireHttps": "Utilisez une adresse HTTPS pour le média.",

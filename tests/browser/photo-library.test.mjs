@@ -82,10 +82,18 @@ for (const engine of [chromium, webkit]) {
     await page.waitForFunction(() => document.querySelector('[role=dialog] img')?.naturalWidth === 512);
     await page.locator('.library-photo-grid button', { hasText: 'Green yard' }).waitFor({ state: 'attached' });
     assert.equal(queries.length, 3);
-    await sunlight.getByRole('button', { name: 'Photo information' }).click();
+    const info = sunlight.getByRole('button', { name: 'Photo information' });
+    await info.click();
     await sunlight.getByText('Model B').waitFor();
     await sunlight.getByText('1/125 s').waitFor();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('+');
+    await page.getByRole('dialog', { name: 'Photo information' }).getByRole('button', { name: 'Close' })
+      .and(page.locator(':focus')).waitFor();
     await page.keyboard.press('Escape');
+    await info.and(page.locator(':focus')).waitFor();
+    assert.equal(await sunlight.locator('.photo-scale').innerText(), '100%');
     await sunlight.getByRole('button', { name: 'Zoom in' }).click();
     await page.keyboard.press('ArrowRight');
     assert.deepEqual(await sunlight.locator('img').evaluate(image => {
@@ -155,7 +163,17 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await missing.getByRole('button', { name: 'Retry' }).count(), 0);
     await page.keyboard.press('ArrowRight');
     const green = page.getByRole('dialog', { name: 'Green yard' });
+    await page.setViewportSize({ width: 320, height: 568 });
+    const message = green.getByRole('alert');
+    await message.waitFor();
+    assert.ok(await message.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      const tools = node.closest('footer').querySelector('.photo-tools').getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth && box.height < 100 && box.bottom < tools.top;
+    }), 'A paging error leaves the photo and controls accessible');
     await green.getByRole('button', { name: 'Retry' }).click();
+    await green.getByRole('button', { name: 'Next photo' }).and(page.locator(':enabled')).waitFor();
+    await page.setViewportSize(originalViewport);
     await green.getByRole('button', { name: 'Start slideshow' }).click();
     await green.locator('header').waitFor({ state: 'hidden' });
     await page.getByRole('dialog', { name: 'Blue lake' }).waitFor({ timeout: 10000 });

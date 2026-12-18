@@ -164,6 +164,7 @@
   "downloadFailed": "다운로드에 실패했습니다.",
   "cacheUnavailable": "미디어 캐시를 사용할 수 없습니다.",
   "photoUnavailable": "이 사진을 표시하지 못했습니다.",
+  "photoMoreFailed": "사진을 더 불러오지 못했습니다.",
   "cacheDuplicate": "이 TV에 같은 이름의 파일이 있습니다. 해당 파일을 열거나 다른 파일을 선택하세요.",
   "invalidAddress": "미디어 주소 전체를 입력하세요.",
   "requireHttps": "HTTPS 미디어 주소를 사용하세요.",

@@ -53,7 +53,7 @@ export function TVPhotoLightbox({ feed, first, close }: {
               onBlur={() => { focused.current = false; }} onPress={viewer.toggleChrome}
               style={({ focused }) => [{ flex: 1, alignItems: 'center', justifyContent: 'center' },
                 chrome && focused && { outlineColor: '#ffffffa0', outlineOffset: -2, outlineWidth: 2, borderRadius: 12 }]}>
-              {(broken || !photo || viewer.waiting) && <Text accessibilityLiveRegion="polite" className="bg-black/80 text-osd px-3 py-1 text-xl">
+              {(broken || viewer.pending || viewer.waiting) && <Text accessibilityLiveRegion="polite" className="bg-black/80 text-osd px-3 py-1 text-xl">
                 {t(broken ? 'player:photoUnavailable' : 'library:loading')}
               </Text>}
             </Pressable>
@@ -68,11 +68,11 @@ export function TVPhotoLightbox({ feed, first, close }: {
           </ScrollView>}
         </View>
         {viewer.failed && <View className="flex-row gap-3 items-center self-center bg-black/80">
-          <Text accessibilityRole="alert" className="text-osd text-lg">{t('library:requestError')}</Text>
+          <Text accessibilityRole="alert" className="text-osd text-lg">{t('player:photoMoreFailed')}</Text>
           <Action label={t('common:retry')} press={viewer.retry} />
         </View>}
         {chrome && <View className="flex-row self-start items-center gap-3 bg-black/80 rounded-lg px-3 py-1">
-          <Text className="text-osd text-xl">{index + 1} / {feed.slides.length}{feed.loading || feed.more || feed.retry ? '+' : ''}</Text>
+          {viewer.sequence && <Text className="text-osd text-xl">{index + 1} / {feed.slides.length}{feed.loading || feed.more || feed.retry ? '+' : ''}</Text>}
           <Text accessibilityLiveRegion="polite" numberOfLines={1} className="shrink text-osd text-xl">{slide?.title}</Text>
         </View>}
       </View>

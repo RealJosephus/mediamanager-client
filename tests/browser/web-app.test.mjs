@@ -507,7 +507,24 @@ test('opens local albums, releases object URLs and finds individual photos witho
   assert.ok(await page.locator('.photo-lightbox footer').evaluate(el => el.scrollWidth <= el.clientWidth &&
     [...el.querySelectorAll('button')].every(button => button.offsetWidth >= 44 && button.offsetHeight >= 44)));
   const scene = page.locator('.photo-scene');
+  const viewer = page.locator('.photo-lightbox');
+  await viewer.evaluate(el => {
+    el.style.setProperty('--host-left', '19px');
+    el.style.setProperty('--host-right', '19px');
+  });
+  assert.ok(await viewer.locator('footer button').evaluateAll(nodes => nodes.every(node => {
+    const box = node.getBoundingClientRect();
+    return box.left >= 19 && box.right <= innerWidth - 19 && box.width >= 44 && box.height >= 44;
+  })));
+  await viewer.evaluate(el => {
+    el.style.removeProperty('--host-left');
+    el.style.removeProperty('--host-right');
+  });
   await scene.dblclick({ position: { x: 90, y: 240 } });
+  await page.locator('.photo-scale', { hasText: '200%' }).waitFor();
+  await page.keyboard.press('-');
+  await page.locator('.photo-scale', { hasText: '100%' }).waitFor();
+  await page.keyboard.press('+');
   await page.locator('.photo-scale', { hasText: '200%' }).waitFor();
   await page.keyboard.press('End');
   await visible('Harbour.png');
@@ -516,6 +533,13 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await visible('Garden.png');
   await page.setViewportSize({ width: 360, height: 720 });
   await page.locator('.photo-scene').focus();
+  await page.keyboard.press('Space');
+  await viewer.locator('header').waitFor({ state: 'hidden' });
+  await page.keyboard.press('ArrowRight');
+  await visible('Harbour.png');
+  await viewer.locator('header').waitFor();
+  await page.keyboard.press('ArrowLeft');
+  await visible('Garden.png');
   await page.evaluate(() => window.pressPad(15));
   await visible('Harbour.png');
   await page.evaluate(() => window.pressPad(14));
@@ -593,7 +617,12 @@ test('opens local albums, releases object URLs and finds individual photos witho
   assert.equal(await album.locator('[data-slide]').count(), 1);
   await album.getByRole('button', { name: 'Sea.png' }).click();
   await visible('Sea.png');
-  assert.equal(await page.getByRole('button', { name: 'Next photo' }).isDisabled(), true);
+  assert.equal(await viewer.getByRole('button', { name: 'Next photo' }).count(), 0);
+  assert.equal(await viewer.getByRole('button', { name: 'Start slideshow' }).count(), 0);
+  await page.keyboard.press('ArrowRight');
+  await visible('Sea.png');
+  await viewer.getByRole('button', { name: 'Zoom in' }).click();
+  await viewer.getByText('200%').waitFor();
 });
 
 test('Arabic albums mirror keys, gamepad, swipes and the photo information panel', async t => {
@@ -635,7 +664,7 @@ test('Arabic albums mirror keys, gamepad, swipes and the photo information panel
   await page.getByRole('button', { name: arabicPlayer.photoDetails }).click();
   const panel = page.locator('.photo-lightbox aside');
   await panel.getByText(arabicPlayer.photoDimensions, { exact: true }).waitFor();
-  for (const pair of [panel.locator('dd bdi').first(), page.locator('.photo-lightbox header span')]) {
+  for (const pair of [panel.locator('dd bdi').first(), page.locator('.photo-lightbox > header span')]) {
     assert.ok(await pair.evaluate(el => {
       const range = document.createRange();
       range.setStart(el.firstChild, 0);

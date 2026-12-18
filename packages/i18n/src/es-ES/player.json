@@ -164,6 +164,7 @@
   "downloadFailed": "Falló la descarga.",
   "cacheUnavailable": "Caché multimedia no disponible.",
   "photoUnavailable": "No se pudo mostrar esta foto.",
+  "photoMoreFailed": "No se pudieron cargar más fotos.",
   "cacheDuplicate": "Ya hay un archivo con este nombre en el televisor. Ábrelo o elige otro.",
   "invalidAddress": "Introduce una dirección multimedia completa.",
   "requireHttps": "Usa una dirección multimedia HTTPS.",

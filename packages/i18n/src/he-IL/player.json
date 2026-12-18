@@ -164,6 +164,7 @@
   "downloadFailed": "ההורדה נכשלה.",
   "cacheUnavailable": "מטמון המדיה אינו זמין.",
   "photoUnavailable": "לא ניתן להציג את התמונה.",
+  "photoMoreFailed": "לא ניתן לטעון תמונות נוספות.",
   "cacheDuplicate": "בטלוויזיה כבר קיים קובץ בשם זה. אפשר לפתוח אותו או לבחור קובץ אחר.",
   "invalidAddress": "יש להזין כתובת מדיה מלאה.",
   "requireHttps": "יש להשתמש בכתובת מדיה מסוג HTTPS.",

@@ -18,7 +18,7 @@ import { EmptyState } from './empty-state';
 import { CardFlag, CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { Icon } from './icon';
-import { MediaImage } from './media-image';
+import { ImagePending, MediaImage } from './media-image';
 import { Modal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { openLibrarySource } from './library-source';
@@ -121,7 +121,7 @@ export function useCatalogPending(busy: boolean) {
   }, [busy, anchor]);
   const label = t('library:loading');
   const pending = !busy ? null : anchor?.isConnected
-    ? createPortal(<span className="catalog-pending" data-card="" role="status" aria-label={label} />, anchor)
+    ? createPortal(<ImagePending label={label} />, anchor)
     : <p className="catalog-pending" role="status">{label}</p>;
   return { opening, pending };
 }
