@@ -12,38 +12,22 @@
 .startup-settings [aria-checked=true] i::before { content: ''; width: 11px; height: 11px; border-radius: 50%; background: currentColor; }
 .workspace .startup-settings [role=radio][aria-checked=true] { background: var(--mm-surface-2); font-weight: 600; }
 .workspace .startup-settings [role=radio]:hover { background: var(--mm-surface-2); }
-.workspace .startup-settings [role=radio]:focus-visible, .workspace .startup-settings .start-pages li > button:focus-visible {
+.workspace .startup-settings [role=radio]:focus-visible {
   color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg); box-shadow: none; outline: none;
 }
-.start-pages { padding-block-start: 10px; }
-.start-pages ol { list-style: none; margin: 0; padding: 0; }
-.start-pages li { min-width: 0; display: flex; gap: 8px; align-items: center; padding: 5px 0; border-block-end: 1px solid var(--mm-hairline); }
-.start-pages bdi { font-size: 14px; flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-.start-page-buttons, .start-page-editor > div { display: flex; align-items: center; gap: 8px; }
-.workspace .startup-settings .start-pages li > button { display: flex; align-items: center; gap: 14px; min-height: 44px; background: transparent; }
-.workspace .start-pages .start-page-link { flex: 1; min-width: 0; padding-inline: 12px; text-align: start; font-weight: 400; }
-.workspace .start-page-link svg { flex: none; opacity: .7; }
-.workspace .start-pages .start-page-more { width: 44px; padding: 0; justify-content: center; }
-.workspace .startup-settings .start-pages li > button:hover:enabled { color: var(--mm-ink); background: var(--mm-surface-2); }
-.workspace .start-page-menu .anchored-popover-head span { display: block; direction: ltr; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; font-size: 13px; }
-.workspace .start-page-menu button.anchored-popover-item {
-  justify-content: flex-start; gap: 12px; background: transparent; padding-inline: 12px; white-space: normal;
+.workspace .startup-settings .start-page-link {
+  display: flex; flex: 1; align-items: center; min-width: 0; min-height: 44px; padding: 3px 6px;
+  color: var(--mm-ink); background: transparent; font-size: 15px; font-weight: 500; text-align: start;
 }
-.workspace .start-page-menu button.anchored-popover-item:hover:enabled { background: var(--mm-surface-3); }
-.workspace .start-page-menu button.anchored-popover-item:focus-visible {
-  color: var(--mm-btn-primary-fg); background: var(--mm-btn-primary-bg); box-shadow: none;
+.start-page-link bdi { min-width: 0; line-height: 1.4; }
+.start-page-link bdi > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-page-link bdi > span + span { font-size: 13px; font-weight: 400; color: var(--mm-ink-secondary); }
+@container list-rows (width < 340px) {
+  .start-page-scheme { display: none; }
 }
-.start-page-menu button svg { flex: none; }
-.workspace .start-pages form.start-page-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; width: 100%; margin: 0; padding-block: 8px; }
-.start-page-editor > div { justify-content: flex-end; }
-.workspace .start-page-editor input { width: 100%; min-height: 44px; padding-inline: 12px; }
-.workspace .start-page-editor input[aria-invalid=true] { border-color: var(--mm-status-err-fg); }
-.start-page-editor small { color: var(--mm-status-err-fg); font-size: 13px; }
-.start-page-buttons { flex-wrap: wrap; margin-block-start: 10px; }
-.workspace .start-page-buttons button, .workspace .start-page-editor button { min-width: 84px; min-height: 40px; padding-inline: 15px; gap: 8px; white-space: normal; }
+.workspace .startup-settings .start-page-link:hover:enabled { background: var(--mm-surface-2); }
+.start-page-buttons { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-block-start: 10px; }
+.workspace .start-page-buttons button { min-width: 84px; min-height: 40px; padding-inline: 15px; gap: 8px; white-space: normal; }
 @media (max-width: 719px) {
-  .start-pages li { gap: 2px; }
   .workspace .start-page-buttons button { flex: 1 1 auto; min-height: 44px; }
-  .workspace .start-page-editor button { min-height: 44px; }
-  .workspace .start-page-editor input { font-size: 16px; }
 }

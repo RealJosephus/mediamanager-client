@@ -2,6 +2,7 @@ import type { WebsiteLanguages, WorkspaceAction } from '@mediamanager/plugin-sdk
 import { navigationLabels, useBackAction } from '@mediamanager/app-state/back-stack';
 import { message as t, resolvedUiLocale } from '@mediamanager/i18n';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { revealSettingsEditor } from './settings-editor';
 import { Icon } from './icon';
 import { SettingSwitch } from './selection-controls';
 import { ListItemTools, useListReorder } from './list-reorder';
@@ -45,23 +46,7 @@ export function WebsiteLanguageSettings({ languages, submit, run }: {
   const [saving, busy] = useState(false);
   const add = useRef<HTMLButtonElement>(null), results = useRef<HTMLUListElement>(null);
   const reorder = useListReorder(saving);
-  const choosing = query !== undefined;
-  useBackAction('drawer', choosing ? cancel : undefined);
-  useLayoutEffect(() => {
-    const chooser = results.current?.parentElement;
-    if (!chooser) return;
-    // Keep the search and its results together when the keyboard reduces the viewport.
-    const page = chooser.closest('.browser-setting-page');
-    const reveal = () => {
-      if (chooser.querySelector('input:focus')) chooser.scrollIntoView({
-        block: page && page.clientHeight < chooser.offsetHeight ? 'start' : 'nearest',
-      });
-    };
-    const resize = new ResizeObserver(reveal);
-    resize.observe(chooser);
-    if (page) resize.observe(page);
-    return () => resize.disconnect();
-  }, [choosing]);
+  useBackAction('drawer', query !== undefined ? cancel : undefined);
   useLayoutEffect(() => { if (results.current) results.current.scrollTop = 0; }, [query]);
   const term = query?.trim().toLowerCase().replaceAll('_', '-') ?? '';
   const matches = items.filter(item => !tags.includes(item.tag) && item.search.includes(term)).map(item => item.tag);
@@ -121,7 +106,7 @@ export function WebsiteLanguageSettings({ languages, submit, run }: {
       <button className="language-add secondary" ref={add} type="button" disabled={saving} onClick={() => search('')}>
         <Icon name="plus" size={17} />{t('workspace:addLanguage')}
       </button> :
-      <div className="language-chooser">
+      <div ref={revealSettingsEditor} className="language-chooser">
         <div>
           <button type="button" aria-label={t(navigationLabels.back)} onClick={cancel}><Icon name="back" /></button>
           <input type="search" autoFocus autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}

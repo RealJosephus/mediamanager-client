@@ -1,8 +1,9 @@
 import type { WorkspaceChrome } from '@mediamanager/plugin-sdk';
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { BrowserAddressEditor } from './browser-address';
 import { Icon } from './icon';
 import { message as t } from '@mediamanager/i18n';
-import { AnchoredPopover } from './selection-controls';
+import { ListItemTools, useListReorder } from './list-reorder';
 import type { Execute } from './workspace-chrome';
 import './startup-settings.css';
 
@@ -11,59 +12,30 @@ type Startup = Extract<Item, { startup: unknown }>['startup'];
 
 export function StartupSettings({ startup, run }: { startup: Startup; run: Execute }) {
   const { choices, pages, current, add } = startup;
-  const [draft, setDraft] = useState<{ page?: string; text: string }>();
+  const [draft, setDraft] = useState<{ page?: string }>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const address = useId();
-  const list = useRef<HTMLOListElement>(null);
-  const addButton = useRef<HTMLButtonElement>(null);
-  const [menu, setMenu] = useState<string>();
-  const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLOListElement>(null), addButton = useRef<HTMLButtonElement>(null);
   const editing = pages.find(item => item.url === draft?.page);
-  function close(page = draft?.page) {
+  const blocked = !!draft || busy;
+  const reorder = useListReorder(blocked);
+  function close(url = draft?.page) {
+    reorder.rememberFocus(undefined, () => [...list.current?.querySelectorAll<HTMLButtonElement>('.start-page-link') ?? []]
+      .find(link => link.title === url) ?? addButton.current);
     setDraft(undefined);
-    setError('');
-    requestAnimationFrame(() => {
-      const link = [...list.current?.querySelectorAll<HTMLButtonElement>('.start-page-link') ?? []].find(item => item.title === page);
-      (link ?? addButton.current)?.focus();
-    });
   }
-  async function save() {
-    if (!draft || busy) return;
-    let url = draft.text.trim();
-    if (!url) return;
-    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url) && /^[^\s/:]+(?::\d+)?(?:[/?#]|$)/.test(url)) url = 'https://' + url;
-    try {
-      const target = new URL(url);
-      if (!/^https?:\/\/[^/\s]/i.test(url) || target.username || target.password || target.href.length > 32768) throw Error();
-      url = target.href;
-    } catch { setError(startup.invalid); return; }
-    if (pages.some(item => item.url === url && item !== editing)) { setError(startup.duplicate); return; }
+  async function change(index: number, to?: number) {
+    const item = pages[index], target = to == null ? undefined : pages[to];
+    if (blocked || !item || to === index || to != null && !target) return;
+    reorder.rememberFocus(index, () => addButton.current);
     setBusy(true);
-    try { if (await run(editing?.edit ?? add, { value: url })) close(url); }
-    finally { setBusy(false); }
+    try {
+      if (to == null) await run(item.remove);
+      else if (target) await run(to < index ? item.up : item.down, { target: target.url });
+    } finally { setBusy(false); }
   }
-  const editor = draft && <form className="start-page-editor" onSubmit={event => {
-    event.preventDefault(); void save();
-  }} onKeyDown={event => {
-    if (event.key === 'Escape' && !busy) { event.preventDefault(); event.stopPropagation(); close(); }
-  }}>
-    <label htmlFor={address}>{startup.address}</label>
-    <input id={address} autoFocus dir="ltr" inputMode="url" autoComplete="off" autoCorrect="off" spellCheck={false}
-      aria-invalid={!!error} aria-describedby={error ? address + '-error' : undefined}
-      placeholder="https://" value={draft.text} readOnly={busy}
-      onFocus={event => {
-        const input = event.currentTarget;
-        input.select();
-        // Keep the origin visible when the selected address is wider than the field.
-        requestAnimationFrame(() => {
-          if (input.selectionStart === 0 && input.selectionEnd === input.value.length) input.scrollLeft = 0;
-        });
-      }} onChange={event => { setError(''); setDraft({ ...draft, text: event.target.value }); }} />
-    {error && <small role="alert" id={address + '-error'}>{error}</small>}
-    <div><button type="button" className="secondary" disabled={busy} onClick={() => close()}>{startup.cancel}</button>
-      <button type="submit" className="primary" disabled={busy || !draft.text.trim() || draft.text.trim() === draft.page}>{startup.save}</button></div>
-  </form>;
+  const editor = draft && <BrowserAddressEditor label={startup.address} value={editing?.url ?? ''} submit={editing?.edit ?? add} run={run}
+    save={startup.save} cancel={startup.cancel} invalid={startup.invalid} close={close}
+    conflict={url => pages.some(item => item.url === url && item !== editing) ? startup.duplicate : undefined} />;
   return <div className="startup-settings">
     <div role="radiogroup" aria-labelledby="startup-heading" onKeyDown={event => {
       if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -79,43 +51,37 @@ export function StartupSettings({ startup, run }: { startup: Startup; run: Execu
     }}>
       {choices.map(action => <button key={action.label} type="button" role="radio" aria-checked={!!action.pressed}
         tabIndex={action.pressed ? 0 : -1} disabled={busy} onClick={() => {
-          if (!action.pressed) { setDraft(undefined); setError(''); void run(action); }
+          if (!action.pressed) { setDraft(undefined); void run(action); }
         }}><i aria-hidden="true" />{action.label}</button>)}
     </div>
     {choices.find(item => item.pressed)?.payload?.value === 'pages' && <div className="start-pages">
-      {!!pages.length && <ol ref={list}>{pages.map((item, index) => <li key={item.url}>
-        {editing === item ? editor : <>
-          <button type="button" className="start-page-link" title={item.url} aria-label={item.edit.label + ' ' + item.url} disabled={!!draft}
-            onClick={() => setDraft({ page: item.url, text: item.url })}>
-            <Icon name="globe" size={18} /><bdi dir="ltr">{item.url}</bdi>
-          </button>
-          <button type="button" className="start-page-more" title={t('workspace:more')} disabled={!!draft}
-            aria-label={t('workspace:more') + ' ' + item.url} aria-haspopup="dialog" aria-expanded={menu === item.url}
-            onClick={event => { trigger.current = event.currentTarget; setMenu(item.url); }}>
-            <Icon name="more" size={18} />
-          </button>
-          {menu === item.url && <AnchoredPopover title={item.url} trigger={trigger} align="end" width={228}
-            className="start-page-menu" onClose={() => setMenu(undefined)}>
-            {(['edit', 'up', 'down', 'remove'] as const).map(key => {
-              if (key === 'up' && !index || key === 'down' && index === pages.length - 1) return null;
-              return <button type="button" className="anchored-popover-item" key={key} onClick={async () => {
-                setMenu(undefined);
-                if (key === 'edit') {
-                  setDraft({ page: item.url, text: item.url });
-                } else {
-                  if (await run(item[key]) && key === 'remove') close((pages[index + 1] ?? pages[index - 1])?.url);
-                }
-              }}><Icon name={key === 'remove' ? 'trash' : key} size={17} />{item[key].label}</button>;
-            })}
-          </AnchoredPopover>}
-        </>}
-      </li>)}</ol>}
+      {!!pages.length && <ol className="list-rows" ref={list} aria-busy={busy}>{pages.map((item, index) => {
+        const edit = () => setDraft({ page: item.url });
+        const move = (to: number) => void change(index, to);
+        const scheme = item.url.startsWith('https://') ? 'https://' : '';
+        const split = item.url.indexOf('/', item.url.indexOf('://') + 3);
+        const host = item.url.slice(scheme.length, split < 0 ? undefined : split);
+        const path = split < 0 ? '' : item.url.slice(split);
+        return <li key={item.url} {...reorder.row(index)}>
+          {editing === item ? editor : <>
+            {pages.length > 1 && reorder.handle(index, move, t('catalog:moveItem'))}
+            <button type="button" className="start-page-link" title={item.url} aria-label={item.edit.label + ' ' + item.url}
+              disabled={blocked} onClick={edit}>
+              <bdi dir="ltr"><span>{scheme && <span className="start-page-scheme">{scheme}</span>}{host}</span>
+                {path && path !== '/' && <span>{path}</span>}</bdi>
+            </button>
+            <ListItemTools title={item.url} disabled={blocked} edit={{ label: item.edit.label, icon: 'edit', run: edit }}
+              move={{ labels: [item.up.label, item.down.label], ...reorder.moves(index, pages.length, move) }}
+              remove={{ label: item.remove.label, run: () => void change(index) }} />
+          </>}
+        </li>;
+      })}</ol>}
       {draft && !editing && editor}
       {!draft && <div className="start-page-buttons">
-        <button ref={addButton} type="button" className="secondary" onClick={() => {
-          setDraft({ text: '' });
+        <button ref={addButton} disabled={busy} type="button" className="secondary" onClick={() => {
+          setDraft({});
         }}><Icon name="plus" size={17} />{add.label}</button>
-        <button type="button" disabled={current.disabled} className="secondary" onClick={() => void run(current)}>{current.label}</button>
+        <button type="button" disabled={busy || current.disabled} className="secondary" onClick={() => void run(current)}>{current.label}</button>
       </div>}
     </div>}
   </div>;

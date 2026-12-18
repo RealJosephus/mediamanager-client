@@ -99,13 +99,15 @@ export function useListReorder(disabled: boolean) {
     const active = document.activeElement;
     if (drag || !active) return;
     const item = active.closest<HTMLElement>('[data-reorder-row]');
+    const fromMenu = !!active.closest('.list-tools .more-actions');
     const list = item?.parentElement;
     if (index !== undefined && item?.dataset.reorderRow !== String(index)) return;
     restore.current = () => {
       if (document.activeElement !== active && document.activeElement !== document.body) return;
       const neighbour = list && index !== undefined ? list.children.item(index) ?? list.lastElementChild : null;
       const target = item?.isConnected ? item : neighbour;
-      const button = active instanceof HTMLButtonElement && !active.disabled && active.getClientRects().length ? active :
+      const previous = fromMenu ? target?.querySelector<HTMLButtonElement>('.list-more') : active;
+      const button = previous instanceof HTMLButtonElement && !previous.disabled && previous.getClientRects().length ? previous :
         Array.from(target?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? []).find(node => node.getClientRects().length);
       const next = button ?? fallback?.();
       next?.focus({ preventScroll: true });
@@ -154,12 +156,13 @@ export function useListReorder(disabled: boolean) {
   return { row, handle, moves, rememberFocus };
 }
 
-export function ListItemTools({ title, move, add, remove, disabled, children }: {
+export function ListItemTools({ title, move, edit, add, remove, disabled, children }: {
   title: string; move?: { up?: () => void; down?: () => void; labels?: [string, string] };
-  add?: MenuAction; remove?: { label: string; run(): void }; disabled?: boolean; children?: ReactNode;
+  edit?: MenuAction; add?: MenuAction; remove?: { label: string; run(): void }; disabled?: boolean; children?: ReactNode;
 }) {
   const t = useMessages();
   const actions: MenuAction[] = [];
+  if (edit) actions.push(edit);
   const movable = move?.up || move?.down ? move : undefined;
   if (movable) actions.push(
     { icon: 'up', label: movable.labels?.[0] ?? t('catalog:playlistMoveUp'), run: movable.up },

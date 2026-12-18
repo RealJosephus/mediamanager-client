@@ -1312,7 +1312,7 @@ export interface WorkspaceChrome {
       } } |
       { agent: { label: string; original: string; value: string; invalid: string; reset: string; cancel: string; submit: WorkspaceAction } } |
       { label: string; detail?: string; choices: readonly WorkspaceAction[] } |
-      { label: string; field: { value: string; placeholder: string; submit: WorkspaceAction } })[] }[];
+      { label: string; field: { value: string; placeholder: string; invalid?: string; submit: WorkspaceAction } })[] }[];
   };
   title: string;
   contentMode: WebContentMode;

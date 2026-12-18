@@ -10,6 +10,7 @@ import { CatalogTabs } from './catalog-rail';
 import type { Execute } from './workspace-chrome';
 import './browser-settings.css';
 import { WebsiteLanguageSettings } from './website-languages';
+import { BrowserAddressEditor } from './browser-address';
 import { StartupSettings } from './startup-settings';
 
 type Preferences = NonNullable<WorkspaceChrome['preferences']>;
@@ -55,8 +56,6 @@ function AgentEditor({ agent, run }: { agent: Extract<Item, { agent: unknown }>[
 }
 
 function Setting({ item, run }: { item: Item; run: Execute }) {
-  const id = useId();
-  const [draft, setDraft] = useState<string>();
   if ('languages' in item) return <WebsiteLanguageSettings {...item} run={run} />;
   if ('agent' in item) return <AgentEditor agent={item.agent} run={run} />;
   if ('startup' in item) return <StartupSettings {...item} run={run} />;
@@ -66,24 +65,7 @@ function Setting({ item, run }: { item: Item; run: Execute }) {
       choices={item.choices.map((option, i) => ({ label: option.label, value: String(i), disabled: option.disabled }))}
       onChange={value => { const choice = item.choices[Number(value)]; if (choice && !choice.pressed) void run(choice); }} />
   </div>;
-  if ('field' in item) {
-    const { value, placeholder, submit } = item.field;
-    const edited = draft !== undefined && draft !== value;
-    return <form className="browser-setting browser-home-field" onSubmit={async event => {
-      event.preventDefault();
-      if (edited && await run(submit, { value: draft })) setDraft(undefined);
-    }}>
-      <label htmlFor={id}>{item.label}</label>
-      <div>
-        <input id={id} type="url" inputMode="url" dir="ltr" spellCheck={false} autoCorrect="off" autoCapitalize="off"
-          placeholder={placeholder} autoComplete="off" value={draft ?? value} onChange={event => setDraft(event.target.value)}
-          onKeyDown={event => {
-            if (event.key === 'Escape' && edited) { event.stopPropagation(); event.preventDefault(); setDraft(undefined); }
-          }} />
-        {edited && <button className="primary" type="submit">{submit.label}</button>}
-      </div>
-    </form>;
-  }
+  if ('field' in item) return <BrowserAddressEditor label={item.label} {...item.field} run={run} />;
   if (item.input === 'switch') return <SettingSwitch label={item.label} checked={!!item.pressed} disabled={item.disabled}
     onChange={() => void run(item)} />;
   return <button type="button" className="browser-setting browser-setting-link" disabled={item.disabled}

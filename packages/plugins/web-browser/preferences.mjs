@@ -61,8 +61,10 @@ export function updateStartPages(values, action, tabs, tr) {
   } else if (index < 0) throw workspaceMessage(tr('siteChanged'));
   else if (action.operation === 'remove') pages.splice(index, 1);
   else if (action.operation === 'up' || action.operation === 'down') {
-    const other = index + (action.operation === 'up' ? -1 : 1);
-    if (pages[other]) [pages[index], pages[other]] = [pages[other], pages[index]];
+    const direction = action.operation === 'up' ? -1 : 1;
+    const other = action.target === undefined ? index + direction : pages.indexOf(action.target);
+    if (action.target !== undefined && (other < 0 || Math.sign(other - index) !== direction)) throw workspaceMessage(tr('siteChanged'));
+    if (pages[other]) pages.splice(other, 0, ...pages.splice(index, 1));
   } else throw workspaceMessage(tr('unknownAction'));
   return { ...values, startPages: pages };
 }
@@ -99,7 +101,8 @@ export function browserPreferences(ui, tr, profileId, engines, manage) {
     newTabBookmarks: values.newTabBookmarks, newTabHistory: values.newTabHistory,
     sections: [
       { label: tr('general'), icon: 'settings', items: [
-        { label: tr('homePage'), field: { value: values.home, placeholder: tr('newTab'), submit: set('home', undefined, tr('save')) } },
+        { label: tr('homePage'), field: { value: values.home, placeholder: tr('newTab'), invalid: tr('invalidAddress'),
+          submit: set('home', undefined, tr('save')) } },
         select('homeButton', tr('homeButton'), [tr('hidden'), tr('beforeBack'), tr('afterReload')]),
         link('profiles'), link('downloads'),
       ].filter(Boolean) },

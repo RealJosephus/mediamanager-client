@@ -164,6 +164,15 @@ test('a startup group keeps order across launches, skips internal tabs and leave
     await update('save', 'https://temporary.example/', second);
     await update('up', second);
     await update('save', undefined, 'https://unused.example/');
+    const move = (operation: string, page: string, target: string) =>
+      session.executeAction('startPages', { profileId, operation, page, target });
+    await assert.rejects(move('down', second, 'https://missing.example/'));
+    await assert.rejects(move('up', second, first));
+    const moved = await move('down', second, 'https://unused.example/');
+    const settings = moved.controls?.chrome?.preferences?.sections.flatMap(section => section.items);
+    const startup = settings?.find(item => 'startup' in item);
+    assert.deepEqual(startup?.startup.pages.map(page => page.url), [first, 'https://unused.example/', second]);
+    await move('up', second, first);
     await update('remove', 'https://unused.example/');
     await set('startup', 'restore');
     await set('startup', 'pages');
