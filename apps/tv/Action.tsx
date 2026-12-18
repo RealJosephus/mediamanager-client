@@ -1,14 +1,22 @@
 import { colors, tvDesignTokens as tv } from "@mediamanager/design-tokens";
 import { osdControl } from '@mediamanager/host-core/player-osd';
 import { ActionGlyph, type ActionIcon } from "./Icon";
-import { createContext, useContext, useState, type ComponentProps, type ReactNode, type Ref } from "react";
+import { createContext, useCallback, useContext, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { useMessages } from '@mediamanager/i18n/react';
 import { navigationLabels } from '@mediamanager/app-state/back-stack';
 import { Text } from './LocalizedText';
 import { Modal } from './LocalizedModal';
-import { Pressable, ScrollView, StyleSheet, TextInput, TVFocusGuideView, View, type LayoutChangeEvent, type PressableInstance } from "react-native";
+import { findNodeHandle, Pressable, ScrollView, StyleSheet, TextInput, TVFocusGuideView, View, type LayoutChangeEvent, type PressableInstance } from "react-native";
 
 export const TVControlsActive = createContext(true);
+
+export function useFocusTarget() {
+  const [target, setTarget] = useState<number>();
+  const attach = useCallback((button: PressableInstance | null) => {
+    setTarget(button ? findNodeHandle(button) ?? undefined : undefined);
+  }, []);
+  return [target, attach] as const;
+}
 
 export function BrowseSearch({ label, draft, change, query, search }: {
   label: string; draft: string; change(text: string): void; query: string; search(text: string): void;

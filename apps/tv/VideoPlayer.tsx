@@ -22,7 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { useTvOverlay } from "./useTvOverlay";
 import { Text } from './LocalizedText';
 import { Animated, AppState, findNodeHandle, Image, Platform, Pressable, type PressableInstance, StyleSheet, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
-import { Action, NavigationAction, TVControlsActive, focusBounds } from "./Action";
+import { Action, NavigationAction, TVControlsActive, focusBounds, useFocusTarget } from "./Action";
 import { TVTimeline } from "./TVTimeline";
 import { nativeLibraryAudio } from '../tauri/playback/library-audio';
 import { PlaybackMenus, type SleepMenu, type LibraryAudioControls, type TrackControls } from "./PlaybackMenus";
@@ -259,10 +259,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
   // Keep Play as the single downward exit from the seek bar on tvOS.
   const leavingTimeline = Platform.OS === 'ios' && scrubbing;
   const [localChapters, setLocalChapters] = useState<readonly SourceChapter[]>();
-  const [statsAnchor, setStatsAnchor] = useState<number>();
-  const attachStats = useCallback((button: PressableInstance | null) => {
-    setStatsAnchor(button ? findNodeHandle(button) ?? undefined : undefined);
-  }, []);
+  const [statsAnchor, attachStats] = useFocusTarget();
   const playButton = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
   const playFocused = useRef(false);
   const [timelineAnchor, setTimelineAnchor] = useState<number>();

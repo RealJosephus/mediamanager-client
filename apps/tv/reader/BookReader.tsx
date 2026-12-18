@@ -7,13 +7,13 @@ import { pageSpread, pageTurn, readingThemes, spreadsEnabled, type Chapter,
   type ReadingDirection, type ReadingPhase } from '@mediamanager/app-state/reading';
 import type { LibraryBook } from '@mediamanager/app-state/library';
 import type { SourceBookProgressInput } from '@mediamanager/plugin-sdk';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTvOverlay } from '../useTvOverlay';
 import { Modal } from '../LocalizedModal';
 import { Text } from '../LocalizedText';
-import { Animated, AppState, BackHandler, findNodeHandle, Platform, Pressable, TextInput,
+import { Animated, AppState, BackHandler, Platform, Pressable, TextInput,
   TVFocusGuideView, useTVEventHandler, useWindowDimensions, View, type PressableInstance } from 'react-native';
-import { Action, NavigationAction } from '../Action';
+import { Action, NavigationAction, useFocusTarget } from '../Action';
 import { TVChoices } from '../PluginFields';
 import { BookSurface, type SurfaceHandle } from './BookSurface';
 import { ReaderContents } from './ReaderContents';
@@ -57,10 +57,7 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
   const initialDisplay = useRef<ReaderDisplay>(display);
   if (!surface.current) initialDisplay.current = display;
   const [initial, setInitial] = useState(book);
-  const [footerEntry, setFooterEntry] = useState<number>();
-  const footerRef = useCallback((button: PressableInstance | null) => {
-    setFooterEntry(button ? findNodeHandle(button) ?? undefined : undefined);
-  }, []);
+  const [footerEntry, footerRef] = useFocusTarget();
   const [reading, setReading] = useState(false);
   const { opacity, wake } = useTvOverlay(reading && !busy && !failed && !prompt && !progress.failure && !drawer ? book.id : undefined);
   const focusPage = () => requestAnimationFrame(() => pageButton.current?.requestTVFocus?.());

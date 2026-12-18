@@ -10,11 +10,12 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues, restoreSchemaValues, type DanmakuFilterRule, type DanmakuMatch,
   type DanmakuMatches, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { File } from 'expo-file-system';
-import { memo, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { Platform, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal, type FocusButton } from './LocalizedModal';
-import { Action, PanelHeading, actionListContent, focusBounds } from './Action';
+import { Action, PanelHeading, actionListContent, focusBounds, useFocusTarget } from './Action';
+import { PlaybackDelay } from './PlaybackDelay';
 import { playerPanels } from '@mediamanager/app-state/player-controls';
 import { canExportRules, canImportRules, exportRuleFile, importRuleFile, PluginFields } from './PluginFields';
 import type { CommentDisplay } from './DanmakuOverlay';
@@ -25,8 +26,8 @@ type Panel = 'main' | 'xml' | 'online' | 'connection' | 'filters' | 'appearance'
 type CommentSource = { kind: 'xml'; file: File | string } | { kind: 'server' }
   | { kind: 'online'; match: DanmakuMatch; values: SourcePluginFieldValues };
 const settingsFile = { id: 'filters', kind: 'rule-io', label: localText('danmaku:filter'), ruleFormat: 'json' } as const;
-function Input({ label, value, change, disabled, numeric = false, url = false, onFocus, onBlur }: {
-  label: string; value: string; change(value: string): void; disabled: boolean; numeric?: boolean; url?: boolean; onFocus?: () => void; onBlur?: () => void;
+function Input({ label, value, change, disabled, numeric = false, url = false }: {
+  label: string; value: string; change(value: string): void; disabled: boolean; numeric?: boolean; url?: boolean;
 }) {
   // Keep the native URL editor in charge of the text while the video clock
   // renders. A stale controlled value can truncate a burst of remote keys.
@@ -35,7 +36,7 @@ function Input({ label, value, change, disabled, numeric = false, url = false, o
     <TextInput className="bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
       accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} keyboardType={url ? 'url' : numeric ? 'numeric' : 'default'}
       value={url ? undefined : value} defaultValue={url ? initial.current : undefined}
-      editable={!disabled} focusable={!disabled} onChangeText={change} onFocus={onFocus} onBlur={onBlur}
+      editable={!disabled} focusable={!disabled} onChangeText={change}
       onEndEditing={url ? event => change(event.nativeEvent.text) : undefined}
       onSubmitEditing={url ? event => change(event.nativeEvent.text) : undefined} /></View>;
 }
@@ -46,7 +47,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   interact(): void; rendererError: boolean; maskUnavailable?: boolean;
 }) {
   const t = useMessages(), locale = i18n.resolvedLanguage ?? 'en-US';
-  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [headerTarget, attachHeader] = useFocusTarget();
   const [panel, setPanel] = useState<Panel>(), [enabled, enable] = useState(false);
   const [presentation, setPresentation] = useState(0);
   const [returning, setReturning] = useState<Panel>();
@@ -236,8 +237,9 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
       } finally { if (fileTransfer.current === operation) fileTransfer.current = undefined; }
     });
   }
-  function delay(offset: number) {
-    if (!validOffset(offset) || !client.current) return;
+  function setDelay(offset: number, draft?: string) {
+    setOffsetDraft(draft);
+    if (draft?.trim() === '' || !validOffset(offset) || !client.current) return;
     const next = { ...currentSettings.current, offset };
     save(client.current, next);
     if (count) publish(client.current, next);
@@ -259,11 +261,11 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
           {/* Fabric creates the native focus guide on mount. Toggling autoFocus later
               can make the header itself selectable and strand the remote above the list. */}
           <TVFocusGuideView autoFocus focusable={!restoring} style={focusBounds}>
-            <PanelHeading overlay focusable={!restoring} preferred={!returning} nested={panel !== 'main'} close={() => goBack(false)}
+            <PanelHeading ref={panel === 'filters' ? attachHeader : undefined} overlay focusable={!restoring} preferred={!returning} nested={panel !== 'main'} close={() => goBack(false)}
               title={t(panel === 'xml' ? 'danmaku:commentFile' : panel === 'online' ? 'danmaku:online' : panel === 'connection'
                 ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : panel === 'appearance' ? 'danmaku:appearance' : 'danmaku:title')} />
           </TVFocusGuideView>
-          <ScrollView key={panel} ref={scroll} contentContainerStyle={actionListContent}>
+          <ScrollView key={panel} contentContainerStyle={actionListContent}>
             {panel === 'main' && <>
               <Action focusable={!restoring} toggle label={t('danmaku:enable')} checked={enabled} press={() => enable(!enabled)} />
               {enabled && <>
@@ -317,33 +319,16 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
                   press={() => changeLayout({ [key]: value })} />)}</View>
             </View>)}
             {panel === 'filters' && <>
-              <View className="flex-row flex-wrap gap-2">
-                {canImportRules && <Action label={t('danmaku:import')} disabled={unavailable} press={() => transferSettings(true)} />}
-                {canExportRules && <Action label={t('danmaku:export')} disabled={unavailable} press={() => transferSettings(false)} />}
-              </View>
-              {preview && <View className="gap-2">
-                <Text accessibilityLiveRegion="polite" className="text-ink text-lg">
-                  {t('danmaku:preview', { count: preview.rules.length, offset: preview.offset })}
-                </Text>
-                <View className="flex-row flex-wrap gap-2">
-                  <Action label={t('common:cancel')} disabled={unavailable} press={() => setPreview(undefined)} />
-                  <Action label={t('danmaku:applyImport')} primary disabled={unavailable} press={() => run(async (session, signal) => {
-                    await applySettings(session, signal, { ...settings, rules: preview.rules, offset: preview.offset });
-                    if (!signal.aborted) { setPreview(undefined); setFileNotice(t('danmaku:saved')); }
-                  })} />
-                </View>
-              </View>}
-              {!!fileNotice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{fileNotice}</Text>}
-              {/* Android focus search skips the partly clipped import/export row above the editor. */}
-              <Input onFocus={() => { if (Platform.OS === 'android') scroll.current?.scrollTo({ y: 0, animated: false }); }}
-                label={t('danmaku:delay')} onBlur={() => setOffsetDraft(undefined)} value={offsetDraft ?? settings.offset.toFixed(1)} numeric disabled={busy}
-                change={text => { setOffsetDraft(text); if (text.trim()) delay(Number(text)); }} />
-              {offsetDraft !== undefined && (!offsetDraft.trim() || !validOffset(Number(offsetDraft))) &&
-                <Text accessibilityRole="alert" className="text-ink text-lg">{t('danmaku:invalidOffset')}</Text>}
-              <View className="flex-row gap-2">
-                <Action label={t('danmaku:earlier')} disabled={unavailable || settings.offset <= -delayLimit} press={() => { setOffsetDraft(undefined); delay(stepOffset(settings.offset, -.5)); }} />
-                <Action label={t('danmaku:later')} disabled={unavailable || settings.offset >= delayLimit} press={() => { setOffsetDraft(undefined); delay(stepOffset(settings.offset, .5)); }} />
-              </View>
+              <PlaybackDelay label={t('danmaku:delay')} value={offsetDraft ?? settings.offset.toFixed(1)}
+                disabled={unavailable} nextFocusUp={Platform.OS === 'android' ? headerTarget : undefined}
+                change={text => setDelay(Number(text), text)}
+                blur={() => setOffsetDraft(undefined)} reset={() => setDelay(0)}
+                decrease={{ label: t('vr:seconds', { value: '−0.5' }), accessibilityLabel: t('danmaku:earlier'),
+                  press: settings.offset <= -delayLimit ? undefined : () => setDelay(stepOffset(settings.offset, -.5)) }}
+                increase={{ label: t('vr:seconds', { value: '+0.5' }), accessibilityLabel: t('danmaku:later'),
+                  press: settings.offset >= delayLimit ? undefined : () => setDelay(stepOffset(settings.offset, .5)) }}
+                error={offsetDraft !== undefined && (!offsetDraft.trim() || !validOffset(Number(offsetDraft)))
+                  ? t('danmaku:invalidOffset') : undefined} />
               <Text className="text-ink text-lg">{t('danmaku:filterBy')}</Text>
               <View className="flex-row flex-wrap gap-2">{kinds.map(kind => <Action key={kind} label={t(`danmaku:${kind}`)}
                 checked={ruleKind === kind} press={() => { setRuleKind(kind); setPattern(kind === 'mode' ? 'scroll' : ''); }} />)}</View>
@@ -357,6 +342,23 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
                   press={() => filters(settings.rules.map(r => r === rule ? { ...r, enabled: !r.enabled } : r))} />
                 <Action label={t('danmaku:removeRule')} disabled={unavailable} press={() => filters(settings.rules.filter(r => r !== rule))} />
               </View>)}
+              {(canImportRules || canExportRules) && <View className="flex-row flex-wrap gap-2">
+                {canImportRules && <Action label={t('danmaku:import')} disabled={unavailable} press={() => transferSettings(true)} />}
+                {canExportRules && <Action label={t('danmaku:export')} disabled={unavailable} press={() => transferSettings(false)} />}
+              </View>}
+              {preview && <View className="gap-2">
+                <Text accessibilityLiveRegion="polite" className="text-ink text-lg">
+                  {t('danmaku:preview', { count: preview.rules.length, offset: preview.offset })}
+                </Text>
+                <View className="flex-row flex-wrap gap-2">
+                  <Action label={t('common:cancel')} disabled={unavailable} press={() => setPreview(undefined)} />
+                  <Action label={t('danmaku:applyImport')} primary disabled={unavailable} press={() => run(async (session, signal) => {
+                    await applySettings(session, signal, { ...settings, rules: preview.rules, offset: preview.offset });
+                    if (!signal.aborted) { setPreview(undefined); setFileNotice(t('danmaku:saved')); }
+                  })} />
+                </View>
+              </View>}
+              {!!fileNotice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{fileNotice}</Text>}
             </>}
           </ScrollView>
           {busy ? <Text className="text-ink text-lg">{t('danmaku:loading')}</Text> : count !== undefined &&

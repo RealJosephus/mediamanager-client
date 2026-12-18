@@ -8,7 +8,8 @@ import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Text } from './LocalizedText';
-import { FlatList, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, View } from 'react-native';
+import { PlaybackDelay } from './PlaybackDelay';
 import { Modal, type FocusButton } from './LocalizedModal';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
@@ -49,22 +50,11 @@ function TrackDelay({ kind, revision, surface, delays }: {
     if (surface.current === handle) delays[kind] = ms;
   });
   const units = (amount: number) => t('player:milliseconds', { value: amount > 0 ? '+' + amount : String(amount) });
-  return <View className="gap-2 py-2">
-    <Text accessibilityRole="header" className="text-osd text-lg">{label}</Text>
-    <View className="flex-row items-center gap-3">
-      <TextInput accessibilityLabel={label} value={input.text} onChangeText={value => input.edit(value)}
-        onSubmitEditing={() => input.submit()} autoCorrect={false} selectTextOnFocus returnKeyType="done"
-        style={{ minWidth: 140, fontVariant: ['tabular-nums'] }}
-        className="bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl" />
-      <Action overlay label={t('common:apply')} disabled={input.value === undefined} press={() => input.submit()} />
-    </View>
-    <View className="flex-row flex-wrap items-center gap-3">
-      <Action overlay label={units(-10)} accessibilityLabel={label + ' · ' + units(-10)} disabled={input.value === -delayLimitMs} press={() => input.step(-10)} />
-      <Action overlay label={units(10)} accessibilityLabel={label + ' · ' + units(10)} disabled={input.value === delayLimitMs} press={() => input.step(10)} />
-      <Action overlay label={t('player:resetDelay')} accessibilityLabel={label + ' · ' + t('player:resetDelay')} press={() => input.submit(0)} />
-    </View>
-    {input.error && <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{t(input.error)}</Text>}
-  </View>;
+  return <PlaybackDelay label={label} value={input.text} change={value => input.edit(value)}
+    apply={{ submit: () => input.submit(), disabled: input.value === undefined }}
+    decrease={{ label: units(-10), press: input.value === -delayLimitMs ? undefined : () => input.step(-10) }}
+    increase={{ label: units(10), press: input.value === delayLimitMs ? undefined : () => input.step(10) }}
+    reset={() => input.submit(0)} error={input.error && t(input.error)} />;
 }
 
 type Menu = 'tracks' | 'chapters' | 'quality' | 'sleep' | 'levels';
