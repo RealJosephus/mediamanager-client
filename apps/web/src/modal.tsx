@@ -1,4 +1,4 @@
-import { visibleHeight } from './window-appearance';
+import { dialogHeight } from './window-appearance';
 import { LibraryHeading } from './library-heading';
 import { observePanelSize, observeScrollEdges } from './anchored-panel';
 import { useBackAction, type BackLayer } from '@mediamanager/app-state/back-stack';
@@ -68,14 +68,12 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
 export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number) {
   const viewport = window.visualViewport;
   function resize() {
-    const height = visibleHeight(window);
+    const height = dialogHeight(dialog);
     if (sheetBelow) dialog.dataset.sheet = String(window.innerWidth < sheetBelow);
     // The new viewport lays out before its resize callback. Keep unobstructed dialogs
     // responsive on that first frame, and still respect a keyboard or zoomed viewport.
     const full = height === window.innerHeight && CSS.supports('height', '100dvh');
     dialog.style.setProperty('--visible-height', full ? '100dvh' : height + 'px');
-    // The software keyboard can shrink the visual viewport without changing media queries.
-    dialog.toggleAttribute('data-short', height < 300);
     dialog.style.top = (viewport?.offsetTop ?? 0) + 'px';
     dialog.style.bottom = Math.max(0, window.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px';
   }

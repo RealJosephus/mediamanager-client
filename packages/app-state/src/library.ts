@@ -1,6 +1,6 @@
 import { bookPreferences, type BookState, type ReadingDirection } from './reading.ts';
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
-import { detectServer, serverDisplayName } from './server-probe.ts';
+import { connectionName, detectServer, serverDisplayName } from './server-probe.ts';
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
 import { defaultQualitySettings, parseQualityDefaults, playbackTier, preferredSeparateVideo,
   type QualityDefaults, type QualityNetwork } from './quality-preferences.ts';
@@ -197,11 +197,6 @@ interface PlaybackBinding {
 
 export function newLibraryId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-function connectionName(original: string, alias?: string) {
-  const serverName = alias?.trim() || original;
-  return { serverName, reportedServerName: serverName !== original ? original : undefined };
 }
 
 export function createLibraryHub(

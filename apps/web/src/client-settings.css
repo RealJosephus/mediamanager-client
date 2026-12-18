@@ -334,7 +334,13 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
 .mm-source-menu .anchored-popover-item { justify-content: flex-start; }
 .mm-source-menu .anchored-popover-item svg { flex: none; }
 .mm-alias-editor { display: grid; gap: var(--panel-gap); padding: 0 var(--menu-item-padding) var(--menu-item-padding); min-width: 0; }
-.mm-alias-editor bdi { font-size: 13px; color: var(--mm-ink-secondary); overflow-wrap: anywhere; min-width: 0; }
+.mm-source-menu[data-short]:has(.mm-alias-editor) { padding-block-start: 2px; }
+.mm-source-menu[data-short] .anchored-popover-head:has(.mm-icon-button) { padding-block: 0 var(--mm-space-xs); }
+.mm-source-menu[data-short] .anchored-popover-body:has(.mm-alias-editor) { padding-block-end: var(--mm-space-xs); }
+.mm-source-menu[data-short] .mm-alias-editor { gap: var(--mm-space-xs); padding-block-end: 0; }
+.mm-source-menu:not([data-short]) .mm-scope-item-sub {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere;
+}
 .mm-alias-editor input { width: 100%; min-width: 0; min-height: var(--control-height); font-size: 16px; }
 .mm-alias-editor footer { display: flex; align-items: center; gap: var(--panel-gap); flex-wrap: wrap; }
 .mm-alias-editor footer button { min-height: var(--control-height); font-size: 14px; }

@@ -4316,7 +4316,13 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(await draft.inputValue(), 'Living room');
   const original = await draft.getAttribute('placeholder');
   assert.ok(original && original !== 'Living room');
+  const aliasSave = page.locator('.mm-alias-editor button.primary');
+  assert.ok(await aliasSave.isDisabled());
+  await draft.fill('  Living room  ');
+  assert.ok(await aliasSave.isDisabled());
   await draft.fill('  Family room  ');
+  assert.ok(await aliasSave.isEnabled());
+  await checkKeyboardAccess(page, draft, { width: 844, visible: 166 });
   await draft.press('Enter');
   await page.locator('.mm-source-meta').getByText('Family room', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
@@ -4422,7 +4428,14 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(await renamed.inputValue(), 'Family room');
   assert.ok(await page.locator('.mm-source-menu').evaluate(node => node.dataset.sheet === 'true' && node.scrollWidth <= node.clientWidth));
   await renamed.fill('Discard me');
+  await page.locator('.mm-source-menu').getByRole('button', { name: 'Close' }).click();
+  await page.locator('.mm-source-more:focus').waitFor();
+  await page.locator('.mm-source-more').click();
+  await button('Edit server alias').click();
+  assert.equal(await renamed.inputValue(), 'Family room');
+  await renamed.fill('Discard by keyboard');
   await page.keyboard.press('Escape');
+  await page.locator('.mm-source-more:focus').waitFor();
   await page.locator('.mm-source-more').click();
   await button('Edit server alias').click();
   assert.equal(await renamed.inputValue(), 'Family room');

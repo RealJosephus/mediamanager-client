@@ -1,4 +1,4 @@
-import { accountChoices, sourceLabels } from '@mediamanager/app-state/accounts';
+import { accountChoices, sourceAlias, sourceLabels } from '@mediamanager/app-state/accounts';
 import { displayMenus } from '@mediamanager/app-state/home-editor';
 import type { LibraryHome } from '@mediamanager/app-state/home';
 import { usePreference, type useLocalePreferences } from '@mediamanager/app-state/preferences';
@@ -41,22 +41,24 @@ function SourceMenu({ slot, label, busy, error, rename, children }: {
   const [view, setView] = useState<'actions' | 'alias'>();
   const [draft, setDraft] = useState('');
   const [submitted, setSubmitted] = useState(false);
-  const original = slot.reportedServerName ?? slot.serverName;
+  const alias = sourceAlias(slot);
   const close = () => { setView(undefined); setSubmitted(false); };
-  const save = (alias: string) => {
-    if (busy) return;
+  const save = (value: string) => {
+    if (busy || !alias.changed(value)) return;
     setSubmitted(true);
-    rename?.(slot.slotId, alias, close);
+    rename?.(slot.slotId, value, close);
   };
   const title = t('library:editAlias');
   return <>
     <IconButton className="mm-source-more" icon="more" aria-disabled={busy} aria-haspopup="dialog" aria-expanded={!!view}
       ref={trigger} label={t('workspace:more') + ' · ' + label} onClick={() => setView('actions')} />
     {view && <AnchoredPopover title={view === 'alias' ? title : label} trigger={trigger} centerCompact
+      subtitle={view === 'alias' ? [alias.original, slot.username].filter(Boolean).join(' · ') : undefined}
+      headerAction={view === 'alias' && <IconButton icon="close" label={t('common:close')} disabled={busy} onClick={close} />}
       align="end" className="mm-source-menu" onClose={() => { if (!busy) close(); }}>
       {view === 'actions' ? <>
         {rename && <button type="button" className="anchored-popover-item" onClick={() => {
-          setDraft(slot.reportedServerName ? slot.serverName : ''); setView('alias');
+          setDraft(alias.value); setView('alias');
         }}><Icon name="edit" size={17} />{title}</button>}
         <div className="mm-source-commands" onClick={event => {
           if (event.target instanceof Element && event.target.closest('button:enabled')) close();
@@ -65,14 +67,13 @@ function SourceMenu({ slot, label, busy, error, rename, children }: {
         event.preventDefault();
         save(draft);
       }}>
-        <bdi>{[original, slot.username].filter(Boolean).join(' · ')}</bdi>
-        <input aria-label={t('library:sourceLabel')} placeholder={original} autoFocus dir="auto" autoComplete="off"
+        <input aria-label={t('library:sourceLabel')} placeholder={alias.original} autoFocus dir="auto" autoComplete="off"
           value={draft} disabled={busy} onFocus={event => event.currentTarget.select()} onChange={event => setDraft(event.target.value)} />
         {submitted && error && <p role="alert">{t(error)}</p>}
         <footer>
           {slot.reportedServerName && <button type="button" disabled={busy}
             onClick={() => save('')}>{t('library:useServerName')}</button>}
-          <button type="submit" className="primary" disabled={busy}>{t('home:save')}</button>
+          <button type="submit" className="primary" disabled={busy || !alias.changed(draft)}>{t('home:save')}</button>
         </footer>
       </form>}
     </AnchoredPopover>}

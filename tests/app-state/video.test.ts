@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { accountChoices, sourceBadge, sourceLabels, sourceNames, sourceRemovalReview } from '../../packages/app-state/src/accounts.ts';
+import { accountChoices, sourceAlias, sourceBadge, sourceLabels, sourceNames, sourceRemovalReview } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
 import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n, message } from '../../packages/i18n/src/index.ts';
@@ -235,6 +235,20 @@ test('missing parts require a decision and a fallback plays exactly the selected
   const show = { id: 'show', title: 'A', overview: '', seasons: [{ id: 'specials', name: 'Extras', number: 0 }, { id: 'first', name: 'One', number: 1 }] };
   assert.equal(firstSeasonId(show), 'first');
   assert.equal(firstSeasonId({ ...show, display: 'episodes' }), undefined);
+});
+
+test('alias editors only save changes to the effective server name', () => {
+  const initial = sourceAlias({ serverName: 'Media Center' });
+  assert.equal(initial.value, '');
+  assert.equal(initial.changed('  '), false);
+  assert.equal(initial.changed(' Media Center '), false);
+  assert.equal(initial.changed('Home'), true);
+  const edited = sourceAlias({ serverName: 'Home', reportedServerName: 'Media Center' });
+  assert.equal(edited.value, 'Home');
+  assert.equal(edited.original, 'Media Center');
+  assert.equal(edited.changed(' Home  '), false);
+  assert.equal(edited.changed(''), true);
+  assert.equal(edited.changed(' Media Center '), true);
 });
 
 test('account pickers keep identities distinct even when a server name already contains the ordinal', () => {

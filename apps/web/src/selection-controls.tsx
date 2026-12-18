@@ -1,4 +1,4 @@
-import { visibleHeight } from './window-appearance';
+import { dialogHeight, visibleHeight } from './window-appearance';
 import { breakpoints, type IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import {
@@ -398,8 +398,9 @@ export function MoreActions({ title, actions, className, disabled }: {
   </>;
 }
 
-export function AnchoredPopover({ title, header, headerAction, footer, hideHeader, trigger, anchor, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, className = '', visible = true, onClose, children }: {
+export function AnchoredPopover({ title, subtitle, header, headerAction, footer, hideHeader, trigger, anchor, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, className = '', visible = true, onClose, children }: {
   title: string;
+  subtitle?: string;
   header?: ReactNode;
   headerAction?: ReactNode;
   footer?: ReactNode;
@@ -441,17 +442,18 @@ export function AnchoredPopover({ title, header, headerAction, footer, hideHeade
       const win = node!.ownerDocument.defaultView!;
       const viewport = win.visualViewport;
       const vw = viewport?.width ?? win.innerWidth;
-      const vh = visibleHeight(win);
+      const vh = dialogHeight(node!);
+      const compact = !!centerCompact && node!.hasAttribute('data-short');
       const x = viewport?.offsetLeft ?? 0;
       const y = viewport?.offsetTop ?? 0;
-      const sheet = sheetOnCompact && vw < breakpoints.medium;
+      const sheet = sheetOnCompact && (vw < breakpoints.medium || compact);
       node!.dataset.sheet = String(sheet);
       if (sheet || !target) {
         const w = centerCompact ? Math.min(vw - 32, Math.max(336, width)) : vw;
         node!.dataset.side = centerCompact ? 'center' : 'sheet';
         node!.style.width = w + 'px';
         node!.style.left = (x + (vw - w) / 2) + 'px';
-        node!.style.maxHeight = Math.floor(vh * 0.8) + 'px';
+        node!.style.maxHeight = Math.floor(compact ? Math.max(0, vh - 16) : vh * 0.8) + 'px';
         node!.style.top = (y + (vh - node!.offsetHeight) / (centerCompact ? 2 : 1)) + 'px';
       } else {
         releaseAnchor = anchorPanel(node!, target, { width, height: maxHeight, align, point });
@@ -481,6 +483,7 @@ export function AnchoredPopover({ title, header, headerAction, footer, hideHeade
 
   return <dialog onToggle={event => event.stopPropagation()} ref={dialog} aria-modal="true"
     aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
+    aria-describedby={!hideHeader && !header && subtitle ? id + '-subtitle' : undefined}
     className={'anchored-popover' + (className ? ' ' + className : '')}
     data-occludes-page="true"
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}
@@ -498,7 +501,10 @@ export function AnchoredPopover({ title, header, headerAction, footer, hideHeade
     }}>
     <div className="choice-handle" data-handle="" aria-hidden="true" />
     {!hideHeader && <header className="anchored-popover-head" id={header ? id : undefined} data-handle="">
-      {header ?? <span id={id}>{title}</span>}{headerAction}
+      {header ?? (subtitle ? <div className="mm-scope-item-text">
+        <span id={id}>{title}</span>
+        <bdi className="mm-scope-item-sub" id={id + '-subtitle'} title={subtitle}>{subtitle}</bdi>
+      </div> : <span id={id}>{title}</span>)}{headerAction}
     </header>}
     <div className="anchored-popover-body" data-scroll="" onPointerMove={followMenuPointer}>{children}</div>
     {footer && <footer>{footer}</footer>}

@@ -1,5 +1,5 @@
 // Reproduce a phone host that reports the keyboard separately from the layout viewport.
-export async function checkKeyboardAccess(page, field) {
+export async function checkKeyboardAccess(page, field, { width = 320, visible = 280 } = {}) {
   const previous = page.viewportSize();
   const keyboard = height => page.evaluate(value => {
     const root = document.documentElement;
@@ -7,17 +7,18 @@ export async function checkKeyboardAccess(page, field) {
     else root.style.removeProperty('--host-keyboard');
     window.dispatchEvent(new Event('host-insets-changed'));
   }, height);
-  await page.setViewportSize({ width: 320, height: 568 });
+  await page.setViewportSize({ width, height: 568 });
   await field.focus();
-  await keyboard(288);
-  await page.waitForFunction(() => {
+  await keyboard(568 - visible);
+  await page.waitForFunction(limit => {
     const field = document.activeElement;
-    const label = field.labels?.[0], submit = field.form?.querySelector('button.primary');
+    const label = field.labels?.[0] ?? (field.getAttribute('aria-label') && field);
+    const submit = field.form?.querySelector('button.primary');
     if (!label || !submit) return false;
     const top = label.getBoundingClientRect(), bottom = submit.getBoundingClientRect();
-    return bottom.bottom <= 280 && label.contains(document.elementFromPoint(top.x + 4, top.y + 4)) &&
+    return bottom.bottom <= limit && label.contains(document.elementFromPoint(top.x + 4, top.y + 4)) &&
       submit.contains(document.elementFromPoint(bottom.x + bottom.width / 2, bottom.bottom - 4));
-  });
+  }, visible);
   await keyboard(0);
   await page.setViewportSize(previous);
 }

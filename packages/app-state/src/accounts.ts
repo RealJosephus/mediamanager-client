@@ -2,10 +2,21 @@ import { formatMeasurement, message } from '@mediamanager/i18n';
 import { deviceFormats } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { RegisteredSourcePluginInfo } from './library.ts';
+import { connectionName } from './server-probe.ts';
 
 type Account = Pick<ConnectionSlot, 'serverName' | 'username' | 'reportedServerName' | 'address'>;
 type Source = Account & { slotId: string; pluginId?: string };
 export type SourceName = ReturnType<typeof sourceNames>;
+
+/** Match the saved name, including trimming and restoring the server's original name. */
+export function sourceAlias(slot: Pick<Account, 'serverName' | 'reportedServerName'>) {
+  const original = slot.reportedServerName ?? slot.serverName;
+  return {
+    original,
+    value: slot.reportedServerName ? slot.serverName : '',
+    changed: (draft: string) => connectionName(original, draft).serverName !== slot.serverName,
+  };
+}
 
 /** Match the order shown in Sources, independent of filters or connectivity. */
 export function sourceRank(index: number) { return String(index + 1); }

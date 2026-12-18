@@ -24,6 +24,11 @@ function displayName(data: unknown, key: string) {
   return name && name.length <= 160 && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name) ? name : undefined;
 }
 
+export function connectionName(original: string, alias?: string) {
+  const serverName = alias?.trim() || original;
+  return { serverName, reportedServerName: serverName !== original ? original : undefined };
+}
+
 export async function serverDisplayName(address: string, plugin: SourcePlugin, fetchSource?: Transport) {
   const { id, serverProbe } = plugin.manifest;
   if (!serverProbe?.info) return;

@@ -10,6 +10,14 @@ export function visibleHeight(win: Window) {
   // Some engines shrink the visual viewport and report the same inset separately.
   return Math.max(0, Math.min(viewport?.height ?? win.innerHeight, win.innerHeight - (viewport?.offsetTop ?? 0) - keyboard));
 }
+
+// The software keyboard can shrink the visual viewport without changing media queries.
+export function dialogHeight(dialog: HTMLDialogElement) {
+  const height = visibleHeight(dialog.ownerDocument.defaultView!);
+  dialog.toggleAttribute('data-short', height < 300);
+  return height;
+}
+
 const colors = {
   canvas: '#0A0A0A', video: '#000000', photo: '#000000', light: '#FFFFFF', dark: '#0A0A0A',
   sepia: '#ECE8DF', administration: '#F5F5F7',

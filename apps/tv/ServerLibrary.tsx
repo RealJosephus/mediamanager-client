@@ -28,7 +28,7 @@ import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { preferredTracks } from '@mediamanager/i18n';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import { accessibleMediaSlots, isPersonalMediaSlot, type ConnectionSlot } from '@mediamanager/host-core';
-import { accountChoices, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
+import { accountChoices, sourceAlias, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
 import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
@@ -762,9 +762,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       ...target?.username && { username: target.username }, ...target?.isApiKeyAdmin && { loginMethod: 'api-key' } });
     device.current = target?.deviceId ?? createLibraryDeviceId(); setLogin(plugin);
   };
-  function renameServer(id: string, value: string) {
-    if (!hub || busy) return;
-    void run(async () => { await hub.setServerAlias(id, value); return refreshSlots(hub); }, result => {
+  function renameServer(slot: ConnectionSlot, value: string) {
+    if (!hub || busy || !sourceAlias(slot).changed(value)) return;
+    void run(async () => { await hub.setServerAlias(slot.slotId, value); return refreshSlots(hub); }, result => {
       applySlots(result); setEditingAlias(undefined); setAlias('');
     });
   }
@@ -1031,18 +1031,18 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         {slots.map((slot, index) => slots.length === 1 && discoveryIds.has(slot.pluginId) ? null : <View key={slot.slotId} className="gap-2 rounded-xl bg-stage p-4 border border-[#262628]">
           <Text className="text-ink text-xl font-semibold">{accounts[index]!.label}</Text>
           {editingAlias === slot.slotId && <>
-            <TextInput autoFocus accessibilityLabel={t('library:sourceLabel')} placeholder={slot.reportedServerName ?? slot.serverName}
+            <TextInput autoFocus accessibilityLabel={t('library:sourceLabel')} placeholder={sourceAlias(slot).original}
               className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
-              value={alias} editable={!busy} onChangeText={setAlias} onSubmitEditing={() => renameServer(slot.slotId, alias)} />
+              value={alias} editable={!busy} onChangeText={setAlias} onSubmitEditing={() => renameServer(slot, alias)} />
             <View className="flex-row flex-wrap gap-2">
-              <Action primary label={t('home:save')} disabled={busy} press={() => renameServer(slot.slotId, alias)} />
-              {slot.reportedServerName && <Action label={t('library:useServerName')} disabled={busy} press={() => renameServer(slot.slotId, '')} />}
+              <Action primary label={t('home:save')} disabled={busy || !sourceAlias(slot).changed(alias)} press={() => renameServer(slot, alias)} />
+              {slot.reportedServerName && <Action label={t('library:useServerName')} disabled={busy} press={() => renameServer(slot, '')} />}
               <Action label={t('common:cancel')} disabled={busy} press={() => setEditingAlias(undefined)} />
             </View>
           </>}
           <View className="flex-row flex-wrap gap-2">
             {!discoveryIds.has(slot.pluginId) && editingAlias !== slot.slotId && <Action label={t('library:editAlias')} disabled={busy}
-              press={() => { setEditingAlias(slot.slotId); setAlias(slot.reportedServerName ? slot.serverName : ''); }} />}
+              press={() => { setEditingAlias(slot.slotId); setAlias(sourceAlias(slot).value); }} />}
             {!slot.isApiKeyAdmin && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
               press={() => changeScope(slot.slotId)} />}
             {slot.enabled && slot.capabilities.includes('devicePlayback') && !overview?.unavailable.includes(slot.slotId) &&
