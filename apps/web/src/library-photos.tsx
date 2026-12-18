@@ -4,13 +4,11 @@ import { usePhotoLibrary, type LoadPhotos } from '@mediamanager/app-state/photos
 import { useMessages } from '@mediamanager/i18n/react';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { LibraryHeading } from './library-heading';
-import { Icon } from './icon';
-import { MediaImage } from './media-image';
+import { PhotoGrid } from './photo-grid';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import { BrowseSearch } from './library-search';
-import { EmptyState } from './empty-state';
 
 export function LibraryPhotos({ source, slots, currentSlot, close }: {
   source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string; close(): void;
@@ -19,10 +17,10 @@ export function LibraryPhotos({ source, slots, currentSlot, close }: {
   const slot = slots.find(entry => entry.slotId === chosen) ?? slots[0];
   const load: LoadPhotos = useCallback((...args) => source.call('browsePhotos', ...args), [source]);
   if (!slot) return null;
-  return <PhotoGrid key={slot.slotId} slot={slot} slots={slots} load={load} choose={setChosen} close={close} />;
+  return <PhotoBrowser key={slot.slotId} slot={slot} slots={slots} load={load} choose={setChosen} close={close} />;
 }
 
-function PhotoGrid({ slot, slots, load, choose, close }: {
+function PhotoBrowser({ slot, slots, load, choose, close }: {
   slot: ConnectionSlot; slots: readonly ConnectionSlot[]; load: LoadPhotos; choose(slot: string): void; close(): void;
 }) {
   const t = useMessages();
@@ -57,31 +55,16 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
     <BrowseSearch shortcut field={field} results={grid} label={t('player:searchPhotos')} draft={draft} change={setDraft}
       query={gallery.search} loading={gallery.loading} failed={gallery.failed}
       search={text => gallery.failed && text === gallery.search ? gallery.retry() : gallery.setSearch(text)} />
-    {gallery.loading && <p role="status">{t('library:loading')}</p>}
-    {gallery.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={gallery.retry}>{t('common:retry')}</button></p>}
-    {!!gallery.page.entries.length && <ul ref={grid} className="library-photo-grid">
-      {gallery.page.entries.map(entry => <li key={`${entry.kind}:${entry.id}`}>
-        <button data-slide={entry.kind === 'photo' ? entry.id : undefined} data-album={entry.kind === 'album' ? entry.id : undefined} onClick={() => {
-          if (entry.kind === 'photo') gallery.select(entry.id);
-          else { setDraft(''); gallery.openAlbum(entry); }
-        }}>
-          <span className="library-photo-thumbnail">
-            <MediaImage variant="card" lazy src={entry.thumbnailUrl} fallback={<Icon name={entry.kind === 'album' ? 'folder' : 'photo'} />} />
-          </span>
-          <span className="photo-caption">
-            {entry.kind === 'album' && <Icon name="folder" size={16} />}
-            <bdi>{entry.title}</bdi>
-            {entry.kind === 'album' && <span className="sr-only">{t('player:photoAlbum')}</span>}
-          </span>
-        </button>
-      </li>)}
-    </ul>}
-    {!gallery.loading && !gallery.failed && !gallery.page.entries.length &&
-      <EmptyState icon={gallery.search ? 'search' : 'photo'} title={t('player:emptyPhotos')}>
-        {gallery.search && <button className="secondary" onClick={() => {
-          setDraft(''); gallery.setSearch(''); field.current?.focus();
-        }}>{t('catalog:reset')}</button>}
-      </EmptyState>}
-    {gallery.page.next !== null && <button className="secondary" disabled={gallery.loading} onClick={gallery.loadMore}>{t('home:more')}</button>}
+    {(!!gallery.page.entries.length || !gallery.loading && !gallery.failed) &&
+      <PhotoGrid entries={gallery.page.entries} root={grid} select={entry => {
+        if (entry.kind === 'photo') gallery.select(entry.id);
+        else { setDraft(''); gallery.openAlbum(entry); }
+      }} reset={gallery.search ? () => {
+        setDraft(''); gallery.setSearch(''); field.current?.focus();
+      } : undefined} />}
+    {gallery.failed ? <div role="alert" className="catalog-notice"><span>{t('library:requestError')}</span>
+      <button className="secondary" onClick={gallery.retry}>{t('common:retry')}</button></div>
+      : gallery.loading ? <p role="status">{t('library:loading')}</p>
+      : gallery.page.next !== null && <button className="secondary" onClick={gallery.loadMore}>{t('home:more')}</button>}
   </section>;
 }

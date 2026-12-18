@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { PhotoFeed, Slide } from '@mediamanager/app-state/photos';
 import { localPhoto } from '@mediamanager/libmedia-custom/local-library';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { Icon } from './icon';
-import { EmptyState } from './empty-state';
+import { PhotoGrid } from './photo-grid';
 import { LibraryHeading } from './library-heading';
 import { LibrarySearchFields, useSearchResultFocus } from './library-search';
 import { Modal } from './modal';
@@ -29,52 +29,8 @@ function album(files: readonly File[]) {
   return { entries, folders, acquire };
 }
 
-type Album = ReturnType<typeof album>;
-
-function PhotoGrid({ entries, select, root }: {
-  entries: Album['entries']; select(key: string): void; root: React.RefObject<HTMLDivElement | null>;
-}) {
-  useEffect(() => {
-    const grid = root.current!;
-    const urls = new Map<HTMLImageElement, string>();
-    function release(image: HTMLImageElement) {
-      const url = urls.get(image);
-      if (!url) return;
-      image.removeAttribute('src');
-      delete image.dataset.failed;
-      URL.revokeObjectURL(url);
-      urls.delete(image);
-    }
-    const observer = new IntersectionObserver(records => {
-      for (const record of records) {
-        const image = record.target as HTMLImageElement;
-        if (!record.isIntersecting) { release(image); continue; }
-        if (urls.has(image)) continue;
-        const entry = entries[Number(image.dataset.index)];
-        if (!entry || !grid.contains(image)) continue;
-        const url = URL.createObjectURL(entry.file);
-        urls.set(image, url);
-        image.src = url;
-      }
-    }, { rootMargin: '200px' });
-    grid.querySelectorAll('img').forEach(image => observer.observe(image));
-    return () => { observer.disconnect(); urls.forEach((_, image) => release(image)); };
-  }, [entries, root]);
-  return <div ref={root} className="local-photo-grid library-photo-grid">
-    {entries.map((entry, index) => <button key={entry.key} data-slide={entry.key} title={entry.path} onClick={() => select(entry.key)}>
-      <span className="library-photo-thumbnail">
-        <img alt="" decoding="async" data-index={index} onError={event => {
-          if (event.currentTarget.hasAttribute('src')) event.currentTarget.dataset.failed = 'true';
-        }} />
-        <Icon name="photo" />
-      </span>
-      <span className="photo-caption"><bdi>{entry.title}</bdi></span>
-    </button>)}
-  </div>;
-}
-
 export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: () => void) {
-  const t = useMessages(), input = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null);
+  const t = useMessages(), input = useRef<HTMLInputElement>(null), root = useRef<HTMLUListElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const focusResult = useSearchResultFocus(field, root, false);
   const [collection, setCollection] = useState(() => album([]));
@@ -132,10 +88,7 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
           onChange={setFolder} />}
       </div>
       <div className="local-photo-results">
-        {slides.length ? <PhotoGrid entries={slides} root={root} select={select} /> :
-          <EmptyState icon="search" title={t('player:emptyPhotos')}>
-            <button type="button" className="secondary" onClick={reset}>{t('catalog:reset')}</button>
-          </EmptyState>}
+        <PhotoGrid entries={slides} root={root} select={entry => select(entry.key)} reset={reset} />
       </div>
     </Modal>}
     {first && <PhotoLightbox feed={feed} first={first} close={(key, index) => {

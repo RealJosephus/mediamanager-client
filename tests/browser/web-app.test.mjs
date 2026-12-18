@@ -537,14 +537,24 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.activeElement?.textContent === 'Harbour.png');
   const photoSearch = album.getByRole('searchbox', { name: 'Search photos' });
+  await page.setViewportSize({ width: 667, height: 300 });
+  const insideResults = element => {
+    const pane = element.closest('.local-photo-results').getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    return box.top >= pane.top && box.bottom <= pane.bottom;
+  };
+  assert.ok(await album.getByRole('button', { name: 'Harbour.png' }).evaluate(insideResults));
   const searchTop = (await photoSearch.boundingBox()).y;
   await photoSearch.fill('not in this album');
   const noMatch = album.getByRole('status');
   await noMatch.getByText('No photos or albums found.').waitFor();
   assert.equal((await photoSearch.boundingBox()).y, searchTop);
-  await noMatch.getByRole('button', { name: 'Clear filters' }).click();
+  const resetPhotos = noMatch.getByRole('button', { name: 'Clear filters' });
+  assert.ok(await resetPhotos.evaluate(insideResults));
+  await resetPhotos.click();
   assert.equal(await photoSearch.inputValue(), '');
   assert.ok(await photoSearch.evaluate(el => document.activeElement === el));
+  await page.setViewportSize({ width: 360, height: 720 });
   await photoSearch.fill('garden');
   assert.equal(await album.locator('[data-slide]').count(), 1);
   await page.keyboard.press('Escape');

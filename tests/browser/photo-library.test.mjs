@@ -136,6 +136,11 @@ for (const engine of [chromium, webkit]) {
     await submitted;
     await page.getByRole('button', { name: 'Missing', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Sunrise', exact: true }).and(page.locator(':focus')).waitFor();
+    await page.setViewportSize({ width: 320, height: 568 });
+    const row = await page.locator('.library-photo-grid button').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+    assert.equal(row.length, 3);
+    assert.equal(new Set(row).size, 1, 'All three photos fit across a narrow phone');
+    await page.setViewportSize(originalViewport);
     const failed = page.waitForResponse(response => response.status() === 503 && response.url().includes('StartIndex=3'));
     await page.getByRole('button', { name: 'Sunrise', exact: true }).click();
     await sunlight.waitFor();
