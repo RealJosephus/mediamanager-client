@@ -446,7 +446,7 @@ export default function BookReader({ book, source, release, back }: {
         }} />}
     </div>}
     {settings && reader && <AnchoredPopover title={t('reader:settings')} trigger={preferences} align="end"
-      width={376} maxHeight={530} className="reader-settings" onClose={() => setSettings(false)}>
+      width={376} maxHeight={530} className="reader-settings" centerCompact="short" onClose={() => setSettings(false)}>
       {reader.mode !== 'comic' && <fieldset>
         <legend>{t('reader:paper')}</legend>
         <SegmentedControl<ReadingTheme> value={theme} onChange={paperPreference.update}

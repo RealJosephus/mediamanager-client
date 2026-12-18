@@ -63,19 +63,37 @@ export function PlaybackDelay({ label, decrease, increase, increment, reset, err
 }
 
 /** Open a chapter, season or episode list at the current entry. Keep an active filter focused on reset. */
-export function useCenteredCurrentFocus(open: boolean, listRef: RefObject<HTMLElement | null>, depKey: string) {
+export function useCenteredCurrentFocus(open: boolean, listRef: RefObject<HTMLElement | null>, depKey: string, filtering = false) {
   useLayoutEffect(() => {
     if (!open) return;
     const list = listRef.current;
     const scroller = list?.closest<HTMLElement>('[data-scroll]');
     const target = list?.querySelector<HTMLButtonElement>('button[aria-current]:enabled')
       ?? list?.querySelector<HTMLButtonElement>('button:enabled');
-    if (target && scroller) {
-      centerScrollItem(scroller, target);
-      if (!list?.closest('dialog')?.querySelector('input[type=search]:focus')) target.focus({ preventScroll: true });
-      return observeScrollEdges(scroller);
+    if (list && target && scroller) {
+      if (!filtering && !list.closest('dialog')?.querySelector('input[type=search]:focus')) target.focus({ preventScroll: true });
+      const release = centerOnResize(scroller, () => {
+        const active = list.ownerDocument.activeElement;
+        if (active && active !== list && list.contains(active)) return active;
+        return filtering ? null : target;
+      });
+      const stop = observeScrollEdges(scroller);
+      return () => { release(); stop(); };
     }
-  }, [open, listRef, depKey]);
+  }, [open, listRef, depKey, filtering]);
+}
+
+/** Recenter on entry and layout changes, leaving normal scrolling and arrows alone. */
+function centerOnResize(pane: HTMLElement, current: () => Element | null) {
+  let width = 0, height = 0;
+  function center() {
+    if (width === pane.clientWidth && height === pane.clientHeight) return;
+    width = pane.clientWidth; height = pane.clientHeight;
+    const row = current();
+    if (row) centerScrollItem(pane, row);
+  }
+  center();
+  return observePanelSize(center, pane);
 }
 
 const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button):enabled, .library-drawer summary';
@@ -319,15 +337,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   // Show the surrounding choices on entry and rotation. Arrow keys then move one row at a time.
   useLayoutEffect(() => {
     const pane = list.current!;
-    let width = 0, height = 0;
-    function center() {
-      if (width === pane.clientWidth && height === pane.clientHeight) return;
-      width = pane.clientWidth; height = pane.clientHeight;
-      const row = pane.querySelector('button[tabindex="0"]');
-      if (row) centerScrollItem(pane, row);
-    }
-    center();
-    return observePanelSize(center, pane);
+    return centerOnResize(pane, () => pane.querySelector('button[tabindex="0"]'));
   }, []);
   useLayoutEffect(() => {
     const row = list.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]');
@@ -455,7 +465,8 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
   width?: number;
   maxHeight?: number;
   sheetOnCompact?: boolean;
-  centerCompact?: boolean;
+  /** A short-only centered panel keeps the regular bottom sheet on tall phones. */
+  centerCompact?: boolean | 'short';
   choiceGrid?: boolean;
   className?: string;
   onClose(): void;
@@ -489,18 +500,22 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
       const viewport = win.visualViewport;
       const vw = viewport?.width ?? win.innerWidth;
       const vh = dialogHeight(node!);
-      const compact = !!centerCompact && node!.hasAttribute('data-short');
+      const short = node!.hasAttribute('data-short');
+      const centered = centerCompact === true || centerCompact === 'short' && short;
+      const compact = centered && short;
       const x = viewport?.offsetLeft ?? 0;
       const y = viewport?.offsetTop ?? 0;
       const sheet = sheetOnCompact && (vw < breakpoints.medium || compact);
       node!.dataset.sheet = String(sheet);
       if (sheet || !target) {
-        const w = centerCompact ? Math.min(vw - 32, Math.max(336, width)) : vw;
-        node!.dataset.side = centerCompact ? 'center' : 'sheet';
+        const w = centered ? Math.min(vw - 32, Math.max(336, width)) : vw;
+        node!.dataset.side = centered ? 'center' : 'sheet';
         node!.style.width = w + 'px';
         node!.style.left = (x + (vw - w) / 2) + 'px';
-        node!.style.maxHeight = Math.floor(compact ? Math.max(0, vh - 16) : vh * 0.8) + 'px';
-        node!.style.top = (y + (vh - node!.offsetHeight) / (centerCompact ? 2 : 1)) + 'px';
+        node!.style.maxHeight = compact
+          ? `max(0px, ${vh}px - 2 * max(8px, var(--host-top, 0px), var(--host-bottom, 0px), env(safe-area-inset-top), env(safe-area-inset-bottom)))`
+          : Math.floor(vh * .8) + 'px';
+        node!.style.top = (y + (vh - node!.offsetHeight) / (centered ? 2 : 1)) + 'px';
       } else {
         releaseAnchor = anchorPanel(node!, target, { width, height: maxHeight, align, point });
       }
@@ -510,7 +525,7 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
         const win = node.ownerDocument.defaultView!;
         const vh = visibleHeight(win);
         const y = win.visualViewport?.offsetTop ?? 0;
-        node.style.top = (y + (vh - node.offsetHeight) / (centerCompact ? 2 : 1)) + 'px';
+        node.style.top = (y + (vh - node.offsetHeight) / (node.dataset.side === 'center' ? 2 : 1)) + 'px';
       }
     });
     observer.observe(node);

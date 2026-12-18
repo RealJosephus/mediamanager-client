@@ -3,6 +3,7 @@ import { formatMeasurement } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Icon } from './icon';
+import { IconButton } from './library-heading';
 import { LibrarySearchFields, useSearchResultFocus } from './library-search';
 import { AnchoredPopover, useCenteredCurrentFocus } from './selection-controls';
 import type { PdfReader } from './pdf-reader';
@@ -39,7 +40,7 @@ export default function Contents({ trigger, close, choose, chapters, pdf, page, 
   const index = current && all ? all.indexOf(current) : -1;
   const start = bounds?.start ?? (!needle && index >= batch ? index - batch / 2 : 0);
   const end = bounds?.end ?? start + batch;
-  useCenteredCurrentFocus(!!all?.length && !needle, list, String(index));
+  useCenteredCurrentFocus(!!matches?.length, list, String(index), !!needle);
   useLayoutEffect(() => {
     if (needle && list.current) list.current.scrollTop = 0;
   }, [needle]);
@@ -55,12 +56,14 @@ export default function Contents({ trigger, close, choose, chapters, pdf, page, 
     </button></li>;
   }
   return <AnchoredPopover title={t('library:readerContents')} trigger={trigger} align="end"
-    width={380} maxHeight={580} className="reader-contents" onClose={close}>
-    {all && all.length > 20 && <form className="library-search" role="search"
-      onSubmit={event => { event.preventDefault(); focusResult(true); }}>
-      <LibrarySearchFields ref={field} shortcut label={t('reader:search')} value={query}
-        onChange={value => { setQuery(value); setBounds(undefined); }} />
-    </form>}
+    width={380} maxHeight={580} className="reader-contents" centerCompact="short" onClose={close}>
+    {all && all.length > 20 && <div className="reader-find">
+      <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); focusResult(true); }}>
+        <LibrarySearchFields ref={field} shortcut label={t('reader:search')} value={query}
+          onChange={value => { setQuery(value); setBounds(undefined); }} />
+      </form>
+      <IconButton icon="close" label={t('common:close')} onClick={close} />
+    </div>}
     {!matches ? <p role="status">{t('library:loading')}</p> : !matches.length ?
       <p role="status">{t(failed ? 'reader:bookmarkError' : needle ? 'reader:noResults' : 'reader:noBookmarks')}</p> :
       <ol ref={list} data-scroll="">

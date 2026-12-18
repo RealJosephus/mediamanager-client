@@ -576,15 +576,42 @@ test('local books use the same six decoders and restore a file position after a 
   await page.keyboard.press('Control+k');
   const find = contents.getByRole('searchbox');
   await find.and(page.locator(':focus')).waitFor();
+  const previous = page.viewportSize();
+  await page.setViewportSize({ width: 568, height: 320 });
+  await keyboardInset(page, 152);
+  await contents.and(page.locator('[data-short][data-side=center]')).waitFor();
+  const searchTop = (await find.boundingBox()).y;
   await find.fill('absent');
-  await contents.getByText('No matching chapters.').waitFor();
+  const empty = contents.getByText('No matching chapters.');
+  await empty.waitFor();
+  assert.ok(Math.abs((await find.boundingBox()).y - searchTop) < 1);
+  assert.ok(await empty.evaluate(message => message.getBoundingClientRect().bottom <= 168));
   await page.keyboard.press('Escape');
   assert.equal(await find.inputValue(), '');
   await current.waitFor();
+  await find.fill('leaf-3');
+  await find.press('Enter');
+  const checkChapter = async name => {
+    const chapter = contents.locator('button:focus').filter({ hasText: name });
+    await chapter.waitFor();
+    assert.ok(await chapter.evaluate(row => {
+      const box = row.getBoundingClientRect(), list = row.closest('ol').getBoundingClientRect();
+      return box.top >= list.top - 1 && box.bottom <= list.bottom + 1 && box.height >= 44 && box.bottom <= 168 &&
+        row.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), name + ' stays visible above the keyboard');
+  };
+  await checkChapter('leaf-300.png');
+  await page.keyboard.press('End');
+  await checkChapter('leaf-325.png');
+  await page.setViewportSize({ width: 320, height: 320 });
+  await checkChapter('leaf-325.png');
+  await page.keyboard.press('Control+k');
   await find.fill('leaf-319');
   await find.press('Enter');
-  await contents.locator('button:focus').filter({ hasText: 'leaf-319.png' }).waitFor();
+  await checkChapter('leaf-319.png');
   await page.keyboard.press('Enter');
+  await keyboardInset(page, 0);
+  await page.setViewportSize(previous);
   await content.getByRole('img', { name: 'Page 319', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Table of contents' }).click();
   await page.keyboard.press('Escape');

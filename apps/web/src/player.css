@@ -680,8 +680,22 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .reader-settings .anchored-popover-body > label { display: flex; align-items: center; gap: var(--panel-gap); white-space: nowrap; font-size: 14px; font-variant-numeric: tabular-nums; }
 .reader-settings fieldset i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid color-mix(in srgb, currentColor 32%, transparent); flex: none; }
 .reader-settings input[type=range] { min-width: 0; flex: 1; height: var(--control-height); }
+/* The popover sets the available max-height. Keep the search field still as results shrink. */
+.reader-contents:has(.reader-find) { height: min(580px, 100dvh); }
 .reader-contents .anchored-popover-body { gap: var(--menu-padding); padding: 0 var(--menu-padding) var(--menu-padding); }
-.reader-contents .library-search { flex: none; margin-inline: var(--menu-item-padding); }
+.reader-contents:has(.reader-find) .anchored-popover-body { flex: 1; min-height: 0; }
+.reader-contents .reader-find + p { margin-block: auto; }
+.reader-find { display: flex; align-items: center; flex: none; margin-inline: var(--menu-item-padding); gap: var(--mm-space-xs); }
+.reader-find .library-search { flex: 1; min-width: 0; }
+.reader-find .mm-icon-button { display: none; }
+.reader-contents[data-short]:has(.reader-find) .anchored-popover-head { display: none; }
+.reader-contents[data-short] .reader-find { margin: 0; }
+.reader-contents[data-short] .reader-find .mm-icon-button { display: inline-grid; }
+.reader-contents[data-short] .anchored-popover-body { gap: var(--mm-space-xs); }
+.reader-contents[data-short] ol[data-scroll] { scroll-padding-block: var(--mm-space-xs); }
+.reader-contents[data-short] ol[data-above] { --fade-top: 8px; }
+.reader-contents[data-short] ol[data-below] { --fade-bottom: 8px; }
+.reader-contents[data-short] p { padding-block: 4px; }
 .reader-contents ol { list-style: none; overflow-y: auto; overscroll-behavior: contain; padding: 0; margin: 0; }
 .reader-contents ol bdi { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .reader-contents ol .icon { flex: none; }
