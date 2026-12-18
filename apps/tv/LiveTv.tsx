@@ -61,8 +61,9 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
         press={() => choose(value)} />)}</View>}
     {!detail && !channel && <CatalogTabs items={guide.sections} selected={guide.section}
       label={name => t(guideSections[name])} select={guide.setSection} />}
-    {guide.error && <View className="flex-row gap-2"><Text accessibilityRole="alert" className="text-ink text-lg">{t(guide.error)}</Text>
-      <Action label={t('common:retry')} press={guide.refresh} /></View>}
+    {!detail && guide.error && <View className="flex-row gap-2"><Text accessibilityRole="alert" className="text-ink text-lg">{t(guide.error)}</Text>
+      <Action label={t('common:retry')} disabled={guide.loading} press={guide.retry} /></View>}
+    {guide.submission?.error && <Text accessibilityRole="alert" className="text-ink text-lg">{t(guide.submission.error)}</Text>}
     {guide.notice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(guide.notice)}</Text>}
     {detail ? <ScrollView contentContainerStyle={actionListContent}>
       <Text className="text-secondary text-xl">{[selectedChannel && channelLabel(selectedChannel), timer?.channelName,
@@ -73,7 +74,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
       {timer?.series && <Text className="text-ink text-lg">{[t('library:seriesTimer'),
         timer.days && recordingDays(timer.days, guide.locale, t('library:everyDay'))].filter(Boolean).join(' · ')}</Text>}
       {selectedChannel && program && supportsVideo && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
-        <Action label={t('library:watchChannel')} primary press={() => watch(selectedChannel)} />}
+        <Action label={t('library:watchChannel')} primary disabled={guide.saving} press={() => watch(selectedChannel)} />}
       {canRecord && !guide.saving && program && Date.parse(program.endIso) > Date.now() && <>
         {!program.timerId && !program.recording && <Action label={t('library:recordProgram')} press={() => void guide.schedule(false)} />}
         {program.isSeries && !program.seriesTimerId && <>
@@ -149,7 +150,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
                 {supportsVideo && <Action iconOnly icon="play" label={t('library:watchChannel')} press={() => watch(item)} />}
                 {guide.section === 'channels' && <Text className="text-ink text-lg">{item.currentProgramTitle}</Text>}
               </View>
-              {!airing.length && guide.section === 'onNow' && !guide.loading && <Text className="text-secondary text-lg">{t('library:noGuidePrograms')}</Text>}
+              {!airing.length && guide.section === 'onNow' && !guide.loading && !guide.error && <Text className="text-secondary text-lg">{t('library:noGuidePrograms')}</Text>}
               {airing.map(row => <Action key={row.id} label={[row.title, programTime(guide, row, true), ...programTags(row).map(id => t(id))].join(' · ')}
                 press={() => guide.chooseProgram(row)} />)}
             </View>;

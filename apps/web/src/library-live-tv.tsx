@@ -5,7 +5,9 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceMediaCard, SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { Icon } from './icon';
-import { EmptyState } from './empty-state';
+import { FieldError } from './credential-field';
+import { focusAndReveal } from './gamepad-navigation';
+import { EmptyState, RetryNotice } from './empty-state';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { Confirmation, DiscardChanges, Modal } from './modal';
@@ -64,11 +66,24 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const entries = useRef(new Map<string, { key: string; top?: number; left?: number }>());
+  const [retrying, setRetrying] = useState<{ screen: string; empty: boolean }>();
+  const retry = () => {
+    setRetrying({ screen, empty: !guide.channels.length });
+    guide.retry();
+  };
+  useLayoutEffect(() => {
+    if (!retrying || guide.loading && screen === retrying.screen) return;
+    setRetrying(undefined);
+    if (screen !== retrying.screen || !root.current || document.activeElement !== document.body) return;
+    const target = root.current.querySelector<HTMLButtonElement>('[role=alert] button:enabled, button[data-live-item]:enabled')
+      ?? root.current.querySelector<HTMLButtonElement>('.catalog-tabs [aria-current=page], .navigate');
+    if (target) focusAndReveal(target);
+  }, [retrying, guide.loading, screen]);
   // A programme can open a player, and a channel can open a programme. Restore one level at a time.
   useLayoutEffect(() => {
     const saved = entries.current.get(screen);
     if (!saved) {
-      if (screen !== 'player' && document.activeElement === document.body) heading.current?.focus();
+      if (screen !== 'player' && !retrying && document.activeElement === document.body) heading.current?.focus();
       return;
     }
     if (guide.loading) return;
@@ -84,7 +99,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       if (target) revealItem(target, grid.current);
     });
     return () => cancelAnimationFrame(frame);
-  }, [screen, guide.loading]);
+  }, [screen, guide.loading, retrying]);
   return <section ref={root} className="server-library library-page live-guide" aria-label={t('library:liveTv')}
     onClickCapture={event => {
       const key = (event.target as Element).closest<HTMLButtonElement>('button[data-live-item]')?.dataset.liveItem;
@@ -101,7 +116,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
           {!detail && <>
             {!channel && slots.length > 1 && <ChoiceMenu hideLabel label={t('library:activeSource')}
               value={slot.slotId} choices={accountChoices(slots, locale)} onChange={choose} />}
-            <IconButton icon="reload" label={t('library:guideRefresh')} onClick={guide.refresh} />
+            <IconButton icon="reload" label={t('library:guideRefresh')} aria-disabled={guide.loading} onClick={guide.refresh} />
           </>}
         </LibraryHeading>
         {!detail && !channel && <CatalogTabs label={t('library:liveTv')} selected={guide.section}>
@@ -109,34 +124,30 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
             onClick={() => guide.setSection(name)}>{t(guideSections[name])}</button>)}
         </CatalogTabs>}
       </div>
-      {guide.error && !detail && !guide.channels.length
-        ? <EmptyState role="alert" icon="tv" title={t(guide.error)}>
-          <button className="secondary" onClick={guide.refresh}>{t('common:retry')}</button>
-        </EmptyState>
-        : guide.error && <p role="alert">{t(guide.error)} <button className="secondary" onClick={guide.refresh}>{t('common:retry')}</button></p>}
+      {!detail && guide.error && <RetryNotice message={t(guide.error)} pending={guide.loading} retry={retry}
+        emptyIcon={(retrying?.empty ?? !guide.channels.length) ? 'tv' : undefined} />}
+      {!detail && guide.loading && !guide.error && <p role="status">{t('library:loading')}</p>}
       {guide.notice && <p role="status">{t(guide.notice)}</p>}
       {detail ? <div className="live-detail">
         <LiveSummary guide={guide} title={station} program={program} timer={timer} />
         {program?.overview && <p dir="auto">{program.overview}</p>}
         {program && <div className="dialog-actions live-actions">
           {selectedChannel && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
-            <button className="primary" data-live-item="watch" onClick={() => watch(selectedChannel)}><span><Icon name="play" size={16} />{t('library:watchChannel')}</span></button>}
+            <button className="primary" data-live-item="watch" disabled={guide.saving} onClick={() => watch(selectedChannel)}><span><Icon name="play" size={16} />{t('library:watchChannel')}</span></button>}
           {!program.timerId && !program.recording && canRecord && Date.parse(program.endIso) > Date.now() &&
-            <button className="secondary" disabled={guide.saving} onClick={() => void guide.schedule(false)}>
-              <span><Icon name="clock" size={16} />{t('library:recordProgram')}</span></button>}
+            <RecordingAction guide={guide} action="program" label={t('library:recordProgram')} />}
         </div>}
         <fieldset className="live-recording" disabled={guide.saving}>
           {canRecord && program?.isSeries && !program.seriesTimerId && Date.parse(program.endIso) > Date.now() && <>
             <Airtime guide={guide} start={program.startIso} />
-            <button className="secondary" onClick={() => void guide.schedule(true)}>{t('library:recordSeries')}</button>
+            <RecordingAction guide={guide} action="series" label={t('library:recordSeries')} />
           </>}
           {canRecord && timer && <>
             {timer.series && <Airtime guide={guide} start={timer.startIso} />}
             {guide.fields.map(field => <TimerField key={field.label} field={field} />)}
             <div className="dialog-actions live-save">
-              <button className="primary" disabled={!guide.canSave} onClick={() => void guide.save()}><span>{t('library:saveTimer')}</span></button>
-              <button className="secondary" data-danger onClick={guide.requestCancel}>
-                <span>{t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}</span></button>
+              <RecordingAction guide={guide} action="save" label={t('library:saveTimer')} />
+              <RecordingAction guide={guide} action="cancel" label={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} />
             </div>
             {guide.timerPrompt === 'discard' && <DiscardChanges onCancel={guide.dismissPrompt} discard={guide.discard} />}
             {guide.timerPrompt === 'cancel' && <Confirmation title={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}
@@ -148,7 +159,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
           </>}
         </fieldset>
       </div> : guide.isRecordings ? <>
-        {guide.loading ? <p role="status">{t('library:loading')}</p> : !guide.error && (!guide.recordings.length
+        {!guide.loading && !guide.error && (!guide.recordings.length
           ? <EmptyState icon="film" title={t('library:noRecordings')} /> : <ul className="live-list">
           {guide.recordings.map(row => <li key={row.id}><button data-live-item={row.id} disabled={!row.canPlay} onClick={() => play(row)}>
             <Icon name="play" size={18} /><strong dir="auto">{row.title}</strong>
@@ -160,7 +171,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
           {guide.next !== null && <button className="secondary" disabled={guide.loading} onClick={guide.nextPage}>{t('library:nextRecordings')}</button>}
         </div>
       </> : guide.timersOpen ? <>
-        {guide.loading ? <p role="status">{t('library:loading')}</p> : !guide.error && (!guide.timers.length
+        {!guide.loading && !guide.error && (!guide.timers.length
           ? <EmptyState icon="clock" title={t(guide.section === 'series' ? 'library:noSeriesTimers' : 'library:noRecordingTimers')} />
           : <ul className="live-list">
           {guide.timers.map(row => <li key={String(row.series) + row.id}><button data-live-item={row.id} onClick={() => guide.chooseTimer(row)}>
@@ -178,7 +189,6 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
           </nav>}
           {channel && <button className="primary" data-live-item="watch" onClick={() => watch(channel)}>{t('library:watchChannel')}</button>}
         </div>}
-        {guide.loading && <p role="status">{t('library:loading')}</p>}
         {!guide.loading && !guide.error && !guide.channels.length && <EmptyState icon="tv" title={t('library:noLiveChannels')} />}
         {guide.channels.length > 0 && (channel
           ? guide.byChannel.has(channel.id) ? <ul className="live-list">{guide.byChannel.get(channel.id)?.map(row => <li key={row.id}><button data-live-item={row.id} onClick={() => guide.chooseProgram(row)}>
@@ -194,7 +204,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
                 {airing.map(row => <button key={row.id} data-live-item={'show-' + row.id} className="live-airing" onClick={() => guide.chooseProgram(row)}>
                   <bdi>{row.title}</bdi><ProgramTags program={row} /><small>{programTime(guide, row, true)}</small>
                   <AiringProgress start={Date.parse(row.startIso)} end={Date.parse(row.endIso)} clock={guide.clock} /></button>)}
-                {!airing.length && guide.section === 'onNow' && !guide.loading && <small>{t('library:noGuidePrograms')}</small>}
+                {!airing.length && guide.section === 'onNow' && !guide.loading && !guide.error && <small>{t('library:noGuidePrograms')}</small>}
               </div>
               <IconButton icon="play" data-live-item={'play-' + item.id} label={t('library:watchChannel')} aria-description={channelLabel(item)} onClick={() => watch(item)} />
             </li>;
@@ -206,6 +216,30 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       </>}
     </>}
   </section>;
+}
+
+function RecordingAction({ guide, action, label }: {
+  guide: LiveGuide; action: NonNullable<LiveGuide['submission']>['action']; label: string;
+}) {
+  const t = useMessages(), id = useId(), button = useRef<HTMLButtonElement>(null);
+  const submission = guide.submission?.action === action ? guide.submission : undefined;
+  const pending = !!submission && !submission.error;
+  useLayoutEffect(() => {
+    const node = button.current;
+    if (!node || !submission?.error || document.activeElement !== document.body && document.activeElement !== node) return;
+    document.getElementById(id)?.scrollIntoView({ block: 'nearest' });
+    focusAndReveal(node);
+  }, [submission, id]);
+  // Reuse the original action after a failed write so edits and cancellation confirmation still apply.
+  return <>
+    <button ref={button} className={action === 'save' ? 'primary' : 'secondary'} data-danger={action === 'cancel' || undefined}
+      disabled={guide.saving || action === 'save' && !guide.canSave} aria-busy={pending || undefined}
+      aria-describedby={submission?.error ? id : undefined}
+      onClick={() => action === 'cancel' ? guide.requestCancel() : action === 'save' ? void guide.save() : void guide.schedule(action === 'series')}>
+      <span>{action === 'program' && <Icon name="clock" size={16} />}{pending ? t('library:loading') : label}</span>
+    </button>
+    {submission?.error && <FieldError id={id}>{t(submission.error)}</FieldError>}
+  </>;
 }
 
 function TimerField({ field }: { field: LiveGuide['fields'][number] }) {
@@ -222,10 +256,10 @@ function TimerField({ field }: { field: LiveGuide['fields'][number] }) {
         aria-invalid={!field.valid} aria-describedby={field.valid ? undefined : id + '-error'}
         onChange={event => field.set(event.target.value)} />
     </NumberStepper>
-    {!field.valid && <span id={id + '-error'} role="alert">
+    {!field.valid && <FieldError id={id + '-error'}>
       {!field.value ? t('fields:required') : Number(field.value) < field.min ? t('fields:minimum', { value: field.min })
         : t('library:timerRange', { min: field.min })}
-    </span>}
+    </FieldError>}
   </div>;
 }
 

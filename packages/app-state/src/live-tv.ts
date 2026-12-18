@@ -11,6 +11,10 @@ export const guideSections = {
   recordings: 'library:recordings', timers: 'library:recordingTimers', series: 'library:seriesTimers',
 } as const;
 type GuideSection = keyof typeof guideSections;
+type RecordingSubmission = {
+  action: 'program' | 'series' | 'save' | 'cancel';
+  error?: 'library:forbidden' | 'library:timerRequestError';
+};
 
 const hour = 3600_000;
 
@@ -61,6 +65,8 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const [program, setProgram] = useState<SourceEpgProgram>();
   const [timer, setTimer] = useState<SourceRecordingTimer>();
   const [timerPrompt, setTimerPrompt] = useState<'discard' | 'cancel'>();
+  const [submission, setSubmission] = useState<RecordingSubmission>();
+  const saving = !!submission && !submission.error;
   const [anyTime, setAnyTime] = useState(true);
   const [before, setBefore] = useState('0'), [after, setAfter] = useState('0'), [keep, setKeep] = useState('0');
   const minimum = timer?.minimumPaddingSeconds ?? 0;
@@ -72,9 +78,10 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   ] as const;
   const fields = timerFields.map(field => {
     const valid = validTimerValue(field.value, field.min, field.original);
-    const stepBy = (direction: 1 | -1) => field.set(String(Math.min(2147483647,
+    const set = (value: string) => { field.set(value); setSubmission(undefined); };
+    const stepBy = (direction: 1 | -1) => set(String(Math.min(2147483647,
       Math.max(field.min, (valid ? Number(field.value) : 0) + direction * field.step))));
-    return { ...field, valid, stepBy, canDecrease: !valid || Number(field.value) > field.min, canIncrease: !valid || Number(field.value) < 2147483647 };
+    return { ...field, set, valid, stepBy, canDecrease: !valid || Number(field.value) > field.min, canIncrease: !valid || Number(field.value) < 2147483647 };
   });
   const changed = !!timer && (fields.some(field => !field.valid || Number(field.value) !== field.original)
     || timer.series && anyTime !== (timer.recordAnyTime ?? true));
@@ -83,11 +90,12 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const [programs, setPrograms] = useState<readonly SourceEpgProgram[]>([]);
   const [timers, setTimers] = useState<readonly SourceRecordingTimer[]>([]);
   const [basis, setBasis] = useState<'utc' | 'server'>('server');
-  const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
   const canSave = changed && fields.every(field => field.valid) && !saving;
   const [error, setError] = useState<'library:forbidden' | 'library:requestError'>();
   const [notice, setNotice] = useState<'library:recordingScheduled' | 'library:recordingUpdated' | 'library:recordingCancelled'>();
   const [revision, setRevision] = useState(0);
+  const retryChannels = useRef<readonly SourceChannelEntry[] | undefined>(undefined);
   const pendingWrite = useRef(false), mounted = useRef(true);
   const { startIso, endIso } = guideWindow(anchor, !!channel);
   const formats = useMemo(() => {
@@ -108,8 +116,13 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
 
   useEffect(() => {
     let active = true;
-    setLoading(true); setError(undefined);
-    setChannels(channel ? [channel] : []); setPrograms([]); setNext(null);
+    const retry = retryChannels.current;
+    retryChannels.current = undefined;
+    setLoading(true);
+    if (!retry) {
+      setError(undefined);
+      setChannels(channel ? [channel] : []); setPrograms([]); setNext(null);
+    }
     async function read() {
       if (isRecordings) {
         const page = await api.recordings(slotId, offset);
@@ -123,6 +136,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       }
       let entries: readonly SourceChannelEntry[];
       if (channel) entries = [channel];
+      else if (retry?.length) entries = retry;
       else {
         const page = await api.liveChannels(slotId, offset);
         if (!active) return;
@@ -134,7 +148,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       const schedule = await api.livePrograms(slotId, startIso, endIso, entries.map(row => row.id));
       if (active) setPrograms(schedule);
     }
-    void read().catch(reason => {
+    void read().then(() => { if (active) setError(undefined); }, reason => {
       if (active) setError(reason instanceof Error && reason.message === 'forbidden' ? 'library:forbidden' : 'library:requestError');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -143,7 +157,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   function setSection(name: GuideSection) {
     if (name === section || pendingWrite.current) return;
     if (!isRecordings && !timersOpen) previous.current = section;
-    setError(undefined); setNotice(undefined); setNext(null); setLoading(true);
+    setError(undefined); setNotice(undefined); setSubmission(undefined); setNext(null); setLoading(true);
     // The previous view has a different time window and channel selection.
     // Clear its actions in the same commit as the view switch, before effects run.
     setChannels([]); setPrograms([]); setTimers([]); setRecordings([]);
@@ -182,21 +196,21 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     else if (timersOpen || isRecordings) setSection(previous.current);
     else if (channel) { setLoading(true); setChannel(undefined); }
     else return false;
-    setNotice(undefined); setError(undefined);
+    setNotice(undefined); setError(undefined); setSubmission(undefined);
     return true;
   }
-  async function write(operation: () => Promise<unknown>, success: NonNullable<typeof notice>) {
+  async function write(action: RecordingSubmission['action'], operation: () => Promise<unknown>, success: NonNullable<typeof notice>) {
     if (pendingWrite.current) return;
     pendingWrite.current = true;
-    setSaving(true); setError(undefined); setNotice(undefined);
+    setSubmission({ action }); setNotice(undefined);
     try {
       await operation();
       if (mounted.current) {
-        setLoading(true); setProgram(undefined); setTimer(undefined); setNotice(success); setRevision(value => value + 1);
+        setSubmission(undefined); setLoading(true); setProgram(undefined); setTimer(undefined); setNotice(success); setRevision(value => value + 1);
       }
     } catch (reason) {
-      if (mounted.current) setError(reason instanceof Error && reason.message === 'forbidden' ? 'library:forbidden' : 'library:requestError');
-    } finally { pendingWrite.current = false; if (mounted.current) setSaving(false); }
+      if (mounted.current) setSubmission({ action, error: reason instanceof Error && reason.message === 'forbidden' ? 'library:forbidden' : 'library:timerRequestError' });
+    } finally { pendingWrite.current = false; }
   }
   const byChannel = useMemo(() => {
     const grouped = new Map<string, SourceEpgProgram[]>();
@@ -211,25 +225,33 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     sections, section, setSection, recordings, isRecordings,
     channels, byChannel, channel, setChannel, program, chooseProgram, timers, timersOpen, timer, chooseTimer,
     airing: (id: string) => byChannel.get(id)?.filter(row => Date.parse(row.startIso) <= clock && Date.parse(row.endIso) > clock) ?? [],
-    startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, setAnyTime, fields, canSave,
+    startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, fields, canSave, submission,
+    setAnyTime: (value: boolean) => { setAnyTime(value); setSubmission(undefined); },
     timerPrompt, requestCancel: () => setTimerPrompt('cancel'), dismissPrompt: () => setTimerPrompt(undefined),
     discard: () => back(true),
-    loading, saving, error, notice, clock, move, back, now: () => { setClock(Date.now()); setSelectedTime(undefined); },
+    loading, saving, error: error === 'library:requestError' && channels.length ? 'library:guideUnavailable' as const : error,
+    notice, clock, move, back, now: () => { setClock(Date.now()); setSelectedTime(undefined); },
     // Returning from playback mounts the list before the read effect runs. Don't
     // restore focus to a stale recording that will disappear during refresh.
-    refresh: () => { setLoading(true); setRevision(value => value + 1); },
+    refresh: () => { setLoading(true); setNotice(undefined); setRevision(value => value + 1); },
+    // Keep the guide and the retry control in place. If only listings failed, the channels are still usable.
+    retry: () => {
+      if (loading || !error) return;
+      retryChannels.current = channels;
+      setLoading(true); setRevision(value => value + 1);
+    },
     nextPage: () => { if (next !== null) setOffsets(previous => [...previous, next]); },
     previousPage: () => setOffsets(previous => previous.length > 1 ? previous.slice(0, -1) : previous),
-    schedule: (series: boolean) => program && write(() => api.scheduleRecording(slotId, {
+    schedule: (series: boolean) => program && write(series ? 'series' : 'program', () => api.scheduleRecording(slotId, {
       programId: program.id, channelId: program.channelId, series, recordAnyTime: anyTime,
     }), 'library:recordingScheduled'),
-    save: () => timer && canSave && write(() => api.editRecordingTimer(slotId, timer.id, timer.series, {
+    save: () => timer && canSave && write('save', () => api.editRecordingTimer(slotId, timer.id, timer.series, {
       prePaddingSeconds: Number(before), postPaddingSeconds: Number(after),
       keepUpTo: timer.series && timer.keepUpTo !== undefined ? Number(keep) : undefined, recordAnyTime: timer.series ? anyTime : undefined,
     }), 'library:recordingUpdated'),
     cancel: () => {
       setTimerPrompt(undefined);
-      return timer && write(() => api.cancelRecordingTimer(slotId, timer.id, timer.series), 'library:recordingCancelled');
+      return timer && write('cancel', () => api.cancelRecordingTimer(slotId, timer.id, timer.series), 'library:recordingCancelled');
     },
   };
 }

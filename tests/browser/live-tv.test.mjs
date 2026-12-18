@@ -17,7 +17,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, IsNews: true, IsLive: true, IsPremiere: true, StartDate: start, EndDate: end };
   const capture = { Id: '8'.repeat(32), Name: 'Current recording', Type: 'Video', ChannelName: 'Studio TV' };
   const requests = [];
-  let rule, refreshRecordings;
+  const failures = new Map();
+  let rule, refreshRecordings, retryListings;
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=12', '-f', 'lavfi', '-i', 'sine=frequency=440',
     '-t', '12', '-threads', '1', '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-g', '12', '-sc_threshold', '0',
     '-c:a', 'aac', '-f', 'hls', '-hls_time', '1', '-hls_list_size', '0', '-hls_playlist_type', 'event', '-hls_flags', 'omit_endlist',
@@ -30,6 +31,9 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         for await (const chunk of req) chunks.push(chunk);
         const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
         requests.push({ path, method: req.method, body });
+        if (path === 'LiveTv/Programs' && retryListings) await retryListings.promise;
+        const status = failures.get(req.method + ' ' + path);
+        if (status) return res.writeHead(status).end();
         const json = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
         if (path === 'System/Info/Public') return json({ ProductName: 'MediaManager' });
         if (path === 'Users/AuthenticateByName') return json({ User: { Id: user, Policy: { EnableLiveTvAccess: true,
@@ -109,6 +113,32 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.ok(await station.locator('.live-tags > span').evaluateAll(tags => tags.every(node => node.scrollWidth <= node.clientWidth)));
     const watch = await station.getByRole('button', { name: 'Watch live' }).boundingBox();
     assert.ok(watch.width >= 44 && watch.height >= 44 && watch.x + watch.width <= 354);
+    failures.set('GET LiveTv/Programs', 503);
+    await button('Refresh').click();
+    await page.getByText('The schedule is unavailable. You can still watch live.').waitFor();
+    assert.equal(await page.getByText('No listings for this time.').count(), 0);
+    const beforeRetry = requests.length;
+    retryListings = Promise.withResolvers();
+    try {
+      await button('Retry').press('Enter');
+      await page.locator('.live-guide [role=alert] button[aria-busy=true]:focus').waitFor();
+      await page.keyboard.press('Enter');
+      assert.equal(await button('Watch live').count(), 2);
+    } finally { retryListings.resolve(); }
+    await button('Retry').and(page.locator(':focus')).waitFor();
+    assert.deepEqual(requests.slice(beforeRetry).filter(req => req.path.startsWith('LiveTv/')).map(req => req.path), ['LiveTv/Programs']);
+    failures.clear();
+    await button('Retry').press('Enter');
+    await button('7 · Studio TV').and(page.locator(':focus')).waitFor();
+    await nowPlaying.waitFor();
+    failures.set('GET LiveTv/Channels', 503);
+    await button('Refresh').click();
+    await page.locator('.live-guide .mm-empty-state[role=alert]').waitFor();
+    assert.equal(await button('Watch live').count(), 0);
+    failures.clear();
+    await button('Retry').press('Enter');
+    await button('7 · Studio TV').and(page.locator(':focus')).waitFor();
+    await nowPlaying.waitFor();
     await page.setViewportSize({ width: 568, height: 260 });
     const aboveNavigation = button => button.evaluate(node => {
       const box = node.getBoundingClientRect();
@@ -206,6 +236,22 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Back').click();
     await bulletin.and(page.locator(':focus')).waitFor();
     await page.getByRole('button', { name: /Studio broadcast/ }).click();
+    const expectWriteError = async label => {
+      const error = page.locator('.live-detail [role=alert]');
+      await error.waitFor();
+      await button(label).and(page.locator(':focus')).waitFor();
+      assert.equal(await button(label).getAttribute('aria-describedby'), await error.getAttribute('id'));
+      assert.equal(await button('Retry').count(), 0);
+      assert.ok(await aboveNavigation(button(label)));
+      const message = await error.boundingBox();
+      assert.ok(message.y >= 48 && message.y + message.height <= (await page.locator('.home-bar nav').boundingBox()).y + 1);
+    };
+    await page.setViewportSize({ width: 274, height: 488 });
+    failures.set('POST LiveTv/SeriesTimers', 503);
+    await button('Record series').click();
+    await expectWriteError('Record series');
+    assert.equal(rule, undefined);
+    failures.clear();
     await button('Record series').click();
     await page.getByRole('status').filter({ hasText: 'Recording scheduled' }).waitFor();
     assert.equal(rule?.RecordAnyTime, true);
@@ -247,7 +293,15 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByRole('button', { name: /Studio broadcast/ }).and(page.locator(':focus')).waitFor();
     await page.getByRole('button', { name: /Studio broadcast/ }).click();
     assert.equal(await page.getByRole('textbox', { name: /Episodes to keep/ }).inputValue(), String(rule.KeepUpTo));
+    failures.set('POST LiveTv/SeriesTimers/series-rule', 503);
+    await page.getByRole('textbox', { name: /Episodes to keep/ }).fill('11');
+    await button('Save timer').click();
+    await expectWriteError('Save timer');
+    assert.equal(await page.getByRole('textbox', { name: /Episodes to keep/ }).inputValue(), '11');
+    assert.equal(rule.KeepUpTo, 4);
+    failures.clear();
     await page.getByRole('textbox', { name: /Episodes to keep/ }).fill('12');
+    assert.equal(await page.locator('.live-detail [role=alert]').count(), 0);
     await button('Save timer').click();
     await page.getByRole('status').filter({ hasText: 'Recording timer updated' }).waitFor();
     assert.equal(rule.PrePaddingSeconds, -30);
@@ -263,7 +317,15 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await keep.click();
     await button('Cancel series recording').and(page.locator(':focus')).waitFor();
     assert.equal(requests.filter(req => req.method === 'DELETE').length, 0);
+    failures.set('DELETE LiveTv/SeriesTimers/series-rule', 403);
     await button('Cancel series recording').click();
+    await button('Confirm cancellation').click();
+    await expectWriteError('Cancel series recording');
+    await page.locator('.live-detail').getByText('This account does not have access.').waitFor();
+    failures.clear();
+    await button('Cancel series recording').click();
+    await keep.and(page.locator(':focus')).waitFor();
+    assert.equal(requests.filter(req => req.method === 'DELETE').length, 1);
     await button('Confirm cancellation').click();
     await page.getByText('No series timers.').waitFor();
     await page.setViewportSize(originalViewport);

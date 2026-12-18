@@ -1,5 +1,7 @@
 .live-guide:has(> .library-navigation > .catalog-tabs) { container-type: inline-size; }
 .server-library.live-guide:has(.live-scroll) { max-width: none; }
+.live-guide > .catalog-notice { margin-block: var(--mm-space-sm); font-size: 14px; }
+.live-guide > .mm-empty-state button { min-height: var(--tap-target); }
 .live-day, .live-day nav { display: flex; align-items: center; }
 .live-day { margin-block: var(--panel-gap); flex-wrap: wrap; gap: var(--mm-space-xs) var(--panel-gap); }
 .live-day h2 { margin-inline-end: auto; font-size: 15px; color: var(--mm-ink-secondary); }
@@ -170,7 +172,9 @@
 .live-field { display: grid; gap: var(--mm-space-xs); align-items: center; }
 .live-field input:is(:focus, [aria-invalid=true]) { outline: 2px solid var(--mm-ink-secondary); outline-offset: -2px; }
 .live-field input[aria-invalid=true] { outline-color: var(--mm-status-err-fg); }
-.live-field [role=alert] { color: var(--mm-status-err-fg); font-size: 13px; }
+.live-detail [role=alert] { font-size: 13px; line-height: 1.45; flex-basis: 100%; }
+.live-detail .dialog-actions [role=alert] { order: 1; }
+.live-recording > button { min-height: var(--tap-target); }
 .live-save { padding-block-start: var(--panel-gap); border-block-start: 1px solid var(--mm-hairline); }
 @media (min-width: 640px) {
   .live-field { grid-template-columns: minmax(0, 1fr) 260px; gap: var(--mm-space-xs) var(--mm-space-md); }
